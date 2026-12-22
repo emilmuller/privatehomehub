@@ -265,6 +265,11 @@ impl Store {
         Ok(self.home.connection().await?)
     }
 
+    /// The country the home is in, if the hub knows that.
+    pub async fn country(&self) -> Result<Option<String>> {
+        Ok(self.home.location().await?.and_then(|location| location.country))
+    }
+
     async fn has_table(&self, name: &str) -> Result<bool> {
         let found = sqlx::query_scalar("select to_regclass($1) is not null").bind(name);
         Ok(found.fetch_one(&mut *self.connection().await?).await?)
@@ -292,6 +297,8 @@ impl Store {
                 let birthdays = CalendarContent::Live { view: "calendar_birthdays".into() };
                 self.add_calendar(calendar("Family", "#3F7AE0", CalendarContent::Events)).await?;
                 self.add_calendar(calendar("Birthdays", "#D9578C", birthdays)).await?;
+                let holidays = CalendarContent::Holidays { country: None, region: None };
+                self.add_calendar(calendar("Holidays", "#E5534B", holidays)).await?;
             }
             Audience::OnlyMe => {
                 self.add_calendar(calendar("Personal", "#7B61D9", CalendarContent::Events)).await?;

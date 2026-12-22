@@ -49,7 +49,13 @@ pub enum CalendarContent {
     /// Moon phases, feasts and other days of the catalogue, by their ids.
     SpecialDays { days: Vec<String> },
     /// The public holidays of a country, such as `DK`, and optionally of one of its regions, such as `BY` in `DE`.
-    Holidays { country: String, region: Option<String> },
+    /// Without a country, of the one the home is in, once the hub knows that.
+    Holidays {
+        #[serde(default)]
+        country: Option<String>,
+        #[serde(default)]
+        region: Option<String>,
+    },
     /// A live view on other things the hub knows, such as birthdays. Named after the database view behind it, which
     /// the AI can create.
     Live { view: String },

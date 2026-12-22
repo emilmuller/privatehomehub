@@ -210,8 +210,14 @@ async fn calendars_that_fill_themselves() {
     let shown = agenda(&anna, date(2027, 2, 1), date(2027, 3, 1), &[plants]).await;
     assert_eq!(list(&shown), ["Water the Fern 02-03T00"]);
 
-    // Holidays and special days.
-    let content = CalendarContent::Holidays { country: "DK".into(), region: None };
+    // Holidays and special days. The ones where the family lives are there from the beginning.
+    let ours = named(&anna, "Holidays").await.id;
+    let easter = async || agenda(&anna, date(2027, 3, 1), date(2027, 4, 1), &[ours]).await.len();
+    assert_eq!(easter().await, 0, "nobody knows where that is yet");
+    let place = serde_json::json!({ "address": "Copenhagen", "latitude": 55.7, "longitude": 12.6, "country": "DK" });
+    emil.set_location(&serde_json::from_value(place).unwrap()).await.unwrap();
+    assert_eq!(easter().await, 4);
+    let content = CalendarContent::Holidays { country: Some("DK".into()), region: None };
     let holidays = emil.add_calendar(&calendar("Holidays", Audience::Family, content)).await.unwrap().id;
     let shown = agenda(&emil, date(2027, 3, 1), date(2027, 4, 1), &[holidays]).await;
     assert_eq!(

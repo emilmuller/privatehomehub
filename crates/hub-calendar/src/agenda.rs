@@ -81,7 +81,12 @@ pub(crate) async fn agenda(stores: &Stores, request: &AgendaRequest) -> Result<A
             },
             CalendarContent::SpecialDays { days } => agenda.occurrences.extend(special_days(id, days, &window)),
             CalendarContent::Holidays { country, region } => {
-                let found = holidays::between(country, region.as_deref(), window.from, window.to);
+                let country = match country {
+                    Some(country) => Some(country.clone()),
+                    None => stores.family.country().await?,
+                };
+                let Some(country) = country else { continue };
+                let found = holidays::between(&country, region.as_deref(), window.from, window.to);
                 agenda.occurrences.extend(
                     found.into_iter().filter_map(|holiday| window.whole_days(id, holiday.local_name, holiday.day, 1)),
                 );

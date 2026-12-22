@@ -362,7 +362,12 @@ fn check_color(color: &str) -> Result<()> {
 fn check_calendar(details: CalendarDetails) -> Result<CalendarDetails> {
     check_color(&details.color)?;
     match &details.content {
-        CalendarContent::Holidays { country, region } if !holidays::exists(country, region.as_deref()) => {
+        CalendarContent::Holidays { country: None, region: Some(_) } => {
+            return invalid("A region needs a country");
+        }
+        CalendarContent::Holidays { country: Some(country), region }
+            if !holidays::exists(country, region.as_deref()) =>
+        {
             return invalid("The holidays of this country or region are not known");
         }
         CalendarContent::SpecialDays { days } => {

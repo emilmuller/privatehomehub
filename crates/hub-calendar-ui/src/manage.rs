@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable, PathPromptOptions, SharedString, WeakEntity, Window, div, px,
 };
-use hub_app::{Account, Loaded, failure, online};
+use hub_app::{Account, HomeLocation, Loaded, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
     ActiveStyle, Button, Choice, DateField, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, date_state,
@@ -139,7 +139,6 @@ impl CalendarEditor {
         let missing = match &self.content {
             _ if name.is_empty() => Some("Give it a name first."),
             CalendarContent::Combined { calendars } if calendars.is_empty() => Some("Pick the calendars to combine."),
-            CalendarContent::Holidays { country, .. } if country.is_empty() => Some("Pick a country."),
             CalendarContent::SpecialDays { days } if days.is_empty() => Some("Pick at least one day."),
             _ => None,
         };
@@ -266,8 +265,9 @@ impl CalendarEditor {
                     this.content = match index {
                         0 => CalendarContent::Events,
                         1 => CalendarContent::Combined { calendars: vec![] },
+                        // The family is most likely to want the ones where it lives, unless it did not say where.
                         2 => CalendarContent::Holidays {
-                            country: region().country.clone().unwrap_or_default(),
+                            country: if home_country(cx).is_some() { None } else { region().country.clone() },
                             region: None,
                         },
                         _ => CalendarContent::SpecialDays { days: vec![] },
@@ -401,7 +401,8 @@ impl CalendarEditor {
                 )
             }
             CalendarContent::Holidays { country, region } => Some(
-                self.countries.show(cx, |countries| self.holidays(countries, country, region.as_deref(), &search, cx)),
+                self.countries
+                    .show(cx, |countries| self.holidays(countries, country.as_deref(), region.as_deref(), &search, cx)),
             ),
         }
     }
@@ -409,20 +410,28 @@ impl CalendarEditor {
     fn holidays(
         &self,
         countries: &[Country],
-        country: &str,
+        country: Option<&str>,
         region: Option<&str>,
         search: &str,
         cx: &App,
     ) -> AnyElement {
         let style = cx.style();
-        let picked = countries.iter().position(|known| known.code == country);
+        let picked = countries.iter().position(|known| Some(known.code.as_str()) == country);
         let c = &style.colors;
         let wanted = search.trim().to_lowercase();
-        let rows = countries.iter().filter(|known| known.name.to_lowercase().contains(&wanted)).map(|known| {
-            let (editor, code, name) = (self.me.clone(), known.code.clone(), known.name.clone());
-            let is_picked = known.code == country;
+        let lives_in = home_country(cx).and_then(|code| countries.iter().find(|known| known.code == code));
+        let home = match lives_in {
+            Some(country) => format!("Where we live ({})", country.name),
+            None => "Where we live".into(),
+        };
+        let all = countries.iter().map(|known| (Some(known.code.clone()), known.name.clone()));
+        let all = std::iter::once((None, home.clone())).chain(all);
+        let rows = all.filter(|(_, name)| name.to_lowercase().contains(&wanted)).map(|(code, name)| {
+            let editor = self.me.clone();
+            let is_picked = code.as_deref() == country;
+            let calendar = if code.is_some() { format!("Holidays in {name}") } else { "Holidays".into() };
             div()
-                .id(SharedString::from(format!("country-{code}")))
+                .id(SharedString::from(format!("country-{}", code.as_deref().unwrap_or_default())))
                 .flex()
                 .items_center()
                 .h(px(34.))
@@ -435,15 +444,19 @@ impl CalendarEditor {
                 .on_click(move |_, window, cx| {
                     let _ = editor.update(cx, |this, cx| {
                         this.content = CalendarContent::Holidays { country: code.clone(), region: None };
-                        this.suggest_name(format!("Holidays in {name}"), window, cx);
+                        this.suggest_name(calendar.clone(), window, cx);
                         cx.notify();
                     });
                 })
-                .child(div().flex_1().child(known.name.clone()))
+                .child(div().flex_1().child(name))
                 .when(is_picked, |this| this.child(Icon::Check.size(px(14.)).text_color(c.accent_text)))
                 .into_any_element()
         });
-        let label = picked.map_or("Which country?".to_owned(), |index| format!("Country: {}", countries[index].name));
+        let label = match (country, picked) {
+            (None, _) => home,
+            (_, Some(index)) => format!("Country: {}", countries[index].name),
+            _ => "Which country?".to_owned(),
+        };
         let mut fields =
             div().flex().flex_col().gap(px(12.)).child(Field::new(&self.search, label).icon(Icon::Search)).child(
                 div()
@@ -462,7 +475,7 @@ impl CalendarEditor {
             names.extend(regions.iter().map(|(_, name)| name.clone().into()));
             let selected =
                 region.map_or(Some(0), |code| regions.iter().position(|(known, _)| known == code).map(|i| i + 1));
-            let (editor, country) = (self.me.clone(), country.to_owned());
+            let (editor, country) = (self.me.clone(), country.map(str::to_owned));
             fields =
                 fields.child(Choice::new("region", names, selected).label("Region").on_pick(move |index, _, cx| {
                     let region = index.checked_sub(1).map(|index| regions[index].0.clone());
@@ -629,4 +642,9 @@ impl Render for CalendarEditor {
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(self.buttons(cx))
     }
+}
+
+/// The country the family lives in, as two letters.
+fn home_country(cx: &App) -> Option<String> {
+    HomeLocation::get(cx)?.country.clone()
 }

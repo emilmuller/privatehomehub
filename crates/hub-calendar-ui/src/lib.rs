@@ -26,7 +26,7 @@ use hub_app::Section;
 use hub_ui::Icon;
 
 /// The tables on the hub that decide what a calendar shows. A change in one of them is on the screen right away.
-const TOPICS: &[&str] = &["calendars", "events", "entities", "links", "people"];
+const TOPICS: &[&str] = &["calendars", "events", "entities", "links", "people", "places"];
 
 pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calendar, |window, cx| {
     cx.new(|cx| page::CalendarPage::new(window, cx)).into()

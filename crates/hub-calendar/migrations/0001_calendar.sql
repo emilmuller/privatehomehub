@@ -12,7 +12,7 @@ create table if not exists calendars (
 comment on table calendars is
     'Calendars. The name is in entities, whose kind is calendar. Deleting one deletes its events.';
 comment on column calendars.content is
-    'Where its events come from. {"type":"events"}: rows in the table events. {"type":"combined","calendars":[ids]}: everything in other calendars. {"type":"special_days","days":[ids]}: days of the catalogue, such as full-moon. {"type":"holidays","country":"DK","region":null}: public holidays. {"type":"live","view":"calendar_birthdays"}: a view in this database, which is how anything with a date can appear in a calendar without being copied. The name of the view starts with calendar_, and its columns are id uuid (the entity to open), title text, day date, and optionally yearly boolean. {years} in the title of a yearly one becomes the number of years since day.';
+    'Where its events come from. {"type":"events"}: rows in the table events. {"type":"combined","calendars":[ids]}: everything in other calendars. {"type":"special_days","days":[ids]}: days of the catalogue, such as full-moon. {"type":"holidays","country":"DK","region":null}: public holidays. Without a country, the ones where the home is. {"type":"live","view":"calendar_birthdays"}: a view in this database, which is how anything with a date can appear in a calendar without being copied. The name of the view starts with calendar_, and its columns are id uuid (the entity to open), title text, day date, and optionally yearly boolean. {years} in the title of a yearly one becomes the number of years since day.';
 
 create table if not exists events (
     id            uuid primary key references entities on delete cascade,

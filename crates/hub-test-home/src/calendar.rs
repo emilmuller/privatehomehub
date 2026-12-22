@@ -58,8 +58,6 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     let home = named(bob, "Family").await?;
     let kids = add(bob, Audience::Family, "Kids", "#F0803C", CalendarContent::Events).await?;
     let work = add(alice, Audience::Family, "Alice's work", "#12A383", CalendarContent::Events).await?;
-    let holidays = CalendarContent::Holidays { country: "US".into(), region: None };
-    add(bob, Audience::Family, "Holidays", "#E5534B", holidays).await?;
     let sky = ["full-moon", "new-moon", "hanukkah", "eid-al-fitr", "easter-sunday", "lunar-new-year", "diwali"];
     let sky = CalendarContent::SpecialDays { days: sky.map(Into::into).into() };
     add(bob, Audience::Family, "Moon and feasts", "#6D66E3", sky).await?;
