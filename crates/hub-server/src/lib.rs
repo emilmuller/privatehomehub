@@ -123,6 +123,7 @@ impl Hub {
             databases: databases.accounts.clone(),
             private_homes: databases.private_homes.clone(),
             only_public_web: !config.allow_local_web,
+            browser_folder: data.join("browser"),
         })?;
         let messages = Messages::open(
             databases.messages.clone(),

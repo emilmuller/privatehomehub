@@ -5,6 +5,7 @@
 //! it out of it.
 
 mod ask;
+mod browser;
 mod computer;
 mod data;
 mod delegate;
@@ -208,6 +209,9 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<past::SearchConversations>(),
         hidden::<past::ReadConversation>(),
         hidden::<web::WebFetch>(),
+        hidden::<browser::BrowserOpen>(),
+        hidden::<browser::BrowserUse>(),
+        hidden::<browser::BrowserLook>(),
         hidden::<schedule::CreateSchedule>(),
         hidden::<schedule::ListSchedules>(),
         hidden::<schedule::ChangeSchedule>(),

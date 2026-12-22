@@ -33,6 +33,7 @@ use std::{
     },
 };
 
+use hub_browser::Browsers;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_postgres::AccountDatabases;
 use tokio::sync::{OnceCell, broadcast};
@@ -53,6 +54,8 @@ pub struct Setup {
     pub private_homes: PrivateHomes,
     /// False lets the AI open web pages on this computer and in the network at home. Only for tests.
     pub only_public_web: bool,
+    /// Where the browser may leave its things while it runs. It is emptied.
+    pub browser_folder: PathBuf,
 }
 
 /// What the work for all accounts has in common.
@@ -60,6 +63,7 @@ pub struct Shared {
     settings: Settings,
     ai: hub_ai::Client,
     web: Web,
+    browsers: Browsers,
     home: Space,
     stopping: AtomicBool,
 }
@@ -91,6 +95,7 @@ impl Agents {
             settings: Settings::open(setup.settings_file)?,
             ai: hub_ai::Client::default(),
             web: Web::new(setup.only_public_web)?,
+            browsers: Browsers::new(setup.browser_folder, setup.only_public_web),
             home: Space { home: setup.home, restore_points: setup.restore_points },
             stopping: AtomicBool::new(false),
         };
@@ -142,5 +147,6 @@ impl Agents {
         let _ = self.0.closing.send(());
         let accounts: Vec<_> = lock(&self.0.accounts).values().filter_map(|cell| cell.get().cloned()).collect();
         futures::future::join_all(accounts.iter().map(|account| account.stop())).await;
+        self.0.shared.browsers.stop().await;
     }
 }

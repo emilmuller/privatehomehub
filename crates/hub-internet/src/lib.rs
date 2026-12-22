@@ -41,16 +41,19 @@ impl fmt::Display for NotPublic {
 
 impl std::error::Error for NotPublic {}
 
+/// Looks up where a name leads, and leaves out everything at home. For whoever opens connections without `reqwest`.
+pub async fn find_public(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    let found = tokio::net::lookup_host((host, port)).await?;
+    let public: Vec<_> = found.filter(|address| is_public(address.ip())).collect();
+    if public.is_empty() { Err(std::io::Error::other(NotPublic)) } else { Ok(public) }
+}
+
 struct PublicOnly;
 
 impl Resolve for PublicOnly {
     fn resolve(&self, name: Name) -> Resolving {
         Box::pin(async move {
-            let found: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), 0)).await?.collect();
-            let public: Vec<_> = found.into_iter().filter(|address| is_public(address.ip())).collect();
-            if public.is_empty() {
-                return Err(NotPublic.into());
-            }
+            let public = find_public(name.as_str(), 0).await?;
             Ok(Box::new(public.into_iter()) as Addrs)
         })
     }
