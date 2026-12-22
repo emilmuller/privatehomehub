@@ -80,7 +80,7 @@ impl Home {
 
 /// Where a tile stands, and when it appears.
 fn place(turn: usize, tile: Tile) -> impl IntoElement {
-    div().flex().flex_1().min_w(px(232.)).child(tile).rise(("tile", turn), turn + 2)
+    div().flex().flex_1().min_w(px(200.)).child(tile).rise(("tile", turn), turn + 2)
 }
 
 fn tile_name(icon: Icon, name: &'static str, cx: &App) -> impl IntoElement {

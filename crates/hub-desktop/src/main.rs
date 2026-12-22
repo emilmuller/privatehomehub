@@ -27,7 +27,7 @@ fn main() {
         hub_app::init(cx);
         look::init(cx);
         cx.activate(true);
-        let options = hub_ui::app_window_options(NAME, APP_ID, size(px(1180.), px(760.)), cx);
+        let options = hub_ui::app_window_options(NAME, APP_ID, size(px(1240.), px(800.)), cx);
         gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| desktop::Desktop::new(window, cx)))
             .detach_and_log_err(cx);
     });

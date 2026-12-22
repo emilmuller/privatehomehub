@@ -157,7 +157,7 @@ impl Render for Next {
                     .flex_1()
                     .min_w_0()
                     .gap(px(5.))
-                    .child(div().text_subtitle(&style).truncate().child(title))
+                    .child(div().text_subtitle(&style).line_clamp(2).child(title))
                     .child(div().text_caption(&style).truncate().child(text)),
             )
             .child(div().flex().flex_none().gap(px(4.)).children(faces))
