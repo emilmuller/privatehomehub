@@ -1,5 +1,5 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt, AnyView, Context, Entity, StyleRefinement, Subscription, Task, Window, div};
+use gpui_kit::{Animation, AnimationExt, Context, Entity, Subscription, Task, Window, div};
 use hub_app::{Account, HomeLocation, SignedOut, online};
 use hub_ui::{
     ActiveStyle, Backdrop, Style, StyledText,
@@ -144,10 +144,7 @@ impl Render for Desktop {
             .child(self.backdrop.clone())
             .child(div().absolute().inset_0().map(|this| match &self.stage {
                 Stage::Welcome(welcome) => this.child(welcome.clone()),
-                // Only drawn again when something in it changes, and not for every flake of snow behind it.
-                Stage::Inside(shell) => {
-                    this.child(AnyView::from(shell.clone()).cached(StyleRefinement::default().size_full()))
-                }
+                Stage::Inside(shell) => this.child(shell.clone()),
             }))
             .children(fading)
     }

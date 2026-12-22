@@ -42,6 +42,14 @@ impl Family {
         set_birthday(&family.bob, &family.leo, date(2018, 5, 30)).await?;
         Ok(family)
     }
+
+    /// Signs everybody out again. Otherwise they would find a device among theirs that they never used.
+    pub async fn leave(self) -> Result<(), Error> {
+        for session in [self.bob, self.alice, self.emma, self.rose] {
+            session.sign_out().await?;
+        }
+        Ok(())
+    }
 }
 
 async fn invite(hub: &Hub, owner: &Session, username: &str, name: &str) -> anyhow::Result<Session> {

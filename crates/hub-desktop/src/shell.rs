@@ -176,7 +176,15 @@ impl Render for Shell {
                 .child("Your hub does not answer. Looking for it.")
                 .rise("looking", 0)
         });
-        let page = div().size_full().child(self.page.clone()).rise(("page", self.visit), 0);
+        // Home is only drawn again when something on it changes, and not for every flake of snow behind it. The other
+        // pages have nothing that moves behind them. That is as far as this may go: gpui forgets where the buttons of
+        // the window are when it keeps what it drew, and Windows asks for them.
+        let page = if self.section.id == pages::HOME.id {
+            self.page.clone().cached(StyleRefinement::default().size_full()).into_any_element()
+        } else {
+            self.page.clone().into_any_element()
+        };
+        let page = div().size_full().child(page).rise(("page", self.visit), 0);
         div()
             .flex()
             .flex_col()
