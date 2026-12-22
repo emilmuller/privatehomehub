@@ -15,7 +15,7 @@ mod schedule;
 mod script;
 mod web;
 
-pub use data::look;
+pub use data::{look, shape};
 pub use page::known_things;
 pub use web::Web;
 

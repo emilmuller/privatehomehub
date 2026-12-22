@@ -254,7 +254,8 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
     let seen =
         model.seen.lock().unwrap().iter().filter(|seen| !Seen((*seen).clone()).is_title()).last().unwrap().clone();
     let seen = Seen(seen);
-    assert!(seen.all().contains("groceries(id, amount): What to buy"), "{}", seen.all());
+    assert!(seen.all().contains("groceries: What to buy. The name is in entities."), "{}", seen.all());
+    assert!(seen.all().contains("id uuid not null default uuidv7()"), "{}", seen.all());
     assert!(seen.all().contains("The AI") || seen.all().contains("Emil Müller"));
     hub.running.stop().await.unwrap();
 }

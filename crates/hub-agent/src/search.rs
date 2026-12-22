@@ -28,26 +28,34 @@ pub struct FoundMemory {
     pub private: bool,
 }
 
-/// Searches what was said in all conversations of the account.
-pub async fn conversations(account: &Account, query: &str, limit: usize) -> sqlx::Result<Vec<Found>> {
+/// Searches what was said in all conversations of the account, or in all but one.
+pub async fn conversations(
+    account: &Account,
+    query: &str,
+    except: Option<Uuid>,
+    limit: usize,
+) -> sqlx::Result<Vec<Found>> {
     let pool = &account.books.pool;
     let words: Vec<(Uuid, String)> = sqlx::query_as(
         "select id, ts_headline('simple', left(text, 200000), q, 'StartSel=\"\", StopSel=\"\", MaxWords=90, MinWords=40, MaxFragments=2')
-         from entries, to_tsquery('simple', $1) q where search @@ q order by ts_rank_cd(search, q) desc, id desc limit $2",
+         from entries, to_tsquery('simple', $1) q
+         where search @@ q and conversation_id is distinct from $3 order by ts_rank_cd(search, q) desc, id desc limit $2",
     )
     .bind(any_word(query))
     .bind(CANDIDATES)
+    .bind(except)
     .fetch_all(pool)
     .await?;
     let meaning = by_meaning(account, query, "entry_id").await?;
     let texts: HashMap<_, _> = meaning.iter().chain(&words).cloned().collect();
-    let best = merge([words, meaning].map(|list| list.into_iter().map(|(id, _)| id).collect()), limit);
+    let best = merge([words, meaning].map(|list| list.into_iter().map(|(id, _)| id).collect()), limit * 2);
 
     let rows: Vec<(Uuid, Uuid, String, SqlTimestamp)> = sqlx::query_as(
         "select e.id, c.id, c.title, e.created_at from entries e join conversations c on c.id = e.conversation_id
-         where e.id = any($1)",
+         where e.id = any($1) and c.id is distinct from $2 and c.kind <> 'tidying'",
     )
     .bind(&best)
+    .bind(except)
     .fetch_all(pool)
     .await?;
     let mut found: Vec<_> = rows
@@ -61,6 +69,7 @@ pub async fn conversations(account: &Account, query: &str, limit: usize) -> sqlx
         })
         .collect();
     found.sort_by_key(|found| best.iter().position(|id| *id == found.entry));
+    found.truncate(limit);
     Ok(found)
 }
 

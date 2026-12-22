@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use crate::{
     Agents,
-    account::Account,
+    account::{self, Account},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
     context, pages, search, settings, show, tidy, timer, work,
 };
@@ -206,16 +206,15 @@ fn own_computer(mine: &Mine, computer: Computer) -> Result<Computer, ApiError> {
 }
 
 async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDetails> {
-    let talk = mine.talk(id).await?;
-    let (account, books) = (&mine.account, &mine.account.books);
-    let calls = books.calls(id).await?;
-    let open = calls.iter().filter(|call| call.state != CallState::Done);
+    let account = &mine.account;
+    let look = account.books.look_at(id).await?.ok_or_else(ApiError::not_found)?;
+    let open = look.calls.iter().filter(|call| call.state != CallState::Done);
     Ok(Json(ConversationDetails {
-        entries: books.path(talk.head).await?.iter().filter_map(show::entry).collect(),
+        entries: look.path.iter().filter_map(show::entry).collect(),
         calls: open.map(|call| show::call(call, call.waits_for.clone())).collect(),
-        queued: account.queued(id).await?,
+        queued: account::queued(look.letters),
         draft: account.draft(id),
-        conversation: talk.shown,
+        conversation: look.talk.shown,
     }))
 }
 
@@ -506,7 +505,7 @@ struct Wanted {
 
 /// Not a GET, because what people search for does not belong into an address.
 async fn find(mine: Mine, wanted: Sent<Wanted>) -> Reply<Vec<Found>> {
-    Ok(Json(search::conversations(&mine.account, &wanted?.query, 40).await?))
+    Ok(Json(search::conversations(&mine.account, &wanted?.query, None, 40).await?))
 }
 
 // Going back in the private database

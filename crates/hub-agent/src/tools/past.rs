@@ -27,7 +27,15 @@ impl Job for SearchConversations {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let found = search::conversations(&work.account, &input.query, 12).await?;
+        let here = work.talk.shown.id;
+        // What the AI still has in front of it does not have to be found.
+        let was_shortened: bool =
+            sqlx::query_scalar("select exists (select from entries where conversation_id = $1 and kind = 'summary')")
+                .bind(here)
+                .fetch_one(&work.account.books.pool)
+                .await?;
+        let except = (!was_shortened).then_some(here);
+        let found = search::conversations(&work.account, &input.query, except, 12).await?;
         if found.is_empty() {
             return Ok("Nothing found.".into());
         }
@@ -39,7 +47,7 @@ impl Job for SearchConversations {
                 found.conversation, found.title, found.entry, found.text
             )
         });
-        let elsewhere = found.iter().any(|found| found.conversation != work.talk.shown.id);
+        let elsewhere = found.iter().any(|found| found.conversation != here);
         Ok(Output { text: results.collect::<Vec<_>>().join("\n\n"), private: elsewhere })
     }
 }

@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use sqlx::{FromRow, PgConnection, PgPool, types::Json};
+use sqlx::{FromRow, PgConnection, PgExecutor, PgPool, types::Json};
 use uuid::Uuid;
 
 type Result<T> = sqlx::Result<T>;
@@ -295,6 +295,46 @@ impl From<NotificationRow> for Notification {
     }
 }
 
+/// A conversation at one moment.
+pub struct Look {
+    pub talk: Talk,
+    pub path: Vec<Entry>,
+    pub calls: Vec<StoredCall>,
+    pub letters: Vec<Letter>,
+}
+
+async fn talk(from: impl PgExecutor<'_>, id: Uuid) -> Result<Option<Talk>> {
+    let row: Option<TalkRow> =
+        sqlx::query_as("select * from conversations where id = $1").bind(id).fetch_optional(from).await?;
+    Ok(row.map(Talk::from))
+}
+
+async fn path(from: impl PgExecutor<'_>, head: Option<Uuid>) -> Result<Vec<Entry>> {
+    let rows: Vec<(Uuid, SqlTimestamp, Json<Body>)> = sqlx::query_as(
+        "with recursive path as (
+             select id, parent_id, created_at, body, 0 as depth from entries where id = $1
+             union all
+             select e.id, e.parent_id, e.created_at, e.body, p.depth + 1 from entries e join path p on e.id = p.parent_id
+         ) select id, created_at, body from path order by depth desc",
+    )
+    .bind(head)
+    .fetch_all(from)
+    .await?;
+    Ok(rows.into_iter().map(|(id, at, body)| Entry { id, created_at: at.to_jiff(), body: body.0 }).collect())
+}
+
+async fn calls(from: impl PgExecutor<'_>, talk: Uuid) -> Result<Vec<StoredCall>> {
+    let rows: Vec<CallRow> = sqlx::query_as("select * from calls where conversation_id = $1 order by position, id")
+        .bind(talk)
+        .fetch_all(from)
+        .await?;
+    Ok(rows.into_iter().map(StoredCall::from).collect())
+}
+
+async fn letters(from: impl PgExecutor<'_>, talk: Uuid) -> Result<Vec<Letter>> {
+    sqlx::query_as("select * from inbox where conversation_id = $1 order by id").bind(talk).fetch_all(from).await
+}
+
 impl Books {
     pub async fn open(pool: PgPool) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
@@ -311,9 +351,18 @@ impl Books {
     }
 
     pub async fn talk(&self, id: Uuid) -> Result<Option<Talk>> {
-        let row: Option<TalkRow> =
-            sqlx::query_as("select * from conversations where id = $1").bind(id).fetch_optional(&self.pool).await?;
-        Ok(row.map(Talk::from))
+        talk(&self.pool, id).await
+    }
+
+    /// Everything about a conversation as it was at one moment. Reading one part after the other could catch it
+    /// between two steps, looking finished when it has not even started.
+    pub async fn look_at(&self, id: Uuid) -> Result<Option<Look>> {
+        let mut tx = self.pool.begin_with("begin isolation level repeatable read read only").await?;
+        let Some(talk) = talk(&mut *tx, id).await? else { return Ok(None) };
+        let path = path(&mut *tx, talk.head).await?;
+        let calls = calls(&mut *tx, id).await?;
+        let letters = letters(&mut *tx, id).await?;
+        Ok(Some(Look { talk, path, calls, letters }))
     }
 
     pub async fn new_talk(
@@ -362,17 +411,7 @@ impl Books {
 
     /// Everything that leads to this entry, oldest first.
     pub async fn path(&self, head: Option<Uuid>) -> Result<Vec<Entry>> {
-        let rows: Vec<(Uuid, SqlTimestamp, Json<Body>)> = sqlx::query_as(
-            "with recursive path as (
-                 select id, parent_id, created_at, body, 0 as depth from entries where id = $1
-                 union all
-                 select e.id, e.parent_id, e.created_at, e.body, p.depth + 1 from entries e join path p on e.id = p.parent_id
-             ) select id, created_at, body from path order by depth desc",
-        )
-        .bind(head)
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows.into_iter().map(|(id, at, body)| Entry { id, created_at: at.to_jiff(), body: body.0 }).collect())
+        path(&self.pool, head).await
     }
 
     /// Adds entries at the end of a conversation.
@@ -472,11 +511,7 @@ impl Books {
     // Calls
 
     pub async fn calls(&self, talk: Uuid) -> Result<Vec<StoredCall>> {
-        let rows: Vec<CallRow> = sqlx::query_as("select * from calls where conversation_id = $1 order by position, id")
-            .bind(talk)
-            .fetch_all(&self.pool)
-            .await?;
-        Ok(rows.into_iter().map(StoredCall::from).collect())
+        calls(&self.pool, talk).await
     }
 
     pub async fn call(&self, id: Uuid) -> Result<Option<StoredCall>> {
@@ -541,10 +576,7 @@ impl Books {
     // Inbox
 
     pub async fn letters(&self, talk: Uuid) -> Result<Vec<Letter>> {
-        sqlx::query_as("select * from inbox where conversation_id = $1 order by id")
-            .bind(talk)
-            .fetch_all(&self.pool)
-            .await
+        letters(&self.pool, talk).await
     }
 
     pub async fn post(connection: &mut PgConnection, talk: Uuid, letter: &NewLetter) -> Result<Uuid> {

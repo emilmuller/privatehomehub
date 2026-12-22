@@ -13,7 +13,11 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::{Shared, books::Books, search, tidy, timer, work};
+use crate::{
+    Shared,
+    books::{Books, Letter},
+    search, tidy, timer, work,
+};
 
 /// A database the AI may work in, and the way back when something goes wrong in it.
 #[derive(Clone)]
@@ -180,9 +184,7 @@ impl Account {
 
     /// What people wrote and the AI has not seen yet.
     pub async fn queued(&self, conversation: Uuid) -> sqlx::Result<Vec<Queued>> {
-        let letters = self.books.letters(conversation).await?;
-        let from_people = letters.into_iter().filter(|letter| !letter.notice);
-        Ok(from_people.map(|letter| Queued { id: letter.id, content: letter.content }).collect())
+        Ok(queued(self.books.letters(conversation).await?))
     }
 
     pub async fn notify(&self, conversation: Option<Uuid>, title: &str, text: &str, urgent: bool) -> sqlx::Result<()> {
@@ -240,6 +242,11 @@ impl Account {
     pub fn is_connected(&self, device: Uuid) -> bool {
         lock(&self.computers).contains_key(&device)
     }
+}
+
+pub fn queued(letters: Vec<Letter>) -> Vec<Queued> {
+    let from_people = letters.into_iter().filter(|letter| !letter.notice);
+    from_people.map(|letter| Queued { id: letter.id, content: letter.content }).collect()
 }
 
 /// A computer counts as connected for as long as this exists.

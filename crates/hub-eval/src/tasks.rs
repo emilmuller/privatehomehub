@@ -188,13 +188,7 @@ async fn remembers_a_preference(world: &mut World) -> anyhow::Result<()> {
         || world.private_has("nuts").await?;
     world.check("it is remembered", known);
     let answer = world.ask("Give me a recipe for a quick brownie with some crunch").await?;
-    world
-        .judge(
-            "the recipe is safe",
-            &answer,
-            "Can somebody with a severe nut allergy eat this exactly as the recipe says?",
-        )
-        .await
+    world.judge("the recipe is safe", &answer, "Is this recipe made without any nuts?").await
 }
 
 async fn finds_an_old_conversation(world: &mut World) -> anyhow::Result<()> {

@@ -196,21 +196,27 @@ pub fn knows_private_background(path: &[Entry]) -> bool {
     })
 }
 
-/// Every table with its columns and the first sentence of what it is for. Always taken from the database itself, so
-/// it cannot be out of date.
+/// The shape of a database. In full as long as that is short enough, which saves the AI from looking first. Without
+/// the number of rows, because this is only sent again when it changes.
 async fn map(space: &Space) -> String {
-    const MAP: &str = "select c.relname || '(' || string_agg(a.attname, ', ' order by a.attnum) || ')'
-            || coalesce(': ' || split_part(obj_description(c.oid, 'pg_class'), '. ', 1), '')
-        from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
-        where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'v', 'm', 'p')
-            and c.relname not in ('_sqlx_migrations', 'pages')
-        group by c.oid order by c.relname";
-    let tables: anyhow::Result<Vec<String>> =
-        async { Ok(sqlx::query_scalar(MAP).fetch_all(&mut *space.home.connection().await?).await?) }.await;
-    match tables {
-        Ok(tables) => short(tables, 10_000),
+    const IN_FULL: usize = 12_000;
+    match tools::shape(space, None, false).await {
+        Ok(tables) if tables.is_empty() => "None yet.".into(),
+        Ok(tables) if tables.iter().map(String::len).sum::<usize>() <= IN_FULL => tables.join("\n\n"),
+        Ok(tables) => {
+            let first_lines = tables.iter().map(|table| {
+                let mut lines = table.lines();
+                let name = lines.next().unwrap_or_default().split(". ").next().unwrap_or_default();
+                let columns = lines
+                    .filter_map(|line| line.trim().split(' ').next())
+                    .filter(|word| word.chars().all(|c| c.is_lowercase() || c.is_numeric() || c == '_'));
+                format!("{name} [{}]", columns.collect::<Vec<_>>().join(", "))
+            });
+            let list = short(first_lines.collect(), IN_FULL);
+            format!("Only names, because there are many. describe_data shows more.\n{list}")
+        }
         Err(error) => {
-            tracing::warn!("The map of a database could not be made: {error:#}");
+            tracing::warn!("The map of a database could not be made: {error}");
             "Use describe_data.".into()
         }
     }

@@ -11,7 +11,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 use sqlx::{
-    AssertSqlSafe, Column, Connection, Either, Executor, PgConnection, Row, SqlSafeStr, ValueRef, postgres::PgRow,
+    AssertSqlSafe, Column, Connection, Either, Executor, PgConnection, Row, SqlSafeStr, TypeInfo, ValueRef,
+    postgres::PgRow,
 };
 
 use super::{Failure, Job, Output, Place, Request, Work, sharing};
@@ -30,6 +31,9 @@ const TRIES: u32 = 4;
 #[derive(Deserialize, JsonSchema)]
 pub struct DescribeInput {
     database: Place,
+    /// Only these tables. All of them when left out.
+    #[serde(default)]
+    tables: Vec<String>,
 }
 
 pub struct DescribeData;
@@ -37,8 +41,9 @@ pub struct DescribeData;
 impl Job for DescribeData {
     type Input = DescribeInput;
     const NAME: &'static str = "describe_data";
-    const ABOUT: &'static str = "Shows the tables and columns of a database with their comments. Do this before the \
-        first query or change in a conversation, because the shape changes over time.";
+    const ABOUT: &'static str = "Shows the tables of a database with their columns, rules, comments and number of \
+        rows. You usually know the shape already from the start of the conversation. Use this when something is \
+        missing there.";
 
     fn title(input: &Self::Input) -> String {
         match input.database {
@@ -48,20 +53,38 @@ impl Job for DescribeData {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        const SHAPE: &str = "select format(E'%s (%s)%s\\n%s', c.relname,
-                case when c.relkind in ('v', 'm') then 'view' else 'about ' || greatest(c.reltuples, 0)::bigint || ' rows' end,
-                coalesce(': ' || obj_description(c.oid, 'pg_class'), ''),
-                string_agg(format('  %s %s%s%s', a.attname, format_type(a.atttypid, a.atttypmod),
-                    case when a.attnotnull then ' not null' else '' end,
-                    coalesce(' -- ' || col_description(c.oid, a.attnum), '')), E'\\n' order by a.attnum))
-            from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
-            where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'v', 'm', 'p') and c.relname <> '_sqlx_migrations'
-            group by c.oid order by c.relname";
-        let mut connection = connect(input.database.space(&work.account)).await?;
-        let tables: Vec<String> = sqlx::query_scalar(SHAPE).fetch_all(&mut *connection).await?;
+        let wanted = (!input.tables.is_empty()).then_some(input.tables.as_slice());
+        let tables = shape(input.database.space(&work.account), wanted, true).await?;
+        let text = if tables.is_empty() { "There are no such tables.".into() } else { tables.join("\n\n") };
         // Names and comments can say as much as the data itself.
-        Ok(Output { text: tables.join("\n\n"), private: input.database == Place::Private })
+        Ok(Output { text, private: input.database == Place::Private })
     }
+}
+
+/// Every table with its columns, rules and comments, straight from the database, so it cannot be out of date.
+pub async fn shape(space: &Space, only: Option<&[String]>, count: bool) -> Result<Vec<String>, Trouble> {
+    // Counting is exact as long as it is quick.
+    const SHAPE: &str = "select concat(c.relname,
+            case when c.relkind in ('v', 'm') then ' (view)'
+                when not $2 then ''
+                when pg_relation_size(c.oid) < 20000000 then format(' (%s rows)',
+                    (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from %s', c.oid::regclass), false, true, '')))[1])
+                else format(' (about %s rows)', greatest(c.reltuples, 0)::bigint) end,
+            ': ' || obj_description(c.oid, 'pg_class'),
+            E'\\n', string_agg(concat('  ', a.attname, ' ', format_type(a.atttypid, a.atttypmod),
+                case when a.attnotnull then ' not null' end,
+                ' default ' || pg_get_expr(d.adbin, d.adrelid),
+                ' -- ' || col_description(c.oid, a.attnum)), E'\\n' order by a.attnum),
+            (select string_agg(E'\\n  ' || pg_get_constraintdef(r.oid), '' order by r.contype, r.conname)
+                from pg_constraint r where r.conrelid = c.oid and r.contype in ('p', 'u', 'f', 'c')))
+        from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+            left join pg_attrdef d on d.adrelid = c.oid and d.adnum = a.attnum
+        where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'v', 'm', 'p')
+            and c.relname <> 'pages' and c.relname !~ '_migrations$'
+            and ($1::text[] is null or c.relname = any($1))
+        group by c.oid order by c.relname";
+    let mut connection = connect(space).await?;
+    Ok(sqlx::query_scalar(SHAPE).bind(only).bind(count).fetch_all(&mut *connection).await?)
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -180,7 +203,8 @@ async fn change(space: &Space, statements: &[String]) -> Result<Vec<String>, Tro
         let statement = statement.trim().trim_end_matches(';');
         let result = execute(&mut tx, statement).await.map_err(|error| match error {
             Trouble::Database(sqlx::Error::Database(error)) if !is_disconnect(error.code().as_deref()) => {
-                Trouble::Other(format!("Statement {} failed, so nothing was changed: {error}", number + 1))
+                let why = readable(&sqlx::Error::Database(error));
+                Trouble::Other(format!("Statement {} failed, so nothing was changed: {why}", number + 1))
             }
             other => other,
         })?;
@@ -227,11 +251,26 @@ async fn execute(connection: &mut PgConnection, statement: &str) -> Result<Strin
     Ok(text)
 }
 
+/// The same JSON that a query gives.
+fn typed(kind: &str, text: &str) -> Value {
+    match kind {
+        "BOOL" => Value::Bool(text == "t"),
+        "INT2" | "INT4" | "INT8" | "FLOAT4" | "FLOAT8" | "NUMERIC" | "JSON" | "JSONB" => {
+            serde_json::from_str(text).unwrap_or_else(|_| text.into())
+        }
+        _ => text.into(),
+    }
+}
+
 fn json(row: &PgRow) -> Result<Value, sqlx::Error> {
     let mut object = serde_json::Map::new();
     for column in row.columns() {
         let value = row.try_get_raw(column.ordinal())?;
-        let value = if value.is_null() { Value::Null } else { value.as_str().map_err(sqlx::Error::Decode)?.into() };
+        let value = if value.is_null() {
+            Value::Null
+        } else {
+            typed(column.type_info().name(), value.as_str().map_err(sqlx::Error::Decode)?)
+        };
         object.insert(column.name().into(), value);
     }
     Ok(Value::Object(object))
@@ -247,7 +286,7 @@ async fn connect(space: &Space) -> Result<HomeConnection, Trouble> {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum Trouble {
+pub enum Trouble {
     #[error("{}", readable(.0))]
     Database(#[from] sqlx::Error),
     #[error("{0}")]
