@@ -76,7 +76,7 @@ fn bars_never_overlap() {
 }
 
 #[test]
-fn what_overlaps_is_side_by_side() {
+fn what_overlaps_stays_readable() {
     let all = [
         timed("2027-05-04T09:00", "2027-05-04T12:00"),
         timed("2027-05-04T09:00", "2027-05-04T10:00"),
@@ -89,15 +89,18 @@ fn what_overlaps_is_side_by_side() {
     let found = blocks(all.iter().enumerate(), date(2027, 5, 4), &zone());
     let of = |index| {
         let block = found.iter().find(|block| block.index == index).unwrap();
-        ((block.left * 3.0).round() as i32, (block.width * 3.0).round() as i32)
+        ((block.left * 100.0).round() as i32, (block.width * 100.0).round() as i32, block.on_top)
     };
-    // The one at ten grows into the column of the one at half past nine, which is over by then.
-    assert_eq!([of(0), of(1), of(2), of(3), of(4), of(5)], [(0, 1), (1, 1), (1, 2), (2, 1), (0, 3), (0, 3)]);
+    // Three begin at about nine. The one at ten lies on the long one, and leaves its edge free.
+    assert_eq!([of(0), of(1), of(3)], [(0, 33, false), (33, 33, false), (67, 33, false)]);
+    assert_eq!([of(2), of(4), of(5)], [(16, 84, true), (0, 100, false), (0, 100, false)]);
     assert_eq!(found.len(), 6);
     for (n, a) in found.iter().enumerate() {
         for b in &found[n + 1..] {
             let apart = a.top + a.height <= b.top + 1e-6 || b.top + b.height <= a.top + 1e-6;
-            assert!(apart || a.left + a.width <= b.left + 1e-6 || b.left + b.width <= a.left + 1e-6);
+            let beside = a.left + a.width <= b.left + 1e-6 || b.left + b.width <= a.left + 1e-6;
+            let name_shows = b.top - a.top >= 0.75 / 24.0 - 1e-6;
+            assert!(apart || beside || (b.on_top && name_shows && b.left > a.left));
         }
     }
     // The night shift goes on the next morning.

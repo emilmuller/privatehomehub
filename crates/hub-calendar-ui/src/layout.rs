@@ -87,13 +87,23 @@ pub struct Block {
     pub height: f32,
     pub left: f32,
     pub width: f32,
+    /// Whether it lies on top of one that began earlier.
+    pub on_top: bool,
 }
+
+/// How much later something has to begin to lie on top of another. The name of the lower one stays readable.
+const NAME: f32 = 45.0 / MINUTES;
+/// How much of a lower one still shows on its left.
+const EDGE: f32 = 0.16;
+/// Where the ones on top begin at the latest, however many lie on each other.
+const DEEPEST: f32 = 0.6;
 
 /// Shorter events are drawn as if they took this long, because nobody could read or hit them otherwise.
 const SHORTEST: f32 = 20.0 / MINUTES;
 const MINUTES: f32 = 24.0 * 60.0;
 
-/// Puts what overlaps next to each other, and lets everything grow into the space that is left on its right.
+/// Puts what begins at about the same time next to each other. What begins later lies on top of what is still going on,
+/// a bit to the right, so that everything stays wide enough to read.
 ///
 /// Positions follow what clocks show, so on the two days a year when clocks change, 9 o'clock is where it always is.
 pub fn blocks<'a>(
@@ -124,23 +134,26 @@ pub fn blocks<'a>(
     let mut rest = &found[..];
     while !rest.is_empty() {
         // Everything that overlaps, directly or through others, shares the width.
-        let mut end = rest[0].2;
+        let (first, mut end) = (rest[0].1, rest[0].2);
         let size = 1 + rest[1..]
             .iter()
             .take_while(|(_, top, bottom)| {
-                let joins = *top < end;
+                let joins = *top < end && *top < first + NAME - 1e-6;
                 end = end.max(if joins { *bottom } else { end });
                 joins
             })
             .count();
         let group;
         (group, rest) = rest.split_at(size);
-        side_by_side(group, &mut blocks);
+        let below = |block: &&Block| group.iter().any(|(_, top, _)| block.top + block.height > *top + 1e-6);
+        let left = blocks.iter().filter(below).map(|block| (block.left + EDGE).min(DEEPEST)).reduce(f32::max);
+        side_by_side(group, left, &mut blocks);
     }
     blocks
 }
 
-fn side_by_side(group: &[(usize, f32, f32)], blocks: &mut Vec<Block>) {
+/// `on_top` is where they begin when they lie on others.
+fn side_by_side(group: &[(usize, f32, f32)], on_top: Option<f32>, blocks: &mut Vec<Block>) {
     let mut columns: Vec<Vec<(f32, f32)>> = Vec::new();
     let mut places = Vec::new();
     for &(_, top, bottom) in group {
@@ -152,7 +165,8 @@ fn side_by_side(group: &[(usize, f32, f32)], blocks: &mut Vec<Block>) {
         columns[column].push((top, bottom));
         places.push(column);
     }
-    let width = 1.0 / columns.len() as f32;
+    let from = on_top.unwrap_or(0.0);
+    let width = (1.0 - from) / columns.len() as f32;
     for (&(index, top, bottom), column) in group.iter().zip(places) {
         let is_free = |other: &&Vec<(f32, f32)>| other.iter().all(|(from, to)| *to <= top || *from >= bottom);
         let wide = 1 + columns[column + 1..].iter().take_while(is_free).count();
@@ -160,8 +174,9 @@ fn side_by_side(group: &[(usize, f32, f32)], blocks: &mut Vec<Block>) {
             index,
             top,
             height: bottom - top,
-            left: column as f32 * width,
+            left: from + column as f32 * width,
             width: wide as f32 * width,
+            on_top: on_top.is_some(),
         });
     }
 }

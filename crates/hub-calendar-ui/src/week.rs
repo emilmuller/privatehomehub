@@ -1,5 +1,5 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, SharedString, Window, div, px, relative};
+use gpui_kit::{AnyElement, Context, MouseButton, SharedString, Window, div, px, relative};
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
 use hub_ui::{ActiveStyle, StyledText, glass, region};
 use jiff::civil::{Date, Time};
@@ -8,6 +8,7 @@ use crate::{
     layout::{self, Block},
     month::{Dragged, event},
     page::{CalendarPage, Tints, View},
+    pull::{self, Pull},
     sky::Daylight,
     words,
 };
@@ -25,7 +26,10 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
     let c = &style.colors;
     let (from, to) = page.range();
     let count = (to - from).get_days() as usize;
-    let visible = page.visible();
+    let mut visible = page.visible();
+    if let Some(pull) = &page.pull {
+        pull.show(&mut visible, &page.zone);
+    }
     let tints = page.tints(cx);
 
     let mut long: Vec<(usize, Date, Date)> = visible
@@ -102,7 +106,15 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
                 .children(days.iter().map(|day| heading(page, *day, cx)).collect::<Vec<_>>()),
         )
         .child(strip.border_b_1().border_color(c.divider))
-        .child(div().id("hours").flex_1().min_h_0().overflow_y_scroll().track_scroll(&page.hours).child(grid))
+        .child(
+            div()
+                .id("hours")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&page.hours)
+                .child(pull::follow(grid.id("pull"), cx)),
+        )
         .into_any_element()
 }
 
@@ -252,6 +264,7 @@ fn column(
             .when(half % 2 == 0 && half > 0, |this| this.border_t_1().border_color(c.divider))
             .hover(|this| this.bg(c.subtle_hover))
             .on_click(cx.listener(move |this, _, window, cx| this.new_event(time, false, window, cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.pull = Some(Pull::new_event(time))))
             .drag_over::<Dragged>(move |this, _, _, _| this.bg(highlight))
             .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
                 this.move_to(&dragged.0, time, window, cx);
@@ -261,7 +274,7 @@ fn column(
     let slots: Vec<AnyElement> = slots.collect();
     let blocks = layout::blocks(visible.iter().enumerate(), day, &page.zone);
     let blocks: Vec<AnyElement> =
-        blocks.into_iter().map(|block| draw_block(page, &visible[block.index], block, tints, cx)).collect();
+        blocks.into_iter().map(|block| draw_block(page, day, &visible[block.index], block, tints, cx)).collect();
     let now = (f32::from(page.now.hour()) + f32::from(page.now.minute()) / 60.) * HOUR;
 
     div()
@@ -276,6 +289,7 @@ fn column(
         .child(page.sky.on(day, &page.zone, cx).shade(night))
         .children(slots)
         .child(div().absolute().top_0().bottom_0().left(px(2.)).right(px(8.)).children(blocks))
+        .children(page.pull.as_ref().and_then(|pull| pull.draw(day, cx)))
         .when(day == page.today, |this| {
             this.child(
                 div()
@@ -293,6 +307,7 @@ fn column(
 
 fn draw_block(
     page: &CalendarPage,
+    day: Date,
     occurrence: &Occurrence,
     block: Block,
     tints: &Tints,
@@ -308,10 +323,33 @@ fn draw_block(
     let wide = width > ROOM_FOR_ENDS;
     // Words are never broken into pieces. In a narrow block the end of the line is cut off instead.
     let longest = occurrence.title.split_whitespace().map(|word| word.chars().count()).max().unwrap_or(0);
-    let one_line = height <= 62. || longest as f32 * 7.6 > width - 30.;
+    let words_fit = longest as f32 * 7.6 <= width - 30.;
+    let one_line = height <= 62. || !words_fit;
+    let name_fits_alone = occurrence.title.chars().count() as f32 * 7. < width - 30.;
+    // Where it stands already says when it starts, so the name goes first when there is no room for both.
+    let name_fits = occurrence.title.chars().count() as f32 * 7. < width - 70.;
+    // An hour has room for two lines: a long name gets both.
+    let name_only = height > 40. && height <= 62. && words_fit && !name_fits_alone;
+    let one_line = one_line && !name_only;
+    let pulled = page.pull.as_ref().is_some_and(|pull| pull.stretches(occurrence));
     let time = |moment| region().time(page.zone.to_datetime(moment).time());
     let tentative = occurrence.status == EventStatus::Tentative;
     let radius = px(if style.metrics.control_radius > px(6.) { 8. } else { 5. });
+    let until = pulled.then(|| {
+        div()
+            .absolute()
+            .bottom(px(3.))
+            .right(px(6.))
+            .px(px(6.))
+            .rounded_full()
+            .whitespace_nowrap()
+            .bg(tint.solid)
+            .text_color(tint.on_solid)
+            .text_size(px(11.))
+            .line_height(px(16.))
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .child(time(occurrence.ends_at))
+    });
     let time = div().flex_none().truncate().text_size(px(11.)).line_height(px(15.)).opacity(0.8).child(
         if height > 40. && wide {
             format!("{} to {}", time(occurrence.starts_at), time(occurrence.ends_at))
@@ -344,11 +382,33 @@ fn draw_block(
                 .when(height > 40., |this| this.flex_col().pt(px(5.)))
                 .when(height <= 40., |this| this.items_center().gap(px(6.)))
                 .child(title.when(one_line, |this| this.overflow_hidden().whitespace_nowrap()))
-                .when(width > 44., |this| this.child(time))
+                .when(width > 44. && !name_only && (height > 40. || name_fits), |this| this.child(time))
                 .when(height > 78. && !occurrence.location.is_empty(), |this| {
                     this.child(div().truncate().text_size(px(11.)).opacity(0.8).child(occurrence.location.clone()))
                 }),
-        );
+        )
+        .children(until);
+    // Only where it really ends, which can be on the next day.
+    let ends_here = page.zone.to_datetime(occurrence.ends_at) <= words::days_after(day, 1).at(0, 0, 0, 0);
+    let end = (ends_here && page.is_editable(occurrence)).then(|| {
+        let pulled = occurrence.clone();
+        div()
+            .id(("end", block.index))
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .h(px(8.))
+            .cursor_ns_resize()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    // Not the event as a whole, which would move.
+                    cx.stop_propagation();
+                    this.pull = Some(Pull::end_of(&pulled, day));
+                }),
+            )
+    });
     div()
         .absolute()
         .top(relative(block.top))
@@ -356,6 +416,10 @@ fn draw_block(
         .left(relative(block.left))
         .w(relative(block.width))
         .p(px(1.))
+        // A line around it in the color of the page, like the edge of a card.
+        .when(block.on_top, |this| this.rounded(radius + px(1.)).bg(style.colors.flyout).p(px(1.5)))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(drawn)
+        .children(end)
         .into_any_element()
 }

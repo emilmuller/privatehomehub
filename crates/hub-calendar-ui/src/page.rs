@@ -28,6 +28,7 @@ use crate::{
     layout,
     motion::slide_in,
     next,
+    pull::Pull,
     quick::{Quick, QuickEvent},
     sky::Days,
     tint::Tint,
@@ -99,6 +100,8 @@ pub struct CalendarPage {
     pub sky: Days,
     /// How much room there was for the days when they were last drawn.
     pub room: Rc<Cell<(f32, f32)>>,
+    /// What somebody is drawing over the hours.
+    pub pull: Option<Pull>,
     /// Whether the panel is over the days, in a window without room for both next to each other.
     panel_open: bool,
     quick: Entity<Quick>,
@@ -170,6 +173,7 @@ impl CalendarPage {
             hours,
             sky: Days::default(),
             room: Rc::new(Cell::new((620., 520.))),
+            pull: None,
             panel_open: false,
             quick,
             focus,
@@ -380,6 +384,13 @@ impl CalendarPage {
         self.edit_new(crate::editor::empty(calendar, when), window, cx);
     }
 
+    /// Opens an empty event for the time that was drawn.
+    pub fn new_event_until(&mut self, start: DateTime, end: DateTime, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(calendar) = self.default_calendar() else { return };
+        let when = When::Times { start, end, time_zone: hub_client::time_zone(), end_time_zone: None };
+        self.edit_new(crate::editor::empty(calendar, when), window, cx);
+    }
+
     fn new_event_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hour = if self.day == self.today { (self.now.hour() + 1).min(23) } else { 9 };
         self.new_event(self.day.at(hour, 0, 0, 0), false, window, cx);
@@ -396,6 +407,10 @@ impl CalendarPage {
     /// Moves an event to another day or time, as if it had been edited.
     pub fn move_to(&mut self, moved: &Occurrence, start: DateTime, window: &mut Window, cx: &mut Context<Self>) {
         let when = moved_when(moved, start, &self.zone);
+        self.change_when(moved, when, window, cx);
+    }
+
+    pub fn change_when(&mut self, moved: &Occurrence, when: When, window: &mut Window, cx: &mut Context<Self>) {
         if when == moved.when {
             return;
         }
@@ -705,12 +720,19 @@ fn moved_when(moved: &Occurrence, start: DateTime, zone: &TimeZone) -> When {
 }
 
 fn place(occurrence: &mut Occurrence, when: &When, zone: &TimeZone) {
-    let before = occurrence.when.start();
-    let by = when.start() - before;
-    let shift = |moment| {
-        let shown = zone.to_datetime(moment).saturating_add(by);
-        zone.to_timestamp(shown).unwrap_or(moment)
+    let moment = |clock: DateTime, there: &TimeZone, otherwise| there.to_timestamp(clock).unwrap_or(otherwise);
+    let (starts_at, ends_at) = (occurrence.starts_at, occurrence.ends_at);
+    (occurrence.starts_at, occurrence.ends_at) = match when {
+        When::Days { first, last } => {
+            let after = words::days_after(*last, 1);
+            let midnight = |day: Date| day.to_datetime(jiff::civil::Time::midnight());
+            (moment(midnight(*first), zone, starts_at), moment(midnight(after), zone, ends_at))
+        }
+        When::Times { start, end, time_zone, end_time_zone } => {
+            let named = |name: &str| TimeZone::get(name).unwrap_or_else(|_| zone.clone());
+            let there = named(end_time_zone.as_ref().unwrap_or(time_zone));
+            (moment(*start, &named(time_zone), starts_at), moment(*end, &there, ends_at))
+        }
     };
-    (occurrence.starts_at, occurrence.ends_at) = (shift(occurrence.starts_at), shift(occurrence.ends_at));
     occurrence.when = when.clone();
 }
