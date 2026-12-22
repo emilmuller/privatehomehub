@@ -53,7 +53,11 @@ fn months_show_the_weeks_they_are_in() {
 #[test]
 fn bars_never_overlap() {
     let all = [whole(1, 4), whole(4, 5), whole(5, 20), whole(7, 7), whole(12, 12)];
-    let found = bars(all.iter().enumerate(), date(2027, 5, 3), 7, &zone());
+    let items = all.iter().enumerate().map(|(index, occurrence)| {
+        let (first, last) = days(occurrence, &zone());
+        (index, first, last)
+    });
+    let found = bars(items, date(2027, 5, 3), 7);
     let bar = |index, lane, from, to, continues_before, continues_after| Bar {
         index,
         lane,

@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 hub-protocol = { path = "crates/hub-protocol" }
 hub-calendar = { path = "crates/hub-calendar" }
+hub-calendar-ui = { path = "crates/hub-calendar-ui" }
 hub-dates = { path = "crates/hub-dates" }
 hub-crypto = { path = "crates/hub-crypto" }
 hub-tls = { path = "crates/hub-tls" }

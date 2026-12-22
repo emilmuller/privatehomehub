@@ -1,0 +1,235 @@
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, Context, FontWeight, SharedString, div, px, transparent_black};
+use hub_client::protocol::calendar::{Audience, Calendar, CalendarContent};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, region};
+use jiff::{ToSpan, civil::Date};
+
+use crate::{
+    layout,
+    manage::CalendarEditor,
+    page::{CalendarPage, View},
+    tint::Tint,
+    words,
+};
+
+/// The panel on the right: a small month to get around quickly, and the calendars.
+pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let of = |wanted: fn(&Calendar) -> bool| page.calendars.iter().filter(move |calendar| wanted(calendar));
+    let is_combined = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Combined { .. });
+    let family: Vec<_> = of(|calendar| calendar.audience == Audience::Family).filter(|c| !is_combined(c)).collect();
+    let mine: Vec<_> = of(|calendar| calendar.audience == Audience::OnlyMe).filter(|c| !is_combined(c)).collect();
+    let combined: Vec<_> = of(|_| true).filter(|c| is_combined(c)).collect();
+    let mut groups: Vec<AnyElement> = Vec::new();
+    for (name, icon, list) in
+        [("Family", Icon::People, family), ("Only you", Icon::Lock, mine), ("Combined", Icon::Eye, combined)]
+    {
+        if list.is_empty() {
+            continue;
+        }
+        let rows: Vec<AnyElement> = list.into_iter().map(|calendar| row(page, calendar, cx)).collect();
+        groups.push(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .px(px(8.))
+                        .pb(px(4.))
+                        .text_caption(&style)
+                        .child(icon.size(px(12.)))
+                        .child(name),
+                )
+                .children(rows)
+                .into_any_element(),
+        );
+    }
+    div()
+        .id("calendar-side")
+        .flex_none()
+        .w(px(264.))
+        .h_full()
+        .overflow_y_scroll()
+        .border_l_1()
+        .border_color(c.divider)
+        .px(px(16.))
+        .py(px(18.))
+        .flex()
+        .flex_col()
+        .gap(px(18.))
+        .child(small_month(page, cx))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .pl(px(8.))
+                .child(div().flex_1().text_strong(&style).child("Calendars"))
+                .child(Button::icon_only("add-calendar", Icon::Add, "Add a calendar").on_click(
+                    cx.listener(|this, _, window, cx| CalendarEditor::open(None, this.known(cx), window, cx)),
+                )),
+        )
+        .children(groups)
+        .into_any_element()
+}
+
+fn small_month(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let first = region().first_weekday;
+    let start = layout::week_start(page.small, first);
+    let (from, to) = page.range();
+    let highlights = matches!(page.view, View::Week | View::Day);
+    let turn = |id, icon, name, by: i32| {
+        Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| {
+            this.small = this.small.saturating_add(by.months());
+            cx.notify();
+        }))
+    };
+    let back = turn("small-back", Icon::ChevronLeft, "Previous month", -1);
+    let on = turn("small-on", Icon::ChevronRight, "Next month", 1);
+    let names = (0..7).map(|day| {
+        let name = words::days_after(start, day).strftime("%a").to_string();
+        div().flex_1().text_center().child(name.chars().take(2).collect::<String>())
+    });
+    // Always six weeks, so that nothing below it jumps.
+    let weeks = (0..6).map(|week| {
+        let days = (0..7).map(|day| {
+            let day = words::days_after(start, week * 7 + day);
+            small_day(page, day, highlights && from <= day && day < to, cx)
+        });
+        div().flex().h(px(30.)).children(days.collect::<Vec<_>>())
+    });
+    let weeks: Vec<_> = weeks.collect();
+    div()
+        .flex()
+        .flex_none()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .pl(px(8.))
+                .pb(px(6.))
+                .child(div().flex_1().text_strong(&style).child(page.small.strftime("%B %Y").to_string()))
+                .child(back)
+                .child(on),
+        )
+        .child(
+            div()
+                .flex()
+                .pb(px(2.))
+                .text_caption(&style)
+                .text_size(px(11.))
+                .text_color(c.text_tertiary)
+                .children(names.collect::<Vec<_>>()),
+        )
+        .children(weeks)
+        .into_any_element()
+}
+
+fn small_day(page: &CalendarPage, day: Date, inside: bool, cx: &mut Context<CalendarPage>) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let (is_today, picked) = (day == page.today, day == page.day);
+    let outside = day.month() != page.small.month();
+    div()
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(if inside { c.accent.opacity(0.10) } else { transparent_black() })
+        .child(
+            div()
+                .id(SharedString::from(format!("small-{day}")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .rounded_full()
+                .text_size(px(12.))
+                .text_color(match (is_today, outside) {
+                    (true, _) => c.on_accent,
+                    (_, true) => c.text_disabled,
+                    _ => c.text,
+                })
+                .border_1()
+                .border_color(if picked && !is_today { c.accent } else { transparent_black() })
+                .when(is_today, |this| this.bg(c.accent).font_weight(FontWeight::SEMIBOLD))
+                .when(!is_today, |this| this.hover(|this| this.bg(c.subtle_hover)))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.go(day, cx)))
+                .child(day.day().to_string()),
+        )
+        .into_any_element()
+}
+
+fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let id = calendar.id;
+    let tint = Tint::of(&calendar.details.color, &style);
+    let combined = matches!(calendar.details.content, CalendarContent::Combined { .. });
+    let on = if combined { page.only == Some(id) } else { page.shown().contains(&id) };
+    let group = SharedString::from(format!("calendar-{id}"));
+    let mark = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(18.))
+        .rounded(px(if combined { 9. } else { 5. }))
+        .border_2()
+        .border_color(tint.solid)
+        .bg(if on { tint.solid } else { transparent_black() })
+        .when(on, |this| this.child(Icon::Check.size(px(11.)).text_color(tint.on_solid)));
+    let edited = calendar.clone();
+    div()
+        .id(SharedString::from(format!("row-{id}")))
+        .group(group.clone())
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .h(px(34.))
+        .pl(px(8.))
+        .pr(px(2.))
+        .rounded(style.metrics.control_radius)
+        .hover(|this| this.bg(c.subtle_hover))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if combined {
+                this.only = if this.only == Some(id) { None } else { Some(id) };
+            } else {
+                // Picking among all calendars ends looking at a single one.
+                this.only = None;
+                if !this.hidden.remove(&id) {
+                    this.hidden.insert(id);
+                }
+            }
+            this.keep(cx);
+            cx.notify();
+        }))
+        .child(mark)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_body(&style)
+                .when(!on, |this| this.text_color(c.text_secondary))
+                .child(calendar.details.name.clone()),
+        )
+        .child(div().invisible().group_hover(group, |this| this.visible()).child(
+            Button::icon_only(SharedString::from(format!("edit-{id}")), Icon::More, "Change this calendar").on_click(
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    CalendarEditor::open(Some(edited.clone()), this.known(cx), window, cx);
+                }),
+            ),
+        ))
+        .into_any_element()
+}

@@ -1,0 +1,319 @@
+use std::rc::Rc;
+
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Window, deferred, div, px};
+use hub_app::{Account, failure, online};
+use hub_client::protocol::calendar::*;
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, progress_ring, region};
+use jiff::{ZonedDateTime, tz::TimeZone};
+use uuid::Uuid;
+
+use crate::{motion::drop_in, tint::Tint, words};
+
+pub enum QuickEvent {
+    Added(Box<Event>),
+    /// Somebody wants to look at the rest before it is saved.
+    Edit(Box<EventDetails>),
+}
+
+/// Adds an event from a sentence. What it understands is shown while you type.
+pub struct Quick {
+    text: Entity<InputState>,
+    calendars: Rc<Vec<Calendar>>,
+    /// Where events go, if somebody picked one.
+    calendar: Option<Uuid>,
+    draft: Option<EventDraft>,
+    asked: u64,
+    saving: bool,
+    trouble: Option<SharedString>,
+}
+
+impl EventEmitter<QuickEvent> for Quick {}
+
+impl Quick {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let text = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Type what's happening: Swimming with Emma every Tuesday at 5pm until June")
+        });
+        cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => this.read(cx),
+            InputEvent::PressEnter { .. } => this.add(window, cx),
+            _ => {}
+        })
+        .detach();
+        Self { text, calendars: Rc::default(), calendar: None, draft: None, asked: 0, saving: false, trouble: None }
+    }
+
+    pub fn set_calendars(&mut self, calendars: Rc<Vec<Calendar>>, _: TimeZone, cx: &mut Context<Self>) {
+        self.calendars = calendars;
+        cx.notify();
+    }
+
+    fn read(&mut self, cx: &mut Context<Self>) {
+        self.asked += 1;
+        self.trouble = None;
+        let asked = self.asked;
+        let text = self.text.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            self.draft = None;
+            cx.notify();
+            return;
+        }
+        let typed = ReadText {
+            text,
+            now: ZonedDateTime::now().datetime(),
+            time_zone: hub_client::time_zone(),
+            clock_24: region().clock_24,
+        };
+        let session = Account::session(cx);
+        let call = online(cx, async move { session.read_event(&typed).await });
+        cx.spawn(async move |this, cx| {
+            let answer = call.await;
+            this.update(cx, |this, cx| {
+                if this.asked != asked {
+                    return;
+                }
+                match answer {
+                    Ok(draft) => this.draft = Some(draft),
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    fn target(&self) -> Option<&Calendar> {
+        let mut own = self.calendars.iter().filter(|calendar| calendar.details.content == CalendarContent::Events);
+        own.clone().find(|calendar| Some(calendar.id) == self.calendar).or_else(|| own.next())
+    }
+
+    fn details(&self) -> Option<EventDetails> {
+        let draft = self.draft.clone()?;
+        let mut details = crate::editor::empty(self.target()?.id, draft.when);
+        details.title = draft.title;
+        details.repeat = draft.repeat;
+        details.location = draft.location;
+        details.people = draft.people.into_iter().map(|person| Participant { person, reply: Reply::Waiting }).collect();
+        Some(details)
+    }
+
+    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.asked += 1;
+        self.draft = None;
+        self.trouble = None;
+        self.text.update(cx, |text, cx| text.set_value("", window, cx));
+        cx.notify();
+    }
+
+    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(details) = self.details().filter(|_| !self.saving) else { return };
+        if details.title.is_empty() {
+            self.trouble = Some("What is it called?".into());
+            cx.notify();
+            return;
+        }
+        self.saving = true;
+        let session = Account::session(cx);
+        let call = online(cx, async move { session.add_event(&details).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = call.await;
+            this.update_in(cx, |this, window, cx| {
+                this.saving = false;
+                match answer {
+                    Ok(event) => {
+                        this.clear(window, cx);
+                        cx.emit(QuickEvent::Added(Box::new(event)));
+                    }
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn understood(&self, draft: &EventDraft, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let today = ZonedDateTime::now().date();
+        let part = |icon: Icon, text: String| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(30.))
+                .px(px(11.))
+                .rounded_full()
+                .bg(c.accent.opacity(if style.dark { 0.20 } else { 0.10 }))
+                .text_body(&style)
+                .text_color(c.accent_text)
+                .child(icon.size(px(14.)))
+                .child(text)
+        };
+        let mut parts = vec![part(Icon::Clock, words::when(&draft.when, today)).into_any_element()];
+        parts.extend(draft.repeats.clone().map(|text| part(Icon::Repeat, text).into_any_element()));
+        if !draft.location.is_empty() {
+            parts.push(part(Icon::Place, draft.location.clone()).into_any_element());
+        }
+        if !draft.people.is_empty() {
+            let count = draft.people.len();
+            let words = if count == 1 { "1 person".to_owned() } else { format!("{count} people") };
+            parts.push(part(Icon::Person, words).into_any_element());
+        }
+        let own: Vec<(Uuid, String, Tint)> = self
+            .calendars
+            .iter()
+            .filter(|calendar| calendar.details.content == CalendarContent::Events)
+            .map(|calendar| (calendar.id, calendar.details.name.clone(), Tint::of(&calendar.details.color, &style)))
+            .collect();
+        let target = self.target().map(|calendar| calendar.id);
+        let calendars = own.into_iter().map(|(id, name, tint)| {
+            let picked = target == Some(id);
+            div()
+                .id(SharedString::from(format!("into-{id}")))
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .h(px(28.))
+                .px(px(10.))
+                .rounded_full()
+                .border_1()
+                .border_color(if picked { tint.solid } else { c.control_border })
+                .when(picked, |this| this.bg(tint.solid.opacity(0.16)))
+                .hover(|this| this.bg(c.subtle_hover))
+                .text_caption(&style)
+                .when(picked, |this| this.text_color(c.text))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.calendar = Some(id);
+                    cx.notify();
+                }))
+                .child(div().size(px(8.)).rounded_full().bg(tint.solid))
+                .child(name)
+                .into_any_element()
+        });
+        let calendars: Vec<_> = calendars.collect();
+        let title = if draft.title.is_empty() { "What is it called?".to_owned() } else { draft.title.clone() };
+
+        div()
+            .id("understood")
+            .occlude()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .p(px(16.))
+            .rounded(style.metrics.card_radius)
+            .border_1()
+            .border_color(c.control_border)
+            .bg(c.flyout)
+            .shadow_lg()
+            .child(
+                div()
+                    .text_subtitle(&style)
+                    .truncate()
+                    .when(draft.title.is_empty(), |this| this.text_color(c.text_tertiary))
+                    .child(title),
+            )
+            .child(div().flex().flex_wrap().gap(px(8.)).children(parts))
+            .children(self.trouble.clone().map(|words| div().text_body(&style).text_color(c.critical).child(words)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().flex().flex_1().min_w_0().flex_wrap().gap(px(6.)).children(calendars))
+                    .child(Button::new("more", "More details").kind(hub_ui::Kind::Subtle).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            if let Some(details) = this.details() {
+                                this.clear(window, cx);
+                                cx.emit(QuickEvent::Edit(Box::new(details)));
+                            }
+                        },
+                    )))
+                    .child(
+                        Button::new("add", "Add")
+                            .primary()
+                            .busy(self.saving)
+                            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for Quick {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let height = px(46.);
+        let understood = self.draft.clone().map(|draft| self.understood(&draft, cx));
+        let text = self.text.clone();
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                div()
+                    .id("quick")
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .h(height)
+                    .px(px(16.))
+                    .rounded(height / 2.)
+                    .border_1()
+                    .border_color(if understood.is_some() { c.accent } else { c.control_border })
+                    .bg(c.field)
+                    .on_click(move |_, window, cx: &mut App| text.update(cx, |text, cx| text.focus(window, cx)))
+                    .child(if self.saving {
+                        progress_ring("saving", px(18.), cx).into_any_element()
+                    } else {
+                        Icon::Sparkle.size(px(18.)).text_color(c.accent_text).into_any_element()
+                    })
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.text)
+                                .appearance(false)
+                                .bordered(false)
+                                .focus_bordered(false)
+                                .aria_label("Add an event in your own words")
+                                .px(px(0.))
+                                .text_size(px(15.)),
+                        ),
+                    )
+                    .when(understood.is_some(), |this| {
+                        this.child(
+                            div()
+                                .flex_none()
+                                .px(px(8.))
+                                .py(px(2.))
+                                .rounded(px(5.))
+                                .border_1()
+                                .border_color(c.control_border)
+                                .text_caption(&style)
+                                .child("Enter"),
+                        )
+                    }),
+            )
+            .children(understood.map(|panel| {
+                deferred(
+                    div()
+                        .absolute()
+                        .top(height + px(6.))
+                        .left_0()
+                        .right_0()
+                        .max_w(px(760.))
+                        .child(drop_in("understood-in", panel)),
+                )
+                .with_priority(1)
+            }))
+    }
+}
+
+/// People as small circles.
+pub fn faces(names: impl IntoIterator<Item = String>) -> impl IntoElement {
+    div().flex().gap(px(4.)).children(names.into_iter().map(|name| Avatar::new(name).size(px(24.))).collect::<Vec<_>>())
+}

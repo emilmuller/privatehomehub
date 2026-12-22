@@ -55,19 +55,13 @@ pub struct Bar {
     pub continues_after: bool,
 }
 
-/// Puts occurrences below each other so that none overlap. `count` is how many days are shown. The first ones get the
-/// highest place, so occurrences that are more important or longer should come first.
-pub fn bars<'a>(
-    occurrences: impl IntoIterator<Item = (usize, &'a Occurrence)>,
-    start: Date,
-    count: usize,
-    zone: &TimeZone,
-) -> Vec<Bar> {
+/// Puts things below each other so that none overlap: which one it is, its first day and its last. `count` is how many
+/// days are shown. The first ones get the highest place, so what is more important or longer should come first.
+pub fn bars(items: impl IntoIterator<Item = (usize, Date, Date)>, start: Date, count: usize) -> Vec<Bar> {
     let column = |day: Date| (day - start).get_days();
     let mut taken: Vec<Vec<bool>> = Vec::new();
     let mut bars = Vec::new();
-    for (index, occurrence) in occurrences {
-        let (first, last) = days(occurrence, zone);
+    for (index, first, last) in items {
         let (first, last) = (column(first), column(last));
         if last < 0 || first >= count as i32 {
             continue;

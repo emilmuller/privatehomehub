@@ -4776,8 +4776,13 @@ dependencies = [
 name = "hub-calendar-ui"
 version = "0.1.0"
 dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
  "hub-protocol",
+ "hub-ui",
  "jiff 1.1.1",
+ "tokio",
  "uuid",
 ]
 
@@ -4848,6 +4853,7 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-apps-ui",
+ "hub-calendar-ui",
  "hub-client",
  "hub-ui",
  "jiff 1.1.1",

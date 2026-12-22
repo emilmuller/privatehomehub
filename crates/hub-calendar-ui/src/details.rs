@@ -1,0 +1,229 @@
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
+use hub_app::{Account, Loaded, failure, online};
+use hub_client::protocol::calendar::*;
+use hub_ui::{
+    ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_dialog, region,
+};
+
+use crate::{editor::Editor, page::Known, quick::faces, tint::Tint, words};
+
+/// A closer look at one event, with what can be done about it.
+pub struct Details {
+    occurrence: Occurrence,
+    event: Loaded<Event>,
+    known: Known,
+    editable: bool,
+    /// Asks which ones to delete.
+    deleting: bool,
+    busy: bool,
+    trouble: Option<SharedString>,
+}
+
+impl Details {
+    pub fn open(occurrence: Occurrence, editable: bool, known: Known, window: &mut Window, cx: &mut gpui_kit::App) {
+        let title = occurrence.title.clone();
+        let view = cx.new(|cx: &mut Context<Self>| {
+            if editable && let Some(id) = occurrence.event {
+                let session = Account::session(cx);
+                Loaded::fetch(cx, |this: &mut Self| &mut this.event, async move { session.event(id).await });
+            }
+            Self { occurrence, event: Loaded::Loading, known, editable, deleting: false, busy: false, trouble: None }
+        });
+        open_dialog(title, px(460.), view, None, window, cx);
+    }
+
+    fn repeats(&self) -> bool {
+        self.occurrence.original.is_some()
+    }
+
+    fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(event) = self.event.ready().cloned() else { return };
+        let mut details = event.details.clone();
+        // The form is about the occurrence that was clicked, and not about the first one.
+        details.when = self.occurrence.when.clone();
+        let (known, original) = (self.known.clone(), self.occurrence.original);
+        close_dialog(window, cx);
+        Editor::open(details, Some((event, original)), known, window, cx);
+    }
+
+    fn delete(&mut self, scope: Scope, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.occurrence.event.filter(|_| !self.busy) else { return };
+        self.busy = true;
+        let delete = DeleteEvent { scope, original: self.occurrence.original };
+        let session = Account::session(cx);
+        let call = online(cx, async move { session.delete_event(id, &delete).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = call.await;
+            this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match answer {
+                    Ok(()) => {
+                        this.known.changed(cx);
+                        close_dialog(window, cx);
+                    }
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn facts(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let style = cx.style();
+        let c = &style.colors;
+        let line = |icon: Icon, content: AnyElement| {
+            div()
+                .flex()
+                .gap(px(14.))
+                .child(icon.size(px(16.)).mt(px(2.)).text_color(c.text_secondary))
+                .child(div().flex_1().min_w_0().text_body(&style).child(content))
+                .into_any_element()
+        };
+        let text = |text: String| div().child(text).into_any_element();
+        let o = &self.occurrence;
+        let mut lines = vec![line(Icon::Clock, text(words::when(&o.when, self.known.today)))];
+        if let Some(moment) = o.moment {
+            let shown = self.known.zone.to_datetime(moment);
+            lines.push(line(Icon::Moon, text(format!("Exactly at {}", region().time(shown.time())))));
+        }
+        if let Some(repeats) = self.event.ready().and_then(|event| event.repeats.clone()) {
+            lines.push(line(Icon::Repeat, text(repeats)));
+        }
+        if !o.location.is_empty() {
+            lines.push(line(Icon::Place, text(o.location.clone())));
+        }
+        if !o.people.is_empty() {
+            let names: Vec<String> = o.people.iter().filter_map(|person| self.known.name(person.person)).collect();
+            let content = div().flex().items_center().gap(px(10.)).child(faces(names.clone())).child(names.join(", "));
+            lines.push(line(Icon::People, content.into_any_element()));
+        }
+        if let Some(notes) = self.event.ready().map(|event| &event.details.notes).filter(|notes| !notes.is_empty()) {
+            lines.push(line(Icon::Notes, text(notes.clone())));
+        }
+        if let Some(calendar) = self.known.calendars.iter().find(|calendar| calendar.id == o.calendar) {
+            let dot = div().size(px(10.)).rounded_full().bg(Tint::of(&calendar.details.color, &style).solid);
+            let name = calendar.details.name.clone();
+            let who = if calendar.audience == Audience::OnlyMe {
+                "Only you can see this"
+            } else {
+                "The whole family sees this"
+            };
+            let content = div()
+                .child(div().flex().items_center().gap(px(8.)).child(dot).child(name))
+                .child(div().text_caption(&style).child(who));
+            lines.push(line(Icon::Calendar, content.into_any_element()));
+        }
+        lines
+    }
+}
+
+impl Render for Details {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let facts = self.facts(cx);
+        let buttons = if self.deleting {
+            let labels = ["Only this one", "This and later ones", "All of them"];
+            which("Which ones should go?", labels, Kind::Danger, self.busy, cx, |this, scope, window, cx| {
+                this.delete(scope, window, cx);
+            })
+        } else if self.editable {
+            let ready = self.event.ready().is_some();
+            let delete =
+                Button::new("delete", "Delete").icon(Icon::Delete).kind(Kind::Danger).busy(self.busy).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        if this.repeats() {
+                            this.deleting = true;
+                            cx.notify();
+                        } else {
+                            this.delete(Scope::All, window, cx);
+                        }
+                    }),
+                );
+            let edit = Button::new("edit", "Edit")
+                .primary()
+                .icon(Icon::Edit)
+                .disabled(!ready)
+                .on_click(cx.listener(|this, _, window, cx| this.edit(window, cx)));
+            let close = Button::new("close", "Close").on_click(|_, window, cx| close_dialog(window, cx));
+            dialog_buttons(edit, close, Some(delete.into_any_element()), cx).into_any_element()
+        } else {
+            let close = Button::new("close", "Close").on_click(|_, window, cx| close_dialog(window, cx));
+            dialog_buttons(close, div(), None, cx).into_any_element()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .children(facts)
+            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+            .child(buttons)
+    }
+}
+
+/// Asks which occurrences of a repeating event a change is for.
+pub fn which<V: 'static>(
+    question: &'static str,
+    labels: [&'static str; 3],
+    kind: Kind,
+    busy: bool,
+    cx: &mut Context<V>,
+    on_pick: impl Fn(&mut V, Scope, &mut Window, &mut Context<V>) + Copy + 'static,
+) -> AnyElement {
+    let style = cx.style();
+    let scopes = [Scope::This, Scope::ThisAndLater, Scope::All];
+    let buttons = labels.into_iter().zip(scopes).map(|(label, scope)| {
+        Button::new(label, label)
+            .kind(kind)
+            .disabled(busy)
+            .on_click(cx.listener(move |this, _, window, cx| on_pick(this, scope, window, cx)))
+            .into_any_element()
+    });
+    let buttons: Vec<_> = buttons.collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .pt(px(6.))
+        .child(div().text_strong(&style).child(question))
+        .child(div().flex().flex_wrap().gap(px(8.)).children(buttons))
+        .into_any_element()
+}
+
+/// Asked after a repeating event was dragged somewhere else.
+struct Move {
+    moved: Occurrence,
+    when: When,
+    known: Known,
+}
+
+pub fn ask_which_to_move(moved: Occurrence, when: When, known: Known, window: &mut Window, cx: &mut gpui_kit::App) {
+    let title = format!("Move {}", moved.title);
+    let view = cx.new(|_| Move { moved, when, known });
+    open_dialog(title, px(440.), view, None, window, cx);
+}
+
+impl Render for Move {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let labels = ["Only this one", "This and later ones", "All of them"];
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(div().text_body(&style).child(format!("To {}", words::when(&self.when, self.known.today))))
+            .child(which(
+                "It repeats. Which ones should move?",
+                labels,
+                Kind::Standard,
+                false,
+                cx,
+                |this, scope, window, cx| {
+                    let (moved, when) = (this.moved.clone(), this.when.clone());
+                    let _ = this.known.page.update(cx, |page, cx| page.save_move(moved, when, scope, cx));
+                    close_dialog(window, cx);
+                },
+            ))
+    }
+}

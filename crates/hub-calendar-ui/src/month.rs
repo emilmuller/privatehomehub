@@ -1,0 +1,357 @@
+use std::rc::Rc;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Context, Render, SharedString, Window, div, px, relative};
+use hub_client::protocol::calendar::{EventStatus, Occurrence};
+use hub_ui::{ActiveStyle, StyledText, region};
+use jiff::civil::Date;
+
+use crate::{
+    layout::{self, Bar},
+    page::{CalendarPage, Tints},
+    tint::Tint,
+    words,
+};
+
+/// An event on its way to another day.
+pub struct Dragged(pub Occurrence);
+
+/// What is under the pointer while it is.
+pub struct Ghost {
+    pub title: SharedString,
+    pub tint: Tint,
+}
+
+impl Render for Ghost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        div()
+            .max_w(px(220.))
+            .px(px(10.))
+            .py(px(5.))
+            .rounded(style.metrics.control_radius)
+            .bg(self.tint.solid)
+            .shadow_lg()
+            .text_caption(&style)
+            .text_color(self.tint.on_solid)
+            .truncate()
+            .child(self.title.clone())
+    }
+}
+
+/// How far down the first event of a day is, and how far apart they are.
+const TOP: f32 = 34.;
+const LANE: f32 = 23.;
+const WEEK_NUMBERS: f32 = 30.;
+/// Everything above and below the weeks.
+const AROUND: f32 = 246.;
+
+pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarPage>) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let first = region().first_weekday;
+    let weeks = layout::month_weeks(page.day, first);
+    let height = (f32::from(window.viewport_size().height) - AROUND) / weeks.len() as f32;
+    let lanes = ((height - TOP - 3.) / LANE).floor().max(1.) as usize;
+
+    let mut items: Vec<Item> = page.visible().into_iter().map(|occurrence| Item::new(occurrence, page)).collect();
+    // Bars first and the longest of them on top, then everything with a time.
+    items.sort_by_key(|item| (!item.bar, item.first, std::cmp::Reverse(item.last), item.occurrence.starts_at));
+    let items = Rc::new(items);
+    let tints = page.tints(cx);
+
+    let names = (0..7).map(|day| {
+        let day = words::days_after(weeks[0], day);
+        div().flex_1().min_w_0().px(px(10.)).truncate().child(day.strftime("%A").to_string())
+    });
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .h(px(26.))
+                .pl(px(WEEK_NUMBERS))
+                .text_caption(&style)
+                .children(names.collect::<Vec<_>>()),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .rounded(style.metrics.card_radius)
+                .border_1()
+                .border_color(c.card_border)
+                .bg(c.card)
+                .children(
+                    weeks
+                        .iter()
+                        .enumerate()
+                        .map(|(index, start)| week(page, *start, index == 0, &items, lanes, &tints, cx))
+                        .collect::<Vec<_>>(),
+                ),
+        )
+        .into_any_element()
+}
+
+struct Item {
+    occurrence: Occurrence,
+    first: Date,
+    last: Date,
+    bar: bool,
+}
+
+impl Item {
+    fn new(occurrence: Occurrence, page: &CalendarPage) -> Self {
+        let (first, last) = layout::days(&occurrence, &page.zone);
+        let bar = layout::is_bar(&occurrence);
+        // A party until two in the morning belongs to the evening it starts.
+        Self { last: if bar { last } else { first }, first, bar, occurrence }
+    }
+}
+
+fn week(
+    page: &CalendarPage,
+    start: Date,
+    top: bool,
+    items: &[Item],
+    lanes: usize,
+    tints: &Tints,
+    cx: &mut Context<CalendarPage>,
+) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let bars = layout::bars(items.iter().enumerate().map(|(i, item)| (i, item.first, item.last)), start, 7);
+    let (shown, more) = fit(bars, lanes);
+
+    let mut row =
+        div().relative().flex().flex_1().min_h_0().when(!top, |this| this.border_t_1().border_color(c.divider)).child(
+            div()
+                .flex_none()
+                .w(px(WEEK_NUMBERS))
+                .pt(px(9.))
+                .text_center()
+                .text_caption(&style)
+                .text_size(px(10.5))
+                .text_color(c.text_tertiary)
+                .child(words::week_number(words::days_after(start, 3)).to_string()),
+        );
+    for column in 0..7 {
+        row = row.child(day_cell(page, words::days_after(start, column), cx));
+    }
+    let mut over = div().absolute().top_0().bottom_0().left(px(WEEK_NUMBERS)).right_0();
+    for bar in shown {
+        let item = &items[bar.index];
+        over = over.child(
+            div()
+                .absolute()
+                .top(px(TOP + bar.lane as f32 * LANE))
+                .h(px(LANE - 2.))
+                .left(relative(bar.from as f32 / 7.))
+                .w(relative((bar.to - bar.from + 1) as f32 / 7.))
+                .pl(px(if bar.continues_before { 0. } else { 4. }))
+                .pr(px(if bar.continues_after { 0. } else { 4. }))
+                .child(chip(page, &item.occurrence, item.bar, &bar, tints, start, cx)),
+        );
+    }
+    for (column, count) in more.into_iter().enumerate().filter(|(_, count)| *count > 0) {
+        let day = words::days_after(start, column as i32);
+        over = over.child(
+            div()
+                .absolute()
+                .top(px(TOP + (lanes - 1) as f32 * LANE))
+                .h(px(LANE - 2.))
+                .left(relative(column as f32 / 7.))
+                .w(relative(1. / 7.))
+                .px(px(4.))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("more-{day}")))
+                        .flex()
+                        .items_center()
+                        .h_full()
+                        .px(px(7.))
+                        .rounded(px(4.))
+                        .text_caption(&style)
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .cursor_pointer()
+                        .hover(|this| this.bg(c.subtle_hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_day(day, cx);
+                        }))
+                        .child(format!("{count} more")),
+                ),
+        );
+    }
+    row.child(over).into_any_element()
+}
+
+/// Which bars there is room for, and how many are left out on each day.
+fn fit(bars: Vec<Bar>, lanes: usize) -> (Vec<Bar>, [usize; 7]) {
+    let mut full = [false; 7];
+    for bar in bars.iter().filter(|bar| bar.lane >= lanes) {
+        full[bar.from..=bar.to].fill(true);
+    }
+    let mut more = [0; 7];
+    let shown = bars.into_iter().filter(|bar| {
+        // The last lane of a day that is too full says how many more there are.
+        let fits = bar.lane + 1 < lanes || (bar.lane < lanes && !full[bar.from..=bar.to].contains(&true));
+        if !fits {
+            more[bar.from..=bar.to].iter_mut().for_each(|count| *count += 1);
+        }
+        fits
+    });
+    (shown.collect(), more)
+}
+
+fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let is_today = day == page.today;
+    let outside = day.month() != page.day.month();
+    let weekend = matches!(day.weekday(), jiff::civil::Weekday::Saturday | jiff::civil::Weekday::Sunday);
+    let words = if day.day() == 1 { day.strftime("%-d %b").to_string() } else { day.day().to_string() };
+    let color = match (is_today, outside) {
+        (true, _) => c.on_accent,
+        (_, true) => c.text_disabled,
+        _ => c.text,
+    };
+    let highlight = c.accent.opacity(0.14);
+    div()
+        .id(SharedString::from(format!("day-{day}")))
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .border_l_1()
+        .border_color(c.divider)
+        .when(weekend || outside, |this| this.bg(c.subtle_pressed))
+        .hover(|this| this.bg(c.subtle_hover))
+        .on_click(cx.listener(move |this, _, window, cx| this.new_event(day.at(9, 0, 0, 0), true, window, cx)))
+        .drag_over::<Dragged>(move |this, _, _, _| this.bg(highlight))
+        .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
+            let time = this.zone.to_datetime(dragged.0.starts_at).time();
+            this.move_to(&dragged.0, day.to_datetime(time), window, cx);
+        }))
+        .child(
+            div()
+                .id("number")
+                .flex()
+                .items_center()
+                .justify_center()
+                .h(px(24.))
+                .min_w(px(24.))
+                .mt(px(5.))
+                .ml(px(5.))
+                .px(px(5.))
+                .w_auto()
+                .flex_none()
+                .max_w(px(62.))
+                .rounded_full()
+                .when(words.len() > 2, |this| this.w(px(56.)))
+                .when(words.len() <= 2, |this| this.w(px(24.)).px_0())
+                .text_body(&style)
+                .text_size(px(13.))
+                .text_color(color)
+                .when(is_today, |this| this.bg(c.accent).font_weight(gpui_kit::FontWeight::SEMIBOLD))
+                .when(!is_today, |this| this.hover(|this| this.bg(c.subtle_hover)))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_day(day, cx);
+                }))
+                .child(words),
+        )
+        .into_any_element()
+}
+
+/// One event in the month: filled if it takes whole days, otherwise its time with a dot in front.
+fn chip(
+    page: &CalendarPage,
+    occurrence: &Occurrence,
+    is_bar: bool,
+    bar: &Bar,
+    tints: &Tints,
+    week: Date,
+    cx: &mut Context<CalendarPage>,
+) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let tint = tints.of(occurrence, cx);
+    let over = page.zone.to_datetime(occurrence.ends_at) <= page.now;
+    let radius = px(if style.metrics.control_radius > px(6.) { 6. } else { 4. });
+    let element = event(("event", bar.index), page, occurrence, tint, cx)
+        .id(SharedString::from(format!("event-{week}-{}", bar.index)))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .size_full()
+        .px(px(7.))
+        .overflow_hidden()
+        .text_caption(&style)
+        .when(!bar.continues_before, |this| this.rounded_l(radius))
+        .when(!bar.continues_after, |this| this.rounded_r(radius))
+        .when(over && !is_bar, |this| this.opacity(0.6));
+    if is_bar {
+        return element
+            .bg(tint.solid.opacity(if over { 0.55 } else { 1. }))
+            .text_color(tint.on_solid)
+            .font_weight(gpui_kit::FontWeight::MEDIUM)
+            .hover(|this| this.opacity(0.88))
+            .child(div().truncate().child(occurrence.title.clone()))
+            .into_any_element();
+    }
+    let time = region().time(page.zone.to_datetime(occurrence.starts_at).time());
+    element
+        .hover(|this| this.bg(tint.soft))
+        .child(div().flex_none().size(px(7.)).rounded_full().bg(tint.solid))
+        .child(div().flex_none().text_color(c.text_secondary).child(time))
+        .child(div().min_w_0().truncate().text_color(c.text).child(occurrence.title.clone()))
+        .into_any_element()
+}
+
+/// What every drawing of an event does: open with a click, and move by dragging.
+pub fn event(
+    id: impl Into<gpui_kit::ElementId>,
+    page: &CalendarPage,
+    occurrence: &Occurrence,
+    tint: Tint,
+    cx: &mut Context<CalendarPage>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let opened = occurrence.clone();
+    let title = SharedString::from(occurrence.title.clone());
+    div()
+        .id(id)
+        .aria_label(title.clone())
+        .cursor_pointer()
+        .when(occurrence.status == EventStatus::Cancelled, |this| this.line_through())
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.open(&opened, window, cx);
+        }))
+        .when(page.is_editable(occurrence), |this| {
+            this.on_drag(Dragged(occurrence.clone()), move |_, _, _, cx: &mut App| {
+                let title = title.clone();
+                cx.new(|_| Ghost { title, tint })
+            })
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_days_say_how_many_more() {
+        let bar = |lane, from, to| Bar { index: 0, lane, from, to, continues_before: false, continues_after: false };
+        let (shown, more) = fit(vec![bar(0, 0, 6), bar(1, 0, 1), bar(2, 0, 0), bar(1, 3, 3)], 2);
+        // The one over two days had the last lane, which the first day needs for its count.
+        assert_eq!(shown, [bar(0, 0, 6), bar(1, 3, 3)]);
+        assert_eq!(more, [2, 1, 0, 0, 0, 0, 0]);
+    }
+}
