@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 
-use gpui_kit::component::date_picker::DatePickerState;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -9,8 +8,12 @@ use gpui_kit::{
 use hub_app::{Account, HomeLocation, Loaded, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
-    ActiveStyle, Button, Choice, DateField, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, date_state,
-    dialog_buttons, dialog_content, open_dialog, region,
+    ActiveStyle, Button, Choice, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons,
+    dialog_content, open_dialog, region,
+};
+use jiff::{
+    ToSpan,
+    civil::{Date, Time},
 };
 use uuid::Uuid;
 
@@ -43,7 +46,7 @@ pub struct CalendarEditor {
     search: Entity<InputState>,
     /// For the calendar with birthdays: whose, and when.
     person: Option<usize>,
-    birthday: Entity<DatePickerState>,
+    birthday: Entity<InputState>,
     deleting: bool,
     busy: bool,
     good: Option<SharedString>,
@@ -94,7 +97,7 @@ impl CalendarEditor {
             special: Loaded::Loading,
             search,
             person: None,
-            birthday: date_state(false, window, cx),
+            birthday: cx.new(|cx| InputState::new(window, cx).placeholder("3 May 2014")),
             deleting: false,
             busy: false,
             good: None,
@@ -224,16 +227,41 @@ impl CalendarEditor {
 
     fn save_birthday(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let person = self.person.and_then(|index| self.known.people.get(index)).cloned();
-        let day = self.birthday.read(cx).date_time().start().map(|at| at.date());
-        let (Some(person), Some(day)) = (person, day) else {
-            self.trouble = Some("Pick who, and the day they were born.".into());
+        let text = self.birthday.read(cx).value().trim().to_owned();
+        let Some(person) = person.filter(|_| !text.is_empty()) else {
+            self.trouble = Some("Pick who, and write the day they were born.".into());
             cx.notify();
             return;
         };
+        let today = self.known.today;
+        let typed = ReadText {
+            text,
+            now: today.to_datetime(Time::midnight()),
+            time_zone: hub_client::time_zone(),
+            clock_24: true,
+        };
         let session = Account::session(cx);
-        let words = format!("{} is on the calendar, every year from now on.", person.name);
-        let call = async move { session.set_birthday(person.id, Some(day)).await };
-        self.run(call, move |this, (), _, _| this.good = Some(words.into()), window, cx);
+        let call = async move {
+            let draft = session.read_event(&typed).await?;
+            // Whatever was not understood is still in the title.
+            let day = Some(draft.when.start().date()).filter(|_| draft.title.is_empty());
+            let day = day.and_then(|day| born(day, today));
+            if day.is_some() {
+                session.set_birthday(person.id, day).await?;
+            }
+            Ok((person.name, day))
+        };
+        let done =
+            |this: &mut Self, (name, day): (String, Option<Date>), window: &mut Window, cx: &mut Context<Self>| {
+                let Some(day) = day else {
+                    this.trouble = Some("Write the whole date, with the year, such as 3 May 2014.".into());
+                    return;
+                };
+                this.good = Some(format!("{name}, born on {}, is on the calendar.", day.strftime("%-d %B %Y")).into());
+                this.person = None;
+                this.birthday.update(cx, |birthday, cx| birthday.set_value("", window, cx));
+            };
+        self.run(call, done, window, cx);
     }
 
     fn kinds(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -520,7 +548,7 @@ impl CalendarEditor {
                                 .on_pick(move |index, window, cx| pick(&index, window, cx)),
                         ),
                     )
-                    .child(DateField::new(&self.birthday, "Born on"))
+                    .child(div().flex_1().min_w_0().child(Field::new(&self.birthday, "Born on")))
                     .child(
                         Button::new("save-birthday", "Add")
                             .large()
@@ -644,7 +672,28 @@ impl Render for CalendarEditor {
     }
 }
 
+/// Somebody writes `85`, and it is understood as a year to come.
+fn born(day: Date, today: Date) -> Option<Date> {
+    let day = if day.year() > today.year() + 1 { day.checked_sub(100.years()).ok()? } else { day };
+    (day <= today).then_some(day)
+}
+
 /// The country the family lives in, as two letters.
 fn home_country(cx: &App) -> Option<String> {
     HomeLocation::get(cx)?.country.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::civil::date;
+
+    use super::*;
+
+    #[test]
+    fn nobody_was_born_in_the_future() {
+        let today = date(2026, 12, 23);
+        assert_eq!(born(date(2085, 3, 12), today), Some(date(1985, 3, 12)));
+        assert_eq!(born(date(2014, 5, 3), today), Some(date(2014, 5, 3)));
+        assert_eq!(born(date(2027, 5, 3), today), None);
+    }
 }
