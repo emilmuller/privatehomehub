@@ -30,6 +30,8 @@ pub fn open_dialog(
             .bg(style.colors.flyout)
             .rounded(style.metrics.card_radius)
             .p(px(24.))
+            // Enter belongs to the view, which knows what is filled in and what comes next. It would close this otherwise.
+            .on_ok(|_, _, _| false)
             .title(gpui_kit::div().text_subtitle(&style).child(title.clone()))
             .child(view.clone())
     });
