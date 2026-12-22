@@ -1,0 +1,84 @@
+# text | title | start | end, if it was said | next starts of a repeat | place
+# It is Tuesday, 22 December 2026, half past two. Emma Møller was born on 4 May 2018.
+Dentist tomorrow at 10 | Dentist | 2026-12-23T10:00 | | |
+Dinner at 7 on Saturday | Dinner | 2026-12-26T19:00 | | |
+Parent-teacher meeting 14 January 17:30-18:15 | Parent-teacher meeting | 2027-01-14T17:30 | 2027-01-14T18:15 | |
+Football practice every Monday and Wednesday at 16:00 | Football practice | 2026-12-23T16:00 | | 12-23 12-28 12-30 |
+Vacation 3-17 July | Vacation | 2027-07-03 | 2027-07-17 | |
+Vacation from July 3 to July 17 | Vacation | 2027-07-03 | 2027-07-17 | |
+Trip to Rome 12 Feb - 15 Feb | Trip to Rome | 2027-02-12 | 2027-02-15 | |
+Emma dentist jan 5 9am | Emma dentist | 2027-01-05T09:00 | | |
+Take out the trash every other Thursday | Take out the trash | 2026-12-24 | | 12-24 01-07 01-21 |
+Haircut next Friday 3pm | Haircut | 2027-01-01T15:00 | | |
+Meeting in 2 hours | Meeting | 2026-12-22T16:30 | | |
+Water the plants every 3 days | Water the plants | 2026-12-22 | | 12-22 12-25 12-28 |
+Pick up kids at 15:45 | Pick up kids | 2026-12-22T15:45 | | |
+Movie night Friday 8pm at Cinemaxx | Movie night | 2026-12-25T20:00 | | | Cinemaxx
+Flight to London 6 March 6:40am | Flight to London | 2027-03-06T06:40 | | |
+Yoga Tuesdays and Thursdays 7-8am | Yoga | 2026-12-24T07:00 | 2026-12-24T08:00 | 12-24 12-29 12-31 |
+Pay rent on the 1st of every month | Pay rent | 2027-01-01 | | 01-01 02-01 03-01 |
+Book club first Monday of every month 19:00 | Book club | 2027-01-04T19:00 | | 01-04 02-01 03-01 |
+School starts August 11 | School starts | 2027-08-11 | | |
+Anniversary every year on June 20 | Anniversary | 2027-06-20 | | 06-20 06-20 06-20 |
+Good Friday lunch at grandma's | Good Friday lunch | 2027-03-26T12:00 | | | grandma's
+Fish every Good Friday | Fish | 2027-03-26 | | 03-26 04-14 03-30 |
+Egg hunt the day after Good Friday at 10 | Egg hunt | 2027-03-27T10:00 | | |
+Clean the windows every new moon | Clean the windows | 2027-01-07 | | 01-07 02-06 03-08 |
+Beach walk at the next full moon | Beach walk | 2026-12-24 | | |
+Dinner with friends on Chinese New Year at 18:00 | Dinner with friends | 2027-02-06T18:00 | | |
+Light the candles every Hanukkah | Light the candles | 2027-12-25 | | 12-25 12-13 12-02 |
+Summer party on the summer solstice | Summer party | 2027-06-21 | | |
+Bake two days before every Easter | Bake | 2027-03-26 | | 03-26 04-14 03-30 |
+Call mum on Mother's Day | Call mum | 2027-05-09 | | |
+Swimming every Tuesday 5pm until June | Swimming | 2026-12-22T17:00 | | 12-22 12-29 01-05 |
+Piano lesson every Wednesday at 4pm for 45 minutes | Piano lesson | 2026-12-23T16:00 | 2026-12-23T16:45 | 12-23 12-30 01-06 |
+Standup every weekday at 9:15 | Standup | 2026-12-23T09:15 | | 12-23 12-24 12-25 |
+Doctor on the 29th at 8.30 | Doctor | 2026-12-29T08:30 | | |
+Emma's birthday party on her birthday | Emma's birthday party | 2027-05-04 | | |
+Buy a present a week before Emma's birthday | Buy a present | 2027-04-27 | | |
+Work trip Monday to Wednesday | Work trip | 2026-12-28 | 2026-12-30 | |
+Concert tonight at 20 | Concert | 2026-12-22T20:00 | | |
+Lunch at noon tomorrow | Lunch | 2026-12-23T12:00 | | |
+New Year's Eve party 9pm to 2am | New Year's Eve party | 2026-12-31T21:00 | 2027-01-01T02:00 | |
+Renew passport 2027-09-01 | Renew passport | 2027-09-01 | | |
+Watch season 2 tomorrow | Watch season 2 | 2026-12-23 | | |
+Vet appointment Thursday 11:30 | Vet appointment | 2026-12-24T11:30 | | |
+Barbecue on Sunday at 5pm at the lake | Barbecue | 2026-12-27T17:00 | | | the lake
+Choir every Thursday 19:30-21:00 | Choir | 2026-12-24T19:30 | 2026-12-24T21:00 | 12-24 12-31 01-07 |
+Ski holiday 13-20 February | Ski holiday | 2027-02-13 | 2027-02-20 | |
+Camping from 5 to 8 August | Camping | 2027-08-05 | 2027-08-08 | |
+Car service march 3 at 8 | Car service | 2027-03-03T08:00 | | |
+Change the bed sheets every 2 weeks | Change the bed sheets | 2026-12-22 | | 12-22 01-05 01-19 |
+Coffee with Emma tomorrow at 2 | Coffee with Emma | 2026-12-23T14:00 | | |
+Train leaves in 45 minutes | Train leaves | 2026-12-22T15:15 | | |
+Pizza every Friday at 18 | Pizza | 2026-12-25T18:00 | | 12-25 01-01 01-08 |
+Allergy pills daily at 8am | Allergy pills | 2026-12-23T08:00 | | 12-23 12-24 12-25 |
+Board meeting last Thursday of every month at 14:00 | Board meeting | 2026-12-31T14:00 | | 12-31 01-28 02-25 |
+Insurance payment every quarter | Insurance payment | 2026-12-22 | | 12-22 03-22 06-22 |
+Emma's class photo 19 Jan | Emma's class photo | 2027-01-19 | | |
+Wedding of Sofie and Jonas on 22 May at 13:00 | Wedding of Sofie and Jonas | 2027-05-22T13:00 | | |
+Fasting on Yom Kippur | Fasting | 2027-10-11 | | |
+Fireworks every Diwali at 7pm | Fireworks | 2027-10-29T19:00 | | 10-29 10-17 11-05 |
+Leftovers the day after Christmas | Leftovers | 2026-12-26 | | |
+Family photo every Christmas Eve at 4pm | Family photo | 2026-12-24T16:00 | | 12-24 12-24 12-24 |
+Stargazing every new moon at 10pm | Stargazing | 2027-01-07T22:00 | | 01-07 02-06 03-08 |
+Church on Easter Sunday at 10 | Church | 2027-03-28T10:00 | | |
+Pancakes every Shrove Tuesday | Pancakes | 2027-02-09 | | 02-09 02-29 02-13 |
+Bake 3 days before each Halloween | Bake | 2027-10-28 | | 10-28 10-28 10-28 |
+Garden day on the spring equinox | Garden day | 2027-03-20 | | |
+Send flowers on Valentine's Day | Send flowers | 2027-02-14 | | |
+Swim class Mon Wed Fri 7:00 | Swim class | 2026-12-23T07:00 | | |
+Guitar every Saturday morning at 9 until 1 March | Guitar | 2026-12-26T09:00 | | 12-26 01-02 01-09 |
+Workshop 9am-12pm on January 8 | Workshop | 2027-01-08T09:00 | 2027-01-08T12:00 | |
+Conference Feb 3rd to 5th | Conference | 2027-02-03 | 2027-02-05 | |
+Babysitter on the 30th from 18 to 23 | Babysitter | 2026-12-30T18:00 | 2026-12-30T23:00 | |
+Theatre on Emma's birthday at 15:00 | Theatre | 2027-05-04T15:00 | | |
+Order cake two weeks before Emma's birthday | Order cake | 2027-04-20 | | |
+Hiking next weekend | Hiking | 2027-01-02 | 2027-01-03 | |
+Watch the match tonight 21:00 | Watch the match | 2026-12-22T21:00 | | |
+Call the bank tomorrow morning | Call the bank | 2026-12-23T09:00 | | |
+Night shift Friday 22:00-06:00 | Night shift | 2026-12-25T22:00 | 2026-12-26T06:00 | |
+Tax deadline 01.05.2027 | Tax deadline | 2027-05-01 | | |
+Read chapter 5 on Monday | Read chapter 5 | 2026-12-28 | | |
+Buy 2 tickets for the zoo on Saturday | Buy 2 tickets for the zoo | 2026-12-26 | | |
+Office party this Friday 4-6pm | Office party | 2026-12-25T16:00 | 2026-12-25T18:00 | |

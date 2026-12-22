@@ -269,6 +269,7 @@ async fn words_files_and_restore_points() {
         text: "Lunch with Anna every Friday at 1pm".into(),
         now: date(2027, 5, 3).at(9, 0, 0, 0),
         time_zone: HOME.into(),
+        clock_24: true,
     };
     let draft = emil.read_event(&typed).await.unwrap();
     assert_eq!((draft.when.start(), &draft.people[..]), (date(2027, 5, 7).at(13, 0, 0, 0), &[anna_id][..]));

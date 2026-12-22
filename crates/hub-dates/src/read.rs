@@ -1,21 +1,28 @@
 //! Reads events written in plain English, such as `Swimming with Emma every Tuesday at 5pm until June`.
 
-use std::ops::Range;
+use std::{ops::Range, sync::LazyLock};
 
 use hub_protocol::calendar::{
     Anchor, DayRule, EventDraft, Meaning, MoonPhase, ReadText, Repeat, Shift, TextPart, When,
 };
 use jiff::{
     ToSpan,
-    civil::{Date, Time, Weekday, date},
+    civil::{Date, DateTime, Time, Weekday, date},
 };
+use regex_lite::Regex;
 use say_when::{
     Calendar, Day, EventContext, Locale, Mention, NamedDate, NamedDay, Offset, OffsetUnit, Options, Reader,
     Shift as Moved, WordRole,
 };
 use uuid::Uuid;
 
-use crate::{Result, catalogue, describe, rule_days, tidy_rule, time_zone};
+use crate::{
+    Result,
+    catalogue::{self, SpecialDay},
+    describe, next,
+    rewrite::Rewritten,
+    rule_days, tidy_rule, time_zone,
+};
 
 /// Someone who can be mentioned, and whose birthday can be.
 #[derive(Debug, Clone)]
@@ -42,40 +49,49 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
     let today = typed.now.date();
     let text: String = typed.text.chars().take(LONGEST).collect();
 
-    // The same length in spaces, so that positions in the text stay right.
-    let moon = MOONS.iter().find_map(|(phrase, phase)| {
-        let start = text.to_ascii_lowercase().find(phrase)?;
-        Some((start..start + phrase.len(), *phase))
-    });
-    let mut rest = text.clone();
-    if let Some((range, _)) = &moon {
-        rest.replace_range(range.clone(), &" ".repeat(range.len()));
+    let mut rest = Rewritten::new(&text);
+    if typed.clock_24 {
+        rest.use_24_hours();
     }
+    let special = catalogue::mentioned(&text);
+    rest.simplify(&special);
+    // What the reader does not know is read here and taken out of the text.
+    let moon = MOONS.iter().find_map(|(phrase, phase)| {
+        let start = rest.text().to_ascii_lowercase().find(phrase)?;
+        Some((rest.replace(start..start + phrase.len(), ""), *phase))
+    });
+    let from_now = from_now(rest.text()).map(|(range, minutes)| {
+        let start = typed.now.saturating_add(minutes.minutes());
+        (rest.replace(range, ""), start)
+    });
 
-    let (mentions, mentioned) = mentions(&rest, people);
+    let (mentions, mentioned) = mentions(rest.text(), people);
     let reader = Reader::new(Options::new(Locale::Uk))
-        .with_calendar(Calendar { named_days: named_days(today, &zone), ..Calendar::default() })
+        .with_calendar(Calendar { named_days: named_days(&special, today, &zone), ..Calendar::default() })
         .with_named_dates(birthdays(people));
     // Something without a time is at the next full hour, which is what most calendars suggest.
     let next_hour = typed.now.date().at(typed.now.hour(), 0, 0, 0).saturating_add(1.hour());
-    let mut context = EventContext::new(to_day(today), to_time(next_hour.time()));
-    context.fallback_day = to_day(next_hour.date());
+    let suggested = from_now.as_ref().map_or(next_hour, |(_, start)| *start);
+    let mut context = EventContext::new(to_day(today), to_time(suggested.time()));
+    context.fallback_day = to_day(suggested.date());
     context.mentions = mentions;
-    let moved = offset_before_each(&rest, &reader);
-    if let Some((range, _)) = &moved {
-        rest.replace_range(range.clone(), &" ".repeat(range.len()));
-    }
-    let found = reader.event(&rest, &context);
+    let moved = offset_before_each(rest.text(), &reader).map(|(range, offset)| (rest.replace(range, ""), offset));
+    let found = reader.event(rest.text(), &context);
 
     let (first, last) = (from_day(found.start_day), from_day(found.end_day));
-    let all_day = !found.read.time && found.read.meal.is_none() && (found.read.day || moon.is_some());
+    // A part of the day, such as the morning, is a time as well.
+    let timed = found.read.time
+        || found.read.meal.is_some()
+        || from_now.is_some()
+        || found.words.iter().any(|word| word.role == WordRole::Time);
+    let all_day = !timed && (found.read.day || found.repeat.is_some() || moon.is_some());
     let when = match (found.start_time, found.end_time) {
         (Some(start), end) if !all_day => {
             let start = first.to_datetime(from_time(start));
             let end = end.map_or(start.saturating_add(1.hour()), |end| last.to_datetime(from_time(end)));
             When::Times { start, end: end.max(start), time_zone: typed.time_zone.clone(), end_time_zone: None }
         }
-        _ => When::Days { first, last: last.max(first).max(end_of_feast(&rest, first, &zone)) },
+        _ => When::Days { first, last: last.max(first).max(end_of_feast(&special, first, &zone)) },
     };
 
     let repeat = match &moon {
@@ -93,29 +109,102 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
     let when = if moved.is_some() && repeat.is_some() { starting(&when, today) } else { when };
     // A repeat that cannot be worked out is not offered. The person can still set one by hand.
     let (when, repeat) = match repeat.map(|repeat| tidy_rule(&when, &repeat, &zone)) {
-        Some(Ok((when, repeat))) => (when, Some(repeat)),
+        Some(Ok((when, repeat))) => (not_over(when, &repeat, typed.now, &zone), Some(repeat)),
         _ => (when, None),
     };
 
-    let mut words: Vec<TextPart> = found
-        .words
-        .iter()
-        .map(|word| TextPart { start: word.start, end: word.end, meaning: meaning(word.role) })
-        .collect();
-    for range in moon.map(|(range, _)| range).into_iter().chain(moved.map(|(range, _)| range)) {
-        words.push(TextPart { start: range.start, end: range.end, meaning: Meaning::Repeat });
-    }
+    let mut words: Vec<TextPart> =
+        found.words.iter().map(|word| part(rest.original(word.start..word.end), meaning(word.role))).collect();
+    words.extend(moon.map(|(range, _)| part(range, Meaning::Repeat)));
+    words.extend(moved.map(|(range, _)| part(range, Meaning::Repeat)));
+    words.extend(from_now.map(|(range, _)| part(range, Meaning::When)));
     words.sort_by_key(|word| word.start);
-    let people = found.mentioned.iter().filter_map(|index| mentioned.get(*index).copied()).collect();
+    // Several words that stand for the same part of the original.
+    words.dedup_by_key(|word| (word.start, word.end));
+    let invited = found.mentioned.iter().filter_map(|index| mentioned.get(*index).copied()).collect();
     Ok(EventDraft {
-        title: found.title.split_whitespace().collect::<Vec<_>>().join(" "),
+        title: title(&found, rest.text(), people),
         repeats: repeat.as_ref().map(|repeat| describe(&when, repeat)),
         when,
         repeat,
         location: found.location.clone().unwrap_or_default(),
-        people,
+        people: invited,
         words,
     })
+}
+
+fn part(range: Range<usize>, meaning: Meaning) -> TextPart {
+    TextPart { start: range.start, end: range.end, meaning }
+}
+
+/// Finds `in 20 minutes` or `in an hour`.
+fn from_now(text: &str) -> Option<(Range<usize>, i64)> {
+    static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+        let numbers = format!("{}|half an|an?", NUMBERS.join("|"));
+        let pattern = format!(r"(?i)\bin (\d{{1,3}}|{numbers}) ?(minutes?|mins?|hours?|hrs?|h)\b");
+        Regex::new(&pattern).expect("a valid pattern")
+    });
+    let found = PATTERN.captures(text)?;
+    let range = found.get(0)?.range();
+    let hour = found[2].to_ascii_lowercase().starts_with('h');
+    let count = found[1].to_ascii_lowercase();
+    let minutes = match count.as_str() {
+        "half an" => return hour.then_some((range, 30)),
+        "a" | "an" => 1,
+        number => match NUMBERS.iter().position(|known| *known == number) {
+            Some(index) => index as i64 + 2,
+            None => number.parse().ok()?,
+        },
+    };
+    Some((range, if hour { minutes * 60 } else { minutes }))
+}
+
+const NUMBERS: [&str; 11] =
+    ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+
+/// Something that repeats starts with the first time that is still to come.
+fn not_over(when: When, repeat: &Repeat, now: DateTime, zone: &jiff::tz::TimeZone) -> When {
+    let over = |when: &When| matches!(when, When::Times { start, .. } if *start < now);
+    if !over(&when) {
+        return when;
+    }
+    let later = next(&when, repeat, 30, zone).unwrap_or_default().into_iter().map(|found| found.when);
+    later.into_iter().find(|when| !over(when)).unwrap_or(when)
+}
+
+/// What is left of the text, and the name of a day if it describes the event: a `New Year's Eve party` is not only a
+/// party, but `Party on New Year's Eve` is.
+fn title(found: &say_when::EventReading, text: &str, people: &[KnownPerson]) -> String {
+    let mut title = found.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let is_title = |role| matches!(role, WordRole::Title | WordRole::Mention(_));
+    let mut at = 0;
+    for run in found.words.chunk_by(|a, b| a.role == b.role) {
+        let end = at + run.len();
+        let follows = found.words.get(end).filter(|word| is_title(word.role));
+        if let (WordRole::Day, Some(follows)) = (run[0].role, follows) {
+            let name = &text[run[0].start..run[run.len() - 1].end];
+            let next = &text[follows.start..follows.end];
+            let place = title.to_lowercase().find(&next.to_lowercase());
+            let place =
+                place.filter(|&place| title.is_char_boundary(place) && title.is_char_boundary(place + next.len()));
+            if let Some(place) = place.filter(|_| is_name_of_day(name, people)) {
+                title.replace_range(place..place + next.len(), &format!("{name} {next}"));
+            }
+        }
+        at = end;
+    }
+    title
+}
+
+fn is_name_of_day(text: &str, people: &[KnownPerson]) -> bool {
+    let text = text.to_lowercase().replace('\u{2019}', "'");
+    let birthday = text.strip_suffix("'s birthday").is_some_and(|who| {
+        people.iter().any(|person| {
+            let name = person.name.to_lowercase();
+            name == who || name.split_whitespace().next() == Some(who)
+        })
+    });
+    birthday || catalogue::by_name(&text).is_some()
 }
 
 /// Finds `a week before each` in `Order flowers a week before each Mother's Day`.
@@ -147,12 +236,9 @@ fn starting(when: &When, day: Date) -> When {
 }
 
 /// Ramadan is not only its first day.
-fn end_of_feast(text: &str, first: Date, zone: &jiff::tz::TimeZone) -> Date {
-    let lower = text.to_lowercase();
-    let feast = catalogue::all().iter().find(|special| {
-        special.days > 1
-            && special.names.iter().any(|name| lower.contains(&name.to_lowercase()))
-            && !rule_days(&special.rule, first, first.saturating_add(1.day()), zone).is_empty()
+fn end_of_feast(special: &[&SpecialDay], first: Date, zone: &jiff::tz::TimeZone) -> Date {
+    let feast = special.iter().find(|special| {
+        special.days > 1 && !rule_days(&special.rule, first, first.saturating_add(1.day()), zone).is_empty()
     });
     feast.map_or(first, |feast| first.saturating_add(i32::from(feast.days - 1).days()))
 }
@@ -215,11 +301,17 @@ fn birthdays(people: &[KnownPerson]) -> Vec<NamedDate> {
     named.collect()
 }
 
-fn named_days(today: Date, zone: &jiff::tz::TimeZone) -> Vec<NamedDay> {
-    let (from, to) = (today.saturating_sub(1.year()), today.saturating_add(3.years()));
+fn named_days(special: &[&SpecialDay], today: Date, zone: &jiff::tz::TimeZone) -> Vec<NamedDay> {
     let mut named = Vec::new();
-    for special in catalogue::all() {
-        for found in rule_days(&special.rule, from, to, zone) {
+    for special in special {
+        // A moon phase means the coming one. Of yearly ones, the last one can be meant too.
+        let often = matches!(special.rule.anchor, Anchor::Moon { from: None, .. });
+        let (from, to, most) = if often {
+            (today, today.saturating_add(2.months()), 1)
+        } else {
+            (today.saturating_sub(1.year()), today.saturating_add(3.years()), usize::MAX)
+        };
+        for found in rule_days(&special.rule, from, to, zone).into_iter().take(most) {
             let last = found.day.saturating_add(i32::from(special.days - 1).days());
             named.push(NamedDay::lasting(to_day(found.day), to_day(last), special.names.iter().copied()));
         }
@@ -230,8 +322,15 @@ fn named_days(today: Date, zone: &jiff::tz::TimeZone) -> Vec<NamedDay> {
 /// Turns what was read into the form events are stored in. Nothing if there is no such form.
 fn to_repeat(rule: &say_when::Rule) -> Option<Repeat> {
     let Some(name) = &rule.on else {
-        if rule.offset.is_some() {
-            return None;
+        if let Some(offset) = &rule.offset {
+            // Days with a fixed date, such as Halloween, come as that date.
+            let (Some(month), &[day], 1, None) = (rule.by_month, &rule.by_month_day[..], rule.interval, rule.count)
+            else {
+                return None;
+            };
+            let anchor = Anchor::Date { month: month as i8, day: day as i8 };
+            let days = shifted(DayRule { anchor, shifts: vec![] }, offset)?;
+            return Some(Repeat::Days { days, until: rule.until.map(from_day) });
         }
         let mut plain = rule.clone();
         plain.skips_days_off = false;
@@ -254,25 +353,28 @@ fn to_repeat(rule: &say_when::Rule) -> Option<Repeat> {
         }
     };
     if let Some(offset) = &rule.offset {
-        let weekday = |weekday, before| Shift::Weekday { weekday, before, strictly: true };
-        match offset.shift {
-            Moved::By { count, unit: OffsetUnit::Day } => {
-                days.shifts.push(Shift::Days { days: count.try_into().ok()? })
-            }
-            Moved::By { count, unit: OffsetUnit::Week } => {
-                days.shifts.push(Shift::Days { days: i32::try_from(count).ok()?.checked_mul(7)? });
-            }
-            Moved::Weekday { weekday: day, before } => days.shifts.push(weekday(from_weekday(day), before)),
-            Moved::Weekend { before: false } => days.shifts.push(weekday(Weekday::Saturday, false)),
-            Moved::Weekend { before: true } => {
-                // The whole weekend has to be over, so a Sunday belongs to its own weekend.
-                days.shifts.push(weekday(Weekday::Sunday, true));
-                days.shifts.push(Shift::Days { days: -1 });
-            }
-            _ => return None,
-        }
+        days = shifted(days, offset)?;
     }
     Some(Repeat::Days { days, until: rule.until.map(from_day) })
+}
+
+fn shifted(mut days: DayRule, offset: &Offset) -> Option<DayRule> {
+    let weekday = |weekday, before| Shift::Weekday { weekday, before, strictly: true };
+    match offset.shift {
+        Moved::By { count, unit: OffsetUnit::Day } => days.shifts.push(Shift::Days { days: count.try_into().ok()? }),
+        Moved::By { count, unit: OffsetUnit::Week } => {
+            days.shifts.push(Shift::Days { days: i32::try_from(count).ok()?.checked_mul(7)? });
+        }
+        Moved::Weekday { weekday: day, before } => days.shifts.push(weekday(from_weekday(day), before)),
+        Moved::Weekend { before: false } => days.shifts.push(weekday(Weekday::Saturday, false)),
+        Moved::Weekend { before: true } => {
+            // The whole weekend has to be over, so a Sunday belongs to its own weekend.
+            days.shifts.push(weekday(Weekday::Sunday, true));
+            days.shifts.push(Shift::Days { days: -1 });
+        }
+        _ => return None,
+    }
+    Some(days)
 }
 
 fn from_weekday(day: say_when::Weekday) -> Weekday {

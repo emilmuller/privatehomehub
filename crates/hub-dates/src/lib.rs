@@ -12,6 +12,7 @@ mod describe;
 pub mod holidays;
 pub mod read;
 mod repeat;
+mod rewrite;
 mod sky;
 
 pub use days::{RuleDay, check_rule, rule_days};

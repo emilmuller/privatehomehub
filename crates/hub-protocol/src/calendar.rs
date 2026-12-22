@@ -420,6 +420,9 @@ pub struct ReadText {
     /// What the clock shows where it was typed.
     pub now: DateTime,
     pub time_zone: String,
+    /// Whether clocks there count to 24, so that 7:45 is always in the morning.
+    #[serde(default)]
+    pub clock_24: bool,
 }
 
 /// An event as it was understood, to be checked before it is saved.

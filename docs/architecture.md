@@ -109,6 +109,8 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 **One occurrence that differs** is an event of its own that remembers which one it replaces (`series_id`, `original`). Changing this and later ones ends the series and starts a new one. Every edit names the version it was made to, and an outdated one is refused.
 
+**Typed events** go through `hub_dates::read`. How well it understands them is a score: `tests/phrases` has everyday phrases with the right answers, and the test fails if the score drops. Before improving it, add new phrases to `held_back.txt` and see how many are right at first sight. That number is the honest one.
+
 **Dates are checked against published ones** in the tests of `hub-dates`. Feasts that depend on somebody seeing the moon are marked as approximate. `tools/update_holidays.py` renews the holidays of all countries, which reach to 2036.
 
 ## Security

@@ -62,6 +62,14 @@ pub fn by_name(name: &str) -> Option<&'static SpecialDay> {
     CATALOGUE.iter().find(|day| day.names.iter().any(|known| known.eq_ignore_ascii_case(name)))
 }
 
+/// The days whose names are in a text, however they are spaced and punctuated.
+pub(crate) fn mentioned(text: &str) -> Vec<&'static SpecialDay> {
+    let plain =
+        |text: &str| text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let text = plain(text);
+    CATALOGUE.iter().filter(|day| day.names.iter().any(|name| text.contains(&plain(name)))).collect()
+}
+
 fn day(
     id: &'static str,
     names: &'static [&'static str],

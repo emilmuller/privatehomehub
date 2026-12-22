@@ -1,0 +1,31 @@
+# Like practice.txt. Look at the score, but do not tune for single lines here: that is what makes the score honest.
+Physio next Wednesday 14:15 | Physio | 2026-12-30T14:15 | | |
+Drop off the car in 90 minutes | Drop off the car | 2026-12-22T16:00 | | |
+Handball every Sunday at 11 at Valby Hallen | Handball | 2026-12-27T11:00 | | 12-27 01-03 01-10 | Valby Hallen
+Grandparents visit 28-30 December | Grandparents visit | 2026-12-28 | 2026-12-30 | |
+Vitamin D every morning at 7:30 am | Vitamin D | 2026-12-23T07:30 | | 12-23 12-24 12-25 |
+Parents evening on 21 January from 17:00 to 19:00 | Parents evening | 2027-01-21T17:00 | 2027-01-21T19:00 | |
+Clean the gutters every 6 months | Clean the gutters | 2026-12-22 | | 12-22 06-22 12-22 |
+Emma's birthday dinner at 18:00 | Emma's birthday dinner | 2027-05-04T18:00 | | |
+Visit cousins at Easter | Visit cousins | 2027-03-28 | | |
+Cinema with Emma on Saturday afternoon | Cinema with Emma | 2026-12-26T14:00 | | |
+Bin day every Wednesday until 30 June | Bin day | 2026-12-23 | | 12-23 12-30 01-06 |
+Dance show May 29th 3pm | Dance show | 2027-05-29T15:00 | | |
+Moon festival party at 6pm on Mid-Autumn Festival | Moon festival party | 2027-09-15T18:00 | | |
+Mow the lawn every second Saturday | Mow the lawn | 2026-12-26 | | 12-26 01-09 01-23 |
+Team lunch Friday 12-13 | Team lunch | 2026-12-25T12:00 | 2026-12-25T13:00 | |
+Blood test tomorrow 7:45 | Blood test | 2026-12-23T07:45 | | |
+Feed the cat twice a year | Feed the cat | 2026-12-22 | | 12-22 06-22 12-22 |
+Family dinner every last Sunday of the month at 18:00 | Family dinner | 2026-12-27T18:00 | | 12-27 01-31 02-28 |
+Ferry 08:15 on 3 July | Ferry | 2027-07-03T08:15 | | |
+Pick up the parcel today before 6pm | Pick up the parcel | 2026-12-22T18:00 | | |
+Christmas party on 18 December next year | Christmas party | 2027-12-18 | | |
+Hang the lights two weeks before each Christmas | Hang the lights | 2027-12-11 | | 12-11 12-11 12-11 |
+Photographer 10 April 10-11:30 | Photographer | 2027-04-10T10:00 | 2027-04-10T11:30 | |
+Lantern walk at the first quarter moon | Lantern walk | 2027-01-15 | | |
+Swimming on Mondays 16.30-17.15 | Swimming | 2026-12-28T16:30 | 2026-12-28T17:15 | 12-28 01-04 01-11 |
+Dinner at Mario's on Thursday at 7 | Dinner | 2026-12-24T19:00 | | | Mario's
+Return library books by Monday | Return library books | 2026-12-28 | | |
+Tennis Thursday 6pm for 90 minutes | Tennis | 2026-12-24T18:00 | 2026-12-24T19:30 | |
+Kids off school 14 to 18 February | Kids off school | 2027-02-14 | 2027-02-18 | |
+Family council every other Sunday at 5pm starting January 10 | Family council | 2027-01-10T17:00 | | 01-10 01-24 02-07 |

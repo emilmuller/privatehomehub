@@ -66,6 +66,7 @@ occur-icu = "0.2.1"
 opaque-ke = { version = "4.0.1", features = ["argon2", "std"] }
 opendal = { version = "0.60.0", default-features = false, features = ["executors-tokio", "http-transport-reqwest-rustls", "layers-retry", "layers-timeout", "reqsign-rustcrypto", "services-s3", "services-webdav"] }
 percent-encoding = "2.3"
+regex-lite = "0.1.9"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "http2"] }
 reqsign-aws-v4 = { version = "4.0.0", default-features = false }

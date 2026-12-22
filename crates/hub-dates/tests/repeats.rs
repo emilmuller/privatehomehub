@@ -164,7 +164,12 @@ fn read(text: &str) -> (String, hub_protocol::calendar::EventDraft) {
     let person = |id, name: &str, birthday| KnownPerson { id: Uuid::from_u128(id), name: name.into(), birthday };
     let people =
         [person(1, "Emma Møller", Some(date(2018, 5, 4))), person(2, "Anna Berg", None), person(3, "Anna Lund", None)];
-    let typed = ReadText { text: text.into(), now: "2026-12-22T14:30".parse().unwrap(), time_zone: HOME.into() };
+    let typed = ReadText {
+        text: text.into(),
+        now: "2026-12-22T14:30".parse().unwrap(),
+        time_zone: HOME.into(),
+        clock_24: false,
+    };
     let draft = read_event(&typed, &people).unwrap();
     let when = match &draft.when {
         When::Days { first, last } => format!("{first}..{last}"),
