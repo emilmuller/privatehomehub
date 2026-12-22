@@ -8,6 +8,7 @@ mod control;
 mod databases;
 mod live;
 mod manage;
+mod nearby;
 mod place;
 mod run;
 mod secrets;
@@ -41,6 +42,7 @@ pub use run::run;
 
 use app::{About, App};
 use databases::Databases;
+use nearby::Sign;
 use secrets::Secrets;
 
 /// Where the link to set up a new hub waits for the app on the same computer.
@@ -67,6 +69,8 @@ pub struct Hub {
     chat_ai_work: JoinHandle<()>,
     live: Live,
     databases: Databases,
+    /// Taken down when the hub stops.
+    _sign: Option<Sign>,
 }
 
 impl Hub {
@@ -91,7 +95,8 @@ impl Hub {
         databases.take_charge();
         let about = Arc::new(About {
             key: identity.key(),
-            addresses: addresses::addresses(&config.addresses, address),
+            configured: config.addresses.clone(),
+            listen: address,
             setup_link_file: data.join(SETUP_LINK_FILE),
         });
         let setup_link = prepare_setup(&databases, &about).await?;
@@ -172,7 +177,16 @@ impl Hub {
         let outside = axum_server::from_tcp(apps_listener)?.handle(handle.clone()).serve(outside);
         let server = axum_server::from_tcp_rustls(listener, tls)?.handle(handle.clone()).serve(service);
 
+        let sign = if config.unlisted || address.ip().is_loopback() {
+            None
+        } else {
+            Sign::put_up(identity.key(), address.port())
+                .inspect_err(|error| tracing::warn!(%error, "apps on this network cannot find the hub by themselves"))
+                .ok()
+        };
+
         Ok(Self {
+            _sign: sign,
             address,
             apps_address,
             key: identity.key(),
@@ -288,7 +302,8 @@ impl Maintenance {
         let secrets = Secrets::open(&data)?;
         let about = About {
             key: secrets.identity()?.key(),
-            addresses: addresses::addresses(&config.addresses, config.listen),
+            configured: config.addresses.clone(),
+            listen: config.listen,
             setup_link_file: data.join(SETUP_LINK_FILE),
         };
         Ok(Self { databases: Databases::open(config, &data, &secrets, &Live::default()).await?, about })

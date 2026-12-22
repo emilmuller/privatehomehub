@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
@@ -21,7 +21,7 @@ use hub_vault::{SignedInDevice, Vault};
 use hub_web::{ApiError, Area, Gate, add_nonce};
 use tower_http::trace::TraceLayer;
 
-use crate::{auth, live, manage, place};
+use crate::{addresses, auth, live, manage, place};
 
 /// Everything a request handler can ask for.
 #[derive(Clone, FromRef)]
@@ -47,15 +47,21 @@ pub struct App {
 /// Facts about this hub that do not change while it runs.
 pub struct About {
     pub key: HubKey,
-    /// Where apps can try to reach the hub, best first.
-    pub addresses: Vec<String>,
+    /// Addresses that lead here from elsewhere.
+    pub configured: Vec<String>,
+    pub listen: SocketAddr,
     /// Holds the link to set up the hub until somebody has.
     pub setup_link_file: PathBuf,
 }
 
 impl About {
     pub fn link(&self, secret: String) -> HubLink {
-        HubLink { addresses: self.addresses.clone(), hub_key: self.key, secret }
+        HubLink { addresses: self.addresses(), hub_key: self.key, secret }
+    }
+
+    /// Where apps can try to reach the hub now, best first. It changes with the network of this computer.
+    pub fn addresses(&self) -> Vec<String> {
+        addresses::addresses(&self.configured, self.listen)
     }
 }
 
@@ -78,6 +84,7 @@ impl App {
             person,
             device_id: device.device_id,
             hub: self.hub_info().await?,
+            addresses: self.about.addresses(),
         })
     }
 }

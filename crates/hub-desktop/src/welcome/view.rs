@@ -5,7 +5,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, AnyElement, Context, Div, Pixels, SharedString, Window, div, px, relative};
 use hub_client::{Hub, protocol::LinkPurpose};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Field, Icon, Kind, Link, Notice, Portrait, StyledText, TitleBar, Tone, glass, logo,
+    ActiveStyle, Avatar, Button, Door, Field, Icon, Kind, Light, Link, Notice, Portrait, StyledText, TitleBar, Tone,
+    glass, logo,
     motion::{ARRIVE, Rise},
     progress_ring, switch,
 };
@@ -203,15 +204,48 @@ impl Welcome {
     }
 
     fn find(&self, cx: &mut Context<Self>) -> Div {
-        column()
+        let doors = self.nearby.iter().enumerate().map(|(index, hub)| {
+            let info = hub.info();
+            let door = if info.claimed {
+                let hub = hub.clone();
+                let go_in = cx.listener(move |this, _, window, cx| this.show_sign_in(hub.clone(), window, cx));
+                Door::new(("door", index), info.name.clone(), "Here on your network").on_click(go_in)
+            } else {
+                Door::new(("door", index), "A new hub", "Paste the link that it shows, and it is yours")
+            };
+            div().child(door).rise(("door", index), index)
+        });
+        let searching = div()
+            .flex()
+            .items_center()
+            .gap(px(11.))
+            .h(px(20.))
+            .text_caption(&cx.style())
+            .child(Light::new("searching", px(12.)).working(true))
+            .child("Looking around on your network");
+        let page = column()
             .child(heading("Come on in", "Connect this device to the hub in your home.", cx))
-            .children(self.notice())
-            .child(
-                self.field(Ask::Place, "Invitation link or address")
-                    .icon(Icon::Link)
-                    .hint("Got a link? Paste it here. On your home network, the address of the hub works too, such as 192.168.1.20."),
-            )
-            .child(self.go_on("Continue", cx))
+            .children(self.notice());
+        let page = if self.nearby.is_empty() {
+            page.child(searching)
+        } else {
+            page.child(div().flex().flex_col().gap(px(10.)).children(doors))
+        };
+        // One thing at a time: most people only need the door.
+        if !self.nearby.is_empty() && !self.has_link && self.form.is_empty(Ask::Place, cx) {
+            let use_link = cx.listener(|this, _, window, cx| {
+                this.has_link = true;
+                this.form.focus(Ask::Place, window, cx);
+                cx.notify();
+            });
+            return page.child(Link::new("link", "I have a link or an address", use_link));
+        }
+        page.child(
+            self.field(Ask::Place, "Invitation link or address")
+                .icon(Icon::Link)
+                .hint("Got a link? Paste it here. The address of the hub works too, such as 192.168.1.20."),
+        )
+        .child(self.go_on("Continue", cx))
     }
 
     fn set_up(&self, cx: &mut Context<Self>) -> Div {

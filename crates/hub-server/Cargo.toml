@@ -44,6 +44,7 @@ hub-web.workspace = true
 if-addrs.workspace = true
 interprocess.workspace = true
 jiff.workspace = true
+mdns-sd.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

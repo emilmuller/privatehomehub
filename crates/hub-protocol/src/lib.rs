@@ -32,6 +32,12 @@ pub use storage::*;
 /// Port a hub listens on unless it is told otherwise.
 pub const DEFAULT_PORT: u16 = 7443;
 
+/// By this name hubs tell other devices on the same network that they are there (DNS-SD, RFC 6763).
+pub const NEARBY: &str = "_privatehomehub._tcp";
+
+/// What they add to it is their key under this name.
+pub const NEARBY_KEY: &str = "key";
+
 /// Port for apps that somebody else made, unless the hub is told otherwise.
 pub const APPS_PORT: u16 = 7480;
 

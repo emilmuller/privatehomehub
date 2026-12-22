@@ -39,7 +39,7 @@ pub use icon::{Assets, Icon, logo};
 pub use light::{Light, glow, shine};
 pub use page::{PAGE_WIDTH, page, row};
 pub use parts::{
-    Card, NavItem, Navigation, Notice, Tile, Tone, badge, details_row, nav_is_narrow, nav_width, progress_ring,
+    Card, Door, NavItem, Navigation, Notice, Tile, Tone, badge, details_row, nav_is_narrow, nav_width, progress_ring,
     progress_ring_on,
 };
 pub use people::{Avatar, Portrait, Profile, colors_of};

@@ -203,6 +203,85 @@ pub fn progress_ring_on(id: impl Into<ElementId>, size: Pixels, color: Hsla) -> 
     )
 }
 
+/// A home to go into. Without `on_click` it is only there to be seen.
+#[derive(IntoElement)]
+pub struct Door {
+    id: ElementId,
+    name: SharedString,
+    note: SharedString,
+    on_click: Option<OnClick>,
+}
+
+impl Door {
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, note: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), name: name.into(), note: note.into(), on_click: None }
+    }
+
+    pub fn on_click(mut self, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(on_click));
+        self
+    }
+}
+
+impl RenderOnce for Door {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let style = cx.style();
+        let c = style.colors.clone();
+        let radius = style.metrics.control_radius + px(5.);
+        let focus = KeyboardFocus::of(&self.id, window, cx);
+        let hovered = hovered(&self.id, window, cx);
+        let opens = self.on_click.is_some();
+        let lit = opens && *hovered.read(cx);
+        let lamp = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(44.))
+            .rounded_full()
+            .when(opens, |this| this.bg(c.lamp()).text_color(c.on_accent))
+            .when(!opens, |this| this.bg(c.subtle_hover).text_color(c.text_secondary))
+            .child(Icon::Home.size(px(20.)));
+        let words = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(div().text_strong(&style).text_size(px(15.)).truncate().child(self.name.clone()))
+            .child(div().text_caption(&style).child(self.note));
+        div()
+            .id(self.id.clone())
+            .aria_label(self.name)
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .p(px(12.))
+            .pr(px(16.))
+            .rounded(radius)
+            .border_1()
+            .child(lamp)
+            .child(words)
+            .when_some(self.on_click, |this, on_click| {
+                this.role(Role::Button)
+                    .cursor_pointer()
+                    .track_focus(&focus.handle)
+                    .on_hover(move |over, _, cx| {
+                        hovered.update(cx, |hovered, cx| {
+                            *hovered = *over;
+                            cx.notify();
+                        });
+                    })
+                    .on_click(move |event, window, cx| on_click(event, window, cx))
+                    .child(Icon::ChevronRight.size(px(18.)).text_color(c.text_secondary))
+                    .children(focus.ring(radius, &style))
+            })
+            .warm(&self.id, lit, move |this, light| {
+                this.bg(blend(c.control, c.glow, light)).border_color(blend(c.card_border, c.glow_border, light))
+            })
+    }
+}
+
 /// In a window narrower than this, the pages need the room more than the names of the places to go do.
 const ROOM_FOR_NAMES: Pixels = px(1080.);
 

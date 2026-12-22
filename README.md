@@ -18,7 +18,7 @@ The first start downloads PostgreSQL 19 and sets everything up. Then start the a
 cargo desktop
 ```
 
-On the same computer the app finds the new hub by itself and lets you set it up. On another computer, enter the address of the hub.
+The app finds the hub by itself, on the same computer and on others at home, and keeps finding it when its address changes. From elsewhere, use an invitation link or type an address.
 
 On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev` and `libfontconfig-dev`. The server refuses to run as root, because PostgreSQL does.
 

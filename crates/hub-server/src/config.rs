@@ -22,6 +22,10 @@ pub struct Config {
     #[arg(long = "address", env = "HOMEHUB_ADDRESS", global = true, value_delimiter = ',', value_name = "HOST:PORT")]
     pub addresses: Vec<String>,
 
+    /// Do not tell other devices on the same network that there is a hub here. They have to know its address then.
+    #[arg(long, env = "HOMEHUB_UNLISTED", global = true)]
+    pub unlisted: bool,
+
     /// Address and port for apps that somebody else made, such as calendar programs. This is not encrypted, so leave it
     /// on this computer and let something with a certificate, such as Tailscale Serve, lead there from elsewhere.
     #[arg(long, env = "HOMEHUB_APPS_LISTEN", global = true, default_value_t = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), APPS_PORT))]

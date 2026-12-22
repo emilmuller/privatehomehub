@@ -53,6 +53,8 @@ impl Session {
                 }
                 Err(error) if error.is_signed_out() => None,
                 Err(error) => {
+                    // What everything else sends goes to the new address then, too.
+                    let _ = session.hub().look_again().await;
                     Some((futures::stream::once(async { Err(error) }).boxed(), (session, failures.saturating_add(1))))
                 }
             }
