@@ -271,7 +271,7 @@ impl CalendarPage {
                         this.occurrences = Rc::new(agenda.occurrences);
                         this.trouble = agenda.problems.first().map(|problem| {
                             let name = this.calendar(problem.calendar).map_or("A calendar", |c| &c.details.name);
-                            format!("{name} could not be shown. {}", problem.reason).into()
+                            format!("{name}: {}", problem.reason).into()
                         });
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),

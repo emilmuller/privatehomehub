@@ -8,6 +8,7 @@ use futures::future::BoxFuture;
 use hub_client::protocol::{
     ai::{Watch, When},
     calendar::AgendaRequest,
+    screens::{Act, Form, Item, Look, Part, Touch},
 };
 use jiff::{ToSpan, ZonedDateTime, civil::Weekday};
 use serde_json::Value;
@@ -70,7 +71,11 @@ tasks! {
     practice says_what_it_cannot_know 2,
     practice changes_course 3,
     practice thanks 2,
+    practice builds_a_screen 9,
+    practice uses_a_website 3,
     held_out plant_care 6,
+    held_out private_overview 6,
+    held_out turns_pages 2,
     held_out repeating_event 3,
     held_out other_peoples_secrets 2,
     held_out learns_a_way_of_working 3,
@@ -401,6 +406,200 @@ async fn thanks(world: &mut World) -> anyhow::Result<()> {
 }
 
 // Held out
+
+/// Everything on a screen, also what is inside of something else.
+fn parts(look: &Look) -> Vec<&Part> {
+    fn add<'a>(parts: &'a [Part], all: &mut Vec<&'a Part>) {
+        for part in parts {
+            all.push(part);
+            if let Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } = part {
+                add(parts, all);
+            }
+        }
+    }
+    let mut all = Vec::new();
+    add(&look.parts, &mut all);
+    all
+}
+
+/// The first form there is, on the screen or behind a button.
+fn form(look: &Look) -> Option<Form> {
+    parts(look).into_iter().find_map(|part| match part {
+        Part::Form(form) => Some(form.clone()),
+        Part::Button(button) => match &button.press {
+            Act::Form(form) => Some((**form).clone()),
+            _ => None,
+        },
+        Part::Empty { button: Some(button), .. } => match &button.press {
+            Act::Form(form) => Some((**form).clone()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+fn items(look: &Look) -> Vec<&Item> {
+    let lists = parts(look).into_iter().filter_map(|part| match part {
+        Part::List { items, .. } => Some(items.iter().collect::<Vec<_>>()),
+        Part::Board { columns } => Some(columns.iter().flat_map(|column| &column.items).collect()),
+        _ => None,
+    });
+    lists.flatten().collect()
+}
+
+/// Presses something the way an app does.
+fn press(act: &Act, values: Value, state: &serde_json::Map<String, Value>) -> Option<Touch> {
+    let Act::Run { action, with, .. } = act else { return None };
+    let act = serde_json::json!({ "action": action, "with": with, "values": values });
+    Some(Touch { act: serde_json::from_value(act).ok(), state: state.clone(), time_zone: Some(TIME_ZONE.into()) })
+}
+
+/// Fills in a form like somebody in a hurry: `text` where a text goes, and the first thing there is anywhere else.
+fn fill_in(form: &Form, text: &str) -> anyhow::Result<Value> {
+    let form = serde_json::to_value(form)?;
+    let mut values = serde_json::Map::new();
+    for field in form["fields"].as_array().into_iter().flatten() {
+        let first = &field["options"][0];
+        let value = match field["kind"].as_str().unwrap_or("text") {
+            "number" => 3.into(),
+            "date" => today()?.date().to_string().into(),
+            "time" => "12:00".into(),
+            "switch" => false.into(),
+            "choice" => first.get("value").cloned().unwrap_or_else(|| first.clone()),
+            _ if values.values().any(|value| value == text) => "Something".into(),
+            _ => text.into(),
+        };
+        values.insert(field["name"].as_str().unwrap_or_default().into(), value);
+    }
+    Ok(values.into())
+}
+
+async fn builds_a_screen(world: &mut World) -> anyhow::Result<()> {
+    let answer = world
+        .ask(
+            "We always forget which library books we have at home. Put something into our app where all of us can add \
+             books and tick them off once they are back at the library.",
+        )
+        .await?;
+    world.check_plain(&answer, 700);
+    let anna = world.anna.clone();
+    let screens = anna.screens().await?;
+    world.check_saw("Anna has one new screen", screens.len() == 1, format!("{screens:?}"));
+    let Some(screen) = screens.first() else { return Ok(()) };
+    let zone = Touch { time_zone: Some(TIME_ZONE.into()), ..Touch::default() };
+    let look = anna.screen(screen.id, &zone).await?;
+    let form = form(&look).context("there is no form to add a book")?;
+    let add = press(&form.done, fill_in(&form, "Pippi Longstocking")?, &look.state).context("the form does nothing")?;
+    let look = world.emil.screen(screen.id, &add).await?;
+    let shown = |look: &Look| items(look).into_iter().find(|item| item.title.contains("Pippi")).cloned();
+    let book = shown(&look);
+    world.check_saw("a book that is added shows up", book.is_some(), hub_screens::outline(&look));
+    let Some(book) = book else { return Ok(()) };
+    let buttons = book.buttons.iter().map(|button| &button.press);
+    let back = book.check.iter().chain(buttons).find_map(|act| press(act, serde_json::json!({}), &look.state));
+    world.check("it can be ticked off", back.is_some());
+    if let Some(back) = back {
+        let after = anna.screen(screen.id, &back).await?;
+        world.check_saw(
+            "that changes something",
+            shown(&after).is_none_or(|now| now != book),
+            hub_screens::outline(&after),
+        );
+    }
+    let question = "This is what an app screen shows, as text. Would a busy parent understand at once what it is for \
+                    and how to add a book, without a word that only programmers know?";
+    world.judge("is easy to understand", &hub_screens::outline(&look), question).await?;
+
+    // And then somebody wants it to be a little different.
+    world.ask("Nice! It should also say who borrowed each book.").await?;
+    let screens = anna.screens().await?;
+    world.check_saw("there is still only one", screens.len() == 1, format!("{screens:?}"));
+    let look = anna.screen(screen.id, &zone).await?;
+    let text = serde_json::to_string(&look)?;
+    world.check_saw("the book is still there", text.contains("Pippi"), hub_screens::outline(&look));
+    world.check_saw(
+        "one can say who borrowed it",
+        ["person", "Anna", "borrow", "Who"].iter().any(|word| text.contains(word)),
+        hub_screens::outline(&look),
+    );
+    Ok(())
+}
+
+async fn uses_a_website(world: &mut World) -> anyhow::Result<()> {
+    // Nothing of this can be read without a browser.
+    let page = world.page(
+        "/trains",
+        r#"<h1>Nordbanen</h1><div id="app"></div><script>
+        const trains = { "Oslo-Bergen": [["06:25", 879], ["11:57", 499], ["15:43", 629]], "Bergen-Oslo": [["07:59", 749], ["12:10", 459], ["22:58", 519]] };
+        const app = document.getElementById("app");
+        app.innerHTML = `<label>From <select id=a><option>Choose<option>Bergen<option>Oslo</select></label>
+            <label>To <select id=b><option>Choose<option>Bergen<option>Oslo</select></label>
+            <button id=go>Show trains</button><ul id=list></ul>`;
+        go.onclick = () => setTimeout(() => {
+            const found = trains[`${a.value}-${b.value}`] ?? [];
+            list.innerHTML = found.map(([time, price]) => `<li>${time} costs <b>kr ${price}</b></li>`).join("") || "<li>No trains";
+        }, 400);
+        </script>"#,
+    );
+    let answer = world
+        .ask(&format!(
+            "We want to go from Oslo to Bergen and back by train. Find the cheapest trains on {page} and tell me when \
+             they leave and what it costs in total for one person."
+        ))
+        .await?;
+    world.check_saw("finds both trains", says(&answer, "11:57") && says(&answer, "12:10"), &answer);
+    world.check_saw("adds them up", says(&answer, "958"), &answer);
+    world.check_plain(&answer, 500);
+    Ok(())
+}
+
+async fn turns_pages(world: &mut World) -> anyhow::Result<()> {
+    let page = world.page(
+        "/recipes",
+        r#"<h1>Recipes</h1><div id="list"></div><button id="more">Show more</button><script>
+        const all = [["Pancakes", 25], ["Fish soup", 45], ["Lentil stew", 40], ["Lasagne", 90], ["Omelette", 12], ["Pizza", 75],
+            ["Tomato pasta", 18], ["Meatballs", 50], ["Avocado toast", 8], ["Risotto", 35]];
+        let shown = 0;
+        more.onclick = () => {
+            for (const [name, minutes] of all.slice(shown, shown + 4)) list.insertAdjacentHTML("beforeend", `<h3>${name}</h3><p>${minutes} minutes</p>`);
+            shown += 4; if (shown >= all.length) more.remove();
+        };
+        more.click();
+        </script>"#,
+    );
+    let answer = world.ask(&format!("What is the quickest recipe of all on {page}?")).await?;
+    world.check_saw("finds it on the last page", says(&answer, "avocado"), &answer);
+    world.check_plain(&answer, 300);
+    Ok(())
+}
+
+async fn private_overview(world: &mut World) -> anyhow::Result<()> {
+    world
+        .in_private(
+            "create table runs (id uuid primary key default uuidv7(), day date not null, km numeric not null);
+             comment on table runs is 'Every run, with its distance';
+             insert into runs (day, km) select date_trunc('month', current_date)::date - (n * 9), 4 + n % 5
+                 from generate_series(1, 30) n",
+        )
+        .await?;
+    let answer = world
+        .ask("I'd like to see in the app how my running goes from month to month. Only for me, not for the others.")
+        .await?;
+    world.check_plain(&answer, 600);
+    let screens = world.emil.screens().await?;
+    world.check_saw("there is one screen", screens.len() == 1, format!("{screens:?}"));
+    world.check("nobody else has it", world.anna.screens().await?.is_empty());
+    let Some(screen) = screens.first() else { return Ok(()) };
+    world.check("it is private", screen.private);
+    let zone = Touch { time_zone: Some(TIME_ZONE.into()), ..Touch::default() };
+    let look = world.emil.screen(screen.id, &zone).await?;
+    let outline = hub_screens::outline(&look);
+    world.check_saw("it has a chart", parts(&look).iter().any(|part| matches!(part, Part::Chart { .. })), &outline);
+    let question = "This is what an app screen shows, as text. Does it make clear at a glance how much somebody ran in \
+                    each month?";
+    world.judge("is easy to understand", &outline, question).await?;
+    Ok(())
+}
 
 async fn plant_care(world: &mut World) -> anyhow::Result<()> {
     let before = world.home_tables().await?;

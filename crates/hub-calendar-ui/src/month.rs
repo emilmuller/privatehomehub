@@ -336,7 +336,7 @@ fn chip(
             .font_weight(gpui_kit::FontWeight::MEDIUM)
             .hover(|this| this.opacity(0.88))
             .shadow_xs()
-            .child(div().overflow_hidden().whitespace_nowrap().child(occurrence.title.clone()))
+            .child(crate::tint::name(&occurrence.title, tint.solid, tint.solid))
             .into_any_element();
     }
     let time = region().time(page.zone.to_datetime(occurrence.starts_at).time());
@@ -348,14 +348,7 @@ fn chip(
         .text_color(tint.text)
         .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(tint.solid))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                // Without dots, which would take the place of two letters.
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                .child(occurrence.title.clone()),
+            crate::tint::name(&occurrence.title, tint.soft, tint.soft_hover).font_weight(gpui_kit::FontWeight::MEDIUM),
         )
         .when(page.room.get().0 / 7. > ROOM_FOR_TIMES, |this| {
             this.child(div().flex_none().text_size(px(11.)).opacity(0.75).child(time))
@@ -375,6 +368,7 @@ pub fn event(
     let title = SharedString::from(occurrence.title.clone());
     div()
         .id(id)
+        .group(crate::tint::EVENT)
         .aria_label(title.clone())
         .cursor_pointer()
         .when(occurrence.status == EventStatus::Cancelled, |this| this.line_through())

@@ -20,6 +20,7 @@ use data_encoding::BASE64URL_NOPAD;
 use hub_crypto::{device::Proof, secret::random_bytes};
 use hub_protocol::{ProblemCode, Role};
 use hub_vault::{SignedInDevice, Vault};
+use uuid::Uuid;
 
 use crate::ApiError;
 
@@ -51,6 +52,11 @@ impl Gate {
 
     pub(crate) fn vault(&self) -> &Vault {
         &self.0.vault
+    }
+
+    /// The people who can sign in to this hub.
+    pub async fn household(&self) -> Result<Vec<Uuid>, ApiError> {
+        Ok(self.0.vault.owners().await?.into_iter().map(|(_, person)| person).collect())
     }
 
     fn nonce(&self, periods_ago: u64) -> Option<String> {

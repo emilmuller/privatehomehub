@@ -76,7 +76,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
                         .text_caption(&style)
                         .text_color(tint.on_solid)
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .child(div().overflow_hidden().whitespace_nowrap().child(occurrence.title.clone())),
+                        .child(crate::tint::name(&occurrence.title, tint.solid, tint.solid)),
                 ),
         );
     }
@@ -357,12 +357,13 @@ fn draw_block(
             time(occurrence.starts_at)
         },
     );
-    let title = div()
-        .min_w_0()
-        .text_size(px(12.5))
-        .line_height(px(16.))
-        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-        .child(occurrence.title.clone());
+    let title = if one_line {
+        // In a column it would grow downwards instead.
+        crate::tint::name(&occurrence.title, tint.soft, tint.soft_hover).when(height > 40., |this| this.flex_none())
+    } else {
+        div().min_w_0().child(occurrence.title.clone())
+    };
+    let title = title.text_size(px(12.5)).line_height(px(16.)).font_weight(gpui_kit::FontWeight::SEMIBOLD);
     let drawn = event(("block", block.index), page, occurrence, tint, cx)
         .relative()
         .size_full()
@@ -381,7 +382,7 @@ fn draw_block(
                 .pr(px(6.))
                 .when(height > 40., |this| this.flex_col().pt(px(5.)))
                 .when(height <= 40., |this| this.items_center().gap(px(6.)))
-                .child(title.when(one_line, |this| this.overflow_hidden().whitespace_nowrap()))
+                .child(title)
                 .when(width > 44. && !name_only && (height > 40. || name_fits), |this| this.child(time))
                 .when(height > 78. && !occurrence.location.is_empty(), |this| {
                     this.child(div().truncate().text_size(px(11.)).opacity(0.8).child(occurrence.location.clone()))

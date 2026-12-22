@@ -7,7 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["brotli", "gzip", "rustls"] }
 tokio.workspace = true
 
 [lints]

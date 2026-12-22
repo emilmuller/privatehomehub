@@ -2,9 +2,17 @@
 
 mod common;
 
+use std::sync::{Arc, Mutex};
+
+use axum::{
+    Router,
+    http::{HeaderMap, StatusCode},
+    response::Redirect,
+    routing::get,
+};
 use common::{TestHub, family, owner, refusal};
 use hub_client::{
-    Session,
+    Error, Session,
     protocol::{ProblemCode, calendar::*},
 };
 use jiff::civil::{Date, date};
@@ -284,8 +292,14 @@ async fn words_files_and_restore_points() {
     emil.add_event(&lunch).await.unwrap();
     assert_eq!(anna.search_events("LUNCH").await.unwrap().len(), 1);
     // The next one goes where the last one went.
-    let again = ReadText { text: "Lunch with Anna tomorrow".into(), ..typed };
+    let again = ReadText { text: "Lunch with Anna tomorrow".into(), ..typed.clone() };
     assert_eq!(emil.read_event(&again).await.unwrap().calendar, Some(family));
+    // What Emil keeps private says nothing about things with Anna, who would not see them.
+    let personal = named(&emil, "Personal").await.id;
+    emil.add_event(&event(personal, "Cinema", times(date(2027, 5, 3), 20, 22), None)).await.unwrap();
+    let cinema = |text: &str| ReadText { text: text.into(), ..typed.clone() };
+    assert_eq!(emil.read_event(&cinema("Cinema tomorrow at 20")).await.unwrap().calendar, Some(personal));
+    assert_ne!(emil.read_event(&cinema("Cinema with Anna tomorrow at 20")).await.unwrap().calendar, Some(personal));
 
     // To a file and back into another calendar, twice.
     let (from, to) = (date(2027, 5, 1), date(2027, 6, 1));
@@ -308,4 +322,95 @@ async fn words_files_and_restore_points() {
     emil.add_event(&event(family, "Fresh start", days(from, from), None)).await.unwrap();
     assert_eq!(list(&agenda(&anna, from, to, &[family]).await), ["Fresh start 05-01T00"]);
     hub.running.stop().await.unwrap();
+}
+
+/// A school that puts its calendar on the internet.
+#[derive(Clone, Default)]
+struct School {
+    file: Arc<Mutex<String>>,
+    asked: Arc<Mutex<Vec<bool>>>,
+}
+
+impl School {
+    fn says(&self, events: &[(&str, &str, &str)]) {
+        let events = events.iter().map(|(uid, title, day)| {
+            format!("BEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:{title}\r\nDTSTART;VALUE=DATE:{day}\r\nEND:VEVENT\r\n")
+        });
+        let events: String = events.collect();
+        *self.file.lock().unwrap() = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//School//EN\r\nX-WR-CALNAME:Hill School\r\n{events}END:VCALENDAR\r\n"
+        );
+    }
+
+    async fn open(&self) -> String {
+        let school = self.clone();
+        let answer = async move |headers: HeaderMap| {
+            let file = school.file.lock().unwrap().clone();
+            let tag = format!("\"{}\"", file.len());
+            let same = headers.get("if-none-match").is_some_and(|known| known == tag.as_str());
+            school.asked.lock().unwrap().push(same);
+            let status = if same { StatusCode::NOT_MODIFIED } else { StatusCode::OK };
+            (status, [("etag", tag)], if same { String::new() } else { file })
+        };
+        let routes = Router::new()
+            .route("/school.ics", get(answer))
+            .route("/moved", get(async || Redirect::temporary("/school.ics")))
+            .route("/page", get(async || "<html>Our calendar</html>"));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+        format!("http://{address}")
+    }
+}
+
+#[tokio::test]
+async fn follows_a_calendar_of_somebody_else() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let school = School::default();
+    school.says(&[("a", "Sports day", "20270504"), ("b", "Photos", "20270506")]);
+    let address = school.open().await;
+    let followed = |path: &str| CalendarContent::Followed { address: format!("{address}{path}") };
+    let refused = async |path: &str| {
+        let answer = emil.add_calendar(&calendar("", Audience::Family, followed(path))).await;
+        match answer {
+            Err(Error::Refused(problem)) => problem.title,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(refused("/page").await.contains("no calendar at this address"));
+    assert!(refused("/nothing").await.contains("nothing at this address"));
+
+    // Without a name it gets its own.
+    let added = emil.add_calendar(&calendar("", Audience::Family, followed("/moved"))).await.unwrap();
+    assert_eq!(added.details.name, "Hill School");
+    let on = async || agenda(&emil, date(2027, 5, 1), date(2027, 6, 1), &[added.id]).await;
+    let before = on().await;
+    assert_eq!(list(&before), ["Sports day 05-04T00", "Photos 05-06T00"]);
+
+    // Only the school changes it.
+    let id = before[0].event.unwrap();
+    let delete = DeleteEvent { scope: Scope::All, original: None };
+    assert_eq!(refusal(emil.delete_event(id, &delete).await.unwrap_err()), ProblemCode::BadRequest);
+    assert!(emil.add_event(&event(added.id, "Party", days(date(2027, 5, 7), date(2027, 5, 7)), None)).await.is_err());
+
+    // The hub looks again when it is time, and an event that moved is still the same one.
+    school.says(&[("a", "Sports day", "20270511"), ("c", "Concert in the hall", "20270520")]);
+    let calendars = hub.running.calendars();
+    let due = "update followed_calendars set checked_at = now() - interval '2 hours'";
+    sqlx::query(due).execute(&mut hub.home().await).await.unwrap();
+    calendars.look_at_followed().await;
+    let after = on().await;
+    assert_eq!(list(&after), ["Sports day 05-11T00", "Concert in the hall 05-20T00"]);
+    assert_eq!(after[0].event, Some(id));
+    sqlx::query(due).execute(&mut hub.home().await).await.unwrap();
+    calendars.look_at_followed().await;
+    calendars.look_at_followed().await;
+    assert_eq!(school.asked.lock().unwrap()[1..], [false, true], "it asks for changes only, and not too often");
+
+    // Whoever stops following can keep what is there.
+    let details = CalendarDetails { content: CalendarContent::Events, ..added.details.clone() };
+    emil.change_calendar(added.id, &EditCalendar { version: added.version, details }).await.unwrap();
+    emil.delete_event(id, &delete).await.unwrap();
+    assert_eq!(list(&on().await), ["Concert in the hall 05-20T00"]);
 }

@@ -5,6 +5,7 @@
 
 mod agenda;
 mod dav;
+mod follow;
 mod ics;
 mod items;
 mod routes;
@@ -16,6 +17,7 @@ pub use routes::{AREA, outside_router, router};
 
 use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
 use hub_home::{Home, HomeError, PrivateHomes};
+use hub_internet::Internet;
 use hub_protocol::calendar::{
     Agenda, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar, EditEvent,
     Event, EventDetails, EventDraft, Imported, NewCalendar, PreviewRepeat, ReadText, RepeatPreview, SpecialDay,
@@ -62,6 +64,7 @@ pub struct Viewer {
 pub struct Calendars {
     family: Home,
     private: PrivateHomes,
+    internet: Internet,
 }
 
 /// The two databases one person can see.
@@ -96,6 +99,9 @@ impl Stores {
         let calendar = self.calendar(id).await?;
         match calendar.details.content {
             CalendarContent::Events => Ok(calendar),
+            CalendarContent::Followed { .. } => {
+                invalid("Somebody else keeps this calendar. It can only be changed there")
+            }
             _ => invalid("This calendar fills itself. Choose another one for the event"),
         }
     }
@@ -115,8 +121,8 @@ pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
 }
 
 impl Calendars {
-    pub fn new(family: Home, private: PrivateHomes) -> Self {
-        Self { family, private }
+    pub fn new(family: Home, private: PrivateHomes, internet: Internet) -> Self {
+        Self { family, private, internet }
     }
 
     async fn stores(&self, viewer: Viewer) -> Result<Stores> {
@@ -133,20 +139,51 @@ impl Calendars {
 
     pub async fn add_calendar(&self, viewer: Viewer, new: NewCalendar) -> Result<Calendar> {
         let stores = self.stores(viewer).await?;
-        let details = check_calendar(new.details)?;
-        stores.of(new.audience).add_calendar(details).await
+        let store = stores.of(new.audience);
+        let (details, found) = self.read_first(None, new.details).await?;
+        let calendar = store.add_calendar(check_calendar(details)?).await?;
+        self.fill(store, &calendar, found).await?;
+        Ok(calendar)
     }
 
     pub async fn change_calendar(&self, viewer: Viewer, id: Uuid, edit: EditCalendar) -> Result<Calendar> {
         let stores = self.stores(viewer).await?;
         let calendar = stores.calendar(id).await?;
-        let details = check_calendar(edit.details)?;
-        // Its events would still be there, but nobody could see them any more.
-        let is_events = |content: &CalendarContent| matches!(content, CalendarContent::Events);
-        if is_events(&calendar.details.content) != is_events(&details.content) {
-            return invalid("A calendar with events cannot become one that fills itself, or the other way around");
+        follow::may_become(&calendar.details.content, &edit.details.content)?;
+        let (details, found) = self.read_first(Some(&calendar), edit.details).await?;
+        let store = stores.of(calendar.audience);
+        let calendar = store.change_calendar(id, edit.version, check_calendar(details)?).await?;
+        self.fill(store, &calendar, found).await?;
+        Ok(calendar)
+    }
+
+    /// Reads a calendar from the internet before it is saved, so that a wrong address is noticed right away. Without a
+    /// name, it gets the one it has there.
+    async fn read_first(
+        &self,
+        before: Option<&Calendar>,
+        mut details: CalendarDetails,
+    ) -> Result<(CalendarDetails, Option<follow::Found>)> {
+        if let CalendarContent::Followed { address } = &mut details.content {
+            *address = follow::tidy(address);
         }
-        stores.of(calendar.audience).change_calendar(id, edit.version, details).await
+        let Some(address) = follow::new_address(before, &details.content) else { return Ok((details, None)) };
+        let found = self.look(address, &follow::Seen::default()).await?;
+        if let (Some(found), true) = (&found, details.name.trim().is_empty()) {
+            // Whatever is wrong with it there should not be a problem here.
+            let name = found.file.name.as_deref().map(|name| name.chars().take(60).collect::<String>());
+            details.name = name.unwrap_or_else(|| "From the internet".into());
+        }
+        Ok((details, found))
+    }
+
+    async fn fill(&self, store: &Store, calendar: &Calendar, found: Option<follow::Found>) -> Result<()> {
+        match (&calendar.details.content, found) {
+            (CalendarContent::Followed { address }, Some(found)) => {
+                follow::take_over(store, calendar.id, address, found).await
+            }
+            _ => Ok(()),
+        }
     }
 
     pub async fn delete_calendar(&self, viewer: Viewer, id: Uuid) -> Result<()> {
@@ -197,6 +234,7 @@ impl Calendars {
         if opened.version != edit.version {
             return Err(CalendarError::Conflict);
         }
+        stores.writable(opened.calendar_id).await?;
         let details = check_event(edit.details)?;
         let calendar = stores.writable(details.calendar).await?;
         let (series, original) = series_of(source, opened, edit.original).await?;
@@ -219,6 +257,7 @@ impl Calendars {
     pub async fn delete_event(&self, viewer: Viewer, id: Uuid, delete: DeleteEvent, zone: &TimeZone) -> Result<()> {
         let stores = self.stores(viewer).await?;
         let (store, opened) = stores.event(id).await?;
+        stores.writable(opened.calendar_id).await?;
         let (series, original) = series_of(store, opened, delete.original).await?;
         self.save(store, series.delete(delete.scope, original, zone)?).await
     }
@@ -236,13 +275,17 @@ impl Calendars {
         store.apply(changes).await
     }
 
-    /// Reads an event written in plain English. Nothing is saved.
-    pub async fn read(&self, viewer: Viewer, typed: &ReadText) -> Result<EventDraft> {
+    /// Reads an event written in plain English. Nothing is saved. `household` is everyone who has calendars here.
+    pub async fn read(&self, viewer: Viewer, typed: &ReadText, household: &[Uuid]) -> Result<EventDraft> {
         let stores = self.stores(viewer).await?;
         let people: Vec<KnownPerson> = stores.family.known_people().await?;
         let mut draft = hub_dates::read::read_event(typed, &people)?;
         let mut before = stores.family.latest().await?;
-        before.extend(stores.private.latest().await?);
+        // What two of them do together goes where both can see it, even if one keeps such things private otherwise.
+        let together = draft.people.iter().any(|person| *person != viewer.person && household.contains(person));
+        if !together {
+            before.extend(stores.private.latest().await?);
+        }
         draft.calendar = suggest::calendar(&draft.title, &draft.people, &before);
         Ok(draft)
     }
@@ -256,7 +299,7 @@ impl Calendars {
         let stores = self.stores(viewer).await?;
         let calendar = stores.writable(calendar).await?;
         let store = stores.of(calendar.audience);
-        let ics::File { rows, skipped } = ics::read(file, calendar.id, viewer.person, zone)?;
+        let ics::File { rows, skipped, .. } = ics::read(file, calendar.id, viewer.person, zone)?;
         let events = rows.len();
 
         // Importing a file again brings its events up to date instead of adding them twice.
@@ -271,7 +314,10 @@ impl Calendars {
     /// The calendar as a file that other calendar programs understand.
     pub async fn export(&self, viewer: Viewer, calendar: Uuid, zone: &TimeZone) -> Result<String> {
         let stores = self.stores(viewer).await?;
-        let calendar = stores.writable(calendar).await?;
+        let calendar = stores.calendar(calendar).await?;
+        if !calendar.details.content.has_events() {
+            return invalid("This calendar fills itself, so there is nothing to put into a file");
+        }
         let rows = stores.of(calendar.audience).events_of(calendar.id).await?;
         ics::write(&calendar.details.name, &rows, zone)
     }

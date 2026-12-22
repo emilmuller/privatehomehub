@@ -93,7 +93,7 @@ impl Shelf<'_> {
     }
 
     pub async fn items(&self, calendar: &Calendar) -> Result<Vec<Item>> {
-        if calendar.details.content != CalendarContent::Events {
+        if !calendar.details.content.has_events() {
             return self.found_days(calendar).await;
         }
         let rows = self.stores.of(calendar.audience).events_of(calendar.id).await?;
@@ -233,7 +233,7 @@ impl Shelf<'_> {
     }
 }
 
-fn checked(row: Row) -> Result<Row> {
+pub(crate) fn checked(row: Row) -> Result<Row> {
     let details = check_event(row.details())?;
     Ok(Row { title: details.title, ..row })
 }
