@@ -112,6 +112,12 @@ impl Store {
         Ok(stored)
     }
 
+    /// Where the content of an upload lies until it is finished, to look inside.
+    pub async fn upload_file(&self, upload: &str) -> Result<PathBuf> {
+        self.upload_len(upload).await?;
+        self.upload_path(upload)
+    }
+
     pub async fn cancel_upload(&self, upload: &str) -> Result<()> {
         match tokio::fs::remove_file(self.upload_path(upload)?).await {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),

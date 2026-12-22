@@ -13,6 +13,8 @@ use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
+use hub_blobs::{Folder, PlaceConfig, Store};
+use hub_files::Files;
 use hub_home::{PrivateHomes, RestorePoints};
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
 use hub_vault::VaultError;
@@ -39,6 +41,7 @@ pub struct Hub {
     handle: Handle<SocketAddr>,
     server: JoinHandle<io::Result<()>>,
     schedule: JoinHandle<()>,
+    file_work: JoinHandle<()>,
     databases: Databases,
 }
 
@@ -63,11 +66,24 @@ impl Hub {
         });
         let setup_link = prepare_setup(&databases, &about).await?;
 
+        // Main storage is the hub's own disk. The settings for other places come with their screen in the app.
+        let place = PlaceConfig::Folder(Folder { path: data.join("files") });
+        let store = Store::open(&place, data.join("uploads")).await?;
+        let files = Files::open(
+            databases.files.clone(),
+            store,
+            secrets.files_key()?,
+            databases.home.clone(),
+            databases.restore_points.clone(),
+        )
+        .await?;
+
         let app = App {
             gate: Gate::new(databases.vault.clone()),
             vault: databases.vault.clone(),
             home: databases.home.clone(),
             restore_points: databases.restore_points.clone(),
+            files: files.clone(),
             passwords: Arc::new(passwords),
             logins: Arc::default(),
             about,
@@ -87,6 +103,7 @@ impl Hub {
                 databases.restore_points.clone(),
                 databases.private_homes.clone(),
             )),
+            file_work: tokio::spawn(files.work()),
             databases,
         })
     }
@@ -99,6 +116,7 @@ impl Hub {
     /// Lets running requests finish, then closes the databases.
     pub async fn stop(self) -> anyhow::Result<()> {
         self.schedule.abort();
+        self.file_work.abort();
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?;
         self.databases.close().await?;

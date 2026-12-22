@@ -7,6 +7,7 @@ use axum::{
     routing::get,
 };
 use hub_crypto::password::PasswordServer;
+use hub_files::Files;
 use hub_home::{Home, RestorePoints};
 use hub_protocol::{HubInfo, HubKey, HubLink, Me};
 use hub_vault::{SignedInDevice, Vault};
@@ -22,6 +23,7 @@ pub struct App {
     pub vault: Vault,
     pub home: Home,
     pub restore_points: RestorePoints,
+    pub files: Files,
     pub passwords: Arc<PasswordServer>,
     pub logins: Arc<auth::Logins>,
     pub about: Arc<About>,
@@ -73,7 +75,7 @@ pub fn router(app: App) -> Router {
         .merge(manage::router())
         .layer(DefaultBodyLimit::max(64 * 1024));
     Router::new()
-        .nest("/v1", small_requests)
+        .nest("/v1", small_requests.merge(hub_files::router()))
         .fallback(async || ApiError::not_found())
         .layer(middleware::from_fn_with_state(app.gate.clone(), add_nonce))
         .layer(TraceLayer::new_for_http())

@@ -1,0 +1,201 @@
+//! Photos, folders and private files, from the app to the disk and back.
+
+mod common;
+
+use std::{io::Cursor, path::Path, time::Duration};
+
+use common::{TestHub, family, refusal};
+use hub_client::{
+    Session,
+    protocol::{ChangeFile, Destination, Face, FileKind, NewAlbum, NewFolder, NewTag, PreviewSize, ProblemCode, Space},
+};
+
+/// A photo that compresses badly, turned on its side the way phones store them.
+fn photo(seed: u8) -> Vec<u8> {
+    let mut noise = u32::from(seed) + 1;
+    let picture = image::RgbImage::from_fn(1200, 900, |x, _| {
+        noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        image::Rgb([(x / 5) as u8, (noise >> 24) as u8, seed])
+    });
+    let mut jpeg = Cursor::new(Vec::new());
+    picture.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+    let jpeg = jpeg.into_inner();
+    // Orientation 6 and the time 2024:07:01 12:00:00+02:00, in the smallest EXIF block that can say so.
+    let mut exif = b"Exif\0\0MM\0\x2a\0\0\0\x08".to_vec();
+    exif.extend(b"\0\x02\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\x87\x69\0\x04\0\0\0\x01\0\0\0\x26\0\0\0\0");
+    exif.extend(b"\0\x02\x90\x03\0\x02\0\0\0\x14\0\0\0\x44\x90\x11\0\x02\0\0\0\x07\0\0\0\x58\0\0\0\0");
+    exif.extend(b"2024:07:01 12:00:00\0+02:00\0");
+    let len = (exif.len() + 2) as u16;
+    [&jpeg[..2], &[0xff, 0xe1], &len.to_be_bytes(), &exif, &jpeg[2..]].concat()
+}
+
+async fn with_preview(session: &Session, id: uuid::Uuid) -> hub_client::protocol::File {
+    for _ in 0..200 {
+        let file = session.file(id).await.unwrap();
+        if file.has_preview {
+            return file;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("there is still no preview");
+}
+
+fn write(folder: &Path, name: &str, content: &[u8]) -> std::path::PathBuf {
+    let path = folder.join(name);
+    std::fs::write(&path, content).unwrap();
+    path
+}
+
+#[tokio::test]
+async fn photos_from_upload_to_trash() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let original = photo(1);
+    let path = write(device.path(), "beach.jpg", &original);
+
+    let mut seen = Vec::new();
+    let beach = emil.upload(&path, Space::Household, None, |p| seen.push(p.sent)).await.unwrap();
+    assert_eq!(seen, [0, original.len() as u64]);
+    assert_eq!((beach.kind, beach.size), (FileKind::Photo, original.len() as u64));
+    assert_eq!((beach.width, beach.height), (Some(900), Some(1200)));
+    assert_eq!(beach.taken_at.to_string(), "2024-07-01T10:00:00Z");
+
+    // Anna sees it, with an upright preview, and gets exactly what Emil sent.
+    with_preview(&anna, beach.id).await;
+    let small = anna.preview(beach.id, PreviewSize::Small).await.unwrap();
+    let small = image::load_from_memory(&small).unwrap();
+    assert_eq!((small.width(), small.height()), (300, 400));
+    let copy = device.path().join("copy.jpg");
+    anna.download(beach.id, &copy).await.unwrap();
+    assert_eq!(std::fs::read(copy).unwrap(), original);
+    assert_eq!(anna.content(beach.id, 1000..1010).await.unwrap(), original[1000..1010]);
+
+    // The same photo again takes no time and no space.
+    let mut sent = 0;
+    let again = anna.upload(&path, Space::Household, None, |_| sent += 1).await.unwrap();
+    assert_eq!((sent, again.taken_at, again.has_preview), (0, beach.taken_at, true));
+
+    // Folders, moving and renaming.
+    let folder = |name: &str, parent| NewFolder { space: Space::Household, parent, name: name.into() };
+    let trips = emil.create_folder(&folder("Trips", None)).await.unwrap();
+    let italy = emil.create_folder(&folder("Italy", Some(trips.id))).await.unwrap();
+    let to = |space, parent| ChangeFile { move_to: Some(Destination { space, parent }), ..Default::default() };
+    emil.change_file(beach.id, &to(Space::Household, Some(italy.id))).await.unwrap();
+    let rename = ChangeFile { name: Some("Beach: day 1?.jpg".into()), ..Default::default() };
+    assert_eq!(emil.change_file(beach.id, &rename).await.unwrap().name, "Beach_ day 1_.jpg");
+    let into_itself = emil.change_file(trips.id, &to(Space::Household, Some(italy.id))).await.unwrap_err();
+    assert_eq!(refusal(into_itself), ProblemCode::BadRequest);
+
+    // An album and a tag.
+    let album = NewAlbum { space: Space::Household, name: "Summer".into() };
+    let album = anna.create_album(&album).await.unwrap();
+    anna.add_to_album(album.id, beach.id).await.unwrap();
+    let albums = emil.albums().await.unwrap();
+    assert_eq!((albums[0].count, albums[0].cover), (1, Some(beach.id)));
+    let person = anna.me().await.unwrap().person;
+    let face = Some(Face { x: 0.5, y: 0.25, width: 0.25, height: 0.25 });
+    let tag = NewTag { person: person.id, home: None, name: String::new(), face };
+    let tag = emil.add_tag(beach.id, &tag).await.unwrap();
+    assert_eq!((tag.tag.name.as_str(), tag.confirmed, tag.tag.face), ("Anna", true, face));
+    let friend = NewTag { person: uuid::Uuid::now_v7(), home: Some(hub.running.key), name: "Leo".into(), face: None };
+    emil.add_tag(beach.id, &friend).await.unwrap();
+    assert_eq!(anna.tags(beach.id).await.unwrap().len(), 2);
+    assert_eq!(anna.photos_of(person.id, 0).await.unwrap()[0].id, beach.id);
+
+    // A trashed folder takes its contents along and brings them back.
+    anna.move_to_trash(trips.id).await.unwrap();
+    assert_eq!(emil.photos(None, None).await.unwrap().iter().map(|p| p.id).collect::<Vec<_>>(), [again.id]);
+    assert_eq!(emil.trash().await.unwrap().iter().map(|f| f.id).collect::<Vec<_>>(), [trips.id]);
+    emil.bring_back(trips.id).await.unwrap();
+    assert_eq!(emil.files(Space::Household, Some(italy.id), 0).await.unwrap()[0].id, beach.id);
+
+    // Deleting for good is up to the one who added it, and frees the space once nothing else uses it.
+    let stored = || walk(&hub.folder.path().join("files/blobs"));
+    assert_eq!(stored(), 3);
+    anna.move_to_trash(beach.id).await.unwrap();
+    assert_eq!(refusal(anna.erase(beach.id).await.unwrap_err()), ProblemCode::NotAllowed);
+    emil.erase(beach.id).await.unwrap();
+    assert_eq!(stored(), 3);
+    anna.move_to_trash(again.id).await.unwrap();
+    anna.erase(again.id).await.unwrap();
+    assert_eq!(stored(), 0);
+    hub.running.stop().await.unwrap();
+}
+
+fn walk(folder: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(folder) else { return 0 };
+    entries.map(|e| e.unwrap().path()).map(|path| if path.is_dir() { walk(&path) } else { 1 }).sum()
+}
+
+#[tokio::test]
+async fn private_files_do_not_exist_for_others() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let path = write(device.path(), "surprise.jpg", &photo(2));
+
+    let mut sent = 0;
+    let secret = anna.upload(&path, Space::Private, None, |_| sent += 1).await.unwrap();
+    assert!(sent > 0);
+    with_preview(&anna, secret.id).await;
+    let diary = NewFolder { space: Space::Private, parent: None, name: "Diary".into() };
+    let diary = anna.create_folder(&diary).await.unwrap();
+    let album = NewAlbum { space: Space::Private, name: "Gifts".into() };
+    let album = anna.create_album(&album).await.unwrap();
+    anna.add_to_album(album.id, secret.id).await.unwrap();
+
+    // Emil runs the hub and still finds nothing, whichever way he tries.
+    let not_found = |e| assert_eq!(refusal(e), ProblemCode::NotFound);
+    assert!(emil.photos(None, None).await.unwrap().is_empty());
+    assert!(emil.files(Space::Private, None, 0).await.unwrap().is_empty());
+    assert!(emil.files(Space::Private, Some(diary.id), 0).await.unwrap().is_empty());
+    assert!(emil.albums().await.unwrap().is_empty());
+    not_found(emil.file(secret.id).await.unwrap_err());
+    not_found(emil.content(secret.id, 0..10).await.unwrap_err());
+    not_found(emil.preview(secret.id, PreviewSize::Small).await.unwrap_err());
+    not_found(emil.tags(secret.id).await.unwrap_err());
+    not_found(emil.album(album.id, 0).await.unwrap_err());
+    not_found(emil.move_to_trash(secret.id).await.unwrap_err());
+    not_found(emil.change_file(secret.id, &ChangeFile::default()).await.unwrap_err());
+    let inside = NewFolder { space: Space::Private, parent: Some(diary.id), name: "x".into() };
+    not_found(emil.create_folder(&inside).await.unwrap_err());
+
+    // Having the same photo does not tell him that she has it: everything is sent again.
+    let mut sent = 0;
+    let mine = emil.upload(&path, Space::Private, None, |_| sent += 1).await.unwrap();
+    assert!(sent > 0);
+    // The shared database, which everyone's AI can read, has not heard of either.
+    let mut home = hub.home().await;
+    let known: i64 =
+        sqlx::query_scalar("select count(*) from entities where kind <> 'person'").fetch_one(&mut home).await.unwrap();
+    assert_eq!(known, 0);
+
+    // Sharing works, and only the one who shared can take it back.
+    let refused = anna.add_to_album(album.id, mine.id).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::NotFound);
+    let to = |space| ChangeFile { move_to: Some(Destination { space, parent: None }), ..Default::default() };
+    anna.change_file(secret.id, &to(Space::Household)).await.unwrap();
+    let shared = with_preview(&emil, secret.id).await;
+    assert_eq!(shared.space, Space::Household);
+    assert_eq!(emil.content(secret.id, 0..u64::MAX).await.unwrap(), photo(2));
+    let taking = emil.change_file(secret.id, &to(Space::Private)).await.unwrap_err();
+    assert_eq!(refusal(taking), ProblemCode::NotAllowed);
+    let shared: String = sqlx::query_scalar("select kind from entities where id = $1")
+        .bind(secret.id)
+        .fetch_one(&mut home)
+        .await
+        .unwrap();
+    assert_eq!(shared, "photo");
+    anna.change_file(secret.id, &to(Space::Private)).await.unwrap();
+    not_found(emil.file(secret.id).await.unwrap_err());
+    let known: i64 = sqlx::query_scalar("select count(*) from entities where id = $1")
+        .bind(secret.id)
+        .fetch_one(&mut home)
+        .await
+        .unwrap();
+    assert_eq!(known, 0);
+
+    drop(home);
+    hub.running.stop().await.unwrap();
+}

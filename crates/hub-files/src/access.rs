@@ -1,0 +1,62 @@
+use hub_blobs::Key;
+use hub_protocol::Space;
+use uuid::Uuid;
+
+use crate::{Files, FilesError, Result};
+
+/// One person looking at files. Holds the only two audiences they belong to.
+#[derive(Clone, Copy, Debug)]
+pub struct Viewer {
+    pub user: Uuid,
+    pub is_owner: bool,
+    household: Uuid,
+    private: Uuid,
+}
+
+impl Viewer {
+    pub(crate) fn audience(&self, space: Space) -> Uuid {
+        match space {
+            Space::Household => self.household,
+            Space::Private => self.private,
+        }
+    }
+
+    /// For `audience = any($1)`.
+    pub(crate) fn audiences(&self) -> [Uuid; 2] {
+        [self.household, self.private]
+    }
+
+    pub(crate) fn space(&self, audience: Uuid) -> Space {
+        if audience == self.household { Space::Household } else { Space::Private }
+    }
+}
+
+impl Files {
+    pub async fn viewer(&self, user: Uuid, is_owner: bool) -> Result<Viewer> {
+        let (household, private) = tokio::try_join!(self.audience_of(None), self.audience_of(Some(user)))?;
+        Ok(Viewer { user, is_owner, household, private })
+    }
+
+    async fn audience_of(&self, owner: Option<Uuid>) -> Result<Uuid> {
+        const FIND: &str = "select id from audiences where owner is not distinct from $1";
+        if let Some(id) = sqlx::query_scalar(FIND).bind(owner).fetch_optional(&self.0.pool).await? {
+            return Ok(id);
+        }
+        let key = self.0.key.wrap(&Key::generate()?)?;
+        sqlx::query("insert into audiences (owner, wrapped_key) values ($1, $2) on conflict (owner) do nothing")
+            .bind(owner)
+            .bind(key)
+            .execute(&self.0.pool)
+            .await?;
+        Ok(sqlx::query_scalar(FIND).bind(owner).fetch_one(&self.0.pool).await?)
+    }
+
+    pub(crate) async fn key(&self, audience: Uuid) -> Result<Key> {
+        let wrapped: Vec<u8> = sqlx::query_scalar("select wrapped_key from audiences where id = $1")
+            .bind(audience)
+            .fetch_optional(&self.0.pool)
+            .await?
+            .ok_or(FilesError::NotFound)?;
+        Ok(self.0.key.unwrap(&wrapped)?)
+    }
+}

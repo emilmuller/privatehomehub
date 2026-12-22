@@ -2,67 +2,15 @@
 //!
 //! PostgreSQL is downloaded once and kept in `target`. It refuses to run as root, so these tests do too.
 
-use std::path::{Path, PathBuf};
+mod common;
 
+use common::{TestHub, ai_role, connect, form, owner, refusal};
 use hub_client::{
-    Error, Hub as FoundHub, SavedSession, Session, SignUp,
+    Error, Hub as FoundHub, SavedSession, Session,
     protocol::{HubLink, LinkPurpose, ProblemCode, RestorePointReason, Role},
 };
-use hub_server::{Config, Hub, Maintenance};
-use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
-use tempfile::TempDir;
-
-struct TestHub {
-    config: Config,
-    running: Hub,
-    folder: TempDir,
-}
-
-impl TestHub {
-    async fn start() -> Self {
-        let _ = tracing_subscriber::fmt().with_env_filter("warn,hub_server=info").with_test_writer().try_init();
-        let folder = tempfile::tempdir().unwrap();
-        let config = Config {
-            data: Some(folder.path().into()),
-            listen: "127.0.0.1:0".parse().unwrap(),
-            addresses: vec![],
-            database_url: None,
-            postgres_programs: std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from),
-        };
-        let running = Hub::start(&config).await.unwrap();
-        Self { config, running, folder }
-    }
-
-    fn setup_link(&self) -> HubLink {
-        self.running.setup_link.clone().unwrap()
-    }
-
-    /// Starts the hub again on the same port, so that apps find it.
-    async fn restart(mut self) -> Self {
-        self.config.listen = self.running.address;
-        self.running.stop().await.unwrap();
-        let running = Hub::start(&self.config).await.unwrap();
-        Self { running, config: self.config, folder: self.folder }
-    }
-}
-
-fn form(username: &str, name: &str, password: &str) -> SignUp {
-    SignUp { username: username.into(), name: name.into(), password: password.into(), hub_name: None }
-}
-
-/// Sets up the hub with an owner called Emil.
-async fn owner(hub: &TestHub) -> Session {
-    let link = hub.setup_link();
-    let form = SignUp { hub_name: Some("The Müllers".into()), ..form("Emil", "Emil Müller", "correct horse") };
-    FoundHub::from_link(&link).await.unwrap().sign_up(&link, form).await.unwrap()
-}
-
-fn refusal(error: Error) -> ProblemCode {
-    match error {
-        Error::Refused(problem) => problem.code,
-        other => panic!("expected a refusal, got {other:?}"),
-    }
-}
+use hub_server::{Config, Maintenance};
+use sqlx::{Connection, PgConnection};
 
 #[tokio::test]
 async fn setting_up_signing_in_and_inviting() {
@@ -257,25 +205,4 @@ async fn private_databases_are_out_of_reach_for_everyone_else() {
         .unwrap();
     assert_eq!(diary, "secret");
     hub.running.stop().await.unwrap();
-}
-
-/// The hub makes its first restore point right after starting, and nobody can connect for that moment.
-async fn connect(options: &PgConnectOptions) -> PgConnection {
-    for _ in 0..100 {
-        match PgConnection::connect_with(options).await {
-            Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("55000") => {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-            other => return other.unwrap(),
-        }
-    }
-    panic!("the database stays closed");
-}
-
-/// The connection the AI will use, put together from the hub's files.
-fn ai_role(data: &Path) -> PgConnectOptions {
-    let config = std::fs::read_to_string(data.join("postgres/data-19/hub.conf")).unwrap();
-    let port = config.lines().find_map(|line| line.strip_prefix("port = ")).unwrap().parse().unwrap();
-    let password = std::fs::read_to_string(data.join("secrets/database-home")).unwrap();
-    PgConnectOptions::new_without_pgpass().host("127.0.0.1").port(port).username("hub_ai").password(&password)
 }

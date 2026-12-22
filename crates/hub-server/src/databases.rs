@@ -4,7 +4,10 @@ use anyhow::Context;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_postgres::{AccountDatabases, Database, Engine};
 use hub_vault::Vault;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 
 use crate::{config::Config, secrets::Secrets};
 
@@ -16,6 +19,8 @@ pub struct Databases {
     pub restore_points: RestorePoints,
     pub accounts: AccountDatabases,
     pub private_homes: PrivateHomes,
+    /// For `hub-files`, which prepares it itself.
+    pub files: PgPool,
 }
 
 impl Databases {
@@ -31,13 +36,13 @@ impl Databases {
             }
         };
         match Self::prepare(&admin, secrets).await {
-            Ok((vault, home, restore_points)) => {
+            Ok((vault, home, restore_points, files)) => {
                 let secrets = secrets.clone();
                 let accounts = AccountDatabases::new(admin, move |role| {
                     secrets.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
                 });
                 let private_homes = PrivateHomes::new(accounts.clone());
-                Ok(Self { engine, vault, home, restore_points, accounts, private_homes })
+                Ok(Self { engine, vault, home, restore_points, accounts, private_homes, files })
             }
             Err(error) => {
                 if let Some(engine) = engine {
@@ -48,11 +53,16 @@ impl Databases {
         }
     }
 
-    async fn prepare(admin: &PgConnectOptions, secrets: &Secrets) -> anyhow::Result<(Vault, Home, RestorePoints)> {
+    async fn prepare(
+        admin: &PgConnectOptions,
+        secrets: &Secrets,
+    ) -> anyhow::Result<(Vault, Home, RestorePoints, PgPool)> {
         let password = secrets.database_password("vault")?;
         let vault = Database { name: "vault", role: "hub_vault", password: &password, max_connections: 20 };
         let password = secrets.database_password("home")?;
         let home = Database { name: "home", role: "hub_ai", password: &password, max_connections: 20 };
+        let password = secrets.database_password("files")?;
+        let files = Database { name: "files", role: "hub_files", password: &password, max_connections: 20 };
 
         // Not the settings for the pools below: this role is only for creating databases and copying them.
         let administrator = PgPoolOptions::new()
@@ -62,13 +72,14 @@ impl Databases {
             .context("the database cannot be reached")?;
         vault.ensure(&administrator).await?;
         home.ensure(&administrator).await?;
+        files.ensure(&administrator).await?;
         administrator.close().await;
 
         let restore_points = RestorePoints::new(admin.clone(), &home);
         restore_points.clean_up().await?;
         let vault = Vault::open(vault.pool(admin), &default_hub_name()).await?;
         let home = Home::open(home.pool(admin)).await?;
-        Ok((vault, home, restore_points))
+        Ok((vault, home, restore_points, files.pool(admin)))
     }
 
     pub async fn close(self) -> anyhow::Result<()> {

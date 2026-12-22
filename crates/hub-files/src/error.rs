@@ -1,0 +1,42 @@
+use hub_protocol::{NameError, ProblemCode};
+use hub_web::ApiError;
+
+pub type Result<T, E = FilesError> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum FilesError {
+    /// Also used for things that exist but are somebody else's business.
+    #[error("not found")]
+    NotFound,
+    #[error("{0}")]
+    NotAllowed(&'static str),
+    #[error("{0}")]
+    BadRequest(String),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    Storage(#[from] hub_blobs::Error),
+    #[error(transparent)]
+    Home(#[from] hub_home::HomeError),
+}
+
+impl From<NameError> for FilesError {
+    fn from(error: NameError) -> Self {
+        Self::BadRequest(format!("The name {error}"))
+    }
+}
+
+impl From<FilesError> for ApiError {
+    fn from(error: FilesError) -> Self {
+        use hub_blobs::Error as Storage;
+        match error {
+            FilesError::NotFound => Self::not_found(),
+            FilesError::NotAllowed(why) => Self::new(ProblemCode::NotAllowed, why),
+            FilesError::BadRequest(why) => Self::bad_request(why),
+            FilesError::Storage(error @ (Storage::Mismatch { .. } | Storage::WrongOffset { .. })) => {
+                Self::bad_request(error.to_string())
+            }
+            other => Self::internal(other),
+        }
+    }
+}

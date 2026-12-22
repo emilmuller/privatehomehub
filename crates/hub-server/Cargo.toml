@@ -17,7 +17,9 @@ axum-server.workspace = true
 clap.workspace = true
 dirs.workspace = true
 gethostname.workspace = true
+hub-blobs.workspace = true
 hub-crypto.workspace = true
+hub-files.workspace = true
 hub-home.workspace = true
 hub-postgres.workspace = true
 hub-protocol.workspace = true
@@ -37,8 +39,8 @@ uuid.workspace = true
 
 [dev-dependencies]
 hub-client.workspace = true
+image.workspace = true
 tempfile.workspace = true
-
 
 [lints]
 workspace = true

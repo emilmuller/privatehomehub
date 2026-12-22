@@ -1,0 +1,100 @@
+//! A complete hub in a temporary folder.
+#![allow(dead_code, reason = "not every test needs everything")]
+
+use std::path::{Path, PathBuf};
+
+use hub_client::{
+    Error, Hub as FoundHub, Session, SignUp,
+    protocol::{HubLink, ProblemCode},
+};
+use hub_server::{Config, Hub};
+use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
+use tempfile::TempDir;
+
+pub struct TestHub {
+    pub config: Config,
+    pub running: Hub,
+    pub folder: TempDir,
+}
+
+impl TestHub {
+    pub async fn start() -> Self {
+        let _ = tracing_subscriber::fmt().with_env_filter("warn,hub_server=info").with_test_writer().try_init();
+        let folder = tempfile::tempdir().unwrap();
+        let config = Config {
+            data: Some(folder.path().into()),
+            listen: "127.0.0.1:0".parse().unwrap(),
+            addresses: vec![],
+            database_url: None,
+            postgres_programs: std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from),
+        };
+        let running = Hub::start(&config).await.unwrap();
+        Self { config, running, folder }
+    }
+
+    pub fn setup_link(&self) -> HubLink {
+        self.running.setup_link.clone().unwrap()
+    }
+
+    /// Starts the hub again on the same port, so that apps find it.
+    pub async fn restart(mut self) -> Self {
+        self.config.listen = self.running.address;
+        self.running.stop().await.unwrap();
+        let running = Hub::start(&self.config).await.unwrap();
+        Self { running, config: self.config, folder: self.folder }
+    }
+
+    /// The home database, as the AI sees it.
+    pub async fn home(&self) -> PgConnection {
+        connect(&ai_role(self.folder.path()).database("home")).await
+    }
+}
+
+pub fn form(username: &str, name: &str, password: &str) -> SignUp {
+    SignUp { username: username.into(), name: name.into(), password: password.into(), hub_name: None }
+}
+
+/// Sets up the hub with an owner called Emil.
+pub async fn owner(hub: &TestHub) -> Session {
+    let link = hub.setup_link();
+    let form = SignUp { hub_name: Some("The Müllers".into()), ..form("Emil", "Emil Müller", "correct horse") };
+    FoundHub::from_link(&link).await.unwrap().sign_up(&link, form).await.unwrap()
+}
+
+pub fn refusal(error: Error) -> ProblemCode {
+    match error {
+        Error::Refused(problem) => problem.code,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+/// Emil, who runs the hub, and Anna, who is a member.
+pub async fn family(hub: &TestHub) -> (Session, Session) {
+    let emil = owner(hub).await;
+    let anna = emil.add_person("Anna").await.unwrap();
+    let link: HubLink = emil.invite(anna.id).await.unwrap().link.parse().unwrap();
+    let found = FoundHub::from_link(&link).await.unwrap();
+    let anna = found.sign_up(&link, form("anna", "Anna", "battery staple")).await.unwrap();
+    (emil, anna)
+}
+
+/// The connection the AI will use, put together from the hub's files.
+pub fn ai_role(data: &Path) -> PgConnectOptions {
+    let config = std::fs::read_to_string(data.join("postgres/data-19/hub.conf")).unwrap();
+    let port = config.lines().find_map(|line| line.strip_prefix("port = ")).unwrap().parse().unwrap();
+    let password = std::fs::read_to_string(data.join("secrets/database-home")).unwrap();
+    PgConnectOptions::new_without_pgpass().host("127.0.0.1").port(port).username("hub_ai").password(&password)
+}
+
+/// The hub makes its first restore point right after starting, and nobody can connect for that moment.
+pub async fn connect(options: &PgConnectOptions) -> PgConnection {
+    for _ in 0..100 {
+        match PgConnection::connect_with(options).await {
+            Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("55000") => {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            other => return other.unwrap(),
+        }
+    }
+    panic!("the database stays closed");
+}

@@ -1,0 +1,303 @@
+use std::ops::Range;
+
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, rejection::JsonRejection},
+    http::{
+        HeaderMap, HeaderValue, StatusCode,
+        header::{ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE},
+        request::Parts,
+    },
+    response::{IntoResponse, Response},
+    routing::{get, post, put},
+};
+use hub_protocol::{
+    Album, ChangeFile, File, NewAlbum, NewFolder, NewTag, NewUpload, PreviewSize, Role, Space, Tag, UploadState,
+};
+use hub_web::{ApiError, Gate, SignedIn};
+use jiff::Timestamp;
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::{Files, Viewer};
+
+type Reply<T> = Result<Json<T>, ApiError>;
+type Sent<T> = Result<Json<T>, JsonRejection>;
+
+/// Everything under `/v1` that has to do with files.
+pub fn router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    Files: FromRef<S>,
+    Gate: FromRef<S>,
+{
+    let sending = Router::new()
+        .route("/uploads/{id}", get(upload_state).patch(receive).delete(cancel_upload))
+        // As large as it takes. What was announced is the limit.
+        .layer(DefaultBodyLimit::disable());
+    Router::new()
+        .route("/files", get(list))
+        .route("/files/{id}", get(file).patch(change).delete(move_to_trash))
+        .route("/files/{id}/content", get(content))
+        .route("/files/{id}/preview/{size}", get(preview))
+        .route("/files/{id}/tags", get(tags).post(add_tag))
+        .route("/files/{id}/tags/{tag}", axum::routing::delete(remove_tag))
+        .route("/folders", post(create_folder))
+        .route("/photos", get(photos))
+        .route("/people/{id}/photos", get(photos_of))
+        .route("/trash", get(trash))
+        .route("/trash/{id}", axum::routing::delete(erase))
+        .route("/trash/{id}/restore", post(bring_back))
+        .route("/uploads", post(begin_upload))
+        .route("/uploads/{id}/finish", post(finish_upload))
+        .route("/albums", get(albums).post(create_album))
+        .route("/albums/{id}", get(album).delete(delete_album))
+        .route("/albums/{id}/files/{file}", put(add_to_album).delete(remove_from_album))
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .merge(sending)
+}
+
+/// The person asking, and the files service. Every handler takes this, so none can forget to ask who it is.
+struct As(Files, Viewer);
+
+impl<S: Send + Sync> FromRequestParts<S> for As
+where
+    Files: FromRef<S>,
+    Gate: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let device = SignedIn::from_request_parts(parts, state).await?;
+        let files = Files::from_ref(state);
+        let viewer = files.viewer(device.user_id, device.role == Role::Owner).await?;
+        Ok(Self(files, viewer))
+    }
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    space: Space,
+    parent: Option<Uuid>,
+    #[serde(default)]
+    after: i64,
+}
+
+async fn list(As(files, me): As, Query(q): Query<ListQuery>) -> Reply<Vec<File>> {
+    Ok(Json(files.list(&me, q.space, q.parent, q.after).await?))
+}
+
+async fn file(As(files, me): As, Path(id): Path<Uuid>) -> Reply<File> {
+    Ok(Json(files.file(&me, id).await?))
+}
+
+async fn change(As(files, me): As, Path(id): Path<Uuid>, body: Sent<ChangeFile>) -> Reply<File> {
+    Ok(Json(files.change(&me, id, body?.0).await?))
+}
+
+async fn move_to_trash(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.move_to_trash(&me, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn create_folder(As(files, me): As, body: Sent<NewFolder>) -> Reply<File> {
+    Ok(Json(files.create_folder(&me, body?.0).await?))
+}
+
+#[derive(Deserialize)]
+struct PhotosQuery {
+    space: Option<Space>,
+    before: Option<Timestamp>,
+    before_id: Option<Uuid>,
+}
+
+async fn photos(As(files, me): As, Query(q): Query<PhotosQuery>) -> Reply<Vec<File>> {
+    Ok(Json(files.photos(&me, q.space, q.before.zip(q.before_id)).await?))
+}
+
+#[derive(Deserialize)]
+struct AfterQuery {
+    #[serde(default)]
+    after: i64,
+}
+
+async fn photos_of(As(files, me): As, Path(person): Path<Uuid>, Query(q): Query<AfterQuery>) -> Reply<Vec<File>> {
+    Ok(Json(files.photos_of(&me, person, q.after).await?))
+}
+
+async fn trash(As(files, me): As) -> Reply<Vec<File>> {
+    Ok(Json(files.trash(&me).await?))
+}
+
+async fn bring_back(As(files, me): As, Path(id): Path<Uuid>) -> Reply<File> {
+    Ok(Json(files.bring_back(&me, id).await?))
+}
+
+async fn erase(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.erase(&me, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// Uploads
+
+async fn begin_upload(As(files, me): As, body: Sent<NewUpload>) -> Reply<UploadState> {
+    Ok(Json(files.begin_upload(&me, body?.0).await?))
+}
+
+async fn upload_state(As(files, me): As, Path(id): Path<Uuid>) -> Reply<UploadState> {
+    Ok(Json(UploadState::Send { upload: id, offset: files.upload_offset(&me, id).await? }))
+}
+
+#[derive(Deserialize)]
+struct OffsetQuery {
+    offset: u64,
+}
+
+async fn receive(
+    As(files, me): As,
+    Path(id): Path<Uuid>,
+    Query(q): Query<OffsetQuery>,
+    body: Body,
+) -> Reply<UploadState> {
+    let offset = files.receive(&me, id, q.offset, body.into_data_stream()).await?;
+    Ok(Json(UploadState::Send { upload: id, offset }))
+}
+
+async fn finish_upload(As(files, me): As, Path(id): Path<Uuid>) -> Reply<File> {
+    // Runs to the end even if the app hangs up while a long video is being sealed.
+    let finishing = tokio::spawn(async move { files.finish_upload(&me, id).await });
+    Ok(Json(finishing.await.map_err(ApiError::internal)??))
+}
+
+async fn cancel_upload(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.cancel_upload(&me, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// Content
+
+async fn content(As(files, me): As, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Response, ApiError> {
+    let file = files.file(&me, id).await?;
+    let asked = headers.get(RANGE).and_then(|range| range.to_str().ok());
+    let range = match asked.map(|range| parse_range(range, file.size)) {
+        Some(Asked::Part(range)) => Some(range),
+        Some(Asked::Outside) => {
+            let all = HeaderValue::from_str(&format!("bytes */{}", file.size)).map_err(ApiError::internal)?;
+            return Ok((StatusCode::RANGE_NOT_SATISFIABLE, [(CONTENT_RANGE, all)]).into_response());
+        }
+        Some(Asked::Everything) | None => None,
+    };
+    let sent = range.clone().unwrap_or(0..file.size);
+    let body = files.content(&me, id, sent.clone()).await?;
+
+    let mut response = Body::from_stream(body).into_response();
+    let headers = response.headers_mut();
+    headers.insert(CONTENT_TYPE, mime(&file.mime));
+    headers.insert(CONTENT_LENGTH, (sent.end - sent.start).into());
+    headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
+    if range.is_some() {
+        let part = format!("bytes {}-{}/{}", sent.start, sent.end - 1, file.size);
+        headers.insert(CONTENT_RANGE, HeaderValue::from_str(&part).map_err(ApiError::internal)?);
+        *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+    }
+    Ok(response)
+}
+
+fn mime(text: &str) -> HeaderValue {
+    HeaderValue::from_str(text).unwrap_or(HeaderValue::from_static("application/octet-stream"))
+}
+
+#[derive(Debug, PartialEq)]
+enum Asked {
+    Everything,
+    Part(Range<u64>),
+    Outside,
+}
+
+/// Understands one range. Anything unusual gets the whole file, as the standard allows.
+fn parse_range(text: &str, size: u64) -> Asked {
+    let Some((from, to)) = text.strip_prefix("bytes=").and_then(|range| range.split_once('-')) else {
+        return Asked::Everything;
+    };
+    let range = match (from.trim().parse::<u64>(), to.trim().parse::<u64>()) {
+        (Ok(from), Ok(to)) if from <= to => from..to.saturating_add(1).min(size),
+        (Ok(from), Err(_)) if to.trim().is_empty() => from..size,
+        (Err(_), Ok(last)) if from.trim().is_empty() => size.saturating_sub(last)..size,
+        _ => return Asked::Everything,
+    };
+    if range.start < range.end { Asked::Part(range) } else { Asked::Outside }
+}
+
+async fn preview(
+    As(files, me): As,
+    Path((id, size)): Path<(Uuid, PreviewSize)>,
+) -> Result<impl IntoResponse, ApiError> {
+    let body = files.preview(&me, id, size).await?;
+    let headers = [
+        (CONTENT_TYPE, HeaderValue::from_static("image/jpeg")),
+        (CACHE_CONTROL, HeaderValue::from_static("private, max-age=86400")),
+    ];
+    Ok((headers, Body::from_stream(body)))
+}
+
+// Albums and tags
+
+async fn albums(As(files, me): As) -> Reply<Vec<Album>> {
+    Ok(Json(files.albums(&me).await?))
+}
+
+async fn create_album(As(files, me): As, body: Sent<NewAlbum>) -> Reply<Album> {
+    Ok(Json(files.create_album(&me, body?.0).await?))
+}
+
+async fn album(As(files, me): As, Path(id): Path<Uuid>, Query(q): Query<AfterQuery>) -> Reply<Vec<File>> {
+    Ok(Json(files.album(&me, id, q.after).await?))
+}
+
+async fn delete_album(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.delete_album(&me, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn add_to_album(As(files, me): As, Path((album, file)): Path<(Uuid, Uuid)>) -> Result<StatusCode, ApiError> {
+    files.add_to_album(&me, album, file).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_from_album(As(files, me): As, Path((album, file)): Path<(Uuid, Uuid)>) -> Result<StatusCode, ApiError> {
+    files.remove_from_album(&me, album, file).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn tags(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Vec<Tag>> {
+    Ok(Json(files.tags(&me, id).await?))
+}
+
+async fn add_tag(As(files, me): As, Path(id): Path<Uuid>, body: Sent<NewTag>) -> Reply<Tag> {
+    Ok(Json(files.add_tag(&me, id, body?.0).await?))
+}
+
+async fn remove_tag(As(files, me): As, Path((id, tag)): Path<(Uuid, Uuid)>) -> Result<StatusCode, ApiError> {
+    files.remove_tag(&me, id, tag).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranges() {
+        assert_eq!(parse_range("bytes=0-99", 1000), Asked::Part(0..100));
+        assert_eq!(parse_range("bytes=900-", 1000), Asked::Part(900..1000));
+        assert_eq!(parse_range("bytes=-100", 1000), Asked::Part(900..1000));
+        assert_eq!(parse_range("bytes=500-5000", 1000), Asked::Part(500..1000));
+        assert_eq!(parse_range("bytes=1000-", 1000), Asked::Outside);
+        assert_eq!(parse_range("bytes=0-", 0), Asked::Outside);
+        assert_eq!(parse_range("bytes=5-1", 1000), Asked::Everything);
+        assert_eq!(parse_range("bytes=0-1,5-6", 1000), Asked::Everything);
+        assert_eq!(parse_range("lines=1-2", 1000), Asked::Everything);
+    }
+}

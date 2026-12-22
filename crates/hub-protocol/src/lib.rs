@@ -3,6 +3,7 @@
 //! This crate does no I/O and knows nothing about encryption, so every other crate can depend on it cheaply.
 
 mod bytes;
+mod files;
 mod key;
 mod link;
 mod messages;
@@ -10,6 +11,7 @@ mod names;
 mod problem;
 
 pub use bytes::Bytes;
+pub use files::*;
 pub use key::HubKey;
 pub use link::{HubLink, LinkError};
 pub use messages::*;

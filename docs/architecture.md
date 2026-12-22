@@ -12,6 +12,9 @@ flowchart LR
     client --> crypto[hub-crypto]
     server[hub-server] --> web[hub-web]
     server --> tls
+    server --> files[hub-files]
+    files --> blobs[hub-blobs]
+    files --> web
     web --> vault[hub-vault]
     web --> home[hub-home]
     vault --> crypto
@@ -29,6 +32,7 @@ flowchart LR
 | `hub-vault` | Accounts, devices, links to set up, join or recover |
 | `hub-home` | People, entities, links between them, restore points |
 | `hub-blobs` | Where files are kept: main storage, second copies, archives, and what they cost |
+| `hub-files` | Folders, photos, albums, tags, uploads and previews, and who may see them |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-server` | Puts the server together |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
@@ -70,6 +74,15 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 - Duplicates are found by the fingerprint of the original content, within one audience only. Anything else would reveal what somebody else keeps.
 - An archive holds bundles in cheap, slow storage. The indexes and a copy of the databases lie beside them in quick storage. Without the databases, the files have no names.
 - Bundles are rewritten from the copy at home, never by reading the archive, because reading is what costs money there.
+
+`hub-files` gives those bytes names and decides who may see them. Its database `files` is only for the server and never rolled back.
+
+- Everything belongs to one audience: the household or a single user. Every query is limited to the two audiences of the person asking. Somebody else's private file answers like one that does not exist, also to the owner of the hub.
+- Household files have a row in `entities` with the same id, so everything can link to them. Private files must never get one, because everyone's AI reads `home`.
+- Moving something to another audience seals it again with the other key. Only the person who added it can make it private.
+- The trash is emptied after 30 days. Household files stay longer while a restore point from before then exists, because going back would otherwise show photos that are gone. If a person deletes something for good, it goes right away.
+- The keys of all audiences are sealed with `secrets/files`. Whoever has full access to the hub's computer can therefore open private files. While an upload is on its way, it lies in the hub's data folder unsealed.
+- A preview that cannot be made is not tried again. HEIC photos and videos have none yet.
 
 ## Security
 

@@ -30,6 +30,15 @@ impl Key {
         Ok(Self(key))
     }
 
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    /// The raw secret, for a key file on the hub.
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
     /// The printable form, for the recovery sheet. Handle it like a password.
     pub fn reveal(&self) -> Zeroizing<String> {
         let mut bytes = Zeroizing::new([0u8; BYTES]);

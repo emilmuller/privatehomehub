@@ -5,6 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, ensure};
+use hub_blobs::Key;
 use hub_crypto::{password::PasswordServer, secret::new_secret};
 use hub_tls::HubIdentity;
 
@@ -40,6 +41,12 @@ impl Secrets {
     pub fn database_password(&self, role: &str) -> anyhow::Result<String> {
         let secret = self.get(&format!("database-{role}"), || Ok(new_secret().into_bytes()))?;
         String::from_utf8(secret).with_context(|| format!("secrets/database-{role} is damaged"))
+    }
+
+    /// Opens the keys that all stored files are sealed with. Without it, they are lost.
+    pub fn files_key(&self) -> anyhow::Result<Key> {
+        let secret = self.get("files", || Ok(Key::generate()?.as_bytes().to_vec()))?;
+        Ok(Key::from_bytes(secret.as_slice().try_into().context("secrets/files is damaged")?))
     }
 
     fn get(&self, name: &str, create: impl FnOnce() -> anyhow::Result<Vec<u8>>) -> anyhow::Result<Vec<u8>> {

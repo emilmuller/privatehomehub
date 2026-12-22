@@ -10,6 +10,7 @@ default-members = [
     "crates/hub-vault",
     "crates/hub-home",
     "crates/hub-blobs",
+    "crates/hub-files",
     "crates/hub-web",
     "crates/hub-server",
     "crates/hub-client",
@@ -29,6 +30,7 @@ hub-postgres = { path = "crates/hub-postgres" }
 hub-vault = { path = "crates/hub-vault" }
 hub-home = { path = "crates/hub-home" }
 hub-blobs = { path = "crates/hub-blobs" }
+hub-files = { path = "crates/hub-files" }
 hub-web = { path = "crates/hub-web" }
 hub-client = { path = "crates/hub-client" }
 
@@ -46,8 +48,10 @@ futures = "0.3.34"
 gethostname = "1.1.0"
 http = "1.4"
 if-addrs = "0.16.0"
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 jiff = { version = "1.1.1", features = ["serde"] }
 liblzma = { version = "0.4.9", features = ["static"] }
+nom-exif = "3.8.0"
 opaque-ke = { version = "4.0.1", features = ["argon2", "std"] }
 opendal = { version = "0.60.0", default-features = false, features = ["executors-tokio", "http-transport-reqwest-rustls", "layers-retry", "layers-timeout", "reqsign-rustcrypto", "services-s3", "services-webdav"] }
 percent-encoding = "2.3"

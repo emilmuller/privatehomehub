@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use hub_protocol::{Problem, ProblemCode};
 
 #[derive(Debug, thiserror::Error)]
@@ -13,6 +15,9 @@ pub enum Error {
     WrongPassword,
     #[error("{0}")]
     Refused(Problem),
+    /// A file on this device could not be read or written.
+    #[error("{0}")]
+    Disk(Arc<std::io::Error>),
     #[error("the hub and this app do not understand each other")]
     Protocol,
 }
@@ -49,5 +54,11 @@ impl From<reqwest::Error> for Error {
         }
         tracing::debug!("Connection failed: {error:?}");
         Self::Unreachable
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Self::Disk(Arc::new(error))
     }
 }

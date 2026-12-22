@@ -7,10 +7,12 @@
 //! All futures need a tokio runtime.
 
 mod error;
+mod files;
 mod hub;
 mod session;
 
 pub use error::Error;
+pub use files::Progress;
 pub use hub::{Hub, SignUp};
 pub use hub_protocol as protocol;
 pub use session::{SavedSession, Session};

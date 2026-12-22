@@ -1,0 +1,218 @@
+use hub_protocol::{Album, Face, File, HubKey, NewAlbum, NewTag, Space, Tag, clean_name};
+use uuid::Uuid;
+
+use crate::{
+    Files, FilesError, Result, Viewer,
+    items::{Item, PAGE, items, persist},
+};
+
+#[derive(sqlx::FromRow)]
+struct AlbumRow {
+    id: Uuid,
+    audience: Uuid,
+    name: String,
+    count: i64,
+    cover: Option<Uuid>,
+}
+
+#[derive(sqlx::FromRow)]
+struct TagRow {
+    id: Uuid,
+    person: Uuid,
+    home: Option<String>,
+    name: String,
+    face_x: Option<f32>,
+    face_y: Option<f32>,
+    face_w: Option<f32>,
+    face_h: Option<f32>,
+    confirmed: bool,
+}
+
+impl TagRow {
+    fn show(self) -> Tag {
+        let face = match (self.face_x, self.face_y, self.face_w, self.face_h) {
+            (Some(x), Some(y), Some(width), Some(height)) => Some(Face { x, y, width, height }),
+            _ => None,
+        };
+        let home = self.home.and_then(|key| key.parse::<HubKey>().ok());
+        Tag { id: self.id, tag: NewTag { person: self.person, home, name: self.name, face }, confirmed: self.confirmed }
+    }
+}
+
+impl Files {
+    pub async fn albums(&self, viewer: &Viewer) -> Result<Vec<Album>> {
+        let rows: Vec<AlbumRow> = sqlx::query_as(
+            "select a.id, a.audience, a.name, count(i.id) as count,
+                    (array_agg(i.id order by i.taken_at desc) filter (where i.id is not null))[1] as cover
+             from albums a
+             left join album_items ai on ai.album = a.id
+             left join items i on i.id = ai.item and i.trashed_at is null
+             where a.audience = any($1) group by a.id order by max(i.taken_at) desc nulls first, a.id",
+        )
+        .bind(viewer.audiences())
+        .fetch_all(&self.0.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| Album {
+                id: row.id,
+                space: viewer.space(row.audience),
+                name: row.name,
+                count: row.count as u64,
+                cover: row.cover,
+            })
+            .collect())
+    }
+
+    pub async fn create_album(&self, viewer: &Viewer, album: NewAlbum) -> Result<Album> {
+        let name = clean_name(&album.name)?;
+        let id: Uuid =
+            sqlx::query_scalar("insert into albums (audience, name, created_by) values ($1, $2, $3) returning id")
+                .bind(viewer.audience(album.space))
+                .bind(&name)
+                .bind(viewer.user)
+                .fetch_one(&self.0.pool)
+                .await?;
+        if album.space == Space::Household {
+            let tell = || async {
+                let mut home = self.0.home.connection().await?;
+                sqlx::query("insert into entities (id, kind, name) values ($1, 'album', $2) on conflict do nothing")
+                    .bind(id)
+                    .bind(&name)
+                    .execute(&mut *home)
+                    .await?;
+                Ok::<_, FilesError>(())
+            };
+            if let Err(error) = persist(tell).await {
+                tracing::warn!("The home database did not take note of album {id}: {error}");
+            }
+        }
+        Ok(Album { id, space: album.space, name, count: 0, cover: None })
+    }
+
+    async fn album_audience(&self, viewer: &Viewer, album: Uuid) -> Result<Uuid> {
+        sqlx::query_scalar("select audience from albums where id = $1 and audience = any($2)")
+            .bind(album)
+            .bind(viewer.audiences())
+            .fetch_optional(&self.0.pool)
+            .await?
+            .ok_or(FilesError::NotFound)
+    }
+
+    /// Deletes the album. The photos stay.
+    pub async fn delete_album(&self, viewer: &Viewer, album: Uuid) -> Result<()> {
+        self.album_audience(viewer, album).await?;
+        sqlx::query("delete from albums where id = $1").bind(album).execute(&self.0.pool).await?;
+        self.forget_at_home(album).await;
+        Ok(())
+    }
+
+    pub async fn album(&self, viewer: &Viewer, album: Uuid, after: i64) -> Result<Vec<File>> {
+        self.album_audience(viewer, album).await?;
+        let items: Vec<Item> = sqlx::query_as(items!(
+            "join album_items ai on ai.item = i.id where ai.album = $1 and i.trashed_at is null
+             order by i.taken_at, i.id limit $2 offset $3"
+        ))
+        .bind(album)
+        .bind(PAGE)
+        .bind(after.max(0))
+        .fetch_all(&self.0.pool)
+        .await?;
+        Ok(items.into_iter().map(|item| item.show(viewer)).collect())
+    }
+
+    pub async fn add_to_album(&self, viewer: &Viewer, album: Uuid, item: Uuid) -> Result<()> {
+        let audience = self.album_audience(viewer, album).await?;
+        let item = self.item(viewer, item).await?;
+        if item.kind == "folder" {
+            return Err(FilesError::BadRequest("An album holds photos and videos, not folders".into()));
+        }
+        if item.audience != audience {
+            // Quietly sharing a private photo would be the worst possible surprise.
+            return Err(FilesError::BadRequest("Share the photo with the household first".into()));
+        }
+        sqlx::query("insert into album_items (album, item) values ($1, $2) on conflict do nothing")
+            .bind(album)
+            .bind(item.id)
+            .execute(&self.0.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn remove_from_album(&self, viewer: &Viewer, album: Uuid, item: Uuid) -> Result<()> {
+        self.album_audience(viewer, album).await?;
+        sqlx::query("delete from album_items where album = $1 and item = $2")
+            .bind(album)
+            .bind(item)
+            .execute(&self.0.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn tags(&self, viewer: &Viewer, item: Uuid) -> Result<Vec<Tag>> {
+        self.item(viewer, item).await?;
+        let rows: Vec<TagRow> = sqlx::query_as("select * from tags where item = $1 order by face_x, created_at")
+            .bind(item)
+            .fetch_all(&self.0.pool)
+            .await?;
+        Ok(rows.into_iter().map(TagRow::show).collect())
+    }
+
+    /// Tags somebody. Tagging the same person again moves the tag and confirms a guess.
+    pub async fn add_tag(&self, viewer: &Viewer, item: Uuid, tag: NewTag) -> Result<Tag> {
+        self.item(viewer, item).await?;
+        let inside = |n: f32| (0.0..=1.0).contains(&n);
+        if tag
+            .face
+            .is_some_and(|f| ![f.x, f.y, f.width, f.height, f.x + f.width, f.y + f.height].into_iter().all(inside))
+        {
+            return Err(FilesError::BadRequest("The face is outside the photo".into()));
+        }
+        let name = match tag.home {
+            Some(_) => clean_name(&tag.name)?,
+            None => self.0.home.person(tag.person).await?.ok_or(FilesError::NotFound)?.name,
+        };
+        let row: TagRow = sqlx::query_as(
+            "insert into tags (item, person, home, name, face_x, face_y, face_w, face_h, confirmed, tagged_by)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, true, $9)
+             on conflict (item, person, home) do update set name = excluded.name, confirmed = true,
+                 tagged_by = excluded.tagged_by, face_x = coalesce(excluded.face_x, tags.face_x),
+                 face_y = coalesce(excluded.face_y, tags.face_y), face_w = coalesce(excluded.face_w, tags.face_w),
+                 face_h = coalesce(excluded.face_h, tags.face_h)
+             returning *",
+        )
+        .bind(item)
+        .bind(tag.person)
+        .bind(tag.home.map(|key| key.to_string()))
+        .bind(name)
+        .bind(tag.face.map(|f| f.x))
+        .bind(tag.face.map(|f| f.y))
+        .bind(tag.face.map(|f| f.width))
+        .bind(tag.face.map(|f| f.height))
+        .bind(viewer.user)
+        .fetch_one(&self.0.pool)
+        .await?;
+        Ok(row.show())
+    }
+
+    pub async fn remove_tag(&self, viewer: &Viewer, item: Uuid, tag: Uuid) -> Result<()> {
+        self.item(viewer, item).await?;
+        sqlx::query("delete from tags where id = $1 and item = $2").bind(tag).bind(item).execute(&self.0.pool).await?;
+        Ok(())
+    }
+
+    /// Photos and videos with a person of this home, newest first.
+    pub async fn photos_of(&self, viewer: &Viewer, person: Uuid, after: i64) -> Result<Vec<File>> {
+        let items: Vec<Item> = sqlx::query_as(items!(
+            "join tags t on t.item = i.id and t.person = $1 and t.home is null
+             where i.audience = any($2) and i.trashed_at is null order by i.taken_at desc, i.id desc limit $3 offset $4"
+        ))
+        .bind(person)
+        .bind(viewer.audiences())
+        .bind(PAGE)
+        .bind(after.max(0))
+        .fetch_all(&self.0.pool)
+        .await?;
+        Ok(items.into_iter().map(|item| item.show(viewer)).collect())
+    }
+}

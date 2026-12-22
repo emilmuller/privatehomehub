@@ -1,0 +1,238 @@
+use std::{ops::Range, path::Path, time::Duration};
+
+use bytes::Bytes;
+use hub_protocol::{
+    Album, ChangeFile, File, NewAlbum, NewFolder, NewTag, NewUpload, PreviewSize, Space, Tag, UploadState,
+};
+use jiff::Timestamp;
+use reqwest::{Method, header::RANGE};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use uuid::Uuid;
+
+use crate::{Error, Session, hub::read};
+
+/// Large files travel in pieces, so that a lost connection costs little.
+const PIECE: u64 = 8 << 20;
+const RETRIES: u32 = 5;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub sent: u64,
+    pub total: u64,
+}
+
+impl Session {
+    /// What is in a folder. Ask again with `after` set to the number of files so far until nothing more comes.
+    pub async fn files(&self, space: Space, parent: Option<Uuid>, after: usize) -> Result<Vec<File>, Error> {
+        let parent = parent.map(|id| format!("&parent={id}")).unwrap_or_default();
+        self.get(&format!("/files?space={}{parent}&after={after}", name(space))).await
+    }
+
+    pub async fn file(&self, id: Uuid) -> Result<File, Error> {
+        self.get(&format!("/files/{id}")).await
+    }
+
+    /// Photos and videos of the household and this user, newest first. `before` is the last one of the previous page.
+    pub async fn photos(&self, space: Option<Space>, before: Option<&File>) -> Result<Vec<File>, Error> {
+        let mut path = "/photos?".to_owned();
+        if let Some(space) = space {
+            path += &format!("space={}&", name(space));
+        }
+        if let Some(file) = before {
+            path += &format!("before={}&before_id={}", file.taken_at, file.id);
+        }
+        self.get(&path).await
+    }
+
+    pub async fn photos_of(&self, person: Uuid, after: usize) -> Result<Vec<File>, Error> {
+        self.get(&format!("/people/{person}/photos?after={after}")).await
+    }
+
+    pub async fn create_folder(&self, folder: &NewFolder) -> Result<File, Error> {
+        self.post("/folders", folder).await
+    }
+
+    /// Renames or moves a file or folder, also between the household and private files.
+    pub async fn change_file(&self, id: Uuid, change: &ChangeFile) -> Result<File, Error> {
+        read(self.send(Method::PATCH, &format!("/files/{id}"), |request| request.json(change)).await?).await
+    }
+
+    pub async fn move_to_trash(&self, id: Uuid) -> Result<(), Error> {
+        self.simple(Method::DELETE, format!("/files/{id}")).await
+    }
+
+    pub async fn trash(&self) -> Result<Vec<File>, Error> {
+        self.get("/trash").await
+    }
+
+    pub async fn bring_back(&self, id: Uuid) -> Result<File, Error> {
+        self.post(&format!("/trash/{id}/restore"), &()).await
+    }
+
+    /// Deletes something in the trash for good.
+    pub async fn erase(&self, id: Uuid) -> Result<(), Error> {
+        self.simple(Method::DELETE, format!("/trash/{id}")).await
+    }
+
+    /// Uploads a file from this device. Survives lost connections of up to a minute.
+    pub async fn upload(
+        &self,
+        path: &Path,
+        space: Space,
+        parent: Option<Uuid>,
+        mut progress: impl FnMut(Progress),
+    ) -> Result<File, Error> {
+        let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let mut file = tokio::fs::File::open(path).await?;
+        let meta = file.metadata().await?;
+        let total = meta.len();
+        let content = {
+            let mut hasher = blake3::Hasher::new();
+            let mut buffer = vec![0; 1 << 20];
+            loop {
+                match file.read(&mut buffer).await? {
+                    0 => break hasher.finalize(),
+                    n => _ = hasher.update(&buffer[..n]),
+                }
+            }
+        };
+        let new = NewUpload {
+            space,
+            parent,
+            name: file_name,
+            mime: String::new(), // The hub works it out.
+            size: total,
+            content: content.as_bytes().to_vec().into(),
+            modified_at: meta.modified().ok().and_then(|time| Timestamp::try_from(time).ok()),
+        };
+        let (upload, mut offset) = match self.post("/uploads", &new).await? {
+            UploadState::Done(file) => return Ok(*file),
+            UploadState::Send { upload, offset } => (upload, offset),
+        };
+
+        let mut failures = 0;
+        while offset < total {
+            progress(Progress { sent: offset, total });
+            file.seek(std::io::SeekFrom::Start(offset)).await?;
+            let mut piece = Vec::with_capacity(PIECE.min(total - offset) as usize);
+            (&mut file).take(PIECE).read_to_end(&mut piece).await?;
+            if piece.is_empty() {
+                return Err(std::io::Error::other("the file became shorter during the upload").into());
+            }
+            let piece = Bytes::from(piece);
+            let path = format!("/uploads/{upload}?offset={offset}");
+            let sent = self.send(Method::PATCH, &path, |request| request.body(piece.clone())).await;
+            let state = match sent {
+                Ok(response) => read(response).await,
+                Err(Error::Unreachable) if failures < RETRIES => {
+                    failures += 1;
+                    tokio::time::sleep(Duration::from_secs(1 << failures)).await;
+                    // Part of the piece may have arrived.
+                    match self.get(&format!("/uploads/{upload}")).await {
+                        Err(Error::Unreachable) => continue,
+                        state => state,
+                    }
+                }
+                Err(error) => Err(error),
+            };
+            match state? {
+                UploadState::Send { offset: now, .. } => {
+                    if now > offset {
+                        failures = 0;
+                    }
+                    offset = now;
+                }
+                UploadState::Done(file) => return Ok(*file),
+            }
+        }
+        progress(Progress { sent: total, total });
+        self.post(&format!("/uploads/{upload}/finish"), &()).await
+    }
+
+    /// Saves a file on this device. It appears under its name only once it is complete.
+    pub async fn download(&self, id: Uuid, to: &Path) -> Result<(), Error> {
+        let mut response = self.send(Method::GET, &format!("/files/{id}/content"), |request| request).await?;
+        let mut partial = to.as_os_str().to_owned();
+        partial.push(".part");
+        let result = async {
+            let mut file = tokio::fs::File::create(&partial).await?;
+            while let Some(bytes) = response.chunk().await? {
+                file.write_all(&bytes).await?;
+            }
+            file.flush().await?;
+            drop(file);
+            Ok(tokio::fs::rename(&partial, to).await?)
+        }
+        .await;
+        if result.is_err() {
+            let _ = tokio::fs::remove_file(&partial).await;
+        }
+        result
+    }
+
+    /// Part of a file, for example to play a video from the middle.
+    pub async fn content(&self, id: Uuid, range: Range<u64>) -> Result<Bytes, Error> {
+        if range.is_empty() {
+            return Ok(Bytes::new());
+        }
+        let range = format!("bytes={}-{}", range.start, range.end - 1);
+        let path = format!("/files/{id}/content");
+        Ok(self.send(Method::GET, &path, |request| request.header(RANGE, &range)).await?.bytes().await?)
+    }
+
+    /// A small JPEG of a photo.
+    pub async fn preview(&self, id: Uuid, size: PreviewSize) -> Result<Bytes, Error> {
+        let size = match size {
+            PreviewSize::Small => "small",
+            PreviewSize::Large => "large",
+        };
+        Ok(self.send(Method::GET, &format!("/files/{id}/preview/{size}"), |request| request).await?.bytes().await?)
+    }
+
+    pub async fn albums(&self) -> Result<Vec<Album>, Error> {
+        self.get("/albums").await
+    }
+
+    pub async fn create_album(&self, album: &NewAlbum) -> Result<Album, Error> {
+        self.post("/albums", album).await
+    }
+
+    pub async fn album(&self, id: Uuid, after: usize) -> Result<Vec<File>, Error> {
+        self.get(&format!("/albums/{id}?after={after}")).await
+    }
+
+    pub async fn delete_album(&self, id: Uuid) -> Result<(), Error> {
+        self.simple(Method::DELETE, format!("/albums/{id}")).await
+    }
+
+    pub async fn add_to_album(&self, album: Uuid, file: Uuid) -> Result<(), Error> {
+        self.simple(Method::PUT, format!("/albums/{album}/files/{file}")).await
+    }
+
+    pub async fn remove_from_album(&self, album: Uuid, file: Uuid) -> Result<(), Error> {
+        self.simple(Method::DELETE, format!("/albums/{album}/files/{file}")).await
+    }
+
+    pub async fn tags(&self, file: Uuid) -> Result<Vec<Tag>, Error> {
+        self.get(&format!("/files/{file}/tags")).await
+    }
+
+    pub async fn add_tag(&self, file: Uuid, tag: &NewTag) -> Result<Tag, Error> {
+        self.post(&format!("/files/{file}/tags"), tag).await
+    }
+
+    pub async fn remove_tag(&self, file: Uuid, tag: Uuid) -> Result<(), Error> {
+        self.simple(Method::DELETE, format!("/files/{file}/tags/{tag}")).await
+    }
+
+    async fn simple(&self, method: Method, path: String) -> Result<(), Error> {
+        self.send(method, &path, |request| request).await.map(drop)
+    }
+}
+
+fn name(space: Space) -> &'static str {
+    match space {
+        Space::Household => "household",
+        Space::Private => "private",
+    }
+}
