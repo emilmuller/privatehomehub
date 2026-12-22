@@ -1,7 +1,9 @@
-//! Draws the house as SVG. The same drawing works in any size: tall beside the sign-in form, wide on the home
-//! page. Lights are a separate layer, so the app can fade them in when somebody comes home.
+//! Draws the house as SVG, in any size. Lights are a separate layer, so the app can fade them in when somebody comes
+//! home.
 
 use std::fmt::Write;
+
+use gpui_kit::{Hsla, Rgba};
 
 use super::{
     climate::{Land, Season},
@@ -21,6 +23,23 @@ pub struct Frame {
     pub house_width: f64,
     /// Where the ground under the house is, from 0 at the top to 1 at the bottom.
     pub ground: f64,
+}
+
+impl Frame {
+    /// For a whole window. Words go on the left and cards at the bottom, so the house stands to the right with some
+    /// ground in front of it.
+    pub fn window(width: f64, height: f64) -> Self {
+        let room = width.min(height * 1.55);
+        Self { width, height, stage: width * 0.5, house_at: 0.7, house_width: room * 0.4, ground: 0.655 }
+    }
+}
+
+/// The sky from top to horizon, for as long as there is no picture yet.
+pub fn air(sky: &Sky) -> [Hsla; 3] {
+    let channel = |value: f64| (value / 255.0) as f32;
+    Painter::new(sky, &Frame::window(1.0, 1.0))
+        .air
+        .map(|Color(r, g, b)| Rgba { r: channel(r), g: channel(g), b: channel(b), a: 1.0 }.into())
 }
 
 /// Everything except the light in the windows.
@@ -181,7 +200,9 @@ impl Painter {
             for i in 0..stars {
                 let (x, y) = (random(i, 1) * width, random(i, 2).powf(1.3) * shore * 0.92);
                 let size = 0.45 + random(i, 3).powi(6) * 1.5;
-                let alpha = dark * (0.3 + 0.7 * random(i, 4)) * (1.0 - (y / shore).powi(3));
+                // Fainter on the left, where the words are.
+                let calm = (x / (width * 0.5)).clamp(0.3, 1.0);
+                let alpha = calm * dark * (0.3 + 0.7 * random(i, 4)) * (1.0 - (y / shore).powi(3));
                 self.add(format_args!(
                     r#"<circle cx="{x:.1}" cy="{y:.1}" r="{size:.2}" fill="{white}" opacity="{alpha:.2}"/>"#,
                     white = hex(0xf4f7ff)
@@ -497,18 +518,6 @@ impl Painter {
         if deep > 90.0 * scale {
             self.plant(width * 0.045, height - deep * 0.36, 210.0 * scale);
             self.plant(width * 0.965, height - deep * 0.22, 170.0 * scale);
-        }
-        if snow {
-            let flakes = (width * height / 9000.0) as u32;
-            for i in 0..flakes {
-                self.add(format_args!(
-                    r##"<circle cx="{:.1}" cy="{:.1}" r="{:.1}" fill="#ffffff" opacity="{:.2}"/>"##,
-                    random(i, 41) * width,
-                    random(i, 42) * height,
-                    (0.7 + 1.6 * random(i, 43).powi(2)) * scale.clamp(0.7, 1.2),
-                    0.25 + 0.5 * random(i, 44),
-                ));
-            }
         }
     }
 

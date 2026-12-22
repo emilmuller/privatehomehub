@@ -1,10 +1,11 @@
+use std::borrow::Cow;
+
 use gpui_kit::{
-    App, IntoElement, ParentElement, Pixels, RenderOnce, SharedString, StyleRefinement, Styled, Window, div, px, svg,
+    App, AssetSource, IntoElement, Pixels, Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window,
+    assets::AllAssets, px, svg,
 };
 
-use crate::ActiveStyle;
-
-/// Icons by meaning. Windows draws them with its own icon font, the others with Lucide.
+/// Icons by meaning, drawn by Lucide. [`Assets`] gives them thinner lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Add,
@@ -109,59 +110,6 @@ impl Icon {
         }
     }
 
-    /// The character in Segoe Fluent Icons.
-    fn fluent(self) -> char {
-        match self {
-            Self::Add => '\u{e710}',
-            Self::Back => '\u{e72b}',
-            Self::Bell => '\u{ea8f}',
-            Self::Cake => '\u{ec32}',
-            Self::Calendar => '\u{e787}',
-            Self::Check => '\u{e73e}',
-            Self::ChevronDown => '\u{e70d}',
-            Self::ChevronLeft => '\u{e76b}',
-            Self::ChevronRight => '\u{e76c}',
-            Self::ChevronUp => '\u{e70e}',
-            Self::Clock => '\u{e917}',
-            Self::Close => '\u{e711}',
-            Self::Copy => '\u{e8c8}',
-            Self::Delete => '\u{e74d}',
-            Self::Devices => '\u{e772}',
-            Self::Download => '\u{e896}',
-            Self::Edit => '\u{e70f}',
-            Self::Error => '\u{ea39}',
-            Self::Eye => '\u{e7b3}',
-            Self::Forward => '\u{e72a}',
-            Self::Globe => '\u{e774}',
-            Self::History => '\u{e81c}',
-            Self::Home => '\u{e80f}',
-            Self::Info => '\u{e946}',
-            Self::Key => '\u{e8d7}',
-            Self::Laptop => '\u{e7f8}',
-            Self::Link => '\u{e71b}',
-            Self::Lock => '\u{e72e}',
-            Self::Moon => '\u{e708}',
-            Self::More => '\u{e712}',
-            Self::Notes => '\u{e70b}',
-            Self::People => '\u{e716}',
-            Self::Person => '\u{e77b}',
-            Self::Phone => '\u{e8ea}',
-            Self::Photos => '\u{e8b9}',
-            Self::Place => '\u{e707}',
-            Self::Refresh => '\u{e72c}',
-            Self::Repeat => '\u{e8ee}',
-            Self::Search => '\u{e721}',
-            Self::Server => '\u{e977}',
-            Self::Shield => '\u{ea18}',
-            Self::SignOut => '\u{f3b1}',
-            Self::Sparkle => '\u{e945}',
-            Self::Success => '\u{e930}',
-            Self::Undo => '\u{e7a7}',
-            Self::Upload => '\u{e898}',
-            Self::Warning => '\u{e7ba}',
-        }
-    }
-
     pub fn size(self, size: Pixels) -> SizedIcon {
         SizedIcon { icon: self, size, style: StyleRefinement::default() }
     }
@@ -189,20 +137,32 @@ impl Styled for SizedIcon {
 }
 
 impl RenderOnce for SizedIcon {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let color = self.style.text.color.unwrap_or_else(|| window.text_style().color);
-        let holder = div().flex().flex_none().items_center().justify_center().size(self.size);
-        match cx.style().icon_font.clone() {
-            Some(font) => holder
-                .font_family(font)
-                .text_size(self.size)
-                .line_height(self.size)
-                .text_color(color)
-                .child(SharedString::from(self.icon.fluent().to_string())),
-            None => {
-                holder.child(svg().path(format!("icons/{}.svg", self.icon.lucide())).size(self.size).text_color(color))
-            }
+        let mut icon = svg().path(format!("icons/{}.svg", self.icon.lucide())).flex_none();
+        icon.style().refine(&self.style);
+        icon.size(self.size).text_color(color)
+    }
+}
+
+/// Everything that is drawn from a file.
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        let file = AllAssets.load(path)?;
+        if !path.starts_with("icons/") {
+            return Ok(file);
         }
+        // Lucide draws with lines of 2. Thinner ones go better with the rest.
+        Ok(file.map(|svg| match str::from_utf8(&svg) {
+            Ok(svg) => Cow::Owned(svg.replace(r#"stroke-width="2""#, r#"stroke-width="1.6""#).into_bytes()),
+            Err(_) => svg,
+        }))
+    }
+
+    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
+        AllAssets.list(path)
     }
 }
 

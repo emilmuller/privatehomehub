@@ -6,15 +6,15 @@ use crate::{ActiveStyle, StyledText};
 /// A page with a title that scrolls when it does not fit.
 pub fn page(id: &'static str, title: &'static str, text: &'static str, cx: &App) -> Stateful<Div> {
     let style = cx.style();
-    div().id(id).size_full().overflow_y_scroll().px(px(40.)).pt(px(28.)).pb(px(40.)).child(
+    div().id(id).size_full().overflow_y_scroll().px(px(32.)).pt(px(20.)).pb(px(48.)).child(
         div()
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(px(8.))
             .max_w(PAGE_WIDTH)
-            .pb(px(20.))
+            .pb(px(24.))
             .child(div().text_title(&style).child(title))
-            .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text)),
+            .child(div().text_body(&style).text_size(px(15.)).text_color(style.colors.text_secondary).child(text)),
     )
 }
 
@@ -35,9 +35,9 @@ pub fn row(
         .flex()
         .items_center()
         .gap(px(16.))
-        .min_h(px(64.))
-        .px(px(16.))
-        .py(px(10.))
+        .min_h(px(68.))
+        .px(px(20.))
+        .py(px(12.))
         .when(!first, |this| this.border_t_1().border_color(style.colors.divider))
         .child(front)
         .child(
@@ -46,7 +46,7 @@ pub fn row(
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_body(&style).truncate().child(title.into()))
+                .child(div().text_strong(&style).truncate().child(title.into()))
                 .child(div().text_caption(&style).truncate().child(text.into())),
         )
         .children(actions)

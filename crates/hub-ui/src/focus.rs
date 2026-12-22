@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, ElementId, FocusHandle, Pixels, Window, div, px};
 
-use crate::{Platform, Style};
+use crate::Style;
 
 /// Where the keyboard is. Lets a control show it with a ring, which takes a layer of its own: anything drawn behind a
 /// control shines through, because most controls are translucent.
@@ -26,20 +26,15 @@ impl KeyboardFocus {
     }
 }
 
-/// Goes around a control with corners of `radius`.
-pub(crate) fn ring(radius: Pixels, style: &Style) -> impl IntoElement + use<> {
-    // One pixel for the border of the control and two for the ring, and on Windows one between them.
-    let fluent = style.platform == Platform::Windows;
-    let reach = if fluent { px(4.) } else { px(3.) };
+/// Goes around a control with corners of `radius`, with a gap in between.
+fn ring(radius: Pixels, style: &Style) -> impl IntoElement + use<> {
+    // One pixel for the border of the control, two for the gap and two for the ring.
+    let reach = px(5.);
     div()
         .absolute()
         .inset(-reach)
         .rounded(radius + reach - px(1.))
         .border_2()
         .border_color(style.colors.focus_outer)
-        .when(fluent, |this| {
-            this.child(
-                div().size_full().rounded(radius + reach - px(3.)).border_1().border_color(style.colors.focus_inner),
-            )
-        })
+        .child(div().size_full().rounded(radius + px(2.)).border_1().border_color(style.colors.focus_inner))
 }

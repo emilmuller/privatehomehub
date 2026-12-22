@@ -2,9 +2,10 @@
 
 use std::f64::consts::{PI, TAU};
 
-use jiff::{Timestamp, ZonedDateTime};
+use jiff::{Span, Timestamp, ZonedDateTime};
 
 use super::climate::Climate;
+use crate::region;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sky {
@@ -30,17 +31,7 @@ impl Sky {
 
     pub fn at(moment: &ZonedDateTime, place: Option<Place>) -> Self {
         let place = place.unwrap_or_else(|| Place::of_time_zone(moment));
-        let year = TAU * (f64::from(moment.day_of_year()) - 1.0) / 365.25;
-        let declination = (-23.44_f64).to_radians() * (year + TAU * 11.0 / 365.25).cos();
-        // Minutes the sun runs ahead of a clock, because the orbit of the earth is not a circle.
-        let ahead = 229.18
-            * (0.000_075 + 0.001_868 * year.cos()
-                - 0.032_077 * year.sin()
-                - 0.014_615 * (2.0 * year).cos()
-                - 0.040_849 * (2.0 * year).sin());
-
-        let utc = (moment.timestamp().as_second().rem_euclid(86_400)) as f64 / 3600.0;
-        let solar = (utc + place.longitude / 15.0 + ahead / 60.0).rem_euclid(24.0);
+        let Sun { declination, solar } = Sun::over(place, moment);
         let hour_angle = (solar - 12.0) / 24.0 * TAU;
 
         let latitude = place.latitude.to_radians();
@@ -67,9 +58,57 @@ impl Sky {
         }
     }
 
+    /// What there is to say about the sky, such as when the sun sets. Only a place makes that exact enough to say.
+    pub fn outlook(moment: &ZonedDateTime, place: Option<Place>) -> Option<String> {
+        let sky = Self::at(moment, place);
+        let moon = (sky.is_dark() && (sky.moon_phase - 0.5).abs() < 0.03).then(|| "Full moon tonight.".to_owned());
+        let sun = place.map(|place| {
+            let Sun { declination, solar } = Sun::over(place, moment);
+            let latitude = place.latitude.to_radians();
+            // The air bends the light, so the sun shows itself a little before it is there.
+            let edge = (-0.833_f64).to_radians().sin() - latitude.sin() * declination.sin();
+            let half_day = edge / (latitude.cos() * declination.cos());
+            if half_day >= 1.0 {
+                return "The sun stays below the horizon today.".to_owned();
+            }
+            if half_day <= -1.0 {
+                return "The sun does not set today.".to_owned();
+            }
+            let half_day = half_day.acos() / TAU * 24.0;
+            let (rise, set) = (12.0 - half_day, 12.0 + half_day);
+            let clock = |solar_hour: f64| {
+                let ahead = (solar_hour - solar).rem_euclid(24.0);
+                let moment = moment.saturating_add(Span::new().seconds((ahead * 3600.0) as i64));
+                region().time(moment.time())
+            };
+            if (rise..set).contains(&solar) {
+                format!("The sun sets at {}.", clock(set))
+            } else {
+                format!("The sun is up at {}.", clock(rise))
+            }
+        });
+        let words: Vec<String> = moon.into_iter().chain(sun).collect();
+        (!words.is_empty()).then(|| words.join(" "))
+    }
+
     /// 0 in full daylight, 1 in the dark of night.
     pub fn darkness(&self) -> f64 {
         1.0 - smooth((self.sun_altitude + 10.0) / 16.0)
+    }
+
+    /// Once the sun is gone and the first windows light up.
+    pub fn is_dark(&self) -> bool {
+        self.sun_altitude < -1.0
+    }
+
+    /// The same place at a moment that goes with a dark or a light app. Whoever wants the app dark at noon sees the
+    /// house in the evening, and whoever wants it light at midnight sees a sunny morning.
+    pub fn for_app(self, dark: bool) -> Self {
+        match (dark, self.is_dark()) {
+            (true, false) => Self { sun_altitude: -8.0, progress: 0.3, ..self },
+            (false, true) => Self { sun_altitude: 15.0, progress: 0.32, ..self },
+            _ => self,
+        }
     }
 
     /// 1 while the sun is close to the horizon.
@@ -79,6 +118,30 @@ impl Sky {
 }
 
 /// A spot on earth, in degrees north and east.
+/// Where the sun is on its way across the year and the day.
+struct Sun {
+    declination: f64,
+    /// Hours since midnight by the sun, which stands highest at 12.
+    solar: f64,
+}
+
+impl Sun {
+    fn over(place: Place, moment: &ZonedDateTime) -> Self {
+        let year = TAU * (f64::from(moment.day_of_year()) - 1.0) / 365.25;
+        let declination = (-23.44_f64).to_radians() * (year + TAU * 11.0 / 365.25).cos();
+        // Minutes the sun runs ahead of a clock, because the orbit of the earth is not a circle.
+        let ahead = 229.18
+            * (0.000_075 + 0.001_868 * year.cos()
+                - 0.032_077 * year.sin()
+                - 0.014_615 * (2.0 * year).cos()
+                - 0.040_849 * (2.0 * year).sin());
+
+        let utc = (moment.timestamp().as_second().rem_euclid(86_400)) as f64 / 3600.0;
+        let solar = (utc + place.longitude / 15.0 + ahead / 60.0).rem_euclid(24.0);
+        Self { declination, solar }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Place {
     pub latitude: f64,
@@ -176,6 +239,19 @@ mod tests {
         assert!((sky("2026-12-24T02:00[UTC]").moon_phase - 0.5).abs() < 0.03);
         let new = sky("2026-12-09T01:00[UTC]").moon_phase;
         assert!(!(0.03..=0.97).contains(&new));
+    }
+
+    #[test]
+    fn the_sun_sets_when_the_almanac_says() {
+        let words = |moment: &str, latitude, longitude| {
+            Sky::outlook(&moment.parse().unwrap(), Some(Place { latitude, longitude })).unwrap()
+        };
+        let clock = |hour, minute| region().time(jiff::civil::time(hour, minute, 0, 0));
+        let oslo = |moment| words(moment, 59.91, 10.75);
+        assert!([12, 13].iter().any(|minute| oslo("2026-12-22T12:00[Europe/Oslo]").contains(&clock(15, *minute))));
+        assert!([18, 19].iter().any(|minute| oslo("2026-12-22T05:00[Europe/Oslo]").contains(&clock(9, *minute))));
+        assert_eq!(words("2026-12-22T12:00[Europe/Oslo]", 69.65, 18.96), "The sun stays below the horizon today.");
+        assert_eq!(words("2026-06-22T12:00[Europe/Oslo]", 69.65, 18.96), "The sun does not set today.");
     }
 
     #[test]

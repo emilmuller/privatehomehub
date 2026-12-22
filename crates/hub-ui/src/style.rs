@@ -1,11 +1,14 @@
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 use gpui_kit::component::Theme;
 use gpui_kit::{
-    App, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription, Window, WindowAppearance, px,
-    rgba,
+    App, Background, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription, Window,
+    WindowAppearance, linear_color_stop, linear_gradient, px, rgba,
 };
 
+use crate::house::{Place, Sky};
+
+/// Decides about the window buttons, the order of buttons in a dialog and the like. The look is the same everywhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
     Windows,
@@ -24,15 +27,34 @@ impl Platform {
             _ => Self::Gnome,
         }
     }
+}
 
-    /// True when this really is the platform, and not a preview of it on another one.
-    fn is_real(self) -> bool {
-        match self {
-            Self::Windows => cfg!(target_os = "windows"),
-            Self::MacOs => cfg!(target_os = "macos"),
-            Self::Gnome => !cfg!(any(target_os = "windows", target_os = "macos")),
-        }
-    }
+/// When the app is light and when it is dark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Appearance {
+    /// Light by day, and dark once the sun is down where the home is. A system that is set to dark stays dark.
+    #[default]
+    Sky,
+    Light,
+    Dark,
+}
+
+impl Global for Appearance {}
+
+/// Where the home is, as soon as the app knows.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct HomePlace(pub Option<Place>);
+
+impl Global for HomePlace {}
+
+/// Something nice to know about the sky over the home, when there is anything to say.
+pub fn outlook(cx: &App) -> Option<String> {
+    Sky::outlook(&jiff::ZonedDateTime::now(), cx.global::<HomePlace>().0)
+}
+
+/// Tells the sky where to be. Without this it goes by the time zone.
+pub fn set_place(place: Option<Place>, cx: &mut App) {
+    cx.set_global(HomePlace(place));
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -42,20 +64,23 @@ pub struct Colors {
     pub text_tertiary: Hsla,
     pub text_disabled: Hsla,
 
-    /// What the user picked in their system settings.
+    /// Lamplight. For what is selected, and for the one thing to do.
     pub accent: Hsla,
     pub accent_hover: Hsla,
     pub accent_pressed: Hsla,
     pub on_accent: Hsla,
     /// The accent colour, adjusted so that it reads well as text.
     pub accent_text: Hsla,
+    /// A breath of lamplight, behind what is selected.
+    pub glow: Hsla,
+    pub glow_border: Hsla,
 
     pub control: Hsla,
     pub control_hover: Hsla,
     pub control_pressed: Hsla,
     pub control_disabled: Hsla,
     pub control_border: Hsla,
-    /// The lower edge of a control, which carries a bit more weight.
+    /// The edge of a control that light falls on.
     pub control_edge: Hsla,
     pub field: Hsla,
     pub field_focused: Hsla,
@@ -65,13 +90,14 @@ pub struct Colors {
     pub subtle_pressed: Hsla,
     pub divider: Hsla,
 
-    /// The window itself. Transparent where the system paints a material behind it.
+    /// Behind everything, until the picture is there.
     pub window: Hsla,
-    /// The page on top of the window.
-    pub layer: Hsla,
-    pub layer_border: Hsla,
+    /// Lies over the blurred picture, so that text on it reads well.
+    pub mist: Hsla,
+    /// Glass: what holds things that belong together.
     pub card: Hsla,
     pub card_border: Hsla,
+    pub card_shadow: Hsla,
     /// Solid surface for things that float, such as menus.
     pub flyout: Hsla,
 
@@ -85,6 +111,19 @@ pub struct Colors {
 
     pub focus_outer: Hsla,
     pub focus_inner: Hsla,
+}
+
+impl Colors {
+    /// Lamplight on something solid, brightest at the top.
+    pub fn lamp(&self) -> Background {
+        let lighter = Hsla { l: (self.accent.l + 0.05).min(0.93), ..self.accent };
+        linear_gradient(180., linear_color_stop(lighter, 0.), linear_color_stop(self.accent, 1.))
+    }
+
+    /// Something selected in a list, brightest where the eye starts to read.
+    pub fn glow_along(&self) -> Background {
+        linear_gradient(90., linear_color_stop(self.glow, 0.), linear_color_stop(self.glow.opacity(0.35), 1.))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,11 +152,11 @@ pub struct Style {
     pub text_font: SharedString,
     pub display_font: SharedString,
     pub mono_font: SharedString,
-    /// The system's own icon font, when it has one.
-    pub icon_font: Option<SharedString>,
+    /// The system's own font for window buttons, when it has one.
+    pub(crate) window_font: Option<SharedString>,
 }
 
-struct ActiveStyleGlobal(Arc<Style>);
+pub(crate) struct ActiveStyleGlobal(Arc<Style>);
 
 impl Global for ActiveStyleGlobal {}
 
@@ -131,78 +170,98 @@ impl ActiveStyle for App {
     }
 }
 
+/// Onest for reading, Fraunces for greetings, titles and large numbers.
+const FONTS: [&[u8]; 5] = [
+    include_bytes!("../fonts/Onest-Regular.ttf"),
+    include_bytes!("../fonts/Onest-Medium.ttf"),
+    include_bytes!("../fonts/Onest-SemiBold.ttf"),
+    include_bytes!("../fonts/Fraunces-Regular.ttf"),
+    include_bytes!("../fonts/Fraunces-Medium.ttf"),
+];
+
 pub(crate) fn init(cx: &mut App) {
+    if let Err(error) = cx.text_system().add_fonts(FONTS.map(Cow::Borrowed).to_vec()) {
+        tracing::error!(%error, "the fonts of the app could not be loaded");
+    }
+    cx.set_global(Appearance::default());
+    cx.set_global(HomePlace::default());
     apply(cx.window_appearance(), cx);
 }
 
 impl Style {
-    /// Keeps a window in step with the system: light or dark, and the accent colour. Lasts as long as what it
-    /// returns.
-    pub fn follow_system<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> [Subscription; 2] {
+    /// Keeps a window in step with the system and with the sky. Lasts as long as what it returns.
+    pub fn follow_system<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> [Subscription; 4] {
         apply(window.appearance(), cx);
+        let again = |_: &mut V, window: &mut Window, cx: &mut Context<V>| apply(window.appearance(), cx);
         [
-            cx.observe_window_appearance(window, |_, window, cx| apply(window.appearance(), cx)),
-            // The accent colour changes without any signal, but nobody can change it without leaving the window.
-            cx.observe_window_activation(window, |_, window, cx| {
+            cx.observe_window_appearance(window, again),
+            // Some settings change without any signal, but nobody can change them without leaving the window.
+            cx.observe_window_activation(window, move |this, window, cx| {
                 if window.is_window_active() {
-                    apply(window.appearance(), cx);
+                    again(this, window, cx);
                 }
             }),
+            cx.observe_global_in::<Appearance>(window, again),
+            cx.observe_global_in::<HomePlace>(window, again),
         ]
     }
 
     fn new(platform: Platform, dark: bool, fonts: &[String]) -> Self {
-        let first = |names: &[&str]| {
-            let found = names.iter().find(|name| fonts.iter().any(|font| font == *name));
-            SharedString::from(found.copied().unwrap_or(".SystemUIFont").to_owned())
-        };
-        let (text_font, display_font, mono_font) = match platform {
-            Platform::Windows => (
-                first(&["Segoe UI Variable Text", "Segoe UI", "Selawik", "Inter"]),
-                first(&["Segoe UI Variable Display", "Segoe UI", "Selawik", "Inter Display", "Inter"]),
-                first(&["Cascadia Mono", "Consolas", "DejaVu Sans Mono"]),
-            ),
-            Platform::MacOs => {
-                (first(&[".SystemUIFont"]), first(&[".SystemUIFont"]), first(&["SF Mono", "Menlo", "DejaVu Sans Mono"]))
-            }
-            Platform::Gnome => (
-                first(&["Adwaita Sans", "Inter", "Cantarell"]),
-                first(&["Adwaita Sans", "Inter Display", "Inter", "Cantarell"]),
-                first(&["Adwaita Mono", "Source Code Pro", "DejaVu Sans Mono"]),
-            ),
-        };
-        let icon_font = (platform == Platform::Windows)
-            .then(|| {
-                ["Segoe Fluent Icons", "Segoe MDL2 Assets"].into_iter().find(|name| fonts.iter().any(|f| f == name))
-            })
-            .flatten()
-            .map(SharedString::from);
+        let installed = |names: &[&'static str]| names.iter().copied().find(|name| fonts.iter().any(|f| f == name));
+        let mono = ["Cascadia Mono", "SF Mono", "Adwaita Mono", "Consolas", "Menlo", "DejaVu Sans Mono"];
         Self {
             platform,
             dark,
-            colors: colors(platform, dark, &Accent::of(platform)),
-            metrics: metrics(platform),
-            text_font,
-            display_font,
-            mono_font,
-            icon_font,
+            colors: if dark { evening() } else { day() },
+            metrics: Metrics {
+                control_height: px(36.),
+                control_radius: px(11.),
+                button_radius: px(12.),
+                card_radius: px(20.),
+                nav_height: px(42.),
+                nav_width: px(236.),
+                title_bar_height: px(44.),
+                caption: px(12.5),
+                body: px(14.),
+                subtitle: px(21.),
+                title: px(40.),
+                display: px(58.),
+            },
+            text_font: "Onest".into(),
+            display_font: "Fraunces".into(),
+            mono_font: installed(&mono).unwrap_or(".SystemUIFont").into(),
+            window_font: (platform == Platform::Windows)
+                .then(|| installed(&["Segoe Fluent Icons", "Segoe MDL2 Assets"]))
+                .flatten()
+                .map(SharedString::from),
         }
     }
 }
 
-fn apply(appearance: WindowAppearance, cx: &mut App) {
-    let dark = match std::env::var("HUB_THEME").as_deref() {
-        Ok("dark") => true,
-        Ok("light") => false,
-        _ => matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark),
+/// Call this now and then, because the sun goes down without telling anybody.
+pub(crate) fn apply(system: WindowAppearance, cx: &mut App) {
+    cx.set_reduce_motion(!wants_motion());
+    let wanted = match std::env::var("HUB_THEME").as_deref() {
+        Ok("dark") => Appearance::Dark,
+        Ok("light") => Appearance::Light,
+        _ => *cx.global::<Appearance>(),
+    };
+    let dark = match wanted {
+        Appearance::Dark => true,
+        Appearance::Light => false,
+        Appearance::Sky => {
+            matches!(system, WindowAppearance::Dark | WindowAppearance::VibrantDark)
+                || Sky::now(cx.global::<HomePlace>().0).is_dark()
+        }
     };
     let style = Style::new(Platform::current(), dark, &cx.text_system().all_font_names());
     if cx.try_global::<ActiveStyleGlobal>().is_some_and(|current| *current.0 == style) {
         return;
     }
 
-    // The text fields come from gpui-component, which has a theme of its own.
-    Theme::change(appearance, None, cx);
+    // Text fields, menus and dialogs come from gpui-component, which has a theme of its own.
+    let theme = if dark { WindowAppearance::Dark } else { WindowAppearance::Light };
+    Theme::change(theme, None, cx);
     Theme::update(cx, |theme| {
         let colors = &style.colors;
         theme.font_family = style.text_font.clone();
@@ -214,15 +273,15 @@ fn apply(appearance: WindowAppearance, cx: &mut App) {
         theme.colors.foreground = colors.text;
         theme.colors.muted_foreground = colors.text_tertiary;
         theme.colors.background = colors.window;
-        theme.colors.caret = colors.text;
-        theme.colors.selection = Hsla { a: if style.dark { 0.45 } else { 0.35 }, ..colors.accent };
+        theme.colors.caret = colors.accent_text;
+        theme.colors.selection = colors.accent.opacity(if style.dark { 0.32 } else { 0.45 });
         theme.colors.border = colors.control_border;
         theme.colors.popover = colors.flyout;
         theme.colors.popover_foreground = colors.text;
         theme.colors.accent = colors.subtle_hover;
         theme.colors.accent_foreground = colors.text;
         theme.colors.switch = colors.text_disabled;
-        theme.colors.overlay = gpui_kit::black().opacity(if style.dark { 0.45 } else { 0.28 });
+        theme.colors.overlay = Hsla { a: if style.dark { 0.55 } else { 0.3 }, ..rgb(0x0a0e22) };
         theme.colors.primary = colors.accent;
         theme.colors.primary_foreground = colors.on_accent;
         theme.colors.scrollbar = gpui_kit::transparent_black();
@@ -233,356 +292,123 @@ fn apply(appearance: WindowAppearance, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// The shades of the accent colour that Windows works with. Other platforms use one shade per theme.
-struct Accent {
-    base: Hsla,
-    light: Hsla,
-    lighter: Hsla,
-    dark: Hsla,
-    darker: Hsla,
-}
-
-impl Accent {
-    fn of(platform: Platform) -> Self {
-        #[cfg(target_os = "windows")]
-        if platform == Platform::Windows
-            && let Some(accent) = Self::from_windows()
-        {
-            return accent;
-        }
-        let shades = |base, light, lighter, dark, darker| Self {
-            base: hex(base),
-            light: hex(light),
-            lighter: hex(lighter),
-            dark: hex(dark),
-            darker: hex(darker),
-        };
-        match platform {
-            Platform::Windows => shades(0x0078d4, 0x60cdff, 0x99ebff, 0x005fb8, 0x003e92),
-            Platform::MacOs => shades(0x007aff, 0x0a84ff, 0x409cff, 0x007aff, 0x0060df),
-            Platform::Gnome => shades(0x3584e4, 0x3584e4, 0x81d0ff, 0x3584e4, 0x0461be),
-        }
-    }
-
+/// Whether the system is set to show animations.
+fn wants_motion() -> bool {
     #[cfg(target_os = "windows")]
-    fn from_windows() -> Option<Self> {
-        use windows::UI::ViewManagement::{UIColorType, UISettings};
-        let settings = UISettings::new().ok()?;
-        let shade = |kind| {
-            let color = settings.GetColorValue(kind).ok()?;
-            Some(hex(u32::from(color.R) << 16 | u32::from(color.G) << 8 | u32::from(color.B)))
-        };
-        Some(Self {
-            base: shade(UIColorType::Accent)?,
-            light: shade(UIColorType::AccentLight2)?,
-            lighter: shade(UIColorType::AccentLight3)?,
-            dark: shade(UIColorType::AccentDark1)?,
-            darker: shade(UIColorType::AccentDark2)?,
-        })
+    {
+        use windows::UI::ViewManagement::UISettings;
+        UISettings::new().and_then(|settings| settings.AnimationsEnabled()).unwrap_or(true)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        true
     }
 }
 
-fn hex(rgb: u32) -> Hsla {
-    rgba(rgb << 8 | 0xff).into()
+fn rgb(value: u32) -> Hsla {
+    rgba(value << 8 | 0xff).into()
 }
 
-/// Red, green, blue and opacity.
-fn clear(rgba_value: u32) -> Hsla {
-    rgba(rgba_value).into()
+/// A colour that lets through what is behind it.
+fn clear(value: u32, opacity: f32) -> Hsla {
+    Hsla { a: opacity, ..rgb(value) }
 }
 
-fn faded(color: Hsla, opacity: f32) -> Hsla {
-    Hsla { a: color.a * opacity, ..color }
-}
-
-fn colors(platform: Platform, dark: bool, accent: &Accent) -> Colors {
-    // Only the real thing has a material behind the window.
-    let window = |solid| if platform.is_real() && platform != Platform::Gnome { clear(0) } else { hex(solid) };
-    match (platform, dark) {
-        // Values from the WinUI 3 theme resources.
-        (Platform::Windows, true) => Colors {
-            text: clear(0xffffffff),
-            text_secondary: clear(0xffffffc5),
-            text_tertiary: clear(0xffffff87),
-            text_disabled: clear(0xffffff5d),
-            accent: accent.light,
-            accent_hover: faded(accent.light, 0.9),
-            accent_pressed: faded(accent.light, 0.8),
-            on_accent: hex(0x000000),
-            accent_text: accent.lighter,
-            control: clear(0xffffff0f),
-            control_hover: clear(0xffffff15),
-            control_pressed: clear(0xffffff08),
-            control_disabled: clear(0xffffff0b),
-            control_border: clear(0xffffff12),
-            control_edge: clear(0xffffff12),
-            field: clear(0xffffff0f),
-            field_focused: clear(0x1e1e1eb3),
-            field_edge: clear(0xffffff8b),
-            subtle_hover: clear(0xffffff0f),
-            subtle_pressed: clear(0xffffff0a),
-            divider: clear(0xffffff15),
-            window: window(0x202020),
-            layer: clear(0x3a3a3a4c),
-            layer_border: clear(0x00000019),
-            card: clear(0xffffff0d),
-            card_border: clear(0x00000019),
-            flyout: hex(0x2c2c2c),
-            critical: hex(0xff99a4),
-            critical_background: hex(0x442726),
-            caution: hex(0xfce100),
-            caution_background: hex(0x433519),
-            success: hex(0x6ccb5f),
-            success_background: hex(0x393d1b),
-            info_background: clear(0xffffff08),
-            focus_outer: hex(0xffffff),
-            focus_inner: clear(0x000000b3),
-        },
-        (Platform::Windows, false) => Colors {
-            text: clear(0x000000e4),
-            text_secondary: clear(0x0000009e),
-            text_tertiary: clear(0x00000072),
-            text_disabled: clear(0x0000005c),
-            accent: accent.dark,
-            accent_hover: faded(accent.dark, 0.9),
-            accent_pressed: faded(accent.dark, 0.8),
-            on_accent: hex(0xffffff),
-            accent_text: accent.darker,
-            control: clear(0xffffffb3),
-            control_hover: clear(0xf9f9f980),
-            control_pressed: clear(0xf9f9f94d),
-            control_disabled: clear(0xf9f9f94d),
-            control_border: clear(0x0000000f),
-            control_edge: clear(0x00000029),
-            field: clear(0xffffffb3),
-            field_focused: hex(0xffffff),
-            field_edge: clear(0x00000072),
-            subtle_hover: clear(0x00000009),
-            subtle_pressed: clear(0x00000006),
-            divider: clear(0x0000000f),
-            window: window(0xf3f3f3),
-            layer: clear(0xffffff80),
-            layer_border: clear(0x0000000f),
-            card: clear(0xffffffb3),
-            card_border: clear(0x0000000f),
-            flyout: hex(0xfcfcfc),
-            critical: hex(0xc42b1c),
-            critical_background: hex(0xfde7e9),
-            caution: hex(0x9d5d00),
-            caution_background: hex(0xfff4ce),
-            success: hex(0x0f7b0f),
-            success_background: hex(0xdff6dd),
-            info_background: clear(0xf6f6f680),
-            focus_outer: clear(0x000000e4),
-            focus_inner: clear(0xffffffb3),
-        },
-        (Platform::MacOs, true) => Colors {
-            text: clear(0xffffffd9),
-            text_secondary: clear(0xffffff8c),
-            text_tertiary: clear(0xffffff59),
-            text_disabled: clear(0xffffff40),
-            accent: accent.light,
-            accent_hover: faded(accent.light, 0.92),
-            accent_pressed: faded(accent.light, 0.8),
-            on_accent: hex(0xffffff),
-            accent_text: accent.lighter,
-            control: clear(0xffffff1f),
-            control_hover: clear(0xffffff2b),
-            control_pressed: clear(0xffffff38),
-            control_disabled: clear(0xffffff0f),
-            control_border: clear(0xffffff12),
-            control_edge: clear(0xffffff12),
-            field: clear(0xffffff12),
-            field_focused: clear(0xffffff14),
-            field_edge: clear(0xffffff1f),
-            subtle_hover: clear(0xffffff0f),
-            subtle_pressed: clear(0xffffff1a),
-            divider: clear(0xffffff1a),
-            window: window(0x232323),
-            layer: clear(0x1e1e1ecc),
-            layer_border: clear(0xffffff14),
-            card: clear(0xffffff0d),
-            card_border: clear(0xffffff12),
-            flyout: hex(0x2d2d2d),
-            critical: hex(0xff6961),
-            critical_background: clear(0xff453a26),
-            caution: hex(0xffd426),
-            caution_background: clear(0xffd60a1f),
-            success: hex(0x30db5b),
-            success_background: clear(0x30d15826),
-            info_background: clear(0xffffff0d),
-            focus_outer: faded(accent.light, 0.6),
-            focus_inner: clear(0),
-        },
-        (Platform::MacOs, false) => Colors {
-            text: clear(0x000000d9),
-            text_secondary: clear(0x00000080),
-            text_tertiary: clear(0x00000059),
-            text_disabled: clear(0x00000040),
-            accent: accent.base,
-            accent_hover: faded(accent.base, 0.92),
-            accent_pressed: accent.darker,
-            on_accent: hex(0xffffff),
-            accent_text: accent.darker,
-            control: clear(0x00000014),
-            control_hover: clear(0x0000001c),
-            control_pressed: clear(0x00000029),
-            control_disabled: clear(0x0000000a),
-            control_border: clear(0x00000008),
-            control_edge: clear(0x00000008),
-            field: hex(0xffffff),
-            field_focused: hex(0xffffff),
-            field_edge: clear(0x00000021),
-            subtle_hover: clear(0x0000000a),
-            subtle_pressed: clear(0x00000014),
-            divider: clear(0x00000014),
-            window: window(0xececec),
-            layer: clear(0xffffffcc),
-            layer_border: clear(0x00000014),
-            card: clear(0xffffffb3),
-            card_border: clear(0x00000012),
-            flyout: hex(0xf6f6f6),
-            critical: hex(0xd70015),
-            critical_background: clear(0xff3b301f),
-            caution: hex(0xb25000),
-            caution_background: clear(0xffcc0033),
-            success: hex(0x248a3d),
-            success_background: clear(0x34c75929),
-            info_background: clear(0x0000000a),
-            focus_outer: faded(accent.base, 0.5),
-            focus_inner: clear(0),
-        },
-        // Values from libadwaita.
-        (Platform::Gnome, true) => Colors {
-            text: hex(0xffffff),
-            text_secondary: clear(0xffffffb3),
-            text_tertiary: clear(0xffffff8c),
-            text_disabled: clear(0xffffff59),
-            accent: accent.base,
-            accent_hover: hex(0x4990e7),
-            accent_pressed: hex(0x2d70c1),
-            on_accent: hex(0xffffff),
-            accent_text: accent.lighter,
-            control: clear(0xffffff1a),
-            control_hover: clear(0xffffff26),
-            control_pressed: clear(0xffffff4d),
-            control_disabled: clear(0xffffff0d),
-            control_border: clear(0),
-            control_edge: clear(0),
-            field: clear(0xffffff1a),
-            field_focused: clear(0xffffff1a),
-            field_edge: clear(0),
-            subtle_hover: clear(0xffffff12),
-            subtle_pressed: clear(0xffffff29),
-            divider: clear(0xffffff1f),
-            window: window(0x2e2e32),
-            layer: hex(0x222226),
-            layer_border: clear(0x0000005c),
-            card: clear(0xffffff14),
-            card_border: clear(0x0000005c),
-            flyout: hex(0x36363a),
-            critical: hex(0xff938c),
-            critical_background: clear(0xc01c2840),
-            caution: hex(0xffc252),
-            caution_background: clear(0xcd930940),
-            success: hex(0x78e9ab),
-            success_background: clear(0x26a26940),
-            info_background: clear(0xffffff14),
-            focus_outer: faded(accent.lighter, 0.5),
-            focus_inner: clear(0),
-        },
-        (Platform::Gnome, false) => Colors {
-            text: clear(0x000006cc),
-            text_secondary: clear(0x0000068c),
-            text_tertiary: clear(0x00000673),
-            text_disabled: clear(0x00000647),
-            accent: accent.base,
-            accent_hover: hex(0x4990e7),
-            accent_pressed: hex(0x2d70c1),
-            on_accent: hex(0xffffff),
-            accent_text: accent.darker,
-            control: clear(0x00000614),
-            control_hover: clear(0x0000061f),
-            control_pressed: clear(0x0000063d),
-            control_disabled: clear(0x0000060a),
-            control_border: clear(0),
-            control_edge: clear(0),
-            field: clear(0x00000614),
-            field_focused: clear(0x00000614),
-            field_edge: clear(0),
-            subtle_hover: clear(0x0000060f),
-            subtle_pressed: clear(0x00000624),
-            divider: clear(0x0000061f),
-            window: window(0xebebed),
-            layer: hex(0xfafafb),
-            layer_border: clear(0x00000612),
-            card: hex(0xffffff),
-            card_border: clear(0x00000612),
-            flyout: hex(0xffffff),
-            critical: hex(0xc30000),
-            critical_background: clear(0xe01b2426),
-            caution: hex(0x905400),
-            caution_background: clear(0xe5a50a33),
-            success: hex(0x007c3d),
-            success_background: clear(0x2ec27e33),
-            info_background: clear(0x0000060a),
-            focus_outer: faded(accent.base, 0.5),
-            focus_inner: clear(0),
-        },
+fn evening() -> Colors {
+    const LIGHT: u32 = 0xffffff;
+    const LAMP: u32 = 0xffce85;
+    const NIGHT: u32 = 0x0a0e22;
+    Colors {
+        text: rgb(0xf4f1ea),
+        text_secondary: clear(0xece8f5, 0.72),
+        text_tertiary: clear(0xece8f5, 0.52),
+        text_disabled: clear(0xece8f5, 0.34),
+        accent: rgb(0xffc873),
+        accent_hover: rgb(0xffd48f),
+        accent_pressed: rgb(0xf2b45c),
+        on_accent: rgb(0x3a2205),
+        accent_text: rgb(LAMP),
+        glow: clear(0xffc46e, 0.17),
+        glow_border: clear(0xffcd82, 0.24),
+        control: clear(LIGHT, 0.08),
+        control_hover: clear(0xffd696, 0.17),
+        control_pressed: clear(0xffd696, 0.10),
+        control_disabled: clear(LIGHT, 0.04),
+        control_border: clear(LIGHT, 0.10),
+        control_edge: clear(LIGHT, 0.12),
+        field: clear(NIGHT, 0.34),
+        field_focused: clear(NIGHT, 0.52),
+        field_edge: clear(LIGHT, 0.13),
+        subtle_hover: clear(LIGHT, 0.075),
+        subtle_pressed: clear(LIGHT, 0.045),
+        divider: clear(LIGHT, 0.08),
+        window: rgb(0x121832),
+        mist: clear(NIGHT, 0.62),
+        card: clear(0x2a3160, 0.40),
+        card_border: clear(LIGHT, 0.09),
+        card_shadow: clear(0x03061a, 0.5),
+        flyout: rgb(0x1e2446),
+        critical: rgb(0xffa199),
+        critical_background: clear(0xff6e62, 0.15),
+        caution: rgb(0xf8cf5c),
+        caution_background: clear(0xf8cf5c, 0.12),
+        success: rgb(0x93dfb4),
+        success_background: clear(0x6edca0, 0.13),
+        info_background: clear(LIGHT, 0.06),
+        focus_outer: rgb(LAMP),
+        focus_inner: clear(NIGHT, 0.9),
     }
 }
 
-fn metrics(platform: Platform) -> Metrics {
-    match platform {
-        Platform::Windows => Metrics {
-            control_height: px(32.),
-            control_radius: px(4.),
-            button_radius: px(4.),
-            card_radius: px(8.),
-            nav_height: px(36.),
-            nav_width: px(240.),
-            title_bar_height: px(40.),
-            caption: px(12.),
-            body: px(14.),
-            subtitle: px(20.),
-            title: px(28.),
-            display: px(40.),
-        },
-        Platform::MacOs => Metrics {
-            control_height: px(30.),
-            control_radius: px(8.),
-            button_radius: px(15.),
-            card_radius: px(14.),
-            nav_height: px(32.),
-            nav_width: px(220.),
-            title_bar_height: px(40.),
-            caption: px(11.),
-            body: px(13.),
-            subtitle: px(17.),
-            title: px(26.),
-            display: px(36.),
-        },
-        Platform::Gnome => Metrics {
-            control_height: px(36.),
-            control_radius: px(9.),
-            button_radius: px(9.),
-            card_radius: px(12.),
-            nav_height: px(38.),
-            nav_width: px(240.),
-            title_bar_height: px(46.),
-            caption: px(12.),
-            body: px(14.5),
-            subtitle: px(19.),
-            title: px(27.),
-            display: px(38.),
-        },
+fn day() -> Colors {
+    const LIGHT: u32 = 0xffffff;
+    const INK: u32 = 0x1d2440;
+    Colors {
+        text: rgb(INK),
+        text_secondary: clear(INK, 0.74),
+        text_tertiary: clear(INK, 0.58),
+        text_disabled: clear(INK, 0.38),
+        accent: rgb(0xffb547),
+        accent_hover: rgb(0xffc062),
+        accent_pressed: rgb(0xf3a432),
+        on_accent: rgb(0x331d04),
+        accent_text: rgb(0x964a08),
+        glow: clear(0xffe0a8, 0.82),
+        glow_border: clear(0xe09a3a, 0.38),
+        control: clear(LIGHT, 0.66),
+        control_hover: rgb(0xfff4df),
+        control_pressed: rgb(0xffe9c6),
+        control_disabled: clear(LIGHT, 0.32),
+        control_border: clear(0x3c3260, 0.10),
+        control_edge: clear(LIGHT, 0.9),
+        field: clear(LIGHT, 0.7),
+        field_focused: rgb(LIGHT),
+        field_edge: clear(0x282850, 0.16),
+        subtle_hover: clear(0x3c3264, 0.06),
+        subtle_pressed: clear(0x3c3264, 0.10),
+        divider: clear(0x282850, 0.09),
+        window: rgb(0xe9eef7),
+        mist: clear(0xfaf8f5, 0.70),
+        card: clear(LIGHT, 0.56),
+        card_border: clear(LIGHT, 0.78),
+        card_shadow: clear(0x283c6e, 0.22),
+        flyout: rgb(0xfdfcfa),
+        critical: rgb(0xae241c),
+        critical_background: clear(0xe64632, 0.11),
+        caution: rgb(0x835000),
+        caution_background: clear(0xffbe3c, 0.24),
+        success: rgb(0x1a6743),
+        success_background: clear(0x28aa6e, 0.15),
+        info_background: clear(0x3c3c78, 0.06),
+        focus_outer: rgb(0xb8620e),
+        focus_inner: clear(LIGHT, 0.85),
     }
 }
 
 /// The type ramp. Sizes, weights and fonts that belong together.
 pub trait StyledText: Styled + Sized {
     fn text_caption(self, style: &Style) -> Self {
-        self.text_size(style.metrics.caption).line_height(px(16.)).text_color(style.colors.text_secondary)
+        self.text_size(style.metrics.caption).line_height(px(17.)).text_color(style.colors.text_secondary)
     }
 
     fn text_body(self, style: &Style) -> Self {
@@ -605,11 +431,12 @@ pub trait StyledText: Styled + Sized {
         self.heading(style, style.metrics.display)
     }
 
+    /// The display font in any size. Small sizes get a cut that holds up at that size.
     fn heading(self, style: &Style, size: Pixels) -> Self {
         self.font_family(style.display_font.clone())
             .text_size(size)
-            .line_height(size * 1.3)
-            .font_weight(FontWeight::SEMIBOLD)
+            .line_height(size * 1.16)
+            .font_weight(if size < px(30.) { FontWeight::MEDIUM } else { FontWeight::NORMAL })
             .text_color(style.colors.text)
     }
 }

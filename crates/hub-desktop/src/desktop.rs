@@ -1,13 +1,22 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{BorrowAppContext, Context, Entity, SharedString, Subscription, Window, div};
+use gpui_kit::{
+    Animation, AnimationExt, AnyView, BorrowAppContext, Context, Entity, SharedString, StyleRefinement, Subscription,
+    Window, div,
+};
 use hub_app::{Account, SignedOut, online};
-use hub_ui::{ActiveStyle, Style, StyledText};
+use hub_ui::{
+    ActiveStyle, Backdrop, Style, StyledText,
+    motion::{PAGE, settle},
+};
 
 use crate::{remember, shell::Shell, welcome::Welcome};
 
-/// The window. Shows the way in, and after that the hub itself.
+/// The window. Shows the way in, and after that the hub itself, in front of the house.
 pub struct Desktop {
+    backdrop: Entity<Backdrop>,
     stage: Stage,
+    /// The way in, for as long as it takes to fade away.
+    behind_us: Option<Entity<Welcome>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -33,16 +42,29 @@ impl Desktop {
         }));
         let welcome = cx.new(|cx| Welcome::new(window, cx));
         cx.subscribe_in(&welcome, window, Self::go).detach();
-        Self { stage: Stage::Welcome(welcome), _subscriptions: subscriptions }
+        let backdrop = cx.new(|cx| Backdrop::new(false, window, cx));
+        Self { backdrop, stage: Stage::Welcome(welcome), behind_us: None, _subscriptions: subscriptions }
     }
 
     fn go<V: 'static>(&mut self, _: &Entity<V>, going: &Going, window: &mut Window, cx: &mut Context<Self>) {
         match going {
             Going::Inside(account) => {
                 cx.set_global(account.clone());
-                let shell = cx.new(|cx| Shell::new(window, cx));
+                let shell = cx.new(|cx| Shell::new(self.backdrop.clone(), window, cx));
                 cx.subscribe_in(&shell, window, Self::go).detach();
-                self.stage = Stage::Inside(shell);
+                // Somebody is home.
+                self.backdrop.update(cx, |backdrop, cx| backdrop.turn_lights(true, cx));
+                if let Stage::Welcome(welcome) = std::mem::replace(&mut self.stage, Stage::Inside(shell)) {
+                    self.behind_us = Some(welcome);
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(PAGE).await;
+                        this.update(cx, |this, cx| {
+                            this.behind_us = None;
+                            cx.notify();
+                        })
+                    })
+                    .detach();
+                }
                 cx.notify();
             }
             Going::Out => {
@@ -64,6 +86,10 @@ impl Desktop {
         let welcome = cx.new(|cx| Welcome::signed_out(reason, window, cx));
         cx.subscribe_in(&welcome, window, Self::go).detach();
         self.stage = Stage::Welcome(welcome);
+        self.backdrop.update(cx, |backdrop, cx| {
+            backdrop.turn_lights(false, cx);
+            backdrop.focus(true, cx);
+        });
         cx.notify();
     }
 }
@@ -71,11 +97,27 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        div().size_full().bg(style.colors.window).font_family(style.text_font.clone()).text_body(&style).map(|this| {
-            match &self.stage {
+        let fading = self.behind_us.clone().map(|welcome| {
+            div().absolute().inset_0().child(welcome).with_animation(
+                "behind-us",
+                Animation::new(PAGE).with_easing(settle),
+                |this, t| this.opacity(1. - t),
+            )
+        });
+        div()
+            .relative()
+            .size_full()
+            .bg(style.colors.window)
+            .font_family(style.text_font.clone())
+            .text_body(&style)
+            .child(self.backdrop.clone())
+            .child(div().absolute().inset_0().map(|this| match &self.stage {
                 Stage::Welcome(welcome) => this.child(welcome.clone()),
-                Stage::Inside(shell) => this.child(shell.clone()),
-            }
-        })
+                // Only drawn again when something in it changes, and not for every flake of snow behind it.
+                Stage::Inside(shell) => {
+                    this.child(AnyView::from(shell.clone()).cached(StyleRefinement::default().size_full()))
+                }
+            }))
+            .children(fading)
     }
 }

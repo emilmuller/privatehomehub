@@ -4,21 +4,46 @@ use hub_ui::Icon;
 
 use crate::Account;
 
+/// Makes something to look at. It is made anew at every visit. [`Account::session`] gives it the session.
+type Open = fn(&mut Window, &mut App) -> AnyView;
+
 /// A place to go in the app, such as the calendar. Every feature brings its own and the app lists them on the left.
+///
+/// ```ignore
+/// pub const PHOTOS: Section =
+///     Section::new("photos", "Photos", Icon::Photos, |window, cx| cx.new(|cx| Photos::new(window, cx)).into())
+///         .glance(|_, cx| cx.new(NewestPhotos::new).into());
+/// ```
 #[derive(Clone, Copy)]
 pub struct Section {
     /// For [`go_to`]. Never shown.
     pub id: &'static str,
     pub name: &'static str,
     pub icon: Icon,
-    /// Only for whoever runs the hub. The hub checks this too, so it only keeps the list tidy.
+    /// The page. It may use everything between the navigation and the edge of the window.
+    pub open: Open,
     pub owner_only: bool,
-    /// Makes the page. It is made anew at every visit, and may use everything between the navigation and the edge of
-    /// the window. [`Account::session`] gives it the session.
-    pub open: fn(&mut Window, &mut App) -> AnyView,
+    pub glance: Option<Open>,
 }
 
 impl Section {
+    pub const fn new(id: &'static str, name: &'static str, icon: Icon, open: Open) -> Self {
+        Self { id, name, icon, open, owner_only: false, glance: None }
+    }
+
+    /// Only for whoever runs the hub. The hub checks this too, so it only keeps the list tidy.
+    pub const fn for_owners(mut self) -> Self {
+        self.owner_only = true;
+        self
+    }
+
+    /// What Home shows of it, in a tile that leads here: the one thing somebody wants to know without opening it. There
+    /// is room for about 240 by 80 pixels. Large words are `text_subtitle`, small ones `text_caption`.
+    pub const fn glance(mut self, glance: Open) -> Self {
+        self.glance = Some(glance);
+        self
+    }
+
     pub fn is_for_me(&self, cx: &App) -> bool {
         !self.owner_only || cx.global::<Account>().me.role == Role::Owner
     }

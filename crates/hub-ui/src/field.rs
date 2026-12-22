@@ -1,8 +1,11 @@
 use gpui_kit::component::input::{Input, InputContentType, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Focusable, SharedString, Window, div, px};
+use gpui_kit::{App, BoxShadow, ElementId, Entity, Focusable, FontWeight, SharedString, Window, div, px};
 
-use crate::{ActiveStyle, Icon, Platform, StyledText, focus::ring};
+use crate::{
+    ActiveStyle, Icon, StyledText,
+    motion::{Warm, blend},
+};
 
 /// A text field with its label, and a hint or an error under it.
 #[derive(IntoElement)]
@@ -70,16 +73,12 @@ impl RenderOnce for Field {
         let c = &style.colors;
         let focused = self.state.focus_handle(cx).is_focused(window) && !self.disabled;
         let failed = self.error.is_some();
-        let fluent = style.platform == Platform::Windows;
-        let height = style.metrics.control_height + px(4.);
+        let height = style.metrics.control_height + px(8.);
+        let radius = style.metrics.control_radius;
         let state = self.state.clone();
-
-        // On Windows a line under the text says where you are typing. Elsewhere it is a ring around the field.
-        let line = match (failed, focused) {
-            (true, _) => c.critical,
-            (false, true) => c.accent,
-            (false, false) => c.field_edge,
-        };
+        let id = ElementId::from(("field", self.state.entity_id()));
+        let line = if failed { c.critical } else { c.accent };
+        let (rest, lit) = ((c.field, c.field_edge), (c.field_focused, line));
 
         let input = Input::new(&self.state)
             .appearance(false)
@@ -95,51 +94,42 @@ impl RenderOnce for Field {
             .line_height(px(20.));
 
         let control = div()
-            .id(("field", self.state.entity_id()))
+            .id(id.clone())
             .relative()
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(11.))
             .h(height)
             .w_full()
-            .px(px(11.))
-            .overflow_hidden()
-            .rounded(style.metrics.control_radius)
+            .px(px(14.))
+            .rounded(radius)
             .border_1()
-            .border_color(if fluent { c.control_border } else { line })
-            .bg(if focused { c.field_focused } else { c.field })
-            .when(!focused && !self.disabled, |this| this.hover(|this| this.bg(c.control_hover)))
             .text_body(&style)
             .on_click(move |_, window, cx| state.update(cx, |state, cx| state.focus(window, cx)))
-            .children(self.icon.map(|icon| icon.size(px(16.)).text_color(c.text_secondary)))
+            .children(
+                self.icon
+                    .map(|icon| icon.size(px(17.)).text_color(if focused { c.accent_text } else { c.text_secondary })),
+            )
             .child(div().flex().items_center().flex_1().min_w_0().h_full().child(input))
-            .when(fluent, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .h(if focused || failed { px(2.) } else { px(1.) })
-                        .bg(line),
-                )
+            .warm(&id, focused || failed, move |this, t| {
+                this.bg(blend(rest.0, lit.0, t)).border_color(blend(rest.1, lit.1, t)).when(t > 0., |this| {
+                    this.shadow(vec![BoxShadow::new(px(0.), px(0.), line.opacity(0.22 * t)).spread_radius(px(3.5 * t))])
+                })
             });
 
         div()
             .flex()
             .flex_col()
             .w_full()
-            .gap(px(6.))
-            .child(
-                div().text_body(&style).when(self.disabled, |this| this.text_color(c.text_disabled)).child(self.label),
-            )
+            .gap(px(7.))
             .child(
                 div()
-                    .rounded(style.metrics.control_radius)
-                    .relative()
-                    .child(control)
-                    .when(focused && !fluent, |this| this.child(ring(style.metrics.control_radius, &style))),
+                    .text_body(&style)
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(self.disabled, |this| this.text_color(c.text_disabled))
+                    .child(self.label),
             )
+            .child(control)
             .map(|this| match (self.error, self.hint) {
                 (Some(error), _) => this.child(
                     div()

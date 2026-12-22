@@ -1,0 +1,91 @@
+//! How things move. Everything answers at once and settles quickly: nothing here ever makes anybody wait.
+//!
+//! What follows the pointer or can change its mind halfway is a spring. What appears once is an animation. When the
+//! system is set to show no animations, gpui goes straight to the end of all of them.
+
+use std::time::Duration;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Animation, AnimationElement, AnimationExt, App, Context, ElementId, Entity, SpringAnimation,
+    SpringAnimationElement, SpringConfig, Window, px,
+};
+
+/// For what lights up under the pointer.
+pub const TOUCH: SpringConfig = SpringConfig::new(1400., 75., 1.);
+/// For what glides from one place to another, with a hint of life at the end.
+pub const GLIDE: SpringConfig = SpringConfig::new(620., 42., 1.);
+/// A page, or anything else that takes the place of something.
+pub const PAGE: Duration = Duration::from_millis(190);
+/// Coming home: slower, because it happens once.
+pub const ARRIVE: Duration = Duration::from_millis(420);
+/// Between one thing and the next, when several things appear together.
+const STAGGER: Duration = Duration::from_millis(28);
+
+/// Fast at first, then gently to a stop.
+pub fn settle(t: f32) -> f32 {
+    1. - (1. - t).powi(4)
+}
+
+pub trait Rise: IntoElement + Styled + 'static {
+    /// Fades in and rises a little, once for every new `id`. Things with a higher `turn` follow a moment later.
+    fn rise(self, id: impl Into<ElementId>, turn: usize) -> AnimationElement<Self> {
+        self.rise_for(PAGE, 8., id, turn)
+    }
+
+    fn rise_for(
+        self,
+        duration: Duration,
+        height: f32,
+        id: impl Into<ElementId>,
+        turn: usize,
+    ) -> AnimationElement<Self> {
+        // Whoever is far down a list does not have to wait for all the others.
+        let wait = STAGGER * u32::try_from(turn.min(8)).unwrap_or(8);
+        let whole = duration + wait;
+        let start = wait.as_secs_f32() / whole.as_secs_f32();
+        self.with_animation(
+            id,
+            Animation::new(whole).with_easing(move |t| settle(((t - start) / (1. - start)).max(0.))),
+            move |this, t| this.opacity(t).relative().top(px(height * (1. - t))),
+        )
+    }
+}
+
+impl<E: IntoElement + Styled + 'static> Rise for E {}
+
+/// Whether the pointer is over a control.
+pub(crate) fn hovered(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<bool> {
+    window.use_keyed_state(ElementId::from((id.clone(), "hovered")), cx, |_, _: &mut Context<bool>| false)
+}
+
+pub(crate) trait Warm: IntoElement + 'static {
+    /// Lets a control go from cold (0) to lit (1) and back.
+    fn warm(
+        self,
+        id: &ElementId,
+        lit: bool,
+        draw: impl Fn(Self, f32) -> Self + 'static,
+    ) -> SpringAnimationElement<Self> {
+        let target = if lit { 1.0_f32 } else { 0.0 };
+        self.with_spring(
+            ElementId::from((id.clone(), "warm")),
+            SpringAnimation::new(TOUCH).to(target),
+            move |this, t| draw(this, t.clamp(0., 1.)),
+        )
+    }
+}
+
+impl<E: IntoElement + 'static> Warm for E {}
+
+/// Between two colours, see-through ones included.
+pub(crate) fn blend(from: gpui_kit::Hsla, to: gpui_kit::Hsla, t: f32) -> gpui_kit::Hsla {
+    let (a, b) = (from.to_rgb(), to.to_rgb());
+    let alpha = a.a + (b.a - a.a) * t;
+    if alpha <= 0. {
+        return gpui_kit::transparent_black();
+    }
+    // The more see-through a colour is, the less it counts.
+    let mix = |x: f32, y: f32| (x * a.a * (1. - t) + y * b.a * t) / alpha;
+    gpui_kit::Rgba { r: mix(a.r, b.r), g: mix(a.g, b.g), b: mix(a.b, b.b), a: alpha }.into()
+}

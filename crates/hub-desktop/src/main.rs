@@ -19,7 +19,7 @@ fn main() {
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn,hub_client=info,homehub=info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
-    gpui_kit::application().with_assets(hub_ui::assets()).run(|cx| {
+    gpui_kit::application().with_assets(hub_ui::Assets).run(|cx| {
         hub_ui::init(cx);
         hub_app::init(cx);
         cx.activate(true);

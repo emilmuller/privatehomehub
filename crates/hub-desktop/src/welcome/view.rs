@@ -2,83 +2,74 @@ use std::time::Duration;
 
 use gpui_kit::component::input::InputContentType;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Context, Div, SharedString, Window, div, ease_out_quint, px, relative, white,
-};
+use gpui_kit::{Animation, AnimationExt, AnyElement, Context, Div, Pixels, SharedString, Window, div, px, relative};
 use hub_client::{Hub, protocol::LinkPurpose};
-use hub_ui::{ActiveStyle, Button, Field, Icon, Kind, Link, Notice, StyledText, TitleBar, Tone, logo, progress_ring};
+use hub_ui::{
+    ActiveStyle, Button, Field, Icon, Kind, Link, Notice, StyledText, TitleBar, Tone, glass, logo,
+    motion::{ARRIVE, Rise},
+    progress_ring,
+};
 
 use super::{Ask, Step, Strength, Welcome};
 use crate::{NAME, hub_details::hub_details};
 
 impl Render for Welcome {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let title_bar = TitleBar::new().child(logo(px(16.))).child(NAME);
+        let view = div().flex().flex_col().size_full().child(title_bar);
         if matches!(self.step, Step::Looking) {
-            return self.looking(cx).into_any_element();
+            return view.child(looking(cx));
         }
-        let style = cx.style();
-        let title_bar =
-            div().absolute().top_0().left_0().right_0().child(
-                TitleBar::new().over_picture().child(logo(px(16.))).child(div().text_color(white()).child(NAME)),
-            );
-        div()
-            .relative()
-            .flex()
-            .size_full()
-            .child(div().flex_none().w(relative(0.46)).h_full().child(self.house.clone()))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .px(px(40.))
-                    .pt(style.metrics.title_bar_height)
-                    .pb(px(24.))
-                    .child(
-                        div()
-                            .id("form")
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .overflow_y_scroll()
-                            .items_center()
-                            // Room for the focus ring, which is drawn outside the controls.
-                            .p(px(4.))
-                            .child(div().flex_1())
-                            .child(self.page(cx).w_full().max_w(px(360.)).with_animation(
-                                self.page_name(),
-                                Animation::new(Duration::from_millis(320)).with_easing(ease_out_quint()),
-                                |page, t| page.opacity(t).mt(px(14. * (1. - t))),
-                            ))
-                            .child(div().flex_1()),
-                    )
-                    .children(self.hub().map(|hub| self.hub_chip(hub, cx))),
-            )
-            .child(title_bar)
-            .into_any_element()
+        let page = self
+            .page(cx)
+            .id("form")
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(36.))
+            .pt(px(36.))
+            .pb(px(28.))
+            .rise(self.page_name(), 1);
+        view.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .justify_center()
+                .w(relative(0.5))
+                .min_w(px(480.))
+                .px(px(32.))
+                .pb(px(32.))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .min_h_0()
+                        .w_full()
+                        .max_w(px(424.))
+                        .mx_auto()
+                        .child(glass(RADIUS))
+                        .child(page)
+                        .children(self.hub().map(|hub| self.hub_chip(hub, cx)))
+                        .rise_for(ARRIVE, 16., "panel", 0),
+                ),
+        )
     }
 }
 
-impl Welcome {
-    /// Nothing for a moment, because most of the time that is all it takes.
-    fn looking(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex().flex_col().size_full().child(TitleBar::new().child(logo(px(16.))).child(NAME)).child(
-            div()
-                .flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .child(progress_ring("looking", px(32.), cx))
-                .with_animation("patience", Animation::new(Duration::from_millis(1200)), |ring, t| {
-                    ring.opacity(((t - 0.6) / 0.4).max(0.))
-                }),
-        )
-    }
+const RADIUS: Pixels = px(26.);
 
+/// Only the house at first, because most of the time that is all it takes.
+fn looking(cx: &mut Context<Welcome>) -> impl IntoElement {
+    div().flex().flex_1().items_center().justify_center().child(progress_ring("looking", px(32.), cx)).with_animation(
+        "patience",
+        Animation::new(Duration::from_millis(1600)),
+        |ring, t| ring.opacity(((t - 0.7) / 0.3).max(0.)),
+    )
+}
+
+impl Welcome {
     /// Changes with every new page, so that each one moves into view.
     fn page_name(&self) -> &'static str {
         match self.step {
@@ -88,7 +79,6 @@ impl Welcome {
             Step::SetUp { .. } => "set-up",
             Step::Account { .. } => "account",
             Step::SignIn { .. } => "sign-in",
-            Step::Arrived { .. } => "arrived",
         }
     }
 
@@ -120,7 +110,6 @@ impl Welcome {
                 self.account(details.purpose, title, text, cx)
             }
             Step::SignIn { hub } => self.sign_in(hub.info().name.clone(), cx),
-            Step::Arrived { name } => self.arrived(name.clone(), cx),
         }
     }
 
@@ -252,14 +241,6 @@ impl Welcome {
             })
     }
 
-    fn arrived(&self, name: SharedString, cx: &mut Context<Self>) -> Div {
-        let style = cx.style();
-        column()
-            .items_center()
-            .child(Icon::Success.size(px(40.)).text_color(style.colors.success))
-            .child(div().text_title(&style).text_center().child(format!("Welcome home, {name}")))
-    }
-
     fn field(&self, ask: Ask, label: &'static str) -> Field {
         let error =
             self.trouble.as_ref().filter(|trouble| trouble.at == Some(ask)).map(|trouble| trouble.words.clone());
@@ -292,20 +273,16 @@ impl Welcome {
             .flex()
             .flex_col()
             .flex_none()
-            .w_full()
-            .max_w(px(440.))
-            .rounded(style.metrics.card_radius)
-            .border_1()
-            .border_color(c.card_border)
-            .bg(c.card)
+            .border_t_1()
+            .border_color(c.divider)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .py(px(8.))
-                    .pl(px(14.))
-                    .pr(px(8.))
+                    .py(px(12.))
+                    .pl(px(36.))
+                    .pr(px(20.))
                     .child(Icon::Shield.size(px(20.)).text_color(c.success))
                     .child(
                         div()
@@ -329,9 +306,7 @@ impl Welcome {
                         })),
                     ),
             )
-            .when(self.shows_details, |this| {
-                this.child(div().border_t_1().border_color(c.divider).p(px(14.)).child(hub_details(hub, cx)))
-            })
+            .when(self.shows_details, |this| this.child(div().px(px(36.)).pb(px(24.)).child(hub_details(hub, cx))))
             .into_any_element()
     }
 }
@@ -345,10 +320,10 @@ fn heading(title: impl Into<SharedString>, text: impl Into<SharedString>, cx: &C
     div()
         .flex()
         .flex_col()
-        .gap(px(4.))
+        .gap(px(6.))
         .pb(px(6.))
-        .child(div().text_title(&style).child(title.into()))
-        .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text.into()))
+        .child(div().text_title(&style).text_size(px(34.)).line_height(px(40.)).child(title.into()))
+        .child(div().text_body(&style).text_size(px(15.)).text_color(style.colors.text_secondary).child(text.into()))
 }
 
 /// Four bars that fill up as the password gets better.

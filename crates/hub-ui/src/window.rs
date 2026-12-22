@@ -7,7 +7,7 @@ use gpui_kit::{
 
 use crate::{ActiveStyle, Platform, Style, StyledText};
 
-/// How every window of the app opens: with room for our own title bar and the system's material behind it.
+/// How every window of the app opens: with room for our own title bar.
 pub fn app_window_options(title: &str, app_id: &str, wanted: Size<Pixels>, cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, wanted, cx))),
@@ -19,10 +19,9 @@ pub fn app_window_options(title: &str, app_id: &str, wanted: Size<Pixels>, cx: &
         }),
         app_owns_titlebar_drag: true,
         app_id: Some(app_id.to_owned()),
-        window_background: if cfg!(target_os = "windows") {
-            WindowBackgroundAppearance::MicaBackdrop
-        } else if cfg!(target_os = "macos") {
-            WindowBackgroundAppearance::Blurred
+        // The picture fills the window, and what fills it does not have to be mixed with what is behind it.
+        window_background: if cfg!(any(target_os = "windows", target_os = "macos")) {
+            WindowBackgroundAppearance::Opaque
         } else {
             WindowBackgroundAppearance::Transparent
         },
@@ -35,18 +34,11 @@ pub fn app_window_options(title: &str, app_id: &str, wanted: Size<Pixels>, cx: &
 #[derive(IntoElement, Default)]
 pub struct TitleBar {
     children: Vec<AnyElement>,
-    over_picture: bool,
 }
 
 impl TitleBar {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// For a bar whose left part lies on top of the house.
-    pub fn over_picture(mut self) -> Self {
-        self.over_picture = true;
-        self
     }
 }
 
@@ -59,7 +51,6 @@ impl ParentElement for TitleBar {
 impl RenderOnce for TitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
-        let faded = !window.is_window_active() && !self.over_picture;
         div()
             .id("title-bar")
             .flex()
@@ -74,7 +65,7 @@ impl RenderOnce for TitleBar {
                     .min_w_0()
                     .items_center()
                     .gap(px(12.))
-                    .pl(if style.platform == Platform::MacOs { px(84.) } else { px(16.) })
+                    .pl(if style.platform == Platform::MacOs { px(84.) } else { px(20.) })
                     .window_control_area(WindowControlArea::Drag)
                     // Windows moves the window by itself. The others want to be asked.
                     .when(!cfg!(target_os = "windows"), |this| {
@@ -87,7 +78,7 @@ impl RenderOnce for TitleBar {
                         })
                     })
                     .text_caption(&style)
-                    .text_color(if faded { style.colors.text_disabled } else { style.colors.text })
+                    .when(!window.is_window_active(), |this| this.text_color(style.colors.text_tertiary))
                     .children(self.children),
             )
             .when(style.platform != Platform::MacOs, |this| this.child(window_buttons(&style, window)))
@@ -148,7 +139,7 @@ fn window_buttons(style: &Style, window: &Window) -> impl IntoElement {
                     this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(move |_, window, _| control.act(window))
                 });
-            let color = if active { style.colors.text } else { style.colors.text_disabled };
+            let color = if active { style.colors.text } else { style.colors.text_tertiary };
             if fluent {
                 fluent_button(button, control, color, style)
             } else {
@@ -185,7 +176,7 @@ fn fluent_button(
             if control == Control::Close { this.text_color(gpui_kit::white()) } else { this }
         })
         .active(|this| this.bg(pressed))
-        .map(|this| match &style.icon_font {
+        .map(|this| match &style.window_font {
             Some(font) => {
                 this.font_family(font.clone()).text_size(px(10.)).font_weight(FontWeight::NORMAL).child(glyph)
             }

@@ -1,16 +1,25 @@
 //! The look and feel of the desktop apps.
 //!
-//! Every platform has its own [`Style`]: Fluent on Windows, Aqua on macOS and Adwaita on Linux. Screens are written
-//! once against the controls in this crate and look at home everywhere. To see another platform's style, start the
-//! app with `HUB_STYLE` set to `windows`, `macos` or `gnome`, and `HUB_THEME` set to `light` or `dark`.
+//! The window looks out on the home: the house, under the sky that is outside right now. What belongs together lies on
+//! [`glass`] in front of it, and whatever you touch or select lights up like a lamp. It is the same on every platform.
+//! Only what people do without looking stays as they know it from their system, such as the window buttons.
+//!
+//! - Colours, sizes and fonts come from `cx.style()`. Text gets them with [`StyledText`].
+//! - Things that belong together go in a [`Card`], and a [`Tile`] is a card that leads somewhere.
+//! - What appears uses [`motion::Rise`]. Controls bring their own movement.
+//!
+//! To see the app in another light, start it with `HUB_THEME` set to `light` or `dark`. `HUB_STYLE` set to `windows`,
+//! `macos` or `gnome` shows the window buttons of another system.
 
 mod button;
 mod choose;
 mod dialog;
 mod field;
 mod focus;
+mod glass;
 mod house;
 mod icon;
+pub mod motion;
 mod page;
 mod parts;
 mod region;
@@ -21,22 +30,19 @@ pub use button::{Button, Kind, Link};
 pub use choose::{Choice, DateField, Picked, Segmented, date_state, flyout, switch};
 pub use dialog::{close_dialog, dialog_buttons, open_dialog};
 pub use field::Field;
-pub use house::{Frame, House, Place, Sky};
-pub use icon::{Icon, logo};
+pub use glass::glass;
+pub use house::{Backdrop, Place};
+pub use icon::{Assets, Icon, logo};
 pub use page::{PAGE_WIDTH, page, row};
-pub use parts::{Avatar, Card, NavItem, Notice, Tone, details_row, progress_ring, progress_ring_on};
+pub use parts::{Avatar, Card, NavItem, Navigation, Notice, Tile, Tone, details_row, progress_ring, progress_ring_on};
 pub use region::{Region, region};
-pub use style::{ActiveStyle, Colors, Metrics, Platform, Style, StyledText};
+pub use style::{ActiveStyle, Appearance, Colors, Metrics, Platform, Style, StyledText, outlook, set_place};
 pub use window::{TitleBar, app_window_options};
 
-use gpui_kit::{App, AssetSource};
+use gpui_kit::App;
 
-/// Call once, right after the app has started.
+/// Call once, right after the app has started with [`Assets`].
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     style::init(cx);
-}
-
-pub fn assets() -> impl AssetSource {
-    gpui_kit::assets::AllAssets
 }

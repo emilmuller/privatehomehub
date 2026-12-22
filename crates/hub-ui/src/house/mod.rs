@@ -1,23 +1,38 @@
 mod climate;
+mod frost;
 mod plants;
 mod scene;
 mod sky;
+mod snowfall;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt, Context, ObjectFit, RenderImage, Task, Window, div, ease_in_out, img, px};
+use gpui_kit::{
+    Animation, AnimationExt, Context, Global, Hsla, Pixels, RenderImage, Size, SpringAnimation, SpringConfig,
+    Subscription, Task, Window, div, ease_in_out, img, linear_color_stop, linear_gradient,
+};
 
 pub use scene::Frame;
 pub use sky::{Place, Sky};
 
-/// The house. Sky, season and land are the ones outside, and its lights go on when somebody comes home.
-pub struct House {
-    frame: Frame,
+use crate::{
+    ActiveStyle, Style,
+    style::{self, ActiveStyleGlobal, HomePlace},
+};
+
+/// What is behind the whole window: the house, under the sky that is outside right now. On most pages it is out of
+/// focus, so that the page comes first.
+pub struct Backdrop {
     lit: bool,
+    clear: bool,
     pictures: Option<Pictures>,
-    _keep_time: Task<()>,
+    /// What the pictures were painted for.
+    size: Size<Pixels>,
+    dark: bool,
+    painting: Task<()>,
+    _subscriptions: [Subscription; 3],
 }
 
 struct Pictures {
@@ -25,51 +40,50 @@ struct Pictures {
     lights: Arc<RenderImage>,
 }
 
+/// The picture out of focus, for whatever is made of glass.
+pub(crate) struct Frosted {
+    pub picture: Arc<RenderImage>,
+    /// How large the picture is in the window.
+    pub size: Size<Pixels>,
+}
+
+impl Global for Frosted {}
+
 /// How often the sky is painted again.
 const REPAINT: Duration = Duration::from_secs(5 * 60);
+/// Somebody who changes the size of the window is not done yet.
+const STILL_RESIZING: Duration = Duration::from_millis(140);
+/// More than this nobody sees, because everything in the picture is soft.
+const SHARPEST: f32 = 2560.;
+/// A calm one, because all of the window changes.
+const FOCUS: SpringConfig = SpringConfig::new(420., 41., 1.);
 
-impl House {
-    /// `place` is where the home is. Without it, the time zone of this device says enough.
-    pub fn new(frame: Frame, lit: bool, place: Option<Place>, cx: &mut Context<Self>) -> Self {
-        let renderer = cx.svg_renderer();
-        let keep_time = cx.spawn(async move |this, cx| {
-            loop {
-                let renderer = renderer.clone();
-                let painted = cx.background_executor().spawn(async move {
-                    let sky = Sky::now(place);
-                    let paint = |svg: String| renderer.render_single_frame(svg.as_bytes(), 1.0);
-                    let scene = paint(scene::scene(&sky, &frame))?;
-                    paint(scene::lights(&sky, &frame)).map(|lights| Pictures { scene, lights })
-                });
-                match painted.await {
-                    Ok(pictures) => {
-                        let shown = this.update(cx, |this, cx| {
-                            if let Some(old) = this.pictures.replace(pictures) {
-                                cx.drop_image(old.scene, None);
-                                cx.drop_image(old.lights, None);
-                            }
-                            cx.notify();
-                        });
-                        if shown.is_err() {
-                            break;
-                        }
-                    }
-                    Err(error) => tracing::error!(%error, "the house could not be drawn"),
+impl Backdrop {
+    pub fn new(lit: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let subscriptions = [
+            cx.observe_window_bounds(window, |this, window, cx| {
+                if this.size != window.viewport_size() {
+                    this.paint(STILL_RESIZING, window, cx);
                 }
-                cx.background_executor().timer(REPAINT).await;
-            }
-        });
-        Self { frame, lit, pictures: None, _keep_time: keep_time }
-    }
-
-    /// Beside a form: tall, with the house in the middle.
-    pub fn portrait() -> Frame {
-        Frame { width: 760.0, height: 980.0, stage: 760.0, house_at: 0.5, house_width: 400.0, ground: 0.79 }
-    }
-
-    /// Across the top of a page: wide, with the house to the right and room for words on the left.
-    pub fn banner() -> Frame {
-        Frame { width: 1700.0, height: 250.0, stage: 640.0, house_at: 0.87, house_width: 212.0, ground: 0.84 }
+            }),
+            cx.observe_global_in::<HomePlace>(window, |this, window, cx| this.paint(Duration::ZERO, window, cx)),
+            cx.observe_global_in::<ActiveStyleGlobal>(window, |this, window, cx| {
+                if this.dark != cx.style().dark {
+                    this.paint(Duration::ZERO, window, cx);
+                }
+            }),
+        ];
+        let mut this = Self {
+            lit,
+            clear: true,
+            pictures: None,
+            size: Size::default(),
+            dark: cx.style().dark,
+            painting: Task::ready(()),
+            _subscriptions: subscriptions,
+        };
+        this.paint(Duration::ZERO, window, cx);
+        this
     }
 
     pub fn turn_lights(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -79,35 +93,141 @@ impl House {
         }
     }
 
-    fn is_wide(&self) -> bool {
-        self.frame.width > self.frame.height
+    /// Brings the house into focus, or takes it out of it.
+    pub fn focus(&mut self, clear: bool, cx: &mut Context<Self>) {
+        if self.clear != clear {
+            self.clear = clear;
+            cx.notify();
+        }
+    }
+
+    /// Paints the house after a moment, and from then on whenever the light outside has changed.
+    fn paint(&mut self, wait: Duration, window: &mut Window, cx: &mut Context<Self>) {
+        let renderer = cx.svg_renderer();
+        self.painting = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            loop {
+                let asked = this.update_in(cx, |this, window, cx| {
+                    // The sun may have gone down in the meantime.
+                    style::apply(window.appearance(), cx);
+                    let style = cx.style();
+                    this.dark = style.dark;
+                    (window.viewport_size(), window.scale_factor(), style, cx.global::<HomePlace>().0)
+                });
+                let Ok((size, scale, style, place)) = asked else { break };
+                let renderer = renderer.clone();
+                let painted: Task<gpui_kit::Result<_>> = cx.background_executor().spawn(async move {
+                    let (width, height) = (size.width.as_f32(), size.height.as_f32());
+                    let frame = Frame::window(f64::from(width), f64::from(height));
+                    let sky = Sky::now(place).for_app(style.dark);
+                    let detail = scale.min(SHARPEST / width.max(height));
+                    let paint = |svg: String| {
+                        renderer.render_single_frame(svg.as_bytes(), detail / gpui_kit::SMOOTH_SVG_SCALE_FACTOR)
+                    };
+                    let scene = paint(scene::scene(&sky, &frame))?;
+                    let lights = paint(scene::lights(&sky, &frame))?;
+                    let picture = frost::frost(&scene, &lights, style.colors.mist);
+                    Ok((Pictures { scene, lights }, Frosted { picture, size }))
+                });
+                let shown = match painted.await {
+                    Ok((pictures, frosted)) => this.update(cx, |this, cx| this.show(pictures, frosted, cx)),
+                    Err(error) => {
+                        tracing::error!(%error, "the house could not be drawn");
+                        Ok(())
+                    }
+                };
+                if shown.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(REPAINT).await;
+            }
+        });
+    }
+
+    fn show(&mut self, new: Pictures, frosted: Frosted, cx: &mut Context<Self>) {
+        self.size = frosted.size;
+        if let Some(old) = self.pictures.replace(new) {
+            cx.drop_image(old.scene, None);
+            cx.drop_image(old.lights, None);
+        }
+        if let Some(old) = cx.has_global::<Frosted>().then(|| cx.remove_global::<Frosted>()) {
+            cx.drop_image(old.picture, None);
+        }
+        cx.set_global(frosted);
+        cx.refresh_windows();
     }
 }
 
-impl Render for House {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let wide = self.is_wide();
-        let width = px(self.frame.width as f32);
-        let layer = |picture: &Arc<RenderImage>| {
-            let picture = img(picture.clone()).object_fit(ObjectFit::Cover).absolute().top_0().h_full();
-            // A wide picture keeps its right side, where the house is, and is cut off on the left.
-            if wide { picture.right_0().w(width) } else { picture.left_0().w_full() }
-        };
+impl Render for Backdrop {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let size = window.viewport_size();
+        let sky = Sky::now(cx.global::<HomePlace>().0).for_app(style.dark);
+        let [top, _, low] = scene::air(&sky);
+        let behind = div().absolute().inset_0().overflow_hidden().bg(linear_gradient(
+            180.,
+            linear_color_stop(top, 0.),
+            linear_color_stop(low, 0.8),
+        ));
+        let Some(pictures) = &self.pictures else { return behind.into_any_element() };
+
         let lit = self.lit;
-        div().relative().size_full().overflow_hidden().children(self.pictures.as_ref().map(|pictures| {
-            div()
-                .size_full()
-                .child(layer(&pictures.scene))
-                .child(layer(&pictures.lights).with_animation(
-                    ("lights", usize::from(lit)),
-                    Animation::new(Duration::from_millis(900)).with_easing(ease_in_out),
-                    move |lights, t| lights.opacity(if lit { t } else { 1.0 - t }),
-                ))
-                .with_animation(
-                    "arrive",
-                    Animation::new(Duration::from_millis(350)).with_easing(ease_in_out),
-                    |house, t| house.opacity(t),
+        let lights = img(pictures.lights.clone()).absolute().inset_0().size_full().with_animation(
+            ("lights", usize::from(lit)),
+            Animation::new(Duration::from_millis(900)).with_easing(ease_in_out),
+            move |lights, t| lights.opacity(if lit { t } else { 1. - t }),
+        );
+        let scene = img(pictures.scene.clone()).size_full();
+        let snowfall = sky.climate.snow.then(|| snowfall::snowfall(window.is_window_active()));
+        let veils = veils(&style);
+        let frosted = cx.try_global::<Frosted>().map(|frosted| frosted.picture.clone());
+
+        let focus = SpringAnimation::new(FOCUS).to(if self.clear { 0.0_f32 } else { 1.0 });
+        let window = div().absolute().inset_0().overflow_hidden().with_spring("focus", focus, move |this, t| {
+            // Out of focus also means a step closer, but only a small one.
+            let step = 0.02 * t;
+            let near = |length: Pixels| length * -step;
+            this.when(t < 0.995, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left(near(size.width))
+                        .right(near(size.width))
+                        .top(near(size.height))
+                        .bottom(near(size.height))
+                        .child(scene)
+                        .child(lights),
                 )
-        }))
+                .children(snowfall)
+                .children(veils)
+            })
+            .when_some(frosted.filter(|_| t > 0.005), |this, frosted| {
+                this.child(img(frosted).absolute().inset_0().size_full().opacity(t.min(1.)))
+            })
+        });
+        behind
+            .child(div().absolute().inset_0().child(window).with_animation(
+                "arrive",
+                Animation::new(Duration::from_millis(350)).with_easing(ease_in_out),
+                |this, t| this.opacity(t),
+            ))
+            .into_any_element()
+    }
+}
+
+/// Words lie on the left of the picture and in the title bar. These make sure that they read well.
+fn veils(style: &Style) -> [gpui_kit::Div; 2] {
+    let mist = Hsla { a: 1., ..style.colors.mist };
+    let over = |angle, from: f32, reach| {
+        div().absolute().inset_0().bg(linear_gradient(
+            angle,
+            linear_color_stop(mist.opacity(from), 0.),
+            linear_color_stop(mist.opacity(0.), reach),
+        ))
+    };
+    if style.dark {
+        [over(90., 0.42, 0.5), over(180., 0.25, 0.28)]
+    } else {
+        [over(90., 0.6, 0.5), over(180., 0.35, 0.28)]
     }
 }

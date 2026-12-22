@@ -1,18 +1,24 @@
 use std::rc::Rc;
 
-use crate::{ActiveStyle, Icon, Platform, Style, StyledText, focus::KeyboardFocus, region};
+use crate::{
+    ActiveStyle, Icon, Style, StyledText,
+    focus::KeyboardFocus,
+    motion::{GLIDE, blend},
+    region,
+};
+use gpui_kit::component::Selectable;
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::time_field::{HourCycle, TimePrecision};
-use gpui_kit::component::{Selectable, Sizable, Size};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, ElementId, Entity, Hsla, Pixels, Role, SharedString, StyleRefinement,
-    Window, div, px, transparent_black,
+    Anchor, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, Entity, Font, FontWeight, Hsla,
+    Pixels, Role, SharedString, SpringAnimation, StyleRefinement, TextRun, Toggled, Window, div, px, transparent_black,
 };
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+const MENU_RADIUS: Pixels = px(16.);
 
 /// Something small that floats next to what opened it and goes away with a click elsewhere or with Escape.
 ///
@@ -23,14 +29,13 @@ pub fn flyout<E: IntoElement>(
     trigger: impl Selectable + IntoElement + 'static,
     anchor: Anchor,
     content: impl Fn(&mut Window, &mut App) -> E + 'static,
-    cx: &App,
+    _: &App,
 ) -> Popover {
-    let style = cx.style();
     Popover::new(id)
         .trigger(trigger)
         .anchor(anchor)
-        .rounded(style.metrics.card_radius)
-        .p(px(12.))
+        .rounded(MENU_RADIUS)
+        .p(px(14.))
         .content(move |_, window, cx| content(window, cx))
 }
 
@@ -121,8 +126,8 @@ impl RenderOnce for Choice {
         let list = Popover::new(self.id)
             .trigger(shown)
             .trigger_style(StyleRefinement::default().w_full())
-            .rounded(style.metrics.card_radius)
-            .p(px(4.))
+            .rounded(MENU_RADIUS)
+            .p(px(5.))
             .content(move |_, _, cx| {
                 let style = cx.style();
                 let popover = cx.entity();
@@ -149,12 +154,12 @@ impl RenderOnce for Choice {
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(7.))
             .map(|this| match self.width {
                 Some(width) => this.w(width).flex_none(),
                 None => this.w_full(),
             })
-            .children(self.label.map(|label| div().text_body(&style).child(label)))
+            .children(self.label.map(|label| div().text_body(&style).font_weight(FontWeight::MEDIUM).child(label)))
             .child(list)
     }
 }
@@ -180,8 +185,8 @@ fn menu_row(
         .rounded(style.metrics.control_radius)
         .text_body(style)
         .when(option.divided, |this| this.mt(px(9.)))
-        .bg(if selected { c.subtle_hover } else { transparent_black() })
-        .hover(|this| this.bg(c.subtle_hover))
+        .bg(if selected { c.glow } else { transparent_black() })
+        .when(!selected, |this| this.hover(|this| this.bg(c.subtle_hover)))
         .active(|this| this.bg(c.subtle_pressed))
         .when(option.divided, |this| {
             this.child(div().absolute().top(px(-5.)).left_0().right_0().h(px(1.)).bg(c.divider))
@@ -226,19 +231,19 @@ impl RenderOnce for Shown {
             .items_center()
             .gap(px(10.))
             .w_full()
-            .h(style.metrics.control_height + px(4.))
-            .px(px(11.))
+            .h(style.metrics.control_height + px(8.))
+            .px(px(14.))
             .rounded(style.metrics.control_radius)
             .border_1()
-            .border_color(c.control_border)
-            .bg(if self.open { c.control_pressed } else { c.control })
-            .hover(|this| this.bg(c.control_hover))
+            .border_color(if self.open { c.accent } else { c.field_edge })
+            .bg(if self.open { c.field_focused } else { c.field })
+            .when(!self.open, |this| this.hover(|this| this.border_color(c.glow_border).bg(c.control_hover)))
             .relative()
             .track_focus(&focus.handle)
             .text_body(&style)
             .children(self.color.map(dot))
             .child(div().flex_1().min_w_0().truncate().child(self.text))
-            .child(Icon::ChevronDown.size(px(12.)).text_color(c.text_secondary))
+            .child(Icon::ChevronDown.size(px(16.)).text_color(c.text_secondary))
             .children(focus.ring(style.metrics.control_radius, &style))
     }
 }
@@ -265,11 +270,26 @@ impl Segmented {
 
 impl RenderOnce for Segmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const EDGE: f32 = 3.;
         let style = cx.style();
         let c = &style.colors;
         let radius = style.metrics.button_radius;
+        let inner = radius - px(EDGE);
+
+        // The light under the picked one glides, so it has to know where everything is.
+        let font = Font { weight: FontWeight::MEDIUM, ..gpui_kit::font(style.text_font.clone()) };
+        let mut places = Vec::new();
+        let mut end = 0.;
+        for name in self.options {
+            let run = TextRun { len: name.len(), font: font.clone(), color: c.text, ..Default::default() };
+            let text = window.text_system().shape_line((*name).into(), style.metrics.body, &[run], None);
+            let width = text.width.as_f32().ceil() + 30.;
+            places.push((end, width));
+            end += width;
+        }
+
         let mut buttons: Vec<AnyElement> = Vec::new();
-        for (index, name) in self.options.iter().enumerate() {
+        for (index, (name, (_, width))) in self.options.iter().zip(&places).enumerate() {
             let (on_pick, picked) = (self.on_pick.clone(), index == self.selected);
             let id = ElementId::from((self.id, index));
             let focus = KeyboardFocus::of(&id, window, cx);
@@ -280,67 +300,124 @@ impl RenderOnce for Segmented {
                 .aria_selected(picked)
                 .relative()
                 .flex()
+                .flex_none()
                 .items_center()
+                .justify_center()
                 .h_full()
-                .px(px(14.))
-                .rounded(radius - px(1.))
+                .w(px(*width))
+                .rounded(inner)
                 .text_body(&style)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(if picked { c.text } else { c.text_secondary })
-                .when(picked, |this| {
-                    let raised = if style.dark { c.control_hover } else { gpui_kit::white() };
-                    this.bg(raised).when(!style.dark, |this| this.shadow_xs())
-                })
-                .when(!picked, |this| this.hover(|this| this.bg(c.subtle_hover)))
+                .when(!picked, |this| this.hover(|this| this.text_color(c.text)))
                 .track_focus(&focus.handle)
                 .on_click(move |_: &ClickEvent, window, cx| on_pick(index, window, cx))
                 .child(*name)
-                .children(focus.ring(radius, &style));
+                .children(focus.ring(inner, &style));
             buttons.push(button.into_any_element());
         }
+
+        let light = places.get(self.selected).map(|&(left, width)| {
+            let glide = |target: f32| SpringAnimation::new(GLIDE).to(target);
+            div()
+                .absolute()
+                .top(px(EDGE))
+                .bottom(px(EDGE))
+                .rounded(inner)
+                .bg(if style.dark { c.glow } else { gpui_kit::white() })
+                .border_1()
+                .border_color(c.glow_border)
+                .when(!style.dark, |this| this.shadow_xs())
+                .with_spring("place", glide(left), |this, left| this.left(px(EDGE + left)))
+                .map_element(|this| this)
+                .with_spring("width", glide(width), |this, width| this.map_element(|this| this.w(px(width.max(0.)))))
+        });
         div()
             .id(self.id)
             .role(Role::TabList)
+            .relative()
             .flex()
             .flex_none()
             .h(style.metrics.control_height)
-            .p(px(2.))
-            .gap(px(2.))
+            .p(px(EDGE - 1.))
             .rounded(radius)
-            .bg(c.control_disabled)
+            .bg(c.control)
             .border_1()
             .border_color(c.control_border)
+            .children(light)
             .children(buttons)
     }
 }
 
-/// On or off, takes effect right away.
+/// On or off, takes effect right away. The whole of it can be clicked, words included.
 pub fn switch(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     on: bool,
-    cx: &App,
+    _: &App,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let style = cx.style();
-    let c = &style.colors;
-    let label = label.into();
-    // Windows has narrow tracks with a small thumb, the others wide ones.
-    let size = if style.platform == Platform::Windows { Size::Medium } else { Size::Large };
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(10.))
-        .text_body(&style)
-        .child(
-            Switch::new(id)
-                .checked(on)
-                .color(c.accent)
-                .accessibility_label(label.clone())
-                .with_size(size)
-                .on_change(move |on, window, cx| on_change(*on, window, cx)),
-        )
-        .child(label)
+    Switch { id: id.into(), label: label.into(), on, on_change: Rc::new(on_change) }
+}
+
+#[derive(IntoElement)]
+struct Switch {
+    id: ElementId,
+    label: SharedString,
+    on: bool,
+    on_change: Rc<dyn Fn(bool, &mut Window, &mut App)>,
+}
+
+impl RenderOnce for Switch {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const TRACK: f32 = 42.;
+        const THUMB: f32 = 18.;
+        let style = cx.style();
+        let focus = KeyboardFocus::of(&self.id, window, cx);
+        let (on, on_change, colors) = (self.on, self.on_change, style.colors.clone());
+        let slide = SpringAnimation::new(GLIDE).to(if on { 1.0_f32 } else { 0.0 });
+        let track = div().relative().flex_none().w(px(TRACK)).h(px(THUMB + 6.)).rounded_full().border_1().with_spring(
+            "slide",
+            slide,
+            move |this, t| {
+                let c = &colors;
+                let light = t.clamp(0., 1.);
+                let thumb = if light > 0.5 { c.on_accent } else { gpui_kit::white() };
+                this.bg(blend(c.text_disabled.opacity(0.6), c.accent, light))
+                    .border_color(blend(c.control_border, c.accent, light))
+                    .shadow(vec![
+                        BoxShadow::new(px(0.), px(2.), c.accent.opacity(0.45 * light))
+                            .blur_radius(px(7.))
+                            .spread_radius(px(-1.)),
+                    ])
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(2.))
+                            .left(px(2. + (TRACK - THUMB - 6.) * t))
+                            .size(px(THUMB))
+                            .rounded_full()
+                            .bg(thumb)
+                            .shadow_xs(),
+                    )
+            },
+        );
+        div()
+            .id(self.id)
+            .role(Role::Switch)
+            .aria_label(self.label.clone())
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .cursor_pointer()
+            .text_body(&style)
+            .track_focus(&focus.handle)
+            .on_click(move |_, window, cx| on_change(!on, window, cx))
+            .child(div().relative().child(track).children(focus.ring(px(THUMB / 2. + 3.), &style)))
+            .child(self.label)
+    }
 }
 
 /// A day, or a day and a time, to go with [`DateField`].
@@ -382,19 +459,19 @@ impl RenderOnce for DateField {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .gap(px(6.))
-            .child(div().text_body(&style).child(self.label.clone()))
+            .gap(px(7.))
+            .child(div().text_body(&style).font_weight(FontWeight::MEDIUM).child(self.label.clone()))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .h(style.metrics.control_height + px(4.))
-                    .px(px(2.))
+                    .h(style.metrics.control_height + px(8.))
+                    .px(px(4.))
                     .rounded(style.metrics.control_radius)
                     .border_1()
-                    .border_color(c.control_border)
-                    .bg(c.control)
-                    .hover(|this| this.bg(c.control_hover))
+                    .border_color(c.field_edge)
+                    .bg(c.field)
+                    .hover(|this| this.border_color(c.glow_border).bg(c.control_hover))
                     .child(DatePicker::new(&self.state).appearance(false).accessibility_label(self.label)),
             )
     }

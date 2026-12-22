@@ -4,8 +4,7 @@ mod view;
 
 use std::time::Duration;
 
-use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, EventEmitter, SharedString, Task, Window};
+use gpui_kit::{Context, EventEmitter, SharedString, Task, Window};
 use hub_app::{
     Account, online,
     words::{capital, explain},
@@ -14,7 +13,6 @@ use hub_client::{
     Error, Hub, Session, SignUp,
     protocol::{HubLink, LinkDetails, LinkPurpose, MIN_PASSWORD_CHARS, Me, clean_name, normalize_username},
 };
-use hub_ui::House;
 
 use crate::{
     desktop::Going,
@@ -25,7 +23,6 @@ use start::{Again, Start};
 
 /// Everything before the user is signed in.
 pub struct Welcome {
-    house: Entity<House>,
     form: Form,
     step: Step,
     busy: bool,
@@ -54,9 +51,6 @@ enum Step {
     },
     SignIn {
         hub: Hub,
-    },
-    Arrived {
-        name: SharedString,
     },
 }
 
@@ -98,7 +92,6 @@ impl Welcome {
 
     fn with_step(step: Step, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
-            house: cx.new(|cx| House::new(House::portrait(), false, None, cx)),
             form: Form::new(window, cx, Self::enter_pressed, Self::changed),
             step,
             busy: false,
@@ -196,7 +189,7 @@ impl Welcome {
     /// The fields on the current page, from top to bottom.
     fn asks(&self) -> &'static [Ask] {
         match &self.step {
-            Step::Looking | Step::Unreachable(_) | Step::Arrived { .. } => &[],
+            Step::Looking | Step::Unreachable(_) => &[],
             Step::Find => &[Ask::Place],
             Step::SetUp { .. } => &[Ask::HubName, Ask::Name],
             Step::Account { details, .. } => match details.purpose {
@@ -251,7 +244,7 @@ impl Welcome {
                 let hub = hub.clone();
                 self.submit_sign_in(hub, window, cx);
             }
-            Step::Looking | Step::Unreachable(_) | Step::Arrived { .. } => {}
+            Step::Looking | Step::Unreachable(_) => {}
         }
         cx.notify();
     }
@@ -412,17 +405,12 @@ impl Welcome {
         }
     }
 
-    /// The door opens: the lights go on, and a moment later the user is inside.
     fn arrive(&mut self, (session, me): (Session, Me), window: &mut Window, cx: &mut Context<Self>) {
-        const MOMENT: Duration = Duration::from_millis(1500);
         self.form.set(Ask::Password, "", window, cx);
-        self.house.update(cx, |house, cx| house.turn_lights(true, cx));
         LastHub { hub: session.hub().known(), username: me.username.clone() }.save();
         let saved = remember::save_session(&session, cx);
-        let first_name = me.person.name.split_whitespace().next().unwrap_or(&me.username).to_owned();
-        self.go_to(Step::Arrived { name: first_name.into() }, window, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(MOMENT).await;
+        self.busy = true;
+        cx.spawn(async move |this, cx| {
             saved.await;
             this.update(cx, |_, cx| cx.emit(Going::Inside(Account { session, me })))
         })

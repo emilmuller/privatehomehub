@@ -3,10 +3,16 @@ use std::rc::Rc;
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ClickEvent, ElementId, Hsla, Role, SharedString, Window, div, px, transparent_black,
+    AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, Window,
+    div, linear_color_stop, linear_gradient, px, transparent_black, white,
 };
 
-use crate::{ActiveStyle, Icon, Platform, Style, StyledText, focus::KeyboardFocus, parts::progress_ring_on};
+use crate::{
+    ActiveStyle, Colors, Icon, StyledText,
+    focus::KeyboardFocus,
+    motion::{Warm, blend, hovered},
+    parts::progress_ring_on,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Kind {
@@ -118,49 +124,38 @@ impl Selectable for Button {
     }
 }
 
-/// What a button looks like at rest, under the pointer and when pressed.
-struct Look {
-    rest: Hsla,
-    hover: Hsla,
-    pressed: Hsla,
-    text: Hsla,
-    border: Hsla,
-}
-
-impl Look {
-    fn of(kind: Kind, disabled: bool, style: &Style) -> Self {
-        let c = &style.colors;
-        let look = |rest, hover, pressed, text, border| Self { rest, hover, pressed, text, border };
-        if disabled {
-            let rest = if kind == Kind::Subtle { transparent_black() } else { c.control_disabled };
-            return look(rest, rest, rest, c.text_disabled, transparent_black());
-        }
-        match kind {
-            Kind::Primary => look(c.accent, c.accent_hover, c.accent_pressed, c.on_accent, transparent_black()),
-            Kind::Standard => look(c.control, c.control_hover, c.control_pressed, c.text, c.control_border),
-            Kind::Subtle => look(transparent_black(), c.subtle_hover, c.subtle_pressed, c.text, transparent_black()),
-            Kind::Danger => look(c.control, c.critical_background, c.critical_background, c.critical, c.control_border),
-        }
-    }
-}
-
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
-        let look = Look::of(self.kind, self.disabled, &style);
-        let height = style.metrics.control_height + if self.large { px(6.) } else { px(0.) };
+        let c = &style.colors;
+        let height = style.metrics.control_height + if self.large { px(8.) } else { px(0.) };
+        let radius = style.metrics.button_radius;
         let only_icon = self.label.is_none();
         let quiet = self.disabled || self.busy;
         let name = self.name.clone().or_else(|| self.label.clone()).unwrap_or_default();
-        let raised = self.kind == Kind::Standard && !self.disabled && style.platform == Platform::Windows;
+        let text = match self.kind {
+            _ if self.disabled => c.text_disabled,
+            Kind::Primary => c.on_accent,
+            Kind::Danger => c.critical,
+            Kind::Standard | Kind::Subtle => c.text,
+        };
 
         let front: Option<AnyElement> = if self.busy {
-            Some(progress_ring_on("busy", px(16.), look.text).into_any_element())
+            Some(progress_ring_on("busy", px(16.), text).into_any_element())
         } else {
-            self.icon.map(|icon| icon.size(px(16.)).into_any_element())
+            self.icon.map(|icon| icon.size(px(if only_icon { 18. } else { 16. })).into_any_element())
         };
 
         let focus = (!self.disabled).then(|| KeyboardFocus::of(&self.id, window, cx));
+        let hovered = hovered(&self.id, window, cx);
+        let lit = !quiet && (self.held || *hovered.read(cx));
+        let id = self.id.clone();
+        let (kind, disabled) = (self.kind, self.disabled);
+        let pressed = match kind {
+            Kind::Primary => c.accent_pressed,
+            Kind::Danger => c.critical_background,
+            _ => c.control_pressed,
+        };
 
         div()
             .id(self.id)
@@ -174,29 +169,66 @@ impl RenderOnce for Button {
             .gap(px(8.))
             .h(height)
             .when(only_icon, |this| this.w(height))
-            .when(!only_icon, |this| this.px(px(if self.large { 20. } else { 12. })))
+            .when(!only_icon, |this| this.px(px(if self.large { 22. } else { 16. })))
             .when(self.wide, |this| this.w_full())
-            .rounded(style.metrics.button_radius)
+            .rounded(radius)
             .border_1()
-            .border_color(look.border)
-            .bg(if self.held { look.pressed } else { look.rest })
             .text_body(&style)
-            .text_color(look.text)
-            .when(self.kind == Kind::Primary && style.platform != Platform::Windows, |this| {
-                this.font_weight(gpui_kit::FontWeight::MEDIUM)
-            })
-            .when(raised, |this| this.shadow(vec![BoxShadow::new(px(0.), px(-1.), style.colors.control_edge).inset()]))
+            .text_color(text)
+            .font_weight(if kind == Kind::Primary { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .when_some(focus.as_ref(), |this, focus| this.track_focus(&focus.handle))
+            .on_hover(move |over, _, cx| {
+                hovered.update(cx, |hovered, cx| {
+                    *hovered = *over;
+                    cx.notify();
+                });
+            })
             .when(!quiet, |this| {
-                this.hover(|this| this.bg(look.hover))
-                    .active(|this| this.bg(look.pressed))
-                    .when_some(self.on_click, |this, on_click| {
-                        this.on_click(move |event, window, cx| on_click(event, window, cx))
-                    })
+                this.active(|this| this.bg(pressed)).when_some(self.on_click, |this, on_click| {
+                    this.on_click(move |event, window, cx| on_click(event, window, cx))
+                })
             })
             .children(front)
             .children(self.label)
-            .children(focus.as_ref().and_then(|focus| focus.ring(style.metrics.button_radius, &style)))
+            .children(focus.as_ref().and_then(|focus| focus.ring(radius, &style)))
+            .warm(&id, lit, move |this, light| surface(this, kind, disabled, light, &style.colors))
+    }
+}
+
+/// What a button is made of, from untouched (0) to under the pointer (1).
+fn surface(button: Stateful<Div>, kind: Kind, disabled: bool, light: f32, c: &Colors) -> Stateful<Div> {
+    let none = transparent_black();
+    if disabled {
+        let rest = if kind == Kind::Subtle { none } else { c.control_disabled };
+        return button.bg(rest).border_color(none);
+    }
+    match kind {
+        Kind::Primary => {
+            let top = Hsla { l: (c.accent.l + 0.06).min(0.93), ..c.accent };
+            button
+                .bg(linear_gradient(
+                    180.,
+                    linear_color_stop(blend(top, c.accent_hover, light), 0.),
+                    linear_color_stop(blend(c.accent, c.accent_hover, light), 1.),
+                ))
+                .border_color(none)
+                .shadow(vec![
+                    BoxShadow::new(px(0.), px(5.), c.accent.opacity(0.30 + 0.25 * light))
+                        .blur_radius(px(9. + 5. * light))
+                        .spread_radius(px(-3.)),
+                    BoxShadow::new(px(0.), px(1.), white().opacity(0.55)).inset(),
+                ])
+        }
+        Kind::Standard => button
+            .bg(blend(c.control, c.control_hover, light))
+            .border_color(blend(c.control_border, c.glow_border, light))
+            .shadow(vec![BoxShadow::new(px(0.), px(1.), c.control_edge.opacity(0.7)).inset()]),
+        Kind::Subtle => button.bg(blend(none, c.subtle_hover, light)).border_color(none),
+        Kind::Danger => button.bg(blend(c.control, c.critical_background, light)).border_color(blend(
+            c.control_border,
+            c.critical.opacity(0.35),
+            light,
+        )),
     }
 }
 

@@ -5,25 +5,23 @@ use hub_client::protocol::Device;
 use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, PAGE_WIDTH, Tone, page, row};
 use uuid::Uuid;
 
-pub const DEVICES: Section = Section {
-    id: "devices",
-    name: "Your devices",
-    icon: Icon::Devices,
-    owner_only: false,
-    open: |_, cx| cx.new(Devices::new).into(),
-};
+use crate::hub_details::hub_details;
+
+pub const DEVICES: Section =
+    Section::new("devices", "Your devices", Icon::Devices, |_, cx| cx.new(Devices::new).into());
 
 /// Every place where the user is signed in, and a way to end it.
 pub struct Devices {
     devices: Loaded<Vec<Device>>,
     leaving: Option<Uuid>,
     trouble: Option<SharedString>,
+    shows_details: bool,
 }
 
 impl Devices {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self::load(cx);
-        Self { devices: Loaded::Loading, leaving: None, trouble: None }
+        Self { devices: Loaded::Loading, leaving: None, trouble: None, shows_details: false }
     }
 
     fn load(cx: &mut Context<Self>) {
@@ -83,6 +81,32 @@ impl Devices {
         let front = icon.size(px(24.)).text_color(style.colors.text_secondary);
         row(front, device.name.clone(), seen, actions, first, cx)
     }
+
+    /// What all these devices are connected to.
+    fn hub(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let Account { session, me } = cx.global::<Account>().clone();
+        let details = Button::new("details", if self.shows_details { "Hide details" } else { "Details" }).on_click(
+            cx.listener(|this, _, _, cx| {
+                this.shows_details = !this.shows_details;
+                cx.notify();
+            }),
+        );
+        Card::new()
+            .flush()
+            .child(row(
+                Icon::Shield.size(px(24.)).text_color(style.colors.success),
+                format!("Connected to {}", me.hub.name),
+                "Your data stays on your own hub, and everything between it and this device is encrypted.",
+                vec![details.into_any_element()],
+                true,
+                cx,
+            ))
+            .when(self.shows_details, |this| {
+                let details = hub_details(session.hub(), cx);
+                this.child(div().p(px(20.)).border_t_1().border_color(style.colors.divider).child(details))
+            })
+    }
 }
 
 impl Render for Devices {
@@ -105,7 +129,8 @@ impl Render for Devices {
                     .gap(px(16.))
                     .max_w(PAGE_WIDTH)
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
-                    .child(list),
+                    .child(list)
+                    .child(self.hub(cx)),
             )
     }
 }

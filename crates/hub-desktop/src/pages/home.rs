@@ -1,48 +1,30 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Window, div, px, white};
-use hub_app::{
-    Account, Loaded, Section, go_to,
-    words::{ago, capital},
-};
-use hub_client::protocol::{Device, PersonSummary, RestorePoint, Role};
-use hub_ui::{ActiveStyle, Avatar, Button, Card, House, Icon, PAGE_WIDTH, StyledText};
+use gpui_kit::{AnyView, App, Context, Window, div, px};
+use hub_app::{Account, Section, go_to};
+use hub_ui::{ActiveStyle, Icon, StyledText, Tile, motion::Rise, outlook};
 use jiff::ZonedDateTime;
 
-use super::{DEVICES, PEOPLE, RESTORE_POINTS};
-use crate::hub_details::hub_details;
+use crate::shell::SECTIONS;
 
 pub const HOME: Section =
-    Section { id: "home", name: "Home", icon: Icon::Home, owner_only: false, open: |_, cx| cx.new(Home::new).into() };
+    Section::new("home", "Home", Icon::Home, |window, cx| cx.new(|cx| Home::new(window, cx)).into());
 
-/// Where you land: a warm welcome and how the home is doing.
+/// Where you land: the house, a warm welcome, and the one thing to know about everything else.
 pub struct Home {
-    house: Entity<House>,
-    people: Loaded<Vec<PersonSummary>>,
-    devices: Loaded<Vec<Device>>,
-    restore_points: Loaded<Vec<RestorePoint>>,
-    shows_details: bool,
+    glances: Vec<(Section, AnyView)>,
 }
 
 impl Home {
-    fn new(cx: &mut Context<Self>) -> Self {
-        let Account { session, me } = cx.global::<Account>().clone();
-        let calls = (session.clone(), session.clone(), session);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.people, async move { calls.0.people().await });
-        Loaded::fetch(cx, |this: &mut Self| &mut this.devices, async move { calls.1.devices().await });
-        if me.role == Role::Owner {
-            let call = async move { calls.2.restore_points().await };
-            Loaded::fetch(cx, |this: &mut Self| &mut this.restore_points, call);
-        }
-        Self {
-            house: cx.new(|cx| House::new(House::banner(), true, None, cx)),
-            people: Loaded::Loading,
-            devices: Loaded::Loading,
-            restore_points: Loaded::Loading,
-            shows_details: false,
-        }
+    fn new(window: &mut Window, cx: &mut App) -> Self {
+        let sections = SECTIONS.iter().filter(|section| section.is_for_me(cx)).copied().collect::<Vec<_>>();
+        let glances = sections
+            .into_iter()
+            .filter_map(|section| section.glance.map(|glance| (section, glance(window, cx))))
+            .collect();
+        Self { glances }
     }
 
-    fn banner(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn greeting(&self, cx: &Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let now = ZonedDateTime::now();
         let name = &cx.global::<Account>().me.person.name;
@@ -52,183 +34,58 @@ impl Home {
             12..=17 => "Good afternoon",
             _ => "Good evening",
         };
-        let on_picture = |this: gpui_kit::Div| {
-            // Words on a picture need a little shade behind them, whatever the sky does.
-            this.text_color(white())
+        let today = now.strftime("%A %-d %B").to_string();
+        let words = match outlook(cx) {
+            Some(outlook) => format!("{today}. {outlook}"),
+            None => today,
         };
-        div()
-            .relative()
-            .flex_none()
-            .w_full()
-            .h(px(250.))
-            .overflow_hidden()
-            .when(style.platform == hub_ui::Platform::Windows, |this| this.rounded_tl(style.metrics.card_radius))
-            .child(div().absolute().inset_0().child(self.house.clone()))
-            .child(div().absolute().inset_0().bg(gpui_kit::linear_gradient(
-                90.,
-                gpui_kit::linear_color_stop(gpui_kit::black().opacity(0.38), 0.),
-                gpui_kit::linear_color_stop(gpui_kit::black().opacity(0.), 0.55),
-            )))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(40.))
-                    .top(px(72.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(on_picture(div().text_display(&style)).child(format!("{greeting}, {first_name}")))
-                    .child(
-                        on_picture(div().text_body(&style)).opacity(0.86).child(now.strftime("%A %-d %B").to_string()),
-                    ),
-            )
-    }
-
-    fn people(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        self.tile(PEOPLE, cx).child(self.people.show(cx, |people| {
-            let count = people.len();
-            let words = match count {
-                1 => "Only you so far. Invite the others at home.".to_owned(),
-                _ => format!("{count} people"),
-            };
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(div().flex().gap(px(6.)).children(
-                    people.iter().take(8).map(|person| Avatar::new(person.person.name.clone()).size(px(36.))),
-                ))
-                .child(div().text_caption(&style).child(words))
-                .into_any_element()
-        }))
-    }
-
-    fn devices(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        self.tile(DEVICES, cx).child(self.devices.show(cx, |devices| {
-            let this_one = devices.iter().find(|device| device.current).map(|device| device.name.clone());
-            let words = match devices.len() {
-                1 => "Signed in on this device only".to_owned(),
-                count => format!("Signed in on {count} devices"),
-            };
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(div().text_subtitle(&style).truncate().child(this_one.unwrap_or_default()))
-                .child(div().text_caption(&style).child(words))
-                .into_any_element()
-        }))
-    }
-
-    fn restore_points(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        self.tile(RESTORE_POINTS, cx).child(self.restore_points.show(cx, |points| {
-            let newest = points.iter().map(|point| point.created_at).max();
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .text_subtitle(&style)
-                        .truncate()
-                        .child(newest.map_or("None yet".to_owned(), |moment| capital(&ago(moment)))),
-                )
-                .child(div().text_caption(&style).child(match points.len() {
-                    1 => "1 point to go back to".to_owned(),
-                    count => format!("{count} points to go back to"),
-                }))
-                .into_any_element()
-        }))
-    }
-
-    /// A card that leads somewhere.
-    fn tile(&self, section: Section, cx: &mut Context<Self>) -> gpui_kit::Div {
-        let style = cx.style();
         div()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_w(px(220.))
-            .min_h(px(132.))
-            .gap(px(14.))
-            .p(px(16.))
-            .rounded(style.metrics.card_radius)
-            .border_1()
-            .border_color(style.colors.card_border)
-            .bg(style.colors.card)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(section.icon.size(px(16.)).text_color(style.colors.accent_text))
-                    .child(div().flex_1().text_strong(&style).child(section.name))
-                    .child(
-                        Button::icon_only(section.id, Icon::Forward, format!("Open {}", section.name))
-                            .on_click(move |_, _, cx| go_to(section.id, cx)),
-                    ),
-            )
+            .gap(px(10.))
+            .child(div().text_display(&style).child(format!("{greeting}, {first_name}")).rise("greeting", 0))
+            .child(div().text_body(&style).text_size(px(16.)).child(words).rise("today", 2))
     }
 
-    fn hub(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tile(&self, turn: usize, (section, view): &(Section, AnyView), cx: &Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let Account { session, me } = cx.global::<Account>().clone();
-        Card::new()
+        let (id, name) = (section.id, section.name);
+        div()
+            .flex()
+            .flex_1()
+            .min_w(px(232.))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(14.))
-                    .child(Icon::Shield.size(px(24.)).text_color(style.colors.success))
+                Tile::new(id, format!("Open {name}"), move |_, _, cx| go_to(id, cx))
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().text_strong(&style).truncate().child(format!("{} is up and running", me.hub.name)))
-                            .child(div().text_caption(&style).child("Your data stays on your own hub, and everything between it and this device is encrypted.")),
+                            .items_center()
+                            .gap(px(9.))
+                            .pb(px(16.))
+                            .child(section.icon.size(px(17.)).text_color(style.colors.accent_text))
+                            .child(div().text_strong(&style).child(name)),
                     )
-                    .child(
-                        Button::new("details", if self.shows_details { "Hide details" } else { "Details" })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.shows_details = !this.shows_details;
-                                cx.notify();
-                            })),
-                    ),
+                    .child(view.clone()),
             )
-            .when(self.shows_details, |this| {
-                this.child(
-                    div().pt(px(12.)).border_t_1().border_color(style.colors.divider).child(hub_details(session.hub(), cx)),
-                )
-            })
+            .rise(("tile", turn), turn + 2)
     }
 }
 
 impl Render for Home {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let owner = cx.global::<Account>().me.role == Role::Owner;
-        div().id("home").size_full().overflow_y_scroll().child(self.banner(cx)).child(
+        let tiles: Vec<_> = self.glances.iter().enumerate().map(|(i, glance)| self.tile(i, glance, cx)).collect();
+        div().id("home").size_full().overflow_y_scroll().child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(16.))
-                .px(px(40.))
-                .py(px(28.))
-                .max_w(PAGE_WIDTH + px(80.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(16.))
-                        .child(self.people(cx))
-                        .child(self.devices(cx))
-                        .when(owner, |this| this.child(self.restore_points(cx))),
-                )
-                .child(self.hub(cx)),
+                .justify_between()
+                .min_h_full()
+                .gap(px(40.))
+                .px(px(32.))
+                .pt(px(24.))
+                .pb(px(32.))
+                .child(self.greeting(cx))
+                .child(div().flex().flex_wrap().gap(px(16.)).children(tiles)),
         )
     }
 }

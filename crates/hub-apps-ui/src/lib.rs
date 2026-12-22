@@ -8,10 +8,5 @@ use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_ui::Icon;
 
-pub const CONNECTED_APPS: Section = Section {
-    id: "apps",
-    name: "Connected apps",
-    icon: Icon::Link,
-    owner_only: false,
-    open: |window, cx| cx.new(|cx| page::Page::new(window, cx)).into(),
-};
+pub const CONNECTED_APPS: Section =
+    Section::new("apps", "Connected apps", Icon::Link, |window, cx| cx.new(|cx| page::Page::new(window, cx)).into());

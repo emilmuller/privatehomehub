@@ -2,11 +2,18 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, ElementId, Hsla, Pixels, Role, SharedString, Transformation,
-    Window, div, linear_color_stop, linear_gradient, percentage, px, svg, transparent_black,
+    Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, Pixels, Role,
+    SharedString, SpringAnimation, Transformation, Window, div, linear_color_stop, linear_gradient, percentage, px,
+    rgb, svg, transparent_black,
 };
 
-use crate::{ActiveStyle, Icon, Platform, Style, StyledText, button::OnClick, focus::KeyboardFocus};
+use crate::{
+    ActiveStyle, Icon, Style, StyledText,
+    button::OnClick,
+    focus::KeyboardFocus,
+    glass::{glass, glow_through},
+    motion::{GLIDE, Warm, blend, hovered},
+};
 
 /// A surface that holds things that belong together.
 #[derive(IntoElement, Default)]
@@ -35,17 +42,79 @@ impl ParentElement for Card {
 
 impl RenderOnce for Card {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let style = cx.style();
+        let radius = cx.style().metrics.card_radius;
         div()
+            .relative()
             .flex()
             .flex_col()
             .w_full()
-            .rounded(style.metrics.card_radius)
-            .border_1()
-            .border_color(style.colors.card_border)
-            .bg(style.colors.card)
-            .when(!self.flush, |this| this.p(px(16.)).gap(px(12.)))
+            .rounded(radius)
+            .child(glass(radius))
+            .when(!self.flush, |this| this.p(px(20.)).gap(px(12.)))
             .children(self.children)
+    }
+}
+
+/// A card that leads somewhere, and lights up under the pointer.
+#[derive(IntoElement)]
+pub struct Tile {
+    id: ElementId,
+    name: SharedString,
+    children: Vec<AnyElement>,
+    on_click: OnClick,
+}
+
+impl Tile {
+    /// `name` is what a screen reader says.
+    pub fn new(
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self { id: id.into(), name: name.into(), children: Vec::new(), on_click: Rc::new(on_click) }
+    }
+}
+
+impl ParentElement for Tile {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for Tile {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let style = cx.style();
+        let radius = style.metrics.card_radius;
+        let focus = KeyboardFocus::of(&self.id, window, cx);
+        let hovered = hovered(&self.id, window, cx);
+        let lit = *hovered.read(cx);
+        let on_click = self.on_click;
+        // The glass moves, and what the pointer is over does not. Otherwise its lower edge would flicker.
+        let sheet = div().absolute().inset_0().flex().flex_col().warm(&self.id, lit, move |this, light| {
+            this.top(px(-2. * light)).bottom(px(2. * light)).child(glow_through(radius, light))
+        });
+        div()
+            .id(self.id)
+            .role(Role::Link)
+            .aria_label(self.name)
+            .relative()
+            .flex()
+            .flex_col()
+            .w_full()
+            .p(px(20.))
+            .rounded(radius)
+            .cursor_pointer()
+            .track_focus(&focus.handle)
+            .on_hover(move |over, _, cx| {
+                hovered.update(cx, |hovered, cx| {
+                    *hovered = *over;
+                    cx.notify();
+                });
+            })
+            .on_click(move |event, window, cx| on_click(event, window, cx))
+            .child(sheet)
+            .children(self.children)
+            .children(focus.ring(radius, &style))
     }
 }
 
@@ -100,12 +169,13 @@ impl RenderOnce for Notice {
             .flex()
             .w_full()
             .gap(px(12.))
-            .p(px(12.))
-            .rounded(style.metrics.control_radius)
+            .px(px(14.))
+            .py(px(12.))
+            .rounded(style.metrics.control_radius + px(2.))
             .border_1()
-            .border_color(c.card_border)
+            .border_color(color.opacity(0.22))
             .bg(background)
-            .child(icon.size(px(16.)).mt(px(2.)).text_color(color))
+            .child(icon.size(px(17.)).mt(px(1.5)).text_color(color))
             .child(
                 div()
                     .flex()
@@ -141,9 +211,8 @@ impl Avatar {
 impl RenderOnce for Avatar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
-        let number = self.name.chars().fold(7_u32, |hash, c| hash.wrapping_mul(31).wrapping_add(c as u32));
-        let hue = (number % 360) as f32 / 360.0;
-        let shade = |turn: f32, lightness| Hsla { h: (hue + turn).fract(), s: 0.52, l: lightness, a: 1.0 };
+        let (light, deep) = PORTRAITS[portrait(&self.name)];
+        let paint = |color: u32| Hsla::from(rgb(color));
         div()
             .flex()
             .flex_none()
@@ -151,18 +220,37 @@ impl RenderOnce for Avatar {
             .justify_center()
             .size(self.size)
             .rounded_full()
-            .bg(linear_gradient(
-                150.,
-                linear_color_stop(shade(0.0, 0.58), 0.),
-                linear_color_stop(shade(0.09, 0.42), 1.),
-            ))
+            .bg(linear_gradient(145., linear_color_stop(paint(light), 0.), linear_color_stop(paint(deep), 1.)))
+            .shadow(vec![BoxShadow::new(px(0.), px(1.), gpui_kit::white().opacity(0.35)).inset()])
             .font_family(style.text_font.clone())
-            .text_size(self.size * 0.4)
+            .text_size(self.size * 0.38)
             .line_height(self.size)
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(gpui_kit::white())
             .child(initials(&self.name))
     }
+}
+
+/// Colours that look good together, light and deep.
+const PORTRAITS: [(u32, u32); 12] = [
+    (0xf5bd85, 0xd66f58),
+    (0x93ccba, 0x3b8c86),
+    (0xc9abe9, 0x7a60c2),
+    (0xa2bff2, 0x4f6fc7),
+    (0xf3abbb, 0xc25a7b),
+    (0xecd487, 0xb9832b),
+    (0xb1d594, 0x558a45),
+    (0x95d5ea, 0x3480a8),
+    (0xf0a08c, 0xb34a4f),
+    (0xd3b69c, 0x8c6247),
+    (0xe3a6dc, 0x9a4e9d),
+    (0xa7b4c9, 0x56678a),
+];
+
+fn portrait(name: &str) -> usize {
+    // FNV-1a, because it spreads short names well.
+    let hash = name.bytes().fold(0x811c_9dc5_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+    hash as usize % PORTRAITS.len()
 }
 
 fn initials(name: &str) -> String {
@@ -174,7 +262,7 @@ fn initials(name: &str) -> String {
 
 /// Turns until whatever it stands for is done.
 pub fn progress_ring(id: impl Into<ElementId>, size: Pixels, cx: &App) -> impl IntoElement {
-    progress_ring_on(id, size, cx.style().colors.accent)
+    progress_ring_on(id, size, cx.style().colors.accent_text)
 }
 
 pub fn progress_ring_on(id: impl Into<ElementId>, size: Pixels, color: Hsla) -> impl IntoElement {
@@ -214,15 +302,14 @@ impl NavItem {
 impl RenderOnce for NavItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
+        let radius = style.metrics.control_radius + px(2.);
         let focus = KeyboardFocus::of(&self.id, window, cx);
+        let hovered = hovered(&self.id, window, cx);
         let on_click = self.on_click;
-        let solid = style.platform == Platform::MacOs && self.selected;
-        let rest = match (self.selected, solid) {
-            (_, true) => c.accent,
-            (true, _) => c.subtle_hover,
-            _ => transparent_black(),
-        };
+        let lit = self.selected || *hovered.read(cx);
+        let id = self.id.clone();
+        let (cold, warm, over) = (style.colors.text_secondary, style.colors.text, style.colors.subtle_hover);
+        let over = if self.selected { transparent_black() } else { over };
         div()
             .id(self.id)
             .role(Role::Tab)
@@ -232,31 +319,66 @@ impl RenderOnce for NavItem {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(14.))
+            .gap(px(13.))
             .h(style.metrics.nav_height)
-            .px(px(12.))
-            .rounded(style.metrics.control_radius)
-            .bg(rest)
+            .px(px(14.))
+            .rounded(radius)
             .text_body(&style)
-            .when(solid, |this| this.text_color(c.on_accent))
+            .font_weight(FontWeight::MEDIUM)
             .track_focus(&focus.handle)
-            .when(!solid, |this| this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)))
-            .on_click(move |event, window, cx| on_click(event, window, cx))
-            .when(style.platform == Platform::Windows && self.selected, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(style.metrics.nav_height / 2. - px(8.))
-                        .w(px(3.))
-                        .h(px(16.))
-                        .rounded_full()
-                        .bg(c.accent),
-                )
+            .on_hover(move |over, _, cx| {
+                hovered.update(cx, |hovered, cx| {
+                    *hovered = *over;
+                    cx.notify();
+                });
             })
-            .child(self.icon.size(px(16.)))
+            .on_click(move |event, window, cx| on_click(event, window, cx))
+            .child(if self.selected {
+                self.icon.size(px(18.)).text_color(style.colors.accent_text)
+            } else {
+                self.icon.size(px(18.))
+            })
             .child(div().flex_1().min_w_0().truncate().child(self.label))
-            .children(focus.ring(style.metrics.control_radius, &style))
+            .children(focus.ring(radius, &style))
+            .warm(&id, lit, move |this, light| {
+                this.text_color(blend(cold, warm, light)).bg(blend(transparent_black(), over, light))
+            })
+    }
+}
+
+/// The places to go, with a light that glides to the one you are at.
+#[derive(IntoElement, Default)]
+pub struct Navigation {
+    items: Vec<NavItem>,
+}
+
+impl Navigation {
+    pub fn new(items: impl IntoIterator<Item = NavItem>) -> Self {
+        Self { items: items.into_iter().collect() }
+    }
+}
+
+impl RenderOnce for Navigation {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let (height, gap) = (style.metrics.nav_height, px(3.));
+        let at = self.items.iter().position(|item| item.selected);
+        let light = at.map(|index| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .h(height)
+                .rounded(style.metrics.control_radius + px(2.))
+                .bg(c.glow_along())
+                .border_1()
+                .border_color(c.glow_border)
+                .with_spring("light", SpringAnimation::new(GLIDE).to(index as f32), move |this, place| {
+                    this.top((height + gap) * place)
+                })
+        });
+        div().relative().flex().flex_col().gap(gap).children(light).children(self.items)
     }
 }
 
