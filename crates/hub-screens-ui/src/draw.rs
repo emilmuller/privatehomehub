@@ -1,0 +1,433 @@
+//! From parts to what people see.
+
+use std::sync::Arc;
+
+use gpui_kit::component::{
+    highlighter::HighlightTheme,
+    text::{TextView, TextViewStyle},
+};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnimationExt, AnyElement, BoxShadow, Context, Div, FontWeight, Hsla, SharedString, SpringAnimation, Window, div,
+    linear_color_stop, linear_gradient, px, relative,
+};
+use hub_client::protocol::screens::{Act, Button as ButtonPart, Color, Part, Size, TableColumn, TableRow};
+use hub_ui::{
+    ActiveStyle, Button, Card, Field, Icon, Kind, Segmented, Style, StyledText, Tile, glass,
+    motion::{GLIDE, Rise},
+};
+use serde_json::Map;
+
+use crate::{
+    chart,
+    form::FormView,
+    icon,
+    page::{ScreenPage, too_new},
+    paint::{ink, paint},
+};
+
+/// Draws the parts of one screen. Knows where it is among them, so that everything keeps its identity from one look
+/// to the next: what was there stays put, and what is new moves in.
+pub struct Draw<'a, 'b, 'c> {
+    pub page: &'a mut ScreenPage,
+    pub window: &'a mut Window,
+    pub cx: &'b mut Context<'c, ScreenPage>,
+    pub style: Arc<Style>,
+    /// Whether this is on a surface already. Glass on glass looks like a mistake.
+    pub on_card: bool,
+}
+
+const GAP: f32 = 18.;
+
+impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
+    pub fn new(page: &'a mut ScreenPage, window: &'a mut Window, cx: &'b mut Context<'c, ScreenPage>) -> Self {
+        let style = cx.style();
+        Self { page, window, cx, style, on_card: false }
+    }
+
+    /// The whole screen.
+    pub fn page(&mut self, parts: &[Part]) -> AnyElement {
+        div().flex().flex_col().w_full().gap(px(GAP)).children(self.parts(parts, "")).into_any_element()
+    }
+
+    fn parts(&mut self, parts: &[Part], path: &str) -> Vec<AnyElement> {
+        // Counted by kind, so that a list is still the same list when something appears above it.
+        let mut counts = std::collections::HashMap::<&'static str, usize>::new();
+        let mut drawn = Vec::new();
+        for part in parts {
+            let kind = kind_of(part);
+            let count = counts.entry(kind).or_default();
+            let path = format!("{path}/{kind}{count}");
+            *count += 1;
+            drawn.push(self.part(part, &path));
+        }
+        drawn
+    }
+
+    fn part(&mut self, part: &Part, path: &str) -> AnyElement {
+        let style = self.style.clone();
+        let c = &style.colors;
+        match part {
+            Part::Text { text, size, color } => words(text, *size, *color, &style).into_any_element(),
+            Part::Markdown { text } => {
+                let look = TextViewStyle {
+                    highlight_theme: if style.dark {
+                        HighlightTheme::default_dark()
+                    } else {
+                        HighlightTheme::default_light()
+                    },
+                    is_dark: style.dark,
+                    ..TextViewStyle::default()
+                };
+                let text = TextView::markdown(SharedString::from(path.to_owned()), text.clone())
+                    .selectable(true)
+                    .style(look)
+                    .text_size(style.metrics.body)
+                    .line_height(px(22.));
+                div().w_full().child(text).into_any_element()
+            }
+            Part::Row { parts } => {
+                let inside = self.parts(parts, path).into_iter().zip(parts).map(|(drawn, part)| {
+                    // Buttons and words are as wide as they are. The rest shares what is left.
+                    let own_width = matches!(part, Part::Button(_) | Part::Text { .. } | Part::Tabs { .. });
+                    div().when(!own_width, |this| this.flex_1()).min_w_0().child(drawn)
+                });
+                let inside = inside.collect::<Vec<_>>();
+                div().flex().flex_wrap().w_full().items_center().gap(px(14.)).children(inside).into_any_element()
+            }
+            Part::Grid { parts, width } => {
+                let width = px(width.unwrap_or(210.).clamp(120., 600.));
+                let cells =
+                    self.parts(parts, path).into_iter().map(|part| div().flex().flex_1().min_w(width).child(part));
+                let cells = cells.collect::<Vec<_>>();
+                div().flex().flex_wrap().w_full().gap(px(16.)).children(cells).into_any_element()
+            }
+            Part::Card { title, icon: name, color, parts, press } => {
+                self.card(title.as_deref(), name.as_deref(), *color, parts, press.as_ref(), path)
+            }
+            Part::List { items, title } => self.list(items, title.as_deref(), path),
+            Part::Board { columns } => self.board(columns, path),
+            Part::Table { columns, rows } => self.table(columns, rows, path),
+            Part::Stat { label, value, note, icon: name, color } => {
+                let tint = color.map_or(c.accent_text, |color| ink(color, &style));
+                let inside = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(9.))
+                            .children(name.as_ref().map(|name| icon(name).size(px(17.)).text_color(tint)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_body(&style)
+                                    .text_color(c.text_secondary)
+                                    .child(label.clone()),
+                            ),
+                    )
+                    .child(div().heading(&style, px(34.)).truncate().child(value.clone()))
+                    .children(note.as_ref().map(|note| div().text_caption(&style).child(note.clone())));
+                self.surface(inside, path)
+            }
+            Part::Progress { value, label, end, color } => {
+                let bar = progress(path, *value, color.map(|color| paint(color, &style)), &style);
+                let ends = (label.is_some() || end.is_some()).then(|| {
+                    div()
+                        .flex()
+                        .justify_between()
+                        .gap(px(12.))
+                        .text_body(&style)
+                        .child(div().font_weight(FontWeight::MEDIUM).child(label.clone().unwrap_or_default()))
+                        .child(div().text_color(c.text_secondary).child(end.clone().unwrap_or_default()))
+                });
+                let inside = div().flex().flex_col().w_full().gap(px(10.)).children(ends).child(bar);
+                if self.on_card { inside.into_any_element() } else { self.surface(inside, path) }
+            }
+            Part::Chart { kind, labels, series, unit } => {
+                let chart = chart::draw(path, *kind, labels, series, unit.as_deref(), &style);
+                if self.on_card { chart } else { self.surface(chart, path) }
+            }
+            Part::Button(button) => div().flex().child(self.button(button, path)).into_any_element(),
+            Part::Form(form) => {
+                let page = self.cx.weak_entity();
+                let view = match self.page.forms.get(path).cloned() {
+                    Some(view) => {
+                        view.update(self.cx, |view, cx| view.update(form, self.window, cx));
+                        view
+                    }
+                    None => {
+                        let window = &mut *self.window;
+                        let view = self.cx.new(|cx| FormView::new(form.clone(), false, page, window, cx));
+                        self.page.forms.insert(path.to_owned(), view.clone());
+                        view
+                    }
+                };
+                div().w_full().child(view).into_any_element()
+            }
+            Part::Tabs { name, options, value } => {
+                let selected = options.iter().position(|option| option.value == *value).unwrap_or(0);
+                let names = options.iter().map(|option| option.label.clone().into()).collect();
+                let (name, values) = (name.clone(), options.iter().map(|o| o.value.clone()).collect::<Vec<_>>());
+                let pick = self.cx.listener(move |page, picked: &usize, _, cx| {
+                    let value = values.get(*picked).cloned().unwrap_or_default();
+                    page.remember([(name.clone(), value.into())].into_iter().collect(), cx);
+                });
+                let id = SharedString::from(path.to_owned());
+                let tabs = Segmented::of(id, names, selected, move |index, window, cx| pick(&index, window, cx));
+                div().flex().child(tabs).into_any_element()
+            }
+            Part::Search { name, placeholder, .. } => {
+                let hint = placeholder.as_deref().unwrap_or("Search");
+                let input = self.page.search(name, hint, self.window, self.cx);
+                let field = Field::new(&input, hint.to_owned()).bare().icon(Icon::Search);
+                div().w_full().max_w(px(420.)).child(field).into_any_element()
+            }
+            Part::Empty { title, icon: name, text, button } => {
+                let button = button.as_ref().map(|button| self.button(button, path));
+                empty(title, name.as_deref(), text.as_deref(), &style)
+                    .children(button.map(|button| div().pt(px(10.)).child(button)))
+                    .into_any_element()
+            }
+            Part::Divider => div().w_full().h(px(1.)).bg(c.divider).into_any_element(),
+            Part::Unknown => too_new(),
+        }
+    }
+
+    /// Puts something on glass of its own, or lets it be when there is glass already.
+    pub fn surface(&self, inside: impl IntoElement, path: &str) -> AnyElement {
+        if self.on_card {
+            let c = &self.style.colors;
+            return div().w_full().p(px(16.)).rounded(px(14.)).bg(c.subtle_hover).child(inside).into_any_element();
+        }
+        div()
+            .flex()
+            .w_full()
+            .child(Card::new().child(inside))
+            .rise(SharedString::from(format!("{path} rises")), 0)
+            .into_any_element()
+    }
+
+    fn card(
+        &mut self,
+        title: Option<&str>,
+        name: Option<&str>,
+        color: Option<Color>,
+        parts: &[Part],
+        press: Option<&Act>,
+        path: &str,
+    ) -> AnyElement {
+        let style = self.style.clone();
+        let c = &style.colors;
+        let tint = color.map_or(c.accent_text, |color| ink(color, &style));
+        let was = std::mem::replace(&mut self.on_card, true);
+        let inside = self.parts(parts, path);
+        self.on_card = was;
+        let head = (title.is_some() || name.is_some()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .children(name.map(|name| icon(name).size(px(18.)).text_color(tint)))
+                .child(div().flex_1().min_w_0().text_strong(&style).child(title.unwrap_or_default().to_owned()))
+        });
+        let content = div().flex().flex_col().w_full().gap(px(14.)).children(head).children(inside);
+        match press {
+            Some(press) if !was => {
+                let press = press.clone();
+                let go = self.cx.listener(move |page, _, window, cx| page.press(&press, Map::new(), window, cx));
+                let id = SharedString::from(path.to_owned());
+                Tile::new(id, title.unwrap_or("Open").to_owned(), go).child(content).into_any_element()
+            }
+            _ => self.surface(content, path),
+        }
+    }
+
+    pub fn button(&mut self, button: &ButtonPart, path: &str) -> Button {
+        let press = button.press.clone();
+        let kind = match (button.primary, button.danger) {
+            (_, true) => Kind::Danger,
+            (true, _) => Kind::Primary,
+            _ => Kind::Standard,
+        };
+        let drawn = Button::new(SharedString::from(format!("{path} {}", button.label)), button.label.clone());
+        let drawn = drawn.kind(kind).on_click(self.cx.listener(move |page, _, window, cx| {
+            cx.stop_propagation();
+            page.press(&press, Map::new(), window, cx);
+        }));
+        match &button.icon {
+            Some(name) => drawn.icon(icon(name)),
+            None => drawn,
+        }
+    }
+
+    fn table(&mut self, columns: &[TableColumn], rows: &[TableRow], path: &str) -> AnyElement {
+        let style = self.style.clone();
+        let c = &style.colors;
+        // The first column says what a row is about, so it gets more room.
+        let cell = |index: usize| {
+            let number = columns.get(index).is_some_and(|column| column.number);
+            let wide = index == 0 && !number;
+            div()
+                .flex_basis(relative(0.))
+                .map(|mut this| {
+                    this.style().flex_grow = Some(if wide { 2. } else { 1. });
+                    this
+                })
+                .min_w_0()
+                .truncate()
+                .when(number, |this| this.text_right())
+        };
+        let head = div()
+            .flex()
+            .gap(px(18.))
+            .px(px(20.))
+            .pt(px(15.))
+            .pb(px(10.))
+            .text_caption(&style)
+            .font_weight(FontWeight::MEDIUM)
+            .children(columns.iter().enumerate().map(|(index, column)| cell(index).child(column.title.clone())));
+        let mut lines: Vec<AnyElement> = Vec::new();
+        for (number, row) in rows.iter().enumerate() {
+            let cells = row.cells.iter().enumerate().map(|(index, words)| {
+                let quiet = index > 0 && !columns.get(index).is_some_and(|column| column.number);
+                cell(index)
+                    .when(index == 0, |this| this.font_weight(FontWeight::MEDIUM))
+                    .when(quiet, |this| this.text_color(c.text_secondary))
+                    .child(words.0.clone())
+            });
+            let line = div()
+                .id((SharedString::from(path.to_owned()), number))
+                .flex()
+                .items_center()
+                .gap(px(18.))
+                .min_h(px(46.))
+                .px(px(20.))
+                .border_t_1()
+                .border_color(c.divider)
+                .text_body(&style)
+                .children(cells.collect::<Vec<_>>());
+            let line = match row.press.clone() {
+                Some(press) => line
+                    .cursor_pointer()
+                    .hover(|this| this.bg(c.subtle_hover))
+                    .on_click(self.cx.listener(move |page, _, window, cx| page.press(&press, Map::new(), window, cx))),
+                None => line,
+            };
+            lines.push(line.into_any_element());
+        }
+        self.sheet(div().flex().flex_col().w_full().pb(px(4.)).child(head).children(lines), path)
+    }
+
+    /// Glass without padding, for rows that reach the edges.
+    pub fn sheet(&self, inside: Div, path: &str) -> AnyElement {
+        let radius = self.style.metrics.card_radius;
+        if self.on_card {
+            // The edges of the card are the edges of the list, too.
+            return div().mx(px(-20.)).child(inside).into_any_element();
+        }
+        div()
+            .relative()
+            .w_full()
+            .rounded(radius)
+            .child(glass(radius))
+            .child(div().relative().w_full().rounded(radius).overflow_hidden().child(inside))
+            .rise(SharedString::from(format!("{path} rises")), 0)
+            .into_any_element()
+    }
+}
+
+fn kind_of(part: &Part) -> &'static str {
+    match part {
+        Part::Text { .. } => "text",
+        Part::Markdown { .. } => "markdown",
+        Part::Row { .. } => "row",
+        Part::Grid { .. } => "grid",
+        Part::Card { .. } => "card",
+        Part::List { .. } => "list",
+        Part::Board { .. } => "board",
+        Part::Table { .. } => "table",
+        Part::Stat { .. } => "stat",
+        Part::Progress { .. } => "progress",
+        Part::Chart { .. } => "chart",
+        Part::Button(_) => "button",
+        Part::Form(_) => "form",
+        Part::Tabs { .. } => "tabs",
+        Part::Search { .. } => "search",
+        Part::Empty { .. } => "empty",
+        Part::Divider => "divider",
+        Part::Unknown => "unknown",
+    }
+}
+
+fn words(text: &str, size: Size, color: Option<Color>, style: &Style) -> Div {
+    let c = &style.colors;
+    let text = text.to_owned();
+    let drawn = match size {
+        Size::Small => div().text_caption(style),
+        Size::Normal => div().text_body(style).line_height(px(22.)),
+        Size::Heading => div().pt(px(10.)).text_subtitle(style),
+        Size::Big => div().text_title(style),
+    };
+    let own = if size == Size::Small { c.text_tertiary } else { c.text };
+    drawn.text_color(color.map_or(own, |color| ink(color, style))).child(text)
+}
+
+/// A bar that fills with light.
+fn progress(path: &str, value: f32, color: Option<Hsla>, style: &Style) -> impl IntoElement {
+    let c = &style.colors;
+    let color = color.unwrap_or(c.accent);
+    let filled = SpringAnimation::new(GLIDE).to(value.clamp(0., 1.));
+    div().relative().w_full().h(px(10.)).rounded_full().bg(c.field).border_1().border_color(c.field_edge).child(
+        div()
+            .absolute()
+            .left(px(-1.))
+            .top(px(-1.))
+            .h(px(10.))
+            .rounded_full()
+            .bg(linear_gradient(90., linear_color_stop(color.opacity(0.72), 0.), linear_color_stop(color, 1.)))
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(2.), color.opacity(0.45)).blur_radius(px(9.)).spread_radius(px(-2.)),
+            ])
+            .with_spring(SharedString::from(format!("{path} fills")), filled, |this, value: f32| {
+                let value = value.clamp(0., 1.);
+                // Even a little has to look like something.
+                this.when(value > 0., |this| this.w(relative(value)).min_w(px(10.)))
+            }),
+    )
+}
+
+/// For when there is nothing yet: an invitation instead of a hole.
+fn empty(title: &str, name: Option<&str>, text: Option<&str>, style: &Style) -> Div {
+    let c = &style.colors;
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .w_full()
+        .gap(px(6.))
+        .py(px(44.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(76.))
+                .mb(px(14.))
+                .rounded_full()
+                .bg(c.glow)
+                .border_1()
+                .border_color(c.glow_border)
+                .shadow(vec![BoxShadow::new(px(0.), px(0.), c.accent.opacity(0.22)).blur_radius(px(38.))])
+                .child(icon(name.unwrap_or("sparkles")).size(px(32.)).text_color(c.accent_text)),
+        )
+        .child(div().text_subtitle(style).text_center().child(title.to_owned()))
+        .children(text.map(|text| {
+            div().max_w(px(400.)).text_center().text_body(style).text_color(c.text_secondary).child(text.to_owned())
+        }))
+}

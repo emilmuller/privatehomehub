@@ -343,8 +343,8 @@ impl RenderOnce for Shown {
 /// A few ways to look at the same thing, side by side.
 #[derive(IntoElement)]
 pub struct Segmented {
-    id: &'static str,
-    options: &'static [&'static str],
+    id: ElementId,
+    options: Vec<SharedString>,
     selected: usize,
     on_pick: OnPick,
 }
@@ -356,7 +356,17 @@ impl Segmented {
         selected: usize,
         on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id, options, selected, on_pick: Rc::new(on_pick) }
+        Self::of(id, options.iter().map(|&name| name.into()).collect(), selected, on_pick)
+    }
+
+    /// The same for words that are only known while the app runs.
+    pub fn of(
+        id: impl Into<ElementId>,
+        options: Vec<SharedString>,
+        selected: usize,
+        on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self { id: id.into(), options, selected, on_pick: Rc::new(on_pick) }
     }
 }
 
@@ -372,9 +382,9 @@ impl RenderOnce for Segmented {
         let font = Font { weight: FontWeight::MEDIUM, ..gpui_kit::font(style.text_font.clone()) };
         let mut places = Vec::new();
         let mut end = 0.;
-        for name in self.options {
+        for name in &self.options {
             let run = TextRun { len: name.len(), font: font.clone(), color: c.text, ..Default::default() };
-            let text = window.text_system().shape_line((*name).into(), style.metrics.body, &[run], None);
+            let text = window.text_system().shape_line(name.clone(), style.metrics.body, &[run], None);
             let width = text.width.as_f32().ceil() + 30.;
             places.push((end, width));
             end += width;
@@ -383,12 +393,12 @@ impl RenderOnce for Segmented {
         let mut buttons: Vec<AnyElement> = Vec::new();
         for (index, (name, (_, width))) in self.options.iter().zip(&places).enumerate() {
             let (on_pick, picked) = (self.on_pick.clone(), index == self.selected);
-            let id = ElementId::from((self.id, index));
+            let id = ElementId::from((self.id.clone(), SharedString::from(index.to_string())));
             let focus = KeyboardFocus::of(&id, window, cx);
             let button = div()
                 .id(id)
                 .role(Role::Tab)
-                .aria_label(*name)
+                .aria_label(name.clone())
                 .aria_selected(picked)
                 .relative()
                 .flex()
@@ -404,7 +414,7 @@ impl RenderOnce for Segmented {
                 .when(!picked, |this| this.hover(|this| this.text_color(c.text)))
                 .track_focus(&focus.handle)
                 .on_click(move |_: &ClickEvent, window, cx| on_pick(index, window, cx))
-                .child(*name)
+                .child(name.clone())
                 .children(focus.ring(inner, &style));
             buttons.push(button.into_any_element());
         }

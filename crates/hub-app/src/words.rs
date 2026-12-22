@@ -31,6 +31,7 @@ pub fn explain(error: &Error) -> SharedString {
             }
             ProblemCode::Conflict => "Somebody changed this at the same time. Look at it again, then try once more.",
             ProblemCode::NotFound => "That isn't there any more.",
+            ProblemCode::Refused => return problem.title.clone().into(),
             ProblemCode::NewNonce | ProblemCode::Internal => "Something went wrong on the hub. Try again.",
         },
     }

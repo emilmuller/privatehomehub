@@ -1,0 +1,358 @@
+//! Fields to fill in. What was typed stays when the screen changes around it.
+
+use gpui_kit::component::{
+    date_picker::DatePickerState,
+    input::{InputEvent, InputState, Textarea, TextareaState},
+};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, SharedString, WeakEntity, Window, div, px,
+};
+use hub_client::protocol::screens::{Field, FieldKind, Form};
+use hub_ui::{
+    ActiveStyle, Button, Card, Choice, DateField, Icon, Notice, StyledText, Tone, close_dialog, date_state,
+    dialog_buttons, dialog_content, switch,
+};
+use jiff::civil::{Date, Time};
+use serde_json::{Map, Value};
+
+use crate::page::ScreenPage;
+
+pub struct FormView {
+    form: Form,
+    in_dialog: bool,
+    fields: Vec<Entry>,
+    page: WeakEntity<ScreenPage>,
+    trouble: Option<SharedString>,
+}
+
+/// What somebody has put into a field.
+enum Entry {
+    Line(Entity<InputState>),
+    Long(Entity<TextareaState>),
+    Date(Entity<DatePickerState>),
+    Choice(Option<usize>),
+    Switch(bool),
+}
+
+fn text_of(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+impl FormView {
+    pub fn new(
+        form: Form,
+        in_dialog: bool,
+        page: WeakEntity<ScreenPage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self { form, in_dialog, fields: Vec::new(), page, trouble: None };
+        this.start(window, cx);
+        this
+    }
+
+    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.fields = self.form.fields.iter().map(|field| entry(field, window, cx)).collect();
+    }
+
+    /// The screen has changed. Only fields that mean something else now start over.
+    pub fn update(&mut self, form: &Form, window: &mut Window, cx: &mut Context<Self>) {
+        if self.form == *form {
+            return;
+        }
+        let mut before: Vec<Option<(Field, Entry)>> =
+            std::mem::take(&mut self.form.fields).into_iter().zip(self.fields.drain(..)).map(Some).collect();
+        self.form = form.clone();
+        self.fields = form
+            .fields
+            .iter()
+            .map(|field| {
+                let same = before.iter_mut().find(|old| old.as_ref().is_some_and(|(old, _)| old == field));
+                same.and_then(Option::take).map_or_else(|| entry(field, window, cx), |(_, entry)| entry)
+            })
+            .collect();
+        cx.notify();
+    }
+
+    /// Where typing starts.
+    pub fn focus(&self, cx: &App) -> Option<FocusHandle> {
+        self.fields.iter().find_map(|entry| match entry {
+            Entry::Line(input) => Some(input.focus_handle(cx)),
+            Entry::Long(input) => Some(input.focus_handle(cx)),
+            _ => None,
+        })
+    }
+
+    fn values(&self, cx: &App) -> Result<Map<String, Value>, String> {
+        let mut values = Map::new();
+        for (field, entry) in self.form.fields.iter().zip(&self.fields) {
+            let name = if field.label.is_empty() { &field.name } else { &field.label };
+            let value = match entry {
+                Entry::Line(input) => {
+                    let text = input.read(cx).value().trim().to_owned();
+                    match field.kind {
+                        _ if text.is_empty() => Value::Null,
+                        FieldKind::Number => {
+                            let number = text.replace(' ', "").replace(',', ".").parse::<f64>().ok();
+                            let number = number.filter(|number| number.is_finite());
+                            let number = number.ok_or_else(|| format!("{name}: this is not a number"))?;
+                            if number.fract() == 0. && number.abs() < 1e15 {
+                                Value::from(number as i64)
+                            } else {
+                                Value::from(number)
+                            }
+                        }
+                        FieldKind::Time => {
+                            let time = read_time(&text).ok_or_else(|| format!("{name}: write it like 18:30"))?;
+                            time.strftime("%H:%M").to_string().into()
+                        }
+                        _ => text.into(),
+                    }
+                }
+                Entry::Long(input) => match input.read(cx).value().trim() {
+                    "" => Value::Null,
+                    text => text.into(),
+                },
+                Entry::Date(state) => match state.read(cx).date().start() {
+                    Some(date) => date.to_string().into(),
+                    None => Value::Null,
+                },
+                Entry::Choice(picked) => {
+                    picked.and_then(|index| field.options.get(index)).map_or(Value::Null, |o| o.value.clone().into())
+                }
+                Entry::Switch(on) => (*on).into(),
+            };
+            if value.is_null() && !field.optional {
+                return Err(if field.label.is_empty() {
+                    "Write something first".into()
+                } else {
+                    format!("Fill in “{name}” first")
+                });
+            }
+            values.insert(field.name.clone(), value);
+        }
+        Ok(values)
+    }
+
+    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.values(cx) {
+            Err(trouble) => self.trouble = Some(trouble.into()),
+            Ok(values) => {
+                self.trouble = None;
+                let done = self.form.done.clone();
+                let _ = self.page.update(cx, |page, cx| page.press(&done, values, window, cx));
+                if self.in_dialog {
+                    close_dialog(window, cx);
+                } else {
+                    // Ready for the next one, with the hands still on the keyboard.
+                    self.start(window, cx);
+                    if let Some(focus) = self.focus(cx) {
+                        window.focus(&focus, cx);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn field(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let field = &self.form.fields[index];
+        let label = SharedString::from(field.label.clone());
+        let labelled = |child: AnyElement| {
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .gap(px(7.))
+                .when(!label.is_empty(), |this| {
+                    this.child(div().text_body(&style).font_weight(FontWeight::MEDIUM).child(label.clone()))
+                })
+                .child(child)
+        };
+        match &self.fields[index] {
+            Entry::Line(input) => {
+                let shown = hub_ui::Field::new(input, label.clone());
+                let shown = if field.label.is_empty() { shown.bare() } else { shown };
+                match field.kind {
+                    FieldKind::Time => shown.icon(Icon::Clock),
+                    _ if field.label.is_empty() && self.is_quick() => shown.icon(Icon::Add),
+                    _ => shown,
+                }
+                .into_any_element()
+            }
+            Entry::Long(input) => labelled(
+                div()
+                    .p(px(8.))
+                    .rounded(style.metrics.control_radius)
+                    .border_1()
+                    .border_color(style.colors.field_edge)
+                    .bg(style.colors.field)
+                    .child(Textarea::new(input).appearance(false).h(px(84.)).aria_label(label.clone()))
+                    .into_any_element(),
+            )
+            .into_any_element(),
+            Entry::Date(state) => div().flex().w_full().child(DateField::new(state, label.clone())).into_any_element(),
+            Entry::Choice(picked) => {
+                let options = field.options.iter().map(|option| option.label.clone().into()).collect();
+                let pick = cx.listener(move |this, picked: &usize, _, cx| {
+                    this.fields[index] = Entry::Choice(Some(*picked));
+                    cx.notify();
+                });
+                let hint = field.placeholder.clone().unwrap_or_else(|| "Choose".into());
+                let choice = Choice::new(("choice", index), options, *picked)
+                    .placeholder(hint)
+                    .on_pick(move |index, window, cx| pick(&index, window, cx));
+                if label.is_empty() { choice } else { choice.label(label.clone()) }.into_any_element()
+            }
+            Entry::Switch(on) => {
+                let change = cx.listener(move |this, on: &bool, _, cx| {
+                    this.fields[index] = Entry::Switch(*on);
+                    cx.notify();
+                });
+                let height = style.metrics.control_height + px(8.);
+                div()
+                    .flex()
+                    .items_center()
+                    .h(height)
+                    .child(switch(("switch", index), label.clone(), *on, cx, move |on, window, cx| {
+                        change(&on, window, cx)
+                    }))
+                    .into_any_element()
+            }
+        }
+    }
+
+    /// Just one line to add something, the way most lists begin.
+    fn is_quick(&self) -> bool {
+        !self.in_dialog && self.form.title.is_none() && matches!(self.fields.as_slice(), [Entry::Line(_)])
+    }
+
+    fn button(&self, cx: &mut Context<Self>) -> Button {
+        let words = self.form.button.clone().unwrap_or_else(|| if self.in_dialog { "Save" } else { "Add" }.into());
+        Button::new("done", words).on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+    }
+}
+
+fn entry(field: &Field, window: &mut Window, cx: &mut Context<FormView>) -> Entry {
+    let hint = field.placeholder.clone().unwrap_or_default();
+    match field.kind {
+        FieldKind::Text | FieldKind::Number | FieldKind::Time => {
+            let hint = if hint.is_empty() && field.kind == FieldKind::Time { "18:30".into() } else { hint };
+            let mut value = text_of(&field.value);
+            if field.kind == FieldKind::Time {
+                // The database adds seconds, which nobody wants to see.
+                value = read_time(&value).map(|time| time.strftime("%H:%M").to_string()).unwrap_or_default();
+            }
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));
+            cx.subscribe_in(&input, window, |this: &mut FormView, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.send(window, cx),
+                InputEvent::Change if this.trouble.take().is_some() => cx.notify(),
+                _ => {}
+            })
+            .detach();
+            Entry::Line(input)
+        }
+        FieldKind::Long => {
+            let value = text_of(&field.value);
+            Entry::Long(cx.new(|cx| TextareaState::new(window, cx).placeholder(hint).default_value(value)))
+        }
+        FieldKind::Date => {
+            let state = date_state(false, window, cx);
+            let value = text_of(&field.value);
+            if let Ok(date) = value.chars().take(10).collect::<String>().parse::<Date>() {
+                state.update(cx, |state, cx| state.set_date(date, window, cx));
+            }
+            Entry::Date(state)
+        }
+        FieldKind::Choice => {
+            let value = text_of(&field.value);
+            Entry::Choice(field.options.iter().position(|option| option.value == value))
+        }
+        FieldKind::Switch => Entry::Switch(field.value == Value::Bool(true)),
+    }
+}
+
+fn read_time(text: &str) -> Option<Time> {
+    let text = text.trim().replace('.', ":");
+    let (hours, rest) = text.split_once(':').unwrap_or((&text, "0"));
+    let minutes = rest.split(':').next()?;
+    Time::new(hours.trim().parse().ok()?, minutes.trim().parse().ok()?, 0, 0).ok()
+}
+
+impl Render for FormView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let fields: Vec<AnyElement> = (0..self.fields.len()).map(|index| self.field(index, cx)).collect();
+        let trouble = self.trouble.clone().map(|trouble| Notice::new(Tone::Caution, trouble));
+        if self.in_dialog {
+            let content = div().flex().flex_col().gap(px(16.)).py(px(4.)).children(fields);
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .child(dialog_content(content, window))
+                .children(trouble)
+                .child(dialog_buttons(
+                    self.button(cx).primary(),
+                    Button::new("no", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                    None,
+                    cx,
+                ))
+                .into_any_element();
+        }
+        if self.is_quick() {
+            let is_empty = match self.fields.first() {
+                Some(Entry::Line(input)) => input.read(cx).value().trim().is_empty(),
+                _ => true,
+            };
+            return div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(div().flex_1().min_w_0().children(fields))
+                        .child(self.button(cx).large().disabled(is_empty)),
+                )
+                .children(trouble)
+                .into_any_element();
+        }
+        Card::new()
+            .children(self.form.title.clone().map(|title| div().text_strong(&style).child(title)))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_end()
+                    .gap(px(14.))
+                    .children(fields.into_iter().map(|field| div().flex_1().min_w(px(170.)).child(field)))
+                    .child(self.button(cx).large()),
+            )
+            .children(trouble)
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_read_the_way_people_write_them() {
+        for (text, hour, minute) in [("18:30", 18, 30), ("8", 8, 0), ("7.05", 7, 5), ("18:30:00", 18, 30)] {
+            assert_eq!(read_time(text), Some(Time::constant(hour, minute, 0, 0)), "{text}");
+        }
+        assert_eq!(read_time("soon"), None);
+        assert_eq!(read_time("25:00"), None);
+    }
+}

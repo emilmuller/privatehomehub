@@ -29,6 +29,8 @@ use crate::{ScreenError, check};
 const LONGEST: Duration = Duration::from_secs(10);
 const LONGEST_STATEMENT: Duration = Duration::from_secs(5);
 const MEMORY: usize = 64 * 1024 * 1024;
+/// How many tabs are tried out before a screen is saved.
+const MOST_TABS: usize = 12;
 const MOST_ROWS: usize = 5000;
 /// Making a restore point disconnects everybody for a moment. Nothing has happened then, so it is done again.
 const TRIES: u32 = 4;
@@ -91,6 +93,7 @@ pub async fn run(
             Err(Failure::Home(trouble)) if trouble.is_disconnect() && tries < TRIES => {}
             Err(Failure::Home(trouble)) => return Err(ScreenError::Broken(trouble.to_string())),
             Err(Failure::Program(problem)) => return Err(ScreenError::Broken(problem)),
+            Ok(Seen { refused: Some(words), .. }) => return Err(ScreenError::Refused(words)),
             Ok(seen) => return check::read(seen, matches!(*task, Task::Try(_))),
         }
     }
@@ -115,6 +118,10 @@ pub struct Seen {
     pub looks: Vec<Value>,
     pub glance: Option<Value>,
     pub said: Option<String>,
+    /// Why the program did not do what somebody asked for, in its own words for them.
+    pub refused: Option<String>,
+    /// What is behind the tabs. It only has to work.
+    pub behind: Vec<Value>,
 }
 
 async fn once(reach: Reach<'_>, code: &str, about: &Value, task: &Arc<Task>) -> std::result::Result<Seen, Failure> {
@@ -164,7 +171,7 @@ async fn once(reach: Reach<'_>, code: &str, about: &Value, task: &Arc<Task>) -> 
         return Err(Failure::Home(trouble));
     }
     let seen = result.map_err(|error| Failure::Program(error.to_string()))?.map_err(Failure::Program)?;
-    if matches!(**task, Task::Act(_)) {
+    if matches!(**task, Task::Act(_)) && seen.refused.is_none() {
         own_tx.commit().await?;
     }
     Ok(seen)
@@ -306,9 +313,11 @@ fn start<'js>(
         let seen: String = evaluate(ctx, "hub", "__hub.view(view)")?;
         Ok(serde_json::from_str(&seen).unwrap_or_default())
     };
-    let act = |doing: &Doing| -> rquickjs::Result<Option<String>> {
+    let act = |doing: &Doing| -> rquickjs::Result<Answer> {
         let doing = json!(doing);
-        evaluate(ctx, "hub", &format!("__hub.act({doing}, typeof actions === 'undefined' ? null : actions)"))
+        let act = format!("__hub.act({doing}, typeof actions === 'undefined' ? null : actions)");
+        let answer: String = evaluate(ctx, "hub", &act)?;
+        Ok(serde_json::from_str(&answer).unwrap_or_default())
     };
     let mut seen = Seen::default();
     match task {
@@ -318,21 +327,55 @@ fn start<'js>(
             seen.glance = serde_json::from_str(&glance).ok().filter(|glance: &Value| !glance.is_null());
         }
         Task::Act(doing) => {
-            seen.said = act(doing)?;
-            seen.looks.push(look()?);
+            let answer = act(doing)?;
+            (seen.said, seen.refused) = (answer.said, answer.refused);
+            if seen.refused.is_none() {
+                seen.looks.push(look()?);
+            }
         }
         Task::Try(all) => {
             seen.looks.push(look()?);
             for doing in all {
-                let said = act(doing)?;
+                let answer = act(doing)?;
                 let mut after = look()?;
-                after["say"] = json!(said);
+                after["say"] = json!(answer.said.or(answer.refused));
                 seen.looks.push(after);
+            }
+            let mut tabs = Vec::new();
+            choices(&seen.looks[0]["parts"], &mut tabs);
+            for (name, value) in tabs.into_iter().take(MOST_TABS) {
+                let change = json!({ name.as_str(): value });
+                let peek = format!("__hub.peek({change}, view)");
+                let behind = evaluate::<String>(ctx, "hub", &peek)
+                    .catch(ctx)
+                    .map_err(|error| Exception::throw_message(ctx, &format!("When {name} is “{value}”: {error}")))?;
+                seen.behind.push(serde_json::from_str(&behind).unwrap_or_default());
             }
             let _: String = evaluate(ctx, "hub", "typeof glance === 'function' ? __hub.glance(glance) : 'null'")?;
         }
     }
     Ok(seen)
+}
+
+/// What an action answers.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Answer {
+    said: Option<String>,
+    refused: Option<String>,
+}
+
+/// Every tab that can be picked. The AI only sees the first one, and mistakes hide behind the others.
+fn choices(parts: &Value, found: &mut Vec<(String, String)>) {
+    for part in parts.as_array().into_iter().flatten() {
+        choices(&part["parts"], found);
+        let (Some("tabs"), Some(name)) = (part["part"].as_str(), part["name"].as_str()) else { continue };
+        for option in part["options"].as_array().into_iter().flatten() {
+            if let Some(value) = option.as_str().or(option["value"].as_str()).or(option["label"].as_str()) {
+                found.push((name.to_owned(), value.to_owned()));
+            }
+        }
+    }
 }
 
 /// Runs a piece of the program. The name tells in an error where it happened.
@@ -392,6 +435,14 @@ mod tests {
         assert_eq!(looks[0]["parts"][1]["items"][0]["press"]["run"]["action"], "say");
         let wrong = look("const view = () => [\n  nope()\n]").unwrap_err();
         assert!(wrong.contains("nope") && wrong.contains("screen:2"), "{wrong}");
+        // Mistakes behind a tab nobody opened yet are found too.
+        let tabs = "const view = s => [tabs('look', ['A', 'B']), s.look === 'B' ? oops() : 'fine'];
+                    const actions = { say() { throw new Error('Not today') } };";
+        let wrong = look(tabs).unwrap_err();
+        assert!(wrong.contains("“B”") && wrong.contains("oops"), "{wrong}");
+        // What a program says on purpose is not a mistake.
+        let no = look(&tabs.replace("oops()", "(1234567.5).toLocaleString('en')")).unwrap();
+        assert_eq!(no[1]["say"], "Not today");
         assert!(look("const view = () => typeof fetch + typeof require + typeof __call; const actions = {}").is_err());
     }
 }

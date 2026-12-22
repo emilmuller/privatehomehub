@@ -1,7 +1,8 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Context, Pixels, Window, div, px};
-use hub_app::{Account, HomeLocation, Section, go_to};
+use gpui_kit::{AnyElement, AnyView, App, ClickEvent, Context, Entity, Pixels, SharedString, Window, div, px};
+use hub_app::{Account, HomeLocation, Section, go_to, go_to_screen};
 use hub_client::protocol::Role;
+use hub_screens_ui::Screens;
 use hub_ui::{ActiveStyle, Icon, StyledText, Tile, motion::Rise, nav_width, outlook};
 use jiff::ZonedDateTime;
 
@@ -19,6 +20,7 @@ const TILE: Pixels = px(200.);
 /// Where you land: the house, a warm welcome, and the one thing to know about everything else.
 pub struct Home {
     glances: Vec<(Section, AnyView)>,
+    screens: Entity<Screens>,
 }
 
 impl Home {
@@ -30,7 +32,9 @@ impl Home {
             .filter_map(|section| section.glance.map(|glance| (section, glance(window, cx))))
             .collect();
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
-        Self { glances }
+        let screens = Screens::all(cx);
+        cx.observe(&screens, |_, _, cx| cx.notify()).detach();
+        Self { glances, screens }
     }
 
     fn greeting(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -64,6 +68,22 @@ impl Home {
                 .child(tile_name(section.icon, name, cx))
                 .child(view.clone()),
         )
+    }
+
+    /// The one thing to know about each screen that the AI made, if it has one.
+    fn made(&self, turn: usize, cx: &Context<Self>) -> Vec<AnyElement> {
+        let style = cx.style();
+        let glances = self.screens.read(cx).glances();
+        let tiles = glances.into_iter().enumerate().map(|(number, (screen, glance))| {
+            let id = screen.id;
+            let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to_screen(id, cx);
+            let tile = Tile::new(("screen", id.as_u64_pair().1), format!("Open {}", screen.name), open)
+                .child(tile_name(hub_screens_ui::icon(&screen.icon), screen.name.clone(), cx))
+                .child(div().text_subtitle(&style).truncate().child(glance.big.clone()))
+                .child(div().pt(px(6.)).text_caption(&style).truncate().child(glance.small.clone()));
+            place(turn + number, tile).into_any_element()
+        });
+        tiles.collect()
     }
 
     /// The hub works without it, but much of what it says about the day only fits once it knows.
@@ -101,7 +121,7 @@ fn rows(tiles: Vec<AnyElement>, width: Pixels) -> impl IntoElement {
     div().flex().flex_col().gap(GAP).children(rows)
 }
 
-fn tile_name(icon: Icon, name: &'static str, cx: &App) -> impl IntoElement {
+fn tile_name(icon: Icon, name: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     let style = cx.style();
     div()
         .flex()
@@ -109,12 +129,13 @@ fn tile_name(icon: Icon, name: &'static str, cx: &App) -> impl IntoElement {
         .gap(px(9.))
         .pb(px(16.))
         .child(icon.size(px(17.)).text_color(style.colors.accent_text))
-        .child(div().text_strong(&style).child(name))
+        .child(div().text_strong(&style).truncate().child(name.into()))
 }
 
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut tiles: Vec<_> = self.glances.iter().enumerate().map(|(i, glance)| self.tile(i, glance, cx)).collect();
+        tiles.extend(self.made(tiles.len(), cx));
         tiles.extend(self.asks_where(tiles.len(), cx));
         let width = window.viewport_size().width - nav_width(window, cx) - EDGE * 2.;
         div().id("home").size_full().overflow_y_scroll().child(

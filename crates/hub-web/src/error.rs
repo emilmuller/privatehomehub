@@ -29,6 +29,7 @@ impl ApiError {
             ProblemCode::UsernameTaken | ProblemCode::Conflict => StatusCode::CONFLICT,
             ProblemCode::NotAllowed => StatusCode::FORBIDDEN,
             ProblemCode::NotFound => StatusCode::NOT_FOUND,
+            ProblemCode::Refused => StatusCode::UNPROCESSABLE_ENTITY,
             ProblemCode::BadRequest => StatusCode::BAD_REQUEST,
             ProblemCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -37,6 +38,11 @@ impl ApiError {
 
     pub fn bad_request(title: impl Into<String>) -> Self {
         Self::new(ProblemCode::BadRequest, title)
+    }
+
+    /// `words` are shown to people as they are.
+    pub fn refused(words: impl Into<String>) -> Self {
+        Self::new(ProblemCode::Refused, words)
     }
 
     pub fn not_found() -> Self {

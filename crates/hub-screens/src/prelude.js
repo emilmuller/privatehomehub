@@ -3,8 +3,27 @@
     const call = __call;
     delete globalThis.__call;
 
-    const query = place => (strings, ...values) =>
-        JSON.parse(call(place, JSON.stringify({ strings: Array.isArray(strings) ? strings : [String(strings)], values })));
+    // So that a problem with the database is never mistaken for something the program says on purpose.
+    class DataError extends Error {}
+    const query = place => (strings, ...values) => {
+        const input = JSON.stringify({ strings: Array.isArray(strings) ? strings : [String(strings)], values });
+        let rows;
+        try {
+            rows = call(place, input);
+        } catch (error) {
+            throw new DataError(error.message);
+        }
+        return JSON.parse(rows);
+    };
+
+    // QuickJS knows no countries. Thin spaces between thousands are understood in all of them.
+    Number.prototype.toLocaleString = function (_, { minimumFractionDigits: least = 0, maximumFractionDigits: most } = {}) {
+        const digits = Math.max(least, Math.min(most ?? Math.max(least, 2), 20));
+        const [whole, rest = ''] = Math.abs(this).toFixed(digits).split('.');
+        const kept = rest.replace(/0+$/, '').padEnd(least, '0');
+        const grouped = whole.replace(/\B(?=(\d{3})+$)/g, '\u202f');
+        return `${this < 0 ? '\u2212' : ''}${grouped}${kept && `.${kept}`}`;
+    };
 
     const isPlain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
     const tidy = parts => [parts].flat(Infinity)
@@ -105,8 +124,23 @@
         },
         act({ action, with: given, values }, actions) {
             if (typeof actions?.[action] !== 'function') throw new Error(`There is no action called ${action}`);
-            const said = actions[action]({ ...given, ...values }, remembered);
-            return typeof said === 'string' ? said : null;
+            try {
+                const said = actions[action]({ ...given, ...values }, remembered);
+                return JSON.stringify({ said: typeof said === 'string' ? said : null });
+            } catch (error) {
+                // `throw new Error("That is on the list already")` is for people. Everything else is a mistake.
+                if (Object.getPrototypeOf(error) !== Error.prototype) throw error;
+                return JSON.stringify({ refused: error.message });
+            }
+        },
+        peek(change, view) {
+            const before = remembered;
+            remembered = { ...before, ...change };
+            try {
+                return this.view(view);
+            } finally {
+                remembered = before;
+            }
         },
         view: view => JSON.stringify({ parts: tidy(view(remembered)), state: remembered }),
         glance(glance) {

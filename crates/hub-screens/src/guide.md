@@ -19,7 +19,10 @@ function view(state) {
     ];
 }
 const actions = {
-    add({ name }) { sql`insert into shopping (name) values (${name})`; },
+    add({ name }) {
+        if (sql`select 1 from shopping where not done and lower(name) = lower(${name})`.length) throw new Error("That is on the list already");
+        sql`insert into shopping (name) values (${name})`;
+    },
     rename({ id, name }) { sql`update shopping set name = ${name} where id = ${id}`; },
     tick({ id, done }) { sql`update shopping set done = ${done}, done_at = case when ${done} then now() end where id = ${id}`; },
     remove({ id }) { sql`delete from shopping where id = ${id}`; return "Removed"; },
@@ -31,12 +34,12 @@ function glance() {
 ```
 
 - `view(state)` returns what is to be seen. It can only read. Return an array; `null` and `false` in it are left out, and plain text is fine.
-- `actions` holds what people can do. An action gets one object with what you passed on and what was typed, and `state` second. It runs in one transaction, and throwing an error undoes it and shows the message. Returning a text shows it for a moment.
+- `actions` holds what people can do. An action gets one object with what you passed on and what was typed, and `state` second. It runs in one transaction, and `throw new Error("That is on the list already")` undoes it and shows the message. Returning a text shows it for a moment.
 - `glance()` is optional: the one thing worth knowing on the Home page, or `null` when there is nothing to say.
 - `state` is an object that stays while somebody looks at the screen, for each person on their own. Keep choices there, not data.
 
 ## Data
-``sql`...${value}...` `` runs one statement and returns rows as objects. Values are made safe, whatever they contain. Never put `${}` between quotes: write `like '%' || ${text} || '%'`. Arrays work with `= any(${ids})`. Numeric columns come as numbers, dates as texts like "2026-12-24". Tables are made before with change_data, not here. A shared screen works with the home database. A private one works with the private database, and can also read home with ``family_sql`...` ``.
+``sql`...${value}...` `` runs one statement and returns rows as objects. Values are made safe, whatever they contain. Never put `${}` between quotes: write `like '%' || ${text} || '%'`. Arrays work with `= any(${ids})`. Numeric columns come as numbers, dates as texts like "2026-12-24", arrays from array_agg as arrays. `n.toLocaleString()` writes 12 345. Tables are made before with change_data, not here. A shared screen works with the home database. A private one works with the private database, and can also read home with ``family_sql`...` ``.
 
 `me` is `{ id, name }` of whoever looks; id is their row in people. `today` is "2026-12-24", `now` an exact time in UTC. `day(date)` says it in words, such as "Tomorrow" or "24 Dec". `days_until(date)`, `add_days(date, n)`.
 

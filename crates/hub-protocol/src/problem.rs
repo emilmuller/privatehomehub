@@ -29,6 +29,8 @@ pub enum ProblemCode {
     /// Somebody else changed it in the meantime. Load it again.
     Conflict,
     BadRequest,
+    /// It could not be done, and `title` says why in words for people.
+    Refused,
     #[serde(other)]
     Internal,
 }

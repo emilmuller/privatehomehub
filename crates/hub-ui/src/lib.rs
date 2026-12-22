@@ -26,6 +26,7 @@ mod parts;
 mod people;
 mod region;
 mod style;
+mod tick;
 mod window;
 
 pub use button::{Button, Kind, Link};
@@ -46,6 +47,7 @@ pub use region::{Region, region};
 pub use style::{
     ActiveStyle, Appearance, Colors, Metrics, Platform, Style, StyledText, home_place, outlook, set_place,
 };
+pub use tick::Tick;
 pub use window::{TitleBar, app_window_options};
 
 use gpui_kit::App;

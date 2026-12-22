@@ -88,3 +88,9 @@ pub fn on_change<V: 'static>(
     })
     .detach();
 }
+
+/// The same for a view that can show anything, so that nobody knows which topics matter to it.
+pub fn on_any_change<V: 'static>(cx: &mut Context<V>, mut then: impl FnMut(&mut V, &mut Context<V>) + 'static) {
+    let news = cx.global::<TheNews>().0.clone();
+    cx.subscribe(&news, move |this, _, _, cx| then(this, cx)).detach();
+}

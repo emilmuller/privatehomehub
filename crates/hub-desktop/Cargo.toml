@@ -20,6 +20,7 @@ hub-chat-ui.workspace = true
 hub-client.workspace = true
 hub-files-ui.workspace = true
 hub-messages-ui.workspace = true
+hub-screens-ui.workspace = true
 hub-ui.workspace = true
 jiff.workspace = true
 serde.workspace = true

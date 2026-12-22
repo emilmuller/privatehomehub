@@ -35,6 +35,7 @@ hub-messages-ui = { path = "crates/hub-messages-ui" }
 hub-messages = { path = "crates/hub-messages" }
 hub-internet = { path = "crates/hub-internet" }
 hub-screens = { path = "crates/hub-screens" }
+hub-screens-ui = { path = "crates/hub-screens-ui" }
 hub-server = { path = "crates/hub-server" }
 hub-client = { path = "crates/hub-client" }
 hub-ui = { path = "crates/hub-ui" }

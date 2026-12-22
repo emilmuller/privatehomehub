@@ -24,6 +24,12 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
         look.say = look.say.or_else(|| seen.said.clone());
         looks.push(look);
     }
+    for behind in seen.behind {
+        serde_json::from_value::<Look>(behind.clone()).map_err(|error| {
+            let place = innermost(&behind["parts"]).map(|(place, error)| format!("{place}: {error}"));
+            ScreenError::Broken(format!("Behind a tab, {}", place.unwrap_or_else(|| error.to_string())))
+        })?;
+    }
     doubts.sort();
     doubts.dedup();
     doubts.truncate(12);
