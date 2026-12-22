@@ -134,13 +134,16 @@ impl Welcome {
         }
         match arrival {
             Arrival::Somebody(hub) => {
-                self.step = Step::Who;
+                self.before.push(Step::Who);
                 self.begin(Start::SignIn(hub), window, cx);
             }
             Arrival::Person(person) => {
                 let known = self.people.iter().find(|known| known.person.is_same(&person)).cloned();
                 match known {
-                    Some(known) => self.let_in(known, window, cx),
+                    Some(known) => {
+                        self.before.push(Step::Who);
+                        self.let_in(known, window, cx);
+                    }
                     None => self.go_to(Step::Who, window, cx),
                 }
             }

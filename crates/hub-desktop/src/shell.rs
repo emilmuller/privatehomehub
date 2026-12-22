@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyView, App, Context, Entity, EventEmitter, StyleRefinement, Window, div, px};
 use hub_app::{Account, Destination, Section};
 use hub_ui::{
-    ActiveStyle, Backdrop, Icon, MenuItem, NavItem, Navigation, Profile, TitleBar, logo, menu,
+    ActiveStyle, Backdrop, Icon, NavItem, Navigation, Picked, Profile, TitleBar, logo, menu,
     motion::{ARRIVE, Rise},
 };
 
@@ -89,40 +89,30 @@ impl Shell {
         let Account { session, me } = cx.global::<Account>().clone();
         let others: Vec<Person> =
             self.people.iter().filter(|person| !person.is(session.hub(), &me.username)).cloned().collect();
+        let mut options: Vec<Picked> = Vec::new();
+        for person in &others {
+            let elsewhere = person.hub.key != session.hub().key();
+            let option = Picked::from(person.name.clone()).person();
+            options.push(if elsewhere { option.note(person.hub.name.clone()) } else { option });
+        }
+        options.push(Picked::from("Somebody else").icon(Icon::PersonAdd));
+        options.push(Picked::from("Sign out").icon(Icon::SignOut).divided());
         let shell = cx.entity().downgrade();
-        let go = |going: fn(&Person) -> Going, person: &Person| {
-            let (shell, person) = (shell.clone(), person.clone());
-            move |_: &mut Window, cx: &mut App| {
-                let _ = shell.update(cx, |_, cx| cx.emit(going(&person)));
+        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+            let shell = shell.clone();
+            let go = move |going, cx: &mut App| drop(shell.update(cx, |_, cx| cx.emit(going)));
+            if let Some(person) = others.get(index) {
+                go(Going::To(person.clone()), cx);
+            } else if index > others.len() {
+                go(Going::Out, cx);
+            } else if others.is_empty() {
+                share::ask(move |cx| go(Going::ToSomebody, cx), window, cx);
+            } else {
+                go(Going::ToSomebody, cx);
             }
         };
-        let mut items: Vec<MenuItem> = others
-            .iter()
-            .map(|person| {
-                let elsewhere = person.hub.key != session.hub().key();
-                MenuItem::person(person.name.clone(), go(|person| Going::To(person.clone()), person))
-                    .when(elsewhere, |item| item.note(person.hub.name.clone()))
-            })
-            .collect();
-        let alone = others.is_empty();
-        let somebody = {
-            let shell = shell.clone();
-            MenuItem::new(Icon::PersonAdd, "Somebody else", move |window, cx| {
-                let shell = shell.clone();
-                if alone {
-                    share::ask(move |cx| drop(shell.update(cx, |_, cx| cx.emit(Going::ToSomebody))), window, cx);
-                } else {
-                    let _ = shell.update(cx, |_, cx| cx.emit(Going::ToSomebody));
-                }
-            })
-        };
-        items.push(somebody);
-        let sign_out = MenuItem::new(Icon::SignOut, "Sign out", move |_, cx| {
-            let _ = shell.update(cx, |_, cx| cx.emit(Going::Out));
-        });
-        items.push(sign_out.divided());
         let me = Profile::new("me", me.person.name, me.username);
-        menu("profile", me, Anchor::BottomLeft, items).trigger_style(StyleRefinement::default().w_full())
+        menu("profile", me, Anchor::BottomLeft, options, pick).trigger_style(StyleRefinement::default().w_full())
     }
 }
 

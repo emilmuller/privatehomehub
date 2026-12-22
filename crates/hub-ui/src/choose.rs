@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::{
-    ActiveStyle, Icon, Style, StyledText,
+    ActiveStyle, Avatar, Icon, Style, StyledText,
     focus::KeyboardFocus,
     motion::{GLIDE, blend},
     region,
@@ -57,12 +57,14 @@ pub struct Picked {
     text: SharedString,
     color: Option<Hsla>,
     icon: Option<Icon>,
+    person: bool,
+    note: Option<SharedString>,
     divided: bool,
 }
 
 impl<T: Into<SharedString>> From<T> for Picked {
     fn from(text: T) -> Self {
-        Self { text: text.into(), color: None, icon: None, divided: false }
+        Self { text: text.into(), color: None, icon: None, person: false, note: None, divided: false }
     }
 }
 
@@ -75,6 +77,18 @@ impl Picked {
 
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// With the portrait of the person whose name it is.
+    pub fn person(mut self) -> Self {
+        self.person = true;
+        self
+    }
+
+    /// With small words under it.
+    pub fn note(mut self, note: impl Into<SharedString>) -> Self {
+        self.note = Some(note.into());
         self
     }
 
@@ -222,7 +236,15 @@ fn menu_row(
         })
         .children(option.color.map(dot))
         .children(option.icon.map(|icon| icon.size(px(16.)).text_color(c.text_secondary)))
-        .child(div().flex_1().child(option.text.clone()))
+        .when(option.person, |this| this.child(Avatar::new(option.text.clone()).size(px(26.))))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .child(option.text.clone())
+                .children(option.note.clone().map(|note| div().text_caption(style).child(note))),
+        )
         .when(selected, |this| this.child(Icon::Check.size(px(14.)).text_color(c.accent_text)))
 }
 
