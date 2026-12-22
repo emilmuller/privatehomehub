@@ -11,13 +11,8 @@ use jiff::ZonedDateTime;
 use super::{DEVICES, PEOPLE, RESTORE_POINTS};
 use crate::hub_details::hub_details;
 
-pub const HOME: Section = Section {
-    id: "home",
-    name: "Home",
-    icon: Icon::Home,
-    owner_only: false,
-    open: |_, cx| cx.new(Home::new).into(),
-};
+pub const HOME: Section =
+    Section { id: "home", name: "Home", icon: Icon::Home, owner_only: false, open: |_, cx| cx.new(Home::new).into() };
 
 /// Where you land: a warm welcome and how the home is doing.
 pub struct Home {

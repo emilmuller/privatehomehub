@@ -6,9 +6,7 @@ use gpui_kit::{
     Animation, AnimationExt, AnyElement, Context, Div, SharedString, Window, div, ease_out_quint, px, relative, white,
 };
 use hub_client::{Hub, protocol::LinkPurpose};
-use hub_ui::{
-    ActiveStyle, Button, Field, Icon, Kind, Notice, StyledText, TitleBar, Tone, link as text_link, logo, progress_ring,
-};
+use hub_ui::{ActiveStyle, Button, Field, Icon, Kind, Link, Notice, StyledText, TitleBar, Tone, logo, progress_ring};
 
 use super::{Ask, Step, Strength, Welcome};
 use crate::{NAME, hub_details::hub_details};
@@ -222,19 +220,17 @@ impl Welcome {
                 div()
                     .flex()
                     .justify_between()
-                    .child(text_link(
+                    .child(Link::new(
                         "forgot",
                         "Forgot your password?",
-                        cx,
                         cx.listener(|this, _, _, cx| {
                             this.shows_help = !this.shows_help;
                             cx.notify();
                         }),
                     ))
-                    .child(text_link(
+                    .child(Link::new(
                         "another",
                         "I have an invitation",
-                        cx,
                         cx.listener(|this, _, window, cx| {
                             this.use_another_hub(window, cx);
                         }),

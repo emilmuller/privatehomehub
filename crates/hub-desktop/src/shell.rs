@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, Context, EventEmitter, Window, div, px};
 use hub_app::{Account, Destination, Section};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, Platform, StyledText, TitleBar, logo, nav_item};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, NavItem, Platform, StyledText, TitleBar, logo};
 
 use crate::{desktop::Going, pages};
 
@@ -43,7 +43,9 @@ impl Shell {
             .filter(|section| section.is_for_me(cx))
             .map(|section| {
                 let go = cx.listener(move |this, _, window, cx| this.open(section, window, cx));
-                nav_item(section.id, section.icon, section.name, self.section == section.id, cx, go).into_any_element()
+                NavItem::new(section.id, section.icon, section.name, go)
+                    .selected(self.section == section.id)
+                    .into_any_element()
             })
             .collect();
         div()

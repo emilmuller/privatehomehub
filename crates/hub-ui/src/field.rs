@@ -2,7 +2,7 @@ use gpui_kit::component::input::{Input, InputContentType, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Focusable, SharedString, Window, div, px};
 
-use crate::{ActiveStyle, Icon, Platform, StyledText, button::focus_ring};
+use crate::{ActiveStyle, Icon, Platform, StyledText, focus::ring};
 
 /// A text field with its label, and a hint or an error under it.
 #[derive(IntoElement)]
@@ -136,8 +136,9 @@ impl RenderOnce for Field {
             .child(
                 div()
                     .rounded(style.metrics.control_radius)
-                    .when(focused && !fluent, |this| this.shadow(focus_ring(&style)))
-                    .child(control),
+                    .relative()
+                    .child(control)
+                    .when(focused && !fluent, |this| this.child(ring(style.metrics.control_radius, &style))),
             )
             .map(|this| match (self.error, self.hint) {
                 (Some(error), _) => this.child(

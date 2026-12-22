@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -6,7 +6,7 @@ use gpui_kit::{
     Window, div, linear_color_stop, linear_gradient, percentage, px, svg, transparent_black,
 };
 
-use crate::{ActiveStyle, Icon, Style, StyledText, button::focus_ring};
+use crate::{ActiveStyle, Icon, Platform, Style, StyledText, button::OnClick, focus::KeyboardFocus};
 
 /// A surface that holds things that belong together.
 #[derive(IntoElement, Default)]
@@ -186,59 +186,78 @@ pub fn progress_ring_on(id: impl Into<ElementId>, size: Pixels, color: Hsla) -> 
 }
 
 /// One place to go in the navigation on the left.
-pub fn nav_item(
-    id: impl Into<ElementId>,
+#[derive(IntoElement)]
+pub struct NavItem {
+    id: ElementId,
     icon: Icon,
-    label: impl Into<SharedString>,
+    label: SharedString,
     selected: bool,
-    cx: &App,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let style = cx.style();
-    let c = &style.colors;
-    let fluent = style.platform == crate::Platform::Windows;
-    let solid = style.platform == crate::Platform::MacOs && selected;
-    let label = label.into();
-    let rest = match (selected, solid) {
-        (_, true) => c.accent,
-        (true, _) => c.subtle_hover,
-        _ => transparent_black(),
-    };
-    div()
-        .id(id.into())
-        .role(Role::Tab)
-        .aria_label(label.clone())
-        .aria_selected(selected)
-        .relative()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(14.))
-        .h(style.metrics.nav_height)
-        .px(px(12.))
-        .rounded(style.metrics.control_radius)
-        .bg(rest)
-        .text_body(&style)
-        .when(solid, |this| this.text_color(c.on_accent))
-        .focusable()
-        .tab_index(0)
-        .focus_visible(|this| this.shadow(focus_ring(&style)))
-        .when(!solid, |this| this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)))
-        .on_click(on_click)
-        .when(fluent && selected, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(style.metrics.nav_height / 2. - px(8.))
-                    .w(px(3.))
-                    .h(px(16.))
-                    .rounded_full()
-                    .bg(c.accent),
-            )
-        })
-        .child(icon.size(px(16.)))
-        .child(div().flex_1().min_w_0().truncate().child(label))
+    on_click: OnClick,
+}
+
+impl NavItem {
+    pub fn new(
+        id: impl Into<ElementId>,
+        icon: Icon,
+        label: impl Into<SharedString>,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self { id: id.into(), icon, label: label.into(), selected: false, on_click: Rc::new(on_click) }
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+}
+
+impl RenderOnce for NavItem {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let focus = KeyboardFocus::of(&self.id, window, cx);
+        let on_click = self.on_click;
+        let solid = style.platform == Platform::MacOs && self.selected;
+        let rest = match (self.selected, solid) {
+            (_, true) => c.accent,
+            (true, _) => c.subtle_hover,
+            _ => transparent_black(),
+        };
+        div()
+            .id(self.id)
+            .role(Role::Tab)
+            .aria_label(self.label.clone())
+            .aria_selected(self.selected)
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(14.))
+            .h(style.metrics.nav_height)
+            .px(px(12.))
+            .rounded(style.metrics.control_radius)
+            .bg(rest)
+            .text_body(&style)
+            .when(solid, |this| this.text_color(c.on_accent))
+            .track_focus(&focus.handle)
+            .when(!solid, |this| this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)))
+            .on_click(move |event, window, cx| on_click(event, window, cx))
+            .when(style.platform == Platform::Windows && self.selected, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(style.metrics.nav_height / 2. - px(8.))
+                        .w(px(3.))
+                        .h(px(16.))
+                        .rounded_full()
+                        .bg(c.accent),
+                )
+            })
+            .child(self.icon.size(px(16.)))
+            .child(div().flex_1().min_w_0().truncate().child(self.label))
+            .children(focus.ring(style.metrics.control_radius, &style))
+    }
 }
 
 /// A name and a value, for people who like to know exactly.

@@ -6,6 +6,7 @@
 
 mod button;
 mod field;
+mod focus;
 mod house;
 mod icon;
 mod page;
@@ -13,12 +14,12 @@ mod parts;
 mod style;
 mod window;
 
-pub use button::{Button, Kind, link};
+pub use button::{Button, Kind, Link};
 pub use field::Field;
 pub use house::{Frame, House, Sky};
 pub use icon::{Icon, logo};
 pub use page::{PAGE_WIDTH, page, row};
-pub use parts::{Avatar, Card, Notice, Tone, details_row, nav_item, progress_ring, progress_ring_on};
+pub use parts::{Avatar, Card, NavItem, Notice, Tone, details_row, progress_ring, progress_ring_on};
 pub use style::{ActiveStyle, Colors, Metrics, Platform, Style, StyledText};
 pub use window::{TitleBar, app_window_options};
 

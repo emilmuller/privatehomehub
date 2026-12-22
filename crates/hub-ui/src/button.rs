@@ -5,7 +5,7 @@ use gpui_kit::{
     AnyElement, App, BoxShadow, ClickEvent, ElementId, Hsla, Role, SharedString, Window, div, px, transparent_black,
 };
 
-use crate::{ActiveStyle, Icon, Platform, Style, StyledText, parts::progress_ring_on};
+use crate::{ActiveStyle, Icon, Platform, Style, StyledText, focus::KeyboardFocus, parts::progress_ring_on};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Kind {
@@ -19,7 +19,7 @@ pub enum Kind {
     Danger,
 }
 
-type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub(crate) type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct Button {
@@ -129,18 +129,8 @@ impl Look {
     }
 }
 
-/// The ring around whatever the keyboard is on. Two colours, so that it shows on any background.
-pub(crate) fn focus_ring(style: &Style) -> Vec<BoxShadow> {
-    let ring = |color, spread: f32| BoxShadow::new(px(0.), px(0.), color).spread_radius(px(spread));
-    if style.platform == Platform::Windows {
-        vec![ring(style.colors.focus_outer, 3.), ring(style.colors.focus_inner, 1.)]
-    } else {
-        vec![ring(style.colors.focus_outer, 3.)]
-    }
-}
-
 impl RenderOnce for Button {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let look = Look::of(self.kind, self.disabled, &style);
         let height = style.metrics.control_height + if self.large { px(6.) } else { px(0.) };
@@ -155,10 +145,13 @@ impl RenderOnce for Button {
             self.icon.map(|icon| icon.size(px(16.)).into_any_element())
         };
 
+        let focus = (!self.disabled).then(|| KeyboardFocus::of(&self.id, window, cx));
+
         div()
             .id(self.id)
             .role(Role::Button)
             .aria_label(name)
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -178,9 +171,7 @@ impl RenderOnce for Button {
                 this.font_weight(gpui_kit::FontWeight::MEDIUM)
             })
             .when(raised, |this| this.shadow(vec![BoxShadow::new(px(0.), px(-1.), style.colors.control_edge).inset()]))
-            .when(!self.disabled, |this| {
-                this.focusable().tab_index(0).focus_visible(|this| this.shadow(focus_ring(&style)))
-            })
+            .when_some(focus.as_ref(), |this, focus| this.track_focus(&focus.handle))
             .when(!quiet, |this| {
                 this.hover(|this| this.bg(look.hover))
                     .active(|this| this.bg(look.pressed))
@@ -190,35 +181,51 @@ impl RenderOnce for Button {
             })
             .children(front)
             .children(self.label)
+            .children(focus.as_ref().and_then(|focus| focus.ring(style.metrics.button_radius, &style)))
     }
 }
 
 /// Text that does something when clicked.
-pub fn link(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    cx: &App,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let style = cx.style();
-    let label = label.into();
-    div()
-        .id(id.into())
-        .role(Role::Link)
-        .aria_label(label.clone())
-        .flex_none()
-        .px(px(6.))
-        .py(px(3.))
-        .mx(px(-6.))
-        .rounded(style.metrics.control_radius)
-        .text_body(&style)
-        .text_color(style.colors.accent_text)
-        .cursor_pointer()
-        .focusable()
-        .tab_index(0)
-        .focus_visible(|this| this.shadow(focus_ring(&style)))
-        .hover(|this| this.bg(style.colors.subtle_hover))
-        .active(|this| this.bg(style.colors.subtle_pressed))
-        .on_click(on_click)
-        .child(label)
+#[derive(IntoElement)]
+pub struct Link {
+    id: ElementId,
+    label: SharedString,
+    on_click: OnClick,
+}
+
+impl Link {
+    pub fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self { id: id.into(), label: label.into(), on_click: Rc::new(on_click) }
+    }
+}
+
+impl RenderOnce for Link {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let style = cx.style();
+        let focus = KeyboardFocus::of(&self.id, window, cx);
+        let on_click = self.on_click;
+        div()
+            .id(self.id)
+            .role(Role::Link)
+            .aria_label(self.label.clone())
+            .relative()
+            .flex_none()
+            .px(px(6.))
+            .py(px(3.))
+            .mx(px(-6.))
+            .rounded(style.metrics.control_radius)
+            .text_body(&style)
+            .text_color(style.colors.accent_text)
+            .cursor_pointer()
+            .track_focus(&focus.handle)
+            .hover(|this| this.bg(style.colors.subtle_hover))
+            .active(|this| this.bg(style.colors.subtle_pressed))
+            .on_click(move |event, window, cx| on_click(event, window, cx))
+            .child(self.label)
+            .children(focus.ring(style.metrics.control_radius, &style))
+    }
 }
