@@ -117,7 +117,10 @@ impl Welcome {
                 cx.emit(Going::Inside(Account { session, me }));
             }
             Start::SetUp(hub, link, details) => self.open_link(hub, link, details, window, cx),
-            Start::SignIn(hub) => self.show_sign_in(hub, window, cx),
+            Start::SignIn(hub) => {
+                self.show_sign_in(hub, window, cx);
+                self.sign_in_for_a_test(window, cx);
+            }
             Start::SignedOut(hub) => {
                 remember::forget_session(cx).detach();
                 self.show_sign_in(hub, window, cx);
@@ -349,6 +352,18 @@ impl Welcome {
             Ok((session, me))
         };
         self.wait_for(sign_in, window, cx, Self::arrive);
+    }
+
+    /// Saves developers from typing: `HOMEHUB_SIGN_IN=bob:123` signs in at the start. Not in the app people get.
+    fn sign_in_for_a_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cfg!(debug_assertions)
+            && let Ok(who) = std::env::var("HOMEHUB_SIGN_IN")
+            && let Some((username, password)) = who.split_once(':')
+        {
+            self.form.set(Ask::Username, username.to_owned(), window, cx);
+            self.form.set(Ask::Password, password.to_owned(), window, cx);
+            self.submit(window, cx);
+        }
     }
 
     /// Shows that something is going on until the hub has answered, then goes on or says what went wrong.

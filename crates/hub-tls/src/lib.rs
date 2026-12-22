@@ -2,19 +2,21 @@
 //!
 //! A hub proves who it is with its own permanent key instead of a certificate from an authority, because a computer at
 //! home has no domain name to get one for. Both ends only speak TLS 1.3 with the post-quantum key exchange
-//! X25519MLKEM768, so traffic recorded today stays private even from future quantum computers.
+//! X25519MLKEM768, so traffic recorded today stays private even from future quantum computers. The hub's key is a
+//! post-quantum one too (ML-DSA-65), so a quantum computer cannot pretend to be the hub either.
 
 use std::{
     fmt,
     sync::{Arc, Mutex},
 };
 
+use aws_lc_rs::digest::{SHA256, digest};
 use hub_protocol::HubKey;
-use rcgen::{CertificateParams, DnType, KeyPair};
+use rcgen::{CertificateParams, DnType, KeyPair, PKCS_ML_DSA_65, PublicKeyData};
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, DistinguishedName, Error, ServerConfig, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-    crypto::{CryptoProvider, aws_lc_rs, verify_tls13_signature},
+    crypto::{CryptoProvider, aws_lc_rs as tls, verify_tls13_signature},
     pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
     server::ParsedCertificate,
 };
@@ -36,16 +38,16 @@ pub struct HubIdentity {
 impl HubIdentity {
     /// Creates the secret for a new hub, to be stored and passed to [`HubIdentity::from_secret`].
     pub fn generate_secret() -> Result<Zeroizing<Vec<u8>>, TlsError> {
-        Ok(Zeroizing::new(KeyPair::generate_for(&rcgen::PKCS_ED25519)?.serialize_der()))
+        Ok(Zeroizing::new(KeyPair::generate_for(&PKCS_ML_DSA_65)?.serialize_der()))
     }
 
     pub fn from_secret(pkcs8: &[u8]) -> Result<Self, TlsError> {
         let der = PrivatePkcs8KeyDer::from(pkcs8.to_vec());
-        Ok(Self { pair: KeyPair::from_pkcs8_der_and_sign_algo(&der, &rcgen::PKCS_ED25519)? })
+        Ok(Self { pair: KeyPair::from_pkcs8_der_and_sign_algo(&der, &PKCS_ML_DSA_65)? })
     }
 
     pub fn key(&self) -> HubKey {
-        HubKey(self.pair.public_key_raw().try_into().expect("an Ed25519 public key is 32 bytes"))
+        fingerprint(&self.pair.subject_public_key_info())
     }
 
     /// TLS settings for the hub. The certificate only exists because TLS wants one. Apps look at nothing but its key.
@@ -99,11 +101,11 @@ pub fn client_config(trust: Trust) -> Result<ClientConfig, TlsError> {
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(CryptoProvider {
         cipher_suites: vec![
-            aws_lc_rs::cipher_suite::TLS13_AES_256_GCM_SHA384,
-            aws_lc_rs::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
+            tls::cipher_suite::TLS13_AES_256_GCM_SHA384,
+            tls::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
         ],
-        kx_groups: vec![aws_lc_rs::kx_group::X25519MLKEM768],
-        ..aws_lc_rs::default_provider()
+        kx_groups: vec![tls::kx_group::X25519MLKEM768],
+        ..tls::default_provider()
     })
 }
 
@@ -158,7 +160,7 @@ impl ServerCertVerifier for HubVerifier {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        vec![SignatureScheme::ED25519]
+        vec![SignatureScheme::ML_DSA_65]
     }
 
     fn root_hint_subjects(&self) -> Option<&[DistinguishedName]> {
@@ -166,15 +168,14 @@ impl ServerCertVerifier for HubVerifier {
     }
 }
 
-/// Reads the Ed25519 key out of a hub's certificate.
+/// What apps know the owner of this certificate by.
 fn hub_key(certificate: &CertificateDer<'_>) -> Result<HubKey, Error> {
-    // The fixed bytes every Ed25519 public key starts with (RFC 8410), followed by the 32 bytes of the key.
-    const ED25519_PREFIX: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
-    let info = ParsedCertificate::try_from(certificate)?.subject_public_key_info();
-    info.strip_prefix(&ED25519_PREFIX)
-        .and_then(|key| key.try_into().ok())
-        .map(HubKey)
-        .ok_or_else(|| CertificateError::BadEncoding.into())
+    Ok(fingerprint(&ParsedCertificate::try_from(certificate)?.subject_public_key_info()))
+}
+
+/// `key` is in the form certificates have it in, which says what kind of key it is.
+fn fingerprint(key: &[u8]) -> HubKey {
+    HubKey(digest(&SHA256, key).as_ref().try_into().expect("SHA-256 is 32 bytes"))
 }
 
 #[cfg(test)]

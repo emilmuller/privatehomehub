@@ -1,0 +1,104 @@
+//! Runs a hub with a family in it: Bob, who owns the hub, and Alice, Emma, Leo and Rose. The password of everybody who
+//! has an account is `123`. Whatever happens to its data does not matter.
+//!
+//! It is filled the way people would do it, through `hub-client`. A feature that wants something to show adds a module
+//! next to [`family`] and calls it in [`fill`].
+
+mod family;
+
+use std::{fs, net::SocketAddr, path::Path};
+
+use anyhow::Context;
+use clap::Parser;
+use family::Family;
+use hub_client::protocol::DEFAULT_PORT;
+use hub_server::{Config, Hub};
+use tracing_subscriber::EnvFilter;
+
+/// A hub with a ready-made family in it. Sign in as bob, alice, emma or rose with the password 123.
+#[derive(Parser)]
+#[command(name = "homehub-test-home")]
+struct Arguments {
+    #[command(flatten)]
+    config: Config,
+    /// Start again with a new home. The hub stays the same one for the apps that know it.
+    #[arg(long)]
+    fresh: bool,
+}
+
+/// Marks a folder as one that may be emptied.
+const MARK: &str = "this-is-a-test-home";
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    anyhow::ensure!(
+        cfg!(debug_assertions),
+        "The test home has a password everybody knows. It is for development only."
+    );
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_env("HOMEHUB_LOG").unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn")))
+        .with_target(false)
+        .with_writer(std::io::stderr)
+        .init();
+    let Arguments { mut config, fresh } = Arguments::parse();
+    if config.data.is_none() {
+        config.data =
+            Some(dirs::data_local_dir().context("please set --data")?.join("PrivateHomeHub").join("test-home"));
+    }
+    if config.listen.port() == DEFAULT_PORT && config.listen.ip().is_unspecified() {
+        // With such a password, nobody else on the network should be able to try.
+        config.listen = SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT));
+    }
+    let data = config.data()?;
+    prepare(&data, fresh)?;
+
+    let hub = Hub::start(&config).await?;
+    if let Some(link) = &hub.setup_link {
+        tracing::info!("A family moves in");
+        fill(&Family::move_in(link).await?).await?;
+    }
+    tracing::info!(
+        "The test home is ready on {}. Sign in as bob, alice, emma or rose with the password 123",
+        hub.address
+    );
+    tokio::signal::ctrl_c().await?;
+    tracing::info!("Stopping");
+    hub.stop().await
+}
+
+/// What there is to see. Every feature adds its own.
+async fn fill(_: &Family) -> anyhow::Result<()> {
+    Ok(())
+}
+
+fn prepare(data: &Path, fresh: bool) -> anyhow::Result<()> {
+    let mark = data.join(MARK);
+    if !data.exists() {
+        fs::create_dir_all(data)?;
+        fs::write(&mark, "Everything in this folder can be deleted.\n")?;
+    }
+    anyhow::ensure!(mark.exists(), "{} is not a test home, so I leave it alone", data.display());
+    if fresh {
+        empty(data, &[MARK, "secrets", "postgres", "models"])?;
+        empty(&data.join("postgres"), &["programs"])?;
+    }
+    Ok(())
+}
+
+/// Removes everything in a folder except what a new home keeps: who the hub is, and downloads.
+fn empty(folder: &Path, kept: &[&str]) -> anyhow::Result<()> {
+    if folder.exists() {
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            if !kept.iter().any(|kept| entry.file_name() == *kept) {
+                remove(&entry.path())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn remove(path: &Path) -> anyhow::Result<()> {
+    let removed = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+    removed.with_context(|| format!("{} cannot be removed. Is the test home still running?", path.display()))
+}

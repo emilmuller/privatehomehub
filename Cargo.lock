@@ -4958,9 +4958,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-test-home"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "dirs 7.0.0",
+ "hub-client",
+ "hub-server",
+ "jiff 1.1.1",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "hub-tls"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "hub-protocol",
  "rcgen",
  "rustls",

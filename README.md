@@ -22,6 +22,16 @@ On the same computer the app finds the new hub by itself and lets you set it up.
 
 On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev` and `libfontconfig-dev`. The server refuses to run as root, because PostgreSQL does.
 
+## Try things out
+
+```
+cargo test-home
+```
+
+This runs a hub with a family in it instead: sign in as `bob`, `alice`, `emma` or `rose` with the password `123`. Bob owns the hub. Only this computer can reach it, and its data is separate from a real hub's. Add `--fresh` to start again with a new family; apps keep recognising the hub. With `HOMEHUB_SIGN_IN=bob:123` the app signs in by itself.
+
+A feature that wants something to show adds a module to `crates/hub-test-home`.
+
 ## Look after it
 
 | Task | Command |

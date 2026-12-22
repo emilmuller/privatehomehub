@@ -3,10 +3,10 @@ use std::{fmt, str::FromStr};
 use data_encoding::{BASE32_NOPAD, BASE64URL_NOPAD};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
-/// The permanent Ed25519 public key that identifies a hub.
+/// What identifies a hub: the SHA-256 fingerprint of its permanent public key.
 ///
-/// Apps remember this key instead of trusting a certificate authority. It is a raw Ed25519 key, not a hash of a
-/// certificate, so that it can later double as the address for key based networking between homes.
+/// Apps remember it instead of trusting a certificate authority. Being a fingerprint, it stays short in links and
+/// looks the same whatever kind of key the hub has, so a better kind can replace today's without changing any of that.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HubKey(pub [u8; 32]);
 

@@ -169,7 +169,19 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 ## Security
 
-**The hub's identity** is an Ed25519 key made at the first start. Apps remember this key. They do not trust certificate authorities, because a computer at home has no domain name to get a certificate for. Connections use TLS 1.3 and only the post-quantum key exchange X25519MLKEM768.
+**The hub's identity** is an ML-DSA-65 key made at the first start. Apps remember its fingerprint (SHA-256). They do not trust certificate authorities, because a computer at home has no domain name to get a certificate for. Connections use TLS 1.3 and only the post-quantum key exchange X25519MLKEM768.
+
+**Quantum computers.** What matters most is what could be recorded today and opened later:
+
+| Part | Method | Safe from a quantum computer |
+|---|---|---|
+| Everything between apps and hub | X25519 and ML-KEM-768 together, AES-256 | Yes, both would have to be broken |
+| Proof that the hub is the real one | ML-DSA-65 | Yes |
+| Stored data, account key, backups | AES-256 and other symmetric ciphers | Yes |
+| Password sign-in | OPAQUE on Ristretto255 | Not by itself. It only travels inside the connection above. `opaque-ke` 5 adds ML-KEM; switch when it is released |
+| Proof that a request comes from the device | ECDSA P-256 | Not by itself. It proves something at one moment, so a recording is worthless. Switch when the secure hardware of all platforms can hold ML-DSA keys |
+
+New encryption has to follow the same rule: ML-KEM next to a classic method for exchanging keys, 256 bits for symmetric keys, and a version in the format so that the method can be replaced.
 
 **Signing in** uses OPAQUE (RFC 9807) with Ristretto255, SHA-512 and Argon2id (64 MiB, 3 passes). The hub never sees the password, not even while signing in. Both sides mix the hub's identity and the device's key into the exchange. If somebody sits in between, the identities differ and sign-in fails. That is why an app may connect to an address it has never seen before.
 
@@ -186,7 +198,7 @@ What this does not protect against yet: somebody with full access to the hub's c
 ## Later
 
 - **OAuth and MCP** (spec 2026-07-28, with Client ID Metadata Documents). Their tokens become another way to pass `hub_web::Gate`.
-- **Reaching the hub from outside.** Tailscale works as it is. A Cloudflare tunnel ends the encryption at Cloudflare, so it needs a second layer keyed to the hub's identity. The identity key is also a valid iroh address.
+- **Reaching the hub from outside.** Tailscale works as it is. A Cloudflare tunnel ends the encryption at Cloudflare, so it needs a second layer keyed to the hub's identity.
 - **Sharing with other homes.** A friend's AI may ask ours about one event, a whole calendar or everything of a kind, and people grant and withdraw that access. Everything having an id in `entities` is what makes such grants possible.
 - **Passkeys**, once the hub has a public name.
 - **Keys in secure hardware.** Device keys are P-256 because the hardware of every platform supports that.

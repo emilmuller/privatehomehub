@@ -11,3 +11,5 @@ linker = "rust-lld.exe"
 # not build them again each time somebody switches from one to the other.
 server = "run --bin homehub-server --"
 desktop = "run --bin homehub --"
+# A hub with a family in it to try things with. Add --fresh to start again.
+test-home = "run --bin homehub-test-home --"
