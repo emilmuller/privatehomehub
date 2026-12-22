@@ -516,8 +516,6 @@ impl Painter {
             x6 = width * 0.68,
         ));
         if deep > 90.0 * scale {
-            // The one on the left stands behind the navigation, so it keeps clear of the last two rows there.
-            self.plant(width * 0.042, height - deep * 0.5, 176.0 * scale);
             self.plant(width * 0.965, height - deep * 0.22, 170.0 * scale);
         }
     }

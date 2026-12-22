@@ -62,6 +62,7 @@ pub struct Tile {
     name: SharedString,
     children: Vec<AnyElement>,
     on_click: OnClick,
+    slim: bool,
 }
 
 impl Tile {
@@ -71,7 +72,13 @@ impl Tile {
         name: impl Into<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), name: name.into(), children: Vec::new(), on_click: Rc::new(on_click) }
+        Self { id: id.into(), name: name.into(), children: Vec::new(), on_click: Rc::new(on_click), slim: false }
+    }
+
+    /// Only as high as a line of text and only as wide as what is on it, next to each other.
+    pub fn slim(mut self) -> Self {
+        self.slim = true;
+        self
     }
 }
 
@@ -84,7 +91,8 @@ impl ParentElement for Tile {
 impl RenderOnce for Tile {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
-        let radius = style.metrics.card_radius;
+        const SLIM: Pixels = px(42.);
+        let radius = if self.slim { SLIM / 2. } else { style.metrics.card_radius };
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let hovered = hovered(&self.id, window, cx);
         let lit = *hovered.read(cx);
@@ -99,9 +107,13 @@ impl RenderOnce for Tile {
             .aria_label(self.name)
             .relative()
             .flex()
-            .flex_col()
-            .w_full()
-            .p(px(20.))
+            .map(|this| {
+                if self.slim {
+                    this.items_center().gap(px(9.)).h(SLIM).pl(px(15.)).pr(px(18.))
+                } else {
+                    this.flex_col().w_full().p(px(20.))
+                }
+            })
             .rounded(radius)
             .cursor_pointer()
             .track_focus(&focus.handle)
