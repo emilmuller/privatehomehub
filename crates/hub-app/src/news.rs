@@ -16,20 +16,42 @@ impl Global for TheNews {}
 pub(crate) fn init(cx: &mut App) {
     let news = cx.new(|_| News(None));
     cx.set_global(TheNews(news));
+    cx.set_global(HubIs::default());
 }
+
+/// Whether the hub answers. It can be switched off, or this computer is somewhere without a way to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HubIs {
+    #[default]
+    There,
+    /// The app keeps looking for it, and everything is fetched again when it is back.
+    Away,
+}
+
+impl Global for HubIs {}
 
 impl Account {
     /// Makes this the account that the app works for, and starts to hear what changes on its hub.
     pub fn enter(self, cx: &mut App) {
-        let mut changes = follow(cx, self.session.changes());
+        let mut changes = follow(cx, self.session.changes_and_silences());
         let_go(cx);
         hush(cx);
         cx.set_global(self);
+        cx.set_global(HubIs::There);
         let news = cx.global::<TheNews>().0.clone();
         news.update(cx, |news, cx| {
             news.0 = Some(cx.spawn(async move |this, cx| {
                 while let Some(changed) = changes.recv().await {
-                    if this.update(cx, |_, cx| cx.emit(changed)).is_err() {
+                    let heard = this.update(cx, |_, cx| {
+                        let now = if changed.is_ok() { HubIs::There } else { HubIs::Away };
+                        if *cx.global::<HubIs>() != now {
+                            cx.set_global(now);
+                        }
+                        if let Ok(changed) = changed {
+                            cx.emit(changed);
+                        }
+                    });
+                    if heard.is_err() {
                         return;
                     }
                 }

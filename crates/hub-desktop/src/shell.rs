@@ -1,8 +1,8 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyView, App, Context, Entity, EventEmitter, StyleRefinement, Window, div, px};
-use hub_app::{Account, Destination, Section};
+use hub_app::{Account, Destination, HubIs, Section};
 use hub_ui::{
-    Backdrop, Icon, NavItem, Navigation, Picked, Profile, TitleBar, logo, menu,
+    Backdrop, Icon, Light, NavItem, Navigation, Picked, Profile, TitleBar, logo, menu,
     motion::{ARRIVE, Rise},
     nav_is_narrow, nav_width,
 };
@@ -59,6 +59,13 @@ impl Shell {
         })
         .detach();
         cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
+        // Without the hub, nobody is home.
+        cx.observe_global::<HubIs>(|this, cx| {
+            let there = *cx.global::<HubIs>() == HubIs::There;
+            this.backdrop.update(cx, |backdrop, cx| backdrop.turn_lights(there, cx));
+            cx.notify();
+        })
+        .detach();
         for section in SECTIONS {
             if let Some(start) = section.start.filter(|_| section.is_for_me(cx)) {
                 start(cx);
@@ -160,12 +167,21 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hub = cx.global::<Account>().me.hub.name.clone();
+        let looking = (*cx.global::<HubIs>() == HubIs::Away).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(Light::new("looking", px(10.)).working(true))
+                .child("Your hub does not answer. Looking for it.")
+                .rise("looking", 0)
+        });
         let page = div().size_full().child(self.page.clone()).rise(("page", self.visit), 0);
         div()
             .flex()
             .flex_col()
             .size_full()
-            .child(TitleBar::new().child(logo(px(16.))).child(hub))
+            .child(TitleBar::new().child(logo(px(16.))).child(hub).children(looking))
             .child(
                 div()
                     .flex()

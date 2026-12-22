@@ -19,11 +19,23 @@ impl Session {
         self.events("/live")
     }
 
+    /// The same as [`changes`](Self::changes), and an error every time the hub cannot be reached in between.
+    pub fn changes_and_silences(&self) -> impl Stream<Item = Result<Changed, Error>> + Send + use<> {
+        self.events_and_silences("/live")
+    }
+
     /// Follows a stream of events for as long as this device is signed in, through any number of connections.
     pub(crate) fn events<T: DeserializeOwned + Send + 'static>(
         &self,
         path: &'static str,
     ) -> impl Stream<Item = T> + Send + use<T> {
+        self.events_and_silences(path).filter_map(|event| std::future::ready(event.ok()))
+    }
+
+    fn events_and_silences<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: &'static str,
+    ) -> impl Stream<Item = Result<T, Error>> + Send + use<T> {
         let connections = futures::stream::unfold((self.clone(), 0u32), move |(session, failures)| async move {
             if failures > 0 {
                 tokio::time::sleep(Duration::from_millis(250 << failures.min(6))).await;
@@ -35,12 +47,14 @@ impl Session {
                         Some((next.ok()?, bytes))
                     });
                     let events = bytes.map(Ok::<_, Error>).eventsource().filter_map(|event| {
-                        std::future::ready(event.ok().and_then(|event| serde_json::from_str(&event.data).ok()))
+                        std::future::ready(event.ok().and_then(|event| serde_json::from_str(&event.data).ok()).map(Ok))
                     });
                     Some((events.boxed(), (session, 1)))
                 }
                 Err(error) if error.is_signed_out() => None,
-                Err(_) => Some((futures::stream::empty().boxed(), (session, failures + 1))),
+                Err(error) => {
+                    Some((futures::stream::once(async { Err(error) }).boxed(), (session, failures.saturating_add(1))))
+                }
             }
         });
         connections.flatten().boxed()
