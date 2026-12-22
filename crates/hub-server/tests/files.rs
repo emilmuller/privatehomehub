@@ -210,20 +210,18 @@ async fn ids(session: &Session, text: &str) -> Vec<uuid::Uuid> {
 
 /// Waits until a file has this name in a home database, or is not in it. `None` stands for the shared one.
 async fn entity(hub: &TestHub, user: Option<uuid::Uuid>, id: uuid::Uuid, name: Option<&str>) {
-    let mut home = match user {
-        None => hub.home().await,
-        Some(user) => {
-            let private = hub.running.private_homes().open(user).await.unwrap();
-            private.home.connection().await.unwrap().detach()
-        }
+    let mut home = hub.home().await;
+    let private = match user {
+        None => None,
+        Some(user) => Some(hub.running.private_homes().open(user).await.unwrap()),
     };
     let mut found = None;
     for _ in 0..100 {
-        found = sqlx::query_scalar::<_, String>("select name from entities where id = $1")
-            .bind(id)
-            .fetch_optional(&mut home)
-            .await
-            .unwrap();
+        let name_of = sqlx::query_scalar::<_, String>("select name from entities where id = $1").bind(id);
+        found = match &private {
+            None => name_of.fetch_optional(&mut home).await.unwrap(),
+            Some(private) => name_of.fetch_optional(&mut *private.home.connection().await.unwrap()).await.unwrap(),
+        };
         if found.as_deref() == name {
             return;
         }
