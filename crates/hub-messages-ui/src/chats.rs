@@ -17,7 +17,6 @@ use hub_client::{
     protocol::chats::Writing,
 };
 use hub_ui::Icon;
-use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
@@ -27,13 +26,16 @@ use crate::{
     rows::{Writer, first_name, in_short},
 };
 
-/// Whoever comes back after a longer time sees the numbers on the left. That is enough.
-const NEWS: Duration = Duration::from_secs(60);
+/// How long the chats take to catch up once the hub answers. Whatever comes until then was said earlier, and the numbers
+/// on the left are enough for it.
+const CATCH_UP: Duration = Duration::from_secs(3);
 
 pub struct Chats {
     client: Option<Client>,
     view: View,
     writing: HashMap<Writing, Instant>,
+    /// Since when the hub answers.
+    online_since: Option<Instant>,
     /// The newest message in each chat that somebody was told about in the corner of the screen.
     told: HashMap<Uuid, i64>,
     trouble: Option<SharedString>,
@@ -75,13 +77,24 @@ impl Chats {
             Ok(())
         })
         .detach();
-        Self { client: None, view: View::default(), writing: HashMap::new(), told: HashMap::new(), trouble: None }
+        Self {
+            client: None,
+            view: View::default(),
+            writing: HashMap::new(),
+            online_since: None,
+            told: HashMap::new(),
+            trouble: None,
+        }
     }
 
     fn hear(&mut self, news: News, cx: &mut Context<Self>) {
         match news {
             News::View(view) => {
                 set_badge(MESSAGES.id, view.unread(), cx);
+                match view.online {
+                    true => drop(self.online_since.get_or_insert_with(Instant::now)),
+                    false => self.online_since = None,
+                }
                 view.chats.iter().for_each(|chat| self.tell_about(chat, cx));
                 self.view = view;
             }
@@ -118,7 +131,7 @@ impl Chats {
             return;
         };
         self.told.insert(chat.id, number);
-        let is_news = Timestamp::now().duration_since(last.at).unsigned_abs() < NEWS;
+        let is_news = self.online_since.is_some_and(|since| since.elapsed() > CATCH_UP);
         // Whoever looks at the app sees it there.
         if !is_news || number <= chat.read || cx.active_window().is_some() {
             return;
