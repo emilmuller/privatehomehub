@@ -10,6 +10,10 @@ use crate::{HomeError, Result};
 /// Automatic restore points beyond this many are removed, oldest first. Ones made by people are never removed.
 const KEEP_AUTOMATIC: usize = 14;
 
+/// The same for the ones made before changes by the AI. They are counted apart, so that a busy AI never pushes out the
+/// daily ones.
+const KEEP_BEFORE_AI_CHANGE: usize = 20;
+
 /// Restore points of the home database.
 ///
 /// Each one is a complete copy of the database inside the same PostgreSQL. The facts about it are stored as the copy's
@@ -125,9 +129,7 @@ impl RestorePoints {
         let name = self.copy_name(id);
         self.copy(&mut admin, &self.database, &name).await?;
         describe(&mut admin, &name, &facts).await?;
-        if reason == RestorePointReason::Automatic {
-            self.remove_old(&mut admin).await?;
-        }
+        self.remove_old(&mut admin).await?;
         let points = self.read(&mut admin).await?;
         points.into_iter().map(|(point, _)| point).find(|p| p.id == id).ok_or(HomeError::NoSuchRestorePoint)
     }
@@ -143,6 +145,24 @@ impl RestorePoints {
             return Ok(None);
         }
         self.create("Daily", RestorePointReason::Automatic).await.map(Some)
+    }
+
+    /// Makes a restore point before the AI changes something, unless there is one from the last few minutes.
+    ///
+    /// One change often consists of many small ones. The point before the first of them is the one worth keeping.
+    pub async fn create_before_ai_change(&self, label: &str) -> Result<Option<RestorePoint>> {
+        const SAME_CHANGE: SignedDuration = SignedDuration::from_mins(5);
+        let mut admin = PgConnection::connect_with(&self.admin).await?;
+        let changes = self.changes(&mut admin).await?;
+        let points = self.read(&mut admin).await?;
+        let newest = points.iter().map(|(_, facts)| facts).next();
+        let recent = points.iter().find(|(point, _)| point.reason == RestorePointReason::BeforeAiChange);
+        if newest.is_some_and(|facts| facts.changes == changes)
+            || recent.is_some_and(|(point, _)| Timestamp::now().duration_since(point.created_at) < SAME_CHANGE)
+        {
+            return Ok(None);
+        }
+        self.create(label, RestorePointReason::BeforeAiChange).await.map(Some)
     }
 
     /// Brings back an earlier version. The version it replaces becomes a restore point itself, which is returned.
@@ -218,9 +238,13 @@ impl RestorePoints {
 
     async fn remove_old(&self, admin: &mut PgConnection) -> Result<()> {
         let points = self.read(admin).await?;
-        let automatic = points.iter().filter(|(point, _)| point.reason == RestorePointReason::Automatic);
-        for (point, _) in automatic.skip(KEEP_AUTOMATIC) {
-            drop_database(admin, &self.copy_name(point.id)).await?;
+        for (reason, keep) in [
+            (RestorePointReason::Automatic, KEEP_AUTOMATIC),
+            (RestorePointReason::BeforeAiChange, KEEP_BEFORE_AI_CHANGE),
+        ] {
+            for (point, _) in points.iter().filter(|(point, _)| point.reason == reason).skip(keep) {
+                drop_database(admin, &self.copy_name(point.id)).await?;
+            }
         }
         Ok(())
     }

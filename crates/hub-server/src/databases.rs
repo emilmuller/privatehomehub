@@ -1,13 +1,10 @@
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 use anyhow::Context;
-use hub_home::{Home, RestorePoints};
-use hub_postgres::{Database, Engine};
+use hub_home::{Home, PrivateHomes, RestorePoints};
+use hub_postgres::{AccountDatabases, Database, Engine};
 use hub_vault::Vault;
-use sqlx::{
-    PgPool,
-    postgres::{PgConnectOptions, PgPoolOptions},
-};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
 use crate::{config::Config, secrets::Secrets};
 
@@ -17,6 +14,8 @@ pub struct Databases {
     pub vault: Vault,
     pub home: Home,
     pub restore_points: RestorePoints,
+    pub accounts: AccountDatabases,
+    pub private_homes: PrivateHomes,
 }
 
 impl Databases {
@@ -32,7 +31,14 @@ impl Databases {
             }
         };
         match Self::prepare(&admin, secrets).await {
-            Ok((vault, home, restore_points)) => Ok(Self { engine, vault, home, restore_points }),
+            Ok((vault, home, restore_points)) => {
+                let secrets = secrets.clone();
+                let accounts = AccountDatabases::new(admin, move |role| {
+                    secrets.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
+                });
+                let private_homes = PrivateHomes::new(accounts.clone());
+                Ok(Self { engine, vault, home, restore_points, accounts, private_homes })
+            }
             Err(error) => {
                 if let Some(engine) = engine {
                     engine.stop().await?;
@@ -60,8 +66,8 @@ impl Databases {
 
         let restore_points = RestorePoints::new(admin.clone(), &home);
         restore_points.clean_up().await?;
-        let vault = Vault::open(pool(&vault, admin), &default_hub_name()).await?;
-        let home = Home::open(pool(&home, admin)).await?;
+        let vault = Vault::open(vault.pool(admin), &default_hub_name()).await?;
+        let home = Home::open(home.pool(admin)).await?;
         Ok((vault, home, restore_points))
     }
 
@@ -71,13 +77,6 @@ impl Databases {
             None => Ok(()),
         }
     }
-}
-
-fn pool(database: &Database<'_>, admin: &PgConnectOptions) -> PgPool {
-    PgPoolOptions::new()
-        .max_connections(database.max_connections - 4) // Leaves room for commands run next to the server.
-        .acquire_timeout(Duration::from_secs(15))
-        .connect_lazy_with(database.options(admin))
 }
 
 fn default_hub_name() -> String {

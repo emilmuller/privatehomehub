@@ -13,6 +13,7 @@ use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
+use hub_home::{PrivateHomes, RestorePoints};
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
 use hub_vault::VaultError;
 use hub_web::Gate;
@@ -82,9 +83,17 @@ impl Hub {
             setup_link,
             handle,
             server: tokio::spawn(server),
-            schedule: tokio::spawn(automatic_restore_points(databases.restore_points.clone())),
+            schedule: tokio::spawn(automatic_restore_points(
+                databases.restore_points.clone(),
+                databases.private_homes.clone(),
+            )),
             databases,
         })
+    }
+
+    /// The private databases of the people on this hub.
+    pub fn private_homes(&self) -> &PrivateHomes {
+        &self.databases.private_homes
     }
 
     /// Lets running requests finish, then closes the databases.
@@ -123,14 +132,17 @@ fn write_private(path: &PathBuf, text: &str) -> io::Result<()> {
 }
 
 /// Checks every hour, because a computer at home is not always on when the day is over.
-async fn automatic_restore_points(points: hub_home::RestorePoints) {
+async fn automatic_restore_points(shared: RestorePoints, private: PrivateHomes) {
     let mut hours = tokio::time::interval(Duration::from_secs(60 * 60));
     loop {
         hours.tick().await;
-        match points.create_if_due(SignedDuration::from_hours(24)).await {
-            Ok(Some(_)) => tracing::info!("Made the daily restore point"),
-            Ok(None) => {}
-            Err(error) => tracing::error!("The daily restore point failed: {error}"),
+        let private = private.opened().into_iter().map(|home| home.restore_points);
+        for points in std::iter::once(shared.clone()).chain(private) {
+            match points.create_if_due(SignedDuration::from_hours(24)).await {
+                Ok(Some(_)) => tracing::info!("Made a daily restore point"),
+                Ok(None) => {}
+                Err(error) => tracing::error!("A daily restore point failed: {error}"),
+            }
         }
     }
 }

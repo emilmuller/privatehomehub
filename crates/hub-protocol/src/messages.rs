@@ -170,6 +170,8 @@ pub enum RestorePointReason {
     Manual,
     /// The version that was replaced when an older restore point was brought back.
     BeforeRestore,
+    /// Made by the hub just before the AI changed something that may be hard to undo.
+    BeforeAiChange,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

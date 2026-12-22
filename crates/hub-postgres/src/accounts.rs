@@ -1,0 +1,63 @@
+use std::sync::Arc;
+
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
+use uuid::Uuid;
+
+use crate::Database;
+
+/// Creates and opens databases that belong to one account each, and can do nothing else.
+///
+/// This keeps the administrator's rights in here. Code that works for a person, above all the AI's tools, only gets
+/// connections with the role of that person's database. PostgreSQL then refuses everything that belongs to others.
+#[derive(Clone)]
+pub struct AccountDatabases {
+    admin: PgConnectOptions,
+    password: Arc<Password>,
+}
+
+type Password = dyn Fn(&str) -> sqlx::Result<String> + Send + Sync;
+
+/// A family is small, but everyone has several of these databases and they share PostgreSQL's connections.
+const CONNECTIONS: u32 = 12;
+
+impl AccountDatabases {
+    /// `password` returns the lasting password of a role, making one up when it is new.
+    pub fn new(
+        admin: PgConnectOptions,
+        password: impl Fn(&str) -> sqlx::Result<String> + Send + Sync + 'static,
+    ) -> Self {
+        Self { admin, password: Arc::new(password) }
+    }
+
+    /// Makes sure the account's database for `purpose` exists and connects to it.
+    pub async fn open(&self, purpose: &str, user: Uuid) -> sqlx::Result<PgPool> {
+        self.with_database(purpose, user, async |database, admin| Ok(database.pool(admin))).await
+    }
+
+    /// For parts of the hub that also make restore points. Never hand the second argument on.
+    pub async fn with_database<T, E: From<sqlx::Error>>(
+        &self,
+        purpose: &str,
+        user: Uuid,
+        work: impl AsyncFnOnce(&Database<'_>, &PgConnectOptions) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let name = name(purpose, user);
+        let password = (self.password)(&name)?;
+        let database = Database { name: &name, role: &name, password: &password, max_connections: CONNECTIONS };
+        let admin = PgPoolOptions::new().max_connections(1).connect_with(self.admin.clone()).await?;
+        database.ensure(&admin).await?;
+        admin.close().await;
+        work(&database, &self.admin).await
+    }
+}
+
+/// PostgreSQL cuts names after 63 characters, and restore points add 41 to this one. The end of a UUID is random.
+fn name(purpose: &str, user: Uuid) -> String {
+    let id = user.simple().to_string();
+    let name = format!("{purpose}_{}", &id[id.len() - 14..]);
+    debug_assert!(name.len() <= 22, "{purpose} is too long");
+    name
+}

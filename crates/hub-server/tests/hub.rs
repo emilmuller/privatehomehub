@@ -208,6 +208,70 @@ async fn restore_points_bring_back_people_but_never_touch_accounts() {
     hub.running.stop().await.unwrap();
 }
 
+#[tokio::test]
+async fn private_databases_are_out_of_reach_for_everyone_else() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    let homes = hub.running.private_homes();
+    let (emils, annas) = tokio::join!(homes.open(emil), homes.open(anna));
+    let (emils, annas) = (emils.unwrap(), annas.unwrap());
+    let mut connection = emils.home.connection().await.unwrap();
+    sqlx::raw_sql("create table diary (entry text); insert into diary values ('secret')")
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+
+    // Anna's role with Anna's password, and the shared one, are refused by Emil's database.
+    let name = |user: uuid::Uuid| format!("private_{}", &user.simple().to_string()[18..]);
+    let shared = ai_role(hub.folder.path());
+    let password = std::fs::read_to_string(hub.folder.path().join(format!("secrets/database-{}", name(anna)))).unwrap();
+    let annas_role = shared.clone().username(&name(anna)).password(&password);
+    connect(&annas_role.clone().database(&name(anna))).await;
+    for role in [&annas_role, &shared] {
+        let error = PgConnection::connect_with(&role.clone().database(&name(emil))).await.unwrap_err();
+        assert!(error.to_string().contains("permission denied for database"), "{error}");
+    }
+    assert!(PgConnection::connect_with(&annas_role.database("home")).await.is_err());
+
+    // What the shared role runs is not shown to others with the same role, which are the AIs of other people.
+    let mut one = connect(&shared.clone().database("home")).await;
+    let mut other = connect(&shared.database("home")).await;
+    sqlx::raw_sql("select 'something private'").execute(&mut one).await.unwrap();
+    let seen: Vec<Option<String>> = sqlx::query_scalar("select query from pg_stat_activity where datname = 'home'")
+        .fetch_all(&mut other)
+        .await
+        .unwrap();
+    assert!(!seen.iter().flatten().any(|query| query.contains("something private")), "{seen:?}");
+
+    // Private databases have restore points of their own, also just before the AI changes something.
+    drop(connection);
+    let point = emils.restore_points.create_before_ai_change("Before a big change").await.unwrap().unwrap();
+    assert_eq!(point.reason, RestorePointReason::BeforeAiChange);
+    assert!(emils.restore_points.create_before_ai_change("Right after it").await.unwrap().is_none());
+    assert!(annas.restore_points.list().await.unwrap().is_empty());
+    sqlx::raw_sql("drop table diary").execute(&mut *emils.home.connection().await.unwrap()).await.unwrap();
+    emils.restore_points.restore(point.id).await.unwrap();
+    let diary: String = sqlx::query_scalar("select entry from diary")
+        .fetch_one(&mut *emils.home.connection().await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(diary, "secret");
+    hub.running.stop().await.unwrap();
+}
+
+/// The hub makes its first restore point right after starting, and nobody can connect for that moment.
+async fn connect(options: &PgConnectOptions) -> PgConnection {
+    for _ in 0..100 {
+        match PgConnection::connect_with(options).await {
+            Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("55000") => {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            other => return other.unwrap(),
+        }
+    }
+    panic!("the database stays closed");
+}
+
 /// The connection the AI will use, put together from the hub's files.
 fn ai_role(data: &Path) -> PgConnectOptions {
     let config = std::fs::read_to_string(data.join("postgres/data-19/hub.conf")).unwrap();

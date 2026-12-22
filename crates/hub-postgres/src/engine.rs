@@ -110,11 +110,14 @@ impl Engine {
 
     async fn launch(&mut self) -> anyhow::Result<u16> {
         let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port();
+        // track_activities would show statements to everyone with the same role. The AIs of all people share the one of
+        // the home database, and a statement can contain something private.
         let config = format!(
             "listen_addresses = '127.0.0.1'\n\
              port = {port}\n\
              unix_socket_directories = ''\n\
-             max_connections = 60\n\
+             max_connections = 200\n\
+             track_activities = off\n\
              shared_buffers = '256MB'\n\
              password_encryption = 'scram-sha-256'\n"
         );

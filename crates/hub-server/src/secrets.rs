@@ -9,6 +9,7 @@ use hub_crypto::{password::PasswordServer, secret::new_secret};
 use hub_tls::HubIdentity;
 
 /// The hub's own secrets, one file each. Created on first use.
+#[derive(Clone)]
 pub struct Secrets {
     folder: PathBuf,
 }

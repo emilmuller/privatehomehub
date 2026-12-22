@@ -52,13 +52,14 @@ Rules:
 - The administrator role only connects to the `postgres` database, never to `home` or a copy of it. Code left there could otherwise run with full rights.
 - Get connections to `home` from `Home::connection()`. It waits while a restore point is being made.
 - Migrations of `home` meet tables that may have changed on their own, so they check before they change.
-- Something private to one person never goes into `home`, because everyone's AI can read `home`. It belongs in a database of its own for that person, with its own role. The AI then gets the connection of the person it works for and no other, so PostgreSQL enforces the privacy and not a prompt. `Home` and `RestorePoints` work on such a database as they are.
+- Something private to one person never goes into `home`, because everyone's AI can read `home`. It belongs into that person's own database, which `hub_home::PrivateHomes::open` creates on first use and which looks and behaves like `home`. The AI then gets the connection of the person it works for and no other, so PostgreSQL enforces the privacy and not a prompt.
+- `PrivateHomes` can open everyone's database. Pass on the `PrivateHome` of one account, never the whole thing. The administrator's rights stay inside `hub_postgres::AccountDatabases`.
 
 ### Restore points
 
 A restore point is a copy of the database inside PostgreSQL, made with `create database ... template`. Its label and date are stored as the comment of the copy, so there is no list that could disagree with it. Going back copies the restore point first and then swaps the names in one transaction. The replaced version becomes a restore point too.
 
-The hub makes one a day if something changed and keeps the last 14. Restore points made by people stay until somebody removes them.
+The hub makes one a day if something changed and keeps the last 14. It also makes one before the AI does something that is hard to undo and keeps the last 20 of those. Restore points made by people stay until somebody removes them.
 
 ## Files
 

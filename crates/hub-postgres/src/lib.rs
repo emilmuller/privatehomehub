@@ -4,9 +4,11 @@
 //! a fixed PostgreSQL version once, checks it against a known fingerprint, keeps its data next to the hub's own files
 //! and starts and stops it together with the hub. It only listens on this computer.
 
+mod accounts;
 mod engine;
 mod install;
 mod provision;
 
+pub use accounts::AccountDatabases;
 pub use engine::Engine;
 pub use provision::{Database, quote_name, quote_text};

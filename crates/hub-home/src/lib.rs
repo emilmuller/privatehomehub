@@ -3,14 +3,16 @@
 //! It belongs to the AI, which may reshape it. Two things keep that safe: [`restore`] can bring back an earlier
 //! version, and the server depends on as little of the shape as possible.
 
+mod private;
 mod restore;
 
+pub use private::{PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
 
 use std::time::Duration;
 
 use hub_protocol::Person;
-use sqlx::{Acquire, PgPool, Postgres, pool::PoolConnection};
+use sqlx::{Acquire, PgConnection, PgPool, Postgres, pool::PoolConnection};
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -64,11 +66,17 @@ impl Home {
     /// The parts the server needs that are gone, such as `people.id`. Check this after changing the structure and
     /// bring back a restore point if it is not empty.
     pub async fn missing_parts(&self) -> Result<Vec<String>> {
+        self.missing_parts_seen_by(&mut *self.connection().await?).await
+    }
+
+    /// Like [`missing_parts`](Self::missing_parts), but inside a transaction it also sees changes that are not
+    /// committed yet, so that a bad one can still be taken back.
+    pub async fn missing_parts_seen_by(&self, connection: &mut PgConnection) -> Result<Vec<String>> {
         let found: Vec<(String, String, String)> = sqlx::query_as(
             "select table_name::text, column_name::text, data_type::text from information_schema.columns
              where table_schema = 'public'",
         )
-        .fetch_all(&mut *self.connection().await?)
+        .fetch_all(connection)
         .await?;
         Ok(NEEDED
             .iter()

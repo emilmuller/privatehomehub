@@ -1,4 +1,9 @@
-use sqlx::{AssertSqlSafe, PgPool, postgres::PgConnectOptions};
+use std::time::Duration;
+
+use sqlx::{
+    AssertSqlSafe, PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 
 /// A database with a role of its own that can do anything inside it and nothing outside.
 pub struct Database<'a> {
@@ -43,6 +48,15 @@ impl Database<'_> {
         // By default every role may connect to these two.
         run(admin, "revoke connect on database postgres from public".into()).await?;
         run(admin, "revoke connect on database template1 from public".into()).await
+    }
+
+    /// Connections as this role, opened when they are needed and closed again when nobody uses them.
+    pub fn pool(&self, admin: &PgConnectOptions) -> PgPool {
+        PgPoolOptions::new()
+            .max_connections(self.max_connections - 4) // Leaves room for commands run next to the server.
+            .acquire_timeout(Duration::from_secs(15))
+            .idle_timeout(Duration::from_secs(60))
+            .connect_lazy_with(self.options(admin))
     }
 
     /// Settings to connect as this role.
