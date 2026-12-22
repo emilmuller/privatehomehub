@@ -13,6 +13,7 @@ clap.workspace = true
 futures.workspace = true
 hub-ai.workspace = true
 hub-client.workspace = true
+hub-screens.workspace = true
 hub-server.workspace = true
 jiff.workspace = true
 serde.workspace = true
