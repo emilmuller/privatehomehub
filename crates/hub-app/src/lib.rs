@@ -4,14 +4,17 @@
 //! - [`online`] runs a call to the hub and brings the answer back to the user interface.
 //! - [`Loaded`] is something that comes from the hub and may still be on its way.
 //! - [`Account`] is who is signed in.
+//! - [`Section`] is a place to go in the app. Every feature exports one.
 //! - [`words`] says things the way the whole app says them.
 
 mod loaded;
 mod online;
+mod section;
 pub mod words;
 
 pub use loaded::Loaded;
 pub use online::{Online, online};
+pub use section::{Destination, Section, go_to};
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};
 use hub_client::{Error, Session, protocol::Me};
@@ -48,4 +51,5 @@ pub fn failure(error: &Error, cx: &mut App) -> SharedString {
 pub fn init(cx: &mut App) {
     cx.set_global(Online::start());
     cx.set_global(SignedOut::default());
+    cx.set_global(Destination::default());
 }

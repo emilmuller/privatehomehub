@@ -2,17 +2,23 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Window, div, px};
 use hub_app::{
-    Account, Loaded, failure, online,
+    Account, Loaded, Section, failure, online,
     words::{ago, capital, size},
 };
 use hub_client::{
     Error, Session,
     protocol::{RestorePoint, RestorePointReason},
 };
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, PAGE_WIDTH, StyledText, Tone, page, row};
 use uuid::Uuid;
 
-use super::{PAGE_WIDTH, page, row};
+pub const RESTORE_POINTS: Section = Section {
+    id: "restore-points",
+    name: "Restore points",
+    icon: Icon::History,
+    owner_only: true,
+    open: |window, cx| cx.new(|cx| RestorePoints::new(window, cx)).into(),
+};
 
 /// Copies of everything the AI may change, to go back to when it made a mistake.
 pub struct RestorePoints {

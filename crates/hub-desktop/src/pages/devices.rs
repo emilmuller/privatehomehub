@@ -1,11 +1,17 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online, words::ago};
+use hub_app::{Account, Loaded, Section, failure, online, words::ago};
 use hub_client::protocol::Device;
-use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, Tone};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, PAGE_WIDTH, Tone, page, row};
 use uuid::Uuid;
 
-use super::{PAGE_WIDTH, page, row};
+pub const DEVICES: Section = Section {
+    id: "devices",
+    name: "Your devices",
+    icon: Icon::Devices,
+    owner_only: false,
+    open: |_, cx| cx.new(|cx| Devices::new(cx)).into(),
+};
 
 /// Every place where the user is signed in, and a way to end it.
 pub struct Devices {

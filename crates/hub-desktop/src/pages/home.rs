@@ -1,15 +1,23 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, EventEmitter, Window, div, px, white};
+use gpui_kit::{Context, Entity, Window, div, px, white};
 use hub_app::{
-    Account, Loaded,
+    Account, Loaded, Section, go_to,
     words::{ago, capital},
 };
 use hub_client::protocol::{Device, PersonSummary, RestorePoint, Role};
-use hub_ui::{ActiveStyle, Avatar, Button, Card, House, Icon, StyledText};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, House, Icon, PAGE_WIDTH, StyledText};
 use jiff::ZonedDateTime;
 
-use super::PAGE_WIDTH;
-use crate::{hub_details::hub_details, shell::Place};
+use super::{DEVICES, PEOPLE, RESTORE_POINTS};
+use crate::hub_details::hub_details;
+
+pub const HOME: Section = Section {
+    id: "home",
+    name: "Home",
+    icon: Icon::Home,
+    owner_only: false,
+    open: |_, cx| cx.new(|cx| Home::new(cx)).into(),
+};
 
 /// Where you land: a warm welcome and how the home is doing.
 pub struct Home {
@@ -20,11 +28,8 @@ pub struct Home {
     shows_details: bool,
 }
 
-/// Emitted when somebody wants to see more of something.
-impl EventEmitter<Place> for Home {}
-
 impl Home {
-    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(cx: &mut Context<Self>) -> Self {
         let Account { session, me } = cx.global::<Account>().clone();
         let calls = (session.clone(), session.clone(), session);
         Loaded::fetch(cx, |this: &mut Self| &mut this.people, async move { calls.0.people().await });
@@ -86,7 +91,7 @@ impl Home {
 
     fn people(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        self.tile(Icon::People, "People", Place::People, cx).child(self.people.show(cx, |people| {
+        self.tile(PEOPLE, cx).child(self.people.show(cx, |people| {
             let count = people.len();
             let words = match count {
                 1 => "Only you so far. Invite the others at home.".to_owned(),
@@ -106,7 +111,7 @@ impl Home {
 
     fn devices(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        self.tile(Icon::Devices, "Your devices", Place::Devices, cx).child(self.devices.show(cx, |devices| {
+        self.tile(DEVICES, cx).child(self.devices.show(cx, |devices| {
             let this_one = devices.iter().find(|device| device.current).map(|device| device.name.clone());
             let words = match devices.len() {
                 1 => "Signed in on this device only".to_owned(),
@@ -124,31 +129,28 @@ impl Home {
 
     fn restore_points(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        self.tile(Icon::History, "Restore points", Place::RestorePoints, cx).child(self.restore_points.show(
-            cx,
-            |points| {
-                let newest = points.iter().map(|point| point.created_at).max();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .text_subtitle(&style)
-                            .truncate()
-                            .child(newest.map_or("None yet".to_owned(), |moment| capital(&ago(moment)))),
-                    )
-                    .child(div().text_caption(&style).child(match points.len() {
-                        1 => "1 point to go back to".to_owned(),
-                        count => format!("{count} points to go back to"),
-                    }))
-                    .into_any_element()
-            },
-        ))
+        self.tile(RESTORE_POINTS, cx).child(self.restore_points.show(cx, |points| {
+            let newest = points.iter().map(|point| point.created_at).max();
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_subtitle(&style)
+                        .truncate()
+                        .child(newest.map_or("None yet".to_owned(), |moment| capital(&ago(moment)))),
+                )
+                .child(div().text_caption(&style).child(match points.len() {
+                    1 => "1 point to go back to".to_owned(),
+                    count => format!("{count} points to go back to"),
+                }))
+                .into_any_element()
+        }))
     }
 
     /// A card that leads somewhere.
-    fn tile(&self, icon: Icon, title: &'static str, place: Place, cx: &mut Context<Self>) -> gpui_kit::Div {
+    fn tile(&self, section: Section, cx: &mut Context<Self>) -> gpui_kit::Div {
         let style = cx.style();
         div()
             .flex()
@@ -167,11 +169,11 @@ impl Home {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(icon.size(px(16.)).text_color(style.colors.accent_text))
-                    .child(div().flex_1().text_strong(&style).child(title))
+                    .child(section.icon.size(px(16.)).text_color(style.colors.accent_text))
+                    .child(div().flex_1().text_strong(&style).child(section.name))
                     .child(
-                        Button::icon_only(title, Icon::Forward, format!("Open {title}"))
-                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(place))),
+                        Button::icon_only(section.id, Icon::Forward, format!("Open {}", section.name))
+                            .on_click(move |_, _, cx| go_to(section.id, cx)),
                     ),
             )
     }

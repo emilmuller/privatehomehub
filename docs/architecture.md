@@ -6,8 +6,10 @@ Every arrow points to something that changes less often, so a change rebuilds li
 
 ```mermaid
 flowchart LR
-    desktop[hub-desktop] --> ui[hub-ui]
-    desktop --> client[hub-client]
+    desktop[hub-desktop] --> screens[screens of features]
+    screens --> app[hub-app]
+    app --> ui[hub-ui]
+    app --> client[hub-client]
     client --> tls[hub-tls]
     client --> crypto[hub-crypto]
     server[hub-server] --> web[hub-web]
@@ -44,13 +46,26 @@ flowchart LR
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-server` | Puts the server together |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
-| `hub-ui` | The look of the app on Windows, Mac and Linux |
+| `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls and the house |
+| `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-desktop` | The desktop app |
 
 ### Adding a feature
 
 Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes its state and returns an axum `Router`. It uses the `SignedIn` and `Owner` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities.
+
+### Adding a screen
+
+A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`: an id, a name, an icon, and a function that makes the page, which is any GPUI view. `SECTIONS` in `hub-desktop/src/shell.rs` lists it. That line is all the app itself has to know.
+
+- `Account::session(cx)` gives the page its `Session`.
+- `online(cx, call)` runs a call to the hub on tokio and returns a GPUI task with the answer. `Loaded::fetch` does the same and puts the answer in the page, and `Loaded::show` draws it, the wait for it, or what went wrong.
+- `failure(&error, cx)` turns an error into words and notices when the user was signed out. `words` also has dates and sizes.
+- `cx.style()` has the colours, sizes and fonts of the platform. Use them and the controls in `hub-ui` instead of your own, and add what is missing there, so that it exists once and suits Windows, macOS and GNOME.
+- `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
+
+`HUB_STYLE=windows HUB_THEME=light cargo desktop` shows the app as it looks elsewhere.
 
 ## Databases
 

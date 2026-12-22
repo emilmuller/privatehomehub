@@ -3,12 +3,18 @@ use std::time::Duration;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{ClipboardItem, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online, words::until};
+use hub_app::{Account, Loaded, Section, failure, online, words::until};
 use hub_client::protocol::{InviteCreated, PersonSummary, Role, clean_name};
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Field, Icon, Notice, StyledText, Tone};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Field, Icon, Notice, PAGE_WIDTH, StyledText, Tone, page, row};
 use uuid::Uuid;
 
-use super::{PAGE_WIDTH, page, row};
+pub const PEOPLE: Section = Section {
+    id: "people",
+    name: "People",
+    icon: Icon::People,
+    owner_only: false,
+    open: |window, cx| cx.new(|cx| People::new(window, cx)).into(),
+};
 
 /// Everybody the hub knows. Some have an account, some are just remembered.
 pub struct People {
