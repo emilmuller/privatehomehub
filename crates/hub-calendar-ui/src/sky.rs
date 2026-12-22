@@ -195,8 +195,8 @@ impl Moon {
         let side = if (self.phase < 0.5) != self.turned { 1. } else { -1. };
         let bulge = (self.phase as f32 * TAU).cos();
         let half = |step: usize| (step as f32 / steps as f32 * TAU / 2.).sin_cos();
-        let outer = (0..=steps).map(|step| half(step)).map(|(sin, cos)| (side * sin, -cos));
-        let inner = (0..=steps).rev().map(|step| half(step)).map(|(sin, cos)| (side * bulge * sin, -cos));
+        let outer = (0..=steps).map(&half).map(|(sin, cos)| (side * sin, -cos));
+        let inner = (0..=steps).rev().map(half).map(|(sin, cos)| (side * bulge * sin, -cos));
         outer.chain(inner).collect()
     }
 
