@@ -110,6 +110,21 @@ const DAY_REMINDERS: [(&str, Option<i32>); 5] = [
     ("A week before", Some(7 * 24 * 60 - 9 * 60)),
 ];
 
+/// Such as `30 minutes before`. Other calendar programs know more kinds than the form has.
+pub fn reminder(minutes: i32, whole_days: bool) -> String {
+    let known: &[(&str, Option<i32>)] = if whole_days { &DAY_REMINDERS } else { &REMINDERS };
+    if let Some((name, _)) = known.iter().find(|(_, known)| *known == Some(minutes)) {
+        return (*name).into();
+    }
+    let side = if minutes < 0 { "after it starts" } else { "before" };
+    let (count, unit) = match minutes.abs() {
+        minutes if minutes % (24 * 60) == 0 => (minutes / (24 * 60), "day"),
+        minutes if minutes % 60 == 0 => (minutes / 60, "hour"),
+        minutes => (minutes, "minute"),
+    };
+    format!("{count} {unit}{} {side}", if count == 1 { "" } else { "s" })
+}
+
 impl Editor {
     pub fn open(
         details: EventDetails,

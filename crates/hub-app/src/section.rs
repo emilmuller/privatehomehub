@@ -25,11 +25,12 @@ pub struct Section {
     pub owner_only: bool,
     pub setting: bool,
     pub glance: Option<Open>,
+    pub start: Option<fn(&mut App)>,
 }
 
 impl Section {
     pub const fn new(id: &'static str, name: &'static str, icon: Icon, open: Open) -> Self {
-        Self { id, name, icon, open, owner_only: false, setting: false, glance: None }
+        Self { id, name, icon, open, owner_only: false, setting: false, glance: None, start: None }
     }
 
     /// Only for whoever runs the hub. The hub checks this too, so it only keeps the list tidy.
@@ -48,6 +49,13 @@ impl Section {
     /// is room for about 240 by 80 pixels. Large words are `text_subtitle`, small ones `text_caption`.
     pub const fn glance(mut self, glance: Open) -> Self {
         self.glance = Some(glance);
+        self
+    }
+
+    /// What it does as soon as somebody signs in, without being opened, such as reminding them of things. Something has
+    /// to [`keep`](crate::keep) it, and it ends when they leave.
+    pub const fn starts(mut self, start: fn(&mut App)) -> Self {
+        self.start = Some(start);
         self
     }
 

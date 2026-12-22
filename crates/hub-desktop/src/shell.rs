@@ -57,6 +57,11 @@ impl Shell {
         })
         .detach();
         cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
+        for section in SECTIONS {
+            if let Some(start) = section.start.filter(|_| section.is_for_me(cx)) {
+                start(cx);
+            }
+        }
         let first = &SECTIONS[0];
         let page = (first.open)(window, cx);
         Self { section: first, before: first, page, visit: 0, backdrop, people: remember::people() }

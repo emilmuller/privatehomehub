@@ -131,9 +131,7 @@ impl Render for Next {
         let (title, text): (SharedString, String) = match &found {
             Some(found) => {
                 let when = when(&found.occurrence, now.timestamp(), now.time_zone());
-                let mut letters = when.chars();
-                let when = letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect();
-                (found.occurrence.title.clone().into(), when)
+                (found.occurrence.title.clone().into(), words::capital(&when))
             }
             None if self.known.ready().is_some() => {
                 ("Nothing planned".into(), "The next two weeks are all yours".into())
@@ -165,26 +163,25 @@ impl Render for Next {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    #[test]
-    fn says_when_the_way_people_do() {
+    pub fn event(start: &str, end: &str) -> Occurrence {
         let zone = TimeZone::get("Europe/Paris").unwrap();
-        let at = |time: &str| time.parse::<Timestamp>().unwrap();
-        let event = |start: &str, end: &str| Occurrence {
+        let (starts_at, ends_at): (Timestamp, Timestamp) = (start.parse().unwrap(), end.parse().unwrap());
+        Occurrence {
             calendar: Default::default(),
             event: None,
             original: None,
             title: "Dentist".into(),
             when: When::Times {
-                start: zone.to_datetime(at(start)),
-                end: zone.to_datetime(at(end)),
+                start: zone.to_datetime(starts_at),
+                end: zone.to_datetime(ends_at),
                 time_zone: "Europe/Paris".into(),
                 end_time_zone: None,
             },
-            starts_at: at(start),
-            ends_at: at(end),
+            starts_at,
+            ends_at,
             moment: None,
             location: String::new(),
             color: None,
@@ -192,7 +189,13 @@ mod tests {
             status: EventStatus::Confirmed,
             people: vec![],
             reminders: vec![],
-        };
+        }
+    }
+
+    #[test]
+    fn says_when_the_way_people_do() {
+        let zone = TimeZone::get("Europe/Paris").unwrap();
+        let at = |time: &str| time.parse::<Timestamp>().unwrap();
         let now = at("2026-12-22T09:00:00Z");
         let dentist = event("2026-12-22T09:20:00Z", "2026-12-22T10:00:00Z");
         assert_eq!(when(&dentist, now, &zone), "in 20 minutes");

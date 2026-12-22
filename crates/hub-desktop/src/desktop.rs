@@ -40,6 +40,7 @@ pub enum Going {
 
 impl Desktop {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        hub_app::set_window(window, cx);
         let mut subscriptions = Vec::from(Style::follow_system(window, cx));
         subscriptions.push(cx.observe_global_in::<SignedOut>(window, |this, window, cx| {
             let signed_out = std::mem::take(&mut cx.global_mut::<SignedOut>().0);

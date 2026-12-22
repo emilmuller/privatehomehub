@@ -8,12 +8,14 @@
 //! - [`Account`] is who is signed in.
 //! - [`HomeLocation`] is where the family lives.
 //! - [`Section`] is a place to go in the app. Every feature exports one.
+//! - [`nudge`] gets somebody's attention, also when they are busy with something else.
 //! - [`words`] says things the way the whole app says them.
 
 mod facts;
 mod kept;
 mod loaded;
 mod news;
+mod nudge;
 mod online;
 mod section;
 pub mod words;
@@ -22,10 +24,11 @@ pub use facts::HomeLocation;
 pub use kept::{keep, let_go};
 pub use loaded::Loaded;
 pub use news::on_change;
+pub use nudge::{Nudge, nudge, nudges, take_back};
 pub use online::{Online, follow, online};
 pub use section::{Destination, Section, go_to};
 
-use gpui_kit::{App, BorrowAppContext, Global, SharedString};
+use gpui_kit::{App, BorrowAppContext, Global, SharedString, Window};
 use hub_client::{Error, Session, protocol::Me};
 
 /// Who is signed in, for as long as the main part of the app is open.
@@ -57,10 +60,16 @@ pub fn failure(error: &Error, cx: &mut App) -> SharedString {
     words::explain(error)
 }
 
+/// The window of the app, which comes to the front when somebody follows a [`nudge`].
+pub fn set_window(window: &Window, cx: &mut App) {
+    cx.set_global(nudge::AppWindow(Some(window.window_handle())));
+}
+
 pub fn init(cx: &mut App) {
     cx.set_global(Online::start());
     cx.set_global(SignedOut::default());
     cx.set_global(Destination::default());
     cx.set_global(HomeLocation::default());
+    cx.set_global(nudge::AppWindow(None));
     news::init(cx);
 }

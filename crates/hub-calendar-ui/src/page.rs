@@ -111,6 +111,17 @@ pub struct CalendarPage {
     _clock: Task<()>,
 }
 
+/// An occurrence that somebody wants to see from elsewhere in the app. The page takes it.
+#[derive(Default)]
+struct Wanted(Option<Occurrence>);
+
+impl Global for Wanted {}
+
+/// Shows an occurrence as soon as the page is there and knows its calendars.
+pub fn show_soon(occurrence: Occurrence, cx: &mut App) {
+    cx.set_global(Wanted(Some(occurrence)));
+}
+
 impl CalendarPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         bind_keys(cx);
@@ -139,9 +150,11 @@ impl CalendarPage {
                 }
             }
         });
+        let wanted = cx.default_global::<Wanted>().0.as_ref().map(|occurrence| occurrence.when.start().date());
+        let day = wanted.unwrap_or(now.date());
         let mut page = Self {
             view: kept.view,
-            day: now.date(),
+            day,
             today: now.date(),
             now: now.datetime(),
             zone: now.time_zone().clone(),
@@ -150,7 +163,7 @@ impl CalendarPage {
             occurrences: Rc::default(),
             hidden: kept.hidden,
             only: kept.only,
-            small: now.date().first_of_month(),
+            small: day.first_of_month(),
             hours,
             sky: Days::default(),
             room: Rc::new(Cell::new((620., 520.))),
@@ -548,6 +561,12 @@ impl CalendarPage {
 
 impl Render for CalendarPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Its details need the names and colors of the calendars.
+        if !self.calendars.is_empty()
+            && let Some(wanted) = cx.default_global::<Wanted>().0.take()
+        {
+            cx.defer_in(window, move |this, window, cx| this.open(&wanted, window, cx));
+        }
         let content: AnyElement = match self.view {
             View::Month => crate::month::draw(self, cx),
             View::Week | View::Day => crate::week::draw(self, window, cx),

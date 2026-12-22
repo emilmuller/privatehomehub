@@ -6,7 +6,13 @@ use hub_ui::{
     ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_dialog, region,
 };
 
-use crate::{editor::Editor, page::Known, quick::faces, tint::Tint, words};
+use crate::{
+    editor::{Editor, reminder},
+    page::Known,
+    quick::faces,
+    tint::Tint,
+    words,
+};
 
 /// A closer look at one event, with what can be done about it.
 pub struct Details {
@@ -98,6 +104,11 @@ impl Details {
             let names: Vec<String> = o.people.iter().filter_map(|person| self.known.name(person.person)).collect();
             let content = div().flex().items_center().gap(px(10.)).child(faces(names.clone())).child(names.join(", "));
             lines.push(line(Icon::People, content.into_any_element()));
+        }
+        if !o.reminders.is_empty() {
+            let whole_days = matches!(o.when, When::Days { .. });
+            let names: Vec<_> = o.reminders.iter().map(|minutes| reminder(*minutes, whole_days)).collect();
+            lines.push(line(Icon::Bell, text(names.join(", "))));
         }
         if let Some(notes) = self.event.ready().map(|event| &event.details.notes).filter(|notes| !notes.is_empty()) {
             lines.push(line(Icon::Notes, text(notes.clone())));

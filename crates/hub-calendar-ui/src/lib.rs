@@ -13,6 +13,7 @@ mod motion;
 mod next;
 mod page;
 mod quick;
+mod reminders;
 mod side;
 mod sky;
 mod special;
@@ -30,4 +31,5 @@ const TOPICS: &[&str] = &["calendars", "events", "entities", "links", "people"];
 pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calendar, |window, cx| {
     cx.new(|cx| page::CalendarPage::new(window, cx)).into()
 })
-.glance(|_, cx| cx.new(next::Next::new).into());
+.glance(|_, cx| cx.new(next::Next::new).into())
+.starts(reminders::start);
