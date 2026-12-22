@@ -8,6 +8,7 @@ mod ics;
 mod routes;
 mod series;
 mod store;
+mod suggest;
 
 pub use routes::{AREA, outside_router, router};
 
@@ -235,9 +236,13 @@ impl Calendars {
 
     /// Reads an event written in plain English. Nothing is saved.
     pub async fn read(&self, viewer: Viewer, typed: &ReadText) -> Result<EventDraft> {
-        let store = self.stores(viewer).await?.family;
-        let people: Vec<KnownPerson> = store.known_people().await?;
-        Ok(hub_dates::read::read_event(typed, &people)?)
+        let stores = self.stores(viewer).await?;
+        let people: Vec<KnownPerson> = stores.family.known_people().await?;
+        let mut draft = hub_dates::read::read_event(typed, &people)?;
+        let mut before = stores.family.latest().await?;
+        before.extend(stores.private.latest().await?);
+        draft.calendar = suggest::calendar(&draft.title, &draft.people, &before);
+        Ok(draft)
     }
 
     /// Gives a person a birthday, which then shows up in the live calendar for birthdays, or takes it away.

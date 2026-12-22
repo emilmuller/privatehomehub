@@ -84,7 +84,9 @@ impl Quick {
 
     fn target(&self) -> Option<&Calendar> {
         let mut own = self.calendars.iter().filter(|calendar| calendar.details.content == CalendarContent::Events);
-        own.clone().find(|calendar| Some(calendar.id) == self.calendar).or_else(|| own.next())
+        // What somebody picked goes first, then what the hub thinks.
+        let wanted = self.calendar.or_else(|| self.draft.as_ref()?.calendar);
+        own.clone().find(|calendar| Some(calendar.id) == wanted).or_else(|| own.next())
     }
 
     fn details(&self) -> Option<EventDetails> {
@@ -100,6 +102,7 @@ impl Quick {
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.asked += 1;
         self.draft = None;
+        self.calendar = None;
         self.trouble = None;
         self.text.update(cx, |text, cx| text.set_value("", window, cx));
         cx.notify();

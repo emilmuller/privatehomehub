@@ -16,7 +16,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, migrate::Migrator, types::Json};
 use uuid::Uuid;
 
-use crate::{CalendarError, Result};
+use crate::{CalendarError, Result, suggest::Before};
 
 /// The server relies on these. The AI can add to the tables and reshape everything else.
 const NEEDED: &[Part] = &[
@@ -432,6 +432,17 @@ impl Store {
         .fetch_all(&mut *self.connection().await?)
         .await?;
         Ok(readable(rows))
+    }
+
+    /// The events that were added last, to learn from.
+    pub async fn latest(&self) -> Result<Vec<Before>> {
+        let rows = sqlx::query_as(
+            "select e.calendar_id, n.name as title,
+                    array(select l.from_id from links l where l.to_id = e.id and l.relation = 'attends') as people
+             from events e join entities n on n.id = e.id
+             where e.series_id is null order by n.created_at desc limit 500",
+        );
+        Ok(rows.fetch_all(&mut *self.connection().await?).await?)
     }
 
     /// Finds an event by its name in the file it was imported from.
