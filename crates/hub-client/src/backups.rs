@@ -1,4 +1,4 @@
-use hub_protocol::{Backup, BackupOverview, NewBackup, Offer, RecoveryKey};
+use hub_protocol::{Backup, BackupOverview, Disk, NewBackup, Offer, RecoveryKey};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -30,9 +30,17 @@ impl Session {
         self.send(Method::POST, &format!("/backups/{id}/bring-back"), |request| request).await.map(drop)
     }
 
-    /// What copies in different places would cost, cheapest first.
-    pub async fn backup_offers(&self) -> Result<Vec<Offer>, Error> {
-        self.get("/backups/offers").await
+    /// What copies in different places would cost, cheapest first. For as much as there is now, or for so many `bytes`.
+    pub async fn backup_offers(&self, bytes: Option<u64>) -> Result<Vec<Offer>, Error> {
+        match bytes {
+            Some(bytes) => self.get(&format!("/backups/offers?bytes={bytes}")).await,
+            None => self.get("/backups/offers").await,
+        }
+    }
+
+    /// Disks of the computer the hub runs on.
+    pub async fn backup_disks(&self) -> Result<Vec<Disk>, Error> {
+        self.get("/backups/disks").await
     }
 
     pub async fn recovery_key(&self) -> Result<RecoveryKey, Error> {

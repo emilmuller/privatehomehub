@@ -55,8 +55,11 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     assert_eq!((overview.files, overview.lost, overview.backups[0].state.files), (3, 0, 3));
     assert_eq!(overview.backups[0].state.problem, None);
     assert!(overview.backups[0].state.databases_at.is_some());
-    let names = emil.backup_offers().await.unwrap();
+    let names = emil.backup_offers(None).await.unwrap();
     assert_eq!(names[0].id, "home");
+    let later = emil.backup_offers(Some(2_000_000_000_000)).await.unwrap();
+    assert_eq!((later[1].id.as_str(), later[1].frozen), ("aws-deep-archive-stockholm", true));
+    assert!(emil.backup_disks().await.is_ok());
 
     // A file that vanishes at home comes back. One that was deleted on purpose also leaves the backup.
     let here = blobs(&hub.folder.path().join("files/blobs"));

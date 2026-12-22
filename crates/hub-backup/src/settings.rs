@@ -27,6 +27,8 @@ pub struct Target {
     pub name: String,
     pub place: PlaceConfig,
     #[serde(default)]
+    pub beside_the_hub: bool,
+    #[serde(default)]
     pub state: BackupState,
     /// The files the last snapshot knows about.
     #[serde(default)]
@@ -63,6 +65,7 @@ impl Target {
             id: Uuid::now_v7(),
             name,
             place,
+            beside_the_hub: false,
             state: BackupState::default(),
             revision: String::new(),
             bring_back: false,
@@ -75,6 +78,8 @@ impl Target {
             name: self.name.clone(),
             place: self.place.to_string(),
             frozen: self.place.is_frozen(),
+            on_a_disk: matches!(self.place, PlaceConfig::Folder(_)),
+            beside_the_hub: self.beside_the_hub,
             state: self.state.clone(),
         }
     }

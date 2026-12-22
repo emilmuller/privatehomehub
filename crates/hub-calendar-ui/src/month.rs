@@ -47,6 +47,9 @@ const WEEK_NUMBERS: f32 = 26.;
 const NAMES: f32 = 26.;
 /// A day has to be this wide to show times next to the names.
 const ROOM_FOR_TIMES: f32 = 128.;
+const ROOM_FOR_NAMES: f32 = 104.;
+/// In a day that has no room for names at all.
+const MOST_DOTS: usize = 6;
 
 pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
@@ -61,9 +64,11 @@ pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
     let items = Rc::new(items);
     let tints = page.tints(cx);
 
+    // The longest name, Wednesday, or the same three letters for all of them.
+    let names = if page.room.get().0 / 7. > ROOM_FOR_NAMES { "%A" } else { "%a" };
     let names = (0..7).map(|day| {
         let day = words::days_after(weeks[0], day);
-        div().flex_1().min_w_0().px(px(10.)).truncate().child(day.strftime("%A").to_string())
+        div().flex_1().min_w_0().px(px(10.)).truncate().child(day.strftime(names).to_string())
     });
     div()
         .size_full()
@@ -167,8 +172,14 @@ fn week(
                 .child(chip(page, &item.occurrence, item.bar, &bar, tints, start, cx)),
         );
     }
-    for (column, count) in more.into_iter().enumerate().filter(|(_, count)| *count > 0) {
+    for (column, hidden) in more.into_iter().enumerate().filter(|(_, hidden)| !hidden.is_empty()) {
         let day = words::days_after(start, column as i32);
+        // Without room for a single name, the colors still say how full a day is and of what.
+        let dots = hidden.iter().take(MOST_DOTS).map(|index| {
+            let tint = tints.of(&items[*index].occurrence, cx);
+            div().flex_none().size(px(7.)).rounded_full().bg(tint.solid)
+        });
+        let dots: Vec<_> = if lanes == 1 { dots.collect() } else { vec![] };
         over = over.child(
             div()
                 .absolute()
@@ -193,25 +204,27 @@ fn week(
                             cx.stop_propagation();
                             this.open_day(day, cx);
                         }))
-                        .child(format!("{count} more")),
+                        .gap(px(4.))
+                        .when(dots.is_empty(), |this| this.child(format!("{} more", hidden.len())))
+                        .children(dots),
                 ),
         );
     }
     row.child(over).into_any_element()
 }
 
-/// Which bars there is room for, and how many are left out on each day.
-fn fit(bars: Vec<Bar>, lanes: usize) -> (Vec<Bar>, [usize; 7]) {
+/// Which bars there is room for, and the items that are left out on each day.
+fn fit(bars: Vec<Bar>, lanes: usize) -> (Vec<Bar>, [Vec<usize>; 7]) {
     let mut full = [false; 7];
     for bar in bars.iter().filter(|bar| bar.lane >= lanes) {
         full[bar.from..=bar.to].fill(true);
     }
-    let mut more = [0; 7];
+    let mut more: [Vec<usize>; 7] = Default::default();
     let shown = bars.into_iter().filter(|bar| {
         // The last lane of a day that is too full says how many more there are.
         let fits = bar.lane + 1 < lanes || (bar.lane < lanes && !full[bar.from..=bar.to].contains(&true));
         if !fits {
-            more[bar.from..=bar.to].iter_mut().for_each(|count| *count += 1);
+            more[bar.from..=bar.to].iter_mut().for_each(|hidden| hidden.push(bar.index));
         }
         fits
     });
@@ -387,6 +400,6 @@ mod tests {
         let (shown, more) = fit(vec![bar(0, 0, 6), bar(1, 0, 1), bar(2, 0, 0), bar(1, 3, 3)], 2);
         // The one over two days had the last lane, which the first day needs for its count.
         assert_eq!(shown, [bar(0, 0, 6), bar(1, 3, 3)]);
-        assert_eq!(more, [2, 1, 0, 0, 0, 0, 0]);
+        assert_eq!(more.map(|hidden| hidden.len()), [2, 1, 0, 0, 0, 0, 0]);
     }
 }

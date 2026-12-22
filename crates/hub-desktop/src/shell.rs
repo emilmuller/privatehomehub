@@ -1,9 +1,10 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyView, App, Context, Entity, EventEmitter, StyleRefinement, Window, div, px};
-use hub_app::{Account, Badges, Destination, Section};
+use hub_app::{Account, Badges, Destination, HubIs, Section};
 use hub_ui::{
-    ActiveStyle, Backdrop, Icon, NavItem, Navigation, Picked, Profile, TitleBar, logo, menu,
+    Backdrop, Icon, Light, NavItem, Navigation, Picked, Profile, TitleBar, logo, menu,
     motion::{ARRIVE, Rise},
+    nav_is_narrow, nav_width,
 };
 
 use crate::{
@@ -26,6 +27,7 @@ pub const SECTIONS: &[Section] = &[
     pages::YOUR_HOME,
     pages::DEVICES,
     hub_apps_ui::CONNECTED_APPS,
+    hub_files_ui::BACKUPS,
     pages::RESTORE_POINTS,
 ];
 
@@ -59,6 +61,13 @@ impl Shell {
         .detach();
         cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
         cx.observe_global::<Badges>(|_, cx| cx.notify()).detach();
+        // Without the hub, nobody is home.
+        cx.observe_global::<HubIs>(|this, cx| {
+            let there = *cx.global::<HubIs>() == HubIs::There;
+            this.backdrop.update(cx, |backdrop, cx| backdrop.turn_lights(there, cx));
+            cx.notify();
+        })
+        .detach();
         for section in SECTIONS {
             if let Some(start) = section.start.filter(|_| section.is_for_me(cx)) {
                 start(cx);
@@ -81,8 +90,8 @@ impl Shell {
         cx.notify();
     }
 
-    fn navigation(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
+    fn navigation(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let narrow = nav_is_narrow(window);
         let settings = self.section.setting;
         let items: Vec<NavItem> = SECTIONS
             .iter()
@@ -101,7 +110,7 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap(px(10.))
-                .child(NavItem::new("back", Icon::Back, "Settings", back))
+                .child(NavItem::new("back", Icon::Back, if narrow { "Back" } else { "Settings" }, back))
                 .child(Navigation::new(items))
         } else {
             div().child(Navigation::new(items))
@@ -115,7 +124,7 @@ impl Shell {
             .flex()
             .flex_col()
             .flex_none()
-            .w(style.metrics.nav_width)
+            .w(nav_width(window, cx))
             .h_full()
             .px(px(12.))
             .pt(px(12.))
@@ -160,20 +169,37 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hub = cx.global::<Account>().me.hub.name.clone();
-        let page = div().size_full().child(self.page.clone()).rise(("page", self.visit), 0);
+        let looking = (*cx.global::<HubIs>() == HubIs::Away).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(Light::new("looking", px(10.)).working(true))
+                .child("Your hub does not answer. Looking for it.")
+                .rise("looking", 0)
+        });
+        // Home is only drawn again when something on it changes, and not for every flake of snow behind it. The other
+        // pages have nothing that moves behind them. That is as far as this may go: gpui forgets where the buttons of
+        // the window are when it keeps what it drew, and Windows asks for them.
+        let page = if self.section.id == pages::HOME.id {
+            self.page.clone().cached(StyleRefinement::default().size_full()).into_any_element()
+        } else {
+            self.page.clone().into_any_element()
+        };
+        let page = div().size_full().child(page).rise(("page", self.visit), 0);
         div()
             .flex()
             .flex_col()
             .size_full()
-            .child(TitleBar::new().child(logo(px(16.))).child(hub))
+            .child(TitleBar::new().child(logo(px(16.))).child(hub).children(looking))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(self.navigation(cx))
+                    .child(self.navigation(window, cx))
                     .child(div().flex_1().min_w_0().h_full().overflow_hidden().child(page)),
             )
             .rise_for(ARRIVE, 0., "inside", 0)

@@ -1,14 +1,20 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, App, Context, Window, div, px};
+use gpui_kit::{AnyElement, AnyView, App, Context, Pixels, Window, div, px};
 use hub_app::{Account, HomeLocation, Section, go_to};
 use hub_client::protocol::Role;
-use hub_ui::{ActiveStyle, Icon, StyledText, Tile, motion::Rise, outlook};
+use hub_ui::{ActiveStyle, Icon, StyledText, Tile, motion::Rise, nav_width, outlook};
 use jiff::ZonedDateTime;
 
 use crate::{locate, shell::SECTIONS};
 
 pub const HOME: Section =
     Section::new("home", "Home", Icon::Home, |window, cx| cx.new(|cx| Home::new(window, cx)).into());
+
+/// Between the tiles and the edges.
+const EDGE: Pixels = px(32.);
+const GAP: Pixels = px(16.);
+/// What a tile needs to say something.
+const TILE: Pixels = px(200.);
 
 /// Where you land: the house, a warm welcome, and the one thing to know about everything else.
 pub struct Home {
@@ -50,7 +56,7 @@ impl Home {
             .child(div().text_body(&style).text_size(px(16.)).child(words).rise("today", 2))
     }
 
-    fn tile(&self, turn: usize, (section, view): &(Section, AnyView), cx: &Context<Self>) -> impl IntoElement {
+    fn tile(&self, turn: usize, (section, view): &(Section, AnyView), cx: &Context<Self>) -> AnyElement {
         let (id, name) = (section.id, section.name);
         place(
             turn,
@@ -61,7 +67,7 @@ impl Home {
     }
 
     /// The hub works without it, but much of what it says about the day only fits once it knows.
-    fn asks_where(&self, turn: usize, cx: &Context<Self>) -> Option<impl IntoElement> {
+    fn asks_where(&self, turn: usize, cx: &Context<Self>) -> Option<AnyElement> {
         let style = cx.style();
         let nobody_said = *cx.global::<HomeLocation>() == HomeLocation::Nowhere;
         (nobody_said && cx.global::<Account>().me.role == Role::Owner).then(|| {
@@ -79,8 +85,20 @@ impl Home {
 }
 
 /// Where a tile stands, and when it appears.
-fn place(turn: usize, tile: Tile) -> impl IntoElement {
-    div().flex().flex_1().min_w(px(200.)).child(tile).rise(("tile", turn), turn + 2)
+fn place(turn: usize, tile: Tile) -> AnyElement {
+    div().flex().flex_1().min_w_0().child(tile).rise(("tile", turn), turn + 2).into_any_element()
+}
+
+/// Puts the tiles in as few rows as they fit in, with about the same number in each.
+fn rows(tiles: Vec<AnyElement>, width: Pixels) -> impl IntoElement {
+    let fit = ((width + GAP) / (TILE + GAP)).max(1.) as usize;
+    let columns = tiles.len().div_ceil(tiles.len().div_ceil(fit).max(1)).max(1);
+    let mut tiles = tiles.into_iter().peekable();
+    let mut rows = Vec::new();
+    while tiles.peek().is_some() {
+        rows.push(div().flex().gap(GAP).children(tiles.by_ref().take(columns)));
+    }
+    div().flex().flex_col().gap(GAP).children(rows)
 }
 
 fn tile_name(icon: Icon, name: &'static str, cx: &App) -> impl IntoElement {
@@ -95,9 +113,10 @@ fn tile_name(icon: Icon, name: &'static str, cx: &App) -> impl IntoElement {
 }
 
 impl Render for Home {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tiles: Vec<_> = self.glances.iter().enumerate().map(|(i, glance)| self.tile(i, glance, cx)).collect();
-        let asks = self.asks_where(tiles.len(), cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut tiles: Vec<_> = self.glances.iter().enumerate().map(|(i, glance)| self.tile(i, glance, cx)).collect();
+        tiles.extend(self.asks_where(tiles.len(), cx));
+        let width = window.viewport_size().width - nav_width(window, cx) - EDGE * 2.;
         div().id("home").size_full().overflow_y_scroll().child(
             div()
                 .flex()
@@ -105,11 +124,11 @@ impl Render for Home {
                 .justify_between()
                 .min_h_full()
                 .gap(px(40.))
-                .px(px(32.))
+                .px(EDGE)
                 .pt(px(24.))
                 .pb(px(32.))
                 .child(self.greeting(cx))
-                .child(div().flex().flex_wrap().gap(px(16.)).children(tiles).children(asks)),
+                .child(rows(tiles, width)),
         )
     }
 }

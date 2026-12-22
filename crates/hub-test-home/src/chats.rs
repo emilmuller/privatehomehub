@@ -141,7 +141,7 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
     let thanks = alice.say(chat, "Perfect, thank you!").await?;
     let bring = bob.say(chat, "I can bring him, I'm home early that day").await?;
     alice.react(chat, bring, "❤️").await?;
-    emma.say(chat, answer(thanks, "The AI remembers more than all of us together 😄")).await?;
+    emma.say(chat, answer(thanks, "Remembers more than all of us together 😄")).await?;
 
     let chat = bob.chats.start(ChatKind::Direct, "", "", &[rose.account()], false)?;
     rose.say(chat, "Bob, what does Leo wish for? I still need something for under the tree").await?;

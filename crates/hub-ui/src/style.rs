@@ -142,6 +142,8 @@ pub struct Metrics {
     pub card_radius: Pixels,
     pub nav_height: Pixels,
     pub nav_width: Pixels,
+    /// When there is only room for icons.
+    pub nav_narrow: Pixels,
     pub title_bar_height: Pixels,
 
     pub caption: Pixels,
@@ -228,6 +230,7 @@ impl Style {
                 card_radius: px(20.),
                 nav_height: px(42.),
                 nav_width: px(236.),
+                nav_narrow: px(70.),
                 title_bar_height: px(44.),
                 caption: px(12.5),
                 body: px(14.),

@@ -6,15 +6,15 @@ use gpui_kit::base::motion::transition;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, ElementId, Entity, FontWeight, Role, SharedString, Subscription, Window, div,
-    linear_color_stop, linear_gradient, px,
+    AnyElement, Context, ElementId, Entity, FontWeight, Role, Subscription, Window, div, linear_color_stop,
+    linear_gradient, px,
 };
 use hub_app::keep;
 use hub_chat_ui::motion::{quick, smooth};
 use hub_client::messenger::{Body, ChatView, MemberRole};
 use hub_ui::{
     ActiveStyle, Button, Field, Icon, Light, Notice, Portrait, StyledText, Tone, badge, glass, glow, motion::Rise,
-    progress_ring, shine,
+    nav_width, progress_ring, shine,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -30,8 +30,6 @@ use crate::{
 };
 
 const LIST_WIDTH: f32 = 316.;
-/// What the navigation of the app takes away.
-const NAVIGATION: f32 = 236.;
 
 pub struct Messages {
     chats: Entity<Chats>,
@@ -491,7 +489,7 @@ impl Render for Messages {
         let width = transition("details", if shows { details::WIDTH } else { 0. }, smooth(), window, cx);
         let strength = transition("details-strength", if shows { 1.0_f32 } else { 0. }, quick(), window, cx);
         if let Some(open) = &self.open {
-            let room = window.viewport_size().width - px(LIST_WIDTH + NAVIGATION + width);
+            let room = window.viewport_size().width - nav_width(window, cx) - px(LIST_WIDTH + width);
             open.update(cx, |open, _| open.is_narrow = room < px(560.));
         }
         let side = chat.as_ref().filter(|_| width > 0.).map(|chat| details(chat, cx));
@@ -515,33 +513,12 @@ impl Render for Messages {
                 .into_any_element(),
             _ => self.welcome(cx),
         };
-        let is_offline = self.chats.read(cx).is_open() && !view.online;
         let has_chats = !view.chats.is_empty();
         div()
             .size_full()
             .flex()
             .when(has_chats, |this| this.child(self.list(&search, cx)))
-            .child(div().relative().flex_1().min_w_0().h_full().child(middle).when(is_offline, |this| {
-                let words: SharedString = "Your hub is out of reach. What you write goes out later.".into();
-                this.child(
-                    div().absolute().top(px(82.)).left_0().right_0().flex().justify_center().child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(9.))
-                            .px(px(14.))
-                            .py(px(8.))
-                            .rounded_full()
-                            .bg(style.colors.flyout)
-                            .border_1()
-                            .border_color(style.colors.card_border)
-                            .shadow_md()
-                            .text_caption(&style)
-                            .child(progress_ring("reaching", px(13.), cx))
-                            .child(words),
-                    ),
-                )
-            }))
+            .child(div().flex_1().min_w_0().h_full().child(middle))
             .children(side.map(|side| {
                 div()
                     .flex_none()

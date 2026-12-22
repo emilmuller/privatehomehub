@@ -16,7 +16,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Field, Icon, Kind, Notice, Picked, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
-    menu, menu_at, open_dialog, progress_ring,
+    menu, menu_at, nav_width, open_dialog, progress_ring,
 };
 use uuid::Uuid;
 
@@ -734,7 +734,7 @@ impl FilesPage {
         if count == 0 {
             return self.nothing(cx);
         }
-        let width = (window.viewport_size().width - cx.style().metrics.nav_width).as_f32() - 2. * EDGE;
+        let width = (window.viewport_size().width - nav_width(window, cx)).as_f32() - 2. * EDGE;
         let columns = ((width + GAP) / (CARD + GAP)).floor().max(1.) as usize;
         let list = cx.processor(move |this: &mut Self, rows, window, cx| this.rows(rows, columns, window, cx));
         uniform_list("files", count.div_ceil(columns), list).track_scroll(&self.scroll).size_full().into_any_element()

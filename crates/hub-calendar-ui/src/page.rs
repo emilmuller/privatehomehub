@@ -5,6 +5,7 @@ use std::{
     time::Duration,
 };
 
+use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, ScrollHandle, SharedString,
@@ -12,7 +13,7 @@ use gpui_kit::{
 };
 use hub_app::{Account, failure, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
-use hub_ui::{ActiveStyle, Button, Icon, Notice, Segmented, StyledText, Tone, region};
+use hub_ui::{ActiveStyle, Button, Icon, Notice, Segmented, StyledText, Tone, motion::Rise, nav_is_narrow, region};
 use jiff::{
     ToSpan, ZonedDateTime,
     civil::{Date, DateTime},
@@ -27,6 +28,7 @@ use crate::{
     layout,
     motion::slide_in,
     next,
+    pull::Pull,
     quick::{Quick, QuickEvent},
     sky::Days,
     tint::Tint,
@@ -98,6 +100,10 @@ pub struct CalendarPage {
     pub sky: Days,
     /// How much room there was for the days when they were last drawn.
     pub room: Rc<Cell<(f32, f32)>>,
+    /// What somebody is drawing over the hours.
+    pub pull: Option<Pull>,
+    /// Whether the panel is over the days, in a window without room for both next to each other.
+    panel_open: bool,
     quick: Entity<Quick>,
     focus: FocusHandle,
     loaded: bool,
@@ -167,6 +173,8 @@ impl CalendarPage {
             hours,
             sky: Days::default(),
             room: Rc::new(Cell::new((620., 520.))),
+            pull: None,
+            panel_open: false,
             quick,
             focus,
             loaded: false,
@@ -376,6 +384,13 @@ impl CalendarPage {
         self.edit_new(crate::editor::empty(calendar, when), window, cx);
     }
 
+    /// Opens an empty event for the time that was drawn.
+    pub fn new_event_until(&mut self, start: DateTime, end: DateTime, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(calendar) = self.default_calendar() else { return };
+        let when = When::Times { start, end, time_zone: hub_client::time_zone(), end_time_zone: None };
+        self.edit_new(crate::editor::empty(calendar, when), window, cx);
+    }
+
     fn new_event_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hour = if self.day == self.today { (self.now.hour() + 1).min(23) } else { 9 };
         self.new_event(self.day.at(hour, 0, 0, 0), false, window, cx);
@@ -392,6 +407,10 @@ impl CalendarPage {
     /// Moves an event to another day or time, as if it had been edited.
     pub fn move_to(&mut self, moved: &Occurrence, start: DateTime, window: &mut Window, cx: &mut Context<Self>) {
         let when = moved_when(moved, start, &self.zone);
+        self.change_when(moved, when, window, cx);
+    }
+
+    pub fn change_when(&mut self, moved: &Occurrence, when: When, window: &mut Window, cx: &mut Context<Self>) {
         if when == moved.when {
             return;
         }
@@ -458,7 +477,7 @@ impl CalendarPage {
         }
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn header(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let (heading, year) = self.heading();
         let view = VIEWS.iter().position(|view| *view == self.view).unwrap_or_default();
@@ -469,7 +488,7 @@ impl CalendarPage {
         let title = div()
             .flex()
             .items_baseline()
-            .heading(&style, px(38.))
+            .heading(&style, px(if narrow { 32. } else { 38. }))
             .child(div().min_w_0().truncate().child(heading))
             .child(
                 div()
@@ -513,7 +532,17 @@ impl CalendarPage {
                             .primary()
                             .icon(Icon::Add)
                             .on_click(cx.listener(|this, _, window, cx| this.new_event_now(window, cx))),
-                    ),
+                    )
+                    .when(narrow, |this| {
+                        this.child(
+                            Button::icon_only("panel", Icon::Panel, "Calendars").selected(self.panel_open).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.panel_open = !this.panel_open;
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -573,6 +602,10 @@ impl Render for CalendarPage {
             View::Agenda => crate::agenda::draw(self, cx),
         };
         let (from, count) = self.moved;
+        let narrow = nav_is_narrow(window);
+        // Over the days it starts below the button that opened it.
+        let panel = (!narrow || self.panel_open).then(|| crate::side::draw(self, cx));
+        let panel = panel.map(|panel| if narrow { side_over(panel).into_any_element() } else { panel });
         div()
             .size_full()
             .relative()
@@ -590,7 +623,7 @@ impl Render for CalendarPage {
                     .pr(px(20.))
                     .pt(px(16.))
                     .pb(px(20.))
-                    .child(self.header(cx))
+                    .child(self.header(narrow, cx))
                     .children(
                         self.not_moved.clone().or(self.trouble.clone()).map(|words| Notice::new(Tone::Caution, words)),
                     )
@@ -615,8 +648,18 @@ impl Render for CalendarPage {
                             .child(slide_in(("view", count), from, content)),
                     ),
             )
-            .child(crate::side::draw(self, cx))
+            .children(panel)
     }
+}
+
+fn side_over(panel: AnyElement) -> impl IntoElement {
+    div()
+        .absolute()
+        .top(px(58.))
+        .right_0()
+        .bottom_0()
+        .occlude()
+        .child(div().h_full().child(panel).rise("panel-over", 0))
 }
 
 fn bind_keys(cx: &mut App) {
@@ -677,12 +720,19 @@ fn moved_when(moved: &Occurrence, start: DateTime, zone: &TimeZone) -> When {
 }
 
 fn place(occurrence: &mut Occurrence, when: &When, zone: &TimeZone) {
-    let before = occurrence.when.start();
-    let by = when.start() - before;
-    let shift = |moment| {
-        let shown = zone.to_datetime(moment).saturating_add(by);
-        zone.to_timestamp(shown).unwrap_or(moment)
+    let moment = |clock: DateTime, there: &TimeZone, otherwise| there.to_timestamp(clock).unwrap_or(otherwise);
+    let (starts_at, ends_at) = (occurrence.starts_at, occurrence.ends_at);
+    (occurrence.starts_at, occurrence.ends_at) = match when {
+        When::Days { first, last } => {
+            let after = words::days_after(*last, 1);
+            let midnight = |day: Date| day.to_datetime(jiff::civil::Time::midnight());
+            (moment(midnight(*first), zone, starts_at), moment(midnight(after), zone, ends_at))
+        }
+        When::Times { start, end, time_zone, end_time_zone } => {
+            let named = |name: &str| TimeZone::get(name).unwrap_or_else(|_| zone.clone());
+            let there = named(end_time_zone.as_ref().unwrap_or(time_zone));
+            (moment(*start, &named(time_zone), starts_at), moment(*end, &there, ends_at))
+        }
     };
-    (occurrence.starts_at, occurrence.ends_at) = (shift(occurrence.starts_at), shift(occurrence.ends_at));
     occurrence.when = when.clone();
 }

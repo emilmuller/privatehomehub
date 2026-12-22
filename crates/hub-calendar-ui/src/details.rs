@@ -209,7 +209,8 @@ struct Move {
 }
 
 pub fn ask_which_to_move(moved: Occurrence, when: When, known: Known, window: &mut Window, cx: &mut gpui_kit::App) {
-    let title = format!("Move {}", moved.title);
+    let longer_or_shorter = moved.when.start() == when.start();
+    let title = format!("{} {}", if longer_or_shorter { "Change" } else { "Move" }, moved.title);
     let view = cx.new(|_| Move { moved, when, known });
     open_dialog(title, px(440.), view, None, window, cx);
 }
@@ -224,7 +225,7 @@ impl Render for Move {
             .gap(px(8.))
             .child(div().text_body(&style).child(format!("To {}", words::when(&self.when, self.known.today))))
             .child(which(
-                "It repeats. Which ones should move?",
+                "It repeats. Which ones should change?",
                 labels,
                 Kind::Standard,
                 false,

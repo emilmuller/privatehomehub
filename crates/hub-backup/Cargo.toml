@@ -11,12 +11,14 @@ anyhow.workspace = true
 axum.workspace = true
 hub-blobs.workspace = true
 hub-files.workspace = true
+hub-live.workspace = true
 hub-postgres.workspace = true
 hub-protocol.workspace = true
 hub-web.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sysinfo = { version = "0.40.5", default-features = false, features = ["disk"] }
 tar.workspace = true
 tempfile.workspace = true
 tokio.workspace = true

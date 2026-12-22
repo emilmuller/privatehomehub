@@ -2,9 +2,8 @@ use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
 use hub_blobs::BlobId;
 use hub_protocol::{File, NewUpload, UploadState};
-use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use sqlx::types::Json;
+use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
 
 use crate::{
@@ -48,16 +47,22 @@ impl Files {
             return Ok(UploadState::Done(Box::new(file)));
         }
 
+        let (id, _) = self.open_upload(viewer, new).await?;
+        Ok(UploadState::Send { upload: id, offset: 0 })
+    }
+
+    /// Makes room for a file that is on its way. Returns the upload and what the storage calls it.
+    pub(crate) async fn open_upload(&self, viewer: &Viewer, new: NewUpload) -> Result<(Uuid, String)> {
         let id = Uuid::now_v7();
         let name_there = self.0.store.begin_upload().await?;
         sqlx::query("insert into uploads (id, name_there, user_id, request) values ($1, $2, $3, $4)")
             .bind(id)
-            .bind(name_there)
+            .bind(&name_there)
             .bind(viewer.user)
             .bind(Json(new))
             .execute(&self.0.pool)
             .await?;
-        Ok(UploadState::Send { upload: id, offset: 0 })
+        Ok((id, name_there))
     }
 
     /// Adds content the space already has. `None` if it vanished in the meantime or is unlike the original.
@@ -121,6 +126,12 @@ impl Files {
     }
 
     pub async fn finish_upload(&self, viewer: &Viewer, id: Uuid) -> Result<File> {
+        let item = self.keep_upload(viewer, id, None).await?;
+        self.file(viewer, item).await
+    }
+
+    /// Seals what has arrived and makes it a file, or the new content of the file `instead_of`.
+    pub(crate) async fn keep_upload(&self, viewer: &Viewer, id: Uuid, instead_of: Option<Uuid>) -> Result<Uuid> {
         let (name, request) = self.upload(viewer, id).await?;
         let _busy = self.reserve(id)?;
         let audience = viewer.audience(request.space);
@@ -135,31 +146,45 @@ impl Files {
         let facts = tokio::task::spawn_blocking(move || media::facts(&path)).await.unwrap_or_default();
         let (kind, mime) = media::kind(&request.mime, &request.name);
         let key = self.key(audience).await?;
-        let expected: BlobId = blob_id(&request.content.0)?;
-        let stored = self.0.store.finish_upload(&name, &key, Some(expected)).await?;
+        // Our own apps say in advance what they send. Others do not.
+        let expected: Option<BlobId> = match request.content.0.as_slice() {
+            [] => None,
+            content => Some(blob_id(content)?),
+        };
+        let stored = self.0.store.finish_upload(&name, &key, expected).await?;
 
         let mut tx = self.0.pool.begin().await?;
         let blob = add_blob(&mut tx, audience, &stored).await?;
-        let taken_at = facts.taken_at.or(request.modified_at).unwrap_or_else(Timestamp::now);
-        let item: Uuid = sqlx::query_scalar(
+        let taken_at = facts.taken_at.or(request.modified_at);
+        const ADD: &str =
             "insert into items (audience, parent, kind, name, mime, blob, width, height, taken_at, latitude, longitude,
                                 uploaded_by)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning id",
-        )
-        .bind(audience)
-        .bind(parent)
-        .bind(kind_name(kind))
-        .bind(&request.name)
-        .bind(mime)
-        .bind(blob.as_bytes())
-        .bind(facts.width.map(|n| n as i32))
-        .bind(facts.height.map(|n| n as i32))
-        .bind(taken_at.to_sqlx())
-        .bind(facts.place.map(|p| p.0))
-        .bind(facts.place.map(|p| p.1))
-        .bind(viewer.user)
-        .fetch_one(&mut *tx)
-        .await?;
+             values ($1, $2, $3, $4, $5, $6, $7, $8, coalesce($9, now()), $10, $11, $12) returning id";
+        // Edited pictures often lose what the camera wrote. When and where it was does not change.
+        const REPLACE: &str =
+            "update items set audience = $1, parent = $2, kind = $3, name = $4, mime = $5, blob = $6, width = $7, height = $8,
+                 taken_at = coalesce($9, case when $3 in ('photo', 'video') and kind = $3 then taken_at else now() end),
+                 latitude = coalesce($10, latitude), longitude = coalesce($11, longitude)
+             where id = $12 returning id";
+        if let Some(old) = instead_of {
+            keep_version(&mut tx, old, blob).await?;
+        }
+        let item: Uuid = sqlx::query_scalar(if instead_of.is_some() { REPLACE } else { ADD })
+            .bind(audience)
+            .bind(parent)
+            .bind(kind_name(kind))
+            .bind(&request.name)
+            .bind(mime)
+            .bind(blob.as_bytes())
+            .bind(facts.width.map(|n| n as i32))
+            .bind(facts.height.map(|n| n as i32))
+            .bind(taken_at.map(|time| time.to_sqlx()))
+            .bind(facts.place.map(|p| p.0))
+            .bind(facts.place.map(|p| p.1))
+            // Who added it, or which one it is.
+            .bind(instead_of.unwrap_or(viewer.user))
+            .fetch_one(&mut *tx)
+            .await?;
         if kind == hub_protocol::FileKind::Photo {
             sqlx::query("insert into preview_jobs (blob) values ($1) on conflict do nothing")
                 .bind(blob.as_bytes())
@@ -174,7 +199,7 @@ impl Files {
         }
         self.0.new_pictures.notify_one();
         self.home_changed();
-        self.file(viewer, item).await
+        Ok(item)
     }
 
     pub async fn cancel_upload(&self, viewer: &Viewer, id: Uuid) -> Result<()> {
@@ -184,4 +209,24 @@ impl Files {
         sqlx::query("delete from uploads where id = $1").bind(id).execute(&self.0.pool).await?;
         Ok(())
     }
+}
+
+/// Puts what a file held until now in the trash, so that an app that saves nonsense cannot destroy anything. Programs
+/// that save every minute leave one version an hour.
+pub(crate) async fn keep_version(tx: &mut PgConnection, item: Uuid, new: BlobId) -> Result<()> {
+    sqlx::query(
+        "insert into items (audience, parent, kind, name, mime, blob, width, height, taken_at, latitude, longitude,
+                            uploaded_by, trashed_at)
+         select i.audience, i.parent, i.kind, i.name, i.mime, i.blob, i.width, i.height, i.taken_at, i.latitude,
+                i.longitude, i.uploaded_by, now()
+         from items i join blobs b on b.id = i.blob
+         where i.id = $1 and b.len > 0 and i.blob <> $2 and not exists (
+             select from items t where t.audience = i.audience and t.parent is not distinct from i.parent
+               and t.name = i.name and t.trashed_at > now() - interval '1 hour')",
+    )
+    .bind(item)
+    .bind(new.as_bytes())
+    .execute(tx)
+    .await?;
+    Ok(())
 }

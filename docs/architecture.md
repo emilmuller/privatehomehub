@@ -74,6 +74,7 @@ flowchart LR
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
 | `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls and the house |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
+| `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
 | `hub-messages-ui` | The screens for chats between people. `rows` works out what stands where and draws nothing. |
@@ -147,6 +148,8 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 - Moving something to another audience seals it again with the other key. Only the person who added it can make it private.
 - The trash is emptied after 30 days. Household files stay longer while a restore point from before then exists, because going back would otherwise show photos that are gone. If a person deletes something for good, it goes right away.
 - The keys of all audiences are sealed with `secrets/files`. Whoever has full access to the hub's computer can therefore open private files. While an upload is on its way, it lies in the hub's data folder unsealed.
+- **Other programs** open files as a network drive (`drive.rs`, WebDAV at `/files/`). At the top are the files and photos of everyone and, if the app may see what is private, those of the person. Photos in no folder are sorted by month. Two files with one name get a mark on the drive, made from their id. A replaced version goes to the trash, once an hour at most, and a program that saves by moving a new file over the old one keeps the old one's comments and tags. What computers leave in every folder (`.DS_Store`, `Thumbs.db`) is only remembered in memory. `dav-server` speaks the protocol, and `cargo test -p hub-server --test drive -- --ignored` runs `litmus` and `rclone` against it.
+- Triggers in the database `files` tell `news.rs` about every change, which passes it on to the apps that may know.
 - Search first shows what has all words in its name, folder, albums or people, then pictures that show what the text describes. The names of people in the text must be tagged in the picture. Only the two audiences of the person asking are ever compared, and vectors are as private as the picture they describe.
 - Pictures are understood by SigLIP 2, which runs on the hub's processor. It is downloaded once there is a picture (1.5 GB, checked against a known SHA-256), uses half of the processor's cores, and leaves memory when idle. Vectors carry the name of their model, so a better one can take over by looking at everything again. They are compared one by one, which is fast enough for a home and needs no extension in PostgreSQL.
 - A preview that cannot be made is not tried again. HEIC photos and videos have none yet.

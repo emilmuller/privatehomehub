@@ -1,0 +1,76 @@
+//! The disks of the computer, for an owner who does not know what a path is.
+
+use std::path::Path;
+
+use hub_protocol::Disk;
+use sysinfo::Disks;
+
+const FOLDER: &str = "Private Home Hub backup";
+/// Smaller ones belong to the computer itself, such as the one it starts from.
+const SMALLEST: u64 = 4_000_000_000;
+
+/// Where the disk that holds `path` begins.
+fn disk_of<'a>(all: &'a Disks, path: &Path) -> Option<&'a Path> {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    // Disks can be mounted inside of others. The longest path is the closest one.
+    all.iter()
+        .map(|disk| disk.mount_point())
+        .filter(|place| std::fs::canonicalize(place).is_ok_and(|place| path.starts_with(place)))
+        .max_by_key(|place| place.components().count())
+}
+
+/// Whether one broken disk would take both.
+pub fn on_the_same_disk(one: &Path, other: &Path) -> anyhow::Result<bool> {
+    let all = Disks::new_with_refreshed_list()?;
+    Ok(disk_of(&all, one) == disk_of(&all, other))
+}
+
+/// The best place first. `data` is where the hub is.
+pub fn disks(data: &Path) -> anyhow::Result<Vec<Disk>> {
+    let all = Disks::new_with_refreshed_list()?;
+    let home = disk_of(&all, data);
+    let mut found: Vec<Disk> = Vec::new();
+    for disk in all.iter().filter(|disk| disk.total_space() >= SMALLEST && !disk.is_read_only()) {
+        let place = disk.mount_point();
+        let holds_the_hub = home == Some(place);
+        if !holds_the_hub && is_part_of_the_system(place) {
+            continue;
+        }
+        let name = disk.name().to_string_lossy();
+        let letter = place.to_string_lossy();
+        let name = match (cfg!(windows), name.trim()) {
+            (true, "") => letter.trim_end_matches('\\').to_owned(),
+            (true, name) => format!("{name} ({})", letter.trim_end_matches('\\')),
+            // On other systems the name is a device, and the folder has the name that people gave it.
+            _ => place.file_name().map_or("This computer".into(), |name| name.to_string_lossy().into_owned()),
+        };
+        found.push(Disk {
+            name,
+            // The hub may write next to its own folder, but often not at the top of the disk it is on.
+            folder: if holds_the_hub { data.parent().unwrap_or(place) } else { place }.join(FOLDER),
+            bytes: disk.total_space(),
+            free: disk.available_space(),
+            removable: disk.is_removable(),
+            holds_the_hub,
+        });
+    }
+    found.sort_by_key(|disk| (disk.holds_the_hub, std::cmp::Reverse(disk.free)));
+    found.dedup_by(|a, b| a.folder == b.folder);
+    Ok(found)
+}
+
+/// Linux and macOS show a lot that is not a disk to anybody but themselves.
+fn is_part_of_the_system(place: &Path) -> bool {
+    !cfg!(windows)
+        && !["/media", "/mnt", "/run/media", "/Volumes", "/home", "/srv"].iter().any(|it| place.starts_with(it))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_disk_of_the_hub_is_known() {
+        let here = std::env::current_dir().unwrap();
+        assert!(super::on_the_same_disk(&here, &here.join("src")).unwrap());
+        assert!(super::disks(&here).unwrap().iter().filter(|disk| disk.holds_the_hub).count() <= 1);
+    }
+}

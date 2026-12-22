@@ -6,6 +6,7 @@
 //!   when somebody else changes it.
 //! - [`keep`] holds on to something while people go to other places in the app.
 //! - [`Account`] is who is signed in.
+//! - [`HubIs`] says whether the hub answers.
 //! - [`HomeLocation`] is where the family lives.
 //! - [`Section`] is a place to go in the app. Every feature exports one, and [`set_badge`] says that something new is
 //!   there.
@@ -24,7 +25,7 @@ pub mod words;
 pub use facts::HomeLocation;
 pub use kept::{keep, let_go};
 pub use loaded::Loaded;
-pub use news::on_change;
+pub use news::{HubIs, on_change};
 pub use nudge::{Nudge, nudge, nudges, take_back};
 pub use online::{Online, follow, online};
 pub use section::{Badges, Destination, Section, go_to, set_badge};

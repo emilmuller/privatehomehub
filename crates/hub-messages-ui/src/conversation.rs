@@ -370,13 +370,13 @@ impl Conversation {
             .child(
                 div()
                     .mt(px(12.))
+                    .max_w_full()
                     .flex()
-                    .items_center()
                     .gap(px(7.))
                     .text_caption(&style)
                     .text_color(c.text_tertiary)
-                    .child(Icon::Lock.size(px(13.)))
-                    .child(secret),
+                    .child(div().flex_none().pt(px(2.)).child(Icon::Lock.size(px(13.))))
+                    .child(div().min_w_0().child(secret)),
             )
             .into_any_element()
     }

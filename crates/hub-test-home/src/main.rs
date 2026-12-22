@@ -63,7 +63,9 @@ async fn main() -> anyhow::Result<()> {
     let hub = Hub::start(&config).await?;
     if let Some(link) = &hub.setup_link {
         tracing::info!("A family moves in");
-        fill(&Family::move_in(link).await?, &data).await?;
+        let family = Family::move_in(link).await?;
+        fill(&family, &data).await?;
+        family.leave().await?;
     }
     chats::stay(hub.address, &data).await?;
     tracing::info!(

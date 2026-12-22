@@ -1,0 +1,879 @@
+//! Where copies of everything are kept, for the owner of the hub.
+
+use gpui_kit::component::input::InputState;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, ClipboardItem, Context, Entity, SharedString, WeakEntity, Window, div, linear_color_stop,
+    linear_gradient, px,
+};
+use hub_app::{Account, Loaded, Section, failure, on_change, online, words};
+use hub_client::{
+    Error, Session,
+    protocol::{Backup, BackupOverview, Disk, Folder, NewBackup, Offer, PlaceConfig},
+};
+use hub_ui::{
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, Segmented, StyledText, Tone, close_dialog,
+    dialog_buttons, dialog_content, glass, motion::Rise, open_dialog, page, progress_ring, row,
+};
+use uuid::Uuid;
+
+use crate::services::{SERVICES, Service};
+
+pub const BACKUPS: Section =
+    Section::new("backups", "Backups", Icon::Shield, |_, cx| cx.new(BackupsPage::new).into()).setting().for_owners();
+
+struct BackupsPage {
+    overview: Loaded<BackupOverview>,
+    offers: Loaded<Vec<Offer>>,
+    /// Shown only after it was asked for.
+    key: Option<SharedString>,
+    copied: bool,
+    /// The one somebody wants to stop using, until they are sure.
+    leaving: Option<Uuid>,
+    trouble: Option<SharedString>,
+}
+
+impl BackupsPage {
+    fn new(cx: &mut Context<Self>) -> Self {
+        Loaded::follow(
+            cx,
+            &["backups"],
+            |this: &mut Self| &mut this.overview,
+            |session| async move { session.backups().await },
+        );
+        Loaded::follow(
+            cx,
+            &[],
+            |this: &mut Self| &mut this.offers,
+            |session| async move { session.backup_offers(None).await },
+        );
+        // What it says about files is only about how many there are.
+        on_change(cx, &["files"], |this, cx| {
+            if this.overview.ready().is_some_and(|overview| overview.backups.is_empty()) {
+                let session = Account::session(cx);
+                Loaded::fetch(cx, |this: &mut Self| &mut this.overview, async move { session.backups().await });
+            }
+        });
+        Self {
+            overview: Loaded::Loading,
+            offers: Loaded::Loading,
+            key: None,
+            copied: false,
+            leaving: None,
+            trouble: None,
+        }
+    }
+
+    fn call<T, F>(
+        &mut self,
+        cx: &mut Context<Self>,
+        call: impl FnOnce(Session) -> F,
+        then: impl FnOnce(&mut Self, T) + 'static,
+    ) where
+        T: Send + 'static,
+        F: Future<Output = Result<T, Error>> + Send + 'static,
+    {
+        let answer = online(cx, call(Account::session(cx)));
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                this.trouble = None;
+                match answer {
+                    Ok(answer) => then(this, answer),
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    fn choose_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let form = cx.new(DiskForm::new);
+        open_dialog("A copy on another disk", px(540.), form, None, window, cx);
+    }
+
+    fn choose_service(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.overview.ready().map_or(0, |overview| overview.bytes);
+        let form = cx.new(|cx| ServiceForm::new(now, cx));
+        open_dialog("A copy somewhere else", px(600.), form, None, window, cx);
+    }
+
+    /// The first thing to know: is everything safe?
+    fn verdict(&self, overview: &BackupOverview) -> (Icon, bool, &'static str, String) {
+        let good = |on_a_disk: bool| {
+            overview.backups.iter().any(|it| it.on_a_disk == on_a_disk && is_good(it) && !it.beside_the_hub)
+        };
+        let troubled = overview.backups.iter().any(|it| it.state.problem.is_some());
+        if overview.lost > 0 {
+            let text = "They are broken or missing at home. If one of the copies has them, you can bring them back.";
+            return (Icon::Warning, false, "Some files are damaged", format!("{}. {text}", files(overview.lost)));
+        }
+        if troubled {
+            let text = "Everything at home is fine, but one copy is no longer kept up to date. See below.";
+            return (Icon::Warning, false, "A copy needs your attention", text.into());
+        }
+        match (good(true), good(false)) {
+            (true, true) => {
+                let text = "Everything is in three places. Even if the house burns down, nothing is lost.";
+                (Icon::Shield, true, "As safe as it gets", text.into())
+            }
+            (true, false) => {
+                let text = "A copy somewhere else would also survive a fire or a burglary.";
+                (Icon::Shield, true, "Safe if the hub breaks", text.into())
+            }
+            (false, true) => {
+                let text = "There is a copy far away from here. One on a second disk would be quicker to get back.";
+                (Icon::Shield, true, "Safe whatever happens here", text.into())
+            }
+            _ if overview.backups.iter().any(|it| it.beside_the_hub && is_good(it)) => {
+                let text =
+                    "That helps against mistakes, but when the disk breaks, both are gone. Another disk is better.";
+                (Icon::Shield, false, "The copy is on the same disk", text.into())
+            }
+            _ if !overview.backups.is_empty() => {
+                let text = "This can take a while. Everybody can go on using the hub, and so can you.";
+                (Icon::Upload, true, "Making the first copy", text.into())
+            }
+            _ => {
+                let text = "If the hub breaks or gets stolen, everything on it goes too. A copy takes two minutes \
+                            to set up, and after that the hub looks after it by itself.";
+                (Icon::Shield, false, "Everything is in one place", text.into())
+            }
+        }
+    }
+
+    fn station(&self, place: Station, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let radius = style.metrics.card_radius;
+        let window = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(52.))
+            .rounded(px(16.))
+            .border_1()
+            // Like the windows of the house: there is light where somebody is home.
+            .map(|this| match place.lit {
+                true => this
+                    .bg(c.lamp())
+                    .border_color(c.glow_border)
+                    .shadow(vec![gpui_kit::BoxShadow {
+                        color: c.accent.opacity(0.45),
+                        blur_radius: px(26.),
+                        offset: gpui_kit::point(px(0.), px(0.)),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }])
+                    .child(place.icon.size(px(24.)).text_color(c.on_accent)),
+                false => this
+                    .bg(c.control)
+                    .border_color(c.control_border)
+                    .child(place.icon.size(px(24.)).text_color(c.text_tertiary)),
+            });
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .rounded(radius)
+            .child(glass(radius))
+            .when(place.lit, |this| {
+                this.child(div().absolute().inset_0().rounded(radius).bg(linear_gradient(
+                    180.,
+                    linear_color_stop(c.glow, 0.),
+                    linear_color_stop(c.glow.opacity(0.), 0.7),
+                )))
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .h(px(232.))
+                    .p(px(20.))
+                    .child(window)
+                    .child(div().pt(px(16.)).text_subtitle(&style).child(place.title))
+                    .child(div().pt(px(4.)).text_body(&style).text_color(c.text_secondary).child(place.text))
+                    .child(div().flex_1())
+                    .children(place.action.map(|action| div().flex().child(action))),
+            )
+            .into_any_element()
+    }
+
+    fn stations(&self, overview: &BackupOverview, cx: &mut Context<Self>) -> AnyElement {
+        let of = |on_a_disk: bool| overview.backups.iter().filter(|it| it.on_a_disk == on_a_disk).collect::<Vec<_>>();
+        let text = |backups: &[&Backup], none: String| match backups {
+            [] => none,
+            [one] => one.name.clone(),
+            more => format!("In {} places", more.len()),
+        };
+        let cheapest = self.offers.ready().and_then(|offers| offers.iter().find(|offer| offer.id != "home"));
+        let (mut disks, clouds) = (of(true), of(false));
+        disks.retain(|it| !it.beside_the_hub);
+        let none = cheapest.map_or("Survives a fire and burglars.".to_owned(), |offer| {
+            format!("Survives a fire and burglars. {} for what you have now.", capital_price(offer))
+        });
+        let home = Station {
+            icon: Icon::Home,
+            lit: true,
+            title: "At home",
+            text: format!("{}, {}", files(overview.files), words::size(overview.bytes as i64)),
+            action: None,
+        };
+        let disk = Station {
+            icon: Icon::Disk,
+            lit: disks.iter().any(|it| is_good(it) && !it.beside_the_hub),
+            title: "On another disk",
+            text: text(&disks, "A USB disk, or a second one in the computer.".into()),
+            action: disks.is_empty().then(|| {
+                Button::new("choose-disk", "Choose a disk")
+                    .primary()
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_disk(window, cx)))
+            }),
+        };
+        let cloud = Station {
+            icon: Icon::Cloud,
+            lit: clouds.iter().any(|it| is_good(it)),
+            title: "Somewhere else",
+            text: text(&clouds, none),
+            action: clouds.is_empty().then(|| {
+                Button::new("choose-service", "Compare prices")
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_service(window, cx)))
+            }),
+        };
+        let stations = [home, disk, cloud].into_iter().enumerate();
+        let stations: Vec<_> = stations
+            .map(|(turn, station)| {
+                div().flex().flex_1().min_w_0().child(self.station(station, cx)).rise(("station", turn), turn + 1)
+            })
+            .collect();
+        div().flex().gap(px(16.)).children(stations).into_any_element()
+    }
+
+    fn backup(&self, backup: &Backup, first: bool, running: bool, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let id = backup.id;
+        let state = &backup.state;
+        if self.leaving == Some(id) {
+            let actions = vec![
+                Button::new("leave", "Stop copying")
+                    .primary()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.leaving = None;
+                        this.call(cx, async move |session| session.remove_backup(id).await, |_, ()| {});
+                    }))
+                    .into_any_element(),
+                Button::new("stay", "Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.leaving = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            ];
+            let text = "What is there stays there, and the recovery key still opens it.";
+            return row(
+                Icon::Warning.size(px(20.)).text_color(c.caution),
+                format!("Stop copying to {}?", backup.name),
+                text,
+                actions,
+                first,
+                cx,
+            )
+            .into_any_element();
+        }
+        let text = match (&state.problem, state.succeeded_at) {
+            (Some(problem), Some(then)) => format!("{problem}. Last complete {}", words::ago(then)),
+            (Some(problem), None) => problem.clone(),
+            (None, Some(then)) if state.waiting > 0 => {
+                format!("{}, {} more soon. Last checked {}", copied(state.files), state.waiting, words::ago(then))
+            }
+            (None, Some(then)) => format!("{}. Last checked {}", copied(state.files), words::ago(then)),
+            (None, None) => format!("{} so far", copied(state.files)),
+        };
+        let front = match (&state.problem, running) {
+            (Some(_), _) => Icon::Warning.size(px(20.)).text_color(c.critical).into_any_element(),
+            (_, true) => progress_ring(("copying", id.as_u128() as usize), px(20.), cx).into_any_element(),
+            _ => Icon::Success.size(px(20.)).text_color(c.success).into_any_element(),
+        };
+        let more = Button::icon_only(("remove", id.as_u128() as usize), Icon::Delete, "Stop copying to this place")
+            .kind(Kind::Subtle)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.leaving = Some(id);
+                cx.notify();
+            }));
+        row(front, format!("{}, {}", backup.name, backup.place), text, vec![more.into_any_element()], first, cx)
+            .into_any_element()
+    }
+
+    fn places(&self, overview: &BackupOverview, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if overview.backups.is_empty() {
+            return None;
+        }
+        let style = cx.style();
+        let running = overview.running;
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(20.))
+            .pt(px(16.))
+            .pb(px(6.))
+            .child(div().flex_1().text_subtitle(&style).child("Your copies"))
+            .child(
+                Button::new("another-disk", "Another disk")
+                    .kind(Kind::Subtle)
+                    .icon(Icon::Disk)
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_disk(window, cx))),
+            )
+            .child(
+                Button::new("another-service", "Another service")
+                    .kind(Kind::Subtle)
+                    .icon(Icon::Cloud)
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_service(window, cx))),
+            )
+            .child(Button::new("run", "Copy now").icon(Icon::Refresh).busy(running).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.call(cx, async move |session: Session| session.run_backups().await, |_, ()| {});
+                },
+            )));
+        let rows: Vec<_> =
+            overview.backups.iter().enumerate().map(|(n, it)| self.backup(it, n == 0, running, cx)).collect();
+        Some(Card::new().flush().child(head).children(rows).into_any_element())
+    }
+
+    fn recovery_key(&self, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let words = "It opens every copy, also when the hub is gone. Write it down and keep it with your \
+                     passports. Without it nobody can read the copies, not even you.";
+        let button = match &self.key {
+            None => Button::new("show-key", "Show it").icon(Icon::Eye).on_click(cx.listener(|this, _, _, cx| {
+                this.call(
+                    cx,
+                    async move |session: Session| session.recovery_key().await,
+                    |this, key| this.key = Some(key.key.expose().to_owned().into()),
+                );
+            })),
+            Some(_) => Button::new("hide-key", "Hide it").icon(Icon::Lock).on_click(cx.listener(|this, _, _, cx| {
+                this.key = None;
+                this.copied = false;
+                cx.notify();
+            })),
+        };
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .child(Icon::Key.size(px(22.)).text_color(c.accent_text))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_subtitle(&style).child("Your recovery key"))
+                    .child(div().pt(px(4.)).text_body(&style).text_color(c.text_secondary).child(words)),
+            )
+            .child(button);
+        let key = self.key.clone().map(|key| {
+            let groups: Vec<SharedString> = key.split('-').map(|group| group.to_owned().into()).collect();
+            let group = |group: SharedString| {
+                div()
+                    .w(px(68.))
+                    .py(px(7.))
+                    .flex()
+                    .justify_center()
+                    .rounded(px(9.))
+                    .bg(c.control)
+                    .border_1()
+                    .border_color(c.control_border)
+                    .font_family(style.mono_font.clone())
+                    .text_size(px(16.))
+                    .child(group)
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .pt(px(8.))
+                .child(div().flex().flex_wrap().max_w(px(530.)).gap(px(8.)).children(groups.into_iter().map(group)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(
+                            Button::new("copy-key", if self.copied { "Copied" } else { "Copy" })
+                                .icon(if self.copied { Icon::Check } else { Icon::Copy })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(key.to_string()));
+                                    this.copied = true;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().text_caption(&style).child("Better on paper than in a mail or a cloud.")),
+                )
+        });
+        Card::new().child(head).children(key).into_any_element()
+    }
+}
+
+struct Station {
+    icon: Icon,
+    /// There is a good copy.
+    lit: bool,
+    title: &'static str,
+    text: String,
+    action: Option<Button>,
+}
+
+fn is_good(backup: &Backup) -> bool {
+    backup.state.succeeded_at.is_some() && backup.state.problem.is_none()
+}
+
+fn files(count: u64) -> String {
+    if count == 1 { "1 file".into() } else { format!("{count} files") }
+}
+
+fn copied(count: u64) -> String {
+    if count == 1 { "1 file copied".into() } else { format!("{count} files copied") }
+}
+
+/// Money with its sign, never less than there is to pay.
+fn money(amount: f64, currency: &str) -> String {
+    let sign = match currency {
+        "USD" => "$",
+        "EUR" => "€",
+        other => return format!("{amount:.2} {other}"),
+    };
+    match amount {
+        0.0 => "free".into(),
+        ..0.01 => format!("less than {sign}0.01"),
+        _ => format!("{sign}{amount:.2}"),
+    }
+}
+
+fn capital_price(offer: &Offer) -> String {
+    match offer.per_month {
+        0.0 => "Free".into(),
+        amount => words::capital(&format!("{} a month", money(amount, &offer.currency))),
+    }
+}
+
+impl Render for BackupsPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let text = "Copies are sealed before they leave the hub. Whoever keeps them for you sees nothing but noise.";
+        let page = page("backups", "Backups", text, cx);
+        let Some(overview) = self.overview.ready().cloned() else {
+            return page.child(self.overview.show(cx, |_| div().into_any_element()));
+        };
+        let (icon, good, title, text) = self.verdict(&overview);
+        let color = if good { style.colors.success } else { style.colors.caution };
+        let verdict = div()
+            .flex()
+            .items_center()
+            .gap(px(18.))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(54.))
+                    .rounded_full()
+                    .bg(color.opacity(0.16))
+                    .child(icon.size(px(26.)).text_color(color)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .child(div().text_title(&style).text_size(px(25.)).child(title))
+                    .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text)),
+            )
+            .rise("verdict", 0);
+        let lost = overview.lost > 0;
+        let frozen = overview.backups.iter().find(|it| it.frozen).filter(|_| lost).map(|backup| {
+            let id = backup.id;
+            Notice::new(Tone::Caution, format!("{} may still have them", backup.name))
+                .text("It charges for getting files out, usually a few cents, and takes up to two days.")
+                .child(div().flex().pt(px(8.)).child(Button::new("bring-back", "Bring them back").on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.call(cx, async move |session: Session| session.bring_back_from(id).await, |_, ()| {});
+                    }),
+                )))
+        });
+        page.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(20.))
+                .max_w(PAGE_WIDTH)
+                .children(
+                    self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)),
+                )
+                .child(verdict)
+                .children(frozen)
+                .child(self.stations(&overview, cx))
+                .children(self.places(&overview, cx))
+                .child(self.recovery_key(cx)),
+        )
+    }
+}
+
+/// Tries the new place, and closes the dialog when it works.
+fn add<V: 'static>(
+    new: NewBackup,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    failed: impl FnOnce(&mut V, SharedString) + 'static,
+) {
+    let session = Account::session(cx);
+    let added = online(cx, async move { session.add_backup(&new).await });
+    cx.spawn_in(window, async move |this: WeakEntity<V>, cx| {
+        let added = added.await;
+        this.update_in(cx, |this, window, cx| match added {
+            Ok(_) => close_dialog(window, cx),
+            Err(error) => {
+                let words = failure(&error, cx);
+                failed(this, words);
+                cx.notify();
+            }
+        })
+    })
+    .detach();
+}
+
+struct DiskForm {
+    disks: Loaded<Vec<Disk>>,
+    chosen: Option<usize>,
+    busy: bool,
+    trouble: Option<SharedString>,
+}
+
+impl DiskForm {
+    fn new(cx: &mut Context<Self>) -> Self {
+        // One that is plugged in now is there a moment later.
+        cx.spawn(async move |this, cx| {
+            loop {
+                let asked = this.update(cx, |_, cx| {
+                    let session = Account::session(cx);
+                    Loaded::fetch(cx, |this: &mut Self| &mut this.disks, async move { session.backup_disks().await });
+                });
+                if asked.is_err() {
+                    return;
+                }
+                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            }
+        })
+        .detach();
+        Self { disks: Loaded::Loading, chosen: None, busy: false, trouble: None }
+    }
+
+    fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let disk = self.chosen.and_then(|index| self.disks.ready()?.get(index)).cloned();
+        let Some(disk) = disk.filter(|_| !self.busy) else { return };
+        self.busy = true;
+        self.trouble = None;
+        let new = NewBackup { name: disk.name, place: PlaceConfig::Folder(Folder { path: disk.folder }) };
+        add(new, window, cx, |this, words| {
+            this.busy = false;
+            this.trouble = Some(words);
+        });
+        cx.notify();
+    }
+}
+
+/// Something to pick from a list in a dialog.
+fn option(id: (&'static str, usize), chosen: bool, style: &hub_ui::Style) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let c = &style.colors;
+    div()
+        .id(id)
+        .role(gpui_kit::Role::RadioButton)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(14.))
+        .px(px(16.))
+        .py(px(12.))
+        .rounded(px(14.))
+        .border_1()
+        .cursor_pointer()
+        .border_color(if chosen { c.accent } else { c.control_border })
+        .bg(if chosen { c.glow } else { c.control })
+        .when(!chosen, |this| this.hover(|this| this.bg(c.control_hover)))
+}
+
+impl Render for DiskForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let c = style.colors.clone();
+        let list = match self.disks.ready() {
+            None => self.disks.show(cx, |_| div().into_any_element()),
+            Some(disks) => {
+                let only_home = disks.iter().all(|disk| disk.holds_the_hub);
+                let rows = disks.iter().enumerate().map(|(index, disk)| {
+                    let text = format!(
+                        "{} free of {}{}",
+                        words::size(disk.free as i64),
+                        words::size(disk.bytes as i64),
+                        if disk.holds_the_hub { ". The hub itself is on it, so both could break at once" } else { "" }
+                    );
+                    option(("disk", index), self.chosen == Some(index), &style)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.chosen = Some(index);
+                            cx.notify();
+                        }))
+                        .child(Icon::Disk.size(px(22.)).text_color(c.text_secondary))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_strong(&style).child(disk.name.clone()))
+                                .child(div().text_caption(&style).child(text)),
+                        )
+                        .when(disk.holds_the_hub, |this| this.child(Icon::Warning.size(px(17.)).text_color(c.caution)))
+                });
+                let rows: Vec<_> = rows.collect();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .children(rows)
+                    .when(only_home, |this| {
+                        this.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .pt(px(6.))
+                                .child(progress_ring("waiting", px(16.), cx))
+                                .child(
+                                    div().text_body(&style).text_color(c.text_secondary).child(
+                                        "Plug a USB disk into the computer the hub runs on, and it shows up here.",
+                                    ),
+                                ),
+                        )
+                    })
+                    .into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(div().text_body(&style).text_color(c.text_secondary).child(
+                "The hub makes a folder of its own on it and touches nothing else. You can unplug the disk whenever you \
+                 like. The hub catches up when it is back.",
+            ))
+            .child(list)
+            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, "This disk does not work").text(words)))
+            .child(dialog_buttons(
+                Button::new("use-disk", "Copy to this disk")
+                    .primary()
+                    .busy(self.busy)
+                    .disabled(self.chosen.is_none())
+                    .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
+                Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                None,
+                cx,
+            ))
+    }
+}
+
+/// What a family has after a while. Prices for the first few photos would say little.
+const AMOUNTS: [u64; 4] = [100_000_000_000, 500_000_000_000, 2_000_000_000_000, 10_000_000_000_000];
+const AMOUNT_NAMES: &[&str] = &["100 GB", "500 GB", "2 TB", "10 TB"];
+
+struct ServiceForm {
+    /// Which of the amounts the prices are for.
+    amount: usize,
+    offers: Loaded<Vec<Offer>>,
+    chosen: Option<(&'static Service, Offer)>,
+    fields: Vec<Entity<InputState>>,
+    busy: bool,
+    trouble: Option<SharedString>,
+}
+
+impl ServiceForm {
+    /// Starts with prices for a bit more than there is `now`.
+    fn new(now: u64, cx: &mut Context<Self>) -> Self {
+        let amount = AMOUNTS.iter().position(|amount| *amount > now).unwrap_or(AMOUNTS.len() - 1);
+        let mut this =
+            Self { amount, offers: Loaded::Loading, chosen: None, fields: Vec::new(), busy: false, trouble: None };
+        this.ask(amount, cx);
+        this
+    }
+
+    fn ask(&mut self, amount: usize, cx: &mut Context<Self>) {
+        self.amount = amount;
+        let session = Account::session(cx);
+        let bytes = Some(AMOUNTS[amount]);
+        Loaded::fetch(cx, |this: &mut Self| &mut this.offers, async move { session.backup_offers(bytes).await });
+        cx.notify();
+    }
+
+    fn choose(&mut self, service: &'static Service, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
+        self.fields = service
+            .questions
+            .iter()
+            .map(|question| {
+                cx.new(|cx| InputState::new(window, cx).placeholder(question.example).masked(question.secret))
+            })
+            .collect();
+        self.trouble = None;
+        self.chosen = Some((service, offer));
+        cx.notify();
+    }
+
+    fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((service, offer)) = self.chosen.as_ref().filter(|_| !self.busy) else { return };
+        let answers: Vec<String> = self.fields.iter().map(|field| field.read(cx).value().to_string()).collect();
+        match service.place(&answers) {
+            Err(words) => self.trouble = Some(words.into()),
+            Ok(place) => {
+                self.busy = true;
+                self.trouble = None;
+                add(NewBackup { name: offer.name.clone(), place }, window, cx, |this, words| {
+                    this.busy = false;
+                    this.trouble = Some(words);
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    fn list(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.entity().downgrade();
+        let style = cx.style();
+        let c = style.colors.clone();
+        let offers = self.offers.ready().into_iter().flatten().filter_map(|offer| {
+            SERVICES.iter().find(|service| service.id == offer.id).map(|service| (service, offer.clone()))
+        });
+        let rows: Vec<_> = offers
+            .enumerate()
+            .map(|(index, (service, offer))| {
+                let back = match offer.full_restore {
+                    0.0 => "Getting it all back is free.".to_owned(),
+                    amount => format!("Getting it all back costs {}.", money(amount, &offer.currency)),
+                };
+                let price = money(offer.per_month, &offer.currency);
+                let (name, frozen, costs) = (offer.name.clone(), offer.frozen, offer.per_month > 0.0);
+                option(("offer", index), false, &style)
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose(service, offer.clone(), window, cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(div().text_strong(&style).child(name))
+                                    .when(frozen, |this| {
+                                        this.child(
+                                            div()
+                                                .px(px(8.))
+                                                .rounded_full()
+                                                .bg(c.glow)
+                                                .text_caption(&style)
+                                                .text_color(c.accent_text)
+                                                .child("Frozen"),
+                                        )
+                                    }),
+                            )
+                            .child(div().text_caption(&style).child(format!("{} {back}", service.about))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .flex_col()
+                            .items_end()
+                            .child(div().text_subtitle(&style).child(price))
+                            .when(costs, |this| this.child(div().text_caption(&style).child("a month"))),
+                    )
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(
+                div()
+                    .text_body(&style)
+                    .text_color(c.text_secondary)
+                    .child("You pay them and only for what you use. These are their prices without tax."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(div().text_body(&style).child("What it costs for"))
+                    .child(Segmented::new("amount", AMOUNT_NAMES, self.amount, move |index, _, cx| {
+                        let _ = this.update(cx, |this, cx| this.ask(index, cx));
+                    })),
+            )
+            .child(dialog_content(div().flex().flex_col().gap(px(8.)).children(rows), window))
+            .into_any_element()
+    }
+}
+
+impl Render for ServiceForm {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some((service, offer)) = &self.chosen else { return self.list(window, cx) };
+        let style = cx.style();
+        let site = service.site;
+        let fields = service.questions.iter().zip(&self.fields).map(|(question, field)| {
+            let field = Field::new(field, question.label).disabled(self.busy);
+            if question.secret { field.password() } else { field }
+        });
+        let fields = div().flex().flex_col().gap(px(14.)).children(fields.collect::<Vec<_>>());
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(div().text_subtitle(&style).child(offer.name.clone()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_body(&style)
+                            .text_color(style.colors.text_secondary)
+                            .child(service.steps),
+                    )
+                    .child(
+                        Button::new("site", "Go there").icon(Icon::Globe).on_click(move |_, _, cx| cx.open_url(site)),
+                    ),
+            )
+            .child(dialog_content(fields, window))
+            .children(
+                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "This does not work yet").text(words)),
+            )
+            .child(dialog_buttons(
+                Button::new("use-service", "Start copying")
+                    .primary()
+                    .busy(self.busy)
+                    .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
+                Button::new("back", "Back").on_click(cx.listener(|this, _, _, cx| {
+                    this.chosen = None;
+                    this.trouble = None;
+                    cx.notify();
+                })),
+                None,
+                cx,
+            ))
+            .into_any_element()
+    }
+}

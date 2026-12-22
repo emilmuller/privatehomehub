@@ -81,6 +81,7 @@ impl Backups {
             if let Some(kept) = settings.targets.iter_mut().find(|kept| kept.id == target.id) {
                 (kept.state, kept.revision, kept.bring_back) = (target.state, target.revision, target.bring_back);
                 settings.save(&self.0.data)?;
+                self.0.live.tell(hub_live::To::Everyone, crate::TOPIC);
             }
         }
 
@@ -95,6 +96,7 @@ impl Backups {
             settings.lost = home.broken.len() as u64;
             settings.checked_on = today;
             settings.save(&self.0.data)?;
+            self.0.live.tell(hub_live::To::Everyone, crate::TOPIC);
         }
         files.redo_previews(&present).await?;
         Ok(())

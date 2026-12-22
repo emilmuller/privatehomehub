@@ -6,6 +6,7 @@
 
 mod access;
 mod albums;
+mod drive;
 mod error;
 mod homes;
 mod items;
@@ -28,6 +29,7 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 pub use access::Viewer;
+pub use drive::{AREA, outside_router};
 pub use error::{FilesError, Result};
 pub use routes::router;
 pub use upkeep::Inventory;
@@ -49,12 +51,14 @@ struct Inner {
     new_pictures: Notify,
     new_previews: Notify,
     home_changed: Notify,
+    drive: drive::Shared,
     /// Uploads that are receiving or finishing right now, because two requests must not write to one file.
     busy: std::sync::Mutex<HashSet<Uuid>>,
 }
 
 impl Files {
     /// `models` is where the model that looks at pictures is kept. Without it, files are only found by their names.
+    #[allow(clippy::too_many_arguments)]
     pub async fn open(
         pool: PgPool,
         store: Store,
@@ -78,6 +82,7 @@ impl Files {
             new_pictures: Notify::new(),
             new_previews: Notify::new(),
             home_changed: Notify::new(),
+            drive: Default::default(),
             busy: Default::default(),
         })))
     }

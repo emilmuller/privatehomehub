@@ -114,6 +114,10 @@ pub struct Backup {
     pub place: String,
     /// Files come back only after hours and for a fee.
     pub frozen: bool,
+    /// On a disk of the computer the hub runs on. Anywhere else survives a fire, too.
+    pub on_a_disk: bool,
+    /// On the very disk the hub is on. If that breaks, both are gone.
+    pub beside_the_hub: bool,
     #[serde(flatten)]
     pub state: BackupState,
 }
@@ -149,6 +153,8 @@ pub struct BackupOverview {
 pub struct Offer {
     pub id: String,
     pub name: String,
+    /// Files come back only after hours and for a fee.
+    pub frozen: bool,
     /// Such as USD.
     pub currency: String,
     pub per_month: f64,
@@ -156,6 +162,20 @@ pub struct Offer {
     pub first_upload: f64,
     /// Once, if everything ever has to come back.
     pub full_restore: f64,
+}
+
+/// A disk of the computer the hub runs on, as a place for a backup.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Disk {
+    pub name: String,
+    /// The folder on it that a backup would go into.
+    pub folder: PathBuf,
+    pub bytes: u64,
+    pub free: u64,
+    /// Can be unplugged.
+    pub removable: bool,
+    /// The hub itself is on it. If it breaks, both are gone.
+    pub holds_the_hub: bool,
 }
 
 /// Opens every backup of this hub. Whoever has it can read everything, so it belongs on paper and not in a mail.
