@@ -1,0 +1,17 @@
+[package]
+name = "hub-calendar-ui"
+description = "The screens of the calendar"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hub-protocol.workspace = true
+jiff.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true
+
+[lints]
+workspace = true

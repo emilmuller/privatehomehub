@@ -2125,6 +2125,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-calendar-ui"
+version = "0.1.0"
+dependencies = [
+ "hub-protocol",
+ "jiff",
+ "uuid",
+]
+
+[[package]]
 name = "hub-client"
 version = "0.1.0"
 dependencies = [

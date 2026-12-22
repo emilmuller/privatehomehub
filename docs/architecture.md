@@ -45,6 +45,7 @@ flowchart LR
 | `hub-server` | Puts the server together |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
 | `hub-ui` | The look of the app on Windows, Mac and Linux |
+| `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-desktop` | The desktop app |
 
 ### Adding a feature
