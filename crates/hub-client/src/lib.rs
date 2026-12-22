@@ -8,6 +8,7 @@
 
 mod ai;
 mod apps;
+mod attach;
 mod backups;
 mod calendar;
 mod chat_files;
@@ -20,6 +21,7 @@ mod screens;
 mod session;
 
 pub use ai::Ai;
+pub use attach::{Prepared, Source, open_picture};
 pub use calendar::time_zone;
 pub use chat_files::SentFile;
 pub use chats::{Chats, HubPost};

@@ -17,6 +17,10 @@ flowchart LR
     server[hub-server] --> web[hub-web]
     server --> tls
     server --> messages[hub-messages]
+    server --> chatai[hub-chat-ai]
+    chatai --> messages
+    chatai --> messenger
+    chatai --> agent
     messages --> web
     server --> files[hub-files]
     server --> backup[hub-backup]
@@ -62,6 +66,7 @@ flowchart LR
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
 | `hub-messenger` | One device's part in chats: encryption, what it remembers, keeping up. Used by apps and by the AI of the home. |
+| `hub-chat-ai` | The AI as a member of chats: its own keys and device, when it listens, what it says |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
 | `hub-internet` | Opens addresses on the public internet and never a device at home |
@@ -71,6 +76,7 @@ flowchart LR
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
+| `hub-messages-ui` | The screens for chats between people. `rows` works out what stands where and draws nothing. |
 | `hub-apps-ui` | The screen for connected apps |
 | `hub-desktop` | The desktop app |
 
@@ -213,6 +219,12 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 **The archive** lets a new device show old messages. Each device puts what it could open there, sealed with a key from the account key. Somebody who has no device in the chat at the moment gets a signed copy into their archive. The price is that whoever has the hub's data *and* somebody's account key can read their old messages. Signal has the same trade-off with its backups. After recovering an account with a link, the archive stays closed.
 
 **What a device remembers** is one file, sealed as well. Letters and the keys that opened them are written together, because a key moves on with every letter. Everything a person does is written down first and sent by one loop (`Messenger::run`), so it works offline too.
+
+**Files** of a chat are sealed by the app in pieces of 1 MiB, with a key that travels inside the message. Each piece knows its number and whether it is the last, so none can be swapped or left out. The hub keeps them in `chat-files`, apart from everybody's own files, and only gives them to members. A message brings the shape of a picture and a tiny blur of it along, so that nothing jumps when the picture arrives.
+
+**The AI in a chat** (`hub-chat-ai`) is a member with an account key and a device of its own, which run on the hub. Everybody sees it among the members and can send it away. Chats without it stay closed to the hub.
+
+**A group without an admin** goes to whoever has been in it for the longest time. Every device works that out by itself and refuses any other choice.
 
 **Later.** An `Address` names a home and an account, and so do the certificates of devices, so people of other homes can become members once hubs can pass letters to each other: one hub gives the order, the others fetch. Calls get their keys from the group of the chat (the MLS exporter) and their signals as letters.
 

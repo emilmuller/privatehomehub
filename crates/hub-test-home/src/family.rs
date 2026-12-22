@@ -4,7 +4,7 @@ use hub_client::{
 };
 use jiff::civil::{Date, date};
 
-const PASSWORD: &str = "123";
+pub const PASSWORD: &str = "123";
 
 /// Everybody in the test home. Those with a session have an account.
 pub struct Family {

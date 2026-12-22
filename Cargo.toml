@@ -31,6 +31,7 @@ hub-apps-ui = { path = "crates/hub-apps-ui" }
 hub-apps = { path = "crates/hub-apps" }
 hub-chat-ai = { path = "crates/hub-chat-ai" }
 hub-messenger = { path = "crates/hub-messenger" }
+hub-messages-ui = { path = "crates/hub-messages-ui" }
 hub-messages = { path = "crates/hub-messages" }
 hub-internet = { path = "crates/hub-internet" }
 hub-screens = { path = "crates/hub-screens" }
@@ -103,6 +104,7 @@ sys-locale = "0.3.2"
 tar = "0.4.47"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
+thumbhash = "0.1.0"
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "process", "signal", "sync", "time", "fs"] }
 tokio-stream = { version = "0.1.19", features = ["sync"] }
 tokio-util = { version = "0.7.17", features = ["io"] }

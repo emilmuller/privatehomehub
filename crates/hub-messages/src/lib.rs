@@ -25,8 +25,8 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 pub use ai_rooms::AiRoom;
-pub use files::Files;
 pub use error::{MessagesError, Result};
+pub use files::Files;
 pub use routes::router;
 
 /// Letters are kept this long, and longer if somebody has not put them into their own archive yet.

@@ -488,6 +488,10 @@ impl Core {
             return Ok(false);
         }
         state.members.retain(|member| member.address == me || !row.leaving.contains(&member.address));
+        let heir = state.heir();
+        for member in state.members.iter_mut().filter(|member| Some(member.address) == heir) {
+            member.role = MemberRole::Admin;
+        }
         for member in state.members.iter_mut().filter(|member| member.address.home == me.home) {
             let contact = self.contacts.iter().find(|contact| contact.account == member.address.account);
             if let Some(identity) = contact.and_then(|contact| contact.identity.as_ref()) {

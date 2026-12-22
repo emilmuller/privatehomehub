@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use gpui_kit::{AnyView, App, BorrowAppContext, Global, Window};
 use hub_client::protocol::Role;
 use hub_ui::Icon;
@@ -69,6 +71,25 @@ impl Section {
 pub struct Destination(pub Option<&'static str>);
 
 impl Global for Destination {}
+
+/// How many things wait in each section. The list on the left shows it.
+#[derive(Default)]
+pub struct Badges(HashMap<&'static str, usize>);
+
+impl Global for Badges {}
+
+impl Badges {
+    pub fn of(section: &'static str, cx: &App) -> usize {
+        cx.try_global::<Self>().and_then(|badges| badges.0.get(section).copied()).unwrap_or(0)
+    }
+}
+
+/// Says how many things in a section somebody has not seen yet.
+pub fn set_badge(section: &'static str, count: usize, cx: &mut App) {
+    if Badges::of(section, cx) != count {
+        cx.default_global::<Badges>().0.insert(section, count);
+    }
+}
 
 /// Opens another section, from anywhere in the app.
 pub fn go_to(section: &'static str, cx: &mut App) {

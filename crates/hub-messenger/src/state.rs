@@ -67,6 +67,13 @@ impl ChatState {
         serde_json::from_slice(bytes).map_err(|_| Error::Forged("a chat that says nothing about itself"))
     }
 
+    /// Who looks after a group when the last admin has gone: whoever has been in it for the longest time. Everybody
+    /// comes to the same answer, so nobody can choose themselves.
+    pub(crate) fn heir(&self) -> Option<Address> {
+        let is_orphan = self.kind == ChatKind::Group && self.members.iter().all(|m| m.role != MemberRole::Admin);
+        self.members.iter().find(|member| is_orphan && member.role == MemberRole::Member).map(|member| member.address)
+    }
+
     /// Whether this member may turn the chat into `next`. Every device decides this for itself, because the hub cannot
     /// and should not. `leaving` are members who said that they want to go.
     pub(crate) fn may_become(&self, next: &Self, by: Address, leaving: &[Address]) -> Result<(), Error> {
@@ -78,11 +85,15 @@ impl ChatState {
         if self.kind != next.kind {
             return refuse("another kind of chat");
         }
+        let mut left = self.clone();
+        left.members.retain(|member| next.member(member.address).is_some());
+        let heir = left.heir();
         for (at, member) in next.members.iter().enumerate() {
             if next.members[..at].iter().any(|other| other.address == member.address) {
                 return refuse("somebody who is there twice");
             }
             match self.member(member.address) {
+                Some(_) if heir == Some(member.address) && member.role == MemberRole::Admin => {}
                 Some(before) if before.role != member.role && author.role != MemberRole::Admin => {
                     return refuse("a new role that only an admin can give");
                 }

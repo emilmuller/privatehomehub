@@ -1,0 +1,241 @@
+//! Chats of the family, and people who answer.
+//!
+//! Emma and Rose always have their app open. They read what they get, and write back when somebody writes only to
+//! them. Alice does not, so that a second app can be her.
+
+use std::{collections::HashSet, net::SocketAddr, path::Path, sync::Arc, time::Duration};
+
+use anyhow::Context;
+use hub_client::{
+    Chats, Hub, Prepared, Session, Source,
+    messenger::{Body, ChatKind, ChatView, Content, Text, View},
+};
+use tokio::task::JoinHandle;
+use uuid::Uuid;
+
+use crate::family::{Family, PASSWORD};
+
+/// Somebody with an open app.
+struct Phone {
+    session: Session,
+    chats: Chats,
+    app: JoinHandle<()>,
+}
+
+impl Drop for Phone {
+    fn drop(&mut self) {
+        self.app.abort();
+    }
+}
+
+impl Phone {
+    async fn open(session: &Session, folder: &Path) -> anyhow::Result<Self> {
+        let session = session.clone();
+        let chats = session.chats(folder).await?;
+        let app = tokio::spawn({
+            let (session, chats) = (session.clone(), chats.clone());
+            async move { session.keep_up(&chats).await }
+        });
+        Ok(Self { session, chats, app })
+    }
+
+    fn account(&self) -> Uuid {
+        self.chats.me().account
+    }
+
+    async fn sees(&self, look: impl Fn(&View) -> bool) -> anyhow::Result<()> {
+        let mut view = self.chats.view();
+        let found = tokio::time::timeout(Duration::from_secs(30), view.wait_for(|view| look(view))).await;
+        found
+            .with_context(|| format!("the chats do not get on: {:#?}", self.chats.view().borrow().chats.first()))??;
+        Ok(())
+    }
+
+    /// Says something that everybody sees after what was said before.
+    async fn say(&self, chat: Uuid, content: impl Into<Content>) -> anyhow::Result<Uuid> {
+        self.sees(|view| view.chat(chat).is_some()).await?;
+        let message = self.chats.say(chat, content)?;
+        self.sees(|view| view.chat(chat).is_some_and(|chat| is_there(chat, message))).await?;
+        Ok(message)
+    }
+
+    async fn react(&self, chat: Uuid, message: Uuid, emoji: &str) -> anyhow::Result<()> {
+        self.sees(|view| view.chat(chat).is_some_and(|chat| is_there(chat, message))).await?;
+        self.chats.say(chat, Content::React { message, emoji: Some(emoji.into()) })?;
+        let is_shown = |view: &View| {
+            let chat = view.chat(chat).is_some_and(|chat| {
+                let found = chat.messages.iter().find(|other| other.id == message);
+                found.is_some_and(|m| matches!(&m.body, Body::Text { reactions, .. } if !reactions.is_empty()))
+            });
+            chat && view.online
+        };
+        self.sees(is_shown).await
+    }
+
+    /// Sends pictures from the samples. Without the internet there are none, and then only the words are sent.
+    async fn show(&self, chat: Uuid, samples: &Path, names: &[&str], text: &str) -> anyhow::Result<Uuid> {
+        self.sees(|view| view.chat(chat).is_some()).await?;
+        let mut files = Vec::new();
+        for path in names.iter().map(|name| samples.join(name)).filter(|path| path.exists()) {
+            let source = Source::File(path);
+            let prepared = Prepared::new(&source)?;
+            files.push(self.session.attach(chat, source, prepared, |_| ()).await?);
+        }
+        self.say(chat, Content::Text(Text { text: text.into(), files, answers: None })).await
+    }
+
+    fn read(&self, chat: Uuid) -> anyhow::Result<()> {
+        let view = self.chats.view().borrow().clone();
+        let last = view.chat(chat).and_then(|chat| chat.messages.iter().filter_map(|message| message.number).max());
+        Ok(self.chats.read(chat, last.unwrap_or(0))?)
+    }
+}
+
+fn is_there(chat: &ChatView, message: Uuid) -> bool {
+    chat.messages.iter().any(|other| other.id == message && other.number.is_some())
+}
+
+fn answer(message: Uuid, text: &str) -> Content {
+    Content::Text(Text { text: text.into(), answers: Some(message), files: Vec::new() })
+}
+
+pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
+    let folder = tempdir(data)?;
+    let samples = data.join("samples");
+    let bob = &Phone::open(&family.bob, &folder).await?;
+    let alice = &Phone::open(&family.alice, &folder).await?;
+    let emma = &Phone::open(&family.emma, &folder).await?;
+    let rose = &Phone::open(&family.rose, &folder).await?;
+    for phone in [bob, alice, emma, rose] {
+        let is_known = |view: &View| view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= 5;
+        phone.sees(is_known).await?;
+    }
+
+    let all = [alice.account(), emma.account(), rose.account()];
+    let chat = bob.chats.start(ChatKind::Group, "Summer house", "🏡", &all, false)?;
+    bob.say(chat, "I made a chat for the summer house, so that we don't lose track again").await?;
+    let photos = ["IMG_4211.jpg", "IMG_4212.jpg", "IMG_4213.jpg", "IMG_4214.jpg"];
+    let photos = rose.show(chat, &samples, &photos, "Look what I found! Two summers ago").await?;
+    emma.react(chat, photos, "😍").await?;
+    alice.react(chat, photos, "❤️").await?;
+    bob.react(chat, photos, "❤️").await?;
+    emma.say(chat, "Can Mia come along this year? 🙏").await?;
+    alice.say(chat, "If her parents are fine with it, of course").await?;
+    rose.say(chat, "There is always room for one more").await?;
+
+    let chat = bob.chats.start(ChatKind::Group, "Family", "🎄", &all, true)?;
+    bob.sees(|view| view.chat(chat).is_some_and(|chat| chat.has_ai())).await?;
+    alice.show(chat, &samples, &["IMG_4349.jpg"], "This morning ❄️").await?;
+    let snow = emma.say(chat, "It finally stays!!").await?;
+    rose.react(chat, snow, "⛄").await?;
+    rose.say(chat, "Lovely. Who takes the sledges up from the cellar?").await?;
+    let sledges = bob.say(chat, "I'll do it tonight").await?;
+    alice.react(chat, sledges, "👍").await?;
+    emma.react(chat, sledges, "👍").await?;
+    alice.say(chat, "When was Leo's dentist appointment again?").await?;
+    let is_answered = |view: &View| {
+        let chat = view.chat(chat);
+        chat.is_some_and(|chat| chat.messages.iter().any(|m| m.is_ai && matches!(m.body, Body::Text { .. })))
+    };
+    bob.sees(is_answered).await?;
+    let thanks = alice.say(chat, "Perfect, thank you!").await?;
+    let bring = bob.say(chat, "I can bring him, I'm home early that day").await?;
+    alice.react(chat, bring, "❤️").await?;
+    emma.say(chat, answer(thanks, "The AI remembers more than all of us together 😄")).await?;
+
+    let chat = bob.chats.start(ChatKind::Direct, "", "", &[rose.account()], false)?;
+    rose.say(chat, "Bob, what does Leo wish for? I still need something for under the tree").await?;
+    bob.say(chat, "He talks about nothing but space at the moment").await?;
+    bob.say(chat, "A book about the planets would be perfect 🪐").await?;
+    let idea = rose.say(chat, "Wonderful! I saw a beautiful one at the bookshop").await?;
+    bob.react(chat, idea, "🚀").await?;
+    rose.say(chat, "I'll go there tomorrow").await?;
+
+    let chat = bob.chats.start(ChatKind::Direct, "", "", &[emma.account()], false)?;
+    emma.say(chat, "Dad").await?;
+    emma.say(chat, "Daaad").await?;
+    bob.say(chat, "Yes? 😄").await?;
+    let sleep = emma.say(chat, "Can I sleep at Mia's on Monday? Her mom said yes").await?;
+    bob.say(chat, answer(sleep, "It's in the calendar already. Have fun!")).await?;
+    emma.say(chat, "🎉").await?;
+
+    let chat = bob.chats.start(ChatKind::Direct, "", "", &[alice.account()], false)?;
+    alice.say(chat, "Are you still at the shop?").await?;
+    bob.say(chat, "Just leaving. Do we need anything else?").await?;
+    alice.say(chat, "Milk and something green for tonight").await?;
+    let done = bob.say(chat, "Got both, and the good chocolate").await?;
+    alice.react(chat, done, "😍").await?;
+    bob.read(chat)?;
+    alice.show(chat, &samples, &["IMG_4351.jpg"], "").await?;
+    alice.say(chat, "Hurry up, it's cosy here 🕯️").await?;
+
+    for phone in [bob, alice, emma, rose] {
+        // What they did last also has to leave the house.
+        phone.sees(|view| view.chats.iter().all(|chat| chat.messages.iter().all(|m| m.number.is_some()))).await?;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    Ok(())
+}
+
+/// Emma and Rose are there for as long as the test home runs.
+pub async fn stay(hub: SocketAddr, data: &Path) -> anyhow::Result<()> {
+    let folder = tempdir(data)?;
+    let hub = Hub::find(&format!("127.0.0.1:{}", hub.port())).await?;
+    for (name, words) in [("emma", EMMA), ("rose", ROSE)] {
+        let session = hub.sign_in(name, PASSWORD).await?;
+        let phone = Phone::open(&session, &folder).await?;
+        tokio::spawn(async move { phone.answer(words).await });
+    }
+    Ok(())
+}
+
+const EMMA: &[&str] = &["Okay! 😄", "Can we talk about it at dinner?", "Haha yes", "On my way", "🙈", "Mia says hi!"];
+const ROSE: &[&str] = &[
+    "How nice to hear from you!",
+    "I'll think about it and call you tonight",
+    "That sounds lovely ❤️",
+    "Give the children a hug from me",
+    "I have some cake left, by the way 🍰",
+];
+
+impl Phone {
+    async fn answer(self, words: &[&str]) {
+        let phone = Arc::new(self);
+        let mut words = words.iter().cycle();
+        let mut view = phone.chats.view();
+        let known = |view: &View| view.chats.iter().flat_map(|chat| chat.messages.iter()).map(|m| m.id).collect();
+        // Whatever was said before does not get an answer any more.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let mut heard: HashSet<Uuid> = known(&view.borrow_and_update());
+        while view.changed().await.is_ok() {
+            let now = view.borrow_and_update().clone();
+            for chat in now.chats.iter().filter(|chat| !chat.gone) {
+                let is_new = |heard: &HashSet<Uuid>| {
+                    let mut said =
+                        chat.messages.iter().filter(|message| !message.is_mine && !heard.contains(&message.id));
+                    said.any(|message| matches!(message.body, Body::Text { .. }))
+                };
+                if !is_new(&heard) {
+                    continue;
+                }
+                tokio::time::sleep(Duration::from_millis(900)).await;
+                let _ = phone.read(chat.id);
+                if chat.kind == ChatKind::Direct && !chat.has_ai() {
+                    for _ in 0..3 {
+                        phone.chats.tell_writing(chat.id).await;
+                        tokio::time::sleep(Duration::from_millis(700)).await;
+                    }
+                    let _ = phone.chats.say(chat.id, *words.next().expect("goes on forever"));
+                }
+            }
+            heard.extend(known(&now));
+        }
+    }
+}
+
+/// What the apps of the family remember. New every time.
+fn tempdir(data: &Path) -> std::io::Result<std::path::PathBuf> {
+    let folder = data.join("phones").join(Uuid::now_v7().to_string());
+    std::fs::create_dir_all(&folder)?;
+    Ok(folder)
+}

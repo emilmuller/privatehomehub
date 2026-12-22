@@ -6,6 +6,8 @@ use std::{
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Global};
 
+use crate::Badges;
+
 /// What stays for as long as somebody is signed in, although they go to other places in the app.
 #[derive(Default)]
 pub struct Kept(HashMap<TypeId, Box<dyn Any>>);
@@ -28,4 +30,5 @@ pub fn keep<T: 'static>(cx: &mut App, make: impl FnOnce(&mut Context<T>) -> T) -
 pub fn let_go(cx: &mut App) {
     let kept = std::mem::take(&mut cx.default_global::<Kept>().0);
     drop(kept);
+    cx.set_global(Badges::default());
 }

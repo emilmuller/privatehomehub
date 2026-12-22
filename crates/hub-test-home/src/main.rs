@@ -6,6 +6,7 @@
 
 mod apps;
 mod calendar;
+mod chats;
 mod family;
 mod files;
 mod photos;
@@ -56,6 +57,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let data = config.data()?;
     prepare(&data, fresh)?;
+    empty(&data.join("phones"), &[])?;
 
     pretend_ai::start().await?;
     let hub = Hub::start(&config).await?;
@@ -63,6 +65,7 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("A family moves in");
         fill(&Family::move_in(link).await?, &data).await?;
     }
+    chats::stay(hub.address, &data).await?;
     tracing::info!(
         "The test home is ready on {}. Sign in as bob, alice, emma or rose with the password 123",
         hub.address
@@ -87,6 +90,8 @@ async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
         // Most likely there is no internet. Everything else works without them.
         tracing::warn!("{error:#}");
     }
+    pretend_ai::connect(&family.bob).await?;
+    chats::fill(family, data).await?;
     files::add(family, &data.join("papers")).await?;
     pretend_ai::move_in(&family.bob).await
 }

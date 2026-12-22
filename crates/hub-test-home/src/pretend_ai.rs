@@ -36,8 +36,8 @@ pub async fn start() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Makes the hub use it, and has a few conversations so that there is something to look at.
-pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
+/// Makes the hub use it.
+pub async fn connect(owner: &Session) -> anyhow::Result<()> {
     let ai = owner.ai();
     let provider = AiProvider {
         name: "Pretend".into(),
@@ -56,6 +56,12 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
         web_search: false,
     };
     ai.change_settings(&AiSettings { providers: vec![provider], models: vec![model], ..Default::default() }).await?;
+    Ok(())
+}
+
+/// Has a few conversations, so that there is something to look at.
+pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
+    let ai = owner.ai();
     for question in
         ["What can you do for us?", "Make a shopping list for the family", "What should we do this weekend?"]
     {
@@ -116,6 +122,17 @@ fn decide(messages: &[Value]) -> Say {
     let turn = messages[since..].iter().filter(|message| message["role"] == "assistant").count();
     let about = |word: &str| question.contains(word);
 
+    let is_told =
+        |words: &str| messages.iter().any(|message| message["role"] != "user" && text(message).contains(words));
+    // The hub shows a chat as lines that begin with the time, and the last one is what is new.
+    let last = question.lines().rfind(|line| line.starts_with('[')).unwrap_or_default();
+    if is_told("Decide whether the AI should say something now") {
+        let is_for_me = ["dentist", "shopping list", "remind"].iter().any(|word| last.contains(word));
+        return Say { text: if is_for_me { "speak" } else { "quiet" }, ..Say::default() };
+    }
+    if is_told("Here you are a member of a chat") {
+        return in_a_chat(last, turn);
+    }
     if about("write its title") {
         let text = match () {
             () if about("can you do") => "What the AI can do",
@@ -142,6 +159,26 @@ fn decide(messages: &[Value]) -> Say {
         return Say { text: LONG, ..Say::default() };
     }
     Say { text: HELLO, ..Say::default() }
+}
+
+fn in_a_chat(last: &str, turn: usize) -> Say {
+    let about = |word: &str| last.contains(word);
+    let sql = "select title, starts_at from events where title ilike '%dentist%'";
+    match turn {
+        0 if about("dentist") => {
+            Say { calls: vec![("query", json!({ "database": "home", "sql": sql }))], ..Say::default() }
+        }
+        _ if about("dentist") => {
+            Say { text: "Leo is at the dentist on **Wednesday** from 14:15 to 15:00.", ..Say::default() }
+        }
+        _ if about("shopping list") => shopping(turn),
+        _ if about("remind") => Say { text: "I will. You'll hear from me here.", ..Say::default() },
+        _ => Say {
+            text: "I'm only pretending to be an AI here. Ask me when Leo's dentist appointment is, or to make a \
+                   shopping list.",
+            ..Say::default()
+        },
+    }
 }
 
 fn shopping(turn: usize) -> Say {

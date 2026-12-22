@@ -6,7 +6,7 @@ use gpui_kit::{App, BorrowAppContext};
 use hub_ui::{Appearance, Place, home_place, set_place};
 use serde::{Deserialize, Serialize};
 
-use crate::remember::folder;
+use hub_app::folder;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]

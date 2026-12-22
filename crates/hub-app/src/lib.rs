@@ -7,7 +7,8 @@
 //! - [`keep`] holds on to something while people go to other places in the app.
 //! - [`Account`] is who is signed in.
 //! - [`HomeLocation`] is where the family lives.
-//! - [`Section`] is a place to go in the app. Every feature exports one.
+//! - [`Section`] is a place to go in the app. Every feature exports one, and [`set_badge`] says that something new is
+//!   there.
 //! - [`nudge`] gets somebody's attention, also when they are busy with something else.
 //! - [`words`] says things the way the whole app says them.
 
@@ -26,7 +27,7 @@ pub use loaded::Loaded;
 pub use news::on_change;
 pub use nudge::{Nudge, nudge, nudges, take_back};
 pub use online::{Online, follow, online};
-pub use section::{Destination, Section, go_to};
+pub use section::{Badges, Destination, Section, go_to, set_badge};
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString, Window};
 use hub_client::{Error, Session, protocol::Me};
@@ -72,4 +73,12 @@ pub fn init(cx: &mut App) {
     cx.set_global(HomeLocation::default());
     cx.set_global(nudge::AppWindow(None));
     news::init(cx);
+}
+
+/// Where the app keeps its own files.
+pub fn folder() -> Option<std::path::PathBuf> {
+    match std::env::var_os("HOMEHUB_APP_DATA") {
+        Some(folder) => Some(folder.into()),
+        None => Some(dirs::data_local_dir()?.join("PrivateHomeHub").join("app")),
+    }
 }

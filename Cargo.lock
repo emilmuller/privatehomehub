@@ -2579,6 +2579,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "emojis"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "589871e639330783bc20ad89d32ac1b049e02c273d96c907ca27478c8bc674a2"
+dependencies = [
+ "phf 0.13.1",
+]
+
+[[package]]
 name = "encoding_rs"
 version = "0.8.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4984,6 +4993,7 @@ dependencies = [
 name = "hub-app"
 version = "0.1.0"
 dependencies = [
+ "dirs 7.0.0",
  "futures",
  "gpui-kit",
  "hub-client",
@@ -5157,11 +5167,13 @@ dependencies = [
  "hub-messenger",
  "hub-protocol",
  "hub-tls",
+ "image",
  "jiff 1.1.1",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "thumbhash",
  "tokio",
  "tracing",
  "uuid",
@@ -5224,6 +5236,7 @@ dependencies = [
  "hub-chat-ui",
  "hub-client",
  "hub-files-ui",
+ "hub-messages-ui",
  "hub-ui",
  "jiff 1.1.1",
  "serde",
@@ -5355,6 +5368,28 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "hub-messages-ui"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "dirs 7.0.0",
+ "emojis",
+ "futures",
+ "gpui-kit",
+ "hub-app",
+ "hub-chat-ui",
+ "hub-client",
+ "hub-ui",
+ "image",
+ "jiff 1.1.1",
+ "thumbhash",
+ "tokio",
+ "tracing",
+ "unicode-segmentation",
  "uuid",
 ]
 

@@ -423,6 +423,17 @@ pub trait StyledText: Styled + Sized {
         self.text_size(style.metrics.body).line_height(px(20.)).text_color(style.colors.text)
     }
 
+    /// For emoji that stand alone. Other fonts have some of them too, but only in black.
+    fn text_emoji(self) -> Self {
+        self.font_family(if cfg!(windows) {
+            "Segoe UI Emoji"
+        } else if cfg!(target_os = "macos") {
+            "Apple Color Emoji"
+        } else {
+            "Noto Color Emoji"
+        })
+    }
+
     fn text_strong(self, style: &Style) -> Self {
         self.text_body(style).font_weight(FontWeight::SEMIBOLD)
     }

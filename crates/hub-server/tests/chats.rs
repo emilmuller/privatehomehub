@@ -233,6 +233,20 @@ async fn a_group_and_people_who_come_and_go() {
         happened.await.as_slice(),
         [Event::Added { .. }, Event::Renamed { .. }, Event::Removed { .. }, Event::Removed { .. }]
     ));
+
+    // When the only admin leaves, somebody else looks after the group.
+    let chat = emil.chats.start(ChatKind::Group, "Cabin", "", &[anna.account, leo.account], false).unwrap();
+    emil.chats.say(chat, "Hello").unwrap();
+    leo.reads(chat, "Hello").await;
+    emil.chats.say(chat, Content::Leave).unwrap();
+    for person in [&anna, &leo] {
+        let admins = |view: &View| {
+            let admins = view.chat(chat)?.members.iter().filter(|member| member.role == MemberRole::Admin);
+            let admins: Vec<Uuid> = admins.map(|member| member.address.account).collect();
+            (admins.len() == 1 && admins[0] != emil.account).then_some(())
+        };
+        person.sees("another admin", admins).await;
+    }
     drop((emil, anna, leo));
     hub.running.stop().await.unwrap();
 }

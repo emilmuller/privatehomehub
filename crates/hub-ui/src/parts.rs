@@ -2,8 +2,8 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, Pixels, Role, SharedString,
-    SpringAnimation, Transformation, Window, div, percentage, px, svg, transparent_black,
+    Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, Pixels, Role,
+    SharedString, SpringAnimation, Transformation, Window, div, percentage, px, svg, transparent_black,
 };
 
 use crate::{
@@ -209,6 +209,7 @@ pub struct NavItem {
     icon: Icon,
     label: SharedString,
     selected: bool,
+    badge: usize,
     on_click: OnClick,
 }
 
@@ -219,7 +220,13 @@ impl NavItem {
         label: impl Into<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), icon, label: label.into(), selected: false, on_click: Rc::new(on_click) }
+        Self { id: id.into(), icon, label: label.into(), selected: false, badge: 0, on_click: Rc::new(on_click) }
+    }
+
+    /// How many new things are there. Nothing is shown for none.
+    pub fn badge(mut self, badge: usize) -> Self {
+        self.badge = badge;
+        self
     }
 
     pub fn selected(mut self, selected: bool) -> Self {
@@ -268,11 +275,34 @@ impl RenderOnce for NavItem {
                 self.icon.size(px(18.))
             })
             .child(div().flex_1().min_w_0().truncate().child(self.label))
+            .children((self.badge > 0).then(|| badge(self.badge, &style)))
             .children(focus.ring(radius, &style))
             .warm(&id, lit, move |this, light| {
                 this.text_color(blend(cold, warm, light)).bg(blend(transparent_black(), over, light))
             })
     }
+}
+
+/// A small lamp with the number of new things in it.
+pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
+    let c = &style.colors;
+    let count = if count > 99 { "99+".into() } else { count.to_string() };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .min_w(px(20.))
+        .h(px(20.))
+        .px(px(6.))
+        .rounded_full()
+        .bg(c.lamp())
+        .shadow(vec![BoxShadow::new(px(0.), px(2.), c.accent.opacity(0.35)).blur_radius(px(8.))])
+        .text_size(px(11.5))
+        .line_height(px(20.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c.on_accent)
+        .child(count)
 }
 
 /// The places to go, with a light that glides to the one you are at.

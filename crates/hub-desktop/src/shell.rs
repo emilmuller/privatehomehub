@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyView, App, Context, Entity, EventEmitter, StyleRefinement, Window, div, px};
-use hub_app::{Account, Destination, Section};
+use hub_app::{Account, Badges, Destination, Section};
 use hub_ui::{
     ActiveStyle, Backdrop, Icon, NavItem, Navigation, Picked, Profile, TitleBar, logo, menu,
     motion::{ARRIVE, Rise},
@@ -16,6 +16,7 @@ use crate::{
 /// Everything there is to see, in the order of the list on the left. A new feature adds its section here.
 pub const SECTIONS: &[Section] = &[
     pages::HOME,
+    hub_messages_ui::MESSAGES,
     hub_chat_ui::ASSISTANT,
     hub_calendar_ui::CALENDAR,
     hub_files_ui::PHOTOS,
@@ -57,6 +58,7 @@ impl Shell {
         })
         .detach();
         cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<Badges>(|_, cx| cx.notify()).detach();
         for section in SECTIONS {
             if let Some(start) = section.start.filter(|_| section.is_for_me(cx)) {
                 start(cx);
@@ -87,7 +89,9 @@ impl Shell {
             .filter(|section| section.setting == settings && section.is_for_me(cx))
             .map(|section| {
                 let go = cx.listener(move |this, _, window, cx| this.open(section, window, cx));
-                NavItem::new(section.id, section.icon, section.name, go).selected(self.section.id == section.id)
+                NavItem::new(section.id, section.icon, section.name, go)
+                    .selected(self.section.id == section.id)
+                    .badge(Badges::of(section.id, cx))
             })
             .collect();
         // The settings take the place of everything else until somebody goes back.

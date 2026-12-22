@@ -7,8 +7,8 @@
 
 mod composer;
 mod glance;
-mod look;
-mod motion;
+pub mod look;
+pub mod motion;
 pub mod offers;
 mod page;
 mod setup;
