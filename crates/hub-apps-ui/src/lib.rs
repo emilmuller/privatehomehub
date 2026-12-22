@@ -2,7 +2,6 @@
 
 mod constellation;
 mod decide;
-mod glance;
 mod look;
 mod page;
 
@@ -12,5 +11,4 @@ use hub_ui::Icon;
 
 pub const CONNECTED_APPS: Section =
     Section::new("apps", "Connected apps", Icon::Link, |window, cx| cx.new(|cx| page::Page::new(window, cx)).into())
-        .setting()
-        .glance(|_, cx| cx.new(glance::Glance::new).into());
+        .setting();
