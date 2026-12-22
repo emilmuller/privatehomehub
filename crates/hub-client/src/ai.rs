@@ -7,8 +7,8 @@ use hub_protocol::{
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiStatus, Answer, ComputerCall, ComputerReady, ComputerResult,
         Content, Conversation, ConversationChange, ConversationDetails, Found, Memory, NewConversation, NewMemory,
-        NewMessage, Notification, Permission, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
-        SkillVersion,
+        NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission, Queued, Schedule,
+        ScheduleChange,
     },
 };
 use reqwest::Method;
@@ -166,21 +166,26 @@ impl Ai {
         self.with(Method::DELETE, &format!("/memories/{memory}"), &()).await
     }
 
-    pub async fn skills(&self) -> Result<Vec<Skill>, Error> {
-        self.get("/skills").await
+    pub async fn pages(&self) -> Result<Vec<Page>, Error> {
+        self.get("/pages").await
     }
 
     /// Every version there ever was, newest first.
-    pub async fn skill_history(&self, skill: &SkillName) -> Result<Vec<SkillVersion>, Error> {
-        self.post("/skills/history", skill).await
+    pub async fn page_history(&self, page: &PageName) -> Result<Vec<PageVersion>, Error> {
+        self.post("/pages/history", page).await
     }
 
-    pub async fn skill_go_back(&self, to: &SkillGoBack) -> Result<(), Error> {
-        self.post("/skills/go-back", to).await
+    pub async fn page_go_back(&self, to: &PageGoBack) -> Result<(), Error> {
+        self.post("/pages/go-back", to).await
     }
 
-    pub async fn remove_skill(&self, skill: &SkillName) -> Result<(), Error> {
-        self.post("/skills/remove", skill).await
+    /// Lets the AI put in order what it learned, instead of waiting until it does that by itself.
+    pub async fn tidy_pages(&self) -> Result<(), Error> {
+        self.post("/pages/tidy", &()).await
+    }
+
+    pub async fn remove_page(&self, page: &PageName) -> Result<(), Error> {
+        self.post("/pages/remove", page).await
     }
 
     /// What this person allowed the AI for good.

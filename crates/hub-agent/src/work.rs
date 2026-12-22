@@ -449,7 +449,9 @@ impl Thread {
         books.set_run_state(run.id, RunState::Failed).await?;
         self.account.show(books.set_state(talk.shown.id, ConversationState::Failed, Some(problem)).await?.shown);
         self.report(talk, run, &format!("It failed: {problem}")).await?;
-        if talk.shown.kind != ConversationKind::Helper && !self.account.is_watched() {
+        // Nobody waits for helpers, and what could not be put in order now has time.
+        let matters = !matches!(talk.shown.kind, ConversationKind::Helper | ConversationKind::Tidying);
+        if matters && !self.account.is_watched() {
             let title = format!("Problem with “{}”", talk.shown.title);
             self.account.notify(Some(talk.shown.id), &title, problem, false).await?;
         }

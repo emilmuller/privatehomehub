@@ -13,7 +13,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::{Shared, books::Books, search, timer, work};
+use crate::{Shared, books::Books, search, tidy, timer, work};
 
 /// A database the AI may work in, and the way back when something goes wrong in it.
 #[derive(Clone)]
@@ -74,8 +74,11 @@ impl Account {
             computers: Mutex::default(),
             background: Mutex::default(),
         });
-        lock(&account.background)
-            .extend([tokio::spawn(timer::run(account.clone())), tokio::spawn(index(account.clone()))]);
+        lock(&account.background).extend([
+            tokio::spawn(timer::run(account.clone())),
+            tokio::spawn(tidy::run(account.clone())),
+            tokio::spawn(index(account.clone())),
+        ]);
         account
     }
 

@@ -1,4 +1,4 @@
-//! Finds things in earlier conversations and memories, by their words and by their meaning.
+//! Finds things in earlier conversations, memories and pages, by their words and by their meaning.
 //!
 //! Both searches give a list, and what is far up in either of them wins. Without a model for embeddings only the words
 //! count.
@@ -10,7 +10,10 @@ use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::FromRow;
 use uuid::Uuid;
 
-use crate::account::Account;
+use crate::{
+    account::Account,
+    pages::{self, Row},
+};
 
 /// How many candidates each search contributes.
 const CANDIDATES: i64 = 100;
@@ -79,7 +82,44 @@ pub async fn memories(account: &Account, query: &str, limit: usize) -> sqlx::Res
     Ok(found)
 }
 
-/// Entries or memories whose meaning is close, best first, each with the piece of text that fits best.
+/// Searches the current pages. Returns each with the part of it that fits best.
+pub async fn pages(account: &Account, query: &str, private: bool, limit: usize) -> sqlx::Result<Vec<(Row, String)>> {
+    let known = pages::list(account).await?;
+    let seen = pages::seen(&known, private, true);
+    let words: Vec<String> = query.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).filter(|word| word.chars().count() > 1).collect();
+    // There are few enough pages to simply look at all of them.
+    let mut by_words: Vec<(usize, Uuid)> =
+        seen.iter().map(|page| (fits(page, &words), page.id)).filter(|(points, _)| *points > 0).collect();
+    by_words.sort_by_key(|(points, _)| std::cmp::Reverse(*points));
+    let mut by_meaning = by_meaning(account, query, "page_id").await?;
+    by_meaning.retain(|(id, _)| seen.iter().any(|page| page.id == *id));
+    let lists = [by_words.iter().map(|(_, id)| *id).collect(), by_meaning.iter().map(|(id, _)| *id).collect()];
+    let best = merge(lists, limit).into_iter().filter_map(|id| seen.iter().find(|page| page.id == id));
+    let parts = best.map(|page| {
+        let close = by_meaning.iter().find(|(id, _)| *id == page.id).map(|(_, part)| part.clone());
+        let pieces = pieces(&page.text);
+        let count = |piece: &String| {
+            let piece = piece.to_lowercase();
+            words.iter().filter(|word| piece.contains(**word)).count()
+        };
+        let part = close.or_else(|| pieces.into_iter().rev().max_by_key(count)).unwrap_or_default();
+        ((*page).clone(), part)
+    });
+    Ok(parts.collect())
+}
+
+/// How well a page fits some words. The name says more than what is somewhere in the text.
+fn fits(page: &Row, words: &[&str]) -> usize {
+    let [name, about, text] = [&page.name, &page.about, &page.text].map(|text| text.to_lowercase());
+    let points = |word: &&str| {
+        let has = |text: &str| usize::from(text.contains(*word));
+        8 * has(&name) + 4 * has(&about) + 2 * has(&text)
+    };
+    words.iter().map(points).sum()
+}
+
+/// Entries, memories or pages whose meaning is close, best first, each with the piece of text that fits best.
 async fn by_meaning(account: &Account, query: &str, owner: &'static str) -> sqlx::Result<Vec<(Uuid, String)>> {
     let Some((endpoint, model)) = account.hub.settings.embeddings() else { return Ok(vec![]) };
     let query = match account.hub.ai.embed(&endpoint, &model, &[query.to_owned()]).await {
@@ -129,7 +169,23 @@ pub async fn index_some(account: &Account) -> anyhow::Result<bool> {
     .bind(AT_ONCE)
     .fetch_all(pool)
     .await?;
-    for (entry, memory, text) in &todo {
+    let mut todo: Vec<_> = todo.into_iter().map(|(entry, memory, text)| (entry, memory, None, text)).collect();
+    let pages = pages::list(account).await?;
+    let current: Vec<Uuid> = pages.iter().map(|page| page.id).collect();
+    // Only what a page says now can be found.
+    sqlx::query("delete from vectors where page_id is not null and page_id <> all($1)")
+        .bind(&current)
+        .execute(pool)
+        .await?;
+    let done: Vec<Uuid> =
+        sqlx::query_scalar("select distinct page_id from vectors where page_id = any($1) and model = $2")
+            .bind(&current)
+            .bind(&model)
+            .fetch_all(pool)
+            .await?;
+    let new = pages.into_iter().filter(|page| !done.contains(&page.id)).take(AT_ONCE as usize);
+    todo.extend(new.map(|page| (None, None, Some(page.id), format!("{}: {}\n\n{}", page.name, page.about, page.text))));
+    for (entry, memory, page, text) in &todo {
         // Nobody searches for the end of a very long text they pasted.
         let pieces: Vec<String> = pieces(text).into_iter().take(40).collect();
         let mut vectors = Vec::new();
@@ -139,11 +195,12 @@ pub async fn index_some(account: &Account) -> anyhow::Result<bool> {
         let mut tx = pool.begin().await?;
         for (position, (piece, vector)) in pieces.iter().zip(&vectors).enumerate() {
             sqlx::query(
-                "insert into vectors (entry_id, memory_id, position, model, text, signs, vector)
-                 values ($1, $2, $3, $4, $5, $6::text::bit varying, $7) on conflict do nothing",
+                "insert into vectors (entry_id, memory_id, page_id, position, model, text, signs, vector)
+                 values ($1, $2, $3, $4, $5, $6, $7::text::bit varying, $8) on conflict do nothing",
             )
             .bind(entry)
             .bind(memory)
+            .bind(page)
             .bind(position as i32)
             .bind(&model)
             .bind(piece)

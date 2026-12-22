@@ -13,8 +13,8 @@ use hub_protocol::{
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiStatus, Answer, Computer, ComputerCall, ComputerReady,
         ComputerResult, Content, Conversation, ConversationChange, ConversationDetails, ConversationKind, Found,
-        Memory, NewConversation, NewMemory, NewMessage, Notification, Permission, Queued, Schedule, ScheduleChange,
-        Skill, SkillGoBack, SkillName, SkillVersion, WaitsFor,
+        Memory, NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion,
+        Permission, Queued, Schedule, ScheduleChange, WaitsFor,
     },
 };
 use hub_web::{ApiError, Gate, Owner, SignedIn};
@@ -27,7 +27,7 @@ use crate::{
     Agents,
     account::Account,
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
-    context, search, settings, show, skills, timer, work,
+    context, pages, search, settings, show, tidy, timer, work,
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -62,10 +62,11 @@ where
         .route("/notifications/read", post(read_notifications))
         .route("/memories", get(memories).post(add_memory))
         .route("/memories/{id}", delete(forget))
-        .route("/skills", get(list_skills))
-        .route("/skills/history", post(skill_history))
-        .route("/skills/go-back", post(skill_go_back))
-        .route("/skills/remove", post(remove_skill))
+        .route("/pages", get(list_pages))
+        .route("/pages/history", post(page_history))
+        .route("/pages/go-back", post(page_go_back))
+        .route("/pages/tidy", post(tidy_pages))
+        .route("/pages/remove", post(remove_page))
         .route("/permissions", get(permissions))
         .route("/permissions/remove", post(take_permission))
         .route("/search", post(find))
@@ -421,7 +422,7 @@ async fn read_notifications(mine: Mine, read: Sent<Read>) -> Reply<()> {
     Ok(Json(()))
 }
 
-// Memories, skills and permissions
+// Memories, pages and permissions
 
 async fn memories(mine: Mine) -> Reply<Vec<Memory>> {
     let rows: Vec<(Uuid, String, SqlTimestamp)> =
@@ -452,24 +453,27 @@ async fn forget(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
     Ok(Json(()))
 }
 
-async fn list_skills(mine: Mine) -> Reply<Vec<Skill>> {
-    Ok(Json(skills::list(&mine.account).await?.into_iter().map(Skill::from).collect()))
+async fn list_pages(mine: Mine) -> Reply<Vec<Page>> {
+    Ok(Json(pages::list(&mine.account).await?.into_iter().map(Page::from).collect()))
 }
 
-async fn skill_history(mine: Mine, name: Sent<SkillName>) -> Reply<Vec<SkillVersion>> {
-    let SkillName { name, shared } = name?.0;
-    Ok(Json(skills::versions(&mine.account, &name, shared).await?))
+async fn page_history(mine: Mine, page: Sent<PageName>) -> Reply<Vec<PageVersion>> {
+    Ok(Json(pages::versions(&mine.account, &page?.0).await?))
 }
 
-async fn skill_go_back(mine: Mine, to: Sent<SkillGoBack>) -> Reply<()> {
-    let SkillGoBack { skill, version } = to?.0;
-    let done = skills::go_back(&mine.account, &skill.name, skill.shared, version).await?;
-    if done { Ok(Json(())) } else { Err(ApiError::not_found()) }
+async fn page_go_back(mine: Mine, to: Sent<PageGoBack>) -> Reply<()> {
+    let PageGoBack { page, version } = to?.0;
+    if pages::go_back(&mine.account, &page, version).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
 }
 
-async fn remove_skill(mine: Mine, name: Sent<SkillName>) -> Reply<()> {
-    let SkillName { name, shared } = name?.0;
-    if skills::forget(&mine.account, &name, shared).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
+async fn tidy_pages(mine: Mine) -> Reply<()> {
+    tidy::tidy(&mine.account).await?;
+    Ok(Json(()))
+}
+
+async fn remove_page(mine: Mine, page: Sent<PageName>) -> Reply<()> {
+    let why = "Removed by the person".to_owned();
+    if pages::remove(&mine.account, &page?.0, why).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
 }
 
 async fn permissions(mine: Mine) -> Reply<Vec<Permission>> {

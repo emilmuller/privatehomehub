@@ -9,13 +9,14 @@ mod computer;
 mod data;
 mod delegate;
 mod memory;
+mod page;
 mod past;
 mod schedule;
 mod script;
-mod skill;
 mod web;
 
 pub use data::look;
+pub use page::known_things;
 pub use web::Web;
 
 use std::{
@@ -197,9 +198,9 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<memory::Remember>(),
         hidden::<memory::Recall>(),
         hidden::<memory::Forget>(),
-        hidden::<skill::ReadSkill>(),
-        hidden::<skill::SaveSkill>(),
-        hidden::<skill::ForgetSkill>(),
+        hidden::<page::ReadPage>(),
+        hidden::<page::SavePage>(),
+        hidden::<page::RemovePage>(),
         hidden::<past::SearchConversations>(),
         hidden::<past::ReadConversation>(),
         hidden::<web::WebFetch>(),
@@ -219,12 +220,20 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
     ]
 });
 
+/// Putting things in order needs nothing else, and nobody is there to give permissions.
+const FOR_TIDYING: &[&str] =
+    &["remember", "recall", "forget", "read_page", "save_page", "remove_page", "read_conversation"];
+
 pub fn find(name: &str) -> Option<&'static dyn Tool> {
     TOOLS.iter().find(|tool| tool.name() == name).map(|tool| &**tool)
 }
 
 pub fn offered(talk: &Talk) -> impl Iterator<Item = &'static dyn Tool> {
-    TOOLS.iter().map(|tool| &**tool).filter(move |tool| tool.is_offered(talk))
+    let is_tidying = talk.shown.kind == ConversationKind::Tidying;
+    TOOLS
+        .iter()
+        .map(|tool| &**tool)
+        .filter(move |tool| tool.is_offered(talk) && (!is_tidying || FOR_TIDYING.contains(&tool.name())))
 }
 
 pub fn title(name: &str, input: &Value) -> String {

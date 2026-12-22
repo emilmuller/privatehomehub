@@ -120,6 +120,8 @@ pub enum ConversationKind {
     Task,
     /// Part of the work of another conversation.
     Helper,
+    /// The AI puts in order what it learned.
+    Tidying,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -439,40 +441,59 @@ pub struct NewMemory {
     pub text: String,
 }
 
-/// Something the AI has learned to do, or how it wants to behave. It writes and improves them itself.
+/// Something the AI wrote down for itself: what it knows, or how it does something. Pages link to each other like a
+/// small encyclopedia about the household. The AI writes and improves them itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Skill {
-    pub name: String,
-    /// When it is useful.
+pub struct Page {
+    #[serde(flatten)]
+    pub name: PageName,
+    /// What it is about, in one sentence.
     pub about: String,
-    pub instructions: String,
+    /// Markdown. `[[name]]` or `[[name|other words]]` links to another page, or to something in the home by its name.
+    pub text: String,
+    pub kind: PageKind,
     /// Always in the AI's mind instead of being looked up.
     pub always: bool,
-    /// For everyone in the household. Otherwise only for this person.
-    pub shared: bool,
+    /// The names the text links to.
+    pub links: Vec<String>,
     pub changed_at: Timestamp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SkillVersion {
-    pub id: Uuid,
-    /// The skill was removed at this point.
-    pub removed: bool,
-    #[serde(flatten)]
-    pub skill: Skill,
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageKind {
+    /// What the AI knows about something.
+    #[default]
+    Knowledge,
+    /// How the AI does something, or how it behaves.
+    Skill,
 }
 
-/// Which skill is meant. A shared and a personal one can have the same name.
+/// Which page is meant. Pages with the same name can exist beside each other.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SkillName {
+pub struct PageName {
     pub name: String,
+    /// For everyone in the household. Otherwise only for this person.
     pub shared: bool,
+    /// Contains something the AI only learned from private data. It is not used in conversations that could tell others.
+    #[serde(default)]
+    pub private: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SkillGoBack {
+pub struct PageVersion {
+    pub id: Uuid,
+    /// The page was removed at this point.
+    pub removed: bool,
+    /// What was changed and where it comes from.
+    pub why: String,
+    pub page: Page,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageGoBack {
     #[serde(flatten)]
-    pub skill: SkillName,
+    pub page: PageName,
     pub version: Uuid,
 }
 
@@ -540,7 +561,7 @@ pub enum AiEvent {
     },
     SchedulesChanged,
     MemoriesChanged,
-    SkillsChanged,
+    PagesChanged,
     /// Only sent to the computer that should do it.
     ComputerCall {
         call: ComputerCall,

@@ -141,15 +141,15 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 `hub-agent` lets a model work until a task is done. Its design follows the durable harness of [pi](https://github.com/badlogic/pi-mono): whatever happens is first written into the database and then shown. `work.rs` looks there to find out what comes next, so after a restart it goes on by itself.
 
-**Books.** Each account has a database `chats_…` for conversations, schedules, notifications, skills and memories. Only the harness has access. The AI reads it through tools, because it must not be able to say by itself that something private no longer is.
+**Books.** Each account has a database `chats_…` for conversations, schedules, notifications, pages and memories. Only the harness has access. The AI reads it through tools, because it must not be able to say by itself that something private no longer is.
 
 **Messages in between.** Everything meant for the AI goes through an inbox, whether from a person, a schedule or a helper. A person interrupts the model while it writes. Tools that are running finish first.
 
 **Leaving the private space.** A conversation becomes private as soon as a tool returns something from the private database, another conversation or the person's computer. From then on, writing to `home` and opening web addresses that the AI came up with need the person's permission. This is decided in code before a tool runs (`Job::permission`), so no text the AI reads can talk it out of it. A new tool that can carry data to others has to ask there too.
 
-**What the model sees.** Instructions and tools stay the same during a conversation, and news is only added at the end, because providers charge far less for a beginning they know. The map of the tables, skills and memories are therefore messages of their own, sent when they changed. Private ones join once the conversation is private.
+**What the model sees.** Instructions and tools stay the same during a conversation, and news is only added at the end, because providers charge far less for a beginning they know. The map of the tables, the list of pages and memories are therefore messages of their own, sent when they changed. Private ones join once the conversation is private.
 
-**Learning.** Skills are texts the AI writes for itself, `character` replaces its basic behaviour. Every change is a new row, so everything can be undone. Skills cannot open anything, see above.
+**Learning.** The AI keeps pages for itself that link to each other, after Andrej Karpathy's idea of an [LLM wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f). Some hold knowledge, others are skills, and `character` replaces its basic behaviour. Every change is a new row with a reason, so everything can be undone. Pages cannot open anything, see above. About once a day, when it is quiet, the AI goes through what was said and remembered since the last time and works it into the pages (`tidy.rs`). It does so separately for private conversations: a page that knows something private stands beside the open page of the same name and only shows up where that is safe.
 
 **Its own work.** Schedules and watches put a notice into the inbox in the same transaction that plans the next time. A watch compares a query or web page without waking a model. Work that no person asked for has a daily limit of tokens.
 

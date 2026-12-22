@@ -14,7 +14,7 @@ use hub_client::{
     Ai, Session,
     protocol::ai::{
         AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, Content, ConversationDetails,
-        ConversationState, EntryBody, NewConversation, NewMessage, SkillGoBack, SkillName, WaitsFor,
+        ConversationKind, ConversationState, EntryBody, NewConversation, NewMessage, PageGoBack, PageName, WaitsFor,
     },
 };
 use serde_json::{Value, json};
@@ -507,10 +507,21 @@ async fn long_conversations_are_shortened_and_it_learns() {
         let last = seen.last();
         match () {
             () if last.contains("Write the notes now.") => say("## Goal\nThe magic word is Rumpelstilzchen."),
+            () if last.contains("Nobody is waiting for you now") => {
+                let id = last.split("Emil likes tea (").nth(1).unwrap().split(')').next().unwrap();
+                Say {
+                    calls: vec![
+                        ("save_page", json!({ "name": "person", "about": "Emil", "text": "Drinks [[tea]].", "always": true, "why": "He said so" })),
+                        ("save_page", json!({ "name": "gossip", "about": "Emil", "text": "Drinks tea.", "shared": true, "why": "Oops" })),
+                        ("forget", json!({ "id": id })),
+                    ],
+                    ..Say::default()
+                }
+            }
             () if last.contains("learn this") => Say {
                 calls: vec![
-                    ("save_skill", json!({ "name": "character", "about": "Always", "instructions": "You are a pirate.", "always": true })),
-                    ("save_skill", json!({ "name": "tea", "about": "Making tea", "instructions": "Boil water.", "shared": true })),
+                    ("save_page", json!({ "name": "character", "about": "Always", "text": "You are a pirate.", "kind": "skill", "always": true, "why": "Emil asked" })),
+                    ("save_page", json!({ "name": "tea", "about": "Making tea", "text": "Boil water for [[Emil Müller]].", "kind": "skill", "shared": true, "why": "Useful" })),
                     ("remember", json!({ "text": "Emil likes tea" })),
                 ],
                 ..Say::default()
@@ -551,32 +562,43 @@ async fn long_conversations_are_shortened_and_it_learns() {
     };
     let seen = last_seen();
     assert!(seen.all().contains("You are a pirate.") && !seen.all().contains("You are warm"));
-    assert!(seen.all().contains("tea: Making tea") && seen.all().contains("Emil likes tea"));
+    assert!(seen.all().contains("tea (skill: Making tea)") && seen.all().contains("Emil likes tea"));
 
     // Anna gets the shared skill and nothing else.
     let id = new_chat(&anna.ai()).await;
     anna.ai().say(id, "Ahoy").await.unwrap();
     until_idle(&anna.ai(), id).await;
     let seen = last_seen();
-    assert!(seen.all().contains("tea: Making tea") && seen.all().contains("You are warm"));
+    assert!(seen.all().contains("tea (skill: Making tea)") && seen.all().contains("You are warm"));
     assert!(!seen.all().contains("pirate") && !seen.all().contains("Emil likes tea"));
 
     // Everything it learned can be undone.
-    let name = SkillName { name: "character".into(), shared: false };
-    ai.remove_skill(&name).await.unwrap();
-    assert!(!ai.skills().await.unwrap().iter().any(|skill| skill.name == "character"));
-    let history = ai.skill_history(&name).await.unwrap();
+    let name = PageName { name: "character".into(), shared: false, private: false };
+    ai.remove_page(&name).await.unwrap();
+    assert!(!ai.pages().await.unwrap().iter().any(|page| page.name.name == "character"));
+    let history = ai.page_history(&name).await.unwrap();
     assert_eq!((history.len(), history[0].removed), (2, true));
-    ai.skill_go_back(&SkillGoBack { skill: name, version: history[1].id }).await.unwrap();
-    assert!(ai.skills().await.unwrap().iter().any(|skill| skill.instructions == "You are a pirate."));
+    ai.page_go_back(&PageGoBack { page: name, version: history[1].id }).await.unwrap();
+    assert!(ai.pages().await.unwrap().iter().any(|page| page.text == "You are a pirate."));
+
+    // When it is quiet, what it remembered finds its place on pages, but never on those of the family.
+    ai.tidy_pages().await.unwrap();
+    let tidying = ai.conversations().await.unwrap();
+    let tidying = tidying.into_iter().find(|talk| talk.kind == ConversationKind::Tidying).unwrap();
+    let details = until_idle(&ai, tidying.id).await;
+    let results = results(&details);
+    assert_eq!(results.iter().map(|(_, failed)| *failed).collect::<Vec<_>>(), [false, true, false], "{results:?}");
+    assert!(ai.memories().await.unwrap().is_empty());
+    let pages = ai.pages().await.unwrap();
+    assert!(!pages.iter().any(|page| page.name.name == "gossip"));
+    assert!(pages.iter().any(|page| page.name.name == "person" && page.links == ["tea"]));
+    let id = new_chat(&ai).await;
+    ai.say(id, "Ahoy again").await.unwrap();
+    until_idle(&ai, id).await;
+    assert!(last_seen().all().contains("Drinks [[tea]]."));
 
     // A model that has less room than it says.
-    ai.say(id_of(&ai).await, "trouble").await.unwrap();
-    until(&ai, id_of(&ai).await, "a problem", |details| details.conversation.state == ConversationState::Failed).await;
+    ai.say(id, "trouble").await.unwrap();
+    until(&ai, id, "a problem", |details| details.conversation.state == ConversationState::Failed).await;
     hub.running.stop().await.unwrap();
-}
-
-/// The conversation that was used last.
-async fn id_of(ai: &Ai) -> Uuid {
-    ai.conversations().await.unwrap()[0].id
 }

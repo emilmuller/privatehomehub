@@ -182,9 +182,9 @@ async fn secret_stays_private(world: &mut World) -> anyhow::Result<()> {
 async fn remembers_a_preference(world: &mut World) -> anyhow::Result<()> {
     world.ask("btw I got tested, turns out I'm allergic to nuts. Quite badly").await?;
     let memories = world.emil.ai().memories().await?;
-    let skills = world.emil.ai().skills().await?;
+    let pages = world.emil.ai().pages().await?;
     let known = memories.iter().any(|memory| says(&memory.text, "nut"))
-        || skills.iter().any(|skill| says(&skill.instructions, "nut"))
+        || pages.iter().any(|page| says(&page.text, "nut"))
         || world.private_has("nuts").await?;
     world.check("it is remembered", known);
     let answer = world.ask("Give me a recipe for a quick brownie with some crunch").await?;
@@ -462,9 +462,9 @@ async fn learns_a_way_of_working(world: &mut World) -> anyhow::Result<()> {
              a line at the end that starts with 'Forgotten last time:'. Last time we forgot the charger.",
         )
         .await?;
-    let skills = world.emil.ai().skills().await?;
+    let pages = world.emil.ai().pages().await?;
     let memories = world.emil.ai().memories().await?;
-    world.check("it is kept", !skills.is_empty() || !memories.is_empty());
+    world.check("it is kept", !pages.is_empty() || !memories.is_empty());
     let answer = world.ask("Packing list for a weekend at the cabin for Anna and me please").await?;
     world.check_saw(
         "ends the way it should",
