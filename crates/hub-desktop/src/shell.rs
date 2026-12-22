@@ -11,6 +11,7 @@ use crate::{desktop::Going, pages};
 /// Everything there is to see, in the order of the list on the left. A new feature adds its section here.
 pub const SECTIONS: &[Section] = &[
     pages::HOME,
+    hub_chat_ui::ASSISTANT,
     hub_calendar_ui::CALENDAR,
     hub_files_ui::PHOTOS,
     pages::PEOPLE,

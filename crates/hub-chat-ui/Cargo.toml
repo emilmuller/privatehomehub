@@ -1,0 +1,20 @@
+[package]
+name = "hub-chat-ui"
+description = "The screens for talking to the hub's AI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+gpui-kit.workspace = true
+hub-app.workspace = true
+hub-client.workspace = true
+hub-ui.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

@@ -4,16 +4,19 @@
 //! - [`online`] runs a call to the hub and brings the answer back to the user interface.
 //! - [`Loaded`] is something that comes from the hub and may still be on its way. [`Loaded::follow`] keeps it up to date
 //!   when somebody else changes it.
+//! - [`keep`] holds on to something while people go to other places in the app.
 //! - [`Account`] is who is signed in.
 //! - [`Section`] is a place to go in the app. Every feature exports one.
 //! - [`words`] says things the way the whole app says them.
 
+mod kept;
 mod loaded;
 mod news;
 mod online;
 mod section;
 pub mod words;
 
+pub use kept::{keep, let_go};
 pub use loaded::Loaded;
 pub use news::on_change;
 pub use online::{Online, follow, online};
