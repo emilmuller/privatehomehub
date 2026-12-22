@@ -2,7 +2,7 @@
 
 A home for your family's digital life that runs on your own computer: calendar, messages, photos, posts and an AI that helps, without handing any of it to a company. This repository holds the server and the apps.
 
-It is at the very beginning. Today you can run a hub, set it up, sign in, invite people, and go back to an earlier version of the shared data.
+It is at the very beginning. Today you can run a hub, set it up, sign in, invite people, and go back to an earlier version of the shared data. The hub also keeps calendars, photos and files, whose screens are on their way.
 
 ## Run it
 

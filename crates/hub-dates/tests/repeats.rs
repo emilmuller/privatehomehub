@@ -1,0 +1,223 @@
+use hub_dates::{
+    DateError, catalogue, day_start, describe, expand, happens_at, move_rule, next, read::KnownPerson,
+    read::read_event, stop_before, tidy_rule, time_zone,
+};
+use hub_protocol::calendar::{Anchor, DayRule, Meaning, ReadText, Repeat, Shift, When};
+use jiff::civil::{Date, DateTime, date};
+use uuid::Uuid;
+
+const HOME: &str = "Europe/Copenhagen";
+
+fn times(start: &str, end: &str) -> When {
+    When::Times {
+        start: start.parse().unwrap(),
+        end: end.parse().unwrap(),
+        time_zone: HOME.into(),
+        end_time_zone: None,
+    }
+}
+
+fn days(first: Date, last: Date) -> When {
+    When::Days { first, last }
+}
+
+fn rule(text: &str) -> Repeat {
+    Repeat::Rule { rule: text.into() }
+}
+
+fn special(id: &str) -> Repeat {
+    Repeat::Days { days: catalogue::get(id).unwrap().rule.clone(), until: None }
+}
+
+/// The starts between two days.
+fn starts(when: &When, repeat: &Repeat, from: Date, to: Date) -> Vec<String> {
+    let zone = time_zone(HOME).unwrap();
+    let found = expand(when, Some(repeat), day_start(from, &zone), day_start(to, &zone), &zone).unwrap();
+    found.iter().map(|found| found.original.to_string()).collect()
+}
+
+#[test]
+fn a_time_stays_the_same_when_clocks_change() {
+    let zone = time_zone(HOME).unwrap();
+    let when = times("2026-10-19T17:00", "2026-10-19T18:00");
+    let (from, to) = (day_start(date(2026, 10, 19), &zone), day_start(date(2026, 11, 3), &zone));
+    let found = expand(&when, Some(&rule("FREQ=WEEKLY")), from, to, &zone).unwrap();
+    let utc: Vec<_> = found.iter().map(|found| found.starts_at.to_string()).collect();
+    assert_eq!(utc, ["2026-10-19T15:00:00Z", "2026-10-26T16:00:00Z", "2026-11-02T16:00:00Z"]);
+}
+
+#[test]
+fn events_that_began_earlier_still_show() {
+    let holiday = days(date(2026, 7, 1), date(2026, 7, 14));
+    let zone = time_zone(HOME).unwrap();
+    let range = |a, b| expand(&holiday, None, day_start(a, &zone), day_start(b, &zone), &zone).unwrap().len();
+    assert_eq!(range(date(2026, 7, 14), date(2026, 7, 15)), 1);
+    assert_eq!(range(date(2026, 7, 15), date(2026, 7, 16)), 0);
+    assert_eq!(range(date(2026, 6, 30), date(2026, 7, 1)), 0);
+    let night = times("2026-07-01T23:00", "2026-07-02T07:00");
+    let found = expand(
+        &night,
+        Some(&rule("FREQ=DAILY")),
+        day_start(date(2026, 7, 5), &zone),
+        day_start(date(2026, 7, 6), &zone),
+        &zone,
+    );
+    assert_eq!(found.unwrap().len(), 2);
+}
+
+#[test]
+fn special_days_move_the_start_to_the_first_one() {
+    let zone = time_zone(HOME).unwrap();
+    let (when, repeat) =
+        tidy_rule(&days(date(2026, 12, 22), date(2026, 12, 22)), &special("full-moon"), &zone).unwrap();
+    assert_eq!(when, days(date(2026, 12, 24), date(2026, 12, 24)));
+    assert_eq!(describe(&when, &repeat), "Every full moon");
+    let found = next(&when, &repeat, 3, &zone).unwrap();
+    assert!(found.iter().all(|found| found.moment.is_some()));
+    assert_eq!(
+        starts(&when, &repeat, date(2027, 1, 1), date(2027, 3, 1)),
+        ["2027-01-22T00:00:00", "2027-02-21T00:00:00"]
+    );
+}
+
+#[test]
+fn rules_can_be_combined() {
+    let DayRule { anchor, .. } = catalogue::get("easter-sunday").unwrap().rule.clone();
+    let repeat = Repeat::Days {
+        days: DayRule { anchor, shifts: vec![Shift::Days { days: -14 }] },
+        until: Some(date(2028, 12, 31)),
+    };
+    let when = days(date(2027, 1, 1), date(2027, 1, 1));
+    assert_eq!(
+        starts(&when, &repeat, date(2027, 1, 1), date(2040, 1, 1)),
+        ["2027-03-14T00:00:00", "2028-04-02T00:00:00"]
+    );
+    assert_eq!(describe(&when, &repeat), "Every year, 2 weeks before Easter Sunday, until 31 December 2028");
+}
+
+#[test]
+fn birthdays_in_another_calendar() {
+    let zone = time_zone("Asia/Shanghai").unwrap();
+    let when = days(date(2026, 2, 17), date(2026, 2, 17));
+    let (when, repeat) = tidy_rule(&when, &rule("RSCALE=CHINESE;FREQ=YEARLY"), &zone).unwrap();
+    let found = next(&when, &repeat, 3, &zone).unwrap();
+    let found: Vec<_> = found.iter().map(|found| found.original.date()).collect();
+    assert_eq!(found, [date(2026, 2, 17), date(2027, 2, 6), date(2028, 1, 26)]);
+}
+
+#[test]
+fn ends_are_understood_as_other_calendars_write_them() {
+    let zone = time_zone(HOME).unwrap();
+    let when = times("2026-01-05T09:00", "2026-01-05T10:00");
+    // Eight in the morning in UTC is nine in Copenhagen, so the 19th still counts.
+    let (when, repeat) = tidy_rule(&when, &rule("FREQ=WEEKLY;UNTIL=20260119T080000Z"), &zone).unwrap();
+    assert_eq!(repeat, rule("FREQ=WEEKLY;UNTIL=20260119T090000"));
+    assert_eq!(starts(&when, &repeat, date(2026, 1, 1), date(2027, 1, 1)).len(), 3);
+    assert_eq!(describe(&when, &repeat), "Every Monday, until 19 January 2026");
+}
+
+#[test]
+fn splitting_keeps_every_occurrence_once() {
+    let zone = time_zone(HOME).unwrap();
+    let when = times("2026-01-05T09:00", "2026-01-05T10:00");
+    let at: DateTime = "2026-02-02T09:00".parse().unwrap();
+    for text in ["FREQ=WEEKLY;COUNT=10", "FREQ=WEEKLY;UNTIL=20260309T090000"] {
+        let (before, after) = stop_before(&when, &rule(text), at, &zone).unwrap();
+        let later = times("2026-02-02T09:00", "2026-02-02T10:00");
+        let all = |when, repeat| starts(when, repeat, date(2026, 1, 1), date(2027, 1, 1));
+        let joined = [all(&when, &before), all(&later, &after)].concat();
+        assert_eq!(joined, all(&when, &rule(text)), "{text}");
+        assert_eq!(joined.len(), 10);
+    }
+}
+
+#[test]
+fn dragging_moves_the_rule_along() {
+    let (tuesday, wednesday) = (date(2026, 12, 22), date(2026, 12, 23));
+    let moved = |text| move_rule(&rule(text), tuesday, wednesday);
+    assert_eq!(moved("FREQ=WEEKLY;BYDAY=TU;UNTIL=20270301T090000"), rule("FREQ=WEEKLY;BYDAY=WE;UNTIL=20270301T090000"));
+    assert_eq!(moved("RSCALE=CHINESE;FREQ=YEARLY"), rule("RSCALE=CHINESE;FREQ=YEARLY"));
+}
+
+#[test]
+fn nonsense_is_refused() {
+    let zone = time_zone(HOME).unwrap();
+    let when = times("2026-01-05T09:00", "2026-01-05T10:00");
+    for text in [
+        "",
+        "FREQ=SOMETIMES",
+        "FREQ=SECONDLY",
+        "FREQ=DAILY;INTERVAL=0",
+        "FREQ=DAILY;UNTIL=ÅÅÅÅÅ",
+        "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30",
+    ] {
+        assert!(tidy_rule(&when, &rule(text), &zone).is_err(), "{text}");
+    }
+    assert_eq!(hub_dates::check_when(&times("2026-01-05T09:00", "2026-01-05T08:00")), Err(DateError::EndsBeforeStart));
+    let far = DayRule { anchor: Anchor::Date { month: 1, day: 1 }, shifts: vec![Shift::Days { days: i32::MIN }; 9] };
+    assert!(hub_dates::check_rule(&far).is_err());
+    assert!(!happens_at(&when, &rule("FREQ=WEEKLY"), "2026-01-06T09:00".parse().unwrap(), &zone).unwrap());
+}
+
+/// Reads a text on Tuesday, 22 December 2026 at half past two.
+fn read(text: &str) -> (String, hub_protocol::calendar::EventDraft) {
+    let person = |id, name: &str, birthday| KnownPerson { id: Uuid::from_u128(id), name: name.into(), birthday };
+    let people =
+        [person(1, "Emma Møller", Some(date(2018, 5, 4))), person(2, "Anna Berg", None), person(3, "Anna Lund", None)];
+    let typed = ReadText { text: text.into(), now: "2026-12-22T14:30".parse().unwrap(), time_zone: HOME.into() };
+    let draft = read_event(&typed, &people).unwrap();
+    let when = match &draft.when {
+        When::Days { first, last } => format!("{first}..{last}"),
+        When::Times { start, end, .. } => format!("{start}..{end}"),
+    };
+    let summary =
+        format!("{} | {when} | {} | {}", draft.title, draft.repeats.as_deref().unwrap_or("once"), draft.location);
+    (summary, draft)
+}
+
+#[test]
+fn plain_english_becomes_events() {
+    let mut wrong = Vec::new();
+    for (text, expected) in [
+        (
+            "Lunch with Anna on Friday at 1 at Noma",
+            "Lunch with Anna | 2026-12-25T13:00:00..2026-12-25T14:00:00 | once | Noma",
+        ),
+        ("Swimming every Tuesday 5pm-6pm", "Swimming | 2026-12-22T17:00:00..2026-12-22T18:00:00 | Every Tuesday | "),
+        ("Moon walk every full moon", "Moon walk | 2026-12-24..2026-12-24 | Every full moon | "),
+        (
+            "Moon walk every full moon at 9pm",
+            "Moon walk | 2026-12-24T21:00:00..2026-12-24T22:00:00 | Every full moon | ",
+        ),
+        ("Brunch every Easter", "Brunch | 2027-03-28T11:00:00..2027-03-28T12:30:00 | Every Easter Sunday | "),
+        ("Bake a cake the day before Mother's Day", "Bake a cake | 2027-05-08..2027-05-08 | once | "),
+        (
+            "Order flowers a week before each Mother's Day",
+            "Order flowers | 2027-05-02..2027-05-02 | Every year, a week before Mother's Day | ",
+        ),
+        ("Fasting during Ramadan", "Fasting | 2027-02-08..2027-03-08 | once | "),
+        ("Party on Emma's birthday", "Party | 2027-05-04..2027-05-04 | once | "),
+        (
+            "Pay rent on the last day of every month",
+            "Pay rent | 2026-12-31..2026-12-31 | Every month on the last day | ",
+        ),
+        ("Call grandma", "Call grandma | 2026-12-22T15:00:00..2026-12-22T16:00:00 | once | "),
+        ("", " | 2026-12-22T15:00:00..2026-12-22T16:00:00 | once | "),
+    ] {
+        let (summary, _) = read(text);
+        if summary != expected {
+            wrong.push(format!("{text}: {summary}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn people_are_recognised_when_it_is_clear_who() {
+    let (_, draft) = read("Dentist with Emma tomorrow at 10");
+    assert_eq!(draft.people, [Uuid::from_u128(1)]);
+    assert!(draft.words.iter().any(|word| word.meaning == Meaning::Person));
+    // There are two called Anna.
+    assert!(read("Dentist with Anna tomorrow at 10").1.people.is_empty());
+    assert_eq!(read("Dentist with Anna Lund tomorrow at 10").1.people, [Uuid::from_u128(3)]);
+}

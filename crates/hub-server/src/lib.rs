@@ -14,6 +14,7 @@ use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
 use hub_blobs::{Folder, PlaceConfig, Store};
+use hub_calendar::Calendars;
 use hub_files::Files;
 use hub_home::{PrivateHomes, RestorePoints};
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
@@ -84,6 +85,7 @@ impl Hub {
             home: databases.home.clone(),
             restore_points: databases.restore_points.clone(),
             files: files.clone(),
+            calendars: Calendars::new(databases.home.clone(), databases.private_homes.clone()),
             passwords: Arc::new(passwords),
             logins: Arc::default(),
             about,

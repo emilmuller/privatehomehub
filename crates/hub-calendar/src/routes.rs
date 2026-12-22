@@ -1,0 +1,212 @@
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, FromRef, Path, Query, State},
+    http::{StatusCode, header::CONTENT_TYPE},
+    response::IntoResponse,
+    routing::{get, post, put},
+};
+use hub_dates::{holidays, time_zone};
+use hub_protocol::{ProblemCode, calendar::*};
+use hub_web::{ApiError, Body, Gate, SignedIn};
+use jiff::{Timestamp, civil::Date, tz::TimeZone};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::{CalendarError, Calendars, Viewer, preview, special_days};
+
+/// Years of a busy calendar are a few megabytes.
+const LARGEST_FILE: usize = 32 * 1024 * 1024;
+
+pub fn router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    Gate: FromRef<S>,
+    Calendars: FromRef<S>,
+{
+    Router::new()
+        .route("/calendars", get(calendars).post(add_calendar))
+        .route("/calendars/{id}", put(change_calendar).delete(delete_calendar))
+        .route("/calendars/{id}/export", get(export))
+        .route("/calendars/{id}/import", post(import).layer(DefaultBodyLimit::max(LARGEST_FILE)))
+        .route("/calendar/agenda", post(agenda))
+        .route("/calendar/search", get(search))
+        .route("/calendar/events", post(add_event))
+        .route("/calendar/events/{id}", get(event).put(change_event))
+        .route("/calendar/events/{id}/delete", post(delete_event))
+        .route("/calendar/read", post(read))
+        .route("/calendar/preview", post(show_preview))
+        .route("/calendar/special-days", get(list_special_days))
+        .route("/calendar/countries", get(countries))
+        .route("/people/{id}/birthday", put(set_birthday))
+}
+
+impl From<CalendarError> for ApiError {
+    fn from(error: CalendarError) -> Self {
+        match error {
+            CalendarError::NotFound => Self::not_found(),
+            CalendarError::Conflict => {
+                Self::new(ProblemCode::Conflict, "Somebody else changed this in the meantime. Please look at it again")
+            }
+            CalendarError::Invalid(reason) => Self::bad_request(reason),
+            CalendarError::Date(error) => Self::bad_request(error.to_string()),
+            CalendarError::LiveView(_) => Self::internal(error),
+            CalendarError::Home(error) => error.into(),
+            CalendarError::Database(error) => error.into(),
+        }
+    }
+}
+
+type Result<T> = std::result::Result<T, ApiError>;
+
+fn viewer(me: &SignedIn) -> Viewer {
+    Viewer { user: me.user_id, person: me.person_id }
+}
+
+/// Where the person asking is.
+#[derive(Deserialize)]
+struct Place {
+    time_zone: String,
+}
+
+impl Place {
+    fn zone(&self) -> Result<TimeZone> {
+        Ok(time_zone(&self.time_zone).map_err(CalendarError::from)?)
+    }
+}
+
+async fn calendars(State(calendars): State<Calendars>, me: SignedIn) -> Result<Json<Vec<Calendar>>> {
+    Ok(Json(calendars.calendars(viewer(&me)).await?))
+}
+
+async fn add_calendar(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Body(new): Body<NewCalendar>,
+) -> Result<(StatusCode, Json<Calendar>)> {
+    Ok((StatusCode::CREATED, Json(calendars.add_calendar(viewer(&me), new).await?)))
+}
+
+async fn change_calendar(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(edit): Body<EditCalendar>,
+) -> Result<Json<Calendar>> {
+    Ok(Json(calendars.change_calendar(viewer(&me), id, edit).await?))
+}
+
+async fn delete_calendar(State(calendars): State<Calendars>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode> {
+    calendars.delete_calendar(viewer(&me), id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn export(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Query(place): Query<Place>,
+) -> Result<impl IntoResponse> {
+    let file = calendars.export(viewer(&me), id, &place.zone()?).await?;
+    Ok(([(CONTENT_TYPE, "text/calendar; charset=utf-8")], file))
+}
+
+async fn import(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Query(place): Query<Place>,
+    file: String,
+) -> Result<Json<Imported>> {
+    Ok(Json(calendars.import(viewer(&me), id, &file, &place.time_zone).await?))
+}
+
+async fn agenda(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Body(request): Body<AgendaRequest>,
+) -> Result<Json<Agenda>> {
+    Ok(Json(calendars.agenda(viewer(&me), &request).await?))
+}
+
+#[derive(Deserialize)]
+struct Search {
+    text: String,
+}
+
+async fn search(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Query(search): Query<Search>,
+) -> Result<Json<Vec<Event>>> {
+    Ok(Json(calendars.search(viewer(&me), &search.text).await?))
+}
+
+async fn event(State(calendars): State<Calendars>, me: SignedIn, Path(id): Path<Uuid>) -> Result<Json<Event>> {
+    Ok(Json(calendars.event(viewer(&me), id).await?))
+}
+
+async fn add_event(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Query(place): Query<Place>,
+    Body(details): Body<EventDetails>,
+) -> Result<(StatusCode, Json<Event>)> {
+    let event = calendars.add_event(viewer(&me), details, &place.zone()?).await?;
+    Ok((StatusCode::CREATED, Json(event)))
+}
+
+async fn change_event(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Query(place): Query<Place>,
+    Body(edit): Body<EditEvent>,
+) -> Result<Json<Event>> {
+    Ok(Json(calendars.change_event(viewer(&me), id, edit, &place.zone()?).await?))
+}
+
+async fn delete_event(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Query(place): Query<Place>,
+    Body(delete): Body<DeleteEvent>,
+) -> Result<StatusCode> {
+    calendars.delete_event(viewer(&me), id, delete, &place.zone()?).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn read(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Body(typed): Body<ReadText>,
+) -> Result<Json<EventDraft>> {
+    Ok(Json(calendars.read(viewer(&me), &typed).await?))
+}
+
+async fn show_preview(
+    _: SignedIn,
+    Query(place): Query<Place>,
+    Body(repeat): Body<PreviewRepeat>,
+) -> Result<Json<RepeatPreview>> {
+    Ok(Json(preview(&repeat, &place.zone()?)?))
+}
+
+async fn list_special_days(_: SignedIn, Query(place): Query<Place>) -> Result<Json<Vec<SpecialDay>>> {
+    let zone = place.zone()?;
+    Ok(Json(special_days(zone.to_datetime(Timestamp::now()).date(), &zone)))
+}
+
+async fn countries(_: SignedIn) -> Json<Vec<Country>> {
+    Json(holidays::countries())
+}
+
+async fn set_birthday(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path(person): Path<Uuid>,
+    Body(birthday): Body<Option<Date>>,
+) -> Result<StatusCode> {
+    calendars.set_birthday(viewer(&me), person, birthday).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

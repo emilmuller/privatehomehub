@@ -1,0 +1,205 @@
+//! Puts everything there is to see between two days on one list.
+
+use std::collections::{HashMap, HashSet};
+
+use hub_dates::{Happening, catalogue, day_start, expand, holidays, rule_days, time_zone};
+use hub_protocol::calendar::{
+    Agenda, AgendaRequest, Calendar, CalendarContent, CalendarProblem, EventStatus, Occurrence, When,
+};
+use jiff::{
+    Timestamp, ToSpan,
+    civil::{Date, DateTime},
+    tz::TimeZone,
+};
+use uuid::Uuid;
+
+use crate::{
+    CalendarError, Result, Stores, invalid,
+    store::{LiveDay, Row, Store},
+};
+
+/// Two years and a bit, enough for every view an app has.
+const MOST_DAYS: i32 = 800;
+const MOST_OCCURRENCES: usize = 20_000;
+
+/// The time somebody looks at.
+struct Window {
+    from: Date,
+    to: Date,
+    zone: TimeZone,
+}
+
+impl Window {
+    fn start(&self) -> Timestamp {
+        day_start(self.from, &self.zone)
+    }
+
+    fn end(&self) -> Timestamp {
+        day_start(self.to, &self.zone)
+    }
+
+    /// Something that lasts whole days, as long as it touches the window.
+    fn whole_days(&self, calendar: Uuid, title: String, first: Date, days: u8) -> Option<Occurrence> {
+        let after = first.checked_add(i32::from(days).days()).ok()?;
+        (first < self.to && after > self.from).then(|| Occurrence {
+            calendar,
+            event: None,
+            original: None,
+            title,
+            when: When::Days { first, last: after.saturating_sub(1.day()) },
+            starts_at: day_start(first, &self.zone),
+            ends_at: day_start(after, &self.zone),
+            moment: None,
+            location: String::new(),
+            color: None,
+            busy: false,
+            status: EventStatus::Confirmed,
+            people: vec![],
+            reminders: vec![],
+        })
+    }
+}
+
+pub(crate) async fn agenda(stores: &Stores, request: &AgendaRequest) -> Result<Agenda> {
+    let window = Window { from: request.from, to: request.to, zone: time_zone(&request.time_zone)? };
+    let days = (request.to - request.from).get_days();
+    if !(1..=MOST_DAYS).contains(&days) {
+        return invalid("Ask for one day up to two years");
+    }
+    let all: HashMap<Uuid, Calendar> = stores.calendars().await?.into_iter().map(|c| (c.id, c)).collect();
+    let wanted = if request.calendars.is_empty() { all.keys().copied().collect() } else { request.calendars.clone() };
+
+    let mut agenda = Agenda::default();
+    let (mut family, mut private) = (vec![], vec![]);
+    for calendar in real_calendars(&all, wanted) {
+        let id = calendar.id;
+        match &calendar.details.content {
+            CalendarContent::Combined { .. } => {}
+            CalendarContent::Events => match calendar.audience {
+                hub_protocol::calendar::Audience::Family => family.push(id),
+                hub_protocol::calendar::Audience::OnlyMe => private.push(id),
+            },
+            CalendarContent::SpecialDays { days } => agenda.occurrences.extend(special_days(id, days, &window)),
+            CalendarContent::Holidays { country, region } => {
+                let found = holidays::between(country, region.as_deref(), window.from, window.to);
+                agenda.occurrences.extend(
+                    found.into_iter().filter_map(|holiday| window.whole_days(id, holiday.local_name, holiday.day, 1)),
+                );
+            }
+            CalendarContent::Live { view } => match stores.of(calendar.audience).live_days(view).await {
+                Ok(days) => agenda.occurrences.extend(days.iter().flat_map(|day| live_day(id, day, &window))),
+                // Somebody reshaped what is behind it. The rest of the calendar still works.
+                Err(error) => {
+                    tracing::warn!("The live calendar {view} cannot be read: {error}");
+                    agenda.problems.push(CalendarProblem { calendar: id, reason: in_words(&error) });
+                }
+            },
+        }
+    }
+    for (store, calendars) in [(&stores.family, family), (&stores.private, private)] {
+        if !calendars.is_empty() {
+            events(store, &calendars, &window, &mut agenda).await?;
+        }
+    }
+    agenda
+        .occurrences
+        .sort_by(|a, b| (a.starts_at, b.ends_at, &a.title, a.event).cmp(&(b.starts_at, a.ends_at, &b.title, b.event)));
+    Ok(agenda)
+}
+
+fn in_words(error: &CalendarError) -> String {
+    match error {
+        CalendarError::Database(_) => "What this calendar shows is not there any more".into(),
+        other => other.to_string(),
+    }
+}
+
+/// Looks through combined calendars at the ones behind them. Each comes only once, however often it is included.
+fn real_calendars(all: &HashMap<Uuid, Calendar>, wanted: Vec<Uuid>) -> Vec<&Calendar> {
+    let (mut seen, mut queue, mut found) = (HashSet::new(), wanted, vec![]);
+    while let Some(id) = queue.pop() {
+        // One that was deleted, or that belongs to somebody else, is simply not there.
+        let Some(calendar) = all.get(&id).filter(|_| seen.insert(id)) else { continue };
+        match &calendar.details.content {
+            CalendarContent::Combined { calendars } => queue.extend(calendars),
+            _ => found.push(calendar),
+        }
+    }
+    found
+}
+
+async fn events(store: &Store, calendars: &[Uuid], window: &Window, agenda: &mut Agenda) -> Result<()> {
+    // Time zones move an event by up to a day.
+    let (from, to) = (window.from.saturating_sub(1.day()), window.to.saturating_add(1.day()));
+    let rows = store.events_between(calendars, from, to).await?;
+    let replaced: HashSet<(Uuid, DateTime)> = store.replaced(calendars).await?.into_iter().collect();
+    for row in rows {
+        match expand(&row.when(), row.repeat.as_ref(), window.start(), window.end(), &window.zone) {
+            Ok(found) => {
+                let found = found.into_iter().filter(|happening| {
+                    let start = happening.original;
+                    row.repeat.is_none() || !(row.skipped.contains(&start) || replaced.contains(&(row.id, start)))
+                });
+                agenda.occurrences.extend(found.map(|happening| occurrence(&row, happening)));
+            }
+            Err(error) => agenda.problems.push(CalendarProblem {
+                calendar: row.calendar_id,
+                reason: format!("\"{}\" cannot be shown: {error}", row.title),
+            }),
+        }
+        if agenda.occurrences.len() > MOST_OCCURRENCES {
+            return invalid("There is too much going on to show at once. Ask for fewer days");
+        }
+    }
+    Ok(())
+}
+
+fn occurrence(row: &Row, happening: Happening) -> Occurrence {
+    Occurrence {
+        calendar: row.calendar_id,
+        event: Some(row.id),
+        original: row.original.or(row.repeat.as_ref().map(|_| happening.original)),
+        title: row.title.clone(),
+        when: happening.when,
+        starts_at: happening.starts_at,
+        ends_at: happening.ends_at,
+        moment: happening.moment,
+        location: row.location.clone(),
+        color: row.color.clone(),
+        busy: row.busy,
+        status: row.status,
+        people: row.people.clone(),
+        reminders: row.reminders.clone(),
+    }
+}
+
+fn special_days(calendar: Uuid, ids: &[String], window: &Window) -> Vec<Occurrence> {
+    let days = ids.iter().filter_map(|id| catalogue::get(id));
+    let found = days.flat_map(|special| {
+        // Ramadan can have begun before the window.
+        let from = window.from.saturating_sub(i32::from(special.days).days());
+        rule_days(&special.rule, from, window.to, &window.zone).into_iter().filter_map(|found| {
+            let shown = window.whole_days(calendar, special.name().into(), found.day, special.days)?;
+            Some(Occurrence { moment: found.moment, ..shown })
+        })
+    });
+    found.collect()
+}
+
+fn live_day(calendar: Uuid, live: &LiveDay, window: &Window) -> Vec<Occurrence> {
+    let show = |day: Date, title: String| {
+        let shown = window.whole_days(calendar, title, day, 1)?;
+        Some(Occurrence { event: live.id, ..shown })
+    };
+    if !live.yearly {
+        return show(live.day, live.title.clone()).into_iter().collect();
+    }
+    let years = window.from.year().max(live.day.year())..=window.to.year();
+    let found = years.filter_map(|year| {
+        // Someone born on the 29th of February celebrates on the 28th in other years.
+        let day = live.day.with().year(year).build();
+        let day = day.or_else(|_| Date::new(year, live.day.month(), live.day.day() - 1)).ok()?;
+        show(day, live.title.replace("{years}", &(year - live.day.year()).to_string()))
+    });
+    found.collect()
+}

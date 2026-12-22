@@ -3,6 +3,7 @@
 //! This crate does no I/O and knows nothing about encryption, so every other crate can depend on it cheaply.
 
 mod bytes;
+pub mod calendar;
 mod files;
 mod key;
 mod link;

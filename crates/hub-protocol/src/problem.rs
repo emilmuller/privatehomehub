@@ -26,6 +26,8 @@ pub enum ProblemCode {
     NewNonce,
     NotAllowed,
     NotFound,
+    /// Somebody else changed it in the meantime. Load it again.
+    Conflict,
     BadRequest,
     #[serde(other)]
     Internal,

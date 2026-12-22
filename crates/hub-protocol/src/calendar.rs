@@ -1,0 +1,510 @@
+use jiff::{
+    Timestamp,
+    civil::{Date, DateTime, Weekday},
+};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// Who can see a calendar and everything in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Audience {
+    /// Everyone with an account on this hub.
+    #[default]
+    Family,
+    /// Only the person who made it. Kept in a database nobody else can open, not even through the AI.
+    OnlyMe,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Calendar {
+    pub id: Uuid,
+    pub audience: Audience,
+    /// Goes up with every change, so that two people do not overwrite each other.
+    pub version: i64,
+    #[serde(flatten)]
+    pub details: CalendarDetails,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarDetails {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Such as `#3F7AE0`. Apps adjust it to their light and dark looks.
+    pub color: String,
+    #[serde(default)]
+    pub content: CalendarContent,
+}
+
+/// Where the events of a calendar come from.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CalendarContent {
+    /// People and the AI put them there.
+    #[default]
+    Events,
+    /// A virtual calendar: everything in some other calendars, which can be virtual themselves.
+    Combined { calendars: Vec<Uuid> },
+    /// Moon phases, feasts and other days of the catalogue, by their ids.
+    SpecialDays { days: Vec<String> },
+    /// The public holidays of a country, such as `DK`, and optionally of one of its regions, such as `BY` in `DE`.
+    Holidays { country: String, region: Option<String> },
+    /// A live view on other things the hub knows, such as birthdays. Named after the database view behind it, which
+    /// the AI can create.
+    Live { view: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewCalendar {
+    #[serde(default)]
+    pub audience: Audience,
+    #[serde(flatten)]
+    pub details: CalendarDetails,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EditCalendar {
+    /// The version the change was made to.
+    pub version: i64,
+    #[serde(flatten)]
+    pub details: CalendarDetails,
+}
+
+/// When something is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum When {
+    /// Whole days, wherever you are. `last` is included.
+    Days { first: Date, last: Date },
+    /// From one time to another, as clocks show it in a time zone such as `Europe/Copenhagen`.
+    Times {
+        start: DateTime,
+        end: DateTime,
+        time_zone: String,
+        /// Only if it ends in another time zone, like a flight.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_time_zone: Option<String>,
+    },
+}
+
+impl When {
+    /// The start as clocks show it, which also identifies one occurrence of a repeating event.
+    pub fn start(&self) -> DateTime {
+        match self {
+            Self::Days { first, .. } => first.to_datetime(jiff::civil::Time::midnight()),
+            Self::Times { start, .. } => *start,
+        }
+    }
+}
+
+/// How an event repeats.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Repeat {
+    /// A regular pattern as an iCalendar rule, such as `FREQ=WEEKLY;BYDAY=TU`. With `RSCALE` (RFC 7529) it follows
+    /// another calendar: `RSCALE=CHINESE;FREQ=YEARLY` is a birthday in the Chinese calendar.
+    Rule { rule: String },
+    /// Days no regular pattern can describe, such as every full moon or two days before Easter.
+    Days {
+        days: DayRule,
+        /// The last day it can happen on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<Date>,
+    },
+}
+
+/// Finds days that move around: start from an anchor, then move from there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayRule {
+    pub anchor: Anchor,
+    /// Applied one after another.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shifts: Vec<Shift>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Anchor {
+    /// The same date every year. The 29th of February only exists in leap years.
+    Date { month: i8, day: i8 },
+    /// Easter Sunday.
+    Easter { church: Church },
+    /// A date in another calendar. `month` is a number, with an `L` for a leap month, such as `5L`. `day` counts from
+    /// the end of the month if it is negative.
+    Cultural { calendar: CulturalCalendar, month: String, day: i8 },
+    /// A phase of the moon: every one, or only the first one on or after a date each year.
+    Moon {
+        phase: MoonPhase,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<MonthDay>,
+        /// Whose clocks decide on which day it falls. Without one, those of whoever looks.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        time_zone: Option<String>,
+    },
+    /// The start of a season, as the sun has it.
+    Sun {
+        turn: SunTurn,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        time_zone: Option<String>,
+    },
+    /// When clocks are put forward or back where whoever looks is.
+    ClockChange { forward: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonthDay {
+    pub month: i8,
+    pub day: i8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Church {
+    /// Catholic and Protestant.
+    Western,
+    Orthodox,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CulturalCalendar {
+    /// Also used in Vietnam and Singapore, with rare differences of a day in Vietnam.
+    Chinese,
+    Korean,
+    Hebrew,
+    /// Umm al-Qura, the calculated calendar of Saudi Arabia. Communities that watch the sky can be a day off.
+    Islamic,
+    Persian,
+    /// The Indian national calendar.
+    Indian,
+    Ethiopian,
+    Coptic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoonPhase {
+    New,
+    FirstQuarter,
+    Full,
+    LastQuarter,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SunTurn {
+    MarchEquinox,
+    JuneSolstice,
+    SeptemberEquinox,
+    DecemberSolstice,
+}
+
+/// One step away from an anchor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Shift {
+    /// So many days later, or earlier if negative.
+    Days { days: i32 },
+    /// To the nearest such weekday in one direction. Stays if it already is one, unless `strictly`.
+    Weekday {
+        #[serde(with = "weekday")]
+        weekday: Weekday,
+        before: bool,
+        #[serde(default)]
+        strictly: bool,
+    },
+    /// So many days later or earlier, but only if it falls on that weekday.
+    IfWeekday {
+        #[serde(with = "weekday")]
+        weekday: Weekday,
+        days: i32,
+    },
+}
+
+/// Weekdays as `monday` to `sunday`.
+mod weekday {
+    use jiff::civil::Weekday;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    const NAMES: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+    pub fn serialize<S: Serializer>(day: &Weekday, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(NAMES[day.to_monday_zero_offset() as usize])
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Weekday, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let index = NAMES.iter().position(|name| *name == text).ok_or_else(|| D::Error::custom("not a weekday"))?;
+        Weekday::from_monday_zero_offset(index as i8).map_err(D::Error::custom)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventStatus {
+    #[default]
+    Confirmed,
+    Tentative,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reply {
+    #[default]
+    Waiting,
+    Yes,
+    Maybe,
+    No,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Participant {
+    pub person: Uuid,
+    #[serde(default)]
+    pub reply: Reply,
+}
+
+/// Everything about an event that people can change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventDetails {
+    pub calendar: Uuid,
+    pub title: String,
+    pub when: When,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<Repeat>,
+    #[serde(default)]
+    pub location: String,
+    #[serde(default)]
+    pub notes: String,
+    /// Instead of the color of the calendar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Whether it takes up the time of the people in it.
+    #[serde(default = "yes")]
+    pub busy: bool,
+    #[serde(default)]
+    pub status: EventStatus,
+    /// Minutes before the start. Whole days start at midnight, so -540 means at nine that morning.
+    #[serde(default)]
+    pub reminders: Vec<i32>,
+    #[serde(default)]
+    pub people: Vec<Participant>,
+    /// Anything else in the hub it has to do with: a person, a photo, a list.
+    #[serde(default)]
+    pub about: Vec<Uuid>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event {
+    pub id: Uuid,
+    pub version: i64,
+    /// Set if this is one occurrence of a repeating event that was changed on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series: Option<SeriesPart>,
+    /// The person who made it, if it was one with an account.
+    pub created_by: Option<Uuid>,
+    pub updated_at: Timestamp,
+    /// How it repeats, in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeats: Option<String>,
+    #[serde(flatten)]
+    pub details: EventDetails,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeriesPart {
+    /// The repeating event.
+    pub event: Uuid,
+    /// When this occurrence would have started.
+    pub original: DateTime,
+}
+
+/// Which occurrences of a repeating event a change is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    This,
+    ThisAndLater,
+    #[default]
+    All,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EditEvent {
+    pub version: i64,
+    #[serde(default)]
+    pub scope: Scope,
+    /// The occurrence that was edited, as in [`Occurrence::original`]. `details.when` is then about this occurrence,
+    /// also if the change is for all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<DateTime>,
+    pub details: EventDetails,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteEvent {
+    #[serde(default)]
+    pub scope: Scope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<DateTime>,
+}
+
+/// Something to draw on the calendar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Occurrence {
+    /// The calendar it is really in, also when it was reached through a combined one.
+    pub calendar: Uuid,
+    /// What to open: the event, or for live calendars the thing itself. None for holidays and special days.
+    pub event: Option<Uuid>,
+    /// Which occurrence of a repeating event this is. Send it along to change only this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<DateTime>,
+    pub title: String,
+    pub when: When,
+    /// The same as moments, in the time zone that was asked for, so that apps can sort and place it.
+    pub starts_at: Timestamp,
+    pub ends_at: Timestamp,
+    /// The exact moment, for a moon phase or an equinox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moment: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub location: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    pub busy: bool,
+    pub status: EventStatus,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<Participant>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reminders: Vec<i32>,
+}
+
+/// What to show between two days.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgendaRequest {
+    pub from: Date,
+    /// Not included.
+    pub to: Date,
+    /// Where whoever looks is, such as `Europe/Copenhagen`.
+    pub time_zone: String,
+    /// All calendars if empty.
+    #[serde(default)]
+    pub calendars: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Agenda {
+    /// In the order they start, longer ones first.
+    pub occurrences: Vec<Occurrence>,
+    /// Calendars that could not be read, and why. The others are complete.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<CalendarProblem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarProblem {
+    pub calendar: Uuid,
+    pub reason: String,
+}
+
+/// Something typed in plain English, such as `Lunch with Anna on Friday at 1`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReadText {
+    pub text: String,
+    /// What the clock shows where it was typed.
+    pub now: DateTime,
+    pub time_zone: String,
+}
+
+/// An event as it was understood, to be checked before it is saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventDraft {
+    pub title: String,
+    pub when: When,
+    pub repeat: Option<Repeat>,
+    /// How it repeats, in words.
+    pub repeats: Option<String>,
+    pub location: String,
+    /// People of the family who were mentioned.
+    pub people: Vec<Uuid>,
+    /// Which part of the text was read as what, to highlight while typing.
+    pub words: Vec<TextPart>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextPart {
+    /// Bytes from the start of the text.
+    pub start: usize,
+    pub end: usize,
+    pub meaning: Meaning,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Meaning {
+    Title,
+    Person,
+    When,
+    Repeat,
+    Place,
+}
+
+/// Shows what a repeat would do before it is saved.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreviewRepeat {
+    pub when: When,
+    pub repeat: Repeat,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepeatPreview {
+    /// Such as `Every full moon` or `Every Tuesday`.
+    pub description: String,
+    /// The first few times it happens.
+    pub next: Vec<When>,
+}
+
+/// A day in the catalogue: a feast, a moon phase, the start of summer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecialDay {
+    /// Such as `easter-sunday`.
+    pub id: String,
+    pub name: String,
+    /// What it belongs to, such as `Jewish` or `Moon and sun`.
+    pub tradition: String,
+    /// One sentence for those who do not know it.
+    pub about: String,
+    pub rule: DayRule,
+    /// How many days it lasts.
+    pub days: u8,
+    /// It really begins at sunset the evening before.
+    #[serde(default)]
+    pub from_evening_before: bool,
+    /// Depends on local sightings or customs, so it can be a day off.
+    #[serde(default)]
+    pub approximate: bool,
+    /// The next times it starts.
+    pub next: Vec<Date>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Country {
+    /// Such as `DK`.
+    pub code: String,
+    pub name: String,
+    /// Codes and names of regions with holidays of their own.
+    pub regions: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Imported {
+    pub events: usize,
+    /// Entries that could not be read, and why.
+    pub skipped: Vec<String>,
+}

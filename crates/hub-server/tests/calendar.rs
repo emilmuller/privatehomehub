@@ -1,0 +1,301 @@
+//! The calendar, from the app to the databases and back.
+
+mod common;
+
+use common::{TestHub, family, owner, refusal};
+use hub_client::{
+    Session,
+    protocol::{ProblemCode, calendar::*},
+};
+use jiff::civil::{Date, date};
+use sqlx::Connection;
+use uuid::Uuid;
+
+const HOME: &str = "Europe/Copenhagen";
+
+fn calendar(name: &str, audience: Audience, content: CalendarContent) -> NewCalendar {
+    let details = CalendarDetails { name: name.into(), description: String::new(), color: "#3F7AE0".into(), content };
+    NewCalendar { audience, details }
+}
+
+fn days(first: Date, last: Date) -> When {
+    When::Days { first, last }
+}
+
+fn times(day: Date, from: i8, to: i8) -> When {
+    When::Times { start: day.at(from, 0, 0, 0), end: day.at(to, 0, 0, 0), time_zone: HOME.into(), end_time_zone: None }
+}
+
+fn weekly(rule: &str) -> Option<Repeat> {
+    Some(Repeat::Rule { rule: rule.into() })
+}
+
+fn event(calendar: Uuid, title: &str, when: When, repeat: Option<Repeat>) -> EventDetails {
+    EventDetails {
+        calendar,
+        title: title.into(),
+        when,
+        repeat,
+        location: String::new(),
+        notes: String::new(),
+        color: None,
+        busy: true,
+        status: EventStatus::Confirmed,
+        reminders: vec![],
+        people: vec![],
+        about: vec![],
+    }
+}
+
+async fn agenda(session: &Session, from: Date, to: Date, calendars: &[Uuid]) -> Vec<Occurrence> {
+    let request = AgendaRequest { from, to, time_zone: HOME.into(), calendars: calendars.to_vec() };
+    let agenda = session.agenda(&request).await.unwrap();
+    assert_eq!(agenda.problems, []);
+    agenda.occurrences
+}
+
+/// What is on, as `Swimming 05-04T16`.
+fn list(occurrences: &[Occurrence]) -> Vec<String> {
+    occurrences.iter().map(|o| format!("{} {}", o.title, o.when.start().strftime("%m-%dT%H"))).collect()
+}
+
+async fn named(session: &Session, name: &str) -> Calendar {
+    let calendars = session.calendars().await.unwrap();
+    calendars.into_iter().find(|calendar| calendar.details.name == name).unwrap()
+}
+
+#[tokio::test]
+async fn one_occurrence_later_ones_or_all() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let family = named(&emil, "Family").await.id;
+    let may = async |emil: &Session| list(&agenda(emil, date(2027, 5, 1), date(2027, 6, 1), &[family]).await);
+
+    // Tuesdays, over the end of the month.
+    let swim = event(family, "Swimming", times(date(2027, 5, 4), 16, 17), weekly("FREQ=WEEKLY;BYDAY=TU"));
+    let swim = emil.add_event(&swim).await.unwrap();
+    assert_eq!(swim.repeats.as_deref(), Some("Every Tuesday"));
+    assert_eq!(may(&emil).await, ["Swimming 05-04T16", "Swimming 05-11T16", "Swimming 05-18T16", "Swimming 05-25T16"]);
+    let shown = agenda(&emil, date(2027, 5, 1), date(2027, 5, 5), &[]).await;
+    assert_eq!(shown.iter().find(|o| o.title == "Swimming").unwrap().starts_at.to_string(), "2027-05-04T14:00:00Z");
+
+    // Only the 11th moves to Wednesday.
+    let moved = event(family, "Swimming with Anna", times(date(2027, 5, 12), 10, 11), None);
+    let original = Some(date(2027, 5, 11).at(16, 0, 0, 0));
+    let edit = EditEvent { version: swim.version, scope: Scope::This, original, details: moved };
+    let moved = emil.change_event(swim.id, &edit).await.unwrap();
+    assert_eq!(moved.series.unwrap().event, swim.id);
+    let expected = ["Swimming 05-04T16", "Swimming with Anna 05-12T10", "Swimming 05-18T16", "Swimming 05-25T16"];
+    assert_eq!(may(&emil).await, expected);
+
+    // From the 18th on it starts at 17.
+    let swim = emil.event(swim.id).await.unwrap();
+    let original = Some(date(2027, 5, 18).at(16, 0, 0, 0));
+    let later = EventDetails { when: times(date(2027, 5, 18), 17, 18), ..swim.details.clone() };
+    let edit = EditEvent { version: swim.version, scope: Scope::ThisAndLater, original, details: later };
+    let later = emil.change_event(swim.id, &edit).await.unwrap();
+    assert_ne!(later.id, swim.id);
+    let expected = ["Swimming 05-04T16", "Swimming with Anna 05-12T10", "Swimming 05-18T17", "Swimming 05-25T17"];
+    assert_eq!(may(&emil).await, expected);
+
+    // An edit that did not know about the last one is refused.
+    let edit = EditEvent { version: 0, scope: Scope::All, original: None, details: swim.details.clone() };
+    assert_eq!(refusal(emil.change_event(swim.id, &edit).await.unwrap_err()), ProblemCode::Conflict);
+
+    // Deleting one, then the rest.
+    let original = Some(date(2027, 5, 25).at(17, 0, 0, 0));
+    emil.delete_event(later.id, &DeleteEvent { scope: Scope::This, original }).await.unwrap();
+    assert_eq!(may(&emil).await.len(), 3);
+    assert_eq!(list(&agenda(&emil, date(2027, 6, 1), date(2027, 6, 3), &[family]).await), ["Swimming 06-01T17"]);
+    emil.delete_event(later.id, &DeleteEvent { scope: Scope::All, original: None }).await.unwrap();
+    emil.delete_event(swim.id, &DeleteEvent { scope: Scope::All, original: None }).await.unwrap();
+    assert_eq!(may(&emil).await, Vec::<String>::new());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn private_stays_private() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let family = named(&emil, "Family").await.id;
+    let private = named(&emil, "Personal").await;
+    assert_eq!(private.audience, Audience::OnlyMe);
+    let (from, to) = (date(2027, 3, 1), date(2027, 4, 1));
+
+    let surprise = event(private.id, "Buy the surprise", times(date(2027, 3, 8), 12, 13), weekly("FREQ=WEEKLY"));
+    let surprise = emil.add_event(&surprise).await.unwrap();
+    assert_eq!(agenda(&emil, from, to, &[]).await.iter().filter(|o| o.title == "Buy the surprise").count(), 4);
+
+    // Every way Anna could try, by looking around and by knowing the ids.
+    assert!(anna.calendars().await.unwrap().iter().all(|calendar| calendar.id != private.id));
+    assert!(agenda(&anna, from, to, &[]).await.iter().all(|o| o.title != "Buy the surprise"));
+    assert!(agenda(&anna, from, to, &[private.id]).await.is_empty());
+    assert_eq!(anna.search_events("surprise").await.unwrap(), []);
+    assert_eq!(refusal(anna.event(surprise.id).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(refusal(anna.export_events(private.id).await.unwrap_err()), ProblemCode::NotFound);
+    let all = DeleteEvent { scope: Scope::All, original: None };
+    assert_eq!(refusal(anna.delete_event(surprise.id, &all).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(refusal(anna.delete_calendar(private.id).await.unwrap_err()), ProblemCode::NotFound);
+    let sneaky = event(private.id, "Hello", days(from, from), None);
+    assert_eq!(refusal(anna.add_event(&sneaky).await.unwrap_err()), ProblemCode::NotFound);
+    let content = CalendarContent::Combined { calendars: vec![private.id, family] };
+    let combined = anna.add_calendar(&calendar("All of it", Audience::Family, content)).await;
+    if let Ok(combined) = combined {
+        let request = AgendaRequest { from, to, time_zone: HOME.into(), calendars: vec![combined.id] };
+        let agenda = anna.agenda(&request).await.unwrap();
+        assert!(agenda.occurrences.iter().all(|o| o.title != "Buy the surprise"));
+    }
+    // Nor does the shared database, which the AI of the family works in, know anything about it.
+    let mut home = hub.home().await;
+    let known: i64 = sqlx::query_scalar("SELECT count(*) FROM entities WHERE id = ANY($1)")
+        .bind([surprise.id, private.id])
+        .fetch_one(&mut home)
+        .await
+        .unwrap();
+    assert_eq!(known, 0);
+
+    // After the party it moves to the family calendar, with an occurrence that was changed.
+    let original = Some(date(2027, 3, 15).at(12, 0, 0, 0));
+    let when = times(date(2027, 3, 15), 12, 13);
+    let details = EventDetails { title: "Collect the surprise".into(), when, ..surprise.details.clone() };
+    let edit = EditEvent { version: surprise.version, scope: Scope::This, original, details };
+    emil.change_event(surprise.id, &edit).await.unwrap();
+    let surprise = emil.event(surprise.id).await.unwrap();
+    let move_to = async |event: &Event, calendar| {
+        let details = EventDetails { calendar, ..event.details.clone() };
+        let edit = EditEvent { version: event.version, scope: Scope::All, original: None, details };
+        emil.change_event(event.id, &edit).await.unwrap()
+    };
+    let shared = move_to(&surprise, family).await;
+    let expected = [
+        "Buy the surprise 03-08T12",
+        "Collect the surprise 03-15T12",
+        "Buy the surprise 03-22T12",
+        "Buy the surprise 03-29T12",
+    ];
+    assert_eq!(list(&agenda(&anna, from, to, &[family]).await), expected);
+    assert_eq!(agenda(&emil, from, to, &[private.id]).await, []);
+
+    // And back.
+    move_to(&shared, private.id).await;
+    assert_eq!(agenda(&anna, from, to, &[family]).await, []);
+    assert_eq!(list(&agenda(&emil, from, to, &[private.id]).await), expected);
+    home.close().await.unwrap();
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn calendars_that_fill_themselves() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let family = named(&emil, "Family").await.id;
+    let birthdays = named(&anna, "Birthdays").await.id;
+
+    // A birthday is on the calendar the moment somebody knows it.
+    let me = anna.me().await.unwrap().person.id;
+    emil.set_birthday(me, Some(date(1990, 2, 28))).await.unwrap();
+    let shown = agenda(&emil, date(2027, 2, 1), date(2027, 3, 1), &[birthdays]).await;
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].title.contains("Anna") && shown[0].title.contains("37"), "{}", shown[0].title);
+    assert_eq!(shown[0].event, Some(me));
+
+    // Anything else with a date can do the same, once the AI has made a view of it.
+    let mut home = hub.home().await;
+    let plants = "CREATE TABLE plants (id uuid PRIMARY KEY DEFAULT uuidv7(), name text, water_on date);
+        INSERT INTO plants (name, water_on) VALUES ('Fern', '2027-02-03');
+        CREATE VIEW calendar_plants AS SELECT id, 'Water the ' || name AS title, water_on AS day FROM plants";
+    sqlx::raw_sql(plants).execute(&mut home).await.unwrap();
+    let content = CalendarContent::Live { view: "calendar_plants".into() };
+    let plants = emil.add_calendar(&calendar("Plants", Audience::Family, content)).await.unwrap().id;
+    let shown = agenda(&anna, date(2027, 2, 1), date(2027, 3, 1), &[plants]).await;
+    assert_eq!(list(&shown), ["Water the Fern 02-03T00"]);
+
+    // Holidays and special days.
+    let content = CalendarContent::Holidays { country: "DK".into(), region: None };
+    let holidays = emil.add_calendar(&calendar("Holidays", Audience::Family, content)).await.unwrap().id;
+    let shown = agenda(&emil, date(2027, 3, 1), date(2027, 4, 1), &[holidays]).await;
+    assert_eq!(
+        shown.iter().map(|o| o.when.start().date()).collect::<Vec<_>>(),
+        [25, 26, 28, 29].map(|d| date(2027, 3, d))
+    );
+    let content = CalendarContent::SpecialDays { days: vec!["full-moon".into(), "easter-sunday".into()] };
+    let sky = emil.add_calendar(&calendar("Sky", Audience::OnlyMe, content)).await.unwrap().id;
+    let shown = agenda(&emil, date(2027, 3, 1), date(2027, 4, 1), &[sky]).await;
+    assert_eq!(shown.iter().map(|o| o.when.start().date()).collect::<Vec<_>>(), [date(2027, 3, 22), date(2027, 3, 28)]);
+    assert!(shown[0].moment.is_some());
+
+    // All of it in one, without showing anything twice, also if it contains itself.
+    let content = CalendarContent::Combined { calendars: vec![holidays, sky, plants, holidays] };
+    let all = emil.add_calendar(&calendar("Everything", Audience::OnlyMe, content)).await.unwrap();
+    assert_eq!(agenda(&emil, date(2027, 3, 1), date(2027, 4, 1), &[all.id]).await.len(), 6);
+    let mut details = all.details.clone();
+    details.content = CalendarContent::Combined { calendars: vec![holidays, all.id] };
+    if emil.change_calendar(all.id, &EditCalendar { version: all.version, details }).await.is_ok() {
+        assert_eq!(agenda(&emil, date(2027, 3, 1), date(2027, 4, 1), &[all.id]).await.len(), 4);
+    }
+
+    // A view that is gone is reported, and the rest still works.
+    sqlx::raw_sql("DROP VIEW calendar_plants").execute(&mut home).await.unwrap();
+    let request =
+        AgendaRequest { from: date(2027, 2, 1), to: date(2027, 3, 1), time_zone: HOME.into(), calendars: vec![] };
+    let agenda = anna.agenda(&request).await.unwrap();
+    assert_eq!(agenda.problems.iter().map(|problem| problem.calendar).collect::<Vec<_>>(), [plants]);
+    assert!(agenda.occurrences.iter().any(|o| o.calendar == birthdays));
+
+    // The catalogue, and an event two days before every Easter.
+    let easter = emil.special_days().await.unwrap().into_iter().find(|day| day.id == "easter-sunday").unwrap();
+    let mut rule = easter.rule;
+    rule.shifts.push(Shift::Days { days: -2 });
+    let repeat = Repeat::Days { days: rule, until: None };
+    let bake = event(family, "Bake", days(date(2027, 1, 1), date(2027, 1, 1)), Some(repeat));
+    let preview = PreviewRepeat { when: bake.when.clone(), repeat: bake.repeat.clone().unwrap() };
+    let preview = emil.preview_repeat(&preview).await.unwrap();
+    assert_eq!(preview.next[0].start().date(), date(2027, 3, 26));
+    emil.add_event(&bake).await.unwrap();
+    let shown = list(&self::agenda(&emil, date(2027, 1, 1), date(2029, 1, 1), &[family]).await);
+    assert_eq!(shown, ["Bake 03-26T00", "Bake 04-14T00"]);
+    home.close().await.unwrap();
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn words_files_and_restore_points() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let family = named(&emil, "Family").await.id;
+    let anna_id = anna.me().await.unwrap().person.id;
+
+    let typed = ReadText {
+        text: "Lunch with Anna every Friday at 1pm".into(),
+        now: date(2027, 5, 3).at(9, 0, 0, 0),
+        time_zone: HOME.into(),
+    };
+    let draft = emil.read_event(&typed).await.unwrap();
+    assert_eq!((draft.when.start(), &draft.people[..]), (date(2027, 5, 7).at(13, 0, 0, 0), &[anna_id][..]));
+    let people = draft.people.iter().map(|&person| Participant { person, reply: Reply::Waiting }).collect();
+    let lunch = EventDetails { people, ..event(family, &draft.title, draft.when, draft.repeat) };
+    emil.add_event(&lunch).await.unwrap();
+    assert_eq!(anna.search_events("LUNCH").await.unwrap().len(), 1);
+
+    // To a file and back into another calendar, twice.
+    let (from, to) = (date(2027, 5, 1), date(2027, 6, 1));
+    let before = list(&agenda(&emil, from, to, &[family]).await);
+    assert_eq!(before.len(), 4);
+    let file = emil.export_events(family).await.unwrap();
+    assert!(file.contains("RRULE:FREQ=WEEKLY"), "{file}");
+    let copy = emil.add_calendar(&calendar("Copy", Audience::OnlyMe, CalendarContent::Events)).await.unwrap().id;
+    for _ in 0..2 {
+        let imported = emil.import_events(copy, &file).await.unwrap();
+        assert_eq!((imported.events, imported.skipped.len()), (1, 0));
+        assert_eq!(list(&agenda(&emil, from, to, &[copy]).await), before);
+    }
+
+    // Going back to a time before the calendar existed only means that it starts empty.
+    let start = emil.restore_points().await.unwrap().into_iter().min_by_key(|point| point.created_at).unwrap();
+    emil.go_back_to(start.id).await.unwrap();
+    let family = named(&emil, "Family").await.id;
+    assert_eq!(agenda(&emil, from, to, &[family]).await, []);
+    emil.add_event(&event(family, "Fresh start", days(from, from), None)).await.unwrap();
+    assert_eq!(list(&agenda(&anna, from, to, &[family]).await), ["Fresh start 05-01T00"]);
+    hub.running.stop().await.unwrap();
+}

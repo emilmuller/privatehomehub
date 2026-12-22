@@ -4,8 +4,10 @@
 //! argument to require a signed-in user, and returns [`ApiError`] when something goes wrong. It never depends on the
 //! server crate, so features can be built and changed on their own.
 
+mod body;
 mod error;
 mod gate;
 
+pub use body::Body;
 pub use error::{ApiError, Result};
 pub use gate::{Gate, Owner, SignedIn, add_nonce};

@@ -15,6 +15,7 @@ hub-crypto.workspace = true
 hub-home.workspace = true
 hub-protocol.workspace = true
 hub-vault.workspace = true
+serde.workspace = true
 sqlx.workspace = true
 tracing.workspace = true
 

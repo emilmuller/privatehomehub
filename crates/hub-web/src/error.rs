@@ -20,7 +20,7 @@ impl ApiError {
             ProblemCode::WrongPassword | ProblemCode::SignedOut | ProblemCode::NewNonce => StatusCode::UNAUTHORIZED,
             ProblemCode::SlowDown => StatusCode::TOO_MANY_REQUESTS,
             ProblemCode::LinkNotValid => StatusCode::GONE,
-            ProblemCode::UsernameTaken => StatusCode::CONFLICT,
+            ProblemCode::UsernameTaken | ProblemCode::Conflict => StatusCode::CONFLICT,
             ProblemCode::NotAllowed => StatusCode::FORBIDDEN,
             ProblemCode::NotFound => StatusCode::NOT_FOUND,
             ProblemCode::BadRequest => StatusCode::BAD_REQUEST,

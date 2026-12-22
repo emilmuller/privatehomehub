@@ -1,0 +1,23 @@
+[package]
+name = "hub-dates"
+description = "Works out when things happen: repeating events, moon phases, feasts of many cultures, holidays, plain English"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+astro-rust.workspace = true
+flate2.workspace = true
+hub-protocol.workspace = true
+jiff.workspace = true
+occur.workspace = true
+occur-icu.workspace = true
+say-when.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

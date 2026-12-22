@@ -9,10 +9,13 @@ mod restore;
 pub use private::{PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
 
-use std::time::Duration;
+use std::{
+    sync::{Arc, RwLock},
+    time::Duration,
+};
 
 use hub_protocol::Person;
-use sqlx::{Acquire, PgConnection, PgPool, Postgres, pool::PoolConnection};
+use sqlx::{Acquire, PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -30,21 +33,32 @@ type Result<T> = std::result::Result<T, HomeError>;
 #[derive(Clone)]
 pub struct Home {
     pool: PgPool,
+    needed: Arc<RwLock<Vec<&'static [Part]>>>,
 }
 
+/// A table, one of its columns, and the type of that column.
+pub type Part = (&'static str, &'static str, &'static str);
+
 /// What the server itself reads and writes. The AI can change anything else.
-const NEEDED: &[(&str, &str, &str)] =
+const NEEDED: &[Part] =
     &[("entities", "id", "uuid"), ("entities", "kind", "text"), ("entities", "name", "text"), ("people", "id", "uuid")];
 
 impl Home {
     /// Opens the database, creating or updating its first tables.
     pub async fn open(pool: PgPool) -> Result<Self> {
         sqlx::migrate!().run(&pool).await?;
-        let home = Self { pool };
+        let home = Self { pool, needed: Arc::new(RwLock::new(vec![NEEDED])) };
         for part in home.missing_parts().await? {
             tracing::error!("The home database has changed in a way the server cannot work with: {part} is missing");
         }
         Ok(home)
+    }
+
+    /// Creates or updates the tables of a feature. `list` is the table in which it keeps track of what it has done:
+    /// every feature has its own, because each would otherwise take the others' entries for mistakes.
+    pub async fn update(&self, mut migrations: Migrator, list: &'static str) -> Result<()> {
+        migrations.dangerous_set_table_name(list);
+        Ok(migrations.run(&self.pool).await?)
     }
 
     /// A connection to the database.
@@ -63,6 +77,14 @@ impl Home {
         Ok(self.pool.acquire().await?)
     }
 
+    /// Says that a feature relies on these columns, so that [`missing_parts`](Self::missing_parts) watches them too.
+    pub fn needs(&self, parts: &'static [Part]) {
+        let mut needed = self.needed.write().unwrap_or_else(|e| e.into_inner());
+        if !needed.contains(&parts) {
+            needed.push(parts);
+        }
+    }
+
     /// The parts the server needs that are gone, such as `people.id`. Check this after changing the structure and
     /// bring back a restore point if it is not empty.
     pub async fn missing_parts(&self) -> Result<Vec<String>> {
@@ -78,8 +100,11 @@ impl Home {
         )
         .fetch_all(connection)
         .await?;
-        Ok(NEEDED
+        let needed = self.needed.read().unwrap_or_else(|e| e.into_inner());
+        Ok(needed
             .iter()
+            .copied()
+            .flatten()
             .filter(|(table, column, kind)| !found.iter().any(|(t, c, k)| t == table && c == column && k == kind))
             .map(|(table, column, _)| format!("{table}.{column}"))
             .collect())

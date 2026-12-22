@@ -14,6 +14,10 @@ flowchart LR
     server --> tls
     server --> files[hub-files]
     files --> blobs[hub-blobs]
+    server --> calendar[hub-calendar]
+    calendar --> dates[hub-dates]
+    calendar --> web
+    dates --> protocol
     files --> web
     web --> vault[hub-vault]
     web --> home[hub-home]
@@ -33,6 +37,8 @@ flowchart LR
 | `hub-home` | People, entities, links between them, restore points |
 | `hub-blobs` | Where files are kept: main storage, second copies, archives, and what they cost |
 | `hub-files` | Folders, photos, albums, tags, uploads and previews, and who may see them |
+| `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading dates in plain English. No I/O. |
+| `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-server` | Puts the server together |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
@@ -49,7 +55,7 @@ One PostgreSQL holds several databases that cannot reach each other. Each has it
 
 **`vault`** decides who may sign in. Only the server uses it, its tables change only through migrations, and it is never rolled back.
 
-**`home`** is the family's shared data. It belongs to the role `hub_ai`, which may change anything in it, including the tables. Every thing is a row in `entities`, whatever its kind, and `links` connects any two of them. Kinds with details of their own have a table whose `id` refers to `entities`. The server relies only on the columns listed in `hub_home::NEEDED`.
+**`home`** is the family's shared data. It belongs to the role `hub_ai`, which may change anything in it, including the tables. Every thing is a row in `entities`, whatever its kind, and `links` connects any two of them. Kinds with details of their own have a table whose `id` refers to `entities`. Each feature names the columns it relies on with `Home::needs` and brings its tables with `Home::update`, which keeps a list of migrations per feature.
 
 Rules:
 
@@ -83,6 +89,23 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 - The trash is emptied after 30 days. Household files stay longer while a restore point from before then exists, because going back would otherwise show photos that are gone. If a person deletes something for good, it goes right away.
 - The keys of all audiences are sealed with `secrets/files`. Whoever has full access to the hub's computer can therefore open private files. While an upload is on its way, it lies in the hub's data folder unsealed.
 - A preview that cannot be made is not tried again. HEIC photos and videos have none yet.
+
+## Calendar
+
+**Where events are.** Family calendars live in `home`, the calendars only you can see in your own private database. Both have the same tables, and `hub-calendar` opens exactly those two for whoever asks. An event or calendar of somebody else answers like one that does not exist. Moving an event between the two adds it in one database before it leaves the other, so an interruption can only leave it twice.
+
+**What a calendar contains** is its `content`:
+
+- `events`: what people and the AI put there.
+- `combined`: everything in some other calendars. Each app user only gets what they may see of them.
+- `special_days` and `holidays`: days that `hub-dates` works out. Nothing is stored.
+- `live`: a view in the database whose name starts with `calendar_`, with the columns `id`, `title`, `day` and optionally `yearly`. This is how anything with a date gets on the calendar, and birthdays are only the first example. The AI can add another one by creating a view. A view that breaks is reported, and the other calendars still show.
+
+**How events repeat.** Either an iCalendar rule, also in other calendars (RFC 7529), or a `DayRule`: an anchor such as Easter, a full moon or a Hebrew date, and steps from there, such as two days before. Rules are worked out in the time that clocks show and only then placed in a time zone, so a lesson at four stays at four when clocks change.
+
+**One occurrence that differs** is an event of its own that remembers which one it replaces (`series_id`, `original`). Changing this and later ones ends the series and starts a new one. Every edit names the version it was made to, and an outdated one is refused.
+
+**Dates are checked against published ones** in the tests of `hub-dates`. Feasts that depend on somebody seeing the moon are marked as approximate. `tools/update_holidays.py` renews the holidays of all countries, which reach to 2036.
 
 ## Security
 

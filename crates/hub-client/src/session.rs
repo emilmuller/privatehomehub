@@ -148,6 +148,10 @@ impl Session {
         read(self.send(Method::POST, path, |request| request.json(body)).await?).await
     }
 
+    pub async fn put<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
+        read(self.send(Method::PUT, path, |request| request.json(body)).await?).await
+    }
+
     /// Sends a signed request and returns the reply if it is a success.
     ///
     /// `build` adds the body and may be called twice: when the hub's nonce has changed, the request is signed and sent

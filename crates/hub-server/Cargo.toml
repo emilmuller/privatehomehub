@@ -18,6 +18,7 @@ clap.workspace = true
 dirs.workspace = true
 gethostname.workspace = true
 hub-blobs.workspace = true
+hub-calendar.workspace = true
 hub-crypto.workspace = true
 hub-files.workspace = true
 hub-home.workspace = true
