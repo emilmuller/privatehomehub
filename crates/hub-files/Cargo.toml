@@ -23,6 +23,7 @@ nom-exif.workspace = true
 serde.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+thumbhash = "0.1.0"
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true

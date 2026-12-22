@@ -130,8 +130,14 @@ pub(crate) fn kind(mime: &str, name: &str) -> (FileKind, String) {
     (kind, mime)
 }
 
+struct Previews {
+    sizes: Vec<(PreviewSize, Vec<u8>)>,
+    /// A ThumbHash.
+    glimpse: Vec<u8>,
+}
+
 /// Decodes a picture once and makes a JPEG for each size.
-fn previews(picture: Vec<u8>) -> image::ImageResult<Vec<(PreviewSize, Vec<u8>)>> {
+fn previews(picture: Vec<u8>) -> image::ImageResult<Previews> {
     let mut reader = ImageReader::new(Cursor::new(picture)).with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(MAX_DECODED);
@@ -141,9 +147,9 @@ fn previews(picture: Vec<u8>) -> image::ImageResult<Vec<(PreviewSize, Vec<u8>)>>
     let colours = decoder.icc_profile()?;
     let mut picture = DynamicImage::from_decoder(decoder)?;
 
-    let mut made = Vec::new();
+    let mut sizes = Vec::new();
     // The small one is made from the large one, which is much quicker than starting over.
-    for (size, side, quality) in [(PreviewSize::Large, 1600, 82), (PreviewSize::Small, 400, 78)] {
+    for (size, side, quality) in [(PreviewSize::Large, 1600, 82), (PreviewSize::Small, 560, 78)] {
         let (width, height) = picture.dimensions();
         if width.max(height) > side {
             picture = picture.thumbnail(side, side);
@@ -159,9 +165,11 @@ fn previews(picture: Vec<u8>) -> image::ImageResult<Vec<(PreviewSize, Vec<u8>)>>
             let _ = encoder.set_icc_profile(colours.clone());
         }
         picture.write_with_encoder(encoder)?;
-        made.push((size, jpeg));
+        sizes.push((size, jpeg));
     }
-    Ok(made)
+    let tiny = picture.thumbnail(100, 100).to_rgba8();
+    let glimpse = thumbhash::rgba_to_thumb_hash(tiny.width() as usize, tiny.height() as usize, &tiny);
+    Ok(Previews { sizes, glimpse })
 }
 
 /// JPEG has no transparency.
@@ -220,11 +228,11 @@ impl Files {
                 }
             };
             let mut stored = Vec::new();
-            for (size, jpeg) in made {
+            for (size, jpeg) in made.sizes {
                 let put = self.0.store.put(&key, futures::stream::iter([Ok(jpeg.into())]).boxed()).await?;
                 stored.push((size, put.id));
             }
-            let saved = self.save_previews(&blob, &stored).await;
+            let saved = self.save_previews(&blob, &stored, &made.glimpse).await;
             for (_, id) in stored.iter().filter(|(_, id)| !saved.as_ref().is_ok_and(|saved| saved.contains(id))) {
                 self.0.store.delete(id).await?;
             }
@@ -234,17 +242,24 @@ impl Files {
 
     /// Finishes a job. All sizes appear at the same moment, because apps ask for any of them once there is a preview.
     /// Returns the ones that are in use now.
-    async fn save_previews(&self, source: &[u8], previews: &[(PreviewSize, BlobId)]) -> Result<Vec<BlobId>> {
+    async fn save_previews(
+        &self,
+        source: &[u8],
+        previews: &[(PreviewSize, BlobId)],
+        glimpse: &[u8],
+    ) -> Result<Vec<BlobId>> {
         let mut tx = self.0.pool.begin().await?;
         let mut saved = Vec::new();
         for (size, id) in previews {
             let done = sqlx::query(
-                "insert into previews (source, size, blob) select $1, $2, $3 where exists (select from blobs where id = $1)
+                "insert into previews (source, size, blob, glimpse)
+                 select $1, $2, $3, $4 where exists (select from blobs where id = $1)
                  on conflict do nothing",
             )
             .bind(source)
             .bind(preview_name(*size))
             .bind(id.as_bytes())
+            .bind((*size == PreviewSize::Small).then_some(glimpse))
             .execute(&mut *tx)
             .await?;
             if done.rows_affected() == 1 {
@@ -277,9 +292,11 @@ mod tests {
         let mut png = Vec::new();
         picture.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let made = previews(png).unwrap();
+        assert!(made.glimpse.len() < 30);
+        let made = made.sizes;
         let open = |i: usize| image::load_from_memory(&made[i].1).unwrap();
         assert_eq!((made[0].0, open(0).dimensions()), (PreviewSize::Large, (1600, 533)));
-        assert_eq!((made[1].0, open(1).dimensions()), (PreviewSize::Small, (400, 133)));
+        assert_eq!((made[1].0, open(1).dimensions()), (PreviewSize::Small, (560, 187)));
         assert!(open(1).to_rgb8().get_pixel(5, 5).0.iter().all(|c| *c > 250));
     }
 }

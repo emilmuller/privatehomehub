@@ -13,7 +13,8 @@ use axum::{
     routing::{get, post, put},
 };
 use hub_protocol::{
-    Album, ChangeFile, File, Found, NewAlbum, NewFolder, NewTag, NewUpload, PreviewSize, Role, Space, Tag, UploadState,
+    Album, ChangeFile, Comment, File, FileDetails, Found, NewAlbum, NewComment, NewFolder, NewTag, NewUpload,
+    PreviewSize, Role, Space, Tag, UploadState, WallPhoto,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::Timestamp;
@@ -41,10 +42,15 @@ where
         .route("/files/{id}", get(file).patch(change).delete(move_to_trash))
         .route("/files/{id}/content", get(content))
         .route("/files/{id}/preview/{size}", get(preview))
+        .route("/files/{id}/details", get(details))
+        .route("/files/{id}/comments", post(add_comment))
+        .route("/files/{id}/comments/{comment}", axum::routing::delete(remove_comment))
+        .route("/files/{id}/heart", put(add_heart).delete(remove_heart))
         .route("/files/{id}/tags", get(tags).post(add_tag))
         .route("/files/{id}/tags/{tag}", axum::routing::delete(remove_tag))
         .route("/folders", post(create_folder))
         .route("/photos", get(photos))
+        .route("/photos/wall", get(wall))
         .route("/search", get(search))
         .route("/people/{id}/photos", get(photos_of))
         .route("/trash", get(trash))
@@ -72,7 +78,7 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
         let device = SignedIn::from_request_parts(parts, state).await?;
         let files = Files::from_ref(state);
-        let viewer = files.viewer(device.user_id, device.role == Role::Owner).await?;
+        let viewer = files.viewer(device.user_id, device.person_id, device.role == Role::Owner).await?;
         Ok(Self(files, viewer))
     }
 }
@@ -91,6 +97,29 @@ async fn list(As(files, me): As, Query(q): Query<ListQuery>) -> Reply<Vec<File>>
 
 async fn file(As(files, me): As, Path(id): Path<Uuid>) -> Reply<File> {
     Ok(Json(files.file(&me, id).await?))
+}
+
+async fn details(As(files, me): As, Path(id): Path<Uuid>) -> Reply<FileDetails> {
+    Ok(Json(files.details(&me, id).await?))
+}
+
+async fn add_comment(As(files, me): As, Path(id): Path<Uuid>, body: Sent<NewComment>) -> Reply<Comment> {
+    Ok(Json(files.add_comment(&me, id, &body?.text).await?))
+}
+
+async fn remove_comment(As(files, me): As, Path((id, comment)): Path<(Uuid, Uuid)>) -> Result<StatusCode, ApiError> {
+    files.remove_comment(&me, id, comment).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn add_heart(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.add_heart(&me, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_heart(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.remove_heart(&me, id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn change(As(files, me): As, Path(id): Path<Uuid>, body: Sent<ChangeFile>) -> Reply<File> {
@@ -115,6 +144,10 @@ struct PhotosQuery {
 
 async fn photos(As(files, me): As, Query(q): Query<PhotosQuery>) -> Reply<Vec<File>> {
     Ok(Json(files.photos(&me, q.space, q.before.zip(q.before_id)).await?))
+}
+
+async fn wall(As(files, me): As) -> Reply<Vec<WallPhoto>> {
+    Ok(Json(files.wall(&me).await?))
 }
 
 #[derive(Deserialize)]

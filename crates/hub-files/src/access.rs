@@ -8,6 +8,7 @@ use crate::{Files, FilesError, Result};
 #[derive(Clone, Copy, Debug)]
 pub struct Viewer {
     pub user: Uuid,
+    pub person: Uuid,
     pub is_owner: bool,
     household: Uuid,
     private: Uuid,
@@ -32,9 +33,9 @@ impl Viewer {
 }
 
 impl Files {
-    pub async fn viewer(&self, user: Uuid, is_owner: bool) -> Result<Viewer> {
+    pub async fn viewer(&self, user: Uuid, person: Uuid, is_owner: bool) -> Result<Viewer> {
         let (household, private) = tokio::try_join!(self.audience_of(None), self.audience_of(Some(user)))?;
-        Ok(Viewer { user, is_owner, household, private })
+        Ok(Viewer { user, person, is_owner, household, private })
     }
 
     async fn audience_of(&self, owner: Option<Uuid>) -> Result<Uuid> {

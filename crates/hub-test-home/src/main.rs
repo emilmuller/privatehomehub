@@ -5,6 +5,7 @@
 //! next to [`family`] and calls it in [`fill`].
 
 mod family;
+mod photos;
 mod pretend_ai;
 
 use std::{fs, net::SocketAddr, path::Path};
@@ -57,7 +58,7 @@ async fn main() -> anyhow::Result<()> {
     let hub = Hub::start(&config).await?;
     if let Some(link) = &hub.setup_link {
         tracing::info!("A family moves in");
-        fill(&Family::move_in(link).await?).await?;
+        fill(&Family::move_in(link).await?, &data).await?;
     }
     tracing::info!(
         "The test home is ready on {}. Sign in as bob, alice, emma or rose with the password 123",
@@ -69,7 +70,11 @@ async fn main() -> anyhow::Result<()> {
 }
 
 /// What there is to see. Every feature adds its own.
-async fn fill(family: &Family) -> anyhow::Result<()> {
+async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
+    if let Err(error) = photos::add(family, &data.join("samples")).await {
+        // Most likely there is no internet. Everything else works without them.
+        tracing::warn!("{error:#}");
+    }
     pretend_ai::move_in(&family.bob).await
 }
 
@@ -81,7 +86,7 @@ fn prepare(data: &Path, fresh: bool) -> anyhow::Result<()> {
     }
     anyhow::ensure!(mark.exists(), "{} is not a test home, so I leave it alone", data.display());
     if fresh {
-        empty(data, &[MARK, "secrets", "postgres", "models"])?;
+        empty(data, &[MARK, "secrets", "postgres", "models", "samples"])?;
         empty(&data.join("postgres"), &["programs"])?;
     }
     Ok(())

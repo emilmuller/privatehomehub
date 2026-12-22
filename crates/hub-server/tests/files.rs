@@ -65,7 +65,7 @@ async fn photos_from_upload_to_trash() {
     with_preview(&anna, beach.id).await;
     let small = anna.preview(beach.id, PreviewSize::Small).await.unwrap();
     let small = image::load_from_memory(&small).unwrap();
-    assert_eq!((small.width(), small.height()), (300, 400));
+    assert_eq!((small.width(), small.height()), (420, 560));
     let copy = device.path().join("copy.jpg");
     anna.download(beach.id, &copy).await.unwrap();
     assert_eq!(std::fs::read(copy).unwrap(), original);
@@ -102,6 +102,22 @@ async fn photos_from_upload_to_trash() {
     emil.add_tag(beach.id, &friend).await.unwrap();
     assert_eq!(anna.tags(beach.id).await.unwrap().len(), 2);
     assert_eq!(anna.photos_of(person.id, 0).await.unwrap()[0].id, beach.id);
+
+    // The wall shows everything at once, and people talk about it.
+    let wall = emil.wall().await.unwrap();
+    assert_eq!((wall.len(), wall[0].width, wall[0].taken_at), (2, Some(900), beach.taken_at));
+    assert!(wall.iter().all(|photo| photo.glimpse.is_some() && !photo.video));
+    let comment = anna.add_comment(beach.id, " What a day! ").await.unwrap();
+    anna.set_heart(beach.id, true).await.unwrap();
+    anna.set_heart(beach.id, true).await.unwrap();
+    let details = emil.details(beach.id).await.unwrap();
+    assert_eq!((details.hearts, details.tags.len(), details.albums), (vec![person.clone()], 2, vec![album.id]));
+    assert_eq!((details.comments[0].text.as_str(), &details.comments[0].author), ("What a day!", &person));
+    assert_eq!(refusal(emil.remove_comment(beach.id, comment.id).await.unwrap_err()), ProblemCode::NotFound);
+    anna.remove_comment(beach.id, comment.id).await.unwrap();
+    anna.set_heart(beach.id, false).await.unwrap();
+    let details = emil.details(beach.id).await.unwrap();
+    assert!(details.hearts.is_empty() && details.comments.is_empty());
 
     // A trashed folder takes its contents along and brings them back.
     anna.move_to_trash(trips.id).await.unwrap();
@@ -189,6 +205,11 @@ async fn private_files_do_not_exist_for_others() {
     not_found(emil.file(secret.id).await.unwrap_err());
     entity(&hub, None, secret.id, None).await;
     entity(&hub, annas, secret.id, Some("surprise.jpg")).await;
+
+    not_found(emil.details(secret.id).await.unwrap_err());
+    not_found(emil.add_comment(secret.id, "Hello").await.unwrap_err());
+    not_found(emil.set_heart(secret.id, true).await.unwrap_err());
+    assert!(emil.wall().await.unwrap().iter().all(|photo| photo.id != secret.id));
 
     // Nor does searching find it for him, not even by who is in it.
     let person = anna.me().await.unwrap().person;

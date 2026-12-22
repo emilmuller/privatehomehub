@@ -2,7 +2,8 @@ use std::{ops::Range, path::Path, time::Duration};
 
 use bytes::Bytes;
 use hub_protocol::{
-    Album, ChangeFile, File, Found, NewAlbum, NewFolder, NewTag, NewUpload, PreviewSize, Space, Tag, UploadState,
+    Album, ChangeFile, Comment, File, FileDetails, Found, NewAlbum, NewComment, NewFolder, NewTag, NewUpload,
+    PreviewSize, Space, Tag, UploadState, WallPhoto,
 };
 use jiff::Timestamp;
 use reqwest::{Method, header::RANGE};
@@ -42,6 +43,11 @@ impl Session {
             path += &format!("before={}&before_id={}", file.taken_at, file.id);
         }
         self.get(&path).await
+    }
+
+    /// All photos and videos at once, newest first, with just enough to lay them out.
+    pub async fn wall(&self) -> Result<Vec<WallPhoto>, Error> {
+        self.get("/photos/wall").await
     }
 
     pub async fn photos_of(&self, person: Uuid, after: usize) -> Result<Vec<File>, Error> {
@@ -217,6 +223,24 @@ impl Session {
 
     pub async fn remove_from_album(&self, album: Uuid, file: Uuid) -> Result<(), Error> {
         self.simple(Method::DELETE, format!("/albums/{album}/files/{file}")).await
+    }
+
+    /// Who is in it, what albums it is in, and what people say about it.
+    pub async fn details(&self, file: Uuid) -> Result<FileDetails, Error> {
+        self.get(&format!("/files/{file}/details")).await
+    }
+
+    pub async fn add_comment(&self, file: Uuid, text: &str) -> Result<Comment, Error> {
+        self.post(&format!("/files/{file}/comments"), &NewComment { text: text.into() }).await
+    }
+
+    pub async fn remove_comment(&self, file: Uuid, comment: Uuid) -> Result<(), Error> {
+        self.simple(Method::DELETE, format!("/files/{file}/comments/{comment}")).await
+    }
+
+    /// Shows everyone who sees the file that this user loves it, or not any more.
+    pub async fn set_heart(&self, file: Uuid, loved: bool) -> Result<(), Error> {
+        self.simple(if loved { Method::PUT } else { Method::DELETE }, format!("/files/{file}/heart")).await
     }
 
     pub async fn tags(&self, file: Uuid) -> Result<Vec<Tag>, Error> {

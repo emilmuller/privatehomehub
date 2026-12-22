@@ -2,7 +2,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Bytes, HubKey};
+use crate::{Bytes, HubKey, Person};
 
 /// Who may see something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -96,10 +96,51 @@ pub struct Destination {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PreviewSize {
-    /// 400 pixels, for grids.
+    /// 560 pixels, for grids.
     Small,
     /// 1600 pixels, for the whole screen.
     Large,
+}
+
+/// A photo or video on the wall. Just enough to lay out a whole life of photos at once and to show something right away.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WallPhoto {
+    pub id: Uuid,
+    pub space: Space,
+    /// True for a video.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub video: bool,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub taken_at: Timestamp,
+    /// A ThumbHash: the picture as a blur, in about 25 bytes. Missing as long as there is no preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glimpse: Option<Bytes>,
+}
+
+/// Everything about one file that only matters when somebody looks at it closely.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileDetails {
+    pub file: File,
+    pub tags: Vec<Tag>,
+    pub albums: Vec<Uuid>,
+    /// Who loves it.
+    pub hearts: Vec<Person>,
+    /// The oldest first.
+    pub comments: Vec<Comment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Comment {
+    pub id: Uuid,
+    pub author: Person,
+    pub text: String,
+    pub at: Timestamp,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewComment {
+    pub text: String,
 }
 
 /// What a search found.

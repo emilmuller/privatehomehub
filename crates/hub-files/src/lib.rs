@@ -13,6 +13,7 @@ mod media;
 mod routes;
 mod search;
 mod sweep;
+mod talk;
 mod upkeep;
 mod uploads;
 

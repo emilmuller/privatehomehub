@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use hub_blobs::{BlobId, ByteStream};
-use hub_protocol::{ChangeFile, Destination, File, FileKind, NewFolder, PreviewSize, Space, clean_name};
+use hub_protocol::{ChangeFile, Destination, File, FileKind, NewFolder, PreviewSize, Space, WallPhoto, clean_name};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::PgConnection;
@@ -140,6 +140,32 @@ impl Files {
         .fetch_all(&self.0.pool)
         .await?;
         Ok(items.into_iter().map(|item| item.show(viewer)).collect())
+    }
+
+    /// All photos and videos at once, newest first, but only what it takes to lay them out.
+    pub async fn wall(&self, viewer: &Viewer) -> Result<Vec<WallPhoto>> {
+        type Row = (Uuid, Uuid, bool, Option<i32>, Option<i32>, SqlTimestamp, Option<Vec<u8>>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "select i.id, i.audience, i.kind = 'video', i.width, i.height, i.taken_at, p.glimpse
+             from items i left join previews p on p.source = i.blob and p.size = 'small'
+             where i.audience = any($1) and i.kind in ('photo', 'video') and i.trashed_at is null
+             order by i.taken_at desc, i.id desc",
+        )
+        .bind(viewer.audiences())
+        .fetch_all(&self.0.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, audience, video, width, height, taken_at, glimpse)| WallPhoto {
+                id,
+                space: viewer.space(audience),
+                video,
+                width: width.map(|n| n as u32),
+                height: height.map(|n| n as u32),
+                taken_at: taken_at.to_jiff(),
+                glimpse: glimpse.map(Into::into),
+            })
+            .collect())
     }
 
     /// What was moved to the trash. Things inside a trashed folder are not listed on their own.
