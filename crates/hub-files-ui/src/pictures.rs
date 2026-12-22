@@ -1,0 +1,174 @@
+//! Previews on their way from the hub to the screen.
+//!
+//! They are kept in memory only. Several people may use this computer, so nothing of what they look at stays on its
+//! disk, and nothing survives a change of user.
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Instant,
+};
+
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, Global, RenderImage};
+use hub_app::{Account, online};
+use hub_client::protocol::PreviewSize;
+use image::{Frame, RgbaImage, imageops::FilterType};
+use uuid::Uuid;
+
+/// At the same time. More would only make the ones in view wait for each other.
+const LOADING: usize = 8;
+/// In bytes, for everything not in view. A small preview takes about a megabyte, a large one eight.
+const ROOM: usize = 400 << 20;
+
+type Key = (Uuid, PreviewSize);
+
+#[derive(Clone)]
+pub struct Picture {
+    pub image: Arc<RenderImage>,
+    /// For fading in.
+    pub since: Instant,
+}
+
+struct Kept {
+    picture: Picture,
+    bytes: usize,
+    used: u64,
+}
+
+/// The pictures of whoever is signed in.
+pub struct Pictures {
+    user: Uuid,
+    kept: HashMap<Key, Kept>,
+    glimpses: HashMap<Uuid, Arc<RenderImage>>,
+    /// The last one is wanted most, because it came into view last.
+    wanted: Vec<Key>,
+    loading: HashSet<Key>,
+    failed: HashSet<Key>,
+    bytes: usize,
+    clock: u64,
+}
+
+struct Shared(Entity<Pictures>);
+
+impl Global for Shared {}
+
+impl Pictures {
+    /// Observe it to draw again when a picture arrives.
+    pub fn of(cx: &mut App) -> Entity<Self> {
+        let user = cx.global::<Account>().me.user_id;
+        if let Some(Shared(pictures)) = cx.try_global::<Shared>()
+            && pictures.read(cx).user == user
+        {
+            return pictures.clone();
+        }
+        let pictures = cx.new(|_| Self {
+            user,
+            kept: HashMap::new(),
+            glimpses: HashMap::new(),
+            wanted: Vec::new(),
+            loading: HashSet::new(),
+            failed: HashSet::new(),
+            bytes: 0,
+            clock: 0,
+        });
+        cx.set_global(Shared(pictures.clone()));
+        pictures
+    }
+
+    /// The picture if it is there. Otherwise it is fetched.
+    pub fn get(&mut self, id: Uuid, size: PreviewSize, cx: &mut Context<Self>) -> Option<Picture> {
+        let key = (id, size);
+        self.clock += 1;
+        if let Some(kept) = self.kept.get_mut(&key) {
+            kept.used = self.clock;
+            return Some(kept.picture.clone());
+        }
+        if !self.loading.contains(&key) && !self.failed.contains(&key) {
+            self.wanted.retain(|other| *other != key);
+            self.wanted.push(key);
+            // What was scrolled past long ago is not worth the wait.
+            if self.wanted.len() > 200 {
+                self.wanted.drain(..100);
+            }
+            self.load_more(cx);
+        }
+        None
+    }
+
+    /// The blur that stands in for a picture.
+    pub fn glimpse(&mut self, id: Uuid, hash: &[u8]) -> Option<Arc<RenderImage>> {
+        if let Some(glimpse) = self.glimpses.get(&id) {
+            return Some(glimpse.clone());
+        }
+        let (width, height, pixels) = thumbhash::thumb_hash_to_rgba(hash).ok()?;
+        let tiny = RgbaImage::from_raw(width as u32, height as u32, pixels)?;
+        // Enlarged smoothly here, because the graphics card would show the edges between the few pixels.
+        let smooth = image::imageops::resize(&tiny, width as u32 * 3, height as u32 * 3, FilterType::CatmullRom);
+        let image = for_screen(smooth);
+        self.glimpses.insert(id, image.clone());
+        Some(image)
+    }
+
+    fn load_more(&mut self, cx: &mut Context<Self>) {
+        while self.loading.len() < LOADING
+            && let Some(key) = self.wanted.pop()
+        {
+            self.loading.insert(key);
+            let session = Account::session(cx);
+            let answer = online(cx, async move {
+                let jpeg = session.preview(key.0, key.1).await?;
+                let decoded = tokio::task::spawn_blocking(move || {
+                    image::load_from_memory(&jpeg).map(|picture| for_screen(picture.into_rgba8()))
+                });
+                Ok::<_, hub_client::Error>(decoded.await.expect("decoding does not panic"))
+            });
+            cx.spawn(async move |this, cx| {
+                let answer = answer.await;
+                this.update(cx, |this, cx| {
+                    this.loading.remove(&key);
+                    match answer {
+                        Ok(Ok(image)) => this.keep(key, image, cx),
+                        Ok(Err(error)) => {
+                            tracing::warn!(%error, "a preview cannot be read");
+                            this.failed.insert(key);
+                        }
+                        // Asked for again when it is drawn the next time.
+                        Err(error) => tracing::debug!(%error, "a preview did not arrive"),
+                    }
+                    this.load_more(cx);
+                    cx.notify();
+                })
+            })
+            .detach();
+        }
+    }
+
+    fn keep(&mut self, key: Key, image: Arc<RenderImage>, cx: &mut Context<Self>) {
+        let size = image.size(0);
+        let bytes = size.width.0 as usize * size.height.0 as usize * 4;
+        self.bytes += bytes;
+        self.kept.insert(key, Kept { picture: Picture { image, since: Instant::now() }, bytes, used: self.clock });
+        if self.bytes > ROOM {
+            let mut oldest: Vec<(u64, Key)> = self.kept.iter().map(|(key, kept)| (kept.used, *key)).collect();
+            oldest.sort_unstable_by_key(|(used, _)| *used);
+            for (_, key) in oldest {
+                if self.bytes <= ROOM * 3 / 4 {
+                    break;
+                }
+                if let Some(kept) = self.kept.remove(&key) {
+                    self.bytes -= kept.bytes;
+                    cx.drop_image(kept.picture.image, None);
+                }
+            }
+        }
+    }
+}
+
+/// The graphics card wants blue first.
+fn for_screen(mut pixels: RgbaImage) -> Arc<RenderImage> {
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Arc::new(RenderImage::new(vec![Frame::new(pixels)]))
+}

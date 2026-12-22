@@ -27,7 +27,7 @@ mod style;
 mod window;
 
 pub use button::{Button, Kind, Link};
-pub use choose::{Choice, DateField, Picked, Segmented, date_state, flyout, switch};
+pub use choose::{Choice, DateField, Picked, Segmented, date_state, flyout, menu, switch};
 pub use dialog::{close_dialog, dialog_buttons, dialog_content, open_dialog};
 pub use field::Field;
 pub use glass::glass;

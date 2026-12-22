@@ -18,6 +18,7 @@ pub struct Field {
     content_type: Option<InputContentType>,
     password: bool,
     disabled: bool,
+    bare: bool,
 }
 
 impl Field {
@@ -31,11 +32,18 @@ impl Field {
             content_type: None,
             password: false,
             disabled: false,
+            bare: false,
         }
     }
 
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    /// Round and without its label, which only a screen reader still says. For where a placeholder is enough.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
 
@@ -74,7 +82,7 @@ impl RenderOnce for Field {
         let focused = self.state.focus_handle(cx).is_focused(window) && !self.disabled;
         let failed = self.error.is_some();
         let height = style.metrics.control_height + px(8.);
-        let radius = style.metrics.control_radius;
+        let radius = if self.bare { height / 2. } else { style.metrics.control_radius };
         let state = self.state.clone();
         let id = ElementId::from(("field", self.state.entity_id()));
         let line = if failed { c.critical } else { c.accent };
@@ -131,13 +139,15 @@ impl RenderOnce for Field {
             .flex_col()
             .w_full()
             .gap(px(7.))
-            .child(
-                div()
-                    .text_body(&style)
-                    .font_weight(FontWeight::MEDIUM)
-                    .when(self.disabled, |this| this.text_color(c.text_disabled))
-                    .child(self.label),
-            )
+            .when(!self.bare, |this| {
+                this.child(
+                    div()
+                        .text_body(&style)
+                        .font_weight(FontWeight::MEDIUM)
+                        .when(self.disabled, |this| this.text_color(c.text_disabled))
+                        .child(self.label),
+                )
+            })
             .child(control)
             .map(|this| match (self.error, self.hint) {
                 (Some(error), _) => this.child(

@@ -5,10 +5,11 @@ use gpui_kit::{
     assets::AllAssets, px, svg,
 };
 
-/// Icons by meaning, drawn by Lucide. [`Assets`] gives them thinner lines.
+/// Icons by meaning, drawn by Lucide. [`Assets`] gives them thinner lines, and fills the ones that end in `.filled`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Add,
+    Album,
     Back,
     Bell,
     Cake,
@@ -20,15 +21,21 @@ pub enum Icon {
     ChevronUp,
     Clock,
     Close,
+    Cloud,
+    Comment,
     Copy,
     Delete,
     Devices,
+    Disk,
     Download,
     Edit,
     Error,
     Eye,
+    File,
+    Folder,
     Forward,
     Globe,
+    Heart,
     History,
     Home,
     Info,
@@ -36,6 +43,7 @@ pub enum Icon {
     Laptop,
     Link,
     Lock,
+    Loved,
     Moon,
     More,
     Notes,
@@ -44,9 +52,11 @@ pub enum Icon {
     Phone,
     Photos,
     Place,
+    Play,
     Refresh,
     Repeat,
     Search,
+    Send,
     Server,
     Shield,
     SignOut,
@@ -54,6 +64,7 @@ pub enum Icon {
     Success,
     Undo,
     Upload,
+    Video,
     Warning,
 }
 
@@ -61,6 +72,7 @@ impl Icon {
     fn lucide(self) -> &'static str {
         match self {
             Self::Add => "plus",
+            Self::Album => "library-big",
             Self::Back => "arrow-left",
             Self::Bell => "bell",
             Self::Cake => "cake",
@@ -72,15 +84,21 @@ impl Icon {
             Self::ChevronUp => "chevron-up",
             Self::Clock => "clock",
             Self::Close => "x",
+            Self::Cloud => "cloud",
+            Self::Comment => "message-circle",
             Self::Copy => "copy",
             Self::Delete => "trash",
             Self::Devices => "monitor-smartphone",
+            Self::Disk => "hard-drive",
             Self::Download => "download",
             Self::Edit => "pencil",
             Self::Error => "circle-x",
             Self::Eye => "eye",
+            Self::File => "file",
+            Self::Folder => "folder",
             Self::Forward => "arrow-right",
             Self::Globe => "globe",
+            Self::Heart => "heart",
             Self::History => "rotate-ccw-clock",
             Self::Home => "house",
             Self::Info => "info",
@@ -88,6 +106,7 @@ impl Icon {
             Self::Laptop => "laptop",
             Self::Link => "link",
             Self::Lock => "lock",
+            Self::Loved => "heart.filled",
             Self::Moon => "moon",
             Self::More => "ellipsis",
             Self::Notes => "text-align-start",
@@ -96,9 +115,11 @@ impl Icon {
             Self::Phone => "smartphone",
             Self::Photos => "images",
             Self::Place => "map-pin",
+            Self::Play => "play.filled",
             Self::Refresh => "refresh-cw",
             Self::Repeat => "repeat",
             Self::Search => "search",
+            Self::Send => "send-horizontal",
             Self::Server => "server",
             Self::Shield => "shield-check",
             Self::SignOut => "log-out",
@@ -106,6 +127,7 @@ impl Icon {
             Self::Success => "circle-check",
             Self::Undo => "undo-2",
             Self::Upload => "upload",
+            Self::Video => "video",
             Self::Warning => "triangle-alert",
         }
     }
@@ -150,13 +172,20 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
-        let file = AllAssets.load(path)?;
+        let filled = path.ends_with(".filled.svg");
+        let file = AllAssets.load(&path.replace(".filled.svg", ".svg"))?;
         if !path.starts_with("icons/") {
             return Ok(file);
         }
         // Lucide draws with lines of 2. Thinner ones go better with the rest.
         Ok(file.map(|svg| match str::from_utf8(&svg) {
-            Ok(svg) => Cow::Owned(svg.replace(r#"stroke-width="2""#, r#"stroke-width="1.6""#).into_bytes()),
+            Ok(svg) => {
+                let mut svg = svg.replace(r#"stroke-width="2""#, r#"stroke-width="1.6""#);
+                if filled {
+                    svg = svg.replacen(r#"fill="none""#, r#"fill="currentColor""#, 1);
+                }
+                Cow::Owned(svg.into_bytes())
+            }
             Err(_) => svg,
         }))
     }

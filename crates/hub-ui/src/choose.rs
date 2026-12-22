@@ -8,7 +8,7 @@ use crate::{
 };
 use gpui_kit::component::Selectable;
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
-use gpui_kit::component::popover::Popover;
+use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::time_field::{HourCycle, TimePrecision};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -51,17 +51,18 @@ pub struct Choice {
     on_pick: Option<OnPick>,
 }
 
-/// One entry of a [`Choice`].
+/// One entry of a [`Choice`] or a [`menu`].
 #[derive(Clone)]
 pub struct Picked {
     text: SharedString,
     color: Option<Hsla>,
+    icon: Option<Icon>,
     divided: bool,
 }
 
 impl<T: Into<SharedString>> From<T> for Picked {
     fn from(text: T) -> Self {
-        Self { text: text.into(), color: None, divided: false }
+        Self { text: text.into(), color: None, icon: None, divided: false }
     }
 }
 
@@ -69,6 +70,11 @@ impl Picked {
     /// With a dot in front.
     pub fn color(mut self, color: Hsla) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -122,35 +128,12 @@ impl RenderOnce for Choice {
             color: picked.and_then(|picked| picked.color),
             open: false,
         };
-        let (options, selected, on_pick) = (Rc::new(self.options), self.selected, self.on_pick);
         let list = Popover::new(self.id)
             .trigger(shown)
             .trigger_style(StyleRefinement::default().w_full())
             .rounded(MENU_RADIUS)
             .p(px(5.))
-            .content(move |_, _, cx| {
-                let style = cx.style();
-                let popover = cx.entity();
-                let rows = options.iter().enumerate().map(|(index, option)| {
-                    let (popover, on_pick) = (popover.clone(), on_pick.clone());
-                    menu_row(("option", index), option, selected == Some(index), &style)
-                        .on_click(move |_, window, cx| {
-                            popover.update(cx, |popover, cx| popover.dismiss(window, cx));
-                            if let Some(on_pick) = &on_pick {
-                                on_pick(index, window, cx);
-                            }
-                        })
-                        .into_any_element()
-                });
-                div()
-                    .id("options")
-                    .flex()
-                    .flex_col()
-                    .min_w(px(200.))
-                    .max_h(px(360.))
-                    .overflow_y_scroll()
-                    .children(rows.collect::<Vec<_>>())
-            });
+            .content(options_list(self.options, self.selected, self.on_pick));
         div()
             .flex()
             .flex_col()
@@ -161,6 +144,52 @@ impl RenderOnce for Choice {
             })
             .children(self.label.map(|label| div().text_body(&style).font_weight(FontWeight::MEDIUM).child(label)))
             .child(list)
+    }
+}
+
+/// Things to do or to pick, in a list that opens next to `trigger`.
+pub fn menu(
+    id: impl Into<ElementId>,
+    trigger: impl Selectable + IntoElement + 'static,
+    anchor: Anchor,
+    options: Vec<Picked>,
+    on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Popover {
+    Popover::new(id).trigger(trigger).anchor(anchor).rounded(MENU_RADIUS).p(px(5.)).content(options_list(
+        options,
+        None,
+        Some(Rc::new(on_pick)),
+    ))
+}
+
+fn options_list(
+    options: Vec<Picked>,
+    selected: Option<usize>,
+    on_pick: Option<OnPick>,
+) -> impl Fn(&mut PopoverState, &mut Window, &mut Context<PopoverState>) -> AnyElement {
+    move |_, _, cx| {
+        let style = cx.style();
+        let popover = cx.entity();
+        let rows = options.iter().enumerate().map(|(index, option)| {
+            let (popover, on_pick) = (popover.clone(), on_pick.clone());
+            menu_row(("option", index), option, selected == Some(index), &style)
+                .on_click(move |_, window, cx| {
+                    popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+                    if let Some(on_pick) = &on_pick {
+                        on_pick(index, window, cx);
+                    }
+                })
+                .into_any_element()
+        });
+        div()
+            .id("options")
+            .flex()
+            .flex_col()
+            .min_w(px(200.))
+            .max_h(px(360.))
+            .overflow_y_scroll()
+            .children(rows.collect::<Vec<_>>())
+            .into_any_element()
     }
 }
 
@@ -192,6 +221,7 @@ fn menu_row(
             this.child(div().absolute().top(px(-5.)).left_0().right_0().h(px(1.)).bg(c.divider))
         })
         .children(option.color.map(dot))
+        .children(option.icon.map(|icon| icon.size(px(16.)).text_color(c.text_secondary)))
         .child(div().flex_1().child(option.text.clone()))
         .when(selected, |this| this.child(Icon::Check.size(px(14.)).text_color(c.accent_text)))
 }

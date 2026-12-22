@@ -34,11 +34,18 @@ pub fn app_window_options(title: &str, app_id: &str, wanted: Size<Pixels>, cx: &
 #[derive(IntoElement, Default)]
 pub struct TitleBar {
     children: Vec<AnyElement>,
+    in_the_dark: bool,
 }
 
 impl TitleBar {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// For the top of something that is always dark, such as a photo that fills the window.
+    pub fn in_the_dark(mut self) -> Self {
+        self.in_the_dark = true;
+        self
     }
 }
 
@@ -50,7 +57,14 @@ impl ParentElement for TitleBar {
 
 impl RenderOnce for TitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let style = cx.style();
+        let mut style = Style::clone(&cx.style());
+        if self.in_the_dark {
+            let white = |opacity| Hsla { a: opacity, ..gpui_kit::white() };
+            let c = &mut style.colors;
+            (c.text, c.text_secondary, c.text_tertiary) = (white(0.95), white(0.75), white(0.5));
+            (c.subtle_hover, c.subtle_pressed, c.control, c.control_hover) =
+                (white(0.12), white(0.08), white(0.12), white(0.2));
+        }
         div()
             .id("title-bar")
             .flex()

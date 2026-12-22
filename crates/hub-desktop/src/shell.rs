@@ -12,6 +12,7 @@ use crate::{desktop::Going, pages};
 pub const SECTIONS: &[Section] = &[
     pages::HOME,
     hub_calendar_ui::CALENDAR,
+    hub_files_ui::PHOTOS,
     pages::PEOPLE,
     pages::DEVICES,
     hub_apps_ui::CONNECTED_APPS,

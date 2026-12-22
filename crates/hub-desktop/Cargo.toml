@@ -17,6 +17,7 @@ hub-app.workspace = true
 hub-apps-ui.workspace = true
 hub-calendar-ui.workspace = true
 hub-client.workspace = true
+hub-files-ui.workspace = true
 hub-ui.workspace = true
 jiff.workspace = true
 serde.workspace = true
