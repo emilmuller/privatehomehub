@@ -29,7 +29,8 @@ pub fn calendar(title: &str, people: &[Uuid], before: &[Before]) -> Option<Uuid>
     // A word that is in half of all titles says little, a rare one a lot.
     let weight = |word: &String| {
         let used = used.get(word.as_str()).copied().unwrap_or_default();
-        ((known.len() + 1) as f64 / (used + 1) as f64).ln() + 0.5
+        // A new word says that this is something else, but not what.
+        if used == 0 { 1. } else { ((known.len() + 1) as f64 / (used + 1) as f64).ln() + 0.5 }
     };
     let total = |words: &mut dyn Iterator<Item = &String>| words.map(weight).sum::<f64>();
 

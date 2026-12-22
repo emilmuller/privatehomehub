@@ -10,7 +10,7 @@ use gpui_kit::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, ScrollHandle, SharedString,
     Task, WeakEntity, Window, actions, canvas, div, px,
 };
-use hub_app::{Account, failure, online};
+use hub_app::{Account, failure, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{ActiveStyle, Button, Icon, Notice, Segmented, StyledText, Tone, region};
 use jiff::{
@@ -21,6 +21,7 @@ use jiff::{
 use uuid::Uuid;
 
 use crate::{
+    TOPICS,
     details::{self, Details},
     editor::Editor,
     layout,
@@ -71,12 +72,6 @@ pub struct Known {
 }
 
 impl Known {
-    /// Tells the page that something was saved.
-    pub fn changed(&self, cx: &mut App) {
-        // The page may be gone by now, and then nobody has to know.
-        let _ = self.page.update(cx, |page, cx| page.changed(cx));
-    }
-
     pub fn name(&self, person: Uuid) -> Option<String> {
         self.people.iter().find(|known| known.id == person).map(|known| known.name.clone())
     }
@@ -107,6 +102,8 @@ pub struct CalendarPage {
     focus: FocusHandle,
     loaded: bool,
     trouble: Option<SharedString>,
+    /// Why an event did not go where it was dragged.
+    not_moved: Option<SharedString>,
     /// Goes up with every request, so that a late answer never replaces a newer one.
     asked: u64,
     /// Where the view came from last, and how many times it moved.
@@ -122,10 +119,7 @@ impl CalendarPage {
         let now = ZonedDateTime::now();
         let quick = cx.new(|cx| Quick::new(window, cx));
         cx.subscribe_in(&quick, window, |this, _, event, window, cx| match event {
-            QuickEvent::Added(event) => {
-                this.go(event.details.when.start().date(), cx);
-                this.load(cx);
-            }
+            QuickEvent::Added(event) => this.go(event.details.when.start().date(), cx),
             QuickEvent::Edit(details) => this.edit_new(*details.clone(), window, cx),
         })
         .detach();
@@ -164,22 +158,29 @@ impl CalendarPage {
             focus,
             loaded: false,
             trouble: None,
+            not_moved: None,
             asked: 0,
             moved: (0., 0),
             _clock: clock,
         };
         page.load_calendars(cx);
         page.load(cx);
+        on_change(cx, TOPICS, |this, cx| {
+            this.load(cx);
+            this.load_calendars(cx);
+        });
         page
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = ZonedDateTime::now();
         self.now = now.datetime();
-        if self.today != now.date() {
-            self.today = now.date();
+        self.today = now.date();
+        // Nothing says when a view that the AI made shows something else.
+        let is_made = |calendar: &Calendar| matches!(&calendar.details.content, CalendarContent::Live { view } if view != "calendar_birthdays");
+        if self.calendars.iter().any(is_made) {
+            self.load(cx);
         }
-        self.load(cx);
         cx.notify();
     }
 
@@ -390,6 +391,7 @@ impl CalendarPage {
 
     pub fn save_move(&mut self, moved: Occurrence, when: When, scope: Scope, cx: &mut Context<Self>) {
         let Some(id) = moved.event else { return };
+        self.not_moved = None;
         // Shown where it was dropped right away. The hub has the last word.
         let mut occurrences = (*self.occurrences).clone();
         if let Some(found) = occurrences.iter_mut().find(|o| o.event == moved.event && o.original == moved.original) {
@@ -409,9 +411,10 @@ impl CalendarPage {
             let answer = call.await;
             this.update(cx, |this, cx| {
                 if let Err(error) = answer {
-                    this.trouble = Some(failure(&error, cx));
+                    this.not_moved = Some(failure(&error, cx));
+                    // Back to where it was.
+                    this.load(cx);
                 }
-                this.load(cx);
                 cx.notify();
             })
         })
@@ -428,12 +431,6 @@ impl CalendarPage {
             today: self.today,
             zone: self.zone.clone(),
         }
-    }
-
-    pub fn changed(&mut self, cx: &mut Context<Self>) {
-        self.trouble = None;
-        self.load(cx);
-        self.load_calendars(cx);
     }
 
     fn heading(&self) -> (String, String) {
@@ -575,7 +572,9 @@ impl Render for CalendarPage {
                     .pt(px(16.))
                     .pb(px(20.))
                     .child(self.header(cx))
-                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, words)))
+                    .children(
+                        self.not_moved.clone().or(self.trouble.clone()).map(|words| Notice::new(Tone::Caution, words)),
+                    )
                     .child(
                         div()
                             .id("calendar-grid")

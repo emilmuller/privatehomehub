@@ -4,12 +4,12 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Task, Window, div, px};
-use hub_app::{Account, online};
+use hub_app::{Account, Loaded, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{ActiveStyle, Avatar, StyledText, region};
-use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 
-use crate::{layout, tint::Tint, words};
+use crate::{TOPICS, layout, tint::Tint, words};
 
 /// What is on now or comes next. Things that take whole days only count if there is nothing else.
 pub fn next(occurrences: &[Occurrence], now: Timestamp) -> Option<&Occurrence> {
@@ -42,9 +42,70 @@ pub fn when(occurrence: &Occurrence, now: Timestamp, zone: &TimeZone) -> String 
 
 /// The tile on Home.
 pub struct Next {
-    found: Option<Found>,
-    loaded: bool,
-    _keep_up: Task<()>,
+    known: Loaded<Known>,
+    /// The day it was fetched on. A tablet on the wall can stay on Home for weeks.
+    today: Date,
+    asked: u64,
+    _clock: Task<()>,
+}
+
+struct Known {
+    occurrences: Vec<Occurrence>,
+    calendars: Vec<Calendar>,
+    people: Vec<Person>,
+}
+
+impl Next {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let clock = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(20)).await;
+                let there = this.update(cx, |this: &mut Self, cx| {
+                    if this.today != ZonedDateTime::now().date() {
+                        this.load(cx);
+                    }
+                    cx.notify();
+                });
+                if there.is_err() {
+                    return;
+                }
+            }
+        });
+        let mut next = Self { known: Loaded::Loading, today: Date::default(), asked: 0, _clock: clock };
+        next.load(cx);
+        on_change(cx, TOPICS, |this, cx| this.load(cx));
+        next
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        self.today = ZonedDateTime::now().date();
+        self.asked += 1;
+        let asked = self.asked;
+        let request = AgendaRequest {
+            from: self.today,
+            to: words::days_after(self.today, 14),
+            time_zone: hub_client::time_zone(),
+            calendars: vec![],
+        };
+        let session = Account::session(cx);
+        let call =
+            online(
+                cx,
+                async move { tokio::try_join!(session.agenda(&request), session.calendars(), session.people()) },
+            );
+        cx.spawn(async move |this, cx| {
+            // Without an answer, what was there stays. The page itself says what is wrong.
+            let Ok((agenda, calendars, people)) = call.await else { return };
+            let people = people.into_iter().map(|person| person.person).collect();
+            let _ = this.update(cx, |this, cx| {
+                if this.asked == asked {
+                    this.known = Loaded::Ready(Known { occurrences: agenda.occurrences, calendars, people });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
 }
 
 struct Found {
@@ -53,49 +114,11 @@ struct Found {
     people: Vec<String>,
 }
 
-impl Next {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let keep_up = cx.spawn(async move |this, cx| {
-            loop {
-                let Ok(call) = this.update(cx, |_, cx| {
-                    let session = Account::session(cx);
-                    online(cx, async move {
-                        let now = ZonedDateTime::now();
-                        let request = AgendaRequest {
-                            from: now.date(),
-                            to: words::days_after(now.date(), 14),
-                            time_zone: hub_client::time_zone(),
-                            calendars: vec![],
-                        };
-                        tokio::try_join!(session.agenda(&request), session.calendars(), session.people())
-                    })
-                }) else {
-                    return;
-                };
-                // Without an answer, what was there stays. The page itself says what is wrong.
-                if let Ok((agenda, calendars, people)) = call.await {
-                    let people: Vec<Person> = people.into_iter().map(|person| person.person).collect();
-                    let found = find(&agenda, &calendars, &people);
-                    let shown = this.update(cx, |this, cx| {
-                        (this.found, this.loaded) = (found, true);
-                        cx.notify();
-                    });
-                    if shown.is_err() {
-                        return;
-                    }
-                }
-                cx.background_executor().timer(Duration::from_secs(30)).await;
-            }
-        });
-        Self { found: None, loaded: false, _keep_up: keep_up }
-    }
-}
-
-fn find(agenda: &Agenda, calendars: &[Calendar], people: &[Person]) -> Option<Found> {
-    let occurrence = next(&agenda.occurrences, Timestamp::now())?.clone();
-    let calendar = calendars.iter().find(|calendar| calendar.id == occurrence.calendar);
+fn find(known: &Known, now: Timestamp) -> Option<Found> {
+    let occurrence = next(&known.occurrences, now)?.clone();
+    let calendar = known.calendars.iter().find(|calendar| calendar.id == occurrence.calendar);
     let color = occurrence.color.clone().or_else(|| Some(calendar?.details.color.clone()));
-    let name = |participant: &Participant| people.iter().find(|p| p.id == participant.person).map(|p| p.name.clone());
+    let name = |who: &Participant| known.people.iter().find(|person| person.id == who.person).map(|p| p.name.clone());
     let people = occurrence.people.iter().filter_map(name).collect();
     Some(Found { color: color.unwrap_or_default(), people, occurrence })
 }
@@ -104,20 +127,23 @@ impl Render for Next {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let now = ZonedDateTime::now();
-        let (title, text): (SharedString, String) = match &self.found {
+        let found = self.known.ready().and_then(|known| find(known, now.timestamp()));
+        let (title, text): (SharedString, String) = match &found {
             Some(found) => {
                 let when = when(&found.occurrence, now.timestamp(), now.time_zone());
                 let mut letters = when.chars();
                 let when = letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect();
                 (found.occurrence.title.clone().into(), when)
             }
-            None if self.loaded => ("Nothing planned".into(), "The next two weeks are all yours".into()),
+            None if self.known.ready().is_some() => {
+                ("Nothing planned".into(), "The next two weeks are all yours".into())
+            }
             None => ("".into(), String::new()),
         };
-        let bar = self.found.as_ref().map(|found| {
+        let bar = found.as_ref().map(|found| {
             div().flex_none().w(px(4.)).h(px(44.)).rounded_full().bg(Tint::of(&found.color, &style).solid)
         });
-        let faces = self.found.iter().flat_map(|found| &found.people).take(4);
+        let faces = found.iter().flat_map(|found| &found.people).take(4);
         let faces: Vec<_> = faces.map(|name| Avatar::new(name.clone()).size(px(26.))).collect();
         div()
             .flex()

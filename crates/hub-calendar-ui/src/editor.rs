@@ -400,7 +400,6 @@ impl Editor {
                 this.saving = false;
                 match answer {
                     Ok(_) => {
-                        this.known.changed(cx);
                         close_dialog(window, cx);
                     }
                     Err(error) => {
