@@ -1,10 +1,11 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, HomeLocation, Section, failure, online};
+use hub_app::{Account, HomeLocation, HomeWeather, Section, failure, online};
 use hub_client::protocol::{Role, clean_name};
 use hub_ui::{
     ActiveStyle, Appearance, Button, Card, Field, Icon, Notice, PAGE_WIDTH, Segmented, StyledText, Tone, page, row,
+    switch,
 };
 
 use crate::{locate, look};
@@ -32,6 +33,7 @@ impl YourHome {
         .detach();
         cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<HomeWeather>(|_, cx| cx.notify()).detach();
         Self { name, saving: false, trouble: None }
     }
 
@@ -91,14 +93,59 @@ impl YourHome {
             Button::new("locate", action).on_click(|_, window, cx| locate::ask(window, cx)).into_any_element()
         });
         let words = "The assistant, the calendar and the light in the picture go by it. It stays on your hub.";
-        Card::new().flush().child(name).child(row(
-            front(Icon::Place),
-            location.unwrap_or_else(|| "Nobody has said where it is yet".into()),
+        let known = location.is_some();
+        Card::new()
+            .flush()
+            .child(name)
+            .child(row(
+                front(Icon::Place),
+                location.unwrap_or_else(|| "Nobody has said where it is yet".into()),
+                words,
+                actions.into_iter().collect(),
+                false,
+                cx,
+            ))
+            .when(owner && known, |this| this.child(self.weather(cx)))
+    }
+
+    /// The hub asks somebody else for it, so it is up to the owner.
+    fn weather(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let outside = cx.global::<HomeWeather>().get();
+        let words = if outside.allowed && outside.weather.is_none() {
+            "Open-Meteo.com doesn't answer right now. Your hub keeps trying."
+        } else {
+            "Rain, snow and clouds as they are outside. Your hub asks Open-Meteo.com about the area, never the address."
+        };
+        let allow = cx.listener(|this, allowed: &bool, _, cx| this.allow_weather(*allowed, cx));
+        let pick = switch(
+            "weather",
+            if outside.allowed { "On" } else { "Off" },
+            outside.allowed,
+            cx,
+            move |on, window, cx| allow(&on, window, cx),
+        );
+        row(
+            Icon::Cloud.size(px(24.)).text_color(style.colors.text_secondary),
+            "The real weather in the picture",
             words,
-            actions.into_iter().collect(),
+            vec![pick.into_any_element()],
             false,
             cx,
-        ))
+        )
+    }
+
+    fn allow_weather(&mut self, allowed: bool, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        let call = online(cx, async move { session.allow_weather(allowed).await });
+        cx.spawn(async move |this, cx| {
+            let answer = call.await;
+            this.update(cx, |this, cx| {
+                this.trouble = answer.err().map(|error| failure(&error, cx));
+                cx.notify();
+            })
+        })
+        .detach();
     }
 
     fn look(&self, cx: &mut Context<Self>) -> Card {

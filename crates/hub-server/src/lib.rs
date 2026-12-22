@@ -13,6 +13,7 @@ mod place;
 mod run;
 mod secrets;
 mod throttle;
+mod weather;
 
 use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
@@ -173,6 +174,7 @@ impl Hub {
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
             live: live.clone(),
             map: place::Map::new()?,
+            forecast: weather::Forecast::new()?,
             passwords: Arc::new(passwords),
             logins: Arc::default(),
             about,

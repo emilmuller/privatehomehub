@@ -112,6 +112,16 @@ impl Vault {
         Ok(())
     }
 
+    /// Whether the hub may ask a weather service about the area it is in.
+    pub async fn weather_allowed(&self) -> Result<bool> {
+        Ok(sqlx::query_scalar("select weather from hub").fetch_one(&self.pool).await?)
+    }
+
+    pub async fn allow_weather(&self, allowed: bool) -> Result<()> {
+        sqlx::query("update hub set weather = $1").bind(allowed).execute(&self.pool).await?;
+        Ok(())
+    }
+
     // Links
 
     /// Creates the link to set up this hub, and makes earlier ones useless. Fails once the hub is set up.

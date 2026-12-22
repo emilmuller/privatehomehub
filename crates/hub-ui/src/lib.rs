@@ -34,7 +34,7 @@ pub use choose::{Choice, DateField, Picked, Segmented, date_state, flyout, menu,
 pub use dialog::{close_dialog, dialog_buttons, dialog_content, open_dialog};
 pub use field::Field;
 pub use glass::glass;
-pub use house::{Backdrop, Place, Sky};
+pub use house::{Weather, Backdrop, Place, Sky};
 pub use icon::{Assets, Icon, logo};
 pub use light::{Light, glow, shine};
 pub use page::{PAGE_WIDTH, page, row};
@@ -45,7 +45,7 @@ pub use parts::{
 pub use people::{Avatar, Portrait, Profile, colors_of};
 pub use region::{Region, region};
 pub use style::{
-    ActiveStyle, Appearance, Colors, Metrics, Platform, Style, StyledText, home_place, outlook, set_place,
+    ActiveStyle, Appearance, Colors, Metrics, Platform, Style, StyledText, home_place, outlook, set_place, set_weather,
 };
 pub use tick::Tick;
 pub use window::{TitleBar, app_window_options};

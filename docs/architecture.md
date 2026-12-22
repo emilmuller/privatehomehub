@@ -159,6 +159,8 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **Where home is.** The owner says it once. It is kept in `home`, where the AI can read it, and `HomeLocation` has it for the app. To find an address, the hub asks Photon, which searches OpenStreetMap, and only while the owner is looking for it. If Photon doesn't answer, coordinates alone are enough.
 
+**The weather** in the picture is made up from the season, until the owner allows the hub to ask Open-Meteo. The hub then asks at most every 15 minutes, once for all apps, and only names the area in tenths of a degree, which are up to 11 km wide. Whether it may ask is kept in the vault, because the AI could change it in `home`. `HUB_WEATHER=rain cargo desktop` shows any weather without asking, see `hub-ui/src/house/weather.rs`.
+
 ## Finding the hub
 
 Apps find the hub on the network by themselves. It says that it is there with DNS-SD over multicast DNS (`_privatehomehub._tcp`), the way printers do, and mentions only its key, not the name of the family. `--unlisted` keeps it quiet, and a hub that only listens on its own computer says nothing.

@@ -7,7 +7,7 @@
 //! - [`keep`] holds on to something while people go to other places in the app.
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers.
-//! - [`HomeLocation`] is where the family lives.
+//! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
 //! - [`Section`] is a place to go in the app. Every feature exports one, and [`set_badge`] says that something new is
 //!   there.
 //! - [`nudge`] gets somebody's attention, also when they are busy with something else.
@@ -22,7 +22,7 @@ mod online;
 mod section;
 pub mod words;
 
-pub use facts::HomeLocation;
+pub use facts::{HomeLocation, HomeWeather};
 pub use kept::{keep, let_go};
 pub use loaded::Loaded;
 pub use news::{HubIs, on_any_change, on_change};
@@ -72,6 +72,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(SignedOut::default());
     cx.set_global(Destination::default());
     cx.set_global(HomeLocation::default());
+    cx.set_global(HomeWeather::default());
     cx.set_global(nudge::AppWindow(None));
     news::init(cx);
 }

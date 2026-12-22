@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use hub_crypto::{account::AccountKey, device::DeviceKey};
 use hub_protocol::{
-    Bytes, Device, HubKey, InviteCreated, Location, Me, NewHubName, NewPerson, NewRestorePoint, Person, PersonSummary,
-    ProblemCode, RestorePoint, SignedIn,
+    AllowWeather, Bytes, Device, HubKey, InviteCreated, Location, Me, NewHubName, NewPerson, NewRestorePoint, Outside,
+    Person, PersonSummary, ProblemCode, RestorePoint, SignedIn,
 };
 use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -163,6 +163,15 @@ impl Session {
 
     pub async fn set_location(&self, location: &Location) -> Result<(), Error> {
         self.send(Method::PUT, "/home/location", |request| request.json(location)).await.map(drop)
+    }
+
+    /// The weather where the family lives, if the owner wants the hub to ask for it.
+    pub async fn outside(&self) -> Result<Outside, Error> {
+        self.get("/home/weather").await
+    }
+
+    pub async fn allow_weather(&self, allowed: bool) -> Result<(), Error> {
+        self.send(Method::PUT, "/home/weather", |request| request.json(&AllowWeather { allowed })).await.map(drop)
     }
 
     /// Looks up an address, or what is at coordinates such as `59.91, 10.75`.

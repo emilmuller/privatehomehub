@@ -1,9 +1,10 @@
 mod climate;
+mod falling;
 mod frost;
 mod plants;
 mod scene;
 mod sky;
-mod snowfall;
+mod weather;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,10 +17,11 @@ use gpui_kit::{
 
 pub use scene::Frame;
 pub use sky::{Place, Sky};
+pub use weather::Weather;
 
 use crate::{
     ActiveStyle, Style,
-    style::{self, ActiveStyleGlobal, HomePlace},
+    style::{self, ActiveStyleGlobal, Outside},
 };
 
 /// What is behind the whole window: the house, under the sky that is outside right now. On most pages it is out of
@@ -66,7 +68,7 @@ impl Backdrop {
                     this.paint(STILL_RESIZING, window, cx);
                 }
             }),
-            cx.observe_global_in::<HomePlace>(window, |this, window, cx| this.paint(Duration::ZERO, window, cx)),
+            cx.observe_global_in::<Outside>(window, |this, window, cx| this.paint(Duration::ZERO, window, cx)),
             cx.observe_global_in::<ActiveStyleGlobal>(window, |this, window, cx| {
                 if this.dark != cx.style().dark {
                     this.paint(Duration::ZERO, window, cx);
@@ -112,14 +114,14 @@ impl Backdrop {
                     style::apply(window.appearance(), cx);
                     let style = cx.style();
                     this.dark = style.dark;
-                    (window.viewport_size(), window.scale_factor(), style, cx.global::<HomePlace>().0)
+                    (window.viewport_size(), window.scale_factor(), style, Outside::get(cx))
                 });
-                let Ok((size, scale, style, place)) = asked else { break };
+                let Ok((size, scale, style, outside)) = asked else { break };
                 let renderer = renderer.clone();
                 let painted: Task<gpui_kit::Result<_>> = cx.background_executor().spawn(async move {
                     let (width, height) = (size.width.as_f32(), size.height.as_f32());
                     let frame = Frame::window(f64::from(width), f64::from(height));
-                    let sky = Sky::now(place).for_app(style.dark);
+                    let sky = Sky::now(outside).for_app(style.dark);
                     let detail = scale.min(SHARPEST / width.max(height));
                     let paint = |svg: String| {
                         renderer.render_single_frame(svg.as_bytes(), detail / gpui_kit::SMOOTH_SVG_SCALE_FACTOR)
@@ -162,7 +164,7 @@ impl Render for Backdrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let size = window.viewport_size();
-        let sky = Sky::now(cx.global::<HomePlace>().0).for_app(style.dark);
+        let sky = Sky::now(Outside::get(cx)).for_app(style.dark);
         let [top, _, low] = scene::air(&sky);
         let behind = div().absolute().inset_0().overflow_hidden().bg(linear_gradient(
             180.,
@@ -178,7 +180,7 @@ impl Render for Backdrop {
             move |lights, t| lights.opacity(if lit { t } else { 1. - t }),
         );
         let scene = img(pictures.scene.clone()).size_full();
-        let snowfall = sky.climate.snow.then(|| snowfall::snowfall(window.is_window_active()));
+        let falling = falling::falling(&sky, window.is_window_active());
         let veils = veils(&style);
         let frosted = cx.try_global::<Frosted>().map(|frosted| frosted.picture.clone());
 
@@ -198,7 +200,7 @@ impl Render for Backdrop {
                         .child(scene)
                         .child(lights),
                 )
-                .children(snowfall)
+                .children(falling)
                 .children(veils)
             })
             .when_some(frosted.filter(|_| t > 0.005), |this, frosted| {
