@@ -1,0 +1,11 @@
+//! What every part of the server's web interface shares.
+//!
+//! A feature lives in its own crate and exports an axum `Router`. It takes [`SignedIn`] or [`Owner`] as a handler
+//! argument to require a signed-in user, and returns [`ApiError`] when something goes wrong. It never depends on the
+//! server crate, so features can be built and changed on their own.
+
+mod error;
+mod gate;
+
+pub use error::{ApiError, Result};
+pub use gate::{Gate, Owner, SignedIn, add_nonce};

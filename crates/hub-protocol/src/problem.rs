@@ -1,0 +1,32 @@
+use serde::{Deserialize, Serialize};
+
+/// Error reply from a hub, in the shape of RFC 9457 problem details.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[error("{title}")]
+pub struct Problem {
+    pub status: u16,
+    pub code: ProblemCode,
+    pub title: String,
+}
+
+/// What went wrong, for programs. Apps choose their own wording from this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProblemCode {
+    /// Username or password is wrong. Deliberately does not say which.
+    WrongPassword,
+    /// Too many attempts, try again later.
+    SlowDown,
+    /// The link was used already, has expired or was replaced.
+    LinkNotValid,
+    UsernameTaken,
+    /// The device is not signed in any more.
+    SignedOut,
+    /// The request must be signed again with the nonce in the reply.
+    NewNonce,
+    NotAllowed,
+    NotFound,
+    BadRequest,
+    #[serde(other)]
+    Internal,
+}

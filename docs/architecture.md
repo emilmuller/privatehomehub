@@ -1,0 +1,85 @@
+# How Private Home Hub is built
+
+## Crates
+
+Every arrow points to something that changes less often, so a change rebuilds little.
+
+```mermaid
+flowchart LR
+    desktop[hub-desktop] --> ui[hub-ui]
+    desktop --> client[hub-client]
+    client --> tls[hub-tls]
+    client --> crypto[hub-crypto]
+    server[hub-server] --> web[hub-web]
+    server --> tls
+    web --> vault[hub-vault]
+    web --> home[hub-home]
+    vault --> crypto
+    home --> postgres[hub-postgres]
+    crypto --> protocol[hub-protocol]
+    tls --> protocol
+```
+
+| Crate | Job |
+|---|---|
+| `hub-protocol` | Messages between app and hub, invitation links, rules for names. No I/O. |
+| `hub-crypto` | Sign-in protocol, device keys, account key |
+| `hub-tls` | The hub's identity and encrypted connections pinned to it |
+| `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
+| `hub-vault` | Accounts, devices, links to set up, join or recover |
+| `hub-home` | People, entities, links between them, restore points |
+| `hub-web` | What every web route shares: who is asking, how errors look |
+| `hub-server` | Puts the server together |
+| `hub-client` | Everything an app needs to talk to a hub, without a user interface |
+| `hub-ui` | The look of the app on Windows, Mac and Linux |
+| `hub-desktop` | The desktop app |
+
+### Adding a feature
+
+Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes its state and returns an axum `Router`. It uses the `SignedIn` and `Owner` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities.
+
+## Databases
+
+One PostgreSQL holds several databases that cannot reach each other. Each has its own role.
+
+**`vault`** decides who may sign in. Only the server uses it, its tables change only through migrations, and it is never rolled back.
+
+**`home`** is the family's shared data. It belongs to the role `hub_ai`, which may change anything in it, including the tables. Every thing is a row in `entities`, whatever its kind, and `links` connects any two of them. Kinds with details of their own have a table whose `id` refers to `entities`. The server relies only on the columns listed in `hub_home::NEEDED`.
+
+Rules:
+
+- The administrator role only connects to the `postgres` database, never to `home` or a copy of it. Code left there could otherwise run with full rights.
+- Get connections to `home` from `Home::connection()`. It waits while a restore point is being made.
+- Migrations of `home` meet tables that may have changed on their own, so they check before they change.
+- Something private to one person never goes into `home`, because everyone's AI can read `home`. It belongs in a database of its own for that person, with its own role. The AI then gets the connection of the person it works for and no other, so PostgreSQL enforces the privacy and not a prompt. `Home` and `RestorePoints` work on such a database as they are.
+
+### Restore points
+
+A restore point is a copy of the database inside PostgreSQL, made with `create database ... template`. Its label and date are stored as the comment of the copy, so there is no list that could disagree with it. Going back copies the restore point first and then swaps the names in one transaction. The replaced version becomes a restore point too.
+
+The hub makes one a day if something changed and keeps the last 14. Restore points made by people stay until somebody removes them.
+
+## Security
+
+**The hub's identity** is an Ed25519 key made at the first start. Apps remember this key. They do not trust certificate authorities, because a computer at home has no domain name to get a certificate for. Connections use TLS 1.3 and only the post-quantum key exchange X25519MLKEM768.
+
+**Signing in** uses OPAQUE (RFC 9807) with Ristretto255, SHA-512 and Argon2id (64 MiB, 3 passes). The hub never sees the password, not even while signing in. Both sides mix the hub's identity and the device's key into the exchange. If somebody sits in between, the identities differ and sign-in fails. That is why an app may connect to an address it has never seen before.
+
+**Links** to set up, join or recover contain the hub's identity and a random secret. They work once.
+
+**Devices** have a P-256 key each and sign every request (DPoP, RFC 9449) over the method, the address, the session token and a nonce from the hub. The body is not covered: TLS protects it, and large uploads could not be streamed otherwise. Signing out deletes the device on the hub.
+
+**The account key** is random, made on the first device, and stored on the hub encrypted with a key that follows from the password. End-to-end encrypted messages and private data will build on it. Recovering an account creates a new one, because nobody else could decrypt the old one.
+
+**Guessing** passwords is slowed down per account and place, and more gently per account. Attempts count when they start, because with OPAQUE an attacker learns the result without telling the hub. Unknown usernames get an answer that looks real.
+
+What this does not protect against yet: somebody with full access to the hub's computer can read the `home` database.
+
+## Later
+
+- **OAuth and MCP** (spec 2026-07-28, with Client ID Metadata Documents). Their tokens become another way to pass `hub_web::Gate`.
+- **Reaching the hub from outside.** Tailscale works as it is. A Cloudflare tunnel ends the encryption at Cloudflare, so it needs a second layer keyed to the hub's identity. The identity key is also a valid iroh address.
+- **Sharing with other homes.** A friend's AI may ask ours about one event, a whole calendar or everything of a kind, and people grant and withdraw that access. Everything having an id in `entities` is what makes such grants possible.
+- **Passkeys**, once the hub has a public name.
+- **Keys in secure hardware.** Device keys are P-256 because the hardware of every platform supports that.
+- **Features made by the AI and by plugins** have to appear in every app without an update, so the hub will describe their screens as data and the apps will draw them with their own controls.

@@ -1,0 +1,85 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# `cargo build` / `cargo test` from the root skip the desktop app, which has by far the most dependencies.
+default-members = [
+    "crates/hub-protocol",
+    "crates/hub-crypto",
+    "crates/hub-tls",
+    "crates/hub-postgres",
+    "crates/hub-vault",
+    "crates/hub-home",
+    "crates/hub-web",
+    "crates/hub-server",
+    "crates/hub-client",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+hub-protocol = { path = "crates/hub-protocol" }
+hub-crypto = { path = "crates/hub-crypto" }
+hub-tls = { path = "crates/hub-tls" }
+hub-postgres = { path = "crates/hub-postgres" }
+hub-vault = { path = "crates/hub-vault" }
+hub-home = { path = "crates/hub-home" }
+hub-web = { path = "crates/hub-web" }
+hub-client = { path = "crates/hub-client" }
+
+anyhow = "1.0.105"
+aws-lc-rs = "1"
+axum = "0.8.9"
+axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+data-encoding = "2.11.1"
+dirs = "7.0.0"
+futures = "0.3.34"
+gethostname = "1.1.0"
+if-addrs = "0.16.0"
+jiff = { version = "1.1.1", features = ["serde"] }
+liblzma = { version = "0.4.9", features = ["static"] }
+opaque-ke = { version = "4.0.1", features = ["argon2", "std"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "http2"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "logging"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "uuid", "json", "tls-rustls-aws-lc-rs"] }
+tar = "0.4.47"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "process", "signal", "sync", "time", "fs"] }
+tower-http = { version = "0.7.1", features = ["trace", "timeout"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+unicode-normalization = "0.1"
+uuid = { version = "1.29.3", features = ["v4", "v7", "serde"] }
+zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+# Development builds are tuned for a quick edit, build, run loop: our own crates are compiled as fast as
+# possible, dependencies are compiled once with light optimisation so the app still feels like the real thing.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 1
+
+# Password hashing is meant to be slow. Without optimisation it is painfully slow.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

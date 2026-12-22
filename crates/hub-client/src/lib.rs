@@ -1,0 +1,27 @@
+//! Everything an app needs to talk to a hub, without any user interface.
+//!
+//! 1. Reach a hub with [`Hub::find`] (someone typed an address) or [`Hub::from_link`] (someone opened a link).
+//! 2. Get a [`Session`] with [`Hub::sign_in`] or [`Hub::sign_up`].
+//! 3. Store [`Session::save`] in the system's credential store and bring it back with [`Session::restore`].
+//!
+//! All futures need a tokio runtime.
+
+mod error;
+mod hub;
+mod session;
+
+pub use error::Error;
+pub use hub::{Hub, SignUp};
+pub use hub_protocol as protocol;
+pub use session::{SavedSession, Session};
+
+use hub_protocol::HubLink;
+
+/// The link to set up a new hub that runs on this very computer, if there is one waiting for an owner.
+pub fn local_setup_link() -> Option<HubLink> {
+    let folder = match std::env::var_os("HOMEHUB_DATA") {
+        Some(folder) => folder.into(),
+        None => dirs::data_local_dir()?.join("PrivateHomeHub").join("server"),
+    };
+    std::fs::read_to_string(folder.join("setup-link.txt")).ok()?.parse().ok()
+}

@@ -1,0 +1,266 @@
+use hub_postgres::{Database, quote_name, quote_text};
+use hub_protocol::{RestorePoint, RestorePointReason};
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
+use uuid::Uuid;
+
+use crate::{HomeError, Result};
+
+/// Automatic restore points beyond this many are removed, oldest first. Ones made by people are never removed.
+const KEEP_AUTOMATIC: usize = 14;
+
+/// Restore points of the home database.
+///
+/// Each one is a complete copy of the database inside the same PostgreSQL. The facts about it are stored as the copy's
+/// comment, so a copy and its description can never get out of step, and a copy without one was interrupted halfway.
+///
+/// The administrator only ever connects to the `postgres` database here, never to the home database or a copy of it.
+/// The AI could have left functions there that would then run with full rights.
+#[derive(Clone)]
+pub struct RestorePoints {
+    admin: PgConnectOptions,
+    database: String,
+    role: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Facts {
+    label: String,
+    reason: RestorePointReason,
+    created_at: Timestamp,
+    /// How many rows had ever been changed at that moment, to skip automatic copies when nothing happened since.
+    changes: i64,
+}
+
+impl RestorePoints {
+    pub fn new(admin: PgConnectOptions, home: &Database<'_>) -> Self {
+        Self { admin, database: home.name.into(), role: home.role.into() }
+    }
+
+    fn prefix(&self) -> String {
+        format!("{}_restore_", self.database)
+    }
+
+    fn copy_name(&self, id: Uuid) -> String {
+        format!("{}{}", self.prefix(), id.simple())
+    }
+
+    fn staging_name(&self) -> String {
+        format!("{}_incoming", self.database)
+    }
+
+    /// Only one copy or restore can happen at a time, also across processes. The lock ends with the connection.
+    async fn connect(&self) -> Result<PgConnection> {
+        let mut admin = PgConnection::connect_with(&self.admin).await?;
+        sqlx::query("select pg_advisory_lock(hashtextextended($1, 0))")
+            .bind(&self.database)
+            .execute(&mut admin)
+            .await?;
+        Ok(admin)
+    }
+
+    /// Removes what an interrupted copy or restore left behind. Call once at start, before the database is used.
+    pub async fn clean_up(&self) -> Result<()> {
+        let mut admin = self.connect().await?;
+        let unfinished: Vec<String> = sqlx::query_scalar(
+            "select datname::text from pg_database
+             where datname = $1 or (starts_with(datname, $2) and shobj_description(oid, 'pg_database') is null)",
+        )
+        .bind(self.staging_name())
+        .bind(self.prefix())
+        .fetch_all(&mut admin)
+        .await?;
+        for name in unfinished {
+            tracing::warn!("Removing {name}, which was not finished");
+            drop_database(&mut admin, &name).await?;
+        }
+        allow_connections(&mut admin, &self.database, true).await
+    }
+
+    /// Newest first.
+    pub async fn list(&self) -> Result<Vec<RestorePoint>> {
+        let mut admin = PgConnection::connect_with(&self.admin).await?;
+        Ok(self.read(&mut admin).await?.into_iter().map(|(point, _)| point).collect())
+    }
+
+    async fn read(&self, admin: &mut PgConnection) -> Result<Vec<(RestorePoint, Facts)>> {
+        let rows: Vec<(String, String, i64)> = sqlx::query_as(
+            "select substr(datname, length($1) + 1), shobj_description(oid, 'pg_database'), pg_database_size(oid)
+             from pg_database
+             where starts_with(datname, $1) and shobj_description(oid, 'pg_database') is not null",
+        )
+        .bind(self.prefix())
+        .fetch_all(admin)
+        .await?;
+        let mut points: Vec<_> = rows
+            .into_iter()
+            .filter_map(|(id, facts, size_bytes)| {
+                let facts: Facts = serde_json::from_str(&facts).ok()?;
+                let point = RestorePoint {
+                    id: id.parse().ok()?,
+                    label: facts.label.clone(),
+                    reason: facts.reason,
+                    created_at: facts.created_at,
+                    size_bytes,
+                };
+                Some((point, facts))
+            })
+            .collect();
+        points.sort_by_key(|(point, _)| std::cmp::Reverse(point.created_at));
+        Ok(points)
+    }
+
+    /// Copies the database as it is now. Everyone using it is disconnected for the moment this takes and reconnects
+    /// by itself.
+    pub async fn create(&self, label: &str, reason: RestorePointReason) -> Result<RestorePoint> {
+        let mut admin = self.connect().await?;
+        let facts = Facts {
+            label: label.into(),
+            reason,
+            created_at: Timestamp::now(),
+            changes: self.changes(&mut admin).await?,
+        };
+        let id = Uuid::now_v7();
+        let name = self.copy_name(id);
+        self.copy(&mut admin, &self.database, &name).await?;
+        describe(&mut admin, &name, &facts).await?;
+        if reason == RestorePointReason::Automatic {
+            self.remove_old(&mut admin).await?;
+        }
+        let points = self.read(&mut admin).await?;
+        points.into_iter().map(|(point, _)| point).find(|p| p.id == id).ok_or(HomeError::NoSuchRestorePoint)
+    }
+
+    /// Makes an automatic restore point if the newest one is older than `age` and something changed since.
+    pub async fn create_if_due(&self, age: SignedDuration) -> Result<Option<RestorePoint>> {
+        let mut admin = PgConnection::connect_with(&self.admin).await?;
+        let changes = self.changes(&mut admin).await?;
+        let newest = self.read(&mut admin).await?.into_iter().next();
+        if newest.is_some_and(|(_, facts)| {
+            facts.changes == changes || Timestamp::now().duration_since(facts.created_at) < age
+        }) {
+            return Ok(None);
+        }
+        self.create("Daily", RestorePointReason::Automatic).await.map(Some)
+    }
+
+    /// Brings back an earlier version. The version it replaces becomes a restore point itself, which is returned.
+    pub async fn restore(&self, id: Uuid) -> Result<RestorePoint> {
+        let mut admin = self.connect().await?;
+        let source = self.copy_name(id);
+        let points = self.read(&mut admin).await?;
+        let label = points
+            .iter()
+            .find(|(point, _)| point.id == id)
+            .map(|(point, _)| format!("Before going back to \"{}\"", point.label))
+            .ok_or(HomeError::NoSuchRestorePoint)?;
+
+        // The slow part comes first and changes nothing. A crash here only leaves a copy that clean_up removes.
+        let staging = self.staging_name();
+        drop_database(&mut admin, &staging).await?;
+        self.copy(&mut admin, &source, &staging).await?;
+
+        let facts = Facts {
+            label,
+            reason: RestorePointReason::BeforeRestore,
+            created_at: Timestamp::now(),
+            changes: self.changes(&mut admin).await?,
+        };
+        let replaced = Uuid::now_v7();
+        allow_connections(&mut admin, &self.database, false).await?;
+        let swapped = self.swap(&mut admin, &self.copy_name(replaced), &staging, &facts).await;
+        // Whatever happened, the name now belongs to a complete database again, the old or the new one.
+        allow_connections(&mut admin, &self.database, true).await?;
+        swapped?;
+        let points = self.read(&mut admin).await?;
+        points.into_iter().map(|(point, _)| point).find(|p| p.id == replaced).ok_or(HomeError::NoSuchRestorePoint)
+    }
+
+    /// Both renames happen in one transaction, so there is never a moment without a home database.
+    async fn swap(&self, admin: &mut PgConnection, replaced: &str, staging: &str, facts: &Facts) -> Result<()> {
+        disconnect_everyone(admin, &self.database).await?;
+        let mut tx = admin.begin().await?;
+        let current = quote_name(&self.database);
+        run(&mut tx, format!("alter database {current} rename to {}", quote_name(replaced))).await?;
+        run(&mut tx, format!("alter database {} rename to {current}", quote_name(staging))).await?;
+        describe(&mut tx, replaced, facts).await?;
+        run(&mut tx, format!("alter database {} owner to current_user", quote_name(replaced))).await?;
+        run(&mut tx, format!("alter database {current} owner to {}", quote_name(&self.role))).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Copies a database. The copy belongs to the administrator and accepts no connections, so the AI can neither
+    /// change nor delete it.
+    async fn copy(&self, admin: &mut PgConnection, from: &str, to: &str) -> Result<()> {
+        let is_live = from == self.database;
+        if is_live {
+            // PostgreSQL only copies a database nobody is connected to.
+            allow_connections(admin, from, false).await?;
+            disconnect_everyone(admin, from).await?;
+        }
+        let copied = run(
+            admin,
+            format!(
+                "create database {} template {} strategy file_copy allow_connections false",
+                quote_name(to),
+                quote_name(from)
+            ),
+        )
+        .await;
+        if is_live {
+            allow_connections(admin, from, true).await?;
+        }
+        copied?;
+        run(admin, format!("revoke all on database {} from public", quote_name(to))).await
+    }
+
+    async fn remove_old(&self, admin: &mut PgConnection) -> Result<()> {
+        let points = self.read(admin).await?;
+        let automatic = points.iter().filter(|(point, _)| point.reason == RestorePointReason::Automatic);
+        for (point, _) in automatic.skip(KEEP_AUTOMATIC) {
+            drop_database(admin, &self.copy_name(point.id)).await?;
+        }
+        Ok(())
+    }
+
+    async fn changes(&self, admin: &mut PgConnection) -> Result<i64> {
+        let changes = sqlx::query_scalar(
+            "select coalesce(sum(tup_inserted + tup_updated + tup_deleted), 0)::bigint from pg_stat_database
+             where datname = $1",
+        )
+        .bind(&self.database)
+        .fetch_one(admin)
+        .await?;
+        Ok(changes)
+    }
+}
+
+async fn run(admin: &mut PgConnection, statement: String) -> Result<()> {
+    // Statements like these cannot take parameters. Every value goes through quote_name or quote_text.
+    sqlx::raw_sql(AssertSqlSafe(statement)).execute(admin).await?;
+    Ok(())
+}
+
+async fn describe(admin: &mut PgConnection, database: &str, facts: &Facts) -> Result<()> {
+    let facts = serde_json::to_string(facts).map_err(|e| sqlx::Error::Encode(e.into()))?;
+    run(admin, format!("comment on database {} is {}", quote_name(database), quote_text(&facts))).await
+}
+
+async fn allow_connections(admin: &mut PgConnection, database: &str, allow: bool) -> Result<()> {
+    run(admin, format!("alter database {} allow_connections {allow}", quote_name(database))).await
+}
+
+async fn disconnect_everyone(admin: &mut PgConnection, database: &str) -> Result<()> {
+    // The timeout makes PostgreSQL wait until each one is really gone.
+    sqlx::query("select pg_terminate_backend(pid, 10000) from pg_stat_activity where datname = $1")
+        .bind(database)
+        .execute(admin)
+        .await?;
+    Ok(())
+}
+
+async fn drop_database(admin: &mut PgConnection, database: &str) -> Result<()> {
+    run(admin, format!("drop database if exists {} with (force)", quote_name(database))).await
+}

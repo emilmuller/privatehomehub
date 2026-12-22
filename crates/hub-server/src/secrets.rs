@@ -1,0 +1,59 @@
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, ensure};
+use hub_crypto::{password::PasswordServer, secret::new_secret};
+use hub_tls::HubIdentity;
+
+/// The hub's own secrets, one file each. Created on first use.
+pub struct Secrets {
+    folder: PathBuf,
+}
+
+impl Secrets {
+    pub fn open(data: &Path) -> anyhow::Result<Self> {
+        let folder = data.join("secrets");
+        fs::create_dir_all(&folder).with_context(|| format!("{} could not be created", folder.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(Self { folder })
+    }
+
+    pub fn identity(&self) -> anyhow::Result<HubIdentity> {
+        let secret = self.get("identity", || Ok(HubIdentity::generate_secret()?.to_vec()))?;
+        HubIdentity::from_secret(&secret).context("secrets/identity is damaged")
+    }
+
+    pub fn passwords(&self, identity: &HubIdentity) -> anyhow::Result<PasswordServer> {
+        let secret = self.get("passwords", || Ok(PasswordServer::generate_secret().to_vec()))?;
+        PasswordServer::new(&secret, identity.key()).context("secrets/passwords is damaged")
+    }
+
+    /// The password of one of the hub's database roles.
+    pub fn database_password(&self, role: &str) -> anyhow::Result<String> {
+        let secret = self.get(&format!("database-{role}"), || Ok(new_secret().into_bytes()))?;
+        String::from_utf8(secret).with_context(|| format!("secrets/database-{role} is damaged"))
+    }
+
+    fn get(&self, name: &str, create: impl FnOnce() -> anyhow::Result<Vec<u8>>) -> anyhow::Result<Vec<u8>> {
+        let path = self.folder.join(name);
+        if !path.exists() {
+            // Written under another name first, so a power cut cannot leave half a secret behind.
+            let new = self.folder.join(format!("{name}.new"));
+            let mut file = fs::File::create(&new)?;
+            file.write_all(&create()?)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&new, &path)?;
+        }
+        let secret = fs::read(&path).with_context(|| format!("{} could not be read", path.display()))?;
+        ensure!(!secret.is_empty(), "{} is empty", path.display());
+        Ok(secret)
+    }
+}

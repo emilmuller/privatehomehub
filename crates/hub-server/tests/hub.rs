@@ -1,0 +1,217 @@
+//! Runs complete hubs and talks to them the way an app does.
+//!
+//! PostgreSQL is downloaded once and kept in `target`. It refuses to run as root, so these tests do too.
+
+use std::path::{Path, PathBuf};
+
+use hub_client::{
+    Error, Hub as FoundHub, SavedSession, Session, SignUp,
+    protocol::{HubLink, LinkPurpose, ProblemCode, RestorePointReason, Role},
+};
+use hub_server::{Config, Hub, Maintenance};
+use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
+use tempfile::TempDir;
+
+struct TestHub {
+    config: Config,
+    running: Hub,
+    folder: TempDir,
+}
+
+impl TestHub {
+    async fn start() -> Self {
+        let _ = tracing_subscriber::fmt().with_env_filter("warn,hub_server=info").with_test_writer().try_init();
+        let folder = tempfile::tempdir().unwrap();
+        let config = Config {
+            data: Some(folder.path().into()),
+            listen: "127.0.0.1:0".parse().unwrap(),
+            addresses: vec![],
+            database_url: None,
+            postgres_programs: std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from),
+        };
+        let running = Hub::start(&config).await.unwrap();
+        Self { config, running, folder }
+    }
+
+    fn setup_link(&self) -> HubLink {
+        self.running.setup_link.clone().unwrap()
+    }
+
+    /// Starts the hub again on the same port, so that apps find it.
+    async fn restart(mut self) -> Self {
+        self.config.listen = self.running.address;
+        self.running.stop().await.unwrap();
+        let running = Hub::start(&self.config).await.unwrap();
+        Self { running, config: self.config, folder: self.folder }
+    }
+}
+
+fn form(username: &str, name: &str, password: &str) -> SignUp {
+    SignUp { username: username.into(), name: name.into(), password: password.into(), hub_name: None }
+}
+
+/// Sets up the hub with an owner called Emil.
+async fn owner(hub: &TestHub) -> Session {
+    let link = hub.setup_link();
+    let form = SignUp { hub_name: Some("The Müllers".into()), ..form("Emil", "Emil Müller", "correct horse") };
+    FoundHub::from_link(&link).await.unwrap().sign_up(&link, form).await.unwrap()
+}
+
+fn refusal(error: Error) -> ProblemCode {
+    match error {
+        Error::Refused(problem) => problem.code,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn setting_up_signing_in_and_inviting() {
+    let hub = TestHub::start().await;
+    let link = hub.setup_link();
+    let found = FoundHub::from_link(&link).await.unwrap();
+    assert!(!found.info().claimed);
+    assert_eq!(found.inspect(&link).await.unwrap().purpose, LinkPurpose::Claim);
+    assert!(hub.folder.path().join("setup-link.txt").exists());
+
+    let first = owner(&hub).await;
+    let me = first.me().await.unwrap();
+    assert_eq!((me.username.as_str(), me.person.name.as_str(), me.role), ("emil", "Emil Müller", Role::Owner));
+    assert_eq!((me.hub.name.as_str(), me.hub.claimed), ("The Müllers", true));
+
+    // The link worked once and is gone.
+    assert!(!hub.folder.path().join("setup-link.txt").exists());
+    assert_eq!(refusal(found.inspect(&link).await.unwrap_err()), ProblemCode::LinkNotValid);
+
+    // A second device, that only knows the address.
+    let address = hub.running.address.to_string();
+    let found = FoundHub::find(&address).await.unwrap();
+    assert_eq!(found.key(), hub.running.key);
+    assert!(matches!(found.sign_in("emil", "wrong horse").await, Err(Error::WrongPassword)));
+    assert!(matches!(found.sign_in("nobody", "correct horse").await, Err(Error::WrongPassword)));
+    let second = found.sign_in("EMIL", "correct horse").await.unwrap();
+    assert!(second.account_key() == first.account_key());
+    let devices = second.devices().await.unwrap();
+    assert_eq!((devices.len(), devices.iter().filter(|d| d.current).count()), (2, 1));
+
+    // Anna is a person first and gets an account later.
+    let anna = first.add_person("Anna").await.unwrap();
+    let link: HubLink = first.invite(anna.id).await.unwrap().link.parse().unwrap();
+    let details = found.inspect(&link).await.unwrap();
+    assert_eq!((details.purpose, details.person_name.as_deref()), (LinkPurpose::Join, Some("Anna")));
+    let taken = found.sign_up(&link, form("emil", "Anna", "battery staple")).await.err().unwrap();
+    assert_eq!(refusal(taken), ProblemCode::UsernameTaken);
+    let anna_session = found.sign_up(&link, form("anna", "Anna", "battery staple")).await.unwrap();
+    let me = anna_session.me().await.unwrap();
+    assert_eq!((me.person.id, me.role), (anna.id, Role::Member));
+    let people = anna_session.people().await.unwrap();
+    assert_eq!(people.iter().map(|p| p.person.name.as_str()).collect::<Vec<_>>(), ["Anna", "Emil Müller"]);
+    assert!(people.iter().all(|p| p.account.is_some()));
+
+    // Members cannot act for the owner or touch other people's devices.
+    assert_eq!(refusal(anna_session.restore_points().await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(anna_session.invite(anna.id).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(anna_session.sign_out_device(devices[0].id).await.unwrap_err()), ProblemCode::NotFound);
+
+    // Signing out one device leaves the other one alone.
+    second.sign_out().await.unwrap();
+    assert!(second.me().await.unwrap_err().is_signed_out());
+    first.me().await.unwrap();
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn staying_signed_in_and_recovering() {
+    let hub = TestHub::start().await;
+    let saved = owner(&hub).await.save();
+    let stored = serde_json::to_string(&saved).unwrap();
+    assert!(stored.len() < 2_560, "Windows cannot store {} bytes", stored.len());
+
+    // Still signed in after both the app and the hub were restarted.
+    let hub = hub.restart().await;
+    assert!(hub.running.setup_link.is_none());
+    let session = Session::restore(serde_json::from_str(&stored).unwrap()).await.unwrap();
+    session.me().await.unwrap();
+
+    // A stolen session token is worthless without the key of the device.
+    let other = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    let other = other.sign_in("emil", "correct horse").await.unwrap().save();
+    let mut stolen = serde_json::to_value(&saved).unwrap();
+    stolen["device_key"] = serde_json::to_value(&other).unwrap()["device_key"].clone();
+    let thief = Session::restore(serde_json::from_value::<SavedSession>(stolen).unwrap()).await.unwrap();
+    assert!(thief.me().await.unwrap_err().is_signed_out());
+
+    // Another computer that answers at the hub's address is noticed.
+    let mut moved = serde_json::to_value(&saved).unwrap();
+    let impostor = TestHub::start().await;
+    moved["addresses"][0] = impostor.running.address.to_string().into();
+    let result = Session::restore(serde_json::from_value(moved).unwrap()).await;
+    assert!(matches!(result.err(), Some(Error::NotTheHub)));
+    impostor.running.stop().await.unwrap();
+
+    // Forgot the password: the person at the hub's computer makes a link, while the hub keeps running.
+    let maintenance = Maintenance::open(&Config { listen: hub.running.address, ..hub.config.clone() }).await.unwrap();
+    assert!(maintenance.recover("nobody").await.is_err());
+    let link = maintenance.recover("Emil").await.unwrap();
+    maintenance.close().await.unwrap();
+    let found = FoundHub::from_link(&link).await.unwrap();
+    assert_eq!(found.inspect(&link).await.unwrap().username.as_deref(), Some("emil"));
+    let recovered = found.sign_up(&link, form("", "", "a new password")).await.unwrap();
+    assert_eq!(recovered.me().await.unwrap().person.name, "Emil Müller");
+    assert!(session.me().await.unwrap_err().is_signed_out());
+    assert!(matches!(found.sign_in("emil", "correct horse").await, Err(Error::WrongPassword)));
+    found.sign_in("emil", "a new password").await.unwrap();
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn restore_points_bring_back_people_but_never_touch_accounts() {
+    let hub = TestHub::start().await;
+    let session = owner(&hub).await;
+    let point = session.create_restore_point("Before the experiment").await.unwrap();
+    session.add_person("Imaginary friend").await.unwrap();
+    assert_eq!(session.people().await.unwrap().len(), 2);
+
+    let replaced = session.go_back_to(point.id).await.unwrap();
+    assert_eq!(replaced.reason, RestorePointReason::BeforeRestore);
+    assert_eq!(session.people().await.unwrap().len(), 1);
+    session.me().await.unwrap();
+    session.go_back_to(replaced.id).await.unwrap();
+    assert_eq!(session.people().await.unwrap().len(), 2);
+    assert!(session.restore_points().await.unwrap().iter().any(|p| p.label == "Before the experiment"));
+
+    // What the AI's own role can do: everything inside home, nothing outside.
+    let role = ai_role(hub.folder.path());
+    let mut home = PgConnection::connect_with(&role.clone().database("home")).await.unwrap();
+    for allowed in
+        ["create table lists (id uuid primary key, title text)", "alter table people add column shoe_size int"]
+    {
+        sqlx::raw_sql(allowed).execute(&mut home).await.unwrap();
+    }
+    let copy: String =
+        sqlx::query_scalar("select datname::text from pg_database where datname like 'home_restore_%' limit 1")
+            .fetch_one(&mut home)
+            .await
+            .unwrap();
+    let forbidden = format!("drop database {copy}");
+    assert!(sqlx::raw_sql(sqlx::AssertSqlSafe(forbidden)).execute(&mut home).await.is_err());
+    for other in ["vault", "postgres", "template1", &copy] {
+        assert!(PgConnection::connect_with(&role.clone().database(other)).await.is_err(), "the AI got into {other}");
+    }
+
+    // The AI drops what the server needs. A restore point repairs it.
+    let point = session.create_restore_point("Before the accident").await.unwrap();
+    let mut home = PgConnection::connect_with(&role.database("home")).await.unwrap();
+    sqlx::raw_sql("drop table people cascade").execute(&mut home).await.unwrap();
+    assert_eq!(refusal(session.people().await.unwrap_err()), ProblemCode::Internal);
+    session.go_back_to(point.id).await.unwrap();
+    assert_eq!(session.people().await.unwrap().len(), 2);
+    hub.running.stop().await.unwrap();
+}
+
+/// The connection the AI will use, put together from the hub's files.
+fn ai_role(data: &Path) -> PgConnectOptions {
+    let config = std::fs::read_to_string(data.join("postgres/data-19/hub.conf")).unwrap();
+    let port = config.lines().find_map(|line| line.strip_prefix("port = ")).unwrap().parse().unwrap();
+    let password = std::fs::read_to_string(data.join("secrets/database-home")).unwrap();
+    PgConnectOptions::new_without_pgpass().host("127.0.0.1").port(port).username("hub_ai").password(&password)
+}

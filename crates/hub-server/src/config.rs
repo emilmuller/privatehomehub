@@ -1,0 +1,43 @@
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::PathBuf,
+};
+
+use anyhow::Context;
+use hub_protocol::DEFAULT_PORT;
+use sqlx::postgres::PgConnectOptions;
+
+/// Settings that apply to every command.
+#[derive(Debug, Clone, clap::Args)]
+pub struct Config {
+    /// Folder for everything the hub stores. Back this up to back up the hub.
+    #[arg(long, env = "HOMEHUB_DATA", global = true, value_name = "FOLDER")]
+    pub data: Option<PathBuf>,
+
+    /// Address and port to listen on.
+    #[arg(long, env = "HOMEHUB_LISTEN", global = true, default_value_t = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), DEFAULT_PORT))]
+    pub listen: SocketAddr,
+
+    /// An address the hub can be reached at from elsewhere, such as hub.example.com:443. Can be given several times.
+    #[arg(long = "address", env = "HOMEHUB_ADDRESS", global = true, value_delimiter = ',', value_name = "HOST:PORT")]
+    pub addresses: Vec<String>,
+
+    /// Use this PostgreSQL (version 18 or newer) instead of the hub's own. The user must be allowed to create
+    /// databases and roles.
+    #[arg(long, env = "DATABASE_URL", global = true, hide_env_values = true, value_name = "URL")]
+    pub database_url: Option<PgConnectOptions>,
+
+    /// Folder with the programs of a PostgreSQL 19 (it has bin, lib and share in it) to run the hub's own database
+    /// with. Without this, the hub downloads them once.
+    #[arg(long, env = "HOMEHUB_POSTGRES_PROGRAMS", global = true, value_name = "FOLDER")]
+    pub postgres_programs: Option<PathBuf>,
+}
+
+impl Config {
+    pub fn data(&self) -> anyhow::Result<PathBuf> {
+        match &self.data {
+            Some(folder) => std::path::absolute(folder).context("the data folder is not valid"),
+            None => Ok(dirs::data_local_dir().context("please set --data")?.join("PrivateHomeHub").join("server")),
+        }
+    }
+}

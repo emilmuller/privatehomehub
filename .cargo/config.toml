@@ -1,0 +1,11 @@
+# LLD links several times faster than the default Windows linker and ships with Rust, so it needs no install.
+# Linux already uses it by default.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
+
+[target.aarch64-pc-windows-msvc]
+linker = "rust-lld.exe"
+
+[alias]
+server = "run -p hub-server --"
+desktop = "run -p hub-desktop --"

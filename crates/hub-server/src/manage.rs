@@ -1,0 +1,97 @@
+use std::collections::HashMap;
+
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::{delete, get, post},
+};
+use hub_home::{Home, RestorePoints};
+use hub_protocol::{
+    Device, InviteCreated, NewPerson, NewRestorePoint, Person, PersonSummary, RestorePoint, RestorePointReason,
+    clean_name,
+};
+use hub_vault::{Vault, VaultError};
+use hub_web::{ApiError, Owner, SignedIn};
+use uuid::Uuid;
+
+use crate::app::App;
+
+pub fn router() -> Router<App> {
+    Router::new()
+        .route("/devices", get(devices))
+        .route("/devices/{id}", delete(sign_out_device))
+        .route("/people", get(people).post(add_person))
+        .route("/people/{id}/invite", post(invite))
+        .route("/restore-points", get(restore_points).post(create_restore_point))
+        .route("/restore-points/{id}/restore", post(restore))
+}
+
+async fn devices(State(vault): State<Vault>, me: SignedIn) -> Result<Json<Vec<Device>>, ApiError> {
+    Ok(Json(vault.devices(me.user_id, me.device_id).await?))
+}
+
+async fn sign_out_device(
+    State(vault): State<Vault>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    vault.sign_out(me.user_id, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn people(
+    State(home): State<Home>,
+    State(vault): State<Vault>,
+    _: SignedIn,
+) -> Result<Json<Vec<PersonSummary>>, ApiError> {
+    let mut accounts: HashMap<_, _> = vault.accounts().await?.into_iter().collect();
+    let people = home.people().await?;
+    Ok(Json(people.into_iter().map(|person| PersonSummary { account: accounts.remove(&person.id), person }).collect()))
+}
+
+async fn add_person(
+    State(home): State<Home>,
+    _: SignedIn,
+    Json(new): Json<NewPerson>,
+) -> Result<(StatusCode, Json<Person>), ApiError> {
+    let person = home.ensure_person(Uuid::now_v7(), &clean_name(&new.name)?).await?;
+    Ok((StatusCode::CREATED, Json(person)))
+}
+
+async fn invite(
+    State(app): State<App>,
+    me: Owner,
+    Path(person): Path<Uuid>,
+) -> Result<(StatusCode, Json<InviteCreated>), ApiError> {
+    app.home.person(person).await?.ok_or(VaultError::NotFound)?;
+    let (secret, expires_at) = app.vault.join_link(person, me.user_id).await?;
+    Ok((StatusCode::CREATED, Json(InviteCreated { link: app.about.link(secret).to_string(), expires_at })))
+}
+
+async fn restore_points(State(points): State<RestorePoints>, _: Owner) -> Result<Json<Vec<RestorePoint>>, ApiError> {
+    Ok(Json(points.list().await?))
+}
+
+async fn create_restore_point(
+    State(points): State<RestorePoints>,
+    _: Owner,
+    Json(new): Json<NewRestorePoint>,
+) -> Result<(StatusCode, Json<RestorePoint>), ApiError> {
+    let label = clean_name(&new.label)?;
+    // On its own task, so that the copy is finished even if the app hangs up in the meantime.
+    let point = tokio::spawn(async move { points.create(&label, RestorePointReason::Manual).await })
+        .await
+        .map_err(ApiError::internal)??;
+    Ok((StatusCode::CREATED, Json(point)))
+}
+
+async fn restore(
+    State(points): State<RestorePoints>,
+    _: Owner,
+    Path(id): Path<Uuid>,
+) -> Result<Json<RestorePoint>, ApiError> {
+    let replaced = tokio::spawn(async move { points.restore(id).await }).await.map_err(ApiError::internal)??;
+    tracing::info!("Went back to restore point {id}");
+    Ok(Json(replaced))
+}

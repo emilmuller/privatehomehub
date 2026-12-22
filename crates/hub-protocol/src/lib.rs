@@ -1,0 +1,23 @@
+//! Everything an app and a hub have to agree on: message shapes, error codes and invitation links.
+//!
+//! This crate does no I/O and knows nothing about encryption, so every other crate can depend on it cheaply.
+
+mod bytes;
+mod key;
+mod link;
+mod messages;
+mod names;
+mod problem;
+
+pub use bytes::Bytes;
+pub use key::HubKey;
+pub use link::{HubLink, LinkError};
+pub use messages::*;
+pub use names::{NameError, clean_name, normalize_password, normalize_username};
+pub use problem::{Problem, ProblemCode};
+
+/// Port a hub listens on unless it is told otherwise.
+pub const DEFAULT_PORT: u16 = 7443;
+
+/// Shortest password a hub accepts. The hub never sees the password, so apps enforce this.
+pub const MIN_PASSWORD_CHARS: usize = 10;

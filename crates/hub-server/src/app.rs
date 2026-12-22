@@ -1,0 +1,88 @@
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, FromRef, State},
+    middleware,
+    routing::get,
+};
+use hub_crypto::password::PasswordServer;
+use hub_home::{Home, RestorePoints};
+use hub_protocol::{HubInfo, HubKey, HubLink, Me};
+use hub_vault::{SignedInDevice, Vault};
+use hub_web::{ApiError, Gate, add_nonce};
+use tower_http::trace::TraceLayer;
+
+use crate::{auth, manage};
+
+/// Everything a request handler can ask for.
+#[derive(Clone, FromRef)]
+pub struct App {
+    pub gate: Gate,
+    pub vault: Vault,
+    pub home: Home,
+    pub restore_points: RestorePoints,
+    pub passwords: Arc<PasswordServer>,
+    pub logins: Arc<auth::Logins>,
+    pub about: Arc<About>,
+}
+
+/// Facts about this hub that do not change while it runs.
+pub struct About {
+    pub key: HubKey,
+    /// Where apps can try to reach the hub, best first.
+    pub addresses: Vec<String>,
+    /// Holds the link to set up the hub until somebody has.
+    pub setup_link_file: PathBuf,
+}
+
+impl About {
+    pub fn link(&self, secret: String) -> HubLink {
+        HubLink { addresses: self.addresses.clone(), hub_key: self.key, secret }
+    }
+}
+
+impl App {
+    pub async fn hub_info(&self) -> Result<HubInfo, ApiError> {
+        let hub = self.vault.hub().await?;
+        Ok(HubInfo { name: hub.name, version: env!("CARGO_PKG_VERSION").into(), claimed: hub.claimed })
+    }
+
+    pub async fn me(&self, device: &SignedInDevice) -> Result<Me, ApiError> {
+        let person = match self.home.person(device.person_id).await? {
+            Some(person) => person,
+            // The home database can go back to a time before this person was added. The account still counts.
+            None => self.home.ensure_person(device.person_id, &device.username).await?,
+        };
+        Ok(Me {
+            user_id: device.user_id,
+            username: device.username.clone(),
+            role: device.role,
+            person,
+            device_id: device.device_id,
+            hub: self.hub_info().await?,
+        })
+    }
+}
+
+/// The whole web interface. A new feature adds its router here, next to the others.
+pub fn router(app: App) -> Router {
+    let small_requests = Router::new()
+        .route("/hub", get(hub_info))
+        .merge(auth::router())
+        .merge(manage::router())
+        .layer(DefaultBodyLimit::max(64 * 1024));
+    Router::new()
+        .nest("/v1", small_requests)
+        .fallback(async || ApiError::not_found())
+        .layer(middleware::from_fn_with_state(app.gate.clone(), add_nonce))
+        .layer(TraceLayer::new_for_http())
+        .with_state(app)
+}
+
+async fn hub_info(State(app): State<App>) -> Result<Json<HubInfo>, ApiError> {
+    app.hub_info().await.map(Json)
+}
+
+/// How long a sign-in may take between its two steps.
+pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(120);

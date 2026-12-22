@@ -1,0 +1,45 @@
+# Private Home Hub
+
+A home for your family's digital life that runs on your own computer: calendar, messages, photos, posts and an AI that helps, without handing any of it to a company. This repository holds the server and the apps.
+
+It is at the very beginning. Today you can run a hub, set it up, sign in, invite people, and go back to an earlier version of the shared data.
+
+## Run it
+
+You need [Rust](https://rustup.rs), and on Windows the C++ build tools of Visual Studio. The right Rust version installs itself.
+
+```
+cargo server
+```
+
+The first start downloads PostgreSQL 19 and sets everything up. Then start the app in another terminal:
+
+```
+cargo desktop
+```
+
+On the same computer the app finds the new hub by itself and lets you set it up. On another computer, enter the address of the hub.
+
+On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev` and `libfontconfig-dev`. The server refuses to run as root, because PostgreSQL does.
+
+## Look after it
+
+| Task | Command |
+|---|---|
+| Someone forgot their password | `cargo server recover <username>` |
+| See restore points of the shared data | `cargo server restore-points` |
+| Make one | `cargo server restore-points create "Before the big change"` |
+| Go back to one | `cargo server restore-points restore <id>` |
+| All settings | `cargo server --help` |
+
+Everything the hub stores is in one folder: `%LOCALAPPDATA%\PrivateHomeHub\server` on Windows, `~/.local/share/PrivateHomeHub/server` on Linux, `~/Library/Application Support/PrivateHomeHub/server` on a Mac. Stop the hub before you copy that folder as a backup. The `secrets` folder in it is as valuable as the data: without it, nobody can sign in with their password any more.
+
+## Work on it
+
+[docs/architecture.md](docs/architecture.md) explains how the parts fit together and the rules that keep the hub safe. To test only what you are changing, name the crate:
+
+```
+cargo test -p hub-crypto
+```
+
+The tests of `hub-server` run complete hubs. They download PostgreSQL for each one, unless `HOMEHUB_POSTGRES_PROGRAMS` points to a folder that already has it, such as `postgres/programs/19.0.0` in a hub's data folder.

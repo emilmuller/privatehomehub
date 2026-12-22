@@ -1,0 +1,159 @@
+use std::{
+    collections::HashMap,
+    ops::Deref,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use aws_lc_rs::hmac;
+use axum::{
+    extract::{FromRef, FromRequestParts, OriginalUri, Request, State},
+    http::{
+        HeaderName, HeaderValue,
+        header::{AUTHORIZATION, HOST},
+        request::Parts,
+    },
+    middleware::Next,
+    response::Response,
+};
+use data_encoding::BASE64URL_NOPAD;
+use hub_crypto::{device::Proof, secret::random_bytes};
+use hub_protocol::{ProblemCode, Role};
+use hub_vault::{SignedInDevice, Vault};
+
+use crate::ApiError;
+
+const PROOF: HeaderName = HeaderName::from_static("dpop");
+const NONCE: HeaderName = HeaderName::from_static("dpop-nonce");
+
+/// A nonce is accepted for at least this long and at most twice as long.
+const NONCE_PERIOD: Duration = Duration::from_secs(5 * 60);
+
+/// Decides who a request comes from.
+///
+/// A request needs both a session token and a signature by the device the token was given to. The signature covers the
+/// method, the address, the token and a nonce from this server, and works only once.
+#[derive(Clone)]
+pub struct Gate(Arc<Inner>);
+
+struct Inner {
+    vault: Vault,
+    started: Instant,
+    nonce_key: hmac::Key,
+    seen: Mutex<HashMap<String, Instant>>,
+}
+
+impl Gate {
+    pub fn new(vault: Vault) -> Self {
+        let nonce_key = hmac::Key::new(hmac::HMAC_SHA256, &random_bytes::<32>());
+        Self(Arc::new(Inner { vault, started: Instant::now(), nonce_key, seen: Mutex::default() }))
+    }
+
+    fn nonce(&self, periods_ago: u64) -> Option<String> {
+        let period = (self.0.started.elapsed().as_secs() / NONCE_PERIOD.as_secs()).checked_sub(periods_ago)?;
+        Some(BASE64URL_NOPAD.encode(hmac::sign(&self.0.nonce_key, &period.to_be_bytes()).as_ref()))
+    }
+
+    async fn check(&self, parts: &Parts) -> Result<SignedInDevice, ApiError> {
+        let signed_out = || ApiError::new(ProblemCode::SignedOut, "Please sign in");
+        let token =
+            header(parts, &AUTHORIZATION).and_then(|value| value.strip_prefix("DPoP ")).ok_or_else(signed_out)?;
+        let proof = header(parts, &PROOF).ok_or_else(signed_out)?;
+        let proof = Proof::verify(proof).map_err(|_| signed_out())?;
+
+        if ![self.nonce(0), self.nonce(1)].contains(&Some(proof.nonce.clone())) {
+            return Err(ApiError::new(ProblemCode::NewNonce, "Please sign the request again"));
+        }
+        if proof.method != parts.method.as_str()
+            || Some(&proof.url) != url(parts).as_ref()
+            || !proof.is_for_token(token)
+        {
+            return Err(signed_out());
+        }
+        let device = self.0.vault.device_for_token(token).await?.ok_or_else(signed_out)?;
+        if device.key_thumbprint != proof.key.thumbprint() || !self.first_use(proof.id) {
+            return Err(signed_out());
+        }
+        Ok(device)
+    }
+
+    /// Only called for valid signatures of signed-in devices, so strangers cannot fill the list.
+    fn first_use(&self, proof_id: String) -> bool {
+        let now = Instant::now();
+        let mut seen = self.0.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.len() > 10_000 {
+            seen.retain(|_, used| now - *used < 2 * NONCE_PERIOD);
+        }
+        seen.insert(proof_id, now).is_none()
+    }
+}
+
+fn header<'a>(parts: &'a Parts, name: &HeaderName) -> Option<&'a str> {
+    parts.headers.get(name)?.to_str().ok()
+}
+
+/// The address the app asked for, without the query.
+fn url(parts: &Parts) -> Option<String> {
+    // Routers for a part of the site see a shortened address. This is the full one.
+    let uri = parts.extensions.get::<OriginalUri>().map_or(&parts.uri, |uri| &uri.0);
+    let host = uri.authority().map(|host| host.as_str()).or_else(|| header(parts, &HOST))?;
+    Some(format!("https://{host}{}", uri.path()))
+}
+
+/// The signed-in user and device behind a request.
+pub struct SignedIn(pub SignedInDevice);
+
+impl Deref for SignedIn {
+    type Target = SignedInDevice;
+
+    fn deref(&self) -> &SignedInDevice {
+        &self.0
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for SignedIn
+where
+    Gate: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        Gate::from_ref(state).check(parts).await.map(Self)
+    }
+}
+
+/// Like [`SignedIn`], but only lets owners of the hub through.
+pub struct Owner(pub SignedInDevice);
+
+impl Deref for Owner {
+    type Target = SignedInDevice;
+
+    fn deref(&self) -> &SignedInDevice {
+        &self.0
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Owner
+where
+    Gate: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let SignedIn(device) = SignedIn::from_request_parts(parts, state).await?;
+        if device.role == Role::Owner {
+            Ok(Self(device))
+        } else {
+            Err(ApiError::new(ProblemCode::NotAllowed, "Only the owner of the hub can do this"))
+        }
+    }
+}
+
+/// Middleware that puts the current nonce on every reply, so apps rarely have to sign twice.
+pub async fn add_nonce(State(gate): State<Gate>, request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    if let Some(nonce) = gate.nonce(0).and_then(|nonce| HeaderValue::from_str(&nonce).ok()) {
+        response.headers_mut().insert(NONCE, nonce);
+    }
+    response
+}

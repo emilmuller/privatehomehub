@@ -1,0 +1,181 @@
+//! The Private Home Hub server as a library, so that tests can run a complete one.
+
+mod addresses;
+mod app;
+mod auth;
+mod config;
+mod databases;
+mod manage;
+mod secrets;
+mod throttle;
+
+use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+
+use anyhow::Context;
+use axum_server::{Handle, tls_rustls::RustlsConfig};
+use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
+use hub_vault::VaultError;
+use hub_web::Gate;
+use jiff::SignedDuration;
+use tokio::task::JoinHandle;
+use uuid::Uuid;
+
+pub use config::Config;
+
+use app::{About, App};
+use databases::Databases;
+use secrets::Secrets;
+
+/// Where the link to set up a new hub waits for the app on the same computer.
+const SETUP_LINK_FILE: &str = "setup-link.txt";
+
+/// A running hub.
+pub struct Hub {
+    pub address: SocketAddr,
+    pub key: HubKey,
+    /// Set while the hub has no owner yet.
+    pub setup_link: Option<HubLink>,
+    handle: Handle<SocketAddr>,
+    server: JoinHandle<io::Result<()>>,
+    schedule: JoinHandle<()>,
+    databases: Databases,
+}
+
+impl Hub {
+    pub async fn start(config: &Config) -> anyhow::Result<Self> {
+        let data = config.data()?;
+        let secrets = Secrets::open(&data)?;
+        let identity = secrets.identity()?;
+        let passwords = secrets.passwords(&identity)?;
+
+        // Taken first: if another hub is already running here, nothing else should be touched.
+        let listener = std::net::TcpListener::bind(config.listen)
+            .with_context(|| format!("{} is in use. Is the hub already running?", config.listen))?;
+        listener.set_nonblocking(true)?;
+        let address = listener.local_addr()?;
+
+        let databases = Databases::open(config, &data, &secrets).await?;
+        let about = Arc::new(About {
+            key: identity.key(),
+            addresses: addresses::addresses(&config.addresses, address),
+            setup_link_file: data.join(SETUP_LINK_FILE),
+        });
+        let setup_link = prepare_setup(&databases, &about).await?;
+
+        let app = App {
+            gate: Gate::new(databases.vault.clone()),
+            vault: databases.vault.clone(),
+            home: databases.home.clone(),
+            restore_points: databases.restore_points.clone(),
+            passwords: Arc::new(passwords),
+            logins: Arc::default(),
+            about,
+        };
+        let service = app::router(app).into_make_service_with_connect_info::<SocketAddr>();
+        let handle = Handle::new();
+        let tls = RustlsConfig::from_config(Arc::new(identity.server_config()?));
+        let server = axum_server::from_tcp_rustls(listener, tls)?.handle(handle.clone()).serve(service);
+
+        Ok(Self {
+            address,
+            key: identity.key(),
+            setup_link,
+            handle,
+            server: tokio::spawn(server),
+            schedule: tokio::spawn(automatic_restore_points(databases.restore_points.clone())),
+            databases,
+        })
+    }
+
+    /// Lets running requests finish, then closes the databases.
+    pub async fn stop(self) -> anyhow::Result<()> {
+        self.schedule.abort();
+        self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
+        let served = self.server.await?;
+        self.databases.close().await?;
+        served.context("the web server stopped with an error")
+    }
+}
+
+async fn prepare_setup(databases: &Databases, about: &About) -> anyhow::Result<Option<HubLink>> {
+    match databases.vault.claim_link().await {
+        Ok(secret) => {
+            let link = about.link(secret);
+            write_private(&about.setup_link_file, &link.to_string())?;
+            Ok(Some(link))
+        }
+        Err(VaultError::LinkNotValid) => {
+            let _ = std::fs::remove_file(&about.setup_link_file);
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Writes a file only the current user can read. On Windows the user's folder already takes care of that.
+fn write_private(path: &PathBuf, text: &str) -> io::Result<()> {
+    let _ = std::fs::remove_file(path);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    io::Write::write_all(&mut options.open(path)?, text.as_bytes())
+}
+
+/// Checks every hour, because a computer at home is not always on when the day is over.
+async fn automatic_restore_points(points: hub_home::RestorePoints) {
+    let mut hours = tokio::time::interval(Duration::from_secs(60 * 60));
+    loop {
+        hours.tick().await;
+        match points.create_if_due(SignedDuration::from_hours(24)).await {
+            Ok(Some(_)) => tracing::info!("Made the daily restore point"),
+            Ok(None) => {}
+            Err(error) => tracing::error!("The daily restore point failed: {error}"),
+        }
+    }
+}
+
+/// Things to do on the hub's own computer, next to the running server or without it.
+pub struct Maintenance {
+    databases: Databases,
+    about: About,
+}
+
+impl Maintenance {
+    pub async fn open(config: &Config) -> anyhow::Result<Self> {
+        let data = config.data()?;
+        let secrets = Secrets::open(&data)?;
+        let about = About {
+            key: secrets.identity()?.key(),
+            addresses: addresses::addresses(&config.addresses, config.listen),
+            setup_link_file: data.join(SETUP_LINK_FILE),
+        };
+        Ok(Self { databases: Databases::open(config, &data, &secrets).await?, about })
+    }
+
+    /// A link to choose a new password, for someone who forgot theirs.
+    pub async fn recover(&self, username: &str) -> anyhow::Result<HubLink> {
+        let username = normalize_username(username).map_err(|error| anyhow::anyhow!("the username {error}"))?;
+        let (secret, _) = self.databases.vault.recover_link(&username).await.map_err(|error| match error {
+            VaultError::NotFound => anyhow::anyhow!("there is no account called {username}"),
+            other => other.into(),
+        })?;
+        Ok(self.about.link(secret))
+    }
+
+    pub async fn restore_points(&self) -> anyhow::Result<Vec<RestorePoint>> {
+        Ok(self.databases.restore_points.list().await?)
+    }
+
+    pub async fn create_restore_point(&self, label: &str) -> anyhow::Result<RestorePoint> {
+        Ok(self.databases.restore_points.create(label, RestorePointReason::Manual).await?)
+    }
+
+    pub async fn restore(&self, id: Uuid) -> anyhow::Result<RestorePoint> {
+        Ok(self.databases.restore_points.restore(id).await?)
+    }
+
+    pub async fn close(self) -> anyhow::Result<()> {
+        self.databases.close().await
+    }
+}

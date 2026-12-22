@@ -1,0 +1,180 @@
+use std::{
+    fs,
+    io::Write,
+    net::{Ipv4Addr, TcpListener},
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+
+use anyhow::{Context, bail};
+use sqlx::postgres::{PgConnectOptions, PgSslMode};
+use tokio::process::Command;
+
+use crate::install;
+
+const ADMIN: &str = "hub_admin";
+
+/// A running PostgreSQL that belongs to this hub.
+pub struct Engine {
+    home: PathBuf,
+    data: PathBuf,
+    admin: PgConnectOptions,
+    started_here: bool,
+}
+
+impl Engine {
+    /// Installs and prepares PostgreSQL if needed and starts it. When another process of this hub already runs it, that
+    /// one is used.
+    ///
+    /// `password` protects the database from other people on this computer and must stay the same between starts.
+    /// `programs` is a folder with the programs of a PostgreSQL 19 to use instead of downloading it.
+    pub async fn start(folder: &Path, programs: Option<&Path>, password: &str) -> anyhow::Result<Self> {
+        std::fs::create_dir_all(folder)?;
+        let home = match programs {
+            Some(programs) => programs.to_owned(),
+            None => install::ensure_installed(&folder.join("programs")).await?,
+        };
+        let major = install::VERSION.split('.').next().unwrap_or_default();
+        let data = folder.join(format!("data-{major}"));
+        let mut engine = Self { home, data, admin: PgConnectOptions::new_without_pgpass(), started_here: false };
+
+        if !engine.data.join("PG_VERSION").exists() {
+            engine.initialize(password).await?;
+        }
+        let port = match engine.running_port().await? {
+            Some(port) => port,
+            None => engine.launch().await?,
+        };
+        engine.admin = PgConnectOptions::new_without_pgpass()
+            .host("127.0.0.1")
+            .port(port)
+            .username(ADMIN)
+            .password(password)
+            .ssl_mode(PgSslMode::Disable) // The connection never leaves this computer.
+            .database("postgres");
+        Ok(engine)
+    }
+
+    /// Connection settings of the administrator, for creating databases only.
+    pub fn admin(&self) -> &PgConnectOptions {
+        &self.admin
+    }
+
+    /// Stops PostgreSQL if this process started it.
+    pub async fn stop(self) -> anyhow::Result<()> {
+        if self.started_here {
+            self.pg_ctl(&["stop", "--mode=fast", "--wait", "--timeout=60"]).await?;
+        }
+        Ok(())
+    }
+
+    async fn initialize(&self, password: &str) -> anyhow::Result<()> {
+        tracing::info!("Creating the database");
+        // Left over from an attempt that was interrupted. There is no PG_VERSION, so it never held any data.
+        if self.data.exists() {
+            fs::remove_dir_all(&self.data)?;
+        }
+        let parent = self.data.parent().context("the data folder has a parent")?;
+        let mut password_file = tempfile::NamedTempFile::new_in(parent)?;
+        password_file.write_all(password.as_bytes())?;
+        password_file.flush()?;
+
+        let staging = self.data.with_extension("new");
+        if staging.exists() {
+            fs::remove_dir_all(&staging)?;
+        }
+        let output = self
+            .command("initdb")
+            .arg("--pgdata")
+            .arg(&staging)
+            .args(["--username", ADMIN, "--auth=scram-sha-256", "--data-checksums", "--no-instructions"])
+            // Sorting rules that are part of PostgreSQL. The ones from the operating system change with updates, which
+            // damages indexes, and some Windows languages have names that PostgreSQL cannot handle.
+            .args(["--encoding=UTF8", "--locale=C", "--locale-provider=builtin", "--builtin-locale=C.UTF-8"])
+            .arg("--pwfile")
+            .arg(password_file.path())
+            .output()
+            .await
+            .context("initdb could not be started")?;
+        if !output.status.success() {
+            bail!("the database could not be created: {}", String::from_utf8_lossy(&output.stderr).trim());
+        }
+        let mut config = fs::OpenOptions::new().append(true).open(staging.join("postgresql.conf"))?;
+        writeln!(config, "\ninclude 'hub.conf' # written by Private Home Hub at every start")?;
+        fs::write(staging.join("hub.conf"), "")?;
+        drop(config);
+        fs::rename(&staging, &self.data)?;
+        Ok(())
+    }
+
+    async fn launch(&mut self) -> anyhow::Result<u16> {
+        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port();
+        let config = format!(
+            "listen_addresses = '127.0.0.1'\n\
+             port = {port}\n\
+             unix_socket_directories = ''\n\
+             max_connections = 60\n\
+             shared_buffers = '256MB'\n\
+             password_encryption = 'scram-sha-256'\n"
+        );
+        fs::write(self.data.join("hub.conf"), config)?;
+        let log = self.data.with_extension("log");
+        // Checked before starting: pg_ctl appends, and the log would otherwise grow for years.
+        if fs::metadata(&log).is_ok_and(|file| file.len() > 10_000_000) {
+            fs::rename(&log, self.data.with_extension("old.log"))?;
+        }
+        let log_path = log.to_str().context("the data folder has an unusual name")?;
+        self.pg_ctl(&["start", "--wait", "--timeout=120", "--log", log_path])
+            .await
+            .with_context(|| format!("PostgreSQL did not start, see {log_path}"))?;
+        self.started_here = true;
+        Ok(port)
+    }
+
+    /// The port of a PostgreSQL that is already running on our data.
+    async fn running_port(&self) -> anyhow::Result<Option<u16>> {
+        if self.pg_ctl(&["status"]).await.is_err() {
+            return Ok(None);
+        }
+        // Written by PostgreSQL itself. The fourth line is the port.
+        let pid_file = fs::read_to_string(self.data.join("postmaster.pid"))?;
+        let port = pid_file.lines().nth(3).and_then(|line| line.trim().parse().ok());
+        port.map(Some).context("PostgreSQL is running, but its port is unknown")
+    }
+
+    async fn pg_ctl(&self, arguments: &[&str]) -> anyhow::Result<()> {
+        // The output must not be captured: PostgreSQL would inherit the pipe and keep us waiting until it stops.
+        let status = self
+            .command("pg_ctl")
+            .args(arguments)
+            .arg("--pgdata")
+            .arg(&self.data)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(false)
+            .status();
+        let status = tokio::time::timeout(Duration::from_secs(180), status)
+            .await
+            .context("pg_ctl did not answer")?
+            .context("pg_ctl could not be started")?;
+        if status.success() { Ok(()) } else { bail!("pg_ctl {} failed", arguments.first().unwrap_or(&"")) }
+    }
+
+    fn command(&self, program: &str) -> Command {
+        let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
+        let mut command = Command::new(self.home.join("bin").join(file));
+        // Settings of another PostgreSQL on this computer must not leak in.
+        for name in ["PGDATA", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGOPTIONS"] {
+            command.env_remove(name);
+        }
+        #[cfg(windows)]
+        {
+            // Without a console of its own, PostgreSQL would be hit by Ctrl+C at the same moment as the hub.
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        command
+    }
+}

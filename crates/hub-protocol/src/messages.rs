@@ -1,0 +1,187 @@
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::Bytes;
+
+/// What a hub tells anyone who asks, before they sign in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HubInfo {
+    pub name: String,
+    pub version: String,
+    /// False until the first person has set the hub up.
+    pub claimed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// Runs the hub: invites people and manages restore points.
+    Owner,
+    Member,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkPurpose {
+    /// Set up a new hub and become its owner.
+    Claim,
+    /// Create an account.
+    Join,
+    /// Choose a new password for an existing account.
+    Recover,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InspectLink {
+    pub secret: String,
+}
+
+/// What a link is for, so the app can show the right form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkDetails {
+    pub purpose: LinkPurpose,
+    pub hub_name: String,
+    /// The person the account will belong to, when already known.
+    pub person_name: Option<String>,
+    /// Set when the link recovers an existing account.
+    pub username: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewDevice {
+    /// Such as `Emil-stationary`.
+    pub name: String,
+    /// Such as `windows`.
+    pub platform: String,
+    /// Uncompressed P-256 public key. Every later request is signed with its private half.
+    pub public_key: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisterStart {
+    pub secret: String,
+    pub request: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisterStarted {
+    pub response: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisterFinish {
+    pub secret: String,
+    /// Ignored when recovering an account.
+    pub username: String,
+    /// Name of the person behind the account. Ignored when recovering an account.
+    pub person_name: String,
+    /// New name for the hub. Only used when setting it up.
+    pub hub_name: Option<String>,
+    pub upload: Bytes,
+    pub wrapped_account_key: Bytes,
+    pub device: NewDevice,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginStart {
+    pub username: String,
+    pub request: Bytes,
+    pub device: NewDevice,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginStarted {
+    pub login_id: Uuid,
+    pub response: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginFinish {
+    pub login_id: Uuid,
+    pub finalization: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignedIn {
+    pub token: String,
+    pub wrapped_account_key: Bytes,
+    pub me: Me,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Me {
+    pub user_id: Uuid,
+    pub username: String,
+    pub role: Role,
+    pub person: Person,
+    pub device_id: Uuid,
+    pub hub: HubInfo,
+}
+
+/// Somebody the hub knows about. Having an account is optional.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonSummary {
+    #[serde(flatten)]
+    pub person: Person,
+    pub account: Option<Account>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    pub username: String,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewPerson {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InviteCreated {
+    pub link: String,
+    pub expires_at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: Uuid,
+    pub name: String,
+    pub platform: String,
+    pub signed_in_at: Timestamp,
+    pub last_seen_at: Timestamp,
+    /// True for the device asking.
+    pub current: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestorePointReason {
+    /// Made by the hub on its own schedule.
+    Automatic,
+    /// Someone asked for it.
+    Manual,
+    /// The version that was replaced when an older restore point was brought back.
+    BeforeRestore,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestorePoint {
+    pub id: Uuid,
+    pub label: String,
+    pub reason: RestorePointReason,
+    pub created_at: Timestamp,
+    pub size_bytes: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewRestorePoint {
+    pub label: String,
+}

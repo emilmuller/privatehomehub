@@ -1,0 +1,189 @@
+use std::sync::{Arc, Mutex};
+
+use hub_crypto::{account::AccountKey, device::DeviceKey};
+use hub_protocol::{
+    Bytes, Device, HubKey, InviteCreated, Me, NewPerson, NewRestorePoint, Person, PersonSummary, ProblemCode,
+    RestorePoint, SignedIn,
+};
+use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use uuid::Uuid;
+
+use crate::{
+    Error, Hub,
+    hub::{problem, read, url},
+};
+
+/// A signed-in user on this device. Cheap to clone.
+#[derive(Clone)]
+pub struct Session(Arc<Inner>);
+
+struct Inner {
+    hub: Hub,
+    token: String,
+    device_key: DeviceKey,
+    account_key: AccountKey,
+    username: String,
+    nonce: Mutex<String>,
+}
+
+/// What an app stores to stay signed in. Contains secrets, so it belongs in the system's credential store.
+///
+/// Kept small: Windows allows 2560 bytes.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SavedSession {
+    addresses: Vec<String>,
+    hub_key: HubKey,
+    username: String,
+    token: String,
+    device_key: Bytes,
+    account_key: Bytes,
+}
+
+impl SavedSession {
+    pub fn username(&self) -> &str {
+        &self.username
+    }
+
+    pub fn address(&self) -> Option<&str> {
+        self.addresses.first().map(String::as_str)
+    }
+}
+
+impl Session {
+    pub(crate) fn new(hub: Hub, signed_in: SignedIn, device_key: DeviceKey, account_key: AccountKey) -> Self {
+        Self(Arc::new(Inner {
+            hub,
+            token: signed_in.token,
+            device_key,
+            account_key,
+            username: signed_in.me.username,
+            nonce: Mutex::default(),
+        }))
+    }
+
+    pub fn save(&self) -> SavedSession {
+        let inner = &self.0;
+        SavedSession {
+            addresses: inner.hub.addresses.iter().take(6).cloned().collect(),
+            hub_key: inner.hub.key,
+            username: inner.username.clone(),
+            token: inner.token.clone(),
+            device_key: inner.device_key.as_bytes().to_vec().into(),
+            account_key: inner.account_key.as_bytes().to_vec().into(),
+        }
+    }
+
+    /// Reaches the hub again. The next request shows whether it still accepts this device.
+    pub async fn restore(saved: SavedSession) -> Result<Self, Error> {
+        let device_key = DeviceKey::from_bytes(&saved.device_key.0).map_err(|_| Error::Protocol)?;
+        let account_key = AccountKey::from_bytes(&saved.account_key.0).map_err(|_| Error::Protocol)?;
+        let hub = Hub::reach(saved.addresses, saved.hub_key).await?;
+        Ok(Self(Arc::new(Inner {
+            hub,
+            token: saved.token,
+            device_key,
+            account_key,
+            username: saved.username,
+            nonce: Mutex::default(),
+        })))
+    }
+
+    pub fn hub(&self) -> &Hub {
+        &self.0.hub
+    }
+
+    /// The root of this user's end-to-end encryption.
+    pub fn account_key(&self) -> &AccountKey {
+        &self.0.account_key
+    }
+
+    pub async fn me(&self) -> Result<Me, Error> {
+        self.get("/me").await
+    }
+
+    pub async fn sign_out(&self) -> Result<(), Error> {
+        self.send(Method::POST, "/auth/sign-out", |request| request).await.map(drop)
+    }
+
+    pub async fn devices(&self) -> Result<Vec<Device>, Error> {
+        self.get("/devices").await
+    }
+
+    pub async fn sign_out_device(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/devices/{id}"), |request| request).await.map(drop)
+    }
+
+    pub async fn people(&self) -> Result<Vec<PersonSummary>, Error> {
+        self.get("/people").await
+    }
+
+    pub async fn add_person(&self, name: &str) -> Result<Person, Error> {
+        self.post("/people", &NewPerson { name: name.into() }).await
+    }
+
+    /// Makes a link with which this person can create an account.
+    pub async fn invite(&self, person: Uuid) -> Result<InviteCreated, Error> {
+        self.post(&format!("/people/{person}/invite"), &()).await
+    }
+
+    pub async fn restore_points(&self) -> Result<Vec<RestorePoint>, Error> {
+        self.get("/restore-points").await
+    }
+
+    pub async fn create_restore_point(&self, label: &str) -> Result<RestorePoint, Error> {
+        self.post("/restore-points", &NewRestorePoint { label: label.into() }).await
+    }
+
+    /// Goes back to a restore point. Returns the one that now holds the version it replaced.
+    pub async fn go_back_to(&self, restore_point: Uuid) -> Result<RestorePoint, Error> {
+        self.post(&format!("/restore-points/{restore_point}/restore"), &()).await
+    }
+
+    pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
+        read(self.send(Method::GET, path, |request| request).await?).await
+    }
+
+    pub async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
+        read(self.send(Method::POST, path, |request| request.json(body)).await?).await
+    }
+
+    /// Sends a signed request and returns the reply if it is a success.
+    ///
+    /// `build` adds the body and may be called twice: when the hub's nonce has changed, the request is signed and sent
+    /// again. That happens at most after a pause of five minutes or when the hub was restarted.
+    pub async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        build: impl Fn(RequestBuilder) -> RequestBuilder,
+    ) -> Result<Response, Error> {
+        let mut retried = false;
+        loop {
+            let response = build(self.signed(method.clone(), path)).send().await?;
+            if let Some(nonce) = response.headers().get("dpop-nonce").and_then(|nonce| nonce.to_str().ok()) {
+                *self.nonce() = nonce.into();
+            }
+            if response.status().is_success() {
+                return Ok(response);
+            }
+            match problem(response).await {
+                Error::Refused(problem) if problem.code == ProblemCode::NewNonce && !retried => retried = true,
+                error => return Err(error),
+            }
+        }
+    }
+
+    fn signed(&self, method: Method, path: &str) -> RequestBuilder {
+        let Inner { hub, token, device_key, .. } = &*self.0;
+        let url = url(hub.address(), path);
+        // The signature covers the address without the query.
+        let signed_url = url.split_once('?').map_or(url.as_str(), |(address, _)| address);
+        let proof = device_key.sign(method.as_str(), signed_url, token, &self.nonce());
+        hub.http.request(method, url).header(AUTHORIZATION, format!("DPoP {token}")).header("DPoP", proof)
+    }
+
+    fn nonce(&self) -> std::sync::MutexGuard<'_, String> {
+        self.0.nonce.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
