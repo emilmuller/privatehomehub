@@ -119,10 +119,10 @@ pub struct SaveInput {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct Edit {
+pub struct Edit {
     /// Text that is there exactly once. Empty to add something at the end.
-    old: String,
-    new: String,
+    pub old: String,
+    pub new: String,
 }
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
@@ -207,7 +207,7 @@ impl Job for SavePage {
     }
 }
 
-fn edited(text: &str, edits: &[Edit]) -> Result<String, Failure> {
+pub fn edited(text: &str, edits: &[Edit]) -> Result<String, Failure> {
     let mut text = text.to_owned();
     for edit in edits {
         if edit.old.is_empty() {
@@ -216,7 +216,7 @@ fn edited(text: &str, edits: &[Edit]) -> Result<String, Failure> {
         }
         match text.matches(&edit.old).count() {
             1 => text = text.replacen(&edit.old, &edit.new, 1),
-            0 => return Err(Failure(format!("The page does not contain “{}”", super::first_words(&edit.old, 100)))),
+            0 => return Err(Failure(format!("It does not contain “{}”", super::first_words(&edit.old, 100)))),
             count => {
                 let old = super::first_words(&edit.old, 100);
                 return Err(Failure(format!("“{old}” is there {count} times. Give more of the text around it")));

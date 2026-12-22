@@ -504,13 +504,15 @@ impl<P: Post> Messenger<P> {
         for chat in ids {
             let is_untidy = {
                 let mut core = lock(&self.0.core);
-                core.is_in(chat) && core.row(chat).is_some_and(|row| row.changing.is_none()) && match core.tidy(chat) {
-                    Ok(is_untidy) => is_untidy,
-                    Err(error) => {
-                        tracing::warn!("Chat {chat} cannot be tidied: {error}");
-                        false
+                core.is_in(chat)
+                    && core.row(chat).is_some_and(|row| row.changing.is_none())
+                    && match core.tidy(chat) {
+                        Ok(is_untidy) => is_untidy,
+                        Err(error) => {
+                            tracing::warn!("Chat {chat} cannot be tidied: {error}");
+                            false
+                        }
                     }
-                }
             };
             if is_untidy {
                 self.catch_up(chat).await?;

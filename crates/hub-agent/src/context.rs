@@ -32,6 +32,8 @@ family. If you are not sure, choose private.
 Every thing is a row in the table entities, whatever its kind, and links connects any two of them. Kinds with details \
 of their own get a table whose id refers to entities. Look for a fitting table before you create one. When people \
 want to keep track of something new, create what it needs. Describe tables and columns with COMMENT ON.
+Give people a screen for what they keep track of. It appears in the app next to the calendar and the photos, and works \
+without you.
 
 # Privacy
 Once a conversation has seen something private, writing to home, opening some web addresses and similar steps need the \
@@ -197,6 +199,7 @@ pub async fn news(account: &Account, private: bool, path: &[Entry]) -> anyhow::R
     let (same, own): (Vec<_>, Vec<_>) = own.into_iter().partition(|table| home.contains(table));
     let names = same.iter().filter_map(|table| table.split([' ', ':']).next()).collect::<Vec<_>>().join(", ");
     let mut topics = vec![("Tables in home".to_owned(), map(home))];
+    topics.push(("Screens in everybody's app".into(), screens(&account.home).await));
     let pages = pages::list(account).await?;
     let memories: Vec<(String, bool)> =
         sqlx::query_as("select text, private from memories order by created_at desc limit 300")
@@ -218,6 +221,7 @@ pub async fn news(account: &Account, private: bool, path: &[Entry]) -> anyhow::R
     let hidden = pages.iter().filter(|page| page.private).count();
     if private {
         topics.push((PRIVATE_TABLES.into(), format!("The same as in home: {names}. Others:\n\n{}", map(own))));
+        topics.push(("Screens only this person has".into(), screens(&account.private).await));
         let (always, others): (Vec<_>, Vec<_>) = seen.iter().filter(|page| page.private).partition(|page| page.always);
         topics.push(("Your private pages".into(), list(others.iter().map(line).collect())));
         for page in always {
@@ -286,6 +290,17 @@ async fn tables(space: &Space) -> Vec<String> {
         tracing::warn!("The map of a database could not be made: {error}");
         vec!["The tables could not be listed. Use describe_data.".into()]
     })
+}
+
+async fn screens(space: &Space) -> String {
+    let all = hub_screens::list(&space.home).await.unwrap_or_else(|error| {
+        tracing::warn!("The screens could not be listed: {error}");
+        vec![]
+    });
+    if all.is_empty() {
+        return "None yet.".into();
+    }
+    short(all.iter().map(|screen| format!("- {}: {}", screen.name, screen.about)).collect(), 4000)
 }
 
 fn short(lines: Vec<String>, most: usize) -> String {

@@ -252,12 +252,11 @@ impl Messages {
         if created.rows_affected() == 0 {
             // Either the answer to the first attempt got lost, or somebody else was faster. Two people who start a chat
             // with each other choose the same id, and the slower one comes in through the door.
-            let mine: bool =
-                sqlx::query_scalar("select exists (select from devices where chat = $1 and device = $2)")
-                    .bind(new.id)
-                    .bind(me.device)
-                    .fetch_one(&mut *tx)
-                    .await?;
+            let mine: bool = sqlx::query_scalar("select exists (select from devices where chat = $1 and device = $2)")
+                .bind(new.id)
+                .bind(me.device)
+                .fetch_one(&mut *tx)
+                .await?;
             return if mine { Ok(()) } else { Err(MessagesError::Conflict) };
         }
         self.change(&mut tx, me, new.id, &new.change).await?;
@@ -352,10 +351,8 @@ impl Messages {
         .bind(chat)
         .fetch_all(&mut *tx)
         .await?;
-        let members: Vec<Uuid> = sqlx::query_scalar("select account from members where chat = $1")
-            .bind(chat)
-            .fetch_all(&mut *tx)
-            .await?;
+        let members: Vec<Uuid> =
+            sqlx::query_scalar("select account from members where chat = $1").bind(chat).fetch_all(&mut *tx).await?;
         let is_in = before.iter().any(|(_, device)| *device == me.device);
         if !is_in && letter.change.is_none() {
             return Err(MessagesError::Conflict);

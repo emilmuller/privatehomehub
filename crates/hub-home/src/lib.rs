@@ -7,6 +7,7 @@ mod announce;
 mod place;
 mod private;
 mod restore;
+pub mod sql;
 
 pub use private::{Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;

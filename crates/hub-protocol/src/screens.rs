@@ -1,0 +1,432 @@
+//! Screens that the AI made, for whatever a home wants to keep track of.
+//!
+//! The hub runs the program of a screen and sends what is to be seen as [`Part`]s. The app draws them with its own
+//! controls and tells the hub what somebody did. So a new screen is in every app the moment it is made, and looks at
+//! home in each of them.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+/// A screen as it appears in the list of places to go.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Screen {
+    pub id: Uuid,
+    pub name: String,
+    /// The name of an icon by Lucide, such as `shopping-cart`.
+    pub icon: String,
+    /// What it is for, in one sentence.
+    pub about: String,
+    /// Only for the person who asks. Everybody at home sees the others.
+    pub private: bool,
+}
+
+/// What somebody does with a screen, or nothing at all to see it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Touch {
+    /// What the screen remembers while somebody looks at it, such as the tab they are on.
+    pub state: Map<String, Value>,
+    pub act: Option<Doing>,
+    /// Where this device is, such as `Europe/Copenhagen`.
+    pub time_zone: Option<String>,
+}
+
+/// Runs one of the screen's own actions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Doing {
+    pub action: String,
+    /// What the screen said to pass on.
+    #[serde(default)]
+    pub with: Map<String, Value>,
+    /// What was typed or chosen, by the name of the field.
+    #[serde(default)]
+    pub values: Map<String, Value>,
+}
+
+/// What a screen looks like right now.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    pub parts: Vec<Part>,
+    pub state: Map<String, Value>,
+    /// What an action has to say, for a moment.
+    pub say: Option<String>,
+}
+
+/// The one thing worth knowing without opening the screen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Glance {
+    #[serde(deserialize_with = "words")]
+    pub big: String,
+    #[serde(deserialize_with = "words")]
+    pub small: String,
+}
+
+/// What happens when somebody presses something.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Act {
+    Run {
+        action: String,
+        #[serde(default)]
+        with: Map<String, Value>,
+        /// Asks first, with this question.
+        #[serde(default)]
+        confirm: Option<String>,
+    },
+    /// Changes what the screen remembers and shows it again.
+    Set(Map<String, Value>),
+    /// Opens a form in front of the screen.
+    Form(Box<Form>),
+    /// Asks the AI in a new conversation.
+    Ask(String),
+    /// Opens another screen by its name.
+    Screen(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Color {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Teal,
+    Blue,
+    Purple,
+    Pink,
+    Gray,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Size {
+    Small,
+    #[default]
+    Normal,
+    Heading,
+    /// For a number or a word that says it all.
+    Big,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "part", rename_all = "snake_case")]
+pub enum Part {
+    Text {
+        #[serde(deserialize_with = "words")]
+        text: String,
+        #[serde(default)]
+        size: Size,
+        #[serde(default)]
+        color: Option<Color>,
+    },
+    Markdown {
+        text: String,
+    },
+    /// Side by side.
+    Row {
+        parts: Vec<Part>,
+    },
+    /// Side by side, each at least this wide, in as many lines as it takes.
+    Grid {
+        parts: Vec<Part>,
+        #[serde(default)]
+        width: Option<f32>,
+    },
+    Card {
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        icon: Option<String>,
+        #[serde(default)]
+        color: Option<Color>,
+        #[serde(default)]
+        parts: Vec<Part>,
+        #[serde(default)]
+        press: Option<Act>,
+    },
+    List {
+        items: Vec<Item>,
+        #[serde(default)]
+        title: Option<String>,
+    },
+    /// Lists side by side. What is in them can be dragged from one to another.
+    Board {
+        columns: Vec<Column>,
+    },
+    Table {
+        columns: Vec<TableColumn>,
+        rows: Vec<TableRow>,
+    },
+    Stat {
+        label: String,
+        #[serde(deserialize_with = "words")]
+        value: String,
+        #[serde(default)]
+        note: Option<String>,
+        #[serde(default)]
+        icon: Option<String>,
+        #[serde(default)]
+        color: Option<Color>,
+    },
+    /// How far something has come, from 0 to 1.
+    Progress {
+        value: f32,
+        #[serde(default)]
+        label: Option<String>,
+        /// Words at the end, such as `3 of 8`.
+        #[serde(default)]
+        end: Option<String>,
+        #[serde(default)]
+        color: Option<Color>,
+    },
+    Chart {
+        kind: ChartKind,
+        labels: Vec<Label>,
+        series: Vec<Series>,
+        /// Such as `kr` or `°C`.
+        #[serde(default)]
+        unit: Option<String>,
+    },
+    Button(Button),
+    Form(Form),
+    /// Ways to look at the same thing. The choice is in the state under this name.
+    Tabs {
+        name: String,
+        options: Vec<Choice>,
+        #[serde(deserialize_with = "words")]
+        value: String,
+    },
+    /// Finds things while somebody types. The text is in the state under this name.
+    Search {
+        name: String,
+        #[serde(default)]
+        placeholder: Option<String>,
+        #[serde(default)]
+        value: String,
+    },
+    /// For when there is nothing to show yet.
+    Empty {
+        title: String,
+        #[serde(default)]
+        icon: Option<String>,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        button: Option<Button>,
+    },
+    Divider,
+    /// Made for a newer app than this one.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One thing in a list or on a board.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Item {
+    #[serde(deserialize_with = "words")]
+    pub title: String,
+    #[serde(deserialize_with = "maybe_words")]
+    pub text: Option<String>,
+    pub icon: Option<String>,
+    pub color: Option<Color>,
+    /// Shows the portrait of whoever has this name.
+    pub person: Option<String>,
+    /// Shows a box to tick.
+    pub checked: Option<bool>,
+    /// What ticking the box does.
+    pub check: Option<Act>,
+    /// Words at the end of the line, such as an amount or a time.
+    #[serde(deserialize_with = "maybe_words")]
+    pub end: Option<String>,
+    pub tags: Vec<Tag>,
+    pub press: Option<Act>,
+    /// Small ones at the end, which show up under the pointer.
+    pub buttons: Vec<Button>,
+    /// What is passed on when it is dropped on another column.
+    pub drag: Option<Map<String, Value>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tag {
+    #[serde(deserialize_with = "words")]
+    pub text: String,
+    #[serde(default)]
+    pub color: Option<Color>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Column {
+    pub title: String,
+    #[serde(default)]
+    pub color: Option<Color>,
+    pub items: Vec<Item>,
+    /// Runs when something is dropped here, with `drag` of the item in `values`.
+    #[serde(default)]
+    pub drop: Option<Act>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableColumn {
+    pub title: String,
+    /// For numbers, which line up on the right.
+    #[serde(default)]
+    pub number: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TableRow {
+    pub cells: Vec<Label>,
+    #[serde(default)]
+    pub press: Option<Act>,
+}
+
+/// Words, also when the program of the screen gave a number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Label(#[serde(deserialize_with = "words")] pub String);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartKind {
+    Line,
+    Bar,
+    /// Parts of a whole. Takes one series.
+    Donut,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Series {
+    #[serde(default)]
+    pub name: String,
+    /// One for every label. Empty where nothing is known.
+    pub values: Vec<Option<f64>>,
+    #[serde(default)]
+    pub color: Option<Color>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Button {
+    pub label: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// The one thing most people come to do.
+    #[serde(default)]
+    pub primary: bool,
+    /// For what cannot be undone.
+    #[serde(default)]
+    pub danger: bool,
+    pub press: Act,
+}
+
+/// Fields with a button. What was typed goes to the action in `values`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Form {
+    pub fields: Vec<Field>,
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The words on the button.
+    #[serde(default)]
+    pub button: Option<String>,
+    /// Has to be [`Act::Run`].
+    pub done: Act,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Field {
+    pub name: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub kind: FieldKind,
+    /// What is there at first.
+    #[serde(default)]
+    pub value: Value,
+    /// For [`FieldKind::Choice`].
+    #[serde(default)]
+    pub options: Vec<Choice>,
+    #[serde(default)]
+    pub placeholder: Option<String>,
+    /// Whether it may stay empty.
+    #[serde(default)]
+    pub optional: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldKind {
+    #[default]
+    Text,
+    /// Several lines.
+    Long,
+    Number,
+    /// Comes back as `2026-12-24`.
+    Date,
+    /// Comes back as `18:30`.
+    Time,
+    Choice,
+    /// Yes or no.
+    Switch,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "AnyChoice")]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AnyChoice {
+    Same(Label),
+    Both { value: Label, label: Label },
+}
+
+impl From<AnyChoice> for Choice {
+    fn from(any: AnyChoice) -> Self {
+        match any {
+            AnyChoice::Same(Label(value)) => Self { label: value.clone(), value },
+            AnyChoice::Both { value, label } => Self { value: value.0, label: label.0 },
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Words {
+    Text(String),
+    Whole(i64),
+    Number(f64),
+    Is(bool),
+    Nothing(()),
+}
+
+impl From<Words> for String {
+    fn from(words: Words) -> Self {
+        match words {
+            Words::Text(text) => text,
+            Words::Whole(number) => number.to_string(),
+            Words::Number(number) => number.to_string(),
+            Words::Is(is) => if is { "✓" } else { "" }.into(),
+            Words::Nothing(()) => Self::new(),
+        }
+    }
+}
+
+fn words<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    Words::deserialize(from).map(Into::into)
+}
+
+fn maybe_words<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    let text: String = words(from)?;
+    Ok((!text.is_empty()).then_some(text))
+}
+
+/// The screens of a home and what each of them has to say on Home.
+pub type Glances = BTreeMap<Uuid, Glance>;

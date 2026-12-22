@@ -13,15 +13,13 @@ use std::collections::HashMap;
 
 use hub_crypto::account::AccountKey;
 use hub_protocol::chats::{Change, PublicIdentity};
-use openmls::{
-    prelude::{
-        BasicCredential, Capabilities, Ciphersuite, CredentialType, CredentialWithKey, Extension, ExtensionType,
-        Extensions, GroupContext, GroupId, LeafNodeIndex, LeafNodeLifetimePolicy, LeafNodeParameters, MlsGroup,
-        MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, MlsMessageOut,
-        PURE_CIPHERTEXT_WIRE_FORMAT_POLICY, ProcessedMessageContent, ProtocolVersion, RequiredCapabilitiesExtension,
-        Sender, SenderRatchetConfiguration, UnknownExtension,
-        tls_codec::{Deserialize as _, Serialize as _},
-    },
+use openmls::prelude::{
+    BasicCredential, Capabilities, Ciphersuite, CredentialType, CredentialWithKey, Extension, ExtensionType,
+    Extensions, GroupContext, GroupId, LeafNodeIndex, LeafNodeLifetimePolicy, LeafNodeParameters, MlsGroup,
+    MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, MlsMessageOut,
+    PURE_CIPHERTEXT_WIRE_FORMAT_POLICY, ProcessedMessageContent, ProtocolVersion, RequiredCapabilitiesExtension,
+    Sender, SenderRatchetConfiguration, UnknownExtension,
+    tls_codec::{Deserialize as _, Serialize as _},
 };
 use openmls_libcrux_crypto::Provider;
 use openmls_traits::{
@@ -81,9 +79,16 @@ pub struct Changed {
 /// What a letter turned out to be.
 #[derive(Debug)]
 pub enum Opened {
-    Message { from: Address, device: Uuid, data: Vec<u8> },
+    Message {
+        from: Address,
+        device: Uuid,
+        data: Vec<u8>,
+    },
     /// The group changed. [`Device::state`] says what it is like now. That is the same if only devices or keys changed.
-    Changed { by: Address, before: Box<ChatState> },
+    Changed {
+        by: Address,
+        before: Box<ChatState>,
+    },
     /// This device is not in the chat any more.
     Removed,
 }
@@ -182,11 +187,15 @@ impl Device {
     }
 
     /// Comes into a chat through its door. If the hub refuses the letter, call [`Device::forget`] and try again.
-    pub fn join(&mut self, chat: Uuid, data: &hub_protocol::Bytes, key: &hub_protocol::Bytes) -> Result<Changed, Error> {
+    pub fn join(
+        &mut self,
+        chat: Uuid,
+        data: &hub_protocol::Bytes,
+        key: &hub_protocol::Bytes,
+    ) -> Result<Changed, Error> {
         self.forget(chat)?;
         let info = envelope::open(self.provider.crypto(), Purpose::Door, chat, &self.identity, data, key)?;
-        let MlsMessageBodyIn::GroupInfo(info) =
-            MlsMessageIn::tls_deserialize_exact(&info).map_err(broken)?.extract()
+        let MlsMessageBodyIn::GroupInfo(info) = MlsMessageIn::tls_deserialize_exact(&info).map_err(broken)?.extract()
         else {
             return Err(Error::Forged("a door that leads nowhere"));
         };
@@ -251,7 +260,11 @@ impl Device {
 
     fn leaving_with_pending(&mut self, chat: Uuid) -> Result<Vec<LeafNodeIndex>, Error> {
         let pending = self.group(chat)?.pending_commit();
-        Ok(pending.into_iter().flat_map(|commit| commit.remove_proposals()).map(|it| it.remove_proposal().removed()).collect())
+        Ok(pending
+            .into_iter()
+            .flat_map(|commit| commit.remove_proposals())
+            .map(|it| it.remove_proposal().removed())
+            .collect())
     }
 
     /// Every device in the group must belong to a member, and the member must have vouched for it.
@@ -431,8 +444,7 @@ fn capabilities() -> Capabilities {
 }
 
 fn extensions(state: &ChatState) -> Result<Extensions<GroupContext>, Error> {
-    let required =
-        RequiredCapabilitiesExtension::new(&[ExtensionType::Unknown(STATE)], &[], &[CredentialType::Basic]);
+    let required = RequiredCapabilitiesExtension::new(&[ExtensionType::Unknown(STATE)], &[], &[CredentialType::Basic]);
     Extensions::try_from(vec![
         Extension::RequiredCapabilities(required),
         Extension::Unknown(STATE, UnknownExtension(state.to_bytes())),
@@ -451,7 +463,8 @@ fn certificate(credential: &[u8]) -> Result<Certificate, Error> {
 
 fn check_device(state: &ChatState, credential: &[u8], device_key: &[u8]) -> Result<(), Error> {
     let certificate = certificate(credential)?;
-    let member = state.member(certificate.address).ok_or(Error::Forged("a device of somebody who is not in the chat"))?;
+    let member =
+        state.member(certificate.address).ok_or(Error::Forged("a device of somebody who is not in the chat"))?;
     if certificate.is_valid(&member.identity, device_key) {
         Ok(())
     } else {
@@ -517,7 +530,9 @@ mod tests {
         // Bob comes in by himself, then his second device.
         let mut bob_pc = bob.device();
         let joined = join(&mut bob_pc, chat, &door, &bob).unwrap();
-        assert!(matches!(alice_pc.open(chat, &joined.data, &[]).unwrap(), Opened::Changed { by, .. } if by == bob.address));
+        assert!(
+            matches!(alice_pc.open(chat, &joined.data, &[]).unwrap(), Opened::Changed { by, .. } if by == bob.address)
+        );
         let mut bob_phone = bob.device();
         let joined = join(&mut bob_phone, chat, &joined.change.door, &bob).unwrap();
         assert_eq!(joined.change.devices.len(), 3);

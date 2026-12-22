@@ -30,7 +30,10 @@ pub struct Databases {
 /// What every private database starts with. A feature that keeps private things adds itself here, and to
 /// [`Databases::prepare`] when it also keeps things for the family.
 fn features() -> Vec<Furnish> {
-    vec![Arc::new(|home| Box::pin(async { Ok(hub_calendar::furnish(home, Audience::OnlyMe).await?) }))]
+    vec![
+        Arc::new(|home| Box::pin(async { Ok(hub_calendar::furnish(home, Audience::OnlyMe).await?) })),
+        Arc::new(|home| Box::pin(async move { Ok(hub_screens::furnish(&home).await?) })),
+    ]
 }
 
 impl Databases {
@@ -95,6 +98,7 @@ impl Databases {
         let vault = Vault::open(vault.pool(admin), &default_hub_name(), live.clone()).await?;
         let home = Home::open(home.pool(admin), &restore_points, live, To::Everyone).await?;
         hub_calendar::furnish(home.clone(), Audience::Family).await?;
+        hub_screens::furnish(&home).await?;
         Ok((vault, home, restore_points, files.pool(admin), messages.pool(admin)))
     }
 

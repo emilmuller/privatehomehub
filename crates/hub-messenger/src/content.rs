@@ -12,11 +12,19 @@ use crate::identity::Address;
 pub enum Content {
     Text(Text),
     /// Replaces the text of one's own earlier message.
-    Edit { message: Uuid, text: String },
+    Edit {
+        message: Uuid,
+        text: String,
+    },
     /// Removes one's own earlier message for everybody.
-    TakeBack { message: Uuid },
+    TakeBack {
+        message: Uuid,
+    },
     /// One reaction per person and message. `None` takes it away.
-    React { message: Uuid, emoji: Option<String> },
+    React {
+        message: Uuid,
+        emoji: Option<String>,
+    },
     /// Asks the others to take this person out of the chat, because nobody can do that to themselves.
     Leave,
     /// From a newer app.
@@ -80,14 +88,25 @@ impl Attachment {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
-    Renamed { title: String },
-    Added { who: Address, name: String },
-    Removed { who: Address, name: String },
+    Renamed {
+        title: String,
+    },
+    Added {
+        who: Address,
+        name: String,
+    },
+    Removed {
+        who: Address,
+        name: String,
+    },
     AiCame,
     AiWent,
     /// Somebody chose a new password after forgetting the old one, or somebody else pretends to be them. Comparing the
     /// safety number tells which.
-    NewKeys { who: Address, name: String },
+    NewKeys {
+        who: Address,
+        name: String,
+    },
     #[serde(other)]
     Unknown,
 }

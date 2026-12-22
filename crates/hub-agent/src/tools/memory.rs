@@ -34,8 +34,15 @@ impl Job for Remember {
             .await?;
         work.account.emit(AiEvent::MemoriesChanged);
         work.account.index_soon();
-        Ok(format!("Remembered as {id}").into())
+        Ok(format!("{REMEMBERED}{id}").into())
     }
+}
+
+const REMEMBERED: &str = "Remembered as ";
+
+/// The memory that an earlier result is about.
+pub fn remembered(output: &str) -> Option<Uuid> {
+    output.strip_prefix(REMEMBERED)?.parse().ok()
 }
 
 #[derive(Deserialize, JsonSchema)]

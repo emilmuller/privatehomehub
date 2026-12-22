@@ -118,7 +118,11 @@ async fn two_people_talk() {
     assert_eq!(anna.sees("a title", title).await, "Emil Müller");
 
     // Reactions, answers, edits, and taking something back.
-    let hello = emil.sees("it arrived", |view| view.chat(chat)?.messages.iter().find(|m| m.is_mine && m.number.is_some()).map(|m| m.id)).await;
+    let hello = emil
+        .sees("it arrived", |view| {
+            view.chat(chat)?.messages.iter().find(|m| m.is_mine && m.number.is_some()).map(|m| m.id)
+        })
+        .await;
     anna.chats.say(chat, Content::React { message: hello, emoji: Some("❤️".into()) }).unwrap();
     anna.chats.say(chat, Content::Text(Text { text: "Dinner?".into(), answers: Some(hello), files: vec![] })).unwrap();
     emil.chats.say(chat, Content::Edit { message: hello, text: "Hello Anna!".into() }).unwrap();
@@ -203,10 +207,8 @@ async fn a_group_and_people_who_come_and_go() {
     emil.chats.change(chat, Wish::Add(vec![leo.account])).unwrap();
     emil.chats.say(chat, "Welcome Leo").unwrap();
     leo.reads(chat, "Welcome Leo").await;
-    leo.sees("only new messages", |view| {
-        (!texts(view.chat(chat)?).contains(&"Only for Anna".into())).then_some(())
-    })
-    .await;
+    leo.sees("only new messages", |view| (!texts(view.chat(chat)?).contains(&"Only for Anna".into())).then_some(()))
+        .await;
     leo.chats.change(chat, Wish::Describe { title: "Camping".into(), emoji: "🏕️".into() }).unwrap();
     anna.sees("the new name", |view| (view.chat(chat)?.title == "Camping").then_some(())).await;
 
@@ -276,7 +278,8 @@ async fn devices_come_and_go() {
     emil.chats.say(chat, "For your next computer").unwrap();
     emil.sees("it on its way", |view| {
         view.chat(chat)?.messages.iter().find(|message| {
-            message.number.is_some() && matches!(&message.body, Body::Text { text, .. } if text == "For your next computer")
+            message.number.is_some()
+                && matches!(&message.body, Body::Text { text, .. } if text == "For your next computer")
         })?;
         Some(())
     })
@@ -321,7 +324,8 @@ async fn a_forgotten_password_means_new_keys() {
         (TestHub { config, running, folder }, link)
     };
     let (hub, link) = hub;
-    let anna = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("anna", "Anna", "a new password")).await.unwrap();
+    let anna =
+        FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("anna", "Anna", "a new password")).await.unwrap();
     let anna = Person::open(&anna, folder.path()).await;
     emil.sees("that Anna has new keys", |view| {
         events(view.chat(chat)?).iter().any(|event| matches!(event, Event::NewKeys { .. })).then_some(())
@@ -352,7 +356,8 @@ async fn model(owner: &Session, script: fn(&str) -> &'static str) -> Arc<Mutex<V
             json!({ "choices": [{ "delta": { "content": say } }] }),
             json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }),
         ];
-        let events = chunks.map(|chunk| Ok::<_, std::convert::Infallible>(sse::Event::default().data(chunk.to_string())));
+        let events =
+            chunks.map(|chunk| Ok::<_, std::convert::Infallible>(sse::Event::default().data(chunk.to_string())));
         sse::Sse::new(futures::stream::iter(events))
     };
     let app = Router::new().route("/v1/chat/completions", post(answer)).with_state(seen.clone());

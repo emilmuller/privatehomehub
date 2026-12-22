@@ -77,7 +77,10 @@ pub enum Task {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Wish {
-    Describe { title: String, emoji: String },
+    Describe {
+        title: String,
+        emoji: String,
+    },
     Add(Vec<Uuid>),
     Remove(Address),
     MakeAdmin(Address),
@@ -387,9 +390,7 @@ impl Core {
             }
             let leaving = self.row_mut(chat)?.leaving.clone();
             return match self.device.open(chat, letter.data.as_ref(), &leaving)? {
-                Opened::Changed { by, before } => {
-                    Ok(self.changed(chat, by, &before)?.map(|events| item(by, events)))
-                }
+                Opened::Changed { by, before } => Ok(self.changed(chat, by, &before)?.map(|events| item(by, events))),
                 Opened::Removed => Ok(None),
                 Opened::Message { .. } => Err(Error::Forged("a message in the clothes of a change")),
             };
@@ -493,7 +494,8 @@ impl Core {
                 member.identity = identity.clone();
             }
         }
-        let used = self.items.get(&chat).and_then(|items| items.values().last()).is_some_and(|item| item.at > row.renewed);
+        let used =
+            self.items.get(&chat).and_then(|items| items.values().last()).is_some_and(|item| item.at > row.renewed);
         let is_old = used && row.renewed + RENEW_AFTER < Timestamp::now();
         let has_new_state = state != row.state;
         let in_use: BTreeSet<Uuid> = hub.members.iter().flat_map(|member| member.devices.iter().copied()).collect();
@@ -581,7 +583,8 @@ impl Core {
             let role = if kind == ChatKind::Direct { MemberRole::Admin } else { MemberRole::Member };
             members.push(self.new_member(*account, role)?);
         }
-        if with_ai && let Some(ai) = self.contacts.iter().find(|contact| contact.is_ai() && contact.identity.is_some()) {
+        if with_ai && let Some(ai) = self.contacts.iter().find(|contact| contact.is_ai() && contact.identity.is_some())
+        {
             members.push(self.new_member(ai.account, MemberRole::Ai)?);
         }
         let state = ChatState { kind, title: title.trim().into(), emoji: emoji.into(), members };
@@ -791,7 +794,8 @@ impl Core {
             serde_json::from_slice(&copy).map_err(|_| Error::Forged("a copy that makes no sense"))?;
         let from = copy.certificate.address;
         let member = self.rows.get(chat).and_then(|row| row.state.member(from)).map(|member| &member.identity);
-        let contact = self.contacts.iter().find(|contact| contact.account == from.account && from.home == self.me().home);
+        let contact =
+            self.contacts.iter().find(|contact| contact.account == from.account && from.home == self.me().home);
         let identity = member
             .or(contact.and_then(|contact| contact.identity.as_ref()))
             .ok_or(Error::Forged("a copy from a stranger"))?;

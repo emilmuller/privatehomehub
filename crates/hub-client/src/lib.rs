@@ -16,6 +16,7 @@ mod error;
 mod events;
 mod files;
 mod hub;
+mod screens;
 mod session;
 
 pub use ai::Ai;

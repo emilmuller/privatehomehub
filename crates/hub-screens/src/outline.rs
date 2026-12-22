@@ -1,0 +1,126 @@
+//! What a screen looks like, in words. The AI cannot see what it made, so it reads this.
+
+use hub_protocol::screens::{Button, Form, Item, Look, Part};
+
+const MOST_ITEMS: usize = 8;
+
+pub fn outline(look: &Look) -> String {
+    let mut text = String::new();
+    parts(&look.parts, 0, &mut text);
+    if let Some(say) = &look.say {
+        text.push_str(&format!("[says for a moment: {say}]\n"));
+    }
+    if text.is_empty() { "(nothing)\n".into() } else { text }
+}
+
+fn line(text: &str, depth: usize, into: &mut String) {
+    into.push_str(&"  ".repeat(depth));
+    into.push_str(text);
+    into.push('\n');
+}
+
+fn parts(all: &[Part], depth: usize, into: &mut String) {
+    for part in all {
+        one(part, depth, into);
+    }
+}
+
+fn one(part: &Part, depth: usize, into: &mut String) {
+    let titled = |title: &Option<String>| title.as_ref().map(|title| format!(" “{title}”")).unwrap_or_default();
+    match part {
+        Part::Text { text, .. } | Part::Markdown { text } => line(text, depth, into),
+        Part::Row { parts: inside } => {
+            line("side by side:", depth, into);
+            parts(inside, depth + 1, into);
+        }
+        Part::Grid { parts: inside, .. } => {
+            line("grid:", depth, into);
+            parts(inside, depth + 1, into);
+        }
+        Part::Card { title, parts: inside, .. } => {
+            line(&format!("card{}:", titled(title)), depth, into);
+            parts(inside, depth + 1, into);
+        }
+        Part::List { items, title } => {
+            line(&format!("list{}, {} items:", titled(title), items.len()), depth, into);
+            list(items, depth + 1, into);
+        }
+        Part::Board { columns } => {
+            for column in columns {
+                line(&format!("column “{}”, {} items:", column.title, column.items.len()), depth, into);
+                list(&column.items, depth + 1, into);
+            }
+        }
+        Part::Table { columns, rows } => {
+            let titles: Vec<_> = columns.iter().map(|column| column.title.as_str()).collect();
+            line(&format!("table of {} rows: {}", rows.len(), titles.join(" | ")), depth, into);
+            for row in rows.iter().take(MOST_ITEMS) {
+                let cells: Vec<_> = row.cells.iter().map(|cell| cell.0.as_str()).collect();
+                line(&cells.join(" | "), depth + 1, into);
+            }
+        }
+        Part::Stat { label, value, note, .. } => {
+            line(&format!("{label}: {value}{}", titled(note)), depth, into);
+        }
+        Part::Progress { value, label, end, .. } => {
+            let percent = (value * 100.).round();
+            line(&format!("progress{}: {percent}%{}", titled(label), titled(end)), depth, into);
+        }
+        Part::Chart { kind, labels, series, .. } => {
+            line(&format!("{kind:?} chart with {} labels and {} series", labels.len(), series.len()), depth, into);
+        }
+        Part::Button(button) => line(&pressable(button), depth, into),
+        Part::Form(form) => line(&fields(form), depth, into),
+        Part::Tabs { options, value, .. } => {
+            let shown = |choice: &hub_protocol::screens::Choice| {
+                if choice.value == *value { format!("*{}*", choice.label) } else { choice.label.clone() }
+            };
+            line(&format!("tabs: {}", options.iter().map(shown).collect::<Vec<_>>().join(" | ")), depth, into);
+        }
+        Part::Search { value, .. } => line(&format!("search field “{value}”"), depth, into),
+        Part::Empty { title, text, button, .. } => {
+            let button = button.as_ref().map(pressable).unwrap_or_default();
+            line(&format!("nothing here: {title}{} {button}", titled(text)), depth, into);
+        }
+        Part::Divider => line("---", depth, into),
+        Part::Unknown => line("(unknown)", depth, into),
+    }
+}
+
+fn list(items: &[Item], depth: usize, into: &mut String) {
+    for item in items.iter().take(MOST_ITEMS) {
+        let mut words = match item.checked {
+            Some(true) => "[x] ".to_owned(),
+            Some(false) => "[ ] ".into(),
+            None => String::new(),
+        };
+        words.push_str(&item.title);
+        for more in [&item.text, &item.person, &item.end].into_iter().flatten() {
+            words.push_str(&format!(" · {more}"));
+        }
+        for tag in &item.tags {
+            words.push_str(&format!(" #{}", tag.text));
+        }
+        for button in &item.buttons {
+            words.push_str(&format!(" {}", pressable(button)));
+        }
+        line(&words, depth, into);
+    }
+    if items.len() > MOST_ITEMS {
+        line(&format!("… {} more", items.len() - MOST_ITEMS), depth, into);
+    }
+}
+
+fn pressable(button: &Button) -> String {
+    format!("({})", button.label)
+}
+
+fn fields(form: &Form) -> String {
+    let name = |field: &hub_protocol::screens::Field| match (field.label.as_str(), &field.placeholder) {
+        ("", Some(text)) => format!("[{text}]"),
+        ("", None) => format!("[{}]", field.name),
+        (label, _) => format!("[{label}]"),
+    };
+    let button = form.button.as_deref().unwrap_or("Add");
+    format!("form: {} ({button})", form.fields.iter().map(name).collect::<Vec<_>>().join(" "))
+}

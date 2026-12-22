@@ -26,6 +26,7 @@ use hub_home::{PrivateHomes, RestorePoints};
 use hub_live::Live;
 use hub_messages::Messages;
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
+use hub_screens::Screens;
 use hub_vault::VaultError;
 use hub_web::Gate;
 use jiff::SignedDuration;
@@ -146,6 +147,7 @@ impl Hub {
             files: files.clone(),
             backups: backups.clone(),
             calendars: Calendars::new(databases.home.clone(), databases.private_homes.clone()),
+            screens: Screens::new(databases.home.clone(), databases.private_homes.clone()),
             agents: agents.clone(),
             messages: messages.clone(),
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,

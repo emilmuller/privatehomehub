@@ -12,6 +12,7 @@ mod memory;
 mod page;
 mod past;
 mod schedule;
+mod screen;
 mod script;
 mod web;
 
@@ -201,6 +202,9 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<page::ReadPage>(),
         hidden::<page::SavePage>(),
         hidden::<page::RemovePage>(),
+        hidden::<screen::OpenScreen>(),
+        hidden::<screen::SaveScreen>(),
+        hidden::<screen::RemoveScreen>(),
         hidden::<past::SearchConversations>(),
         hidden::<past::ReadConversation>(),
         hidden::<web::WebFetch>(),
@@ -235,9 +239,11 @@ pub fn offered(account: &Account, talk: &Talk) -> impl Iterator<Item = &'static 
 pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_tidying = talk.shown.kind == ConversationKind::Tidying;
     // In a chat, a question is simply something to say.
+    let is_screen = tool.name().ends_with("_screen");
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
     tool.is_offered(talk)
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
+        && (!is_screen || screen::can_build(account, talk.shown.kind))
         && (!is_question || account.chat().is_none())
 }
 

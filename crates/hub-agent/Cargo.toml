@@ -17,6 +17,7 @@ hub-home.workspace = true
 hub-postgres.workspace = true
 hub-internet.workspace = true
 hub-protocol.workspace = true
+hub-screens.workspace = true
 hub-web.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true

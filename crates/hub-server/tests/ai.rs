@@ -8,17 +8,19 @@ use std::{
 };
 
 use axum::{Json, Router, extract::State, routing::post};
-use common::{TestHub, family, owner};
+use common::{TestHub, family, owner, refusal};
 use futures::{Stream, StreamExt};
 use hub_client::{
     Ai, Session,
     protocol::{
+        ProblemCode,
         ai::{
             AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, Content, ConversationDetails,
             ConversationKind, ConversationState, EntryBody, NewConversation, NewMessage, PageGoBack, PageName,
             WaitsFor,
         },
         apps::{Access, Allowed},
+        screens::{Act, Look, Part, Touch},
     },
 };
 use serde_json::{Value, json};
@@ -837,4 +839,98 @@ async fn other_ai_apps_use_the_hub_as_far_as_their_person_allows() {
     assert_eq!(greet("wrong").await.0, 401);
     let (status, text) = greet(&small.password).await;
     assert!(status == 200 && text.contains("\"2025-06-18\"") && text.contains("Private Home Hub"), "{text}");
+}
+
+/// The example that the AI reads has to work.
+fn shopping() -> String {
+    let guide = hub_screens::GUIDE;
+    guide.split_once("```js\n").unwrap().1.split_once("```").unwrap().0.into()
+}
+
+fn doing(action: &str, with: Value) -> Touch {
+    let doing = json!({ "action": action, "with": with });
+    Touch { act: Some(serde_json::from_value(doing).unwrap()), ..Touch::default() }
+}
+
+fn titles(look: &Look) -> Vec<(String, Option<bool>)> {
+    let lists =
+        look.parts.iter().filter_map(|part| if let Part::List { items, .. } = part { Some(items) } else { None });
+    lists.flatten().map(|item| (item.title.clone(), item.checked)).collect()
+}
+
+#[tokio::test]
+async fn it_builds_a_screen_that_everybody_has_at_once() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let made = "create table shopping (id uuid primary key default uuidv7(), name text not null, buyer text,
+        done boolean not null default false, done_at timestamptz, created_at timestamptz not null default now())";
+    let save = |code: String, trials: Value| {
+        json!({ "name": "Shopping", "place": "home", "icon": "shopping-cart", "about": "What to buy", "code": code,
+            "trials": trials, "why": "New" })
+    };
+    model(&emil, 100_000, move |seen| {
+        let results = seen.messages().iter().filter(|message| message["role"] == "tool").count();
+        match (seen.all().contains("only for me"), results) {
+            (true, 0) => call(
+                "save_screen",
+                json!({ "name": "Diary", "place": "private", "icon": "book", "about": "Mine", "why": "New",
+                    "code": "const view = () => [`${family_sql`select count(*)::int as n from shopping where not done`[0].n} to buy`]" }),
+            ),
+            (true, _) => say("Made it for you"),
+            (_, 0) => call(
+                "change_data",
+                json!({ "database": "home", "summary": "A shopping list",
+                    "statements": [made, "comment on table shopping is 'What to buy'"] }),
+            ),
+            (_, 1) => call("save_screen", save("const view = () => [list([{ titel: 'x' }]), nope()]".into(), json!([]))),
+            (_, 2) => call("save_screen", save(shopping(), json!([{ "action": "add", "input": { "name": "It's milk" } }]))),
+            _ => say("There it is"),
+        }
+    })
+    .await;
+    let mut changes = std::pin::pin!(anna.changes());
+
+    let chat = new_chat(&emil.ai()).await;
+    emil.ai().say(chat, "Make a shopping list").await.unwrap();
+    let results = results(&until_idle(&emil.ai(), chat).await);
+    assert!(results[1].1 && results[1].0.contains("nope"), "{results:?}");
+    let (seen, failed) = &results[2];
+    assert!(!failed && seen.contains("nothing here: Nothing to buy") && seen.contains("[ ] It's milk"), "{seen}");
+    assert!(!seen.contains("Please correct"), "{seen}");
+
+    // Anna's app hears of it, and what one of them does the other sees.
+    let heard = async {
+        while let Some(changed) = changes.next().await {
+            if changed.concerns(&["screens"]) {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), heard).await.unwrap();
+    let screens = anna.screens().await.unwrap();
+    assert_eq!((screens.len(), screens[0].name.as_str(), screens[0].private), (1, "Shopping", false));
+    let id = screens[0].id;
+    let look = anna.screen(id, &doing("add", json!({ "name": "'); drop table shopping; --" }))).await.unwrap();
+    assert_eq!(titles(&look), [("'); drop table shopping; --".to_owned(), Some(false))]);
+    let Part::List { items, .. } = &look.parts[1] else { panic!("{look:?}") };
+    let Some(Act::Run { with, .. }) = &items[0].check else { panic!("{look:?}") };
+    let look = emil.screen(id, &doing("tick", with.clone().into())).await.unwrap();
+    assert_eq!(titles(&look)[0].1, Some(true));
+    assert_eq!(emil.glances().await.unwrap().len(), 0, "nothing is left to buy");
+    emil.screen(id, &doing("add", json!({ "name": "Bread" }))).await.unwrap();
+    assert_eq!(anna.glances().await.unwrap()[&id].big, "1 to buy");
+    assert_eq!(refusal(anna.screen(id, &doing("nothing", json!({}))).await.unwrap_err()), ProblemCode::BadRequest);
+
+    // A private one can look at what the family shares, and nobody else has it.
+    let chat = new_chat(&emil.ai()).await;
+    emil.ai().say(chat, "One only for me").await.unwrap();
+    until_idle(&emil.ai(), chat).await;
+    let diary = emil.screens().await.unwrap().pop().unwrap();
+    assert!(diary.private && anna.screens().await.unwrap().len() == 1);
+    let look = emil.screen(diary.id, &Touch::default()).await.unwrap();
+    assert!(matches!(&look.parts[0], Part::Text { text, .. } if text == "1 to buy"), "{look:?}");
+    assert_eq!(refusal(anna.screen(diary.id, &Touch::default()).await.unwrap_err()), ProblemCode::NotFound);
+
+    anna.remove_screen(id).await.unwrap();
+    assert_eq!(emil.screens().await.unwrap().len(), 1);
 }
