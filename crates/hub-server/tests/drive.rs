@@ -139,3 +139,38 @@ async fn files_as_a_drive() {
     assert_eq!(drive.send("DELETE", "Only%20me/House", &[], b"").await.status(), StatusCode::NO_CONTENT);
     assert!(emil.trash().await.unwrap().iter().any(|file| file.name == "House"));
 }
+
+/// `litmus` checks servers against the standard, and `rclone` is what many people use to keep folders the same.
+#[tokio::test]
+#[ignore = "needs litmus and rclone"]
+async fn programs_of_others_accept_the_drive() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let app = emil.connect_app("rclone", allowed(Access::Write, true)).await.unwrap();
+    let address = format!("http://{}/files/", hub.running.apps_address);
+    let run = async |program: &str, arguments: &[&str]| {
+        let output = tokio::process::Command::new(program).args(arguments).output().await.unwrap();
+        let text = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
+        println!("{program} {arguments:?}\n{text}");
+        (output.status.success(), text)
+    };
+
+    let password = run("rclone", &["obscure", &app.password]).await.1;
+    let remote = |path: &str| {
+        let (user, password) = (&app.username, password.trim());
+        format!(":webdav,url='{address}',vendor=owncloud,user='{user}',pass='{password}':{path}")
+    };
+    let here = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(here.path().join("Taxes/2026 & before")).unwrap();
+    for (name, size) in [("Taxes/a.pdf", 10), ("Taxes/2026 & before/æøå #1.txt", 0), ("video.bin", 20_000_000)] {
+        std::fs::write(here.path().join(name), vec![7; size]).unwrap();
+    }
+    let (here, there) = (here.path().to_str().unwrap(), remote("For everyone/Backup"));
+    assert!(run("rclone", &["sync", here, &there]).await.0);
+    assert!(run("rclone", &["check", "--download", here, &there]).await.0);
+    let again = run("rclone", &["sync", "-v", here, &there]).await;
+    assert!(again.0 && again.1.contains("There was nothing to transfer"));
+
+    let (_, report) = run("litmus", &["-k", &format!("{address}For%20everyone/"), &app.username, &app.password]).await;
+    assert!(!report.contains("FAIL"));
+}

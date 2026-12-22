@@ -46,6 +46,8 @@ A feature that wants something to show adds a module to `crates/hub-test-home`.
 
 Open **Settings**, then **Connected apps**, in Private Home Hub, make a password for a program such as Thunderbird, and enter it there with the address you are shown. Calendar programs that speak CalDAV can also add and change events, if you let them. Each app may only do what you allow, and you can disconnect it at any time.
 
+Files and photos open as a normal network drive in Windows Explorer, Finder, file managers and apps that upload the photos of a phone (WebDAV). Explorer and Finder only accept an address that starts with `https://`.
+
 An AI app that speaks MCP only needs the address ending in `/mcp`. It opens a page with a code, which you type in under **Connected apps**.
 
 These addresses work on the computer that runs the hub. To use them on other devices, let something with a certificate lead there, for example `tailscale serve 7480`, and start the hub with `--apps-address https://<name>.ts.net`. An AI app that runs on somebody else's servers, such as Claude or ChatGPT on the web, can only reach an address that is open to the whole internet, for example with `tailscale funnel 7480`.

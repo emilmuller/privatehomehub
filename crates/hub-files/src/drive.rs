@@ -9,6 +9,7 @@ use std::{
     collections::{HashMap, HashSet},
     fmt,
     io::SeekFrom,
+    pin::Pin,
     sync::{Mutex, PoisonError},
     time::{Duration, SystemTime},
 };
@@ -17,7 +18,7 @@ use axum::{
     Router,
     body::Body,
     extract::{FromRef, Request, State},
-    http::{HeaderValue, header::CONTENT_SECURITY_POLICY},
+    http::{HeaderValue, StatusCode, header::CONTENT_SECURITY_POLICY},
     response::Response,
     routing::any,
 };
@@ -26,7 +27,7 @@ use dav_server::{
     DavConfig, DavMethodSet,
     davpath::DavPath,
     fs::{
-        DavDirEntry, DavFile, DavFileSystem, DavMetaData, FsError, FsFuture, FsResult, FsStream, OpenOptions,
+        DavDirEntry, DavFile, DavFileSystem, DavMetaData, DavProp, FsError, FsFuture, FsResult, FsStream, OpenOptions,
         ReadDirMeta,
     },
     ls::{DavLock, DavLockSystem, LsFuture},
@@ -74,9 +75,15 @@ async fn serve(State(files): State<Files>, app: OutsideApp, request: Request) ->
     }
     let locks = Locks { everyones: files.0.drive.locks_of(None), mine: files.0.drive.locks_of(Some(me.user_id)) };
     let viewer = files.viewer(me.user_id, me.person_id, false).await?;
+    let mut drive = Drive { files, me: viewer, private: me.private, notes: false };
+    drive.notes = match request.method().as_str() {
+        "PROPPATCH" => true,
+        "PROPFIND" => drive.has_notes().await?,
+        _ => false,
+    };
     let drive = DavConfig::new()
         .strip_prefix("/files")
-        .filesystem(Box::new(Drive { files, me: viewer, private: me.private }))
+        .filesystem(Box::new(drive))
         .locksystem(Box::new(locks))
         .principal(me.app_id.to_string())
         .methods(methods)
@@ -210,6 +217,9 @@ struct Drive {
     files: Files,
     me: Viewer,
     private: bool,
+    /// Whether the notes of programs matter in this request. Few programs make any, and looking for them once for
+    /// every file in a folder takes a while.
+    notes: bool,
 }
 
 impl Drive {
@@ -538,6 +548,62 @@ impl Drive {
         Ok(())
     }
 
+    async fn has_notes(&self) -> Result<bool> {
+        let any = "select exists (select from drive_notes n join items i on i.id = n.item where i.audience = any($1))";
+        Ok(sqlx::query_scalar(any).bind(self.me.audiences()).fetch_one(&self.files.0.pool).await?)
+    }
+
+    /// Every note is a property, set or taken away. Either all of it happens or nothing.
+    async fn change_notes(&self, path: &DavPath, changes: &[(bool, DavProp)]) -> Result<()> {
+        let item = self.thing(path).await?;
+        let mut tx = self.files.0.pool.begin().await?;
+        for (set, prop) in changes {
+            let (namespace, xml) = (prop.namespace.as_deref().unwrap_or_default(), prop.xml.as_deref());
+            let query = match set {
+                true => {
+                    "insert into drive_notes (item, namespace, name, xml) values ($1, $2, $3, $4)
+                     on conflict (item, namespace, name) do update set xml = excluded.xml"
+                }
+                false => "delete from drive_notes where item = $1 and namespace = $2 and name = $3 and $4 is not null",
+            };
+            let xml = xml.unwrap_or_default();
+            sqlx::query(query).bind(item).bind(namespace).bind(&prop.name).bind(xml).execute(&mut *tx).await?;
+        }
+        let many: bool = sqlx::query_scalar("select count(*) > 100 from drive_notes where item = $1")
+            .bind(item)
+            .fetch_one(&mut *tx)
+            .await?;
+        if many {
+            return Err(FilesError::NotAllowed("There are too many notes about this file"));
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn notes(&self, path: &DavPath, one: Option<&DavProp>) -> Result<Vec<DavProp>> {
+        let item = match self.find(path).await? {
+            Place::File(item) => item.id,
+            Place::Folder(Folder { inside: Inside::Folder(id), .. }, _) => id,
+            _ => return Ok(vec![]),
+        };
+        let notes: Vec<(String, String, Vec<u8>)> = sqlx::query_as(
+            "select namespace, name, xml from drive_notes
+             where item = $1 and ($2::text is null or (name = $2 and namespace = $3)) order by namespace, name",
+        )
+        .bind(item)
+        .bind(one.map(|prop| prop.name.as_str()))
+        .bind(one.map(|prop| prop.namespace.as_deref().unwrap_or_default()))
+        .fetch_all(&self.files.0.pool)
+        .await?;
+        let note = |(namespace, name, xml): (String, String, Vec<u8>)| DavProp {
+            name,
+            prefix: None,
+            namespace: (!namespace.is_empty()).then_some(namespace),
+            xml: Some(xml),
+        };
+        Ok(notes.into_iter().map(note).collect())
+    }
+
     async fn used(&self) -> Result<u64> {
         let used: i64 = sqlx::query_scalar("select coalesce(sum(len), 0)::bigint from blobs where audience = any($1)")
             .bind(self.tops().map(|(_, folder)| folder.audience).collect::<Vec<_>>())
@@ -624,7 +690,12 @@ impl DavFileSystem for Drive {
     }
 
     fn create_dir<'a>(&'a self, path: &'a DavPath) -> FsFuture<'a, ()> {
-        finish!(self.create_folder(path))
+        Box::pin(async move {
+            if self.find(path).await.is_ok() {
+                return Err(FsError::Exists);
+            }
+            finish!(self.create_folder(path)).await
+        })
     }
 
     fn remove_dir<'a>(&'a self, path: &'a DavPath) -> FsFuture<'a, ()> {
@@ -657,6 +728,32 @@ impl DavFileSystem for Drive {
 
     fn set_modified<'a>(&'a self, path: &'a DavPath, time: SystemTime) -> FsFuture<'a, ()> {
         Box::pin(async move { self.set_modified(path, time).await.map_err(refuse) })
+    }
+
+    fn have_props<'a>(&'a self, _: &'a DavPath) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+        Box::pin(std::future::ready(self.notes))
+    }
+
+    fn patch_props<'a>(
+        &'a self,
+        path: &'a DavPath,
+        changes: Vec<(bool, DavProp)>,
+    ) -> FsFuture<'a, Vec<(StatusCode, DavProp)>> {
+        Box::pin(async move {
+            self.change_notes(path, &changes).await.map_err(refuse)?;
+            Ok(changes.into_iter().map(|(_, prop)| (StatusCode::OK, prop)).collect())
+        })
+    }
+
+    fn get_props<'a>(&'a self, path: &'a DavPath, _: bool) -> FsFuture<'a, Vec<DavProp>> {
+        Box::pin(async move { self.notes(path, None).await.map_err(refuse) })
+    }
+
+    fn get_prop<'a>(&'a self, path: &'a DavPath, prop: DavProp) -> FsFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            let found = self.notes(path, Some(&prop)).await.map_err(refuse)?;
+            found.into_iter().next().and_then(|prop| prop.xml).ok_or(FsError::NotFound)
+        })
     }
 
     fn get_quota(&self) -> FsFuture<'_, (u64, Option<u64>)> {
