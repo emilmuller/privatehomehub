@@ -1,11 +1,14 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, ClickEvent, Context, Entity, Pixels, SharedString, Window, div, px};
-use hub_app::{Account, HomeLocation, Section, go_to, go_to_screen};
-use hub_client::protocol::Role;
+use gpui_kit::{
+    AnyElement, AnyView, App, ClickEvent, Context, ElementId, Entity, Pixels, SharedString, Window, div, px,
+};
+use hub_app::{Account, HomeLocation, Loaded, Section, go_to, go_to_screen};
+use hub_client::protocol::{PersonSummary, Role};
 use hub_screens_ui::Screens;
 use hub_ui::{ActiveStyle, Icon, StyledText, Tile, motion::Rise, nav_width, outlook};
 use jiff::ZonedDateTime;
 
+use super::people::{PEOPLE, TOPICS};
 use crate::{locate, shell::SECTIONS};
 
 pub const HOME: Section =
@@ -21,6 +24,7 @@ const TILE: Pixels = px(200.);
 pub struct Home {
     glances: Vec<(Section, AnyView)>,
     screens: Entity<Screens>,
+    people: Loaded<Vec<PersonSummary>>,
 }
 
 impl Home {
@@ -34,7 +38,8 @@ impl Home {
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         let screens = Screens::all(cx);
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
-        Self { glances, screens }
+        Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
+        Self { glances, screens, people: Loaded::Loading }
     }
 
     fn greeting(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -70,54 +75,54 @@ impl Home {
         )
     }
 
-    /// The one thing to know about each screen that the AI made, if it has one. There may be many of them, so they are
-    /// small and leave the house in view.
-    fn made(&self, window: &Window, cx: &Context<Self>) -> Option<impl IntoElement> {
-        let style = cx.style();
-        let glances = self.screens.read(cx).glances();
-        if glances.is_empty() {
-            return None;
+    /// Small things to know or to do. There may be many of them, so they leave the house in view.
+    fn notes(&self, window: &Window, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let mut notes = Vec::new();
+        // The hub works without it, but much of what it says about the day only fits once it knows.
+        let nobody_said = *cx.global::<HomeLocation>() == HomeLocation::Nowhere;
+        if nobody_said && cx.global::<Account>().me.role == Role::Owner {
+            let ask = |_: &ClickEvent, window: &mut Window, cx: &mut App| locate::ask(window, cx);
+            notes.push(note("locate", Icon::Place, "Where is home?", "For the sun and the holidays", ask, cx));
         }
-        let notes = glances.into_iter().enumerate().map(|(turn, (screen, glance))| {
+        if self.people.ready().is_some_and(|people| people.len() == 1) {
+            let invite = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(PEOPLE.id, cx);
+            notes.push(note("invite", Icon::PersonAdd, "Invite the others", "Only you so far", invite, cx));
+        }
+        // The one thing to know about each screen that the AI made, if it has one.
+        for (screen, glance) in self.screens.read(cx).glances() {
             let id = screen.id;
             let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to_screen(id, cx);
-            let note = Tile::new(("screen", id.as_u64_pair().1), format!("Open {}", screen.name), open)
-                .slim()
-                .child(
-                    hub_screens_ui::icon(&screen.icon).size(px(16.)).flex_none().text_color(style.colors.accent_text),
-                )
-                .child(div().text_strong(&style).whitespace_nowrap().child(glance.big.clone()))
-                .child(div().max_w(px(170.)).text_caption(&style).truncate().child(glance.small.clone()));
-            div().child(note).rise(("note", turn), turn + 3)
-        });
+            let icon = hub_screens_ui::icon(&screen.icon);
+            let (big, small) = (glance.big.clone(), glance.small.clone());
+            notes.push(note(("screen", id.as_u64_pair().1), icon, big, small, open, cx));
+        }
         // Next to the roof. In a low window they only get one row.
         let beside = window.viewport_size().height > px(700.);
-        Some(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(10.))
-                .when(beside, |this| this.max_w(px(420.)))
-                .children(notes.collect::<Vec<_>>()),
-        )
+        let notes: Vec<_> = notes
+            .into_iter()
+            .enumerate()
+            .map(|(turn, note)| div().child(note).rise(("note", turn), turn + 3))
+            .collect();
+        (!notes.is_empty())
+            .then(|| div().flex().flex_wrap().gap(px(10.)).when(beside, |this| this.max_w(px(420.))).children(notes))
     }
+}
 
-    /// The hub works without it, but much of what it says about the day only fits once it knows.
-    fn asks_where(&self, turn: usize, cx: &Context<Self>) -> Option<AnyElement> {
-        let style = cx.style();
-        let nobody_said = *cx.global::<HomeLocation>() == HomeLocation::Nowhere;
-        (nobody_said && cx.global::<Account>().me.role == Role::Owner).then(|| {
-            place(
-                turn,
-                Tile::new("locate", "Say where home is", |_, window, cx| locate::ask(window, cx))
-                    .child(tile_name(Icon::Place, "Your home", cx))
-                    .child(div().text_subtitle(&style).child("Where is home?"))
-                    .child(
-                        div().pt(px(6.)).text_caption(&style).child("So that the sun sets here when it does outside"),
-                    ),
-            )
-        })
-    }
+fn note(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    big: impl Into<SharedString>,
+    small: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Tile {
+    let style = cx.style();
+    let (big, small) = (big.into(), small.into());
+    Tile::new(id, format!("{big}. {small}"), on_click)
+        .slim()
+        .child(icon.size(px(16.)).flex_none().text_color(style.colors.accent_text))
+        .child(div().text_strong(&style).whitespace_nowrap().child(big))
+        .child(div().max_w(px(180.)).text_caption(&style).truncate().child(small))
 }
 
 /// Where a tile stands, and when it appears.
@@ -150,8 +155,7 @@ fn tile_name(icon: Icon, name: impl Into<SharedString>, cx: &App) -> impl IntoEl
 
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut tiles: Vec<_> = self.glances.iter().enumerate().map(|(i, glance)| self.tile(i, glance, cx)).collect();
-        tiles.extend(self.asks_where(tiles.len(), cx));
+        let tiles: Vec<_> = self.glances.iter().enumerate().map(|(i, glance)| self.tile(i, glance, cx)).collect();
         let width = window.viewport_size().width - nav_width(window, cx) - EDGE * 2.;
         div().id("home").size_full().overflow_y_scroll().child(
             div()
@@ -163,14 +167,7 @@ impl Render for Home {
                 .px(EDGE)
                 .pt(px(24.))
                 .pb(px(32.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(22.))
-                        .child(self.greeting(cx))
-                        .children(self.made(window, cx)),
-                )
+                .child(div().flex().flex_col().gap(px(22.)).child(self.greeting(cx)).children(self.notes(window, cx)))
                 .child(rows(tiles, width)),
         )
     }
