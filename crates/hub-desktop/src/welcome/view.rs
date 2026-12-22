@@ -1,17 +1,17 @@
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use gpui_kit::component::input::InputContentType;
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, AnyElement, Context, Div, Pixels, SharedString, Window, div, px, relative};
 use hub_client::{Hub, protocol::LinkPurpose};
 use hub_ui::{
-    ActiveStyle, Button, Field, Icon, Kind, Link, Notice, StyledText, TitleBar, Tone, glass, logo,
+    ActiveStyle, Avatar, Button, Field, Icon, Kind, Link, Notice, Portrait, StyledText, TitleBar, Tone, glass, logo,
     motion::{ARRIVE, Rise},
-    progress_ring,
+    progress_ring, switch,
 };
 
 use super::{Ask, Step, Strength, Welcome};
-use crate::{NAME, hub_details::hub_details};
+use crate::{NAME, hub_details::hub_details, remember::Known};
 
 impl Render for Welcome {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -20,15 +20,22 @@ impl Render for Welcome {
         if matches!(self.step, Step::Looking) {
             return view.child(looking(cx));
         }
+        let back = (!self.before.is_empty() && !self.busy).then(|| {
+            div().absolute().top(px(14.)).left(px(14.)).child(
+                Button::icon_only("back", Icon::Back, "Back")
+                    .kind(Kind::Subtle)
+                    .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
+            )
+        });
         let page = self
             .page(cx)
             .id("form")
             .min_h_0()
             .overflow_y_scroll()
             .px(px(36.))
-            .pt(px(36.))
+            .pt(if back.is_some() { px(60.) } else { px(36.) })
             .pb(px(28.))
-            .rise(self.page_name(), 1);
+            .rise((self.page_name(), self.before.len()), 1);
         view.child(
             div()
                 .flex()
@@ -51,6 +58,7 @@ impl Render for Welcome {
                         .mx_auto()
                         .child(glass(RADIUS))
                         .child(page)
+                        .children(back)
                         .children(self.hub().map(|hub| self.hub_chip(hub, cx)))
                         .rise_for(ARRIVE, 16., "panel", 0),
                 ),
@@ -75,6 +83,7 @@ impl Welcome {
         match self.step {
             Step::Looking => "looking",
             Step::Unreachable(_) => "unreachable",
+            Step::Who => "who",
             Step::Find => "find",
             Step::SetUp { .. } => "set-up",
             Step::Account { .. } => "account",
@@ -86,6 +95,7 @@ impl Welcome {
         match &self.step {
             Step::Looking => div(),
             Step::Unreachable(_) => self.unreachable(cx),
+            Step::Who => self.who_is_here(cx),
             Step::Find => self.find(cx),
             Step::SetUp { .. } => self.set_up(cx),
             Step::Account { hub, details, .. } => {
@@ -109,8 +119,66 @@ impl Welcome {
                 };
                 self.account(details.purpose, title, text, cx)
             }
-            Step::SignIn { hub } => self.sign_in(hub.info().name.clone(), cx),
+            Step::SignIn { hub, who } => self.sign_in(hub.info().name.clone(), who.as_ref(), cx),
         }
+    }
+
+    /// Everybody who uses this computer. One click, and a password for whoever wants to be asked for it.
+    fn who_is_here(&self, cx: &mut Context<Self>) -> Div {
+        let homes: HashSet<_> = self.people.iter().map(|known| known.person.hub.key).collect();
+        let portraits = self.people.iter().enumerate().map(|(index, known)| {
+            let person = &known.person;
+            let namesake = |other: &&Known| other.person.first_name() == person.first_name();
+            let call = if self.people.iter().filter(namesake).count() > 1 { &person.name } else { person.first_name() };
+            let comes = self.busy && self.who.as_ref().is_some_and(|who| who.person.is_same(person));
+            Portrait::new(
+                ("person", index),
+                person.name.clone(),
+                call.to_owned(),
+                cx.listener(move |this, _, window, cx| {
+                    if !this.busy {
+                        this.let_in(this.people[index].clone(), window, cx);
+                    }
+                }),
+            )
+            .locked(!known.is_open())
+            .busy(comes)
+            .when(homes.len() > 1, |this| this.note(person.hub.name.clone()))
+            .when(self.tidying, |this| {
+                this.on_remove(cx.listener(move |this, _, window, cx| this.remove(index, window, cx)))
+            })
+            .into_any_element()
+        });
+        let somebody = Portrait::empty(
+            "somebody",
+            "Somebody else",
+            cx.listener(|this, _, window, cx| {
+                if !this.busy {
+                    this.let_somebody_in(window, cx);
+                }
+            }),
+        );
+        let portraits: Vec<_> =
+            portraits.chain((!self.tidying).then(|| somebody.into_any_element())).enumerate().collect();
+        let (title, text) = if self.tidying {
+            ("Who left?", "Click somebody to take them off this computer. Their account stays on the hub.")
+        } else {
+            ("Who's here?", "Everybody has their own place at home.")
+        };
+        column()
+            .child(heading(title, text, cx))
+            .children(self.notice())
+            .child(div().flex().flex_wrap().gap_x(px(14.)).gap_y(px(8.)).children(
+                portraits.into_iter().map(|(turn, portrait)| div().child(portrait).rise(("portrait", turn), turn + 2)),
+            ))
+            .child(Link::new(
+                "tidy",
+                if self.tidying { "Done" } else { "Remove somebody" },
+                cx.listener(|this, _, _, cx| {
+                    this.tidying = !this.tidying;
+                    cx.notify();
+                }),
+            ))
     }
 
     fn unreachable(&self, cx: &mut Context<Self>) -> Div {
@@ -185,6 +253,7 @@ impl Welcome {
                     )
                     .children(self.strength.filter(|_| self.trouble.is_none()).map(|strength| meter(strength, cx))),
             )
+            .children(self.stay(cx))
             .child(self.go_on(action, cx))
             .child(
                 div()
@@ -193,17 +262,49 @@ impl Welcome {
             )
     }
 
-    fn sign_in(&self, home: String, cx: &mut Context<Self>) -> Div {
+    fn sign_in(&self, home: String, who: Option<&Known>, cx: &mut Context<Self>) -> Div {
+        let top = match who {
+            Some(Known { person, .. }) => {
+                div().flex().flex_col().gap(px(16.)).child(Avatar::new(person.name.clone()).size(px(72.))).child(
+                    heading(
+                        format!("Welcome back, {}", person.first_name()),
+                        format!("Your password opens {home}."),
+                        cx,
+                    ),
+                )
+            }
+            None if self.people.is_empty() => heading("Welcome back", format!("Sign in to {home}."), cx),
+            None => heading("Hello there", format!("Sign in to {home}."), cx),
+        };
+        // Whoever shares this computer finds both on the page before this one.
+        let other = match who {
+            Some(_) if self.is_shared() => None,
+            Some(_) => Some(Link::new(
+                "somebody",
+                "Somebody else",
+                cx.listener(|this, _, window, cx| this.let_somebody_in(window, cx)),
+            )),
+            None => Some(Link::new(
+                "another",
+                "I have an invitation",
+                cx.listener(|this, _, window, cx| this.use_another_hub(window, cx)),
+            )),
+        };
         column()
-            .child(heading("Welcome back", format!("Sign in to {home}."), cx))
+            .child(top)
             .children(self.notice())
-            .child(self.field(Ask::Username, "Username").icon(Icon::Person).content_type(InputContentType::Username))
+            .when(who.is_none(), |this| {
+                this.child(
+                    self.field(Ask::Username, "Username").icon(Icon::Person).content_type(InputContentType::Username),
+                )
+            })
             .child(
                 self.field(Ask::Password, "Password")
                     .icon(Icon::Lock)
                     .password()
                     .content_type(InputContentType::Password),
             )
+            .children(self.stay(cx))
             .child(self.go_on("Sign in", cx))
             .child(
                 div()
@@ -217,13 +318,7 @@ impl Welcome {
                             cx.notify();
                         }),
                     ))
-                    .child(Link::new(
-                        "another",
-                        "I have an invitation",
-                        cx.listener(|this, _, window, cx| {
-                            this.use_another_hub(window, cx);
-                        }),
-                    )),
+                    .children(other),
             )
             .when(self.shows_help, |this| {
                 let command = "homehub-server recover USERNAME";
@@ -239,6 +334,19 @@ impl Welcome {
                         ),
                 )
             })
+    }
+
+    /// A question that only comes up when somebody else uses this computer too.
+    fn stay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let toggle = cx.listener(|this, stays: &bool, _, cx| {
+            this.stays = *stays;
+            cx.notify();
+        });
+        self.is_shared().then(|| {
+            switch("stay", "Let me in without it next time", self.stays, cx, move |stays, window, cx| {
+                toggle(&stays, window, cx);
+            })
+        })
     }
 
     fn field(&self, ask: Ask, label: &'static str) -> Field {
@@ -315,7 +423,7 @@ fn column() -> Div {
     div().flex().flex_col().gap(px(18.))
 }
 
-fn heading(title: impl Into<SharedString>, text: impl Into<SharedString>, cx: &Context<Welcome>) -> impl IntoElement {
+fn heading(title: impl Into<SharedString>, text: impl Into<SharedString>, cx: &Context<Welcome>) -> Div {
     let style = cx.style();
     div()
         .flex()

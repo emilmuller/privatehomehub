@@ -66,6 +66,8 @@ pub fn dialog_buttons(
         .items_center()
         .gap(px(8.))
         .pt(px(8.))
+        // The main button has a glow, which the dialog would cut off.
+        .pb(px(4.))
         .children(aside)
         .child(gpui_kit::div().flex_1())
         .children(pair)

@@ -20,9 +20,11 @@ mod glass;
 mod house;
 mod icon;
 mod light;
+mod menu;
 pub mod motion;
 mod page;
 mod parts;
+mod people;
 mod region;
 mod style;
 mod window;
@@ -35,10 +37,10 @@ pub use glass::glass;
 pub use house::{Backdrop, Place, Sky};
 pub use icon::{Assets, Icon, logo};
 pub use light::{Light, glow, shine};
+pub use menu::{MenuItem, menu};
 pub use page::{PAGE_WIDTH, page, row};
-pub use parts::{
-    Avatar, Card, NavItem, Navigation, Notice, Tile, Tone, colors_of, details_row, progress_ring, progress_ring_on,
-};
+pub use parts::{Card, NavItem, Navigation, Notice, Tile, Tone, details_row, progress_ring, progress_ring_on};
+pub use people::{Avatar, Portrait, Profile, colors_of};
 pub use region::{Region, region};
 pub use style::{
     ActiveStyle, Appearance, Colors, Metrics, Platform, Style, StyledText, home_place, outlook, set_place,

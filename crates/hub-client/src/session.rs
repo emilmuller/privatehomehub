@@ -27,7 +27,7 @@ struct Inner {
     nonce: Mutex<String>,
 }
 
-/// What an app stores to stay signed in. Contains secrets, so it belongs in the system's credential store.
+/// What an app stores about a user of this device. Contains secrets, so it belongs in the system's credential store.
 ///
 /// Kept small: Windows allows 2560 bytes.
 #[derive(Clone, Serialize, Deserialize)]
@@ -35,8 +35,15 @@ pub struct SavedSession {
     addresses: Vec<String>,
     hub_key: HubKey,
     username: String,
-    token: String,
+    /// By this the hub recognises the device when the same user signs in again.
     device_key: Bytes,
+    /// Missing when it takes the password to get in.
+    open: Option<Open>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Open {
+    token: String,
     account_key: Bytes,
 }
 
@@ -47,6 +54,20 @@ impl SavedSession {
 
     pub fn address(&self) -> Option<&str> {
         self.addresses.first().map(String::as_str)
+    }
+
+    /// Whether it gets in without the password.
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// Leaves out everything that gets in without the password.
+    pub fn locked(self) -> Self {
+        Self { open: None, ..self }
+    }
+
+    pub(crate) fn device_key(&self) -> Result<DeviceKey, Error> {
+        DeviceKey::from_bytes(&self.device_key.0).map_err(|_| Error::Protocol)
     }
 }
 
@@ -68,20 +89,22 @@ impl Session {
             addresses: inner.hub.addresses.iter().take(6).cloned().collect(),
             hub_key: inner.hub.key,
             username: inner.username.clone(),
-            token: inner.token.clone(),
             device_key: inner.device_key.as_bytes().to_vec().into(),
-            account_key: inner.account_key.as_bytes().to_vec().into(),
+            open: Some(Open { token: inner.token.clone(), account_key: inner.account_key.as_bytes().to_vec().into() }),
         }
     }
 
     /// Reaches the hub again. The next request shows whether it still accepts this device.
+    ///
+    /// Only for what [is open](SavedSession::is_open). Otherwise see [`Hub::sign_in_again`].
     pub async fn restore(saved: SavedSession) -> Result<Self, Error> {
-        let device_key = DeviceKey::from_bytes(&saved.device_key.0).map_err(|_| Error::Protocol)?;
-        let account_key = AccountKey::from_bytes(&saved.account_key.0).map_err(|_| Error::Protocol)?;
+        let device_key = saved.device_key()?;
+        let open = saved.open.ok_or(Error::Protocol)?;
+        let account_key = AccountKey::from_bytes(&open.account_key.0).map_err(|_| Error::Protocol)?;
         let hub = Hub::reach(saved.addresses, saved.hub_key).await?;
         Ok(Self(Arc::new(Inner {
             hub,
-            token: saved.token,
+            token: open.token,
             device_key,
             account_key,
             username: saved.username,
@@ -91,6 +114,10 @@ impl Session {
 
     pub fn hub(&self) -> &Hub {
         &self.0.hub
+    }
+
+    pub fn username(&self) -> &str {
+        &self.0.username
     }
 
     /// The root of this user's end-to-end encryption.

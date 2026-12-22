@@ -4,6 +4,7 @@ mod desktop;
 mod hub_details;
 mod pages;
 mod remember;
+mod share;
 mod shell;
 mod welcome;
 

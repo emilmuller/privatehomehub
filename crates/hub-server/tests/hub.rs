@@ -41,6 +41,15 @@ async fn setting_up_signing_in_and_inviting() {
     let devices = second.devices().await.unwrap();
     assert_eq!((devices.len(), devices.iter().filter(|d| d.current).count()), (2, 1));
 
+    // Without its session the second device needs the password, and is still the same device after that.
+    let locked = second.save().locked();
+    assert!(!locked.is_open() && Session::restore(locked.clone()).await.is_err());
+    assert!(matches!(found.sign_in_again(&locked, "wrong horse").await, Err(Error::WrongPassword)));
+    let again = found.sign_in_again(&locked, "correct horse").await.unwrap();
+    assert!(second.me().await.unwrap_err().is_signed_out());
+    assert_eq!(again.devices().await.unwrap().len(), 2);
+    let second = again;
+
     // Anna is a person first and gets an account later.
     let anna = first.add_person("Anna").await.unwrap();
     let link: HubLink = first.invite(anna.id).await.unwrap().link.parse().unwrap();

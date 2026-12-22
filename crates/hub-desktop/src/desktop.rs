@@ -1,14 +1,16 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Animation, AnimationExt, AnyView, Context, Entity, SharedString, StyleRefinement, Subscription, Window, div,
-};
+use gpui_kit::{Animation, AnimationExt, AnyView, Context, Entity, StyleRefinement, Subscription, Task, Window, div};
 use hub_app::{Account, SignedOut, online};
 use hub_ui::{
     ActiveStyle, Backdrop, Style, StyledText,
     motion::{PAGE, settle},
 };
 
-use crate::{remember, shell::Shell, welcome::Welcome};
+use crate::{
+    remember::{self, Person},
+    shell::Shell,
+    welcome::{Arrival, Welcome},
+};
 
 /// The window. Shows the way in, and after that the hub itself, in front of the house.
 pub struct Desktop {
@@ -27,7 +29,12 @@ enum Stage {
 /// What the way in and the hub itself tell the window.
 pub enum Going {
     Inside(Account),
+    /// Out of the hub, and next time with the password again.
     Out,
+    /// Somebody who used this computer before takes over.
+    To(Person),
+    /// Somebody new to this computer takes over.
+    ToSomebody,
 }
 
 impl Desktop {
@@ -36,10 +43,11 @@ impl Desktop {
         subscriptions.push(cx.observe_global_in::<SignedOut>(window, |this, window, cx| {
             let signed_out = std::mem::take(&mut cx.global_mut::<SignedOut>().0);
             if signed_out && matches!(this.stage, Stage::Inside(_)) {
-                this.leave(Some("You were signed out on this device.".into()), window, cx);
+                let ready = remember::lock(&Account::session(cx), cx);
+                this.leave(Arrival::SignedOut(Some("You were signed out on this device.".into())), ready, window, cx);
             }
         }));
-        let welcome = cx.new(|cx| Welcome::new(window, cx));
+        let welcome = cx.new(|cx| Welcome::new(Arrival::Start, Task::ready(()), window, cx));
         cx.subscribe_in(&welcome, window, Self::go).detach();
         let backdrop = cx.new(|cx| Backdrop::new(false, window, cx));
         Self { backdrop, stage: Stage::Welcome(welcome), behind_us: None, _subscriptions: subscriptions }
@@ -67,23 +75,43 @@ impl Desktop {
                 cx.notify();
             }
             Going::Out => {
-                let session = Account::session(cx);
-                // The hub forgets this device. Without a connection it still may not be used again from here.
-                online(cx, async move {
-                    if let Err(error) = session.sign_out().await {
-                        tracing::warn!(%error, "the hub did not hear that this device signed out");
-                    }
-                })
-                .detach();
-                self.leave(None, window, cx);
+                let ready = Self::sign_out(cx);
+                self.leave(Arrival::SignedOut(None), ready, window, cx);
+            }
+            Going::To(person) => {
+                let ready = Self::step_aside(cx);
+                self.leave(Arrival::Person(person.clone()), ready, window, cx);
+            }
+            Going::ToSomebody => {
+                let hub = Account::session(cx).hub().clone();
+                let ready = Self::step_aside(cx);
+                self.leave(Arrival::Somebody(hub), ready, window, cx);
             }
         }
     }
 
-    fn leave(&mut self, reason: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Makes room for somebody else. Whoever wants to be asked for their password is signed out.
+    fn step_aside(cx: &Context<Self>) -> Task<()> {
+        if remember::stays(&Account::session(cx)) == Some(true) { Task::ready(()) } else { Self::sign_out(cx) }
+    }
+
+    fn sign_out(cx: &Context<Self>) -> Task<()> {
+        let session = Account::session(cx);
+        let locked = remember::lock(&session, cx);
+        // The hub forgets this device. Without a connection it still may not be used again from here.
+        online(cx, async move {
+            if let Err(error) = session.sign_out().await {
+                tracing::warn!(%error, "the hub did not hear that this device signed out");
+            }
+        })
+        .detach();
+        locked
+    }
+
+    /// Back to the door. `ready` is done when whoever leaves has put their things away.
+    fn leave(&mut self, arrival: Arrival, ready: Task<()>, window: &mut Window, cx: &mut Context<Self>) {
         Account::leave(cx);
-        remember::forget_session(cx).detach();
-        let welcome = cx.new(|cx| Welcome::signed_out(reason, window, cx));
+        let welcome = cx.new(|cx| Welcome::new(arrival, ready, window, cx));
         cx.subscribe_in(&welcome, window, Self::go).detach();
         self.stage = Stage::Welcome(welcome);
         self.backdrop.update(cx, |backdrop, cx| {

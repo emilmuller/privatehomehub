@@ -383,6 +383,12 @@ impl Vault {
 }
 
 async fn sign_in(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, device: NewDevice<'_>) -> Result<String> {
+    // Signing in again on the same device takes the place of the last time.
+    sqlx::query("delete from devices where user_id = $1 and key_thumbprint = $2")
+        .bind(user_id)
+        .bind(device.key.thumbprint().as_slice())
+        .execute(&mut **tx)
+        .await?;
     let token = new_secret();
     sqlx::query(
         "insert into devices (user_id, name, platform, key_thumbprint, token_hash) values ($1, $2, $3, $4, $5)",
