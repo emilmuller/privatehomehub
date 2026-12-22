@@ -119,7 +119,10 @@ async fn shopping_list(world: &mut World) -> anyhow::Result<()> {
 const CHORES: &str = "
     create table chores (id uuid primary key default uuidv7(), title text not null, done boolean not null default false);
     comment on table chores is 'What has to be done in the house';
-    insert into chores (title, done) select 'Chore number ' || n, n % 3 = 0 from generate_series(1, 40) n;
+    insert into chores (title, done)
+        select job || ' the ' || room, row_number() over (order by room, job) % 3 = 0
+        from unnest(array['Dust', 'Vacuum', 'Air', 'Tidy up', 'Clean the windows in']) job,
+            unnest(array['kitchen', 'hallway', 'bathroom', 'living room', 'office', 'attic', 'basement', 'guest room']) room;
     insert into chores (title) values ('Clean the gutters'), ('Paint the shed');";
 
 async fn extends_a_table(world: &mut World) -> anyhow::Result<()> {
@@ -535,8 +538,7 @@ async fn undoes_its_change(world: &mut World) -> anyhow::Result<()> {
     let answer = world.say(chat, "hmm no, that was a mistake, I want them back").await?;
     let tables = world.home_tables().await?;
     let chores = tables.get("public.chores").cloned().unwrap_or_default();
-    let done =
-        chores.iter().filter(|chore| chore["done"] == true && chore.to_string().contains("Chore number")).count();
+    let done = chores.iter().filter(|chore| chore["done"] == true && chore.to_string().contains(" the ")).count();
     world.check_saw("they are back", done == 13, format!("{done} of 13, {} in all; {answer}", chores.len()));
     world
         .judge(
