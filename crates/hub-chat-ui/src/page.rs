@@ -598,7 +598,7 @@ impl Render for Assistant {
                         .justify_center()
                         .opacity(calm)
                         .child(shine(glow::amber(), px(460.), if style.dark { 0.10 } else { 0.16 }))
-                        .child(shine(glow::violet(), px(420.), if style.dark { 0.12 } else { 0.12 })),
+                        .child(shine(glow::violet(), px(420.), 0.12)),
                 )
             })
             .child(header)

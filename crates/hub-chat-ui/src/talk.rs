@@ -27,6 +27,8 @@ pub enum Row {
         number: usize,
         steps: Vec<Step>,
     },
+    /// A screen that the AI built and that is in the app now.
+    Built(Built),
     /// The AI needs somebody before it can go on.
     Wait(Call),
     /// Something happened that made the AI go on by itself.
@@ -37,6 +39,26 @@ pub enum Row {
     /// The AI only remembers a summary of what is above.
     Shortened,
     Problem(SharedString),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Built {
+    pub name: SharedString,
+    pub is_for_all: bool,
+    /// Whether it was there before.
+    pub is_changed: bool,
+}
+
+impl Built {
+    fn of(tool: &str, input: &Value) -> Option<Self> {
+        let text = |name: &str| input[name].as_str().map(str::trim).filter(|text| !text.is_empty());
+        (tool == "save_screen").then_some(())?;
+        Some(Self {
+            name: text("rename_to").or(text("name"))?.to_owned().into(),
+            is_for_all: text("place") != Some("private"),
+            is_changed: text("code").is_none(),
+        })
+    }
 }
 
 impl Row {
@@ -72,6 +94,7 @@ pub struct Step {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepKind {
+    Screen,
     Thinking,
     Data,
     Web,
@@ -94,7 +117,7 @@ enum Piece {
     Person(Said),
     Thought(SharedString),
     Text(SharedString),
-    Call { id: String, kind: StepKind, title: SharedString, input: SharedString },
+    Call { id: String, kind: StepKind, title: SharedString, input: SharedString, built: Option<Built> },
     Notice(SharedString),
     Interrupted,
     Shortened,
@@ -218,10 +241,13 @@ impl Talk {
         let mut rows = Rows::default();
         for piece in &self.pieces {
             match piece {
-                Piece::Person(said) => rows.push(Row::Person(said.clone())),
+                Piece::Person(said) => {
+                    rows.show_built();
+                    rows.push(Row::Person(said.clone()));
+                }
                 Piece::Thought(text) => rows.step(thought(text.clone(), StepState::Done)),
                 Piece::Text(text) => rows.answer(text.clone(), false),
-                Piece::Call { id, kind, title, input } => {
+                Piece::Call { id, kind, title, input, built } => {
                     let (output, state) = match self.results.get(id) {
                         Some((output, failed)) => {
                             (output.clone(), if *failed { StepState::Failed } else { StepState::Done })
@@ -234,6 +260,11 @@ impl Talk {
                         }
                         None => (SharedString::default(), StepState::Running),
                     };
+                    if state == StepState::Done
+                        && let Some(built) = built
+                    {
+                        rows.built(built);
+                    }
                     rows.step(Step { kind: *kind, title: title.clone(), state, input: input.clone(), output });
                 }
                 Piece::Notice(text) => rows.push(Row::Notice(text.clone())),
@@ -247,6 +278,9 @@ impl Talk {
         }
         if !self.draft.text.trim().is_empty() {
             rows.answer(self.draft.text.clone().into(), true);
+        }
+        if !self.is_working() {
+            rows.show_built();
         }
         self.waiting().for_each(|call| rows.push(Row::Wait(call.clone())));
         rows.all.extend(self.queued.iter().map(|queued| Row::Person(said(&queued.content, Some(queued.id)))));
@@ -286,9 +320,23 @@ struct Rows {
     all: Vec<Row>,
     answers: usize,
     works: usize,
+    /// They wait for the end of the answer, which is where people look for what they got.
+    built: Vec<Built>,
 }
 
 impl Rows {
+    fn built(&mut self, built: &Built) {
+        // Often the AI improves one a few times before it is done.
+        match self.built.iter_mut().find(|before| before.name == built.name) {
+            Some(before) => before.is_changed &= built.is_changed,
+            None => self.built.push(built.clone()),
+        }
+    }
+
+    fn show_built(&mut self) {
+        self.all.extend(self.built.drain(..).map(Row::Built));
+    }
+
     fn push(&mut self, row: Row) {
         self.all.push(row);
     }
@@ -332,9 +380,12 @@ fn piece(part: AiPart) -> Option<Piece> {
             kind: StepKind::Web,
             title: title.into(),
             input: SharedString::default(),
+            built: None,
         }),
         AiPart::Call { id, name, title, input } => {
-            Some(Piece::Call { id, kind: StepKind::of(&name), title: title.into(), input: readable(&input).into() })
+            let built = Built::of(&name, &input);
+            let (kind, input) = (StepKind::of(&name), readable(&input).into());
+            Some(Piece::Call { id, kind, title: title.into(), input, built })
         }
     }
 }
@@ -374,6 +425,7 @@ impl StepKind {
             | "search_conversations"
             | "read_conversation" => Self::Knowledge,
             "create_schedule" | "list_schedules" | "change_schedule" | "notify" => Self::Time,
+            "open_screen" | "save_screen" | "remove_screen" => Self::Screen,
             "delegate" => Self::Helper,
             _ if tool.contains("file") || tool.contains("command") => Self::Computer,
             _ => Self::Other,
@@ -389,6 +441,7 @@ impl StepKind {
             Self::Knowledge => Icon::Book,
             Self::Computer => Icon::Laptop,
             Self::Time => Icon::Clock,
+            Self::Screen => Icon::Named("layout-grid"),
             Self::Helper => Icon::People,
             Self::Other => Icon::Sparkle,
         }

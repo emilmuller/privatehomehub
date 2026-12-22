@@ -56,9 +56,13 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
         web_search: false,
     };
     ai.change_settings(&AiSettings { providers: vec![provider], models: vec![model], ..Default::default() }).await?;
-    for question in
-        ["What can you do for us?", "Make a shopping list for the family", "What should we do this weekend?"]
-    {
+    for question in [
+        "What can you do for us?",
+        "Where does our money go?",
+        "Can we see who does what at home?",
+        "What should we do this weekend?",
+        "Make a shopping list for the family",
+    ] {
         let id = ai.start(&NewConversation::default()).await?.id;
         ai.say(id, question).await?;
         for _ in 0..200 {
@@ -122,12 +126,20 @@ fn decide(messages: &[Value]) -> Say {
             () if about("this weekend") => "Ideas for the weekend",
             () if about("birthday") => "Planning a birthday",
             () if about("shopping") => "Shopping list for everyone",
+            () if about("who does what") => "A board for the chores",
+            () if about("money go") => "Where the money goes",
             () => "A little chat",
         };
         return Say { text, ..Say::default() };
     }
     if about("shopping") {
-        return shopping(turn);
+        return shopping().turn(turn);
+    }
+    if about("who does what") {
+        return chores().turn(turn);
+    }
+    if about("money go") {
+        return money().turn(turn);
     }
     if about("weekend") {
         return weekend(turn);
@@ -144,36 +156,98 @@ fn decide(messages: &[Value]) -> Say {
     Say { text: HELLO, ..Say::default() }
 }
 
-fn shopping(turn: usize) -> Say {
-    match turn {
-        0 => Say {
-            thinking: "They want a list everybody at home can use. There is no such table yet, so I make one, and \
-                       connect every item to who added it.",
-            calls: vec![("describe_data", json!({ "database": "home" }))],
-            ..Say::default()
-        },
-        1 => Say {
-            text: "There is no shopping list yet, so I'll make one.",
-            calls: vec![(
-                "change_data",
-                json!({
-                    "database": "home",
-                    "summary": "Make a shopping list with the first few things on it",
-                    "statements": [
-                        "create table if not exists shopping_items (id uuid primary key references entities on delete cascade, amount text, bought_at timestamptz)",
-                        "comment on table shopping_items is 'What the family wants to buy. The name is in entities.'",
-                        "with item as (insert into entities (kind, name) values ('shopping item', 'Milk'), ('shopping item', 'Bread'), ('shopping item', 'Apples') returning id) insert into shopping_items (id) select id from item"
-                    ]
-                }),
-            )],
-            ..Say::default()
-        },
-        _ => Say {
-            text: "Your family has a **shopping list** now, and everybody at home can see it. I started it with:\n\n\
-                   - Milk\n- Bread\n- Apples\n\n\
-                   Just tell me when something runs out, or ask me what is on the list when you are in the shop.",
-            ..Say::default()
-        },
+/// Something that the AI builds: what it needs in the database, the screen, and what it says about it.
+struct Build {
+    thinking: &'static str,
+    first: &'static str,
+    tables: &'static [&'static str],
+    screen: Value,
+    last: &'static str,
+}
+
+impl Build {
+    fn turn(self, turn: usize) -> Say {
+        match turn {
+            0 => Say {
+                thinking: self.thinking,
+                calls: vec![("describe_data", json!({ "database": "home" }))],
+                ..Say::default()
+            },
+            1 => Say {
+                text: self.first,
+                calls: vec![
+                    (
+                        "change_data",
+                        json!({ "database": "home", "summary": "Make a place for it", "statements": self.tables }),
+                    ),
+                    ("open_screen", json!({})),
+                ],
+                ..Say::default()
+            },
+            2 => Say { calls: vec![("save_screen", self.screen)], ..Say::default() },
+            _ => Say { text: self.last, ..Say::default() },
+        }
+    }
+}
+
+fn shopping() -> Build {
+    Build {
+        thinking: "They want a list everybody at home can use. There is no such table yet, so I make one, and a \
+                   screen, so that they can tick things off in the shop.",
+        first: "There is no shopping list yet, so I'll build one.",
+        tables: &[
+            "create table if not exists shopping (id uuid primary key default uuidv7(), name text not null, amount text, shop text not null default 'Market', buyer uuid references people on delete set null, done boolean not null default false, done_at timestamptz, created_at timestamptz not null default clock_timestamp())",
+            "comment on table shopping is 'What the family wants to buy.'",
+            "insert into shopping (name, amount, shop, buyer) values ('Candles', 'Two boxes', 'Market', null), ('Cough syrup', null, 'Pharmacy', (select id from entities where kind = 'person' and name like 'Bob%' limit 1)), ('Oranges', '2 kg', 'Market', null), ('Rye bread', null, 'Bakery', (select id from entities where kind = 'person' and name like 'Emma%' limit 1)), ('Milk', '3 litres', 'Market', (select id from entities where kind = 'person' and name like 'Alice%' limit 1))",
+            "insert into shopping (name, done, done_at) values ('Coffee', true, now()), ('Butter', true, now())",
+        ],
+        screen: json!({
+            "name": "Shopping", "place": "home", "icon": "shopping-basket", "why": "A shopping list for everybody",
+            "about": "What the family wants to buy",
+            "code": include_str!("screens/shopping.js"),
+            "trials": [{ "action": "add", "input": { "name": "Apples" } }]
+        }),
+        last: "Your family has a **shopping list** now. Everybody at home sees it in their app, and when somebody \
+               ticks something off in the shop, it disappears for all of you at once.\n\n\
+               I started it with a few things. You can also just tell me when something runs out.",
+    }
+}
+
+fn chores() -> Build {
+    Build {
+        thinking: "Things that wander from not done to done, and people who do them. That is a board.",
+        first: "I'll make a board, so that everybody sees who does what.",
+        tables: &[
+            "create table if not exists chores (id uuid primary key default uuidv7(), name text not null, state text not null default 'todo', who uuid references people on delete set null, due date, minutes int)",
+            "comment on table chores is 'Who does what at home this week. state is todo, doing or done.'",
+            "insert into chores (name, state, who, due, minutes) select v.name, v.state, (select id from entities e where e.kind = 'person' and e.name like v.who || '%' limit 1), current_date + v.days, v.minutes from (values ('Wrap the presents', 'todo', 'Alice', 1, 40), ('Take out the bins', 'todo', 'Leo', 0, 5), ('Water the plants', 'todo', 'Emma', 3, 10), ('Fix the hall lamp', 'doing', 'Bob', 2, 30), ('Bake ginger biscuits', 'doing', 'Rose', 1, 90), ('Clean the oven', 'done', 'Bob', 0, 45), ('Sort the recycling', 'done', 'Emma', 0, 15)) as v (name, state, who, days, minutes)",
+        ],
+        screen: json!({
+            "name": "Chores", "place": "home", "icon": "list-checks", "why": "A board for the chores",
+            "about": "Who does what at home",
+            "code": include_str!("screens/chores.js")
+        }),
+        last: "The **chores** are on a board now. Drag one to the right when you start it, and once more when it is \
+               done. I put this week's in already.",
+    }
+}
+
+fn money() -> Build {
+    Build {
+        thinking: "They want to see at a glance where the money goes. The amounts are there, so it needs charts.",
+        first: "Let me put the numbers together.",
+        tables: &[
+            "create table if not exists spending (month date not null, kind text not null, amount numeric not null, primary key (month, kind))",
+            "comment on table spending is 'What the household spent in each month, by kind, in kroner.'",
+            "insert into spending select date_trunc('month', current_date)::date - (m || ' months')::interval, k.kind, round((k.base * (1 + 0.22 * sin(m * 1.7 + k.turn)))::numeric, -1) from generate_series(0, 7) m, (values ('Home', 9200, 0), ('Food', 6100, 1), ('Fun', 2300, 2), ('Travel', 3100, 4), ('Clothes', 1400, 5)) as k (kind, base, turn)",
+        ],
+        screen: json!({
+            "name": "Money", "place": "home", "icon": "wallet", "why": "An overview of what the family spends",
+            "about": "Where the money goes",
+            "code": include_str!("screens/money.js")
+        }),
+        last: "There is an overview of your **money** in the app now. Most of it goes into the home, and food comes \
+               second. Under *Over time* you see how it changed.",
     }
 }
 
@@ -242,6 +316,8 @@ const HELLO: &str = "Hello! I'm only **pretending** to be an AI, so that you can
     anywhere. Everything around me is real, though: when I make something, it really appears in your hub.\n\n\
     Try one of these:\n\n\
     - *Make a shopping list for the family*, to see me build something\n\
+    - *Can we see who does what at home?*, for a board\n\
+    - *Where does our money go?*, for some charts\n\
     - *What should we do this weekend?*, for a longer answer\n\
     - *Plan Leo's birthday*, and I'll ask you a question\n\
     - *Share my secret*, and I'll need your permission";

@@ -24,10 +24,10 @@ pub mod words;
 pub use facts::HomeLocation;
 pub use kept::{keep, let_go};
 pub use loaded::Loaded;
-pub use news::{HubIs, on_change};
+pub use news::{HubIs, on_any_change, on_change};
 pub use nudge::{Nudge, nudge, nudges, take_back};
 pub use online::{Online, follow, online};
-pub use section::{Destination, Section, go_to};
+pub use section::{Destination, Goal, Section, go_to, go_to_screen, go_to_screen_called};
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString, Window};
 use hub_client::{Error, Session, protocol::Me};

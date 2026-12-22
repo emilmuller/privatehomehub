@@ -1,0 +1,415 @@
+//! Lists and boards.
+
+use std::collections::HashMap;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Stateful, Window, div, px};
+use hub_client::protocol::screens::{Act, Column, Item, Tag};
+use hub_ui::{ActiveStyle, Avatar, Button, Style, StyledText, Tick, motion::Rise};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+use crate::{
+    draw::Draw,
+    icon,
+    page::ScreenPage,
+    paint::{ink, paint},
+};
+
+/// Something on its way from one column to another.
+struct Dragged {
+    screen: Uuid,
+    with: Map<String, Value>,
+}
+
+/// What follows the pointer while something is dragged.
+struct Ghost(SharedString);
+
+impl Render for Ghost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        div()
+            .max_w(px(240.))
+            .px(px(14.))
+            .py(px(10.))
+            .rounded(px(14.))
+            .bg(c.flyout)
+            .border_1()
+            .border_color(c.glow_border)
+            .shadow_lg()
+            .font_family(style.text_font.clone())
+            .text_color(c.text)
+            .text_body(&style)
+            .font_weight(FontWeight::MEDIUM)
+            .truncate()
+            .child(self.0.clone())
+    }
+}
+
+/// What tells an item from the others for as long as it is there, whatever its place. Most have an action that says
+/// which one it is.
+fn key(item: &Item) -> String {
+    let id = |act: &Act| match act {
+        Act::Run { with, .. } => with.get("id").map(Value::to_string),
+        Act::Form(form) => match &form.done {
+            Act::Run { with, .. } => with.get("id").map(Value::to_string),
+            _ => None,
+        },
+        _ => None,
+    };
+    let presses = [&item.check, &item.press].into_iter().flatten().chain(item.buttons.iter().map(|b| &b.press));
+    let dragged = item.drag.as_ref().and_then(|with| with.get("id")).map(Value::to_string);
+    dragged.or_else(|| presses.into_iter().find_map(id)).unwrap_or_else(|| item.title.clone())
+}
+
+/// The keys of all items of a list, which are never the same twice.
+fn keys(items: &[Item], path: &str) -> Vec<String> {
+    let mut seen = HashMap::<String, usize>::new();
+    let keys = items.iter().map(|item| {
+        let key = key(item);
+        let count = seen.entry(key.clone()).or_default();
+        *count += 1;
+        format!("{path} {key} {count}")
+    });
+    keys.collect()
+}
+
+fn tag(tag: &Tag, style: &Style) -> impl IntoElement {
+    let c = &style.colors;
+    let (background, text) = match tag.color {
+        Some(color) => (paint(color, style).opacity(if style.dark { 0.24 } else { 0.15 }), ink(color, style)),
+        None => (c.subtle_hover, c.text_secondary),
+    };
+    div()
+        .flex_none()
+        .px(px(9.))
+        .py(px(2.))
+        .rounded_full()
+        .bg(background)
+        .text_caption(style)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(text)
+        .child(tag.text.clone())
+}
+
+impl Draw<'_, '_, '_> {
+    pub fn list(&mut self, items: &[Item], title: Option<&str>, path: &str) -> AnyElement {
+        let style = self.style.clone();
+        let head = title.map(|title| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(20.))
+                .pt(px(15.))
+                .pb(px(4.))
+                .text_caption(&style)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.to_owned())
+                .child(div().text_color(style.colors.text_disabled).child(items.len().to_string()))
+        });
+        let has_head = head.is_some();
+        let has_people = items.iter().any(|item| item.person.is_some());
+        let mut rows = Vec::new();
+        for (number, (item, key)) in items.iter().zip(keys(items, path)).enumerate() {
+            let row = self.row(item, &key, has_people);
+            let line = div()
+                .w_full()
+                .when(number > 0 && !has_head, |this| this.border_t_1().border_color(style.colors.divider))
+                .when(number > 0 && has_head, |this| this.border_t_1().border_color(style.colors.divider.opacity(0.04)))
+                .child(row);
+            rows.push(line.rise(SharedString::from(format!("{key} rises")), number.min(8)));
+        }
+        self.sheet(div().flex().flex_col().w_full().py(px(5.)).children(head).children(rows), path)
+    }
+
+    fn row(&mut self, item: &Item, key: &str, has_people: bool) -> AnyElement {
+        let style = self.style.clone();
+        let c = &style.colors;
+        let checked = item.checked.map(|checked| self.page.ticked.get(key).copied().unwrap_or(checked));
+        let done = checked == Some(true);
+        let group = SharedString::from(format!("{key} row"));
+        let buttons = self.small_buttons(item, key, &group);
+        let row = div()
+            .id(SharedString::from(key.to_owned()))
+            .group(group)
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .min_h(px(if item.text.is_some() { 62. } else { 50. }))
+            .mx(px(6.))
+            .px(px(14.))
+            .rounded(px(12.))
+            .py(px(8.))
+            .children(self.tick(item, checked, key))
+            .children(front(item, done, &style).or_else(|| has_people.then(|| nobody(&style))))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.))
+                    .child(title(item, done, &style).truncate())
+                    .children(item.text.clone().map(|text| div().text_caption(&style).truncate().child(text))),
+            )
+            .children(buttons)
+            .children(item.tags.iter().map(|one| tag(one, &style)).collect::<Vec<_>>())
+            .children(
+                item.end.clone().map(|end| div().flex_none().text_body(&style).text_color(c.text_secondary).child(end)),
+            );
+        self.pressable(row, item.press.as_ref()).into_any_element()
+    }
+
+    /// Lets the whole of it be pressed.
+    fn pressable(&mut self, this: Stateful<Div>, press: Option<&Act>) -> Stateful<Div> {
+        let Some(press) = press.cloned() else { return this };
+        let lit = self.style.colors.subtle_hover;
+        this.cursor_pointer()
+            .hover(move |this| this.bg(lit))
+            .on_click(self.cx.listener(move |page, _, window, cx| page.press(&press, Map::new(), window, cx)))
+    }
+
+    fn tick(&mut self, item: &Item, checked: Option<bool>, key: &str) -> Option<Tick> {
+        let tick = Tick::new(SharedString::from(format!("{key} tick")), item.title.clone(), checked?);
+        let Some(check) = item.check.clone() else { return Some(tick) };
+        let key = key.to_owned();
+        let change = self.cx.listener(move |page, on: &bool, window, cx| {
+            page.tick(key.clone(), *on, &check, window, cx);
+        });
+        Some(tick.on_change(move |on, window, cx| change(&on, window, cx)))
+    }
+
+    /// They stay out of the way until the pointer is there.
+    fn small_buttons(&mut self, item: &Item, key: &str, group: &SharedString) -> Option<AnyElement> {
+        if item.buttons.is_empty() {
+            return None;
+        }
+        let mut drawn = Vec::new();
+        for (number, button) in item.buttons.iter().enumerate() {
+            let id = SharedString::from(format!("{key} button {number}"));
+            let press = button.press.clone();
+            let go = self.cx.listener(move |page, _, window, cx| {
+                cx.stop_propagation();
+                page.press(&press, Map::new(), window, cx);
+            });
+            drawn.push(match &button.icon {
+                Some(name) => Button::icon_only(id, icon(name), button.label.clone()).on_click(go),
+                None => Button::new(id, button.label.clone()).on_click(go),
+            });
+        }
+        let quiet = div().flex().flex_none().items_center().gap(px(2.)).my(px(-4.)).opacity(0.);
+        Some(quiet.group_hover(group.clone(), |this| this.opacity(1.)).children(drawn).into_any_element())
+    }
+
+    pub fn board(&mut self, columns: &[Column], path: &str) -> AnyElement {
+        let mut drawn = Vec::new();
+        for (number, column) in columns.iter().enumerate() {
+            drawn.push(self.column(column, &format!("{path} {number}")));
+        }
+        div()
+            .id(SharedString::from(path.to_owned()))
+            .flex()
+            .items_start()
+            .w_full()
+            .gap(px(14.))
+            .overflow_x_scroll()
+            // Room for the shadows, which would be cut off otherwise.
+            .pb(px(30.))
+            .mb(px(-30.))
+            .children(drawn)
+            .into_any_element()
+    }
+
+    fn column(&mut self, column: &Column, path: &str) -> AnyElement {
+        let style = self.style.clone();
+        let c = &style.colors;
+        let mut cards = Vec::new();
+        for (number, (item, key)) in column.items.iter().zip(keys(&column.items, "board")).enumerate() {
+            let card = self.on_board(item, &key);
+            cards.push(div().w_full().child(card).rise(SharedString::from(format!("{path} {key} rises")), number));
+        }
+        let is_empty = cards.is_empty();
+        let color = column.color.map(|color| paint(color, &style));
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(9.))
+            .px(px(6.))
+            .pb(px(4.))
+            .children(color.map(|color| div().flex_none().size(px(9.)).rounded_full().bg(color)))
+            .child(div().flex_1().min_w_0().truncate().text_strong(&style).child(column.title.clone()))
+            .child(div().text_caption(&style).child(column.items.len().to_string()));
+        let inside = div()
+            .id(SharedString::from(path.to_owned()))
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_h(px(150.))
+            .rounded(style.metrics.card_radius)
+            .gap(px(8.))
+            .p(px(12.))
+            .child(head)
+            .children(cards)
+            .when(is_empty, |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .min_h(px(72.))
+                        .rounded(px(14.))
+                        .border_1()
+                        .border_dashed()
+                        .border_color(c.control_border)
+                        .text_caption(&style)
+                        .child("Nothing here"),
+                )
+            });
+        let inside = match column.drop.clone() {
+            Some(drop) => {
+                let (screen, glow) = (self.page.screen.id, c.glow);
+                inside
+                    .drag_over::<Dragged>(
+                        move |this, dragged, _, _| {
+                            if dragged.screen == screen { this.bg(glow) } else { this }
+                        },
+                    )
+                    .on_drop(self.cx.listener(move |page: &mut ScreenPage, dragged: &Dragged, window, cx| {
+                        if dragged.screen == screen {
+                            page.press(&drop, dragged.with.clone(), window, cx);
+                        }
+                    }))
+            }
+            None => inside,
+        };
+        let sheet = self.sheet(div().w_full().child(inside), path);
+        div().flex_1().min_w(px(220.)).child(sheet).into_any_element()
+    }
+
+    fn on_board(&mut self, item: &Item, key: &str) -> AnyElement {
+        let style = self.style.clone();
+        let c = &style.colors;
+        let checked = item.checked.map(|checked| self.page.ticked.get(key).copied().unwrap_or(checked));
+        let done = checked == Some(true);
+        let group = SharedString::from(format!("{key} card"));
+        let buttons = self.small_buttons(item, key, &group);
+        let foot = (!item.tags.is_empty() || item.end.is_some() || buttons.is_some()).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .children(item.tags.iter().map(|one| tag(one, &style)).collect::<Vec<_>>())
+                .child(div().flex_1())
+                .children(buttons)
+                .children(item.end.clone().map(|end| div().text_caption(&style).child(end)))
+        });
+        let card = div()
+            .id(SharedString::from(key.to_owned()))
+            .group(group)
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(8.))
+            .px(px(13.))
+            .py(px(12.))
+            .rounded(px(14.))
+            .bg(c.control)
+            .border_1()
+            .border_color(c.control_border)
+            .shadow_xs()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(11.))
+                    .children(self.tick(item, checked, key))
+                    .children(front(item, done, &style))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(title(item, done, &style))
+                            .children(item.text.clone().map(|text| div().text_caption(&style).child(text))),
+                    ),
+            )
+            .children(foot);
+        let card = match item.drag.clone() {
+            Some(with) => {
+                let (screen, title) = (self.page.screen.id, SharedString::from(item.title.clone()));
+                card.cursor_grab().on_drag(Dragged { screen, with }, move |_, _, _, cx: &mut App| {
+                    let title = title.clone();
+                    cx.new(|_| Ghost(title))
+                })
+            }
+            None => card,
+        };
+        self.pressable(card, item.press.as_ref()).into_any_element()
+    }
+}
+
+fn title(item: &Item, done: bool, style: &Style) -> Div {
+    let c = &style.colors;
+    div()
+        .text_body(style)
+        .text_size(px(14.5))
+        .font_weight(FontWeight::MEDIUM)
+        .when(done, |this| this.text_color(c.text_tertiary).line_through())
+        .child(item.title.clone())
+}
+
+/// Stands where the others have a portrait, so that all titles begin at the same place.
+fn nobody(style: &Style) -> AnyElement {
+    let ring = div().flex_none().size(px(30.)).rounded_full().border_1().border_dashed();
+    ring.border_color(style.colors.text_disabled.opacity(0.6)).into_any_element()
+}
+
+/// What an item is recognised by: a person, an icon, or a colour.
+fn front(item: &Item, done: bool, style: &Style) -> Option<AnyElement> {
+    let c = &style.colors;
+    let tint = item.color.map_or(c.accent_text, |color| ink(color, style));
+    let drawn = if let Some(person) = &item.person {
+        Avatar::new(person.clone()).size(px(30.)).into_any_element()
+    } else if let Some(name) = &item.icon {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(34.))
+            .rounded(px(11.))
+            .bg(item
+                .color
+                .map_or(c.subtle_hover, |color| paint(color, style).opacity(if style.dark { 0.24 } else { 0.15 })))
+            .child(icon(name).size(px(17.)).text_color(tint))
+            .into_any_element()
+    } else {
+        let color = paint(item.color?, style);
+        div().flex_none().size(px(10.)).rounded_full().bg(color).into_any_element()
+    };
+    Some(div().flex_none().when(done, |this| this.opacity(0.5)).child(drawn).into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn items_keep_their_identity_when_they_change() {
+        let item = |title: &str, id: i32| -> Item {
+            let press = serde_json::json!({ "run": { "action": "tick", "with": { "id": id } } });
+            serde_json::from_value(serde_json::json!({ "title": title, "check": press })).unwrap()
+        };
+        assert_eq!(keys(&[item("Milk", 1)], "a"), keys(&[item("Oat milk", 1)], "a"));
+        let twice = keys(
+            &[Item { title: "Milk".into(), ..Item::default() }, Item { title: "Milk".into(), ..Item::default() }],
+            "a",
+        );
+        assert_ne!(twice[0], twice[1]);
+    }
+}

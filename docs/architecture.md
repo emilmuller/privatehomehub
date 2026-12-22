@@ -60,6 +60,7 @@ flowchart LR
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
 | `hub-ai` | One way to talk to every AI model: Claude, OpenAI and models at home. Knows nothing about people or data. |
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
+| `hub-screens` | Screens that the AI builds: runs their programs and says what is to be seen |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
 | `hub-messenger` | One device's part in chats: encryption, what it remembers, keeping up. Used by apps and by the AI of the home. |
 | `hub-web` | What every web route shares: who is asking, how errors look |
@@ -72,6 +73,7 @@ flowchart LR
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
+| `hub-screens-ui` | Draws the screens that the AI builds |
 | `hub-apps-ui` | The screen for connected apps |
 | `hub-desktop` | The desktop app |
 
@@ -197,6 +199,14 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 - If somebody at home is not in the chat, writing to `home` needs a yes from the chat, which a model recognises and code enforces.
 - With a guest from another home in the chat, “home” leads to the chat's own database. There is no connection to the family's data that anything could talk the AI into using.
 
+**Screens it builds** (`hub-screens`). Asked for a shopping list, the AI makes a table and writes a small program, and everybody has a new place in their app. The program runs on the hub, in QuickJS, with SQL and nothing else. It returns what is to be seen as `Part`s, such as a list, a board or a chart, and every app draws those with its own controls (`hub-screens-ui`). So nothing has to be updated, it looks like the rest of the app, and it works on every platform there will ever be.
+
+- A screen is a row in the database whose data it shows. One in `home` belongs to everybody and reaches nothing private. One in a private database can read `home` and change nothing there.
+- Looking runs in a read-only transaction. What a press does is a single one, so it happens completely or not at all.
+- Everything that changes anywhere makes open screens look again. The AI does nothing for that.
+- Before a screen is saved, the hub runs it, tries its actions and opens every tab, and takes all of that back. The AI reads what people would see. If a screen breaks later, because a table changed, people can hand it to the AI with one press.
+- Every version stays, so each change can be undone.
+
 **In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works.
 
 ## Chats
@@ -278,4 +288,4 @@ What this does not protect against yet: somebody with full access to the hub's c
 - **Sharing with other homes.** A friend's AI may ask ours about one event, a whole calendar or everything of a kind, and people grant and withdraw that access. Everything having an id in `entities` is what makes such grants possible.
 - **Passkeys**, once the hub has a public name.
 - **Keys in secure hardware.** Device keys are P-256 because the hardware of every platform supports that.
-- **Features made by the AI and by plugins** have to appear in every app without an update, so the hub will describe their screens as data and the apps will draw them with their own controls.
+- **Plugins** can bring screens the same way the AI builds them, so they appear in every app without an update.

@@ -35,6 +35,9 @@ pub enum ScreenError {
     /// The program does not work. The text says why.
     #[error("{0}")]
     Broken(String),
+    /// The program did not do it, and says why in words for people.
+    #[error("{0}")]
+    Refused(String),
     #[error("{0}")]
     Home(#[from] HomeError),
     #[error("{0}")]
@@ -208,6 +211,7 @@ impl From<ScreenError> for ApiError {
         match error {
             ScreenError::NotFound => Self::not_found(),
             ScreenError::Broken(problem) => Self::bad_request(problem),
+            ScreenError::Refused(words) => Self::refused(words),
             ScreenError::Home(error) => Self::internal(error),
             ScreenError::Database(error) => Self::internal(error),
         }

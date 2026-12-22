@@ -1,11 +1,14 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyView, App, Context, Entity, EventEmitter, StyleRefinement, Window, div, px};
-use hub_app::{Account, Destination, HubIs, Section};
+use hub_app::{Account, Destination, Goal, HubIs, Section};
+use hub_screens_ui::Screens;
 use hub_ui::{
-    Backdrop, Icon, Light, NavItem, Navigation, Picked, Profile, TitleBar, logo, menu,
+    ActiveStyle, Backdrop, Icon, Light, NavItem, Navigation, Picked, Profile, StyledText, TitleBar, logo, menu,
     motion::{ARRIVE, Rise},
     nav_is_narrow, nav_width,
 };
+
+use uuid::Uuid;
 
 use crate::{
     desktop::Going,
@@ -30,15 +33,36 @@ pub const SECTIONS: &[Section] = &[
     pages::RESTORE_POINTS,
 ];
 
+/// Where somebody is.
+#[derive(Clone, Copy)]
+enum Place {
+    Section(&'static Section),
+    /// A screen that the AI made.
+    Screen(Uuid),
+}
+
+impl Place {
+    fn is_setting(self) -> bool {
+        matches!(self, Self::Section(section) if section.setting)
+    }
+
+    fn is(self, id: &str) -> bool {
+        matches!(self, Self::Section(section) if section.id == id)
+    }
+}
+
 /// The inside of the hub: places to go on the left, and the one you are at on the right.
 pub struct Shell {
-    section: &'static Section,
+    place: Place,
     /// Where to go back to from the settings.
-    before: &'static Section,
+    before: Place,
     page: AnyView,
     /// Counts the pages, so that each one moves into view.
     visit: usize,
     backdrop: Entity<Backdrop>,
+    screens: Entity<Screens>,
+    /// A screen somebody asked for that has not arrived yet, because the AI made it only just now.
+    awaited: Option<Uuid>,
     /// Everybody who uses this computer.
     people: Vec<Person>,
 }
@@ -53,8 +77,20 @@ impl Shell {
                 return;
             }
             let wanted = cx.global_mut::<Destination>().0.take();
-            if let Some(section) = wanted.and_then(|id| SECTIONS.iter().find(|section| section.id == id)) {
-                this.open(section, window, cx);
+            match wanted {
+                Some(Goal::Section(id)) => {
+                    if let Some(section) = SECTIONS.iter().find(|section| section.id == id) {
+                        this.open(Place::Section(section), window, cx);
+                    }
+                }
+                Some(Goal::Screen(id)) => this.open(Place::Screen(id), window, cx),
+                Some(Goal::ScreenCalled(name)) => {
+                    let found = this.screens.read(cx).called(&name).map(|screen| screen.id);
+                    if let Some(id) = found {
+                        this.open(Place::Screen(id), window, cx);
+                    }
+                }
+                None => {}
             }
         })
         .detach();
@@ -71,32 +107,57 @@ impl Shell {
                 start(cx);
             }
         }
-        let first = &SECTIONS[0];
-        let page = (first.open)(window, cx);
-        Self { section: first, before: first, page, visit: 0, backdrop, people: remember::people() }
+        let screens = Screens::all(cx);
+        cx.observe_in(&screens, window, |this, screens, window, cx| {
+            let there = |id: Uuid, cx: &Context<Self>| screens.read(cx).list().iter().any(|screen| screen.id == id);
+            if let Some(id) = this.awaited.filter(|id| there(*id, cx)) {
+                this.open(Place::Screen(id), window, cx);
+            }
+            // Somebody removed it.
+            if matches!(this.place, Place::Screen(id) if !there(id, cx)) {
+                this.open(Place::Section(&SECTIONS[0]), window, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        let first = Place::Section(&SECTIONS[0]);
+        let page = (SECTIONS[0].open)(window, cx);
+        let people = remember::people();
+        Self { place: first, before: first, page, visit: 0, backdrop, screens, awaited: None, people }
     }
 
-    fn open(&mut self, section: &'static Section, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.section.setting {
-            self.before = self.section;
+    fn open(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+        self.awaited = None;
+        let page = match place {
+            Place::Section(section) => (section.open)(window, cx),
+            Place::Screen(id) => match self.screens.update(cx, |screens, cx| screens.page(id, cx)) {
+                Some(page) => page.into(),
+                None => {
+                    self.awaited = Some(id);
+                    return;
+                }
+            },
+        };
+        if !self.place.is_setting() {
+            self.before = self.place;
         }
-        self.section = section;
-        self.page = (section.open)(window, cx);
+        self.place = place;
+        self.page = page;
         self.visit += 1;
         // The house is what Home is about. Everywhere else it stays in the background.
-        self.backdrop.update(cx, |backdrop, cx| backdrop.focus(section.id == pages::HOME.id, cx));
+        self.backdrop.update(cx, |backdrop, cx| backdrop.focus(place.is(pages::HOME.id), cx));
         cx.notify();
     }
 
     fn navigation(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = nav_is_narrow(window);
-        let settings = self.section.setting;
+        let settings = self.place.is_setting();
         let items: Vec<NavItem> = SECTIONS
             .iter()
             .filter(|section| section.setting == settings && section.is_for_me(cx))
             .map(|section| {
-                let go = cx.listener(move |this, _, window, cx| this.open(section, window, cx));
-                NavItem::new(section.id, section.icon, section.name, go).selected(self.section.id == section.id)
+                let go = cx.listener(move |this, _, window, cx| this.open(Place::Section(section), window, cx));
+                NavItem::new(section.id, section.icon, section.name, go).selected(self.place.is(section.id))
             })
             .collect();
         // The settings take the place of everything else until somebody goes back.
@@ -109,11 +170,11 @@ impl Shell {
                 .child(NavItem::new("back", Icon::Back, if narrow { "Back" } else { "Settings" }, back))
                 .child(Navigation::new(items))
         } else {
-            div().child(Navigation::new(items))
+            div().child(Navigation::new(items)).children(self.made(narrow, cx))
         };
         let first_setting = SECTIONS.iter().find(|section| section.setting && section.is_for_me(cx));
         let settings = first_setting.filter(|_| !settings).map(|section| {
-            let open = cx.listener(move |this, _, window, cx| this.open(section, window, cx));
+            let open = cx.listener(move |this, _, window, cx| this.open(Place::Section(section), window, cx));
             NavItem::new("settings", Icon::Settings, "Settings", open)
         });
         div()
@@ -125,11 +186,41 @@ impl Shell {
             .px(px(12.))
             .pt(px(12.))
             .pb(px(14.))
-            .child(list.rise(("list", usize::from(self.section.setting)), 0))
-            .child(div().flex_1())
+            .child(
+                div()
+                    .id("places")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .pb(px(10.))
+                    .child(list.rise(("list", usize::from(self.place.is_setting())), 0)),
+            )
             .children(settings)
             .child(div().h(px(6.)))
             .child(self.profile(cx))
+    }
+
+    /// The screens that the AI made, for everybody and only for this person.
+    fn made(&self, narrow: bool, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let style = cx.style();
+        let screens = self.screens.read(cx).list().to_vec();
+        if screens.is_empty() {
+            return None;
+        }
+        let items: Vec<NavItem> = screens
+            .into_iter()
+            .map(|screen| {
+                let id = screen.id;
+                let go = cx.listener(move |this, _, window, cx| this.open(Place::Screen(id), window, cx));
+                let here = matches!(self.place, Place::Screen(at) if at == id);
+                let icon = hub_screens_ui::icon(&screen.icon);
+                NavItem::new(("screen", id.as_u64_pair().1), icon, screen.name, go).selected(here)
+            })
+            .collect();
+        let title = div().px(px(14.)).pt(px(22.)).pb(px(8.)).text_caption(&style).child("Made for you");
+        let line = div().mx(px(14.)).my(px(12.)).h(px(1.)).bg(style.colors.divider);
+        let above = if narrow { line } else { title };
+        Some(div().id("made").child(above).child(Navigation::new(items)))
     }
 
     /// Who is here, and everybody else who uses this computer.
@@ -179,7 +270,7 @@ impl Render for Shell {
         // Home is only drawn again when something on it changes, and not for every flake of snow behind it. The other
         // pages have nothing that moves behind them. That is as far as this may go: gpui forgets where the buttons of
         // the window are when it keeps what it drew, and Windows asks for them.
-        let page = if self.section.id == pages::HOME.id {
+        let page = if self.place.is(pages::HOME.id) {
             self.page.clone().cached(StyleRefinement::default().size_full()).into_any_element()
         } else {
             self.page.clone().into_any_element()

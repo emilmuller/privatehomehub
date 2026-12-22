@@ -1,6 +1,7 @@
-use gpui_kit::{AnyView, App, BorrowAppContext, Global, Window};
+use gpui_kit::{AnyView, App, BorrowAppContext, Global, SharedString, Window};
 use hub_client::protocol::Role;
 use hub_ui::Icon;
+use uuid::Uuid;
 
 use crate::Account;
 
@@ -64,13 +65,34 @@ impl Section {
     }
 }
 
+/// Where somebody can ask to go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Goal {
+    /// By [`Section::id`].
+    Section(&'static str),
+    /// A screen that the AI made.
+    Screen(Uuid),
+    /// The same, by its name.
+    ScreenCalled(SharedString),
+}
+
 /// Where somebody asked to go. The app watches it.
 #[derive(Default)]
-pub struct Destination(pub Option<&'static str>);
+pub struct Destination(pub Option<Goal>);
 
 impl Global for Destination {}
 
 /// Opens another section, from anywhere in the app.
 pub fn go_to(section: &'static str, cx: &mut App) {
-    cx.update_global::<Destination, _>(|destination, _| destination.0 = Some(section));
+    cx.update_global::<Destination, _>(|destination, _| destination.0 = Some(Goal::Section(section)));
+}
+
+/// Opens a screen that the AI made.
+pub fn go_to_screen(screen: Uuid, cx: &mut App) {
+    cx.update_global::<Destination, _>(|destination, _| destination.0 = Some(Goal::Screen(screen)));
+}
+
+/// Opens a screen that the AI made and that people know by this name.
+pub fn go_to_screen_called(name: SharedString, cx: &mut App) {
+    cx.update_global::<Destination, _>(|destination, _| destination.0 = Some(Goal::ScreenCalled(name)));
 }

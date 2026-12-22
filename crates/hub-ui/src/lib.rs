@@ -26,6 +26,7 @@ mod parts;
 mod people;
 mod region;
 mod style;
+mod tick;
 mod window;
 
 pub use button::{Button, Kind, Link};
@@ -38,13 +39,15 @@ pub use icon::{Assets, Icon, logo};
 pub use light::{Light, glow, shine};
 pub use page::{PAGE_WIDTH, page, row};
 pub use parts::{
-    Card, NavItem, Navigation, Notice, Tile, Tone, details_row, nav_is_narrow, nav_width, progress_ring, progress_ring_on,
+    Card, NavItem, Navigation, Notice, Tile, Tone, details_row, nav_is_narrow, nav_width, progress_ring,
+    progress_ring_on,
 };
 pub use people::{Avatar, Portrait, Profile, colors_of};
 pub use region::{Region, region};
 pub use style::{
     ActiveStyle, Appearance, Colors, Metrics, Platform, Style, StyledText, home_place, outlook, set_place,
 };
+pub use tick::Tick;
 pub use window::{TitleBar, app_window_options};
 
 use gpui_kit::App;

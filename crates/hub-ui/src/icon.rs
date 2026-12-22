@@ -1,4 +1,8 @@
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+};
 
 use gpui_kit::{
     App, AssetSource, IntoElement, Pixels, Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window,
@@ -78,9 +82,25 @@ pub enum Icon {
     Upload,
     Video,
     Warning,
+    /// Any other, by the name that Lucide gives it. Made with [`Icon::named`].
+    Named(&'static str),
 }
 
 impl Icon {
+    /// For icons that are chosen while the app runs. None if nobody has drawn it.
+    pub fn named(name: &str) -> Option<Self> {
+        static KNOWN: LazyLock<Mutex<HashMap<String, Option<Icon>>>> = LazyLock::new(Mutex::default);
+        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(icon) = known.get(name) {
+            return *icon;
+        }
+        let exists = AllAssets.load(&format!("icons/{name}.svg")).is_ok_and(|file| file.is_some());
+        // There are only so many files, so this does not grow forever.
+        let icon = exists.then(|| Self::Named(Box::leak(name.to_owned().into_boxed_str())));
+        known.insert(name.to_owned(), icon);
+        icon
+    }
+
     fn lucide(self) -> &'static str {
         match self {
             Self::Add => "plus",
@@ -153,6 +173,7 @@ impl Icon {
             Self::Upload => "upload",
             Self::Video => "video",
             Self::Warning => "triangle-alert",
+            Self::Named(name) => name,
         }
     }
 

@@ -46,8 +46,49 @@ fn typed(kind: &str, text: &str) -> Value {
         "INT2" | "INT4" | "INT8" | "FLOAT4" | "FLOAT8" | "NUMERIC" | "JSON" | "JSONB" => {
             serde_json::from_str(text).unwrap_or_else(|_| text.into())
         }
-        _ => text.into(),
+        _ => match kind.strip_suffix("[]") {
+            Some(kind) if text.starts_with('{') => array(kind, text),
+            _ => text.into(),
+        },
     }
+}
+
+/// An array the way PostgreSQL writes it, such as `{1,NULL,"a, b"}` or `{{1,2},{3,4}}`.
+fn array(kind: &str, text: &str) -> Value {
+    let mut open: Vec<Vec<Value>> = Vec::new();
+    let mut letters = text.chars().peekable();
+    while let Some(letter) = letters.next() {
+        match letter {
+            '{' => open.push(Vec::new()),
+            '}' => {
+                let done = Value::Array(open.pop().unwrap_or_default());
+                match open.last_mut() {
+                    Some(outer) => outer.push(done),
+                    None => return done,
+                }
+            }
+            ',' => {}
+            _ => {
+                let quoted = letter == '"';
+                let mut word = String::new();
+                if quoted {
+                    while let Some(letter) = letters.next().filter(|letter| *letter != '"') {
+                        word.extend(if letter == '\\' { letters.next() } else { Some(letter) });
+                    }
+                } else {
+                    word.push(letter);
+                    while let Some(letter) = letters.next_if(|letter| !matches!(letter, ',' | '}')) {
+                        word.push(letter);
+                    }
+                }
+                let value = if !quoted && word == "NULL" { Value::Null } else { typed(kind, &word) };
+                if let Some(items) = open.last_mut() {
+                    items.push(value);
+                }
+            }
+        }
+    }
+    text.into()
 }
 
 fn json(row: &PgRow) -> Result<Value, sqlx::Error> {
@@ -143,7 +184,17 @@ pub fn is_hard_to_undo(statement: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn arrays_become_json() {
+        assert_eq!(typed("INT4[]", "{1,NULL,3}"), json!([1, null, 3]));
+        assert_eq!(typed("FLOAT8[]", "{{1.5,2},{3,4}}"), json!([[1.5, 2], [3, 4]]));
+        assert_eq!(typed("TEXT[]", r#"{a,"b, \"c\"","NULL",""}"#), json!(["a", "b, \"c\"", "NULL", ""]));
+        assert_eq!(typed("TEXT[]", "{}"), json!([]));
+    }
 
     #[test]
     fn statements_are_recognised_by_how_they_start() {

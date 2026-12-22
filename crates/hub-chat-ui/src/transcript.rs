@@ -16,7 +16,7 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Entity, SharedString, StyleRefinement, Transformation, Window, div,
     percentage, px, svg,
 };
-use hub_app::{Account, Loaded, failure, online};
+use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
 use hub_client::protocol::ai::{AiEvent, Answer, Call, Conversation, ConversationKind, ConversationState, WaitsFor};
 use hub_client::protocol::ai::{Content, NewConversation, NewMessage};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, glass};
@@ -26,7 +26,7 @@ use uuid::Uuid;
 use crate::{
     look,
     motion::{FOLDING, appear, quick, smooth},
-    talk::{Effect, Row, Said, Step, StepKind, StepState, Talk},
+    talk::{Built, Effect, Row, Said, Step, StepKind, StepState, Talk},
 };
 
 /// As wide as lines can be and still be easy to read.
@@ -346,10 +346,11 @@ impl Transcript {
         let content = match row {
             Row::Person(said) => self.person(index, said, cx),
             Row::Answer { number, text, is_writing } => {
-                let is_end = is_last || matches!(self.rows.get(index + 1), Some(Row::Person(_)));
+                let is_end = is_last || matches!(self.rows.get(index + 1), Some(Row::Person(_) | Row::Built(_)));
                 self.answer_text(number, text, is_writing, is_end, cx)
             }
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),
+            Row::Built(built) => screen_card(index, built, cx).into_any_element(),
             Row::Wait(call) => self.wait(call, cx),
             Row::Beginning => status("Thinking", cx).into_any_element(),
             Row::Notice(text) => aside(Icon::Clock, text, cx).into_any_element(),
@@ -808,6 +809,56 @@ fn aside(icon: Icon, words: SharedString, cx: &App) -> impl IntoElement + use<> 
         .text_color(style.colors.text_tertiary)
         .child(icon.size(px(14.)).mt(px(3.)))
         .child(div().flex_1().min_w_0().child(words))
+}
+
+/// What somebody got, ready to be opened.
+fn screen_card(index: usize, built: Built, cx: &App) -> impl IntoElement + use<> {
+    let style = cx.style();
+    let c = &style.colors;
+    let note = match (built.is_changed, built.is_for_all) {
+        (true, _) => "Changed just now",
+        (_, true) => "New in everybody's app",
+        (_, false) => "New in your app, only for you",
+    };
+    let (name, radius) = (built.name.clone(), px(18.));
+    div()
+        .id(("built", index))
+        .relative()
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .w_full()
+        .max_w(px(430.))
+        .p(px(14.))
+        .rounded(radius)
+        .cursor_pointer()
+        .child(glass(radius))
+        .hover(|this| this.bg(c.subtle_hover))
+        .on_click(move |_, _, cx| go_to_screen_called(name.clone(), cx))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(42.))
+                .rounded(px(13.))
+                .bg(c.glow)
+                .border_1()
+                .border_color(c.glow_border)
+                .child(Icon::Named("layout-grid").size(px(19.)).text_color(c.accent_text)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_strong(&style).truncate().child(built.name))
+                .child(div().text_caption(&style).child(note)),
+        )
+        .child(div().text_body(&style).text_color(c.accent_text).child("Open"))
+        .child(svg().path("icons/chevron-right.svg").flex_none().size(px(16.)).text_color(c.accent_text))
 }
 
 fn shortened(cx: &App) -> impl IntoElement + use<> {

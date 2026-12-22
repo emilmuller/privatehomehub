@@ -5049,6 +5049,7 @@ dependencies = [
  "jiff 1.1.1",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -5284,6 +5285,7 @@ dependencies = [
  "hub-chat-ui",
  "hub-client",
  "hub-files-ui",
+ "hub-screens-ui",
  "hub-ui",
  "jiff 1.1.1",
  "serde",
@@ -5494,6 +5496,20 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "hub-screens-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-chat-ui",
+ "hub-client",
+ "hub-ui",
+ "jiff 1.1.1",
+ "serde_json",
  "uuid",
 ]
 
