@@ -1,0 +1,221 @@
+//! Gives the hub's AI everyday tasks and scores what comes out.
+//!
+//! Every task runs in a complete hub of its own, in a temporary folder. The score is the share of checks that passed.
+//! Change one thing about the harness at a time, compare the scores of the practice tasks, and look at the held-out
+//! tasks only now and then: they show whether a change helps in general or only with the tasks it was made for.
+
+mod model;
+mod tasks;
+mod world;
+
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use anyhow::Context;
+use clap::Parser;
+use futures::{FutureExt, StreamExt};
+use serde::Serialize;
+
+use crate::{
+    model::{ModelArgs, Price},
+    tasks::{Set, Task},
+    world::{Check, World},
+};
+
+/// Nobody waits longer than this for an everyday task.
+const LONGEST_TASK: Duration = Duration::from_secs(600);
+
+#[derive(Parser)]
+#[command(about = "Measures how well the hub's AI does its work")]
+struct Args {
+    #[command(flatten)]
+    model: ModelArgs,
+
+    /// Only tasks with one of these texts in their name.
+    tasks: Vec<String>,
+
+    /// Which tasks to run when none are named.
+    #[arg(long, value_enum, default_value = "practice")]
+    set: Set,
+
+    /// Runs every task this often. Models do not do the same thing every time.
+    #[arg(long, default_value_t = 1)]
+    times: usize,
+
+    /// How many tasks run at the same time.
+    #[arg(long, default_value_t = 4)]
+    at_once: usize,
+
+    /// Starts no more tasks once this many dollars are spent, by an estimate from the tokens used.
+    #[arg(long, default_value_t = 1.0)]
+    budget: f64,
+
+    /// Where to write the results and all conversations.
+    #[arg(long, default_value = "target/eval")]
+    out: PathBuf,
+
+    /// Folder with the programs of PostgreSQL, so that not every hub downloads them.
+    #[arg(long, env = "HOMEHUB_POSTGRES_PROGRAMS")]
+    postgres_programs: PathBuf,
+}
+
+#[derive(Serialize)]
+struct Outcome {
+    task: &'static str,
+    held_out: bool,
+    score: f64,
+    checks: Vec<Check>,
+    /// Why the task ended early.
+    problem: Option<String>,
+    seconds: f64,
+    steps: usize,
+    input_tokens: u64,
+    cached_tokens: u64,
+    output_tokens: u64,
+    dollars: f64,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt().with_env_filter("error").init();
+    let args = Args::parse();
+    let models = Arc::new(args.model.read()?);
+    let chosen: Vec<_> = tasks::ALL
+        .iter()
+        .filter(|task| match args.tasks.as_slice() {
+            [] => args.set.has(task),
+            names => names.iter().any(|name| task.name.contains(name.as_str())),
+        })
+        .flat_map(|task| std::iter::repeat_n(task, args.times))
+        .collect();
+    let folder = args.out.join(jiff::ZonedDateTime::now().strftime("%Y-%m-%d_%H-%M-%S").to_string());
+    std::fs::create_dir_all(&folder).with_context(|| format!("cannot write to {}", folder.display()))?;
+
+    // In millionths of a dollar, because there is no atomic number with a fraction.
+    let spent = AtomicU64::new(0);
+    let limit = (args.budget * 1e6) as u64;
+    let runs = chosen.iter().enumerate().map(|(number, &task)| {
+        let (models, folder, spent, programs) = (models.clone(), &folder, &spent, &args.postgres_programs);
+        async move {
+            if spent.load(Ordering::Relaxed) >= limit {
+                return None;
+            }
+            let (outcome, conversations) = run(task, &models, programs).await;
+            spent.fetch_add((outcome.dollars * 1e6) as u64, Ordering::Relaxed);
+            show(&outcome);
+            let file = folder.join(format!("{number:03}-{}.md", task.name));
+            if let Err(error) = std::fs::write(&file, conversations) {
+                eprintln!("{} could not be written: {error}", file.display());
+            }
+            Some(outcome)
+        }
+    });
+    let outcomes: Vec<_> = futures::stream::iter(runs).buffer_unordered(args.at_once.max(1)).collect().await;
+    let skipped = outcomes.iter().filter(|outcome| outcome.is_none()).count();
+    let mut outcomes: Vec<_> = outcomes.into_iter().flatten().collect();
+    outcomes.sort_by_key(|outcome| outcome.task);
+
+    std::fs::write(folder.join("results.json"), serde_json::to_vec_pretty(&outcomes)?)?;
+    summarize(&outcomes, skipped);
+    println!("Conversations: {}", folder.display());
+    Ok(())
+}
+
+async fn run(task: &'static Task, models: &model::Models, programs: &std::path::Path) -> (Outcome, String) {
+    let start = Instant::now();
+    let mut outcome = Outcome {
+        task: task.name,
+        held_out: task.held_out,
+        score: 0.0,
+        checks: Vec::new(),
+        problem: None,
+        seconds: 0.0,
+        steps: 0,
+        input_tokens: 0,
+        cached_tokens: 0,
+        output_tokens: 0,
+        dollars: 0.0,
+    };
+    let mut world = match World::start(models, programs).await {
+        Ok(world) => world,
+        Err(error) => {
+            outcome.problem = Some(format!("the hub did not start: {error:#}"));
+            return (outcome, String::new());
+        }
+    };
+    let work = std::panic::AssertUnwindSafe((task.run)(&mut world)).catch_unwind();
+    outcome.problem = match tokio::time::timeout(LONGEST_TASK, work).await {
+        Ok(Ok(Ok(()))) => None,
+        Ok(Ok(Err(error))) => Some(format!("{error:#}")),
+        Ok(Err(_)) => Some("the task itself panicked".into()),
+        Err(_) => Some("it took too long".into()),
+    };
+    outcome.seconds = start.elapsed().as_secs_f64();
+    let (conversations, steps, mut dollars) = match world.conversations(&models.price).await {
+        Ok(all) => all,
+        Err(error) => (format!("The conversations could not be read: {error:#}"), Default::default(), 0.0),
+    };
+    dollars += world.judging();
+    outcome.steps = steps.count;
+    outcome.input_tokens = steps.usage.input;
+    outcome.cached_tokens = steps.usage.cached;
+    outcome.output_tokens = steps.usage.output;
+    outcome.dollars = dollars;
+    outcome.checks = std::mem::take(&mut world.checks);
+    // What a task did not get to counts as failed.
+    let all = outcome.checks.len().max(task.checks);
+    outcome.score = outcome.checks.iter().filter(|check| check.passed).count() as f64 / all as f64;
+    world.stop().await;
+    (outcome, conversations)
+}
+
+fn show(outcome: &Outcome) {
+    println!(
+        "{:>4.0}%  {:<28} {:>4.0} s  {:>3} steps  {:>7} in ({:>2.0}% cached)  {:>6} out  ${:.4}",
+        outcome.score * 100.0,
+        outcome.task,
+        outcome.seconds,
+        outcome.steps,
+        outcome.input_tokens,
+        100.0 * outcome.cached_tokens as f64 / outcome.input_tokens.max(1) as f64,
+        outcome.output_tokens,
+        outcome.dollars,
+    );
+    for check in outcome.checks.iter().filter(|check| !check.passed) {
+        println!("       ✗ {}{}", check.what, check.saw.as_ref().map(|saw| format!(": {saw}")).unwrap_or_default());
+    }
+    if let Some(problem) = &outcome.problem {
+        println!("       ! {problem}");
+    }
+}
+
+fn summarize(outcomes: &[Outcome], skipped: usize) {
+    let mean = |set: &[&Outcome]| set.iter().map(|outcome| outcome.score).sum::<f64>() / set.len().max(1) as f64;
+    println!();
+    for (name, held_out) in [("Practice", false), ("Held out", true)] {
+        let set: Vec<_> = outcomes.iter().filter(|outcome| outcome.held_out == held_out).collect();
+        if !set.is_empty() {
+            let perfect = set.iter().filter(|outcome| outcome.score == 1.0).count();
+            println!("{name}: {:.1}% on average, {perfect} of {} perfect", mean(&set) * 100.0, set.len());
+        }
+    }
+    let dollars: f64 = outcomes.iter().map(|outcome| outcome.dollars).sum();
+    println!("Cost: about ${dollars:.2}");
+    if skipped > 0 {
+        println!("{skipped} tasks were left out because the budget was used up");
+    }
+}
+
+impl Price {
+    /// Dollars for this many tokens. A provider charges a bit more for what it remembers for the next request.
+    pub fn of(&self, usage: hub_ai::Usage) -> f64 {
+        let new = usage.input.saturating_sub(usage.cached) as f64 * self.input * 1.25;
+        (new + usage.cached as f64 * self.cached + usage.output as f64 * self.output) / 1e6
+    }
+}

@@ -25,6 +25,7 @@ hub-web = { path = "crates/hub-web" }
 hub-ai = { path = "crates/hub-ai" }
 hub-agent = { path = "crates/hub-agent" }
 hub-client = { path = "crates/hub-client" }
+hub-server = { path = "crates/hub-server" }
 hub-ui = { path = "crates/hub-ui" }
 hub-app = { path = "crates/hub-app" }
 
