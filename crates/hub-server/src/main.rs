@@ -1,8 +1,10 @@
 use std::path::PathBuf;
 
+use anyhow::Context;
+use auto_launch::{AutoLaunchBuilder, LinuxLaunchMode, WindowsEnableMode};
 use clap::{Parser, Subcommand};
 use hub_protocol::{Folder, PlaceConfig};
-use hub_server::{Config, Hub, Maintenance};
+use hub_server::{Config, Maintenance};
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 
@@ -20,6 +22,13 @@ struct Arguments {
 enum Command {
     /// Run the hub. This is what happens without a command.
     Run,
+    /// Stop the hub that is running, and wait until it has.
+    Stop,
+    /// Start the hub without a window whenever you sign in to this computer, or no longer.
+    StartByItself {
+        #[arg(value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set, value_name = "on|off")]
+        on: bool,
+    },
     /// Make a link to choose a new password for someone who forgot theirs.
     Recover { username: String },
     /// Bring back a whole hub from a backup, into an empty data folder. Asks for the recovery key.
@@ -58,6 +67,8 @@ async fn main() -> anyhow::Result<()> {
     let Arguments { config, command } = Arguments::parse();
     match command {
         None | Some(Command::Run) => run(&config).await,
+        Some(Command::Stop) => stop(&config).await,
+        Some(Command::StartByItself { on }) => start_by_itself(&config, on),
         // Not next to an existing hub like the other commands: there is none yet.
         Some(Command::BringBack { folder, place }) => bring_back(&config, folder, place).await,
         Some(command) => {
@@ -70,17 +81,48 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn run(config: &Config) -> anyhow::Result<()> {
-    let hub = Hub::start(config).await?;
-    tracing::info!("The hub is running on {}, identity {}", hub.address, hub.key.short());
-    tracing::info!("Other apps can connect at http://{}", hub.apps_address);
-    if let Some(link) = &hub.setup_link {
-        println!(
-            "\nThis hub has no owner yet. Open Private Home Hub on this computer, or paste this link into it:\n\n{link}\n"
-        );
+    hub_server::run(config, |hub| {
+        if let Some(link) = &hub.setup_link {
+            println!(
+                "\nThis hub has no owner yet. Open Private Home Hub on this computer, or paste this link into it:\n\n\
+                 {link}\n"
+            );
+        }
+    })
+    .await
+}
+
+async fn stop(config: &Config) -> anyhow::Result<()> {
+    let stopped = hub_server::stop(&config.data()?).await?;
+    println!("{}", if stopped { "The hub has stopped." } else { "The hub was not running." });
+    Ok(())
+}
+
+/// Starts the program without a window that is next to this one.
+fn start_by_itself(config: &Config, on: bool) -> anyhow::Result<()> {
+    let program =
+        std::env::current_exe()?.with_file_name(format!("homehub-background{}", std::env::consts::EXE_SUFFIX));
+    let program = program.to_str().context("this program is in a folder with an unusual name")?;
+    let mut arguments = Vec::new();
+    if config.data.is_some() {
+        arguments = vec!["--data".to_owned(), config.data()?.to_string_lossy().into_owned()];
     }
-    stop_signal().await?;
-    tracing::info!("Stopping");
-    hub.stop().await
+    let entry = AutoLaunchBuilder::new()
+        .set_app_name("PrivateHomeHub")
+        .set_app_path(program)
+        .set_args(&arguments)
+        .set_windows_enable_mode(WindowsEnableMode::CurrentUser)
+        .set_linux_launch_mode(LinuxLaunchMode::Systemd)
+        .build()?;
+    if on {
+        anyhow::ensure!(std::path::Path::new(program).exists(), "{program} is missing");
+        entry.enable()?;
+        println!("The hub now starts when you sign in to this computer.");
+    } else {
+        entry.disable()?;
+        println!("The hub no longer starts by itself.");
+    }
+    Ok(())
 }
 
 async fn bring_back(config: &Config, folder: Option<PathBuf>, place: Option<PathBuf>) -> anyhow::Result<()> {
@@ -97,31 +139,11 @@ async fn bring_back(config: &Config, folder: Option<PathBuf>, place: Option<Path
     Ok(())
 }
 
-#[cfg(unix)]
-async fn stop_signal() -> std::io::Result<()> {
-    use tokio::signal::unix::{SignalKind, signal};
-    let mut terminate = signal(SignalKind::terminate())?;
-    tokio::select! {
-        result = tokio::signal::ctrl_c() => result,
-        _ = terminate.recv() => Ok(()),
-    }
-}
-
-#[cfg(windows)]
-async fn stop_signal() -> std::io::Result<()> {
-    use tokio::signal::windows::{ctrl_break, ctrl_close, ctrl_shutdown};
-    let (mut stopped, mut closed, mut shutdown) = (ctrl_break()?, ctrl_close()?, ctrl_shutdown()?);
-    tokio::select! {
-        result = tokio::signal::ctrl_c() => result,
-        _ = stopped.recv() => Ok(()),
-        _ = closed.recv() => Ok(()),
-        _ = shutdown.recv() => Ok(()),
-    }
-}
-
 async fn maintain(maintenance: &Maintenance, command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Run | Command::BringBack { .. } => unreachable!("handled above"),
+        Command::Run | Command::Stop | Command::StartByItself { .. } | Command::BringBack { .. } => {
+            unreachable!("handled above")
+        }
         Command::Recover { username } => {
             println!(
                 "Open this link in Private Home Hub within 24 hours to choose a new password:\n\n{}",

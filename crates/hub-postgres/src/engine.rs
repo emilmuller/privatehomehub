@@ -20,7 +20,7 @@ pub struct Engine {
     home: PathBuf,
     data: PathBuf,
     admin: PgConnectOptions,
-    started_here: bool,
+    stops: bool,
 }
 
 impl Engine {
@@ -37,7 +37,7 @@ impl Engine {
         };
         let major = install::VERSION.split('.').next().unwrap_or_default();
         let data = folder.join(format!("data-{major}"));
-        let mut engine = Self { home, data, admin: PgConnectOptions::new_without_pgpass(), started_here: false };
+        let mut engine = Self { home, data, admin: PgConnectOptions::new_without_pgpass(), stops: false };
 
         if !engine.data.join("PG_VERSION").exists() {
             engine.initialize(password).await?;
@@ -65,9 +65,15 @@ impl Engine {
         crate::Snapshots { admin: self.admin.clone(), data: self.data.clone() }
     }
 
-    /// Stops PostgreSQL if this process started it.
+    /// Makes [`stop`](Self::stop) work even if another process started PostgreSQL. For the hub itself, which is the last
+    /// one to need it.
+    pub fn take_charge(&mut self) {
+        self.stops = true;
+    }
+
+    /// Stops PostgreSQL if this process started it, or took charge of it.
     pub async fn stop(self) -> anyhow::Result<()> {
-        if self.started_here {
+        if self.stops {
             self.pg_ctl(&["stop", "--mode=fast", "--wait", "--timeout=60"]).await?;
         }
         Ok(())
@@ -137,7 +143,7 @@ impl Engine {
         self.pg_ctl(&["start", "--wait", "--timeout=120", "--log", log_path])
             .await
             .with_context(|| format!("PostgreSQL did not start, see {log_path}"))?;
-        self.started_here = true;
+        self.stops = true;
         Ok(port)
     }
 

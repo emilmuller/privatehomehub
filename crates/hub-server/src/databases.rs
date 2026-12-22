@@ -107,6 +107,13 @@ impl Databases {
         self.engine.as_ref().map(Engine::snapshots)
     }
 
+    /// Stops PostgreSQL in the end even if it was running already, because the hub before this one ended suddenly.
+    pub fn take_charge(&mut self) {
+        if let Some(engine) = &mut self.engine {
+            engine.take_charge();
+        }
+    }
+
     pub async fn close(self) -> anyhow::Result<()> {
         match self.engine {
             Some(engine) => engine.stop().await,

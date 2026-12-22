@@ -22,6 +22,16 @@ On the same computer the app finds the new hub by itself and lets you set it up.
 
 On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev` and `libfontconfig-dev`. The server refuses to run as root, because PostgreSQL does.
 
+### Keep it on Windows
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+```
+
+This installs what you have in this folder for your Windows user, or updates it. The app is then in the Start menu, and the hub runs without a window from the moment you sign in to Windows. Its log is in the `logs` folder of its data. Add `-AppOnly` on a computer that uses the hub of another one, and `-Remove` to take the programs away again. Your data stays where it is either way.
+
+On Linux and on a Mac, build with `cargo build --release` and run `homehub-server start-by-itself on` from where you keep the programs.
+
 ## Try things out
 
 ```
@@ -48,6 +58,7 @@ These addresses work on the computer that runs the hub. To use them on other dev
 | See restore points of the shared data | `cargo server restore-points` |
 | Make one | `cargo server restore-points create "Before the big change"` |
 | Go back to one | `cargo server restore-points restore <id>` |
+| Stop the hub that runs in the background | `cargo server stop` |
 | All settings | `cargo server --help` |
 
 Everything the hub stores is in one folder: `%LOCALAPPDATA%\PrivateHomeHub\server` on Windows, `~/.local/share/PrivateHomeHub/server` on Linux, `~/Library/Application Support/PrivateHomeHub/server` on a Mac. Stop the hub before you copy that folder as a backup. The `secrets` folder in it is as valuable as the data: without it, nobody can sign in with their password any more.

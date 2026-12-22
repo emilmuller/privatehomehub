@@ -4,10 +4,12 @@ mod addresses;
 mod app;
 mod auth;
 mod config;
+mod control;
 mod databases;
 mod live;
 mod manage;
 mod place;
+mod run;
 mod secrets;
 mod throttle;
 
@@ -34,6 +36,8 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 pub use config::Config;
+pub use control::stop;
+pub use run::run;
 
 use app::{About, App};
 use databases::Databases;
@@ -83,7 +87,8 @@ impl Hub {
         let door = Door::new(&config.apps_addresses, apps_address)?;
 
         let live = Live::default();
-        let databases = Databases::open(config, &data, &secrets, &live).await?;
+        let mut databases = Databases::open(config, &data, &secrets, &live).await?;
+        databases.take_charge();
         let about = Arc::new(About {
             key: identity.key(),
             addresses: addresses::addresses(&config.addresses, address),
