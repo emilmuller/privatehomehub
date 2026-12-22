@@ -1,6 +1,7 @@
 //! Turns the colour of a calendar into the shades that go with the app's look.
 
-use gpui_kit::{Hsla, Rgba, rgb};
+use gpui_kit::prelude::*;
+use gpui_kit::{Div, Hsla, Rgba, SharedString, div, linear_color_stop, linear_gradient, px, rgb};
 use hub_ui::Style;
 
 /// What people can pick from. Far enough apart to tell them from each other, also side by side.
@@ -19,6 +20,25 @@ pub struct Tint {
     pub soft_hover: Hsla,
     /// Text on that surface.
     pub text: Hsla,
+}
+
+/// What everything that draws an event is called, so that its parts can react to the pointer together.
+pub const EVENT: &str = "event";
+
+/// The name of an event on one line. If it is too long, it ends softly instead of in the middle of a letter. `on` is the
+/// color behind it, and `hover` the one while the pointer is over the event.
+pub fn name(title: &str, on: Hsla, hover: Hsla) -> Div {
+    let end =
+        |color: Hsla| linear_gradient(90., linear_color_stop(color.opacity(0.), 0.), linear_color_stop(color, 1.));
+    let soft = div().absolute().top_0().bottom_0().right_0().w(px(12.)).bg(end(on));
+    div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(SharedString::from(title.to_owned()))
+        .child(soft.group_hover(EVENT, move |this| this.bg(end(hover))))
 }
 
 impl Tint {

@@ -205,10 +205,11 @@ async fn delete_event(
 
 async fn read(
     State(calendars): State<Calendars>,
+    State(gate): State<Gate>,
     me: SignedIn,
     Body(typed): Body<ReadText>,
 ) -> Result<Json<EventDraft>> {
-    Ok(Json(calendars.read(viewer(&me), &typed).await?))
+    Ok(Json(calendars.read(viewer(&me), &typed, &gate.household().await?).await?))
 }
 
 async fn show_preview(

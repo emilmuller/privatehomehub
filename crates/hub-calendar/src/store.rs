@@ -4,8 +4,8 @@ use hub_dates::read::KnownPerson;
 use hub_home::{Home, HomeConnection, Part};
 use hub_postgres::quote_name;
 use hub_protocol::calendar::{
-    Audience, Calendar, CalendarContent, CalendarDetails, Event, EventDetails, EventStatus, Participant, Repeat, Reply,
-    SeriesPart, When,
+    Audience, Calendar, CalendarContent, CalendarDetails, CalendarProblem, Event, EventDetails, EventStatus,
+    Participant, Repeat, Reply, SeriesPart, When,
 };
 use jiff::{
     Timestamp,
@@ -16,7 +16,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, migrate::Migrator, types::Json};
 use uuid::Uuid;
 
-use crate::{CalendarError, Result, suggest::Before};
+use crate::{CalendarError, Result, follow::Seen, suggest::Before};
 
 /// The server relies on these. The AI can add to the tables and reshape everything else.
 const NEEDED: &[Part] = &[
@@ -44,6 +44,13 @@ const NEEDED: &[Part] = &[
     ("events", "file", "text"),
     ("events", "created_by", "uuid"),
     ("events", "version", "bigint"),
+    ("followed_calendars", "calendar_id", "uuid"),
+    ("followed_calendars", "address", "text"),
+    ("followed_calendars", "tag", "text"),
+    ("followed_calendars", "modified", "text"),
+    ("followed_calendars", "checked_at", "timestamp with time zone"),
+    ("followed_calendars", "worked_at", "timestamp with time zone"),
+    ("followed_calendars", "problem", "text"),
     ("people", "birthday", "date"),
     ("links", "from_id", "uuid"),
     ("links", "relation", "text"),
@@ -450,8 +457,8 @@ impl Store {
         let rows = sqlx::query_as(
             "select e.calendar_id, n.name as title,
                     array(select l.from_id from links l where l.to_id = e.id and l.relation = 'attends') as people
-             from events e join entities n on n.id = e.id
-             where e.series_id is null order by n.created_at desc limit 500",
+             from events e join entities n on n.id = e.id join calendars c on c.id = e.calendar_id
+             where e.series_id is null and c.content->>'type' = 'events' order by n.created_at desc limit 500",
         );
         Ok(rows.fetch_all(&mut *self.connection().await?).await?)
     }
@@ -462,6 +469,55 @@ impl Store {
             "select uid, id from events where calendar_id = $1 and uid is not null and series_id is null",
         );
         Ok(rows.bind(calendar).fetch_all(&mut *self.connection().await?).await?)
+    }
+
+    /// Followed calendars nobody looked at for an hour, with their address and what was seen there.
+    pub async fn to_look_at(&self) -> Result<Vec<(Uuid, String, Seen)>> {
+        let rows: Vec<(Uuid, String, Option<String>, Option<String>)> = sqlx::query_as(
+            "select c.id, c.content->>'address', f.tag, f.modified
+             from calendars c
+             left join followed_calendars f on f.calendar_id = c.id and f.address = c.content->>'address'
+             where c.content->>'type' = 'followed' and c.content->>'address' is not null
+                 and (f.checked_at is null or f.checked_at < now() - interval '1 hour')",
+        )
+        .fetch_all(&mut *self.connection().await?)
+        .await?;
+        Ok(rows.into_iter().map(|(id, address, tag, modified)| (id, address, Seen { tag, modified })).collect())
+    }
+
+    /// Remembers how a look at a followed calendar went.
+    pub async fn looked(&self, calendar: Uuid, address: &str, went: std::result::Result<&Seen, &str>) -> Result<()> {
+        let seen = went.ok();
+        // From a new address, nothing of the old one is worth remembering.
+        sqlx::query(
+            "insert into followed_calendars as f (calendar_id, address, tag, modified, problem)
+             select id, $2, $3, $4, $5 from calendars where id = $1
+             on conflict (calendar_id) do update set
+                 tag = case when $5 is null or f.address <> $2 then excluded.tag else f.tag end,
+                 modified = case when $5 is null or f.address <> $2 then excluded.modified else f.modified end,
+                 worked_at = case when $5 is null or f.address <> $2 then now() else f.worked_at end,
+                 checked_at = now(), address = excluded.address, problem = excluded.problem",
+        )
+        .bind(calendar)
+        .bind(address)
+        .bind(seen.and_then(|seen| seen.tag.as_deref()))
+        .bind(seen.and_then(|seen| seen.modified.as_deref()))
+        .bind(went.err())
+        .execute(&mut *self.connection().await?)
+        .await?;
+        Ok(())
+    }
+
+    /// Followed calendars that did not work for a day. Before that, nobody has to know.
+    pub async fn out_of_date(&self, calendars: &[Uuid]) -> Result<Vec<CalendarProblem>> {
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "select calendar_id, problem from followed_calendars
+             where calendar_id = any($1) and problem is not null and worked_at < now() - interval '1 day'",
+        )
+        .bind(calendars)
+        .fetch_all(&mut *self.connection().await?)
+        .await?;
+        Ok(rows.into_iter().map(|(calendar, reason)| CalendarProblem { calendar, reason }).collect())
     }
 
     /// Makes several changes that belong together: all of them happen or none.

@@ -29,6 +29,7 @@ flowchart LR
     server --> calendar[hub-calendar]
     calendar --> dates[hub-dates]
     calendar --> web
+    calendar --> internet
     dates --> protocol
     files --> vision[hub-vision]
     files --> web
@@ -204,6 +205,7 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 **What a calendar contains** is its `content`:
 
 - `events`: what people and the AI put there.
+- `followed`: rows in the same table, which `follow` keeps in line with a calendar file on the internet. It looks every hour, asks only for changes, and events keep their ids, so that what people connected to them stays.
 - `combined`: everything in some other calendars. Each app user only gets what they may see of them.
 - `special_days` and `holidays`: days that `hub-dates` works out. Nothing is stored.
 - `live`: a view in the database whose name starts with `calendar_`, with the columns `id`, `title`, `day` and optionally `yearly`. This is how anything with a date gets on the calendar, and birthdays are only the first example. The AI can add another one by creating a view. A view that breaks is reported, and the other calendars still show.

@@ -30,6 +30,8 @@ const YEARS_OF_DATES: i32 = 10;
 const MOST_EVENTS: usize = 50_000;
 
 pub struct File {
+    /// What it calls itself.
+    pub name: Option<String>,
     pub rows: Vec<Row>,
     pub skipped: Vec<String>,
 }
@@ -60,7 +62,7 @@ pub fn read_again(text: &str, calendar: Uuid, person: Uuid, home_zone: &str, rep
         return invalid("This calendar file is too large");
     }
     let reader = Reader { file: &file, zones: zones(&file), home_zone, calendar, person, repeat };
-    let mut result = File { rows: vec![], skipped: vec![] };
+    let mut result = File { name: name(&file), rows: vec![], skipped: vec![] };
     let is_exception = |event: &&&ICalendarComponent| event.has_property(&ICalendarProperty::RecurrenceId);
 
     let mut series: HashMap<&str, usize> = HashMap::new();
@@ -91,6 +93,13 @@ pub fn read_again(text: &str, calendar: Uuid, person: Uuid, home_zone: &str, rep
         }
     }
     Ok(result)
+}
+
+/// Not in the standard, but everybody writes it, and RFC 7986 made it one.
+fn name(file: &ICalendar) -> Option<String> {
+    let calendar = file.components.iter().find(|part| part.component_type == ICalendarComponentType::VCalendar)?;
+    let names = [ICalendarProperty::Name, ICalendarProperty::Other("X-WR-CALNAME".into())];
+    names.iter().map(|name| text_of(calendar, name)).find(|name| !name.is_empty())
 }
 
 fn title(event: &ICalendarComponent) -> String {

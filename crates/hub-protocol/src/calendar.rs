@@ -44,6 +44,8 @@ pub enum CalendarContent {
     /// People and the AI put them there.
     #[default]
     Events,
+    /// Somebody else keeps them, in a calendar file on the internet such as `https://example.com/school.ics`.
+    Followed { address: String },
     /// A virtual calendar: everything in some other calendars, which can be virtual themselves.
     Combined { calendars: Vec<Uuid> },
     /// Moon phases, feasts and other days of the catalogue, by their ids.
@@ -59,6 +61,13 @@ pub enum CalendarContent {
     /// A live view on other things the hub knows, such as birthdays. Named after the database view behind it, which
     /// the AI can create.
     Live { view: String },
+}
+
+impl CalendarContent {
+    /// Whether its events are stored, and not worked out when somebody looks.
+    pub fn has_events(&self) -> bool {
+        matches!(self, Self::Events | Self::Followed { .. })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

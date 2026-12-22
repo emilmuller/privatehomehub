@@ -26,6 +26,7 @@ use hub_calendar::Calendars;
 use hub_chat_ai::ChatAi;
 use hub_files::Files;
 use hub_home::{PrivateHomes, RestorePoints};
+use hub_internet::Internet;
 use hub_live::Live;
 use hub_messages::Messages;
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
@@ -60,6 +61,8 @@ pub struct Hub {
     server: JoinHandle<io::Result<()>>,
     outside: JoinHandle<io::Result<()>>,
     schedule: JoinHandle<()>,
+    calendars: Calendars,
+    calendar_work: JoinHandle<()>,
     file_work: JoinHandle<()>,
     agents: Agents,
     ai_work: JoinHandle<()>,
@@ -153,6 +156,9 @@ impl Hub {
         let accounts = databases.vault.owners().await?;
         let backups = Backups::open(data, files.clone(), databases.snapshots(), secrets.backup_key()?, live.clone())?;
 
+        let internet = Internet::new(!config.allow_local_web)?;
+        let calendars = Calendars::new(databases.home.clone(), databases.private_homes.clone(), internet);
+
         let app = App {
             gate: Gate::new(databases.vault.clone()),
             vault: databases.vault.clone(),
@@ -160,7 +166,7 @@ impl Hub {
             restore_points: databases.restore_points.clone(),
             files: files.clone(),
             backups: backups.clone(),
-            calendars: Calendars::new(databases.home.clone(), databases.private_homes.clone()),
+            calendars: calendars.clone(),
             screens: Screens::new(databases.home.clone(), databases.private_homes.clone()),
             agents: agents.clone(),
             messages: messages.clone(),
@@ -199,6 +205,8 @@ impl Hub {
                 databases.restore_points.clone(),
                 databases.private_homes.clone(),
             )),
+            calendar_work: tokio::spawn(calendars.clone().keep_up()),
+            calendars,
             file_work: tokio::spawn(files.work()),
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
             agents,
@@ -216,9 +224,14 @@ impl Hub {
         &self.databases.private_homes
     }
 
+    pub fn calendars(&self) -> &Calendars {
+        &self.calendars
+    }
+
     /// Lets running requests finish, then closes the databases.
     pub async fn stop(self) -> anyhow::Result<()> {
         self.schedule.abort();
+        self.calendar_work.abort();
         self.file_work.abort();
         self.ai_work.abort();
         self.chat_ai_work.abort();

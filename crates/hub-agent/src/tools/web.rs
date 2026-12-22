@@ -3,14 +3,12 @@
 //! The hub stands inside the home network. Without the checks here, the AI could be tricked into opening the pages of
 //! the router or of other devices at home, so only addresses on the public internet are allowed.
 
-use std::time::Duration;
-
 use futures::StreamExt;
-use hub_internet::{check_public, only_public_internet};
+use hub_internet::Internet;
 use hub_protocol::ai::Content;
 use reqwest::{
-    Client, Response, Url,
-    header::{ACCEPT, CONTENT_TYPE, LOCATION},
+    Url,
+    header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -106,27 +104,19 @@ fn mentions(body: &Body, address: &str) -> bool {
 
 /// Opens web pages on the public internet.
 pub struct Web {
-    client: Client,
-    only_public: bool,
+    internet: Internet,
 }
 
 impl Web {
     /// `only_public` is only ever false in tests, which run their web server on the same computer.
     pub fn new(only_public: bool) -> anyhow::Result<Self> {
-        let client = Client::builder()
-            .user_agent("Mozilla/5.0 (compatible; HomeHub)")
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(60))
-            // Every step is checked like the first one, see below.
-            .redirect(reqwest::redirect::Policy::none())
-            .referer(false);
-        let client = if only_public { only_public_internet(client) } else { client };
-        Ok(Self { client: client.build()?, only_public })
+        Ok(Self { internet: Internet::new(only_public)? })
     }
 
     /// The readable text of a page, as Markdown.
     pub async fn text(&self, address: &str) -> Result<String, Failure> {
-        let response = self.open(address).await?;
+        let accept = HeaderValue::from_static("text/markdown, text/html;q=0.9, */*;q=0.8");
+        let response = self.internet.get(address, HeaderMap::from_iter([(ACCEPT, accept)])).await?;
         let status = response.status();
         let kind = response.headers().get(CONTENT_TYPE).and_then(|kind| kind.to_str().ok()).unwrap_or_default();
         let kind = kind.to_lowercase();
@@ -153,29 +143,6 @@ impl Web {
             text
         };
         if status.is_success() { Ok(text) } else { Err(Failure(format!("{status}\n{}", super::cut(&text, 2000)))) }
-    }
-
-    async fn open(&self, address: &str) -> Result<Response, Failure> {
-        let mut url = parse(address)?;
-        for _ in 0..10 {
-            if self.only_public {
-                check_public(&url)?;
-            }
-            let request = self.client.get(url.clone()).header(ACCEPT, "text/markdown, text/html;q=0.9, */*;q=0.8");
-            let response = request.send().await.map_err(|error| {
-                let cause = std::iter::successors(std::error::Error::source(&error), |error| error.source()).last();
-                Failure(format!(
-                    "The page cannot be reached: {}",
-                    cause.map_or("no answer".into(), ToString::to_string)
-                ))
-            })?;
-            let next = response.headers().get(LOCATION).and_then(|to| to.to_str().ok());
-            match next.filter(|_| response.status().is_redirection()) {
-                Some(next) => url = parse(url.join(next)?.as_str())?,
-                None => return Ok(response),
-            }
-        }
-        Err(Failure("The page sends its visitors around in circles".into()))
     }
 }
 

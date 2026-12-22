@@ -75,7 +75,7 @@ pub(crate) async fn agenda(stores: &Stores, request: &AgendaRequest) -> Result<A
         let id = calendar.id;
         match &calendar.details.content {
             CalendarContent::Combined { .. } => {}
-            CalendarContent::Events => match calendar.audience {
+            CalendarContent::Events | CalendarContent::Followed { .. } => match calendar.audience {
                 hub_protocol::calendar::Audience::Family => family.push(id),
                 hub_protocol::calendar::Audience::OnlyMe => private.push(id),
             },
@@ -104,6 +104,7 @@ pub(crate) async fn agenda(stores: &Stores, request: &AgendaRequest) -> Result<A
     for (store, calendars) in [(&stores.family, family), (&stores.private, private)] {
         if !calendars.is_empty() {
             events(store, &calendars, &window, &mut agenda).await?;
+            agenda.problems.extend(store.out_of_date(&calendars).await?);
         }
     }
     agenda
