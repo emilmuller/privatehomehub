@@ -75,9 +75,9 @@ async fn main() -> anyhow::Result<()> {
 /// What there is to see. Every feature adds its own.
 async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
     let home = Location {
-        address: "Fjordveien 7, 1450 Nesoddtangen, Norge".into(),
-        latitude: 59.8638,
-        longitude: 10.6601,
+        address: "Skogveien 7, 0758 Oslo, Norge".into(),
+        latitude: 60.0204,
+        longitude: 10.6402,
         country: Some("NO".into()),
     };
     family.bob.set_location(&home).await?;
