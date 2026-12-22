@@ -1,10 +1,10 @@
 use axum::{
     Json, Router,
-    extract::{FromRef, Path, State},
+    extract::{FromRef, Path, Query, State},
     http::StatusCode,
     routing::{delete, get, post},
 };
-use hub_protocol::{Backup, BackupOverview, NewBackup, Offer, RecoveryKey, Secret};
+use hub_protocol::{Backup, BackupOverview, Disk, NewBackup, Offer, RecoveryKey, Secret};
 use hub_web::{ApiError, Body, Gate, Owner};
 use uuid::Uuid;
 
@@ -25,6 +25,7 @@ where
         .route("/backups/{id}/bring-back", post(bring_back))
         .route("/backups/run", post(run))
         .route("/backups/offers", get(offers))
+        .route("/backups/disks", get(disks))
         .route("/backups/recovery-key", get(recovery_key))
 }
 
@@ -54,8 +55,23 @@ async fn run(State(backups): State<Backups>, _: Owner) -> StatusCode {
     StatusCode::ACCEPTED
 }
 
-async fn offers(State(backups): State<Backups>, _: Owner) -> Reply<Vec<Offer>> {
-    backups.offers().await.map(Json).map_err(ApiError::internal)
+#[derive(serde::Deserialize)]
+struct Amount {
+    /// As much as there is now, if it is missing.
+    bytes: Option<u64>,
+}
+
+async fn offers(State(backups): State<Backups>, _: Owner, Query(amount): Query<Amount>) -> Reply<Vec<Offer>> {
+    backups.offers(amount.bytes).await.map(Json).map_err(ApiError::internal)
+}
+
+async fn disks(State(backups): State<Backups>, _: Owner) -> Reply<Vec<Disk>> {
+    // A disk that sleeps can take seconds to answer.
+    tokio::task::spawn_blocking(move || crate::disks::disks(&backups.0.data))
+        .await
+        .map_err(ApiError::internal)?
+        .map(Json)
+        .map_err(ApiError::internal)
 }
 
 async fn recovery_key(State(backups): State<Backups>, _: Owner) -> Json<RecoveryKey> {

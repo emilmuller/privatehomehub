@@ -142,7 +142,7 @@ impl Hub {
         )
         .await?;
         let accounts = databases.vault.owners().await?;
-        let backups = Backups::open(data, files.clone(), databases.snapshots(), secrets.backup_key()?)?;
+        let backups = Backups::open(data, files.clone(), databases.snapshots(), secrets.backup_key()?, live.clone())?;
 
         let app = App {
             gate: Gate::new(databases.vault.clone()),

@@ -26,6 +26,7 @@ pub const SECTIONS: &[Section] = &[
     pages::YOUR_HOME,
     pages::DEVICES,
     hub_apps_ui::CONNECTED_APPS,
+    hub_files_ui::BACKUPS,
     pages::RESTORE_POINTS,
 ];
 

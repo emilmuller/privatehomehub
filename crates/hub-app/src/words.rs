@@ -24,12 +24,14 @@ pub fn explain(error: &Error) -> SharedString {
             }
             ProblemCode::UsernameTaken => "Somebody at home already uses that name. Pick another one.",
             ProblemCode::SignedOut => "You were signed out on this device. Sign in again.",
-            ProblemCode::NotAllowed => "Only the person who runs the hub can do that.",
+            // The hub says why, in words for people.
+            ProblemCode::NotAllowed | ProblemCode::BadRequest => {
+                let why = capital(problem.title.trim_end_matches('.'));
+                return format!("{why}.").into();
+            }
             ProblemCode::Conflict => "Somebody changed this at the same time. Look at it again, then try once more.",
             ProblemCode::NotFound => "That isn't there any more.",
-            ProblemCode::NewNonce | ProblemCode::BadRequest | ProblemCode::Internal => {
-                "Something went wrong on the hub. Try again."
-            }
+            ProblemCode::NewNonce | ProblemCode::Internal => "Something went wrong on the hub. Try again.",
         },
     }
     .into()
@@ -71,7 +73,9 @@ pub fn size(bytes: i64) -> String {
     match megabytes {
         ..1.0 => format!("{:.0} KB", (megabytes * 1000.0).ceil()),
         1.0..1000.0 => format!("{megabytes:.0} MB"),
-        _ => format!("{:.1} GB", megabytes / 1000.0),
+        1000.0..100_000.0 => format!("{:.1} GB", megabytes / 1000.0),
+        100_000.0..1_000_000.0 => format!("{:.0} GB", megabytes / 1000.0),
+        _ => format!("{:.1} TB", megabytes / 1_000_000.0),
     }
 }
 
@@ -85,6 +89,8 @@ mod tests {
         assert_eq!(size(12), "1 KB");
         assert_eq!(size(48_200_000), "48 MB");
         assert_eq!(size(1_300_000_000), "1.3 GB");
+        assert_eq!(size(270_600_000_000), "271 GB");
+        assert_eq!(size(4_000_000_000_000), "4.0 TB");
     }
 
     #[test]

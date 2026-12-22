@@ -6,6 +6,7 @@
 //!
 //! The owner sets this up and holds the recovery key, but never sees names of files that are private to others here.
 
+mod disks;
 mod recover;
 mod routes;
 mod run;
@@ -21,9 +22,10 @@ use std::{
     time::Duration,
 };
 
-use anyhow::ensure;
+use anyhow::{Context, ensure};
 use hub_blobs::{Catalogue, Error, Key, Store, cost};
 use hub_files::Files;
+use hub_live::{Live, To};
 use hub_postgres::Snapshots;
 use hub_protocol::{Backup, BackupOverview, NewBackup, Offer, PlaceConfig, clean_name};
 use tokio::sync::Notify;
@@ -47,13 +49,23 @@ struct Inner {
     settings: Mutex<Settings>,
     wake: Notify,
     running: AtomicBool,
+    live: Live,
 }
 
+/// Said whenever the owner's page about backups would look different.
+const TOPIC: &str = "backups";
+
 impl Backups {
-    pub fn open(data: PathBuf, files: Files, snapshots: Option<Snapshots>, key: Key) -> anyhow::Result<Self> {
+    pub fn open(
+        data: PathBuf,
+        files: Files,
+        snapshots: Option<Snapshots>,
+        key: Key,
+        live: Live,
+    ) -> anyhow::Result<Self> {
         let settings = Mutex::new(Settings::load(&data)?);
         let (wake, running) = Default::default();
-        Ok(Self(Arc::new(Inner { files, snapshots, key, data, settings, wake, running })))
+        Ok(Self(Arc::new(Inner { files, snapshots, key, data, settings, wake, running, live })))
     }
 
     fn settings(&self) -> MutexGuard<'_, Settings> {
@@ -63,19 +75,24 @@ impl Backups {
     /// Keeps all copies up to date for as long as the hub runs.
     pub async fn work(self) {
         loop {
-            self.0.running.store(true, Relaxed);
+            self.set_running(true);
             if let Err(error) = self.run().await {
                 tracing::error!("The backup failed: {error:#}");
             }
-            self.0.running.store(false, Relaxed);
+            self.set_running(false);
             let _ = tokio::time::timeout(Duration::from_secs(60 * 60), self.0.wake.notified()).await;
         }
+    }
+
+    fn set_running(&self, running: bool) {
+        self.0.running.store(running, Relaxed);
+        self.0.live.tell(To::Everyone, TOPIC);
     }
 
     /// Does not wait for the next hour.
     pub fn run_now(&self) {
         // Set here as well, so that whoever asks right after this does not take the last run for this one.
-        self.0.running.store(true, Relaxed);
+        self.set_running(true);
         self.0.wake.notify_one();
     }
 
@@ -93,12 +110,17 @@ impl Backups {
 
     /// Adds a place after making sure that it works and does not hold the backup of another hub.
     pub async fn add(&self, new: NewBackup) -> anyhow::Result<Backup> {
-        let target = Target::new(clean_name(&new.name)?, new.place);
+        let mut target = Target::new(clean_name(&new.name)?, new.place);
         if let PlaceConfig::Folder(folder) = &target.place {
             ensure!(folder.path.is_absolute(), "Please give the whole path of the folder");
             ensure!(!folder.path.starts_with(&self.0.data), "That is the disk folder the hub itself uses");
             // A place that already holds this hub's backup keeps being the same place.
-            tokio::fs::create_dir_all(&folder.path).await?;
+            tokio::fs::create_dir_all(&folder.path).await.context("The hub may not write there")?;
+        }
+        if let PlaceConfig::Folder(folder) = &target.place {
+            let (folder, data) = (folder.path.clone(), self.0.data.clone());
+            target.beside_the_hub =
+                tokio::task::spawn_blocking(move || disks::on_the_same_disk(&folder, &data)).await??;
         }
         if !target.place.is_frozen() {
             Store::open(&target.place, self.scratch()).await?;
@@ -131,24 +153,31 @@ impl Backups {
         let before = settings.targets.len();
         settings.targets.retain(|target| target.id != id);
         settings.save(&self.0.data)?;
+        self.0.live.tell(To::Everyone, TOPIC);
         Ok(settings.targets.len() < before)
     }
 
-    /// What copies would cost with as much as there is now, cheapest first.
-    pub async fn offers(&self) -> anyhow::Result<Vec<Offer>> {
-        let inventory = self.0.files.inventory().await?;
+    /// What copies would cost, cheapest first. For as much as there is now, or for so many `bytes`.
+    pub async fn offers(&self, bytes: Option<u64>) -> anyhow::Result<Vec<Offer>> {
+        /// About what a photo from a phone has.
+        const USUAL: u64 = 3_000_000;
+        let (bytes, files) = match bytes {
+            Some(bytes) => (bytes, bytes / USUAL),
+            None => {
+                let inventory = self.0.files.inventory().await?;
+                (inventory.bytes, inventory.blobs.len() as u64)
+            }
+        };
         let mut offers: Vec<_> = cost::TARIFFS
             .iter()
             .filter_map(|tariff| {
-                let uploads = if tariff.usable_as_main {
-                    inventory.blobs.len() as u64
-                } else {
-                    inventory.bytes.div_ceil(hub_blobs::Options::default().pack_size)
-                };
-                let estimate = tariff.estimate(inventory.bytes, uploads)?;
+                let uploads =
+                    if tariff.usable_as_main { files } else { bytes.div_ceil(hub_blobs::Options::default().pack_size) };
+                let estimate = tariff.estimate(bytes, uploads)?;
                 Some(Offer {
                     id: tariff.id.into(),
                     name: tariff.name.into(),
+                    frozen: !tariff.usable_as_main,
                     currency: match tariff.currency {
                         cost::Currency::Usd => "USD".into(),
                         cost::Currency::Eur => "EUR".into(),
