@@ -1,9 +1,9 @@
-use hub_protocol::{Album, Face, File, HubKey, NewAlbum, NewTag, Space, Tag, clean_name};
+use hub_protocol::{Album, Face, File, HubKey, NewAlbum, NewTag, Tag, clean_name};
 use uuid::Uuid;
 
 use crate::{
     Files, FilesError, Result, Viewer,
-    items::{Item, PAGE, items, persist},
+    items::{Item, PAGE, items},
 };
 
 #[derive(sqlx::FromRow)]
@@ -73,20 +73,7 @@ impl Files {
                 .bind(viewer.user)
                 .fetch_one(&self.0.pool)
                 .await?;
-        if album.space == Space::Household {
-            let tell = || async {
-                let mut home = self.0.home.connection().await?;
-                sqlx::query("insert into entities (id, kind, name) values ($1, 'album', $2) on conflict do nothing")
-                    .bind(id)
-                    .bind(&name)
-                    .execute(&mut *home)
-                    .await?;
-                Ok::<_, FilesError>(())
-            };
-            if let Err(error) = persist(tell).await {
-                tracing::warn!("The home database did not take note of album {id}: {error}");
-            }
-        }
+        self.home_changed();
         Ok(Album { id, space: album.space, name, count: 0, cover: None })
     }
 
@@ -103,7 +90,7 @@ impl Files {
     pub async fn delete_album(&self, viewer: &Viewer, album: Uuid) -> Result<()> {
         self.album_audience(viewer, album).await?;
         sqlx::query("delete from albums where id = $1").bind(album).execute(&self.0.pool).await?;
-        self.forget_at_home(album).await;
+        self.home_changed();
         Ok(())
     }
 

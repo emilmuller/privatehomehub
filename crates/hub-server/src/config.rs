@@ -31,6 +31,15 @@ pub struct Config {
     /// with. Without this, the hub downloads them once.
     #[arg(long, env = "HOMEHUB_POSTGRES_PROGRAMS", global = true, value_name = "FOLDER")]
     pub postgres_programs: Option<PathBuf>,
+
+    /// Folder for the AI models that run on the hub itself. They are downloaded when they are first needed and do not
+    /// have to be backed up.
+    #[arg(long, env = "HOMEHUB_MODELS", global = true, value_name = "FOLDER")]
+    pub models: Option<PathBuf>,
+
+    /// Do not look at photos to find them by what they show. This saves a download of 1.5 GB and some work.
+    #[arg(long, env = "HOMEHUB_NO_PHOTO_SEARCH", global = true)]
+    pub no_photo_search: bool,
 }
 
 impl Config {

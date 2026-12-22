@@ -169,7 +169,7 @@ impl Files {
         .bind(viewer.user)
         .fetch_one(&self.0.pool)
         .await?;
-        self.tell_home(viewer, id).await;
+        self.home_changed();
         self.file(viewer, id).await
     }
 
@@ -199,7 +199,7 @@ impl Files {
         if let Some(destination) = change.move_to {
             self.move_item(viewer, &item, destination).await?;
         }
-        self.tell_home(viewer, id).await;
+        self.home_changed();
         self.file(viewer, id).await
     }
 
@@ -249,13 +249,7 @@ impl Files {
         }
         tx.commit().await?;
         self.0.new_pictures.notify_one();
-        for i in &inside {
-            if to.space == Space::Private {
-                self.forget_at_home(i.id).await;
-            } else {
-                self.tell_home(viewer, i.id).await;
-            }
-        }
+        self.home_changed();
         self.remove_unused_blobs().await
     }
 
@@ -351,9 +345,7 @@ impl Files {
             return Err(FilesError::NotAllowed("Only the person who added something can delete it for good"));
         }
         sqlx::query("delete from items where id = $1").bind(id).execute(&self.0.pool).await?;
-        for i in inside {
-            self.forget_at_home(i.id).await;
-        }
+        self.home_changed();
         self.remove_unused_blobs().await
     }
 
@@ -374,52 +366,6 @@ impl Files {
             .ok_or(FilesError::NotFound)?;
         Ok(self.0.store.read(&blob_id(&blob)?, &self.key(item.audience).await?, 0..u64::MAX).await?)
     }
-
-    /// Gives a household file its row in the home database, so that everything can link to it. Never called for
-    /// private files. A failure is only logged: the AI may have changed that database, and files must keep working.
-    pub(crate) async fn tell_home(&self, viewer: &Viewer, id: Uuid) {
-        let tell = || async {
-            let item = self.item(viewer, id).await?;
-            if viewer.space(item.audience) == Space::Private {
-                return Ok(());
-            }
-            sqlx::query(
-                "insert into entities (id, kind, name) values ($1, $2, $3)
-                 on conflict (id) do update set name = excluded.name",
-            )
-            .bind(id)
-            .bind(&item.kind)
-            .bind(&item.name)
-            .execute(&mut *self.0.home.connection().await?)
-            .await?;
-            Ok::<_, FilesError>(())
-        };
-        if let Err(error) = persist(tell).await {
-            tracing::warn!("The home database did not take note of file {id}: {error}");
-        }
-    }
-
-    pub(crate) async fn forget_at_home(&self, id: Uuid) {
-        let forget = || async {
-            let mut home = self.0.home.connection().await?;
-            sqlx::query("delete from entities where id = $1").bind(id).execute(&mut *home).await?;
-            Ok::<_, FilesError>(())
-        };
-        if let Err(error) = persist(forget).await {
-            tracing::warn!("The home database still mentions file {id}: {error}");
-        }
-    }
-}
-
-/// Tries a few times, because making a restore point interrupts whoever is using the home database.
-pub(crate) async fn persist<T, F: Future<Output = Result<T>> + Send>(attempt: impl Fn() -> F) -> Result<T> {
-    for _ in 0..3 {
-        if let Ok(done) = attempt().await {
-            return Ok(done);
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    }
-    attempt().await
 }
 
 /// Notes a stored file and returns the one to use, which is an older one if two were stored at the same moment.

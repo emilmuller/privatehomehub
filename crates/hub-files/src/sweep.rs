@@ -10,18 +10,15 @@ impl Files {
     /// otherwise show photos that are gone.
     pub(crate) async fn sweep(&self) -> Result<()> {
         let oldest = self.0.restore_points.list().await?.into_iter().map(|point| point.created_at).min();
-        let gone: Vec<Uuid> = sqlx::query_scalar(
+        sqlx::query(
             "delete from items i using audiences a
              where a.id = i.audience and i.trashed_at < now() - interval '30 days'
-               and (a.owner is not null or $1::timestamptz is null or i.trashed_at < $1)
-             returning i.id",
+               and (a.owner is not null or $1::timestamptz is null or i.trashed_at < $1)",
         )
         .bind(oldest.map(|time| time.to_sqlx()))
-        .fetch_all(&self.0.pool)
+        .execute(&self.0.pool)
         .await?;
-        for id in gone {
-            self.forget_at_home(id).await;
-        }
+        self.home_changed();
 
         let stale: Vec<(Uuid, String)> =
             sqlx::query_as("select id, name_there from uploads where created_at < now() - interval '7 days'")

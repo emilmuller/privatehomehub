@@ -75,7 +75,7 @@ impl Files {
         .fetch_optional(&self.0.pool)
         .await?;
         let Some(id) = id else { return Ok(None) };
-        self.tell_home(viewer, id).await;
+        self.home_changed();
         self.file(viewer, id).await.map(Some)
     }
 
@@ -173,7 +173,7 @@ impl Files {
             self.0.store.delete(&stored.id).await?;
         }
         self.0.new_pictures.notify_one();
-        self.tell_home(viewer, item).await;
+        self.home_changed();
         self.file(viewer, item).await
     }
 

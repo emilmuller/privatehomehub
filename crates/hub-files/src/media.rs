@@ -253,6 +253,7 @@ impl Files {
         }
         sqlx::query("delete from preview_jobs where blob = $1").bind(source).execute(&mut *tx).await?;
         tx.commit().await?;
+        self.0.new_previews.notify_one();
         Ok(saved)
     }
 }

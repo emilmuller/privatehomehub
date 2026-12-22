@@ -27,6 +27,8 @@ impl TestHub {
             addresses: vec![],
             database_url: None,
             postgres_programs: std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from),
+            models: std::env::var_os("HUB_TEST_VISION").map(PathBuf::from),
+            no_photo_search: std::env::var_os("HUB_TEST_VISION").is_none(),
         };
         let running = Hub::start(&config).await.unwrap();
         Self { config, running, folder }

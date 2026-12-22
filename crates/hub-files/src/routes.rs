@@ -13,7 +13,7 @@ use axum::{
     routing::{get, post, put},
 };
 use hub_protocol::{
-    Album, ChangeFile, File, NewAlbum, NewFolder, NewTag, NewUpload, PreviewSize, Role, Space, Tag, UploadState,
+    Album, ChangeFile, File, Found, NewAlbum, NewFolder, NewTag, NewUpload, PreviewSize, Role, Space, Tag, UploadState,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::Timestamp;
@@ -45,6 +45,7 @@ where
         .route("/files/{id}/tags/{tag}", axum::routing::delete(remove_tag))
         .route("/folders", post(create_folder))
         .route("/photos", get(photos))
+        .route("/search", get(search))
         .route("/people/{id}/photos", get(photos_of))
         .route("/trash", get(trash))
         .route("/trash/{id}", axum::routing::delete(erase))
@@ -124,6 +125,16 @@ struct AfterQuery {
 
 async fn photos_of(As(files, me): As, Path(person): Path<Uuid>, Query(q): Query<AfterQuery>) -> Reply<Vec<File>> {
     Ok(Json(files.photos_of(&me, person, q.after).await?))
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    space: Option<Space>,
+    text: String,
+}
+
+async fn search(As(files, me): As, Query(q): Query<SearchQuery>) -> Reply<Found> {
+    Ok(Json(files.search(&me, q.space, &q.text).await?))
 }
 
 async fn trash(As(files, me): As) -> Reply<Vec<File>> {

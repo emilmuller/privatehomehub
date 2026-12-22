@@ -13,6 +13,7 @@ default-members = [
     "crates/hub-calendar",
     "crates/hub-blobs",
     "crates/hub-files",
+    "crates/hub-vision",
     "crates/hub-web",
     "crates/hub-server",
     "crates/hub-client",
@@ -35,6 +36,7 @@ hub-vault = { path = "crates/hub-vault" }
 hub-home = { path = "crates/hub-home" }
 hub-blobs = { path = "crates/hub-blobs" }
 hub-files = { path = "crates/hub-files" }
+hub-vision = { path = "crates/hub-vision" }
 hub-web = { path = "crates/hub-web" }
 hub-client = { path = "crates/hub-client" }
 
@@ -103,6 +105,16 @@ opt-level = 1
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]
+opt-level = 3
+
+# The same goes for the model that looks at photos.
+[profile.dev.package.candle-core]
+opt-level = 3
+[profile.dev.package.gemm]
+opt-level = 3
+[profile.dev.package.gemm-common]
+opt-level = 3
+[profile.dev.package.gemm-f32]
 opt-level = 3
 
 [profile.release]

@@ -102,6 +102,15 @@ pub enum PreviewSize {
     Large,
 }
 
+/// What a search found.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Found {
+    /// The best match first.
+    pub files: Vec<File>,
+    /// How many pictures the hub has not looked at yet. They can only be found by their names until it has.
+    pub unseen: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Album {
     pub id: Uuid,

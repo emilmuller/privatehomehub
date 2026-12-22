@@ -18,6 +18,7 @@ flowchart LR
     calendar --> dates[hub-dates]
     calendar --> web
     dates --> protocol
+    files --> vision[hub-vision]
     files --> web
     web --> vault[hub-vault]
     web --> home[hub-home]
@@ -39,6 +40,7 @@ flowchart LR
 | `hub-files` | Folders, photos, albums, tags, uploads and previews, and who may see them |
 | `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading dates in plain English. No I/O. |
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
+| `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-server` | Puts the server together |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
@@ -84,10 +86,12 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 `hub-files` gives those bytes names and decides who may see them. Its database `files` is only for the server and never rolled back.
 
 - Everything belongs to one audience: the household or a single user. Every query is limited to the two audiences of the person asking. Somebody else's private file answers like one that does not exist, also to the owner of the hub.
-- Household files have a row in `entities` with the same id, so everything can link to them. Private files must never get one, because everyone's AI reads `home`.
+- Every file and album has a row in `entities` with the same id, so everything can link to it: household ones in `home`, private ones in the owner's private database, never the other way round, because everyone's AI reads `home`. Triggers in `files` note what those rows should be, and the hub brings the home databases up to date. That also works after going back to a restore point.
 - Moving something to another audience seals it again with the other key. Only the person who added it can make it private.
 - The trash is emptied after 30 days. Household files stay longer while a restore point from before then exists, because going back would otherwise show photos that are gone. If a person deletes something for good, it goes right away.
 - The keys of all audiences are sealed with `secrets/files`. Whoever has full access to the hub's computer can therefore open private files. While an upload is on its way, it lies in the hub's data folder unsealed.
+- Search first shows what has all words in its name, folder, albums or people, then pictures that show what the text describes. The names of people in the text must be tagged in the picture. Only the two audiences of the person asking are ever compared, and vectors are as private as the picture they describe.
+- Pictures are understood by SigLIP 2, which runs on the hub's processor. It is downloaded once there is a picture (1.5 GB, checked against a known SHA-256), uses half of the processor's cores, and leaves memory when idle. Vectors carry the name of their model, so a better one can take over by looking at everything again. They are compared one by one, which is fast enough for a home and needs no extension in PostgreSQL.
 - A preview that cannot be made is not tried again. HEIC photos and videos have none yet.
 
 ## Calendar

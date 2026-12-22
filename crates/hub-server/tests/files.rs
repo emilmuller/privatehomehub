@@ -4,7 +4,7 @@ mod common;
 
 use std::{io::Cursor, path::Path, time::Duration};
 
-use common::{TestHub, family, refusal};
+use common::{TestHub, family, owner, refusal};
 use hub_client::{
     Session,
     protocol::{ChangeFile, Destination, Face, FileKind, NewAlbum, NewFolder, NewTag, PreviewSize, ProblemCode, Space},
@@ -181,21 +181,107 @@ async fn private_files_do_not_exist_for_others() {
     assert_eq!(emil.content(secret.id, 0..u64::MAX).await.unwrap(), photo(2));
     let taking = emil.change_file(secret.id, &to(Space::Private)).await.unwrap_err();
     assert_eq!(refusal(taking), ProblemCode::NotAllowed);
-    let shared: String = sqlx::query_scalar("select kind from entities where id = $1")
-        .bind(secret.id)
-        .fetch_one(&mut home)
-        .await
-        .unwrap();
-    assert_eq!(shared, "photo");
+    entity(&hub, None, secret.id, Some("surprise.jpg")).await;
+    let annas = Some(secret.uploaded_by);
+    entity(&hub, annas, secret.id, None).await;
+    entity(&hub, annas, album.id, Some("Gifts")).await;
     anna.change_file(secret.id, &to(Space::Private)).await.unwrap();
     not_found(emil.file(secret.id).await.unwrap_err());
-    let known: i64 = sqlx::query_scalar("select count(*) from entities where id = $1")
-        .bind(secret.id)
-        .fetch_one(&mut home)
-        .await
-        .unwrap();
-    assert_eq!(known, 0);
+    entity(&hub, None, secret.id, None).await;
+    entity(&hub, annas, secret.id, Some("surprise.jpg")).await;
+
+    // Nor does searching find it for him, not even by who is in it.
+    let person = anna.me().await.unwrap().person;
+    let tag = NewTag { person: person.id, home: None, name: String::new(), face: None };
+    anna.add_tag(secret.id, &tag).await.unwrap();
+    anna.add_to_album(album.id, secret.id).await.unwrap();
+    for text in ["surprise", "Gifts", "Anna"] {
+        assert_eq!(ids(&anna, text).await[0], secret.id, "{text}");
+        assert!(!ids(&emil, text).await.contains(&secret.id), "{text}");
+    }
 
     drop(home);
+    hub.running.stop().await.unwrap();
+}
+
+async fn ids(session: &Session, text: &str) -> Vec<uuid::Uuid> {
+    session.search(None, text).await.unwrap().files.into_iter().map(|file| file.id).collect()
+}
+
+/// Waits until a file has this name in a home database, or is not in it. `None` stands for the shared one.
+async fn entity(hub: &TestHub, user: Option<uuid::Uuid>, id: uuid::Uuid, name: Option<&str>) {
+    let mut home = match user {
+        None => hub.home().await,
+        Some(user) => {
+            let private = hub.running.private_homes().open(user).await.unwrap();
+            private.home.connection().await.unwrap().detach()
+        }
+    };
+    let mut found = None;
+    for _ in 0..100 {
+        found = sqlx::query_scalar::<_, String>("select name from entities where id = $1")
+            .bind(id)
+            .fetch_optional(&mut home)
+            .await
+            .unwrap();
+        if found.as_deref() == name {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the home database has {found:?} instead of {name:?}");
+}
+
+#[tokio::test]
+async fn home_database_follows_after_going_back() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let folder = |name: &str| NewFolder { space: Space::Household, parent: None, name: name.into() };
+    let early = emil.create_folder(&folder("Early")).await.unwrap();
+    entity(&hub, None, early.id, Some("Early")).await;
+    let point = emil.create_restore_point("Then").await.unwrap();
+
+    emil.move_to_trash(early.id).await.unwrap();
+    emil.erase(early.id).await.unwrap();
+    let late = emil.create_folder(&folder("Late")).await.unwrap();
+    entity(&hub, None, late.id, Some("Late")).await;
+    emil.go_back_to(point.id).await.unwrap();
+    entity(&hub, None, early.id, Some("Early")).await;
+
+    // The next change of any kind is enough to put everything right.
+    emil.create_folder(&folder("Later")).await.unwrap();
+    entity(&hub, None, late.id, Some("Late")).await;
+    entity(&hub, None, early.id, None).await;
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs HUB_TEST_VISION, a folder with the model and the pictures of the reference in hub-vision"]
+async fn finding_photos_by_what_they_show() {
+    let pictures = std::path::PathBuf::from(std::env::var_os("HUB_TEST_VISION").unwrap());
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let mut uploaded = Vec::new();
+    let device = tempfile::tempdir().unwrap();
+    for (n, name) in ["cow_beach2", "fried_fish", "caffeine"].into_iter().enumerate() {
+        // The names must not help.
+        let path =
+            write(device.path(), &format!("{n}.png"), &std::fs::read(pictures.join(format!("{name}.png"))).unwrap());
+        let space = if n == 2 { Space::Private } else { Space::Household };
+        uploaded.push(anna.upload(&path, space, None, |_| ()).await.unwrap().id);
+    }
+    while anna.search(None, "anything").await.unwrap().unseen > 0 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    for (text, n) in [("Cow on the beach", 0), ("en ko på stranden", 0), ("fried fish", 1), ("two cups of coffee", 2)]
+    {
+        assert_eq!(ids(&anna, text).await, [uploaded[n]], "{text}");
+        assert_eq!(
+            ids(&emil, text).await,
+            uploaded[n..=n].iter().filter(|_| n < 2).copied().collect::<Vec<_>>(),
+            "{text}"
+        );
+    }
+    assert!(ids(&anna, "a birthday cake").await.is_empty());
     hub.running.stop().await.unwrap();
 }

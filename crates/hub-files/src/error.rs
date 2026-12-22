@@ -18,6 +18,10 @@ pub enum FilesError {
     Storage(#[from] hub_blobs::Error),
     #[error(transparent)]
     Home(#[from] hub_home::HomeError),
+    #[error(transparent)]
+    Vision(#[from] hub_vision::VisionError),
+    #[error(transparent)]
+    Picture(#[from] image::ImageError),
 }
 
 impl From<NameError> for FilesError {

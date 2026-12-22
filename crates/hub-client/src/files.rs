@@ -2,7 +2,7 @@ use std::{ops::Range, path::Path, time::Duration};
 
 use bytes::Bytes;
 use hub_protocol::{
-    Album, ChangeFile, File, NewAlbum, NewFolder, NewTag, NewUpload, PreviewSize, Space, Tag, UploadState,
+    Album, ChangeFile, File, Found, NewAlbum, NewFolder, NewTag, NewUpload, PreviewSize, Space, Tag, UploadState,
 };
 use jiff::Timestamp;
 use reqwest::{Method, header::RANGE};
@@ -46,6 +46,12 @@ impl Session {
 
     pub async fn photos_of(&self, person: Uuid, after: usize) -> Result<Vec<File>, Error> {
         self.get(&format!("/people/{person}/photos?after={after}")).await
+    }
+
+    /// Finds files by name, folder, album, the people in them and what they show, in any language.
+    pub async fn search(&self, space: Option<Space>, text: &str) -> Result<Found, Error> {
+        let query = [("text", Some(text)), ("space", space.map(name))];
+        read(self.send(Method::GET, "/search", |request| request.query(&query)).await?).await
     }
 
     pub async fn create_folder(&self, folder: &NewFolder) -> Result<File, Error> {

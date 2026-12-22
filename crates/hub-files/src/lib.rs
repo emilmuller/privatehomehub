@@ -7,16 +7,18 @@
 mod access;
 mod albums;
 mod error;
+mod homes;
 mod items;
 mod media;
 mod routes;
+mod search;
 mod sweep;
 mod uploads;
 
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 
 use hub_blobs::{Key, Store};
-use hub_home::{Home, RestorePoints};
+use hub_home::{Home, PrivateHomes, RestorePoints};
 use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -35,44 +37,72 @@ struct Inner {
     /// Seals the keys of all audiences. It lies with the hub's other secrets, not in the database.
     key: Key,
     home: Home,
+    private_homes: PrivateHomes,
     restore_points: RestorePoints,
+    eyes: search::Eyes,
     new_pictures: Notify,
+    new_previews: Notify,
+    home_changed: Notify,
     /// Uploads that are receiving or finishing right now, because two requests must not write to one file.
     busy: std::sync::Mutex<HashSet<Uuid>>,
 }
 
 impl Files {
+    /// `models` is where the model that looks at pictures is kept. Without it, files are only found by their names.
     pub async fn open(
         pool: PgPool,
         store: Store,
         key: Key,
         home: Home,
+        private_homes: PrivateHomes,
         restore_points: RestorePoints,
+        models: Option<PathBuf>,
     ) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
-        let (new_pictures, busy) = Default::default();
-        Ok(Self(Arc::new(Inner { pool, store, key, home, restore_points, new_pictures, busy })))
+        Ok(Self(Arc::new(Inner {
+            pool,
+            store,
+            key,
+            home,
+            private_homes,
+            restore_points,
+            eyes: search::Eyes::new(models),
+            new_pictures: Notify::new(),
+            new_previews: Notify::new(),
+            home_changed: Notify::new(),
+            busy: Default::default(),
+        })))
     }
 
-    /// Makes previews and tidies up for as long as the hub runs.
+    /// Everything that happens in the background, for as long as the hub runs.
     pub async fn work(self) {
-        let previews = async {
-            loop {
-                if let Err(error) = self.make_previews().await {
-                    tracing::error!("Making previews failed: {error}");
-                }
-                let _ = tokio::time::timeout(Duration::from_secs(10 * 60), self.0.new_pictures.notified()).await;
-            }
-        };
-        let sweeping = async {
-            let mut hours = tokio::time::interval(Duration::from_secs(60 * 60));
-            loop {
-                hours.tick().await;
-                if let Err(error) = self.sweep().await {
-                    tracing::error!("Emptying the trash failed: {error}");
-                }
-            }
-        };
-        tokio::join!(previews, sweeping);
+        const MINUTE: Duration = Duration::from_secs(60);
+        let never = Notify::new();
+        tokio::join!(
+            repeat("Making previews", 10 * MINUTE, &self.0.new_pictures, || self.make_previews()),
+            repeat("Looking at pictures", MINUTE, &self.0.new_previews, || {
+                self.0.eyes.rest();
+                self.look_at_pictures()
+            }),
+            repeat("Updating the home databases", MINUTE, &self.0.home_changed, || self.update_homes()),
+            repeat("Emptying the trash", 60 * MINUTE, &never, || self.sweep()),
+        );
+    }
+}
+
+/// Does something now, whenever there is news, and after a while in any case, in case it failed before.
+async fn repeat<F>(what: &str, pause: Duration, news: &Notify, work: impl Fn() -> F)
+where
+    F: Future<Output = Result<()>> + Send,
+{
+    // Repeating the same complaint every minute would hide everything else.
+    let mut last = None;
+    loop {
+        let error = work().await.err().map(|error| error.to_string());
+        if let Some(error) = error.as_ref().filter(|_| error != last) {
+            tracing::error!("{what} failed: {error}");
+        }
+        last = error;
+        let _ = tokio::time::timeout(pause, news.notified()).await;
     }
 }
