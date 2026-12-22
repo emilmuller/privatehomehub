@@ -6,7 +6,7 @@ use std::{convert::Infallible, time::Duration};
 use axum::{
     Json, Router,
     response::sse::{Event, KeepAlive, Sse},
-    routing::post,
+    routing::{get, post},
 };
 use futures::Stream;
 use hub_client::{
@@ -29,7 +29,9 @@ struct Say {
 /// Runs for as long as the test home does.
 pub async fn start() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(ADDRESS).await?;
-    let app = Router::new().route("/v1/chat/completions", post(answer));
+    let app = Router::new()
+        .route("/v1/chat/completions", post(answer))
+        .route("/v1/models", get(async || Json(json!({ "data": [{ "id": "pretend" }, { "id": "pretend-quick" }] }))));
     tokio::spawn(async move { axum::serve(listener, app).await });
     Ok(())
 }

@@ -41,7 +41,11 @@ impl EventEmitter<Going> for Shell {}
 impl Shell {
     pub fn new(backdrop: Entity<Backdrop>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_global_in::<Destination>(window, |this, window, cx| {
-            let wanted = std::mem::take(&mut cx.global_mut::<Destination>().0);
+            // Taking it is a change too, which leads here once more.
+            if cx.global::<Destination>().0.is_none() {
+                return;
+            }
+            let wanted = cx.global_mut::<Destination>().0.take();
             if let Some(section) = wanted.and_then(|id| SECTIONS.iter().find(|section| section.id == id)) {
                 this.open(section, window, cx);
             }

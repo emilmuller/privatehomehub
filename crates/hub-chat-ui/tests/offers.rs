@@ -1,0 +1,66 @@
+//! Which models the app suggests, with what providers really offer.
+
+use hub_chat_ui::offers::{add, best, remove, small, title, to_talk};
+use hub_client::protocol::ai::{AiOffer, AiProtocol, AiProvider, AiSettings};
+
+fn offers(names: &[&str]) -> Vec<AiOffer> {
+    let offer = |name: &&str| AiOffer { model: (*name).into(), title: None, context_window: None, max_output: None };
+    names.iter().map(offer).collect()
+}
+
+fn provider(name: &str, protocol: AiProtocol, address: Option<&str>) -> AiProvider {
+    AiProvider { name: name.into(), protocol, address: address.map(Into::into), key: None, has_key: false }
+}
+
+#[test]
+fn openai_suggests_its_everyday_model() {
+    let all = offers(&[
+        "gpt-4o-realtime-preview",
+        "gpt-5.4-mini",
+        "text-embedding-3-small",
+        "gpt-6-luna",
+        "gpt-6.2-sol",
+        "gpt-6.2-sol-2026-10-01",
+        "gpt-6.3-astra",
+        "whisper-1",
+    ]);
+    let models = to_talk(AiProtocol::OpenAi, &all);
+    let names: Vec<_> = models.iter().map(title).collect();
+    assert_eq!(names, ["GPT-6.3 Astra", "GPT-6.2 Sol", "GPT-6 Luna", "GPT-5.4 Mini"]);
+    let chosen = &models[best(AiProtocol::OpenAi, &models)];
+    assert_eq!(chosen.model, "gpt-6.2-sol");
+
+    let mut settings = AiSettings::default();
+    add(&mut settings, &provider("OpenAI", AiProtocol::OpenAi, None), &all, chosen, None);
+    let names: Vec<_> = settings.models.iter().map(|model| model.name.as_str()).collect();
+    assert_eq!(names, ["GPT-6.2 Sol", "GPT-6 Luna"]);
+    assert_eq!(settings.small_model.as_deref(), Some("GPT-6 Luna"));
+    assert_eq!(settings.embeddings.as_ref().map(|used| used.model.as_str()), Some("text-embedding-3-small"));
+
+    remove(&mut settings, "GPT-6.2 Sol");
+    assert_eq!(settings.providers.len(), 1);
+    remove(&mut settings, "GPT-6 Luna");
+    assert_eq!(settings, AiSettings::default());
+}
+
+#[test]
+fn claude_suggests_opus_and_haiku_for_small_jobs() {
+    let models = offers(&["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"]);
+    assert_eq!(best(AiProtocol::Claude, &models), 1);
+    assert_eq!(small(AiProtocol::Claude, &models), Some(3));
+}
+
+#[test]
+fn two_computers_at_home_stay_apart() {
+    let all = offers(&["models/Qwen3-8B-Q4_K_M.gguf", "nomic-embed-text"]);
+    let models = to_talk(AiProtocol::OpenAiChat, &all);
+    assert_eq!(models.iter().map(title).collect::<Vec<_>>(), ["Qwen3-8B-Q4_K_M"]);
+    let mut settings = AiSettings::default();
+    let first = provider("Ollama", AiProtocol::OpenAiChat, Some("http://127.0.0.1:11434/v1"));
+    let second = provider("Ollama", AiProtocol::OpenAiChat, Some("http://192.168.1.4:11434/v1"));
+    add(&mut settings, &first, &all, &models[0], Some(32_000));
+    add(&mut settings, &second, &all, &models[0], Some(32_000));
+    let names: Vec<_> = settings.providers.iter().map(|provider| provider.name.as_str()).collect();
+    assert_eq!(names, ["Ollama", "Ollama 2"]);
+    assert_eq!(settings.models[0].max_output, 8000);
+}

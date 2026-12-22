@@ -11,7 +11,7 @@ use futures::StreamExt;
 use hub_protocol::{
     RestorePoint,
     ai::{
-        AiEvent, AiOffer, AiProvider, AiSettings, AiStatus, Answer, Computer, ComputerCall, ComputerReady,
+        AiEvent, AiOffer, AiProtocol, AiProvider, AiSettings, AiStatus, Answer, Computer, ComputerCall, ComputerReady,
         ComputerResult, Content, Conversation, ConversationChange, ConversationDetails, ConversationKind, Found,
         Memory, NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion,
         Permission, Queued, Schedule, ScheduleChange, WaitsFor,
@@ -47,6 +47,7 @@ where
         .route("/status", get(status))
         .route("/settings", get(settings).put(change_settings))
         .route("/models", post(models))
+        .route("/at-home", get(at_home))
         .route("/events", get(events))
         .route("/conversations", get(conversations).post(start))
         .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
@@ -125,7 +126,11 @@ async fn change_settings(State(agents): State<Agents>, _: Owner, new: Sent<AiSet
     agents.0.shared.settings.change(new?.0).map_err(ApiError::bad_request)?;
     let accounts: Vec<_> =
         crate::account::lock(&agents.0.accounts).values().filter_map(|cell| cell.get().cloned()).collect();
-    accounts.iter().for_each(|account| account.index_soon());
+    for account in accounts {
+        account.index_soon();
+        // Open apps may have a choice more now, or one less.
+        account.emit(AiEvent::Reload);
+    }
     Ok(Json(agents.0.shared.settings.shown()))
 }
 
@@ -140,11 +145,36 @@ async fn models(State(agents): State<Agents>, _: Owner, provider: Sent<AiProvide
             .into_iter()
             .map(|model| AiOffer {
                 model: model.name,
+                title: model.title,
                 context_window: model.context_window,
                 max_output: model.max_output,
             })
             .collect(),
     ))
+}
+
+/// Programs that run models and where they listen, unless somebody changed it.
+const AT_HOME: [(&str, u16); 4] = [("Ollama", 11434), ("LM Studio", 1234), ("llama.cpp", 8080), ("vLLM", 8000)];
+
+/// Looks for programs on the hub's own computer that run a model.
+async fn at_home(State(agents): State<Agents>, _: Owner) -> Json<Vec<AiProvider>> {
+    let ask = AT_HOME.map(|(name, port)| {
+        let provider = AiProvider {
+            name: name.into(),
+            protocol: AiProtocol::OpenAiChat,
+            address: Some(format!("http://127.0.0.1:{port}/v1")),
+            key: None,
+            has_key: false,
+        };
+        let ai = &agents.0.shared.ai;
+        async move {
+            let endpoint = settings::endpoint(&provider);
+            let models = tokio::time::timeout(Duration::from_secs(2), ai.models(&endpoint)).await;
+            // Something else may listen there, which offers no models.
+            matches!(models, Ok(Ok(models)) if !models.is_empty()).then_some(provider)
+        }
+    });
+    Json(futures::future::join_all(ask).await.into_iter().flatten().collect())
 }
 
 // Events

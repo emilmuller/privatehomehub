@@ -41,6 +41,7 @@ pub async fn models(endpoint: &Endpoint) -> Result<Vec<OfferedModel>> {
         .filter_map(|model| {
             Some(OfferedModel {
                 name: model["id"].as_str()?.into(),
+                title: model["display_name"].as_str().map(Into::into),
                 context_window: number(&model["max_input_tokens"]),
                 max_output: number(&model["max_tokens"]),
             })

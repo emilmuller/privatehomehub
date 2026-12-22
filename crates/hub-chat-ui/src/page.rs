@@ -5,13 +5,15 @@ use std::collections::HashMap;
 use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Entity, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient, px,
+    Anchor, AnyElement, Context, Entity, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient,
+    px,
 };
 use hub_app::{Account, Loaded, failure, follow, online};
-use hub_client::protocol::ai::{
-    AiEvent, AiStatus, Answer, Content, Conversation, ConversationChange, ConversationKind, ConversationState,
+use hub_client::protocol::{
+    Role,
+    ai::{AiEvent, AiStatus, Answer, Content, Conversation, ConversationChange, ConversationKind, ConversationState},
 };
-use hub_ui::{ActiveStyle, Button, Icon, Light, StyledText, glass, glow, shine};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, glass, glow, menu, shine};
 use jiff::{ToSpan, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
@@ -19,7 +21,7 @@ use crate::{
     composer::{Composer, Said},
     look,
     motion::{quick, smooth},
-    setup::Setup,
+    setup::{Chosen, Setup},
     transcript::Transcript,
 };
 
@@ -33,7 +35,10 @@ pub struct Assistant {
     /// Those that were opened since the app started, so that going back to one is instant.
     known: HashMap<Uuid, Entity<Transcript>>,
     composer: Option<Entity<Composer>>,
+    /// Open while the owner chooses the AI, or as long as there is none.
     setup: Option<Entity<Setup>>,
+    /// For the next new conversation, when it is not the usual one.
+    model: Option<String>,
     shows_list: bool,
     subscriptions: Vec<Subscription>,
 }
@@ -56,6 +61,7 @@ impl Assistant {
             known: HashMap::new(),
             composer: None,
             setup: None,
+            model: None,
             shows_list: true,
             subscriptions: Vec::new(),
         };
@@ -163,12 +169,95 @@ impl Assistant {
                 _ => open.send(content, cx),
             }),
             None => {
-                let transcript = cx.new(|cx| Transcript::begin(content, None, cx));
+                let transcript = cx.new(|cx| Transcript::begin(content, self.model.take(), cx));
                 self.watch(&transcript, cx);
                 self.open = Some(transcript);
             }
         }
         cx.notify();
+    }
+
+    fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let setup = cx.new(|cx| Setup::new(window, cx));
+        cx.subscribe(&setup, |this, _, chosen, cx| {
+            let was_ready = this.status.ready().is_some_and(|status| status.ready);
+            if matches!(chosen, Chosen::Done) || !was_ready {
+                this.setup = None;
+            }
+            this.load(cx);
+            cx.notify();
+        })
+        .detach();
+        self.setup = Some(setup);
+        cx.notify();
+    }
+
+    /// Which AI answers here.
+    fn model_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let models = &self.status.ready()?.models;
+        let own = match &self.open {
+            Some(open) => open.read(cx).conversation().and_then(|conversation| conversation.model.as_ref()),
+            None => self.model.as_ref(),
+        };
+        let now = own.or(models.first())?.clone();
+        let is_owner = cx.global::<Account>().me.role == Role::Owner;
+        let mut options: Vec<Picked> = models
+            .iter()
+            .map(|name| if *name == now { Picked::from(name).icon(Icon::Check) } else { Picked::from(name) })
+            .collect();
+        if is_owner {
+            options.push(Picked::from("Choose others").icon(Icon::Chip).divided());
+        } else if models.len() < 2 {
+            return None;
+        }
+        let (this, names) = (cx.weak_entity(), models.clone());
+        let trigger = Button::new("model", now).kind(Kind::Subtle);
+        let menu = menu("models", trigger, Anchor::TopRight, options, move |index, window, cx| {
+            let _ = this.update(cx, |this, cx| match names.get(index) {
+                Some(name) => this.use_model(name.clone(), cx),
+                None => this.set_up(window, cx),
+            });
+        });
+        Some(menu.into_any_element())
+    }
+
+    fn use_model(&mut self, name: String, cx: &mut Context<Self>) {
+        let Some(id) = self.open.as_ref().and_then(|open| open.read(cx).id) else {
+            self.model = Some(name);
+            cx.notify();
+            return;
+        };
+        let ai = Account::session(cx).ai();
+        let change = ConversationChange { model: Some(name), ..Default::default() };
+        // The hub tells every app about it, this one included.
+        let answer = online(cx, async move { ai.change(id, &change).await });
+        cx.spawn(async move |_, cx| {
+            if let Err(error) = answer.await {
+                cx.update(|cx| failure(&error, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Starts a conversation with these words, from somewhere else in the app.
+    pub fn ask(&mut self, words: String, cx: &mut Context<Self>) {
+        self.know(cx);
+        self.open = None;
+        self.say(vec![Content::Text { text: words }], cx);
+    }
+
+    /// The conversation that most deserves a look: one with a question, or else one the AI is working on.
+    pub fn at_hand(&self) -> Option<&Conversation> {
+        let all = self.conversations.ready()?;
+        let first = |state| {
+            let mut shown = all.iter().filter(|other| !other.archived && other.kind != ConversationKind::Helper);
+            shown.find(|conversation| conversation.state == state)
+        };
+        first(ConversationState::Waiting).or_else(|| first(ConversationState::Working))
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.status.ready().is_none_or(|status| status.ready)
     }
 
     fn put_away(&mut self, id: Uuid, cx: &mut Context<Self>) {
@@ -427,15 +516,15 @@ impl Render for Assistant {
         let style = cx.style();
         let page = div().size_full().flex();
         match &self.status {
-            Loaded::Ready(status) if !status.ready => {
-                let setup = self.setup.get_or_insert_with(|| cx.new(|cx| Setup::new(window, cx))).clone();
-                return page.child(setup);
-            }
-            Loaded::Ready(_) => self.setup = None,
+            Loaded::Ready(status) if !status.ready && self.setup.is_none() => self.set_up(window, cx),
+            Loaded::Ready(_) => {}
             other => {
                 let waiting = other.show(cx, |_| div().into_any_element());
                 return page.flex_col().p(px(40.)).child(waiting);
             }
+        }
+        if let Some(setup) = &self.setup {
+            return page.child(setup.clone());
         }
         let composer = match &self.composer {
             Some(composer) => composer.clone(),
@@ -485,7 +574,8 @@ impl Render for Assistant {
                         cx.notify();
                     })),
             )
-            .child(div().flex_1().min_w_0().truncate().text_strong(&style).children(title));
+            .child(div().flex_1().min_w_0().truncate().text_strong(&style).children(title))
+            .children(self.model_menu(cx));
         let middle = match &self.open {
             Some(open) => div().size_full().child(open.clone()).into_any_element(),
             None => self.greeting(cx).into_any_element(),
