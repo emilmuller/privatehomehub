@@ -1,7 +1,7 @@
 //! Calendars and events in one database: the one of the family or the private one of a person.
 
 use hub_dates::read::KnownPerson;
-use hub_home::{Home, Part};
+use hub_home::{Home, HomeConnection, Part};
 use hub_postgres::quote_name;
 use hub_protocol::calendar::{
     Audience, Calendar, CalendarContent, CalendarDetails, Event, EventDetails, EventStatus, Participant, Repeat, Reply,
@@ -13,7 +13,7 @@ use jiff::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres, migrate::Migrator, pool::PoolConnection, types::Json};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, migrate::Migrator, types::Json};
 use uuid::Uuid;
 
 use crate::{CalendarError, Result};
@@ -257,7 +257,7 @@ impl Store {
         Ok(store)
     }
 
-    pub async fn connection(&self) -> Result<PoolConnection<Postgres>> {
+    pub async fn connection(&self) -> Result<HomeConnection> {
         Ok(self.home.connection().await?)
     }
 

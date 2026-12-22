@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::Context;
 use hub_home::{Home, PrivateHomes, RestorePoints};
-use hub_postgres::{AccountDatabases, Database, Engine};
+use hub_postgres::{AccountDatabases, Database, Engine, close_shared_databases};
 use hub_vault::Vault;
 use sqlx::{
     PgPool,
@@ -70,6 +70,7 @@ impl Databases {
             .connect_with(admin.clone())
             .await
             .context("the database cannot be reached")?;
+        close_shared_databases(&administrator).await?;
         vault.ensure(&administrator).await?;
         home.ensure(&administrator).await?;
         files.ensure(&administrator).await?;
@@ -78,7 +79,7 @@ impl Databases {
         let restore_points = RestorePoints::new(admin.clone(), &home);
         restore_points.clean_up().await?;
         let vault = Vault::open(vault.pool(admin), &default_hub_name()).await?;
-        let home = Home::open(home.pool(admin)).await?;
+        let home = Home::open(home.pool(admin), &restore_points).await?;
         Ok((vault, home, restore_points, files.pool(admin)))
     }
 

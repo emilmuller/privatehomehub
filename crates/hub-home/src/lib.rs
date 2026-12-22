@@ -10,12 +10,14 @@ pub use private::{PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
 
 use std::{
+    ops::{Deref, DerefMut},
     sync::{Arc, RwLock},
     time::Duration,
 };
 
 use hub_protocol::Person;
-use sqlx::{Acquire, PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
+use sqlx::{Connection, PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
+use tokio::sync::OwnedRwLockReadGuard;
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -34,6 +36,28 @@ type Result<T> = std::result::Result<T, HomeError>;
 pub struct Home {
     pool: PgPool,
     needed: Arc<RwLock<Vec<&'static [Part]>>>,
+    in_use: restore::Gate,
+}
+
+/// A connection to the home database. No restore point is made while somebody holds one, so keep it only for as long
+/// as it takes.
+pub struct HomeConnection {
+    connection: PoolConnection<Postgres>,
+    _in_use: OwnedRwLockReadGuard<()>,
+}
+
+impl Deref for HomeConnection {
+    type Target = PgConnection;
+
+    fn deref(&self) -> &PgConnection {
+        &self.connection
+    }
+}
+
+impl DerefMut for HomeConnection {
+    fn deref_mut(&mut self) -> &mut PgConnection {
+        &mut self.connection
+    }
 }
 
 /// A table, one of its columns, and the type of that column.
@@ -44,10 +68,12 @@ const NEEDED: &[Part] =
     &[("entities", "id", "uuid"), ("entities", "kind", "text"), ("entities", "name", "text"), ("people", "id", "uuid")];
 
 impl Home {
-    /// Opens the database, creating or updating its first tables.
-    pub async fn open(pool: PgPool) -> Result<Self> {
+    /// Opens the database, creating or updating its first tables. Knows about its restore points, so that making one
+    /// waits for whoever is using the database.
+    pub async fn open(pool: PgPool, restore_points: &RestorePoints) -> Result<Self> {
         sqlx::migrate!().run(&pool).await?;
-        let home = Self { pool, needed: Arc::new(RwLock::new(vec![NEEDED])) };
+        let needed = Arc::new(RwLock::new(vec![NEEDED]));
+        let home = Self { pool, needed, in_use: restore_points.in_use.clone() };
         for part in home.missing_parts().await? {
             tracing::error!("The home database has changed in a way the server cannot work with: {part} is missing");
         }
@@ -64,7 +90,12 @@ impl Home {
     /// A connection to the database.
     ///
     /// While a restore point is made or brought back, nobody can connect for a moment. This waits until that is over.
-    pub async fn connection(&self) -> Result<PoolConnection<Postgres>> {
+    pub async fn connection(&self) -> Result<HomeConnection> {
+        let _in_use = self.in_use.clone().read_owned().await;
+        Ok(HomeConnection { connection: self.connect().await?, _in_use })
+    }
+
+    async fn connect(&self) -> Result<PoolConnection<Postgres>> {
         const TRIES: u32 = 100;
         for _ in 1..TRIES {
             match self.pool.acquire().await {

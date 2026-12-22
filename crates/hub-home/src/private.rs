@@ -41,7 +41,7 @@ impl PrivateHomes {
                 .with_database("private", user, async |database, admin| {
                     let restore_points = RestorePoints::new(admin.clone(), database);
                     restore_points.clean_up().await?;
-                    let home = Home::open(database.pool(admin)).await?;
+                    let home = Home::open(database.pool(admin), &restore_points).await?;
                     Ok::<_, HomeError>(PrivateHome { home, restore_points })
                 })
                 .await

@@ -1,8 +1,11 @@
+use std::{sync::Arc, time::Duration};
+
 use hub_postgres::{Database, quote_name, quote_text};
 use hub_protocol::{RestorePoint, RestorePointReason};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 use uuid::Uuid;
 
 use crate::{HomeError, Result};
@@ -13,6 +16,12 @@ const KEEP_AUTOMATIC: usize = 14;
 /// The same for the ones made before changes by the AI. They are counted apart, so that a busy AI never pushes out the
 /// daily ones.
 const KEEP_BEFORE_AI_CHANGE: usize = 20;
+
+/// How long to wait for whoever is using the database before disconnecting them anyway.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// Everybody using the database holds this for reading, and whoever needs it for themselves holds it for writing.
+pub(crate) type Gate = Arc<RwLock<()>>;
 
 /// Restore points of the home database.
 ///
@@ -26,6 +35,7 @@ pub struct RestorePoints {
     admin: PgConnectOptions,
     database: String,
     role: String,
+    pub(crate) in_use: Gate,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -39,7 +49,7 @@ struct Facts {
 
 impl RestorePoints {
     pub fn new(admin: PgConnectOptions, home: &Database<'_>) -> Self {
-        Self { admin, database: home.name.into(), role: home.role.into() }
+        Self { admin, database: home.name.into(), role: home.role.into(), in_use: Arc::default() }
     }
 
     fn prefix(&self) -> String {
@@ -62,6 +72,12 @@ impl RestorePoints {
             .execute(&mut admin)
             .await?;
         Ok(admin)
+    }
+
+    /// Waits until nobody uses the database and keeps it that way until the guard is gone. Without this, a request
+    /// that happens to run at that moment would fail.
+    async fn quiet(&self) -> Option<OwnedRwLockWriteGuard<()>> {
+        tokio::time::timeout(PATIENCE, self.in_use.clone().write_owned()).await.ok()
     }
 
     /// Removes what an interrupted copy or restore left behind. Call once at start, before the database is used.
@@ -188,6 +204,7 @@ impl RestorePoints {
             changes: self.changes(&mut admin).await?,
         };
         let replaced = Uuid::now_v7();
+        let _quiet = self.quiet().await;
         allow_connections(&mut admin, &self.database, false).await?;
         let swapped = self.swap(&mut admin, &self.copy_name(replaced), &staging, &facts).await;
         // Whatever happened, the name now belongs to a complete database again, the old or the new one.
@@ -215,6 +232,7 @@ impl RestorePoints {
     /// change nor delete it.
     async fn copy(&self, admin: &mut PgConnection, from: &str, to: &str) -> Result<()> {
         let is_live = from == self.database;
+        let _quiet = if is_live { self.quiet().await } else { None };
         if is_live {
             // PostgreSQL only copies a database nobody is connected to.
             allow_connections(admin, from, false).await?;

@@ -11,4 +11,4 @@ mod provision;
 
 pub use accounts::AccountDatabases;
 pub use engine::Engine;
-pub use provision::{Database, quote_name, quote_text};
+pub use provision::{Database, close_shared_databases, quote_name, quote_text};

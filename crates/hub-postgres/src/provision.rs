@@ -44,10 +44,7 @@ impl Database<'_> {
             // PostgreSQL 16 and later: an administrator that is not a superuser may only hand over to its own roles.
             run(admin, format!("create database {name} owner {role}")).await?;
         }
-        run(admin, format!("revoke all on database {name} from public")).await?;
-        // By default every role may connect to these two.
-        run(admin, "revoke connect on database postgres from public".into()).await?;
-        run(admin, "revoke connect on database template1 from public".into()).await
+        run(admin, format!("revoke all on database {name} from public")).await
     }
 
     /// Connections as this role, opened when they are needed and closed again when nobody uses them.
@@ -63,6 +60,23 @@ impl Database<'_> {
     pub fn options(&self, admin: &PgConnectOptions) -> PgConnectOptions {
         admin.clone().username(self.role).password(self.password).database(self.name)
     }
+}
+
+/// Closes the databases that PostgreSQL brings along. By default every role may connect to them.
+///
+/// Call once at start. This belongs to the whole server and not to one database, and PostgreSQL refuses it when two
+/// connections do it at the same moment, hence the lock.
+pub async fn close_shared_databases(admin: &PgPool) -> sqlx::Result<()> {
+    run(
+        admin,
+        "begin;
+         select pg_advisory_xact_lock(hashtextextended('hub: close shared databases', 0));
+         revoke connect on database postgres from public;
+         revoke connect on database template1 from public;
+         commit"
+            .into(),
+    )
+    .await
 }
 
 async fn run(admin: &PgPool, statement: String) -> sqlx::Result<()> {
