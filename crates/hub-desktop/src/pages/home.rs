@@ -34,7 +34,7 @@ impl Home {
             Loaded::fetch(cx, |this: &mut Self| &mut this.restore_points, call);
         }
         Self {
-            house: cx.new(|cx| House::new(House::banner(), true, cx)),
+            house: cx.new(|cx| House::new(House::banner(), true, None, cx)),
             people: Loaded::Loading,
             devices: Loaded::Loading,
             restore_points: Loaded::Loading,

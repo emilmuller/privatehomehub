@@ -16,7 +16,7 @@ mod window;
 
 pub use button::{Button, Kind, Link};
 pub use field::Field;
-pub use house::{Frame, House, Sky};
+pub use house::{Frame, House, Place, Sky};
 pub use icon::{Icon, logo};
 pub use page::{PAGE_WIDTH, page, row};
 pub use parts::{Avatar, Card, NavItem, Notice, Tone, details_row, progress_ring, progress_ring_on};

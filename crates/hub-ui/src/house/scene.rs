@@ -3,7 +3,11 @@
 
 use std::fmt::Write;
 
-use super::sky::{Sky, arc, moon_path, smooth};
+use super::{
+    climate::{Land, Season},
+    plants::{blob, tree},
+    sky::{Sky, arc, moon_path, smooth},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Frame {
@@ -30,14 +34,14 @@ pub fn lights(sky: &Sky, frame: &Frame) -> String {
 }
 
 #[derive(Clone, Copy)]
-struct Color(f64, f64, f64);
+pub(super) struct Color(f64, f64, f64);
 
-const fn hex(rgb: u32) -> Color {
+pub(super) const fn hex(rgb: u32) -> Color {
     Color((rgb >> 16 & 255) as f64, (rgb >> 8 & 255) as f64, (rgb & 255) as f64)
 }
 
 impl Color {
-    fn mix(self, other: Color, t: f64) -> Color {
+    pub(super) fn mix(self, other: Color, t: f64) -> Color {
         let t = t.clamp(0.0, 1.0);
         let blend = |a: f64, b: f64| a + (b - a) * t;
         Color(blend(self.0, other.0), blend(self.1, other.1), blend(self.2, other.2))
@@ -67,8 +71,8 @@ const SKIES: [(f64, [Color; 3], Color); 7] = [
     (40.0, [hex(0x2b7bd4), hex(0x6fb3ee), hex(0xcde7f8)], hex(0xffffff)),
 ];
 
-struct Painter {
-    sky: Sky,
+pub(super) struct Painter {
+    pub(super) sky: Sky,
     frame: Frame,
     air: [Color; 3],
     light: Color,
@@ -106,7 +110,7 @@ impl Painter {
         self.ground() - 92.0 * self.scale()
     }
 
-    fn lit(&self, color: u32) -> Color {
+    pub(super) fn lit(&self, color: u32) -> Color {
         hex(color).under(self.light)
     }
 
@@ -115,7 +119,7 @@ impl Painter {
         self.lit(color).mix(self.air[2].mix(self.air[1], 0.35), distance)
     }
 
-    fn add(&mut self, piece: std::fmt::Arguments<'_>) {
+    pub(super) fn add(&mut self, piece: std::fmt::Arguments<'_>) {
         self.svg.write_fmt(piece).expect("writing to a string cannot fail");
     }
 
@@ -151,11 +155,19 @@ impl Painter {
     }
 
     fn ground_color(&self, distance: f64) -> Color {
-        if self.sky.snow {
-            self.lit(0xf6f9ff).mix(self.lit(0xc3d2ee), distance)
-        } else {
-            self.lit(0x6f9b4f).mix(self.lit(0x8db36a), distance)
-        }
+        let climate = self.sky.climate;
+        let (near, far) = match (climate.land, climate.season) {
+            _ if climate.snow => (0xf6f9ff, 0xc3d2ee),
+            (Land::Desert, _) => (0xd9a866, 0xe8c58c),
+            (Land::Dry, Season::Summer | Season::Autumn) => (0xc2a55c, 0xd8c07e),
+            (Land::Palms, _) => (0x5d9a4a, 0x86bb62),
+            (Land::Tundra, _) => (0x8a8f5e, 0xa5a877),
+            (_, Season::Winter) => (0x7f8d5a, 0x98a374),
+            (_, Season::Spring) => (0x7fae54, 0x9cc574),
+            (_, Season::Autumn) => (0x94944c, 0xb0a765),
+            (_, Season::Summer) => (0x6f9b4f, 0x8db36a),
+        };
+        self.lit(near).mix(self.lit(far), distance)
     }
 
     fn heavens(&mut self) {
@@ -180,13 +192,14 @@ impl Painter {
         let size = 15.0 * self.scale().max(0.8);
         let high = arc(self.sky.progress);
         let stage = |share: f64| width - self.frame.stage * (1.0 - share);
-        let across = stage(0.12 + 0.76 * self.sky.progress);
+        let share = 0.12 + 0.76 * self.sky.progress;
+        let across = stage(if self.sky.leftward { 1.0 - share } else { share });
         if self.sky.sun_altitude > -7.0 {
             let y = shore - (self.sky.sun_altitude / 60.0).min(1.0) * shore * 0.85;
             // Just after sunset the sun is at the end of its path, just before sunrise at the start.
             let x = if self.sky.sun_altitude > 0.0 {
                 across
-            } else if self.sky.progress < 0.5 {
+            } else if (self.sky.progress < 0.5) != self.sky.leftward {
                 stage(0.88)
             } else {
                 stage(0.12)
@@ -201,11 +214,11 @@ impl Painter {
             let brightness = 1.0 - (self.sky.moon_phase * std::f64::consts::TAU).cos().max(-1.0) * 0.5 - 0.5;
             let r = size * 1.15;
             let whole = self.air[0].mix(hex(0xb9c8ee), 0.16);
+            let (tilt, lit) = (self.sky.moon_tilt, moon_path(self.sky.moon_phase, r));
             self.add(format_args!(
-                r##"<g transform="translate({across:.1} {y:.1})"><circle r="{halo:.1}" fill="url(#moonlight)" opacity="{glow:.2}"/><circle r="{r:.1}" fill="{whole}"/><path d="{lit}" fill="#f5f3e6"/></g>"##,
+                r##"<g transform="translate({across:.1} {y:.1}) rotate({tilt:.0})"><circle r="{halo:.1}" fill="url(#moonlight)" opacity="{glow:.2}"/><circle r="{r:.1}" fill="{whole}"/><path d="{lit}" fill="#f5f3e6"/></g>"##,
                 halo = r * 7.0,
                 glow = 0.25 + 0.75 * brightness,
-                lit = moon_path(self.sky.moon_phase, r),
             ));
         }
 
@@ -229,12 +242,22 @@ impl Painter {
     fn landscape(&mut self) {
         let Frame { width, height, .. } = self.frame;
         let (shore, scale) = (self.shore(), self.scale());
-        let snow = self.sky.snow;
+        let climate = self.sky.climate;
+        let snow = climate.snow;
 
-        let far = self.hazy(if snow { 0xb9c9e8 } else { 0x8fa7c4 }, 0.62);
-        let middle = self.hazy(if snow { 0x8ea6cf } else { 0x5f8a78 }, 0.4);
-        let near = self.hazy(if snow { 0x4a6288 } else { 0x3d6b4c }, 0.2);
-        let peaks = ridge(width, shore, 150.0 * scale, 46.0 * scale, 3, true);
+        let (far, middle, near) = match (climate.land, climate.season) {
+            _ if snow => (0xb9c9e8, 0x8ea6cf, 0x4a6288),
+            (Land::Desert, _) => (0xc99a80, 0xd6a374, 0x8d8a55),
+            (Land::Dry, Season::Summer | Season::Autumn) => (0xa9a0b0, 0xb79f72, 0x7f8451),
+            (Land::Palms, _) => (0x86acb8, 0x4f9a78, 0x2f7a50),
+            (Land::Leafy, Season::Autumn) => (0x9aa2bd, 0x9a8a5e, 0xa8713c),
+            (Land::Leafy, Season::Winter) => (0x9aa7bf, 0x7d8a78, 0x6f6a5c),
+            (Land::Leafy, Season::Spring) => (0x93aac6, 0x7aa673, 0x74a055),
+            _ => (0x8fa7c4, 0x5f8a78, 0x3d6b4c),
+        };
+        let (far, middle, near) = (self.hazy(far, 0.62), self.hazy(middle, 0.4), self.hazy(near, 0.2));
+        let steep = matches!(climate.land, Land::Firs | Land::Tundra);
+        let peaks = ridge(width, shore, if steep { 150.0 } else { 104.0 } * scale, 46.0 * scale, 3, steep);
         self.add(format_args!(r#"<path d="{peaks}" fill="{far}"/>"#));
         if snow {
             let caps = far.mix(self.lit(0xffffff), 0.35);
@@ -244,34 +267,31 @@ impl Painter {
         let hills = ridge(width, shore, 74.0 * scale, 26.0 * scale, 8, false);
         self.add(format_args!(r#"<path d="{hills}" fill="{middle}"/>"#));
 
-        // A forest on the far shore.
+        // What grows on the far shore.
         let mut forest = String::new();
         let mut x = -10.0;
         let mut i = 0;
+        let (height_there, gap) = match climate.land {
+            Land::Firs => (1.0, 1.0),
+            Land::Leafy | Land::Palms => (0.8, 1.3),
+            Land::Dry => (0.55, 2.6),
+            Land::Desert => (0.2, 5.0),
+            Land::Tundra => (0.16, 2.0),
+        };
         while x < width + 10.0 {
             let tall = (16.0 + 26.0 * random(i, 21) + 14.0 * (x / (90.0 * scale) + 1.0).sin().max(0.0)) * scale;
-            forest += &tree(x, shore + 2.0, tall, 0.36);
-            x += (5.0 + 7.0 * random(i, 22)) * scale;
+            let tall = tall * height_there;
+            forest += &match climate.land {
+                Land::Firs => tree(x, shore + 2.0, tall, 0.36),
+                Land::Dry if i % 3 == 0 => blob(x, shore - tall * 0.8, tall * 0.26, tall * 0.95),
+                _ => blob(x, shore - tall * 0.42, tall * 0.5, tall * 0.48),
+            };
+            x += (5.0 + 7.0 * random(i, 22)) * scale * gap;
             i += 1;
         }
         self.add(format_args!(r#"<path d="{forest}" fill="{near}"/>"#));
 
-        let deep = height - shore;
-        self.add(format_args!(
-            r#"<rect x="0" y="{shore:.1}" width="{width}" height="{deep:.1}" fill="url(#lake)"/><rect x="0" y="{shore:.1}" width="{width}" height="{dim:.1}" fill="{near}" opacity=".45" filter="url(#soft)"/>"#,
-            dim = 14.0 * scale,
-        ));
-        let glint = self.air[2].mix(hex(0xffffff), 0.5);
-        for i in 0..26 {
-            let x = random(i, 31) * width;
-            let y = shore + (16.0 + 60.0 * random(i, 32)) * scale;
-            let length = (12.0 + 46.0 * random(i, 33)) * scale;
-            self.add(format_args!(
-                r#"<rect x="{x:.0}" y="{y:.1}" width="{length:.0}" height="{thick:.1}" rx=".8" fill="{glint}" opacity="{alpha:.2}"/>"#,
-                thick = 1.3 * scale,
-                alpha = 0.1 + 0.25 * random(i, 34),
-            ));
-        }
+        self.plain(near);
 
         // The rise the house stands on.
         let ground = self.ground();
@@ -300,54 +320,40 @@ impl Painter {
             (right + 72.0 * scale, -2.0, 196.0),
             (right + 112.0 * scale, 2.0, 128.0),
         ] {
-            self.fir(x, ground + y * scale, tall * scale);
+            self.plant(x, ground + y * scale, tall * scale);
         }
     }
 
-    fn fir(&mut self, x: f64, y: f64, tall: f64) {
-        let dark = self.lit(0x27503f);
-        let light = self.lit(0x3a6b52);
-        let trunk = self.lit(0x5b4334);
-        self.add(format_args!(
-            r#"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="{trunk}"/>"#,
-            x - tall * 0.025,
-            y - tall * 0.12,
-            tall * 0.05,
-            tall * 0.13,
-        ));
-        let whole = tree(x, y - tall * 0.08, tall * 0.92, 0.3);
-        self.add(format_args!(r#"<path d="{whole}" fill="{dark}"/>"#));
-        let snow = self.lit(0xf4f8ff);
-        for (i, (top, bottom, half)) in TREE_TIERS.into_iter().enumerate() {
-            let at = |share: f64| y - tall * 0.08 - tall * 0.92 * (1.0 - share);
-            let half = half * tall * 0.92 * 0.3;
-            let (top, bottom) = (at(top), at(bottom));
-            // The side that faces the light.
-            self.add(format_args!(
-                r#"<path d="M{x:.1} {top:.1} L{:.1} {bottom:.1} Q{:.1} {:.1} {x:.1} {:.1}Z" fill="{light}" opacity=".55"/>"#,
-                x - half,
-                x - half * 0.5,
-                bottom + tall * 0.02,
-                bottom - tall * 0.02,
-            ));
-            if self.sky.snow {
-                let reach = 0.62 - 0.06 * i as f64;
-                let low = top + (bottom - top) * reach;
-                self.add(format_args!(
-                    r#"<path d="M{x:.1} {top:.1} L{:.1} {low:.1} Q{:.1} {:.1} {:.1} {:.1} Q{x:.1} {:.1} {:.1} {:.1} Q{:.1} {:.1} {:.1} {low:.1}Z" fill="{snow}"/>"#,
-                    x - half * reach,
-                    x - half * reach * 0.6,
-                    low + tall * 0.012,
-                    x - half * reach * 0.36,
-                    low - tall * 0.03,
-                    low + tall * 0.02,
-                    x + half * reach * 0.3,
-                    low - tall * 0.035,
-                    x + half * reach * 0.6,
-                    low + tall * 0.01,
-                    x + half * reach * 0.94,
-                ));
+    /// Between the far shore and the house: a lake, or sand where there is no water.
+    fn plain(&mut self, near: Color) {
+        let Frame { width, height, .. } = self.frame;
+        let (shore, scale) = (self.shore(), self.scale());
+        let deep = height - shore;
+        if self.sky.climate.land == Land::Desert {
+            let (light, dark) = (self.hazy(0xf0cf98, 0.25), self.hazy(0xc8925a, 0.2));
+            self.add(format_args!(r#"<rect x="0" y="{shore:.1}" width="{width}" height="{deep:.1}" fill="{light}"/>"#));
+            for (i, y) in [14.0, 34.0, 58.0].into_iter().enumerate() {
+                let i = i as u32;
+                let dunes = ridge(width, shore + (y + 30.0) * scale, 30.0 * scale, 9.0 * scale, 40 + i, false);
+                let color = light.mix(dark, 0.3 + 0.25 * f64::from(i));
+                self.add(format_args!(r#"<path d="{dunes}" fill="{color}"/>"#));
             }
+            return;
+        }
+        self.add(format_args!(
+            r#"<rect x="0" y="{shore:.1}" width="{width}" height="{deep:.1}" fill="url(#lake)"/><rect x="0" y="{shore:.1}" width="{width}" height="{dim:.1}" fill="{near}" opacity=".45" filter="url(#soft)"/>"#,
+            dim = 14.0 * scale,
+        ));
+        let glint = self.air[2].mix(hex(0xffffff), 0.5);
+        for i in 0..26 {
+            let x = random(i, 31) * width;
+            let y = shore + (16.0 + 60.0 * random(i, 32)) * scale;
+            let length = (12.0 + 46.0 * random(i, 33)) * scale;
+            self.add(format_args!(
+                r#"<rect x="{x:.0}" y="{y:.1}" width="{length:.0}" height="{thick:.1}" rx=".8" fill="{glint}" opacity="{alpha:.2}"/>"#,
+                thick = 1.3 * scale,
+                alpha = 0.1 + 0.25 * random(i, 34),
+            ));
         }
     }
 
@@ -359,15 +365,10 @@ impl Painter {
     }
 
     fn house(&mut self) {
-        let snow = self.sky.snow;
-        let wall = self.lit(0xb5402f);
-        let shaded = self.lit(0x9a3427);
-        let boards = self.lit(0x7c281e);
-        let trim = self.lit(0xfbf5ea);
-        let roof = self.lit(0x3d4250);
-        let roof_edge = self.lit(0x2c303b);
-        let stone = self.lit(0x8b8791);
-        let door = self.lit(0x2f5d62);
+        let climate = self.sky.climate;
+        let snow = climate.snow;
+        let Materials { wall, shaded, boards, trim, roof, roof_edge, stone, door } =
+            Materials::of(climate.land).map(|color| self.lit(color));
         let white = self.lit(0xf8fbff);
         let shade = self.lit(0xc8d6f0);
         let glass_top = self.air[0].mix(hex(0x141b30), 0.45);
@@ -377,10 +378,18 @@ impl Painter {
             r##"<defs><linearGradient id="glass" x1="0" y1="0" x2=".4" y2="1"><stop offset="0" stop-color="{glass_top}"/><stop offset="1" stop-color="{glass_low}"/></linearGradient></defs><ellipse cx="182" cy="3" rx="205" ry="9" fill="#0b1026" opacity=".22" filter="url(#soft)"/>"##
         ));
 
+        // Walls of plaster have no boards.
+        let lines_show = if matches!(climate.land, Land::Dry | Land::Desert) { 0.0 } else { 0.42 };
+
         // Chimney and smoke.
-        let smoke = self.air[2].mix(hex(0xffffff), 0.45);
+        if climate.is_cold() {
+            let smoke = self.air[2].mix(hex(0xffffff), 0.45);
+            self.add(format_args!(
+                r#"<path d="M274 -204 C262 -226 292 -238 280 -262 C268 -288 304 -300 292 -330 C286 -350 304 -362 308 -378" fill="none" stroke="{smoke}" stroke-width="11" stroke-linecap="round" opacity=".26" filter="url(#soft)"/>"#
+            ));
+        }
         self.add(format_args!(
-            r#"<path d="M274 -204 C262 -226 292 -238 280 -262 C268 -288 304 -300 292 -330 C286 -350 304 -362 308 -378" fill="none" stroke="{smoke}" stroke-width="11" stroke-linecap="round" opacity=".26" filter="url(#soft)"/><rect x="262" y="-194" width="24" height="50" fill="{stone}"/><rect x="278" y="-194" width="8" height="50" fill="{boards}" opacity=".18"/><rect x="258" y="-199" width="32" height="8" rx="1.5" fill="{stone}"/>"#
+            r#"<rect x="262" y="-194" width="24" height="50" fill="{stone}"/><rect x="278" y="-194" width="8" height="50" fill="{boards}" opacity=".18"/><rect x="258" y="-199" width="32" height="8" rx="1.5" fill="{stone}"/>"#
         ));
         if snow {
             self.add(format_args!(
@@ -390,7 +399,7 @@ impl Painter {
 
         // The wing on the right.
         self.add(format_args!(
-            r#"<rect x="160" y="-98" width="200" height="98" fill="{shaded}"/><path d="{lines}" stroke="{boards}" stroke-width="1" opacity=".45" fill="none"/><rect x="354" y="-98" width="7" height="98" fill="{trim}"/><rect x="160" y="-5" width="201" height="6" fill="{stone}"/><path d="M118 -166 L346 -166 L376 -92 L118 -92Z" fill="{roof}"/><path d="M118 -96 L375 -96 L378 -89 L118 -89Z" fill="{roof_edge}"/>"#,
+            r#"<rect x="160" y="-98" width="200" height="98" fill="{shaded}"/><path d="{lines}" stroke="{boards}" stroke-width="1" opacity="{lines_show}" fill="none"/><rect x="354" y="-98" width="7" height="98" fill="{trim}"/><rect x="160" y="-5" width="201" height="6" fill="{stone}"/><path d="M118 -166 L346 -166 L376 -92 L118 -92Z" fill="{roof}"/><path d="M118 -96 L375 -96 L378 -89 L118 -89Z" fill="{roof_edge}"/>"#,
             lines = boarding(170, 354, -98),
         ));
         if snow {
@@ -401,7 +410,7 @@ impl Painter {
 
         // The gable in front.
         self.add(format_args!(
-            r#"<path d="M0 0 L0 -130 L86 -214 L172 -130 L172 0Z" fill="{wall}"/><path d="{lines}" stroke="{boards}" stroke-width="1" opacity=".4" fill="none"/><path d="M0 0 L0 -128 L7 -135 L7 0Z M165 0 L165 -135 L172 -128 L172 0Z" fill="{trim}"/><rect x="0" y="-5" width="172" height="6" fill="{stone}"/><path d="M-17 -113 L86 -214 L189 -113" fill="none" stroke="{trim}" stroke-width="9"/><path d="M-20 -117 L86 -221 L192 -117" fill="none" stroke="{roof_edge}" stroke-width="7" stroke-linejoin="round"/>"#,
+            r#"<path d="M0 0 L0 -130 L86 -214 L172 -130 L172 0Z" fill="{wall}"/><path d="{lines}" stroke="{boards}" stroke-width="1" opacity="{lines_show}" fill="none"/><path d="M0 0 L0 -128 L7 -135 L7 0Z M165 0 L165 -135 L172 -128 L172 0Z" fill="{trim}"/><rect x="0" y="-5" width="172" height="6" fill="{stone}"/><path d="M-17 -113 L86 -214 L189 -113" fill="none" stroke="{trim}" stroke-width="9"/><path d="M-20 -117 L86 -221 L192 -117" fill="none" stroke="{roof_edge}" stroke-width="7" stroke-linejoin="round"/>"#,
             lines = gable_boarding(),
         ));
         if snow {
@@ -438,12 +447,6 @@ impl Painter {
             self.add(format_args!(
                 r#"<path d="M10 -90 Q14 -103 24 -102 Q40 -106 58 -102 Q69 -102 72 -90 Q41 -95 10 -90Z" fill="{white}"/>"#
             ));
-            // A wreath for the season.
-            self.add(format_args!(
-                r#"<circle cx="41" cy="-58" r="8" fill="none" stroke="{green}" stroke-width="4.6"/><circle cx="35" cy="-53" r="1.2" fill="{berry}"/><circle cx="47" cy="-62" r="1.2" fill="{berry}"/><circle cx="37" cy="-64" r="1.2" fill="{berry}"/><path d="M41 -50 l-5 6 l5 -2 l5 2Z" fill="{berry}"/>"#,
-                green = self.lit(0x2f6b45),
-                berry = self.lit(0xd8443c),
-            ));
         }
         self.svg.push_str("</g>");
     }
@@ -453,7 +456,13 @@ impl Painter {
         let scale = self.scale();
         let ground = self.ground();
         let door = width * self.frame.house_at - self.frame.house_width / 2.0 + 41.0 * scale;
-        let path = if self.sky.snow { self.lit(0xb7c6e2) } else { self.lit(0xcbb894) };
+        let snow = self.sky.climate.snow;
+        let path = self.lit(match self.sky.climate.land {
+            _ if snow => 0xb7c6e2,
+            Land::Desert => 0xf3dcae,
+            Land::Dry => 0xe6d6ae,
+            _ => 0xcbb894,
+        });
         let deep = height - ground;
         self.add(format_args!(
             r#"<path d="M{a:.1} {top:.1} C{b:.1} {y1:.1} {c:.1} {y2:.1} {d:.1} {height} L{e:.1} {height} C{f:.1} {y2:.1} {g:.1} {y1:.1} {h:.1} {top:.1}Z" fill="{path}" opacity=".75"/>"#,
@@ -471,7 +480,7 @@ impl Painter {
         ));
 
         // A soft bank in front to frame the picture.
-        let bank = self.ground_color(0.0).mix(self.lit(0x8fa5cf), if self.sky.snow { 0.28 } else { 0.0 });
+        let bank = self.ground_color(0.0).mix(self.lit(0x8fa5cf), if snow { 0.28 } else { 0.0 });
         self.add(format_args!(
             r#"<path d="M0 {l:.1} C{x1:.1} {l2:.1} {x2:.1} {height} {x3:.1} {height} L0 {height}Z M{width} {r:.1} C{x4:.1} {r2:.1} {x5:.1} {height} {x6:.1} {height} L{width} {height}Z" fill="{bank}"/>"#,
             l = height - deep * 0.55,
@@ -486,10 +495,10 @@ impl Painter {
             x6 = width * 0.68,
         ));
         if deep > 90.0 * scale {
-            self.fir(width * 0.045, height - deep * 0.36, 210.0 * scale);
-            self.fir(width * 0.965, height - deep * 0.22, 170.0 * scale);
+            self.plant(width * 0.045, height - deep * 0.36, 210.0 * scale);
+            self.plant(width * 0.965, height - deep * 0.22, 170.0 * scale);
         }
-        if self.sky.snow {
+        if snow {
             let flakes = (width * height / 9000.0) as u32;
             for i in 0..flakes {
                 self.add(format_args!(
@@ -515,7 +524,7 @@ impl Painter {
 </defs>"##
         ));
         self.open_house();
-        let trim = self.lit(0xfbf5ea).mix(hex(0xffe2a8), 0.45);
+        let trim = self.lit(Materials::of(self.sky.climate.land).trim).mix(hex(0xffe2a8), 0.45);
         self.add(format_args!(
             r#"<g opacity="{strength:.2}"><ellipse cx="150" cy="-60" rx="330" ry="180" fill="url(#warm)" opacity=".55"/><g fill="url(#spill)" filter="url(#wide)"><path d="M80 3 L150 3 L176 74 L66 74Z"/><path d="M200 3 L244 3 L262 56 L196 56Z"/><path d="M272 3 L316 3 L342 56 L276 56Z"/><path d="M20 5 L62 5 L74 60 L10 60Z" opacity=".7"/></g></g>"#
         ));
@@ -537,14 +546,48 @@ impl Painter {
         self.add(format_args!(
             r##"<rect x="31" y="-72" width="20" height="28" rx="1" fill="url(#lamp)" opacity=".92"/><path d="M41 -72 v28 M31 -58 h20" stroke="{trim}" stroke-width="1.600"/><circle cx="68.500" cy="-65" r="24" fill="url(#warm)" opacity="{strength:.2}"/><rect x="66.500" y="-69" width="4" height="7" rx="1" fill="#fff3cf"/>"##
         ));
-        if self.sky.snow {
-            self.add(format_args!(
-                r##"<circle cx="41" cy="-58" r="8" fill="none" stroke="{green}" stroke-width="4.600"/><circle cx="35" cy="-53" r="1.200" fill="#e2574a"/><circle cx="47" cy="-62" r="1.200" fill="#e2574a"/><circle cx="37" cy="-64" r="1.200" fill="#e2574a"/>"##,
-                green = self.lit(0x2f6b45).mix(hex(0x6b5a2a), 0.35),
-            ));
-        }
         self.svg.push_str("</g></svg>");
         self.svg
+    }
+}
+
+/// What the house is made of.
+struct Materials<T> {
+    wall: T,
+    shaded: T,
+    boards: T,
+    trim: T,
+    roof: T,
+    roof_edge: T,
+    stone: T,
+    door: T,
+}
+
+impl Materials<u32> {
+    fn of(land: Land) -> Self {
+        let [wall, shaded, boards, trim, roof, roof_edge, stone, door] = match land {
+            Land::Firs | Land::Tundra => {
+                [0xb5402f, 0x9a3427, 0x7c281e, 0xfbf5ea, 0x3d4250, 0x2c303b, 0x8b8791, 0x2f5d62]
+            }
+            Land::Leafy => [0x8fabb5, 0x7a97a2, 0x5c7883, 0xfbf5ea, 0x6d4a42, 0x523630, 0x9a918c, 0xc06a3c],
+            Land::Dry => [0xf3e4c8, 0xe1cda9, 0xe1cda9, 0x5f8fa6, 0xc1663f, 0x9d4d2e, 0xb9a88c, 0x2f6f8f],
+            Land::Palms => [0xf4d584, 0xe3be69, 0xc7a04d, 0xfdf9ee, 0x5b8b86, 0x426a68, 0xa89f8f, 0xd65f42],
+            Land::Desert => [0xead2ab, 0xd6ba8e, 0xd6ba8e, 0xfbf1de, 0xb4714a, 0x91563a, 0xb79a75, 0x2c7d84],
+        };
+        Self { wall, shaded, boards, trim, roof, roof_edge, stone, door }
+    }
+
+    fn map<T>(self, light: impl Fn(u32) -> T) -> Materials<T> {
+        Materials {
+            wall: light(self.wall),
+            shaded: light(self.shaded),
+            boards: light(self.boards),
+            trim: light(self.trim),
+            roof: light(self.roof),
+            roof_edge: light(self.roof_edge),
+            stone: light(self.stone),
+            door: light(self.door),
+        }
     }
 }
 
@@ -623,28 +666,8 @@ fn ridge(width: f64, shore: f64, high: f64, vary: f64, seed: u32, jagged: bool) 
     path
 }
 
-/// Top and bottom of each layer of branches as a share of the height, and how far it reaches.
-const TREE_TIERS: [(f64, f64, f64); 4] = [(0.0, 0.34, 0.46), (0.2, 0.58, 0.68), (0.42, 0.8, 0.86), (0.62, 1.0, 1.0)];
-
-fn tree(x: f64, y: f64, tall: f64, spread: f64) -> String {
-    TREE_TIERS.into_iter().fold(String::new(), |mut path, (top, bottom, half)| {
-        let half = half * tall * spread;
-        let _ = write!(
-            path,
-            "M{x:.1} {:.1} L{:.1} {:.1} Q{x:.1} {:.1} {:.1} {:.1}Z ",
-            y - tall * (1.0 - top),
-            x + half,
-            y - tall * (1.0 - bottom),
-            y - tall * (1.0 - bottom) + tall * 0.035,
-            x - half,
-            y - tall * (1.0 - bottom),
-        );
-        path
-    })
-}
-
 /// The same number between 0 and 1 for the same input, so the stars stay where they are.
-fn random(index: u32, salt: u32) -> f64 {
+pub(super) fn random(index: u32, salt: u32) -> f64 {
     let mut n = u64::from(index) << 32 | u64::from(salt);
     n = n.wrapping_add(0x9e37_79b9_7f4a_7c15);
     n = (n ^ (n >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);

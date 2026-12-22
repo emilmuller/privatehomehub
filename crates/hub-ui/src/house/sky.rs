@@ -1,9 +1,10 @@
-//! Works out how the sky looks at a given moment: how high the sun stands, the phase of the moon and whether
-//! there may be snow. Nobody is asked for a location. The time zone names a city, and that is close enough.
+//! Works out how it looks outside at a given moment: how high the sun stands, the phase of the moon and the season.
 
 use std::f64::consts::{PI, TAU};
 
 use jiff::{Timestamp, ZonedDateTime};
+
+use super::climate::Climate;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sky {
@@ -13,16 +14,22 @@ pub struct Sky {
     pub progress: f64,
     /// 0 is new moon, 0.5 is full moon.
     pub moon_phase: f64,
-    pub snow: bool,
+    /// How far the moon leans to the right, in degrees. It hangs upside down in the south, and lies on its back when it
+    /// sets near the equator.
+    pub moon_tilt: f64,
+    /// Whether the sun goes from right to left, as it does for whoever looks north to see it.
+    pub leftward: bool,
+    pub climate: Climate,
 }
 
 impl Sky {
-    pub fn now() -> Self {
-        Self::at(&ZonedDateTime::now())
+    /// The sky over a place. Without one, the time zone names a city, and that is close enough.
+    pub fn now(place: Option<Place>) -> Self {
+        Self::at(&ZonedDateTime::now(), place)
     }
 
-    pub fn at(moment: &ZonedDateTime) -> Self {
-        let place = Place::of(moment);
+    pub fn at(moment: &ZonedDateTime, place: Option<Place>) -> Self {
+        let place = place.unwrap_or_else(|| Place::of_time_zone(moment));
         let year = TAU * (f64::from(moment.day_of_year()) - 1.0) / 365.25;
         let declination = (-23.44_f64).to_radians() * (year + TAU * 11.0 / 365.25).cos();
         // Minutes the sun runs ahead of a clock, because the orbit of the earth is not a circle.
@@ -47,11 +54,16 @@ impl Sky {
             (solar - 12.0 - half_day).rem_euclid(24.0) / (24.0 - 2.0 * half_day)
         };
 
+        let progress = progress.clamp(0.0, 1.0);
+        let moon_angle = (progress - 0.5) * PI;
+
         Self {
             sun_altitude: altitude.to_degrees(),
-            progress: progress.clamp(0.0, 1.0),
+            progress,
             moon_phase: moon_phase(moment.timestamp()),
-            snow: place.may_have_snow(moment.month()),
+            moon_tilt: moon_angle.sin().atan2(latitude.tan()).to_degrees(),
+            leftward: place.latitude < 0.0,
+            climate: Climate::at(place, moment.month()),
         }
     }
 
@@ -66,13 +78,15 @@ impl Sky {
     }
 }
 
-struct Place {
-    latitude: f64,
-    longitude: f64,
+/// A spot on earth, in degrees north and east.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    pub latitude: f64,
+    pub longitude: f64,
 }
 
 impl Place {
-    fn of(moment: &ZonedDateTime) -> Self {
+    fn of_time_zone(moment: &ZonedDateTime) -> Self {
         const PLACES: &str = include_str!("places.tab");
         let named = moment.time_zone().iana_name().and_then(|zone| {
             let line = PLACES.lines().find(|line| line.split('\t').nth(1) == Some(zone))?;
@@ -86,14 +100,6 @@ impl Place {
         let split = coordinates[1..].find(['+', '-'])? + 1;
         let (latitude, longitude) = coordinates.split_at(split);
         Some(Self { latitude: degrees(latitude, 2)?, longitude: degrees(longitude, 3)? })
-    }
-
-    fn may_have_snow(&self, month: i8) -> bool {
-        match self.latitude {
-            45.0.. => matches!(month, 12 | 1 | 2) || (self.latitude >= 59.0 && matches!(month, 11 | 3)),
-            ..-45.0 => matches!(month, 6..=8),
-            _ => false,
-        }
     }
 }
 
@@ -141,7 +147,7 @@ mod tests {
     use super::*;
 
     fn sky(moment: &str) -> Sky {
-        Sky::at(&moment.parse().unwrap())
+        Sky::at(&moment.parse().unwrap(), None)
     }
 
     #[test]
@@ -155,11 +161,13 @@ mod tests {
     }
 
     #[test]
-    fn snow_falls_where_winters_are_cold() {
-        assert!(sky("2026-12-22T12:00[Europe/Oslo]").snow);
-        assert!(!sky("2026-06-22T12:00[Europe/Oslo]").snow);
-        assert!(!sky("2026-12-22T12:00[Australia/Sydney]").snow);
-        assert!(!sky("2026-01-10T12:00[Asia/Singapore]").snow);
+    fn the_moon_hangs_the_way_people_there_see_it() {
+        let tilt = |latitude| {
+            let place = Place { latitude, longitude: 0.0 };
+            Sky::at(&"2026-12-22T00:05[UTC]".parse().unwrap(), Some(place)).moon_tilt
+        };
+        assert!(tilt(60.0).abs() < 5.0);
+        assert!(tilt(-35.0).abs() > 170.0);
     }
 
     #[test]

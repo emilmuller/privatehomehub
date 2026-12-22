@@ -98,7 +98,7 @@ impl Welcome {
 
     fn with_step(step: Step, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
-            house: cx.new(|cx| House::new(House::portrait(), false, cx)),
+            house: cx.new(|cx| House::new(House::portrait(), false, None, cx)),
             form: Form::new(window, cx, Self::enter_pressed, Self::changed),
             step,
             busy: false,

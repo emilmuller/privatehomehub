@@ -1,26 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# `cargo build` / `cargo test` from the root skip the desktop app, which has by far the most dependencies.
-default-members = [
-    "crates/hub-protocol",
-    "crates/hub-crypto",
-    "crates/hub-tls",
-    "crates/hub-postgres",
-    "crates/hub-vault",
-    "crates/hub-dates",
-    "crates/hub-home",
-    "crates/hub-calendar",
-    "crates/hub-blobs",
-    "crates/hub-files",
-    "crates/hub-backup",
-    "crates/hub-vision",
-    "crates/hub-web",
-    "crates/hub-ai",
-    "crates/hub-agent",
-    "crates/hub-server",
-    "crates/hub-client",
-]
 
 [workspace.package]
 version = "0.1.0"

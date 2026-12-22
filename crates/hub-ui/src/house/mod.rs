@@ -1,3 +1,5 @@
+mod climate;
+mod plants;
 mod scene;
 mod sky;
 
@@ -8,9 +10,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, Context, ObjectFit, RenderImage, Task, Window, div, ease_in_out, img, px};
 
 pub use scene::Frame;
-pub use sky::Sky;
+pub use sky::{Place, Sky};
 
-/// The house. The sky above it is the sky outside, and its lights go on when somebody comes home.
+/// The house. Sky, season and land are the ones outside, and its lights go on when somebody comes home.
 pub struct House {
     frame: Frame,
     lit: bool,
@@ -27,13 +29,14 @@ struct Pictures {
 const REPAINT: Duration = Duration::from_secs(5 * 60);
 
 impl House {
-    pub fn new(frame: Frame, lit: bool, cx: &mut Context<Self>) -> Self {
+    /// `place` is where the home is. Without it, the time zone of this device says enough.
+    pub fn new(frame: Frame, lit: bool, place: Option<Place>, cx: &mut Context<Self>) -> Self {
         let renderer = cx.svg_renderer();
         let keep_time = cx.spawn(async move |this, cx| {
             loop {
                 let renderer = renderer.clone();
                 let painted = cx.background_executor().spawn(async move {
-                    let sky = Sky::now();
+                    let sky = Sky::now(place);
                     let paint = |svg: String| renderer.render_single_frame(svg.as_bytes(), 1.0);
                     let scene = paint(scene::scene(&sky, &frame))?;
                     paint(scene::lights(&sky, &frame)).map(|lights| Pictures { scene, lights })

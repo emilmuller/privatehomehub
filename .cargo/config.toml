@@ -7,5 +7,7 @@ linker = "rust-lld.exe"
 linker = "rust-lld.exe"
 
 [alias]
-server = "run -p hub-server --"
-desktop = "run -p hub-desktop --"
+# Chosen with --bin instead of -p. Cargo then gives shared dependencies the same features for both programs, and does
+# not build them again each time somebody switches from one to the other.
+server = "run --bin homehub-server --"
+desktop = "run --bin homehub --"

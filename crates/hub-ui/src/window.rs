@@ -158,7 +158,7 @@ fn window_buttons(style: &Style, window: &Window) -> impl IntoElement {
     )
 }
 
-/// 46 by 32 pixels, right up in the corner, and a close button that turns red.
+/// As tall as the title bar, right up in the corner, and a close button that turns red.
 fn fluent_button(
     button: gpui_kit::Stateful<gpui_kit::Div>,
     control: Control,
@@ -178,7 +178,7 @@ fn fluent_button(
     };
     button
         .w(px(46.))
-        .h(px(32.))
+        .h_full()
         .text_color(color)
         .hover(|this| {
             let this = this.bg(hover);
