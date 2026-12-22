@@ -54,8 +54,6 @@ pub struct Uploads {
     user: Uuid,
     items: Vec<Item>,
     last_id: usize,
-    /// Something arrived since the last time somebody asked.
-    news: bool,
     /// Folders are being read.
     looking: bool,
     watching: bool,
@@ -74,14 +72,9 @@ impl Uploads {
         {
             return uploads.clone();
         }
-        let uploads =
-            cx.new(|_| Self { user, items: Vec::new(), last_id: 0, news: false, looking: false, watching: false });
+        let uploads = cx.new(|_| Self { user, items: Vec::new(), last_id: 0, looking: false, watching: false });
         cx.set_global(Shared(uploads.clone()));
         uploads
-    }
-
-    pub fn take_news(&mut self) -> bool {
-        std::mem::take(&mut self.news)
     }
 
     /// Uploads files, and folders with everything in them. `pictures` leaves out everything else.
@@ -166,7 +159,6 @@ impl Uploads {
                     if let Some(item) = this.items.iter_mut().find(|item| item.id == id) {
                         item.state = state;
                     }
-                    this.news = true;
                     this.send_more(cx);
                     cx.notify();
                 })

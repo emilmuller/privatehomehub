@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyElement, Bounds, Context, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, Pixels, Role, ScrollEvent,
     ScrollHandle, SharedString, Task, Window, div, point, px, size, white,
 };
-use hub_app::{Account, Loaded, Section, failure, online};
+use hub_app::{Account, Loaded, Section, failure, on_change, online};
 use hub_client::{
     Error, Session,
     protocol::{Album, ChangeFile, Destination, NewTag, Person, PersonSummary, Space, WallPhoto},
@@ -63,12 +63,20 @@ struct Card {
     opens: Showing,
 }
 
+#[derive(Default)]
+struct Everybody {
+    people: Vec<PersonSummary>,
+    /// The newest photo of each, as their cover.
+    faces: HashMap<Uuid, Uuid>,
+}
+
 pub struct Photos {
     wall: Loaded<Arc<Vec<WallPhoto>>>,
     albums: Loaded<Vec<Album>>,
-    people: Loaded<Vec<PersonSummary>>,
-    /// The covers of people: their newest photo.
-    faces: HashMap<Uuid, Uuid>,
+    people: Loaded<Everybody>,
+    loading: bool,
+    /// Something changed since the last round began.
+    outdated: bool,
     showing: Showing,
     /// What the current place shows, in order. `None` while it is on its way.
     shown: Option<Arc<Vec<WallPhoto>>>,
@@ -103,20 +111,15 @@ impl Photos {
         })
         .detach();
         let uploads = Uploads::of(cx);
-        cx.observe(&uploads, |this, uploads, cx| {
-            if uploads.update(cx, |uploads, _| uploads.take_news()) {
-                this.load(cx);
-            }
-            cx.notify();
-        })
-        .detach();
+        cx.observe(&uploads, |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let mut this = Self {
             wall: Loaded::Loading,
             albums: Loaded::Loading,
             people: Loaded::Loading,
-            faces: HashMap::new(),
+            loading: false,
+            outdated: false,
             showing: Showing::Timeline,
             shown: None,
             unseen: 0,
@@ -137,66 +140,48 @@ impl Photos {
             focus,
         };
         this.load(cx);
+        on_change(cx, &["files", "albums", "tags", "entities", "people"], |this, cx| this.load(cx));
         this
     }
 
+    /// Fetches everything again. While somebody adds a thousand photos this is asked for all the time, so it takes one
+    /// round after the other, with a pause in between.
     fn load(&mut self, cx: &mut Context<Self>) {
-        let session = Account::session(cx);
-        let wall = online(cx, async move { session.wall().await });
+        const PAUSE: Duration = Duration::from_millis(400);
+        self.outdated = true;
+        if self.loading {
+            return;
+        }
+        self.loading = true;
         cx.spawn(async move |this, cx| {
-            let wall = wall.await;
-            // A picture that was just added gets its preview in a moment.
-            let unfinished = wall.as_ref().is_ok_and(|wall| {
-                let fresh = Timestamp::now().as_second() - 120;
-                wall.iter().any(|photo| photo.glimpse.is_none() && !photo.video && added(photo) > fresh)
-            });
-            let again = this.update(cx, |this, cx| {
-                match wall {
-                    Ok(wall) => this.wall = Loaded::Ready(Arc::new(wall)),
-                    Err(error) => {
-                        let words = failure(&error, cx);
-                        match this.wall {
-                            Loaded::Ready(_) => this.trouble = Some(words),
-                            _ => this.wall = Loaded::Failed(words),
-                        }
+            while this.update(cx, |this, _| std::mem::take(&mut this.outdated)).unwrap_or(false) {
+                let Ok((wall, albums, people)) =
+                    this.update(cx, |_, cx| (fetch(cx, wall), fetch(cx, albums), fetch(cx, everybody)))
+                else {
+                    return;
+                };
+                let wall = wall.await;
+                let _ = this.update(cx, |this, cx| {
+                    let unchanged = matches!((&this.wall, &wall), (Loaded::Ready(old), Ok(new)) if old == new);
+                    put(&mut this.wall, wall, &mut this.trouble, cx);
+                    if !unchanged || !matches!(this.showing, Showing::Timeline) {
+                        this.refill(cx);
                     }
-                }
-                this.refill(cx);
-                cx.notify();
-            });
-            if again.is_ok() && unfinished {
-                cx.background_executor().timer(Duration::from_millis(900)).await;
-                let _ = this.update(cx, |this, cx| this.load(cx));
+                    cx.notify();
+                });
+                let albums = albums.await;
+                let _ = this.update(cx, |this, cx| {
+                    put(&mut this.albums, albums, &mut this.trouble, cx);
+                    cx.notify();
+                });
+                let people = people.await;
+                let _ = this.update(cx, |this, cx| {
+                    put(&mut this.people, people, &mut this.trouble, cx);
+                    cx.notify();
+                });
+                cx.background_executor().timer(PAUSE).await;
             }
-        })
-        .detach();
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.albums, async move { session.albums().await });
-        let session = Account::session(cx);
-        let people = online(cx, async move {
-            let people = session.people().await?;
-            let mut faces = HashMap::new();
-            for person in &people {
-                if let Some(photo) = session.photos_of(person.person.id, 0).await?.first() {
-                    faces.insert(person.person.id, photo.id);
-                }
-            }
-            Ok::<_, Error>((people, faces))
-        });
-        cx.spawn(async move |this, cx| {
-            let people = people.await;
-            this.update(cx, |this, cx| {
-                match people {
-                    Ok((people, faces)) => {
-                        this.people = Loaded::Ready(people);
-                        this.faces = faces;
-                    }
-                    Err(error) => {
-                        failure(&error, cx);
-                    }
-                }
-                cx.notify();
-            })
+            let _ = this.update(cx, |this, _| this.loading = false);
         })
         .detach();
     }
@@ -351,13 +336,12 @@ impl Photos {
         let Some(shown) = self.shown.clone() else { return };
         let from = self.place_on_window(index);
         let people: Vec<Person> =
-            self.people.ready().into_iter().flatten().map(|person| person.person.clone()).collect();
-        let albums = self.albums.ready().cloned().unwrap_or_default();
-        let viewer = cx.new(|cx| Viewer::new(shown, index, from, people, albums, window, cx));
+            self.people.ready().into_iter().flat_map(|all| &all.people).map(|person| person.person.clone()).collect();
+        let viewer = cx.new(|cx| Viewer::new(shown, index, from, people, window, cx));
         cx.subscribe_in(&viewer, window, |this, viewer, event, window, cx| match event {
-            ViewerEvent::Turned(index) => this.reveal(*index, cx),
-            ViewerEvent::Closing(index) => {
-                let to = this.place_on_window(*index);
+            ViewerEvent::Turned(photo) => this.reveal(*photo, cx),
+            ViewerEvent::Closing(photo) => {
+                let to = this.index_of(*photo).and_then(|index| this.place_on_window(index));
                 viewer.update(cx, |viewer, _| viewer.land_on(to));
             }
             ViewerEvent::Closed => {
@@ -365,11 +349,15 @@ impl Photos {
                 window.focus(&this.focus, cx);
                 cx.notify();
             }
-            ViewerEvent::Changed => this.load(cx),
         })
         .detach();
         self.viewer = Some(viewer);
         cx.notify();
+    }
+
+    /// The wall can change while a photo is open.
+    fn index_of(&self, photo: Uuid) -> Option<usize> {
+        self.shown.as_ref()?.iter().position(|shown| shown.id == photo)
     }
 
     /// Where a photo is on the window, if it can be seen.
@@ -382,8 +370,8 @@ impl Photos {
     }
 
     /// Scrolls to a photo that is out of view.
-    fn reveal(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some((_, top, _, height)) = self.layout.find(index) {
+    fn reveal(&mut self, photo: Uuid, cx: &mut Context<Self>) {
+        if let Some((_, top, _, height)) = self.index_of(photo).and_then(|index| self.layout.find(index)) {
             let view = self.scroll.bounds().size.height.as_f32();
             let (top, offset) = (top + self.lead(), -self.scroll.offset().y.as_f32());
             if top < offset || top + height > offset + view {
@@ -469,8 +457,9 @@ impl Photos {
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| {
+                // What did change is heard from the hub.
                 this.trouble = answer.err().map(|error| failure(&error, cx));
-                this.load(cx);
+                cx.notify();
             })
         })
         .detach();
@@ -532,7 +521,7 @@ impl Photos {
                 (album.name.clone().into(), self.span()?)
             }
             Showing::Person(id) => {
-                let person = self.people.ready()?.iter().find(|person| person.person.id == *id)?;
+                let person = self.people.ready()?.people.iter().find(|person| person.person.id == *id)?;
                 (person.person.name.clone().into(), photos(count? as u64))
             }
             Showing::Memory(year) => (format!("Around this day in {year}").into(), photos(count? as u64)),
@@ -816,7 +805,8 @@ impl Photos {
                 }
             },
         );
-        let people = self.people.ready().into_iter().flatten().map(|person| person.person.clone()).collect();
+        let people =
+            self.people.ready().into_iter().flat_map(|all| &all.people).map(|person| person.person.clone()).collect();
         let person = pick::person(
             "chosen-person",
             pick::quiet("chosen-person-button", "Who is it?", Icon::Person),
@@ -938,12 +928,16 @@ impl Photos {
     fn everybody(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let wall = self.wall.ready().cloned().unwrap_or_default();
-        let people: Vec<_> = self.people.ready().into_iter().flatten().cloned().collect();
+        let people: Vec<_> = self.people.ready().into_iter().flat_map(|all| &all.people).cloned().collect();
         let people: Vec<AnyElement> = people
             .into_iter()
             .map(|person| {
                 let id = person.person.id;
-                let cover = self.faces.get(&id).and_then(|face| wall.iter().find(|photo| photo.id == *face));
+                let cover = self
+                    .people
+                    .ready()
+                    .and_then(|all| all.faces.get(&id))
+                    .and_then(|face| wall.iter().find(|photo| photo.id == *face));
                 let ring = px(148.);
                 let portrait = match cover {
                     Some(cover) => div()
@@ -986,8 +980,46 @@ impl Photos {
 }
 
 /// Photos carry no time of arrival. Ids start with one.
-fn added(photo: &WallPhoto) -> i64 {
-    photo.id.get_timestamp().map_or(0, |time| time.to_unix().0 as i64)
+fn fetch<T, F>(cx: &mut Context<Photos>, call: impl FnOnce(Session) -> F) -> Task<Result<T, Error>>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, Error>> + Send + 'static,
+{
+    online(cx, call(Account::session(cx)))
+}
+
+async fn wall(session: Session) -> Result<Arc<Vec<WallPhoto>>, Error> {
+    session.wall().await.map(Arc::new)
+}
+
+async fn albums(session: Session) -> Result<Vec<Album>, Error> {
+    session.albums().await
+}
+
+/// Everybody, with the newest photo of each.
+async fn everybody(session: Session) -> Result<Everybody, Error> {
+    let people = session.people().await?;
+    let mut faces = HashMap::new();
+    for person in &people {
+        if let Some(photo) = session.photos_of(person.person.id, 0).await?.first() {
+            faces.insert(person.person.id, photo.id);
+        }
+    }
+    Ok(Everybody { people, faces })
+}
+
+/// What was there before stays when something goes wrong.
+fn put<T>(place: &mut Loaded<T>, answer: Result<T, Error>, trouble: &mut Option<SharedString>, cx: &mut gpui_kit::App) {
+    match answer {
+        Ok(new) => *place = Loaded::Ready(new),
+        Err(error) => {
+            let words = failure(&error, cx);
+            match place {
+                Loaded::Ready(_) => *trouble = Some(words),
+                _ => *place = Loaded::Failed(words),
+            }
+        }
+    }
 }
 
 fn years_ago(years: i16) -> SharedString {

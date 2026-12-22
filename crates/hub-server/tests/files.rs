@@ -4,10 +4,13 @@ mod common;
 
 use std::{io::Cursor, path::Path, time::Duration};
 
-use common::{TestHub, family, owner, refusal};
+use common::{TestHub, family, hears, owner, refusal};
+use futures::StreamExt;
 use hub_client::{
     Session,
-    protocol::{ChangeFile, Destination, Face, FileKind, NewAlbum, NewFolder, NewTag, PreviewSize, ProblemCode, Space},
+    protocol::{
+        ChangeFile, Changed, Destination, Face, FileKind, NewAlbum, NewFolder, NewTag, PreviewSize, ProblemCode, Space,
+    },
 };
 
 /// A photo that compresses badly, turned on its side the way phones store them.
@@ -304,5 +307,30 @@ async fn finding_photos_by_what_they_show() {
         );
     }
     assert!(ids(&anna, "a birthday cake").await.is_empty());
+    hub.running.stop().await.unwrap();
+}
+
+/// Everybody sees at once what changes in the household's files, and nobody hears about anyone's private ones.
+#[tokio::test]
+async fn changes_to_files_are_heard() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let mut annas = anna.changes();
+    assert_eq!(annas.next().await, Some(Changed::EVERYTHING));
+
+    let folder = |space, name: &str| NewFolder { space, parent: None, name: name.into() };
+    emil.create_folder(&folder(Space::Private, "Presents")).await.unwrap();
+    assert!(!hears(&mut annas, "files").await);
+
+    let shared = emil.create_folder(&folder(Space::Household, "Recipes")).await.unwrap();
+    assert!(hears(&mut annas, "files").await);
+    emil.add_comment(shared.id, "Soup is missing").await.unwrap();
+    assert!(hears(&mut annas, "talk").await);
+    emil.create_album(&NewAlbum { space: Space::Household, name: "Summer".into() }).await.unwrap();
+    assert!(hears(&mut annas, "albums").await);
+    // Taking something back concerns those who lose it.
+    let mine = Destination { space: Space::Private, parent: None };
+    emil.change_file(shared.id, &ChangeFile { move_to: Some(mine), ..Default::default() }).await.unwrap();
+    assert!(hears(&mut annas, "files").await);
     hub.running.stop().await.unwrap();
 }

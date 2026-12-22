@@ -4914,6 +4914,7 @@ dependencies = [
  "futures",
  "hub-blobs",
  "hub-home",
+ "hub-live",
  "hub-protocol",
  "hub-vision",
  "hub-web",

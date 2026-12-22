@@ -4,23 +4,10 @@ mod common;
 
 use std::time::Duration;
 
-use common::{TestHub, family};
-use futures::{Stream, StreamExt};
+use common::{TestHub, family, hears};
+use futures::StreamExt;
 use hub_client::protocol::Changed;
 use sqlx::Executor;
-
-/// Waits for a change that concerns `topic` and does not just say that everything may be new.
-async fn hears(changes: &mut (impl Stream<Item = Changed> + Unpin), topic: &str) -> bool {
-    let heard = async {
-        while let Some(changed) = changes.next().await {
-            if changed.topics.is_some() && changed.concerns(&[topic]) {
-                return true;
-            }
-        }
-        false
-    };
-    tokio::time::timeout(Duration::from_secs(5), heard).await.unwrap_or(false)
-}
 
 #[tokio::test]
 async fn everybody_hears_what_changes() {
