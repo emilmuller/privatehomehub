@@ -11,7 +11,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, Context, Global, Hsla, Pixels, RenderImage, Size, SpringAnimation, SpringConfig,
-    Subscription, Task, Window, div, ease_in_out, img, linear_color_stop, linear_gradient,
+    Subscription, Task, Window, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
 };
 
 pub use scene::Frame;
@@ -202,7 +202,8 @@ impl Render for Backdrop {
                 .children(veils)
             })
             .when_some(frosted.filter(|_| t > 0.005), |this, frosted| {
-                this.child(img(frosted).absolute().inset_0().size_full().opacity(t.min(1.)))
+                // The very edge of a stretched picture is half see-through, so it goes outside.
+                this.child(div().absolute().inset(px(-4.)).child(img(frosted).size_full()).opacity(t.min(1.)))
             })
         });
         behind

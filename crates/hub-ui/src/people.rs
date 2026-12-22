@@ -12,7 +12,7 @@ use crate::{
     button::OnClick,
     focus::KeyboardFocus,
     motion::{Warm, blend, hovered},
-    progress_ring_on,
+    nav_is_narrow, progress_ring_on,
 };
 
 /// A person as a coloured circle with initials. The same name always gets the same colour.
@@ -297,6 +297,7 @@ impl RenderOnce for Profile {
         let hovered = hovered(&self.id, window, cx);
         let lit = self.open || *hovered.read(cx);
         let over = style.colors.subtle_hover;
+        let narrow = nav_is_narrow(window);
         div()
             .id(self.id.clone())
             .role(Role::Button)
@@ -306,7 +307,7 @@ impl RenderOnce for Profile {
             .items_center()
             .gap(px(11.))
             .w_full()
-            .p(px(8.))
+            .p(if narrow { px(5.) } else { px(8.) })
             .rounded(radius)
             .cursor_pointer()
             .track_focus(&focus.handle)
@@ -317,16 +318,18 @@ impl RenderOnce for Profile {
                 });
             })
             .child(Avatar::new(self.name.clone()).size(px(36.)))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_strong(&style).font_weight(FontWeight::SEMIBOLD).truncate().child(self.name))
-                    .child(div().text_caption(&style).truncate().child(self.note)),
-            )
-            .child(Icon::MoreUpDown.size(px(15.)).text_color(style.colors.text_secondary))
+            .when(!narrow, |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_strong(&style).font_weight(FontWeight::SEMIBOLD).truncate().child(self.name))
+                        .child(div().text_caption(&style).truncate().child(self.note)),
+                )
+                .child(Icon::MoreUpDown.size(px(15.)).text_color(style.colors.text_secondary))
+            })
             .children(focus.ring(radius, &style))
             .warm(&self.id, lit, move |this, light| this.bg(blend(transparent_black(), over, light)))
     }

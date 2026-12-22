@@ -1,5 +1,6 @@
 use std::{rc::Rc, time::Duration};
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, Pixels, Role, SharedString,
@@ -202,7 +203,21 @@ pub fn progress_ring_on(id: impl Into<ElementId>, size: Pixels, color: Hsla) -> 
     )
 }
 
-/// One place to go in the navigation on the left.
+/// In a window narrower than this, the pages need the room more than the names of the places to go do.
+const ROOM_FOR_NAMES: Pixels = px(1080.);
+
+/// Whether the navigation only shows icons.
+pub fn nav_is_narrow(window: &Window) -> bool {
+    window.viewport_size().width < ROOM_FOR_NAMES
+}
+
+/// What the navigation takes away from the width of the window.
+pub fn nav_width(window: &Window, cx: &App) -> Pixels {
+    let metrics = &cx.style().metrics;
+    if nav_is_narrow(window) { metrics.nav_narrow } else { metrics.nav_width }
+}
+
+/// One place to go in the navigation on the left. Its name is a tooltip when there is only room for the icon.
 #[derive(IntoElement)]
 pub struct NavItem {
     id: ElementId,
@@ -237,6 +252,8 @@ impl RenderOnce for NavItem {
         let on_click = self.on_click;
         let lit = self.selected || *hovered.read(cx);
         let id = self.id.clone();
+        let narrow = nav_is_narrow(window);
+        let name = self.label.clone();
         let (cold, warm, over) = (style.colors.text_secondary, style.colors.text, style.colors.subtle_hover);
         let over = if self.selected { transparent_black() } else { over };
         div()
@@ -267,7 +284,8 @@ impl RenderOnce for NavItem {
             } else {
                 self.icon.size(px(18.))
             })
-            .child(div().flex_1().min_w_0().truncate().child(self.label))
+            .when(!narrow, |this| this.child(div().flex_1().min_w_0().truncate().child(self.label)))
+            .when(narrow, |this| this.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx)))
             .children(focus.ring(radius, &style))
             .warm(&id, lit, move |this, light| {
                 this.text_color(blend(cold, warm, light)).bg(blend(transparent_black(), over, light))

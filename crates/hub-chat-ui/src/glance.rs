@@ -49,7 +49,7 @@ impl Render for Glance {
             Some((ConversationState::Waiting, title)) => format!("Needs you: {title}"),
             Some((_, "")) => "Working on something".to_owned(),
             Some((_, title)) => format!("Working on: {title}"),
-            None => "It works on when you are away".to_owned(),
+            None => "Works while you are away".to_owned(),
         };
         div()
             .flex()
