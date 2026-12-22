@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::{
     constellation::{HEIGHT, constellation},
     decide::{About, Decide},
-    look::{permissions, tile},
+    look::{Copyable, permissions, tile},
 };
 
 /// Letters in the code of an app that wants to connect.
@@ -133,6 +133,40 @@ impl Page {
         })
         .detach();
         cx.notify();
+    }
+
+    /// What to enter in an app that asks where the hub is.
+    fn addresses(&self, connected: &ConnectedApps, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let style = cx.style();
+        let hub = connected.addresses.first()?;
+        let known = connected.areas.iter().filter_map(|area| Some((area, area.path.as_ref()?)));
+        let rows = known.enumerate().map(|(index, (area, path))| {
+            div()
+                .flex_1()
+                .min_w(px(320.))
+                .when(index > 0, |this| this.border_l_1().border_color(style.colors.divider))
+                .child(Copyable::new(("address", index), area.name.clone(), format!("{hub}{path}")))
+        });
+        let text = if hub.starts_with("http://") {
+            "For apps that ask where your hub is. These only work on the computer that runs it, until it has a secure address."
+        } else {
+            "For apps that ask where your hub is."
+        };
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(div().text_strong(&style).child("Addresses"))
+                        .child(div().text_caption(&style).child(text)),
+                )
+                .child(Card::new().flush().child(div().flex().flex_wrap().children(rows))),
+        )
     }
 
     /// The two ways to connect an app, side by side.
@@ -359,7 +393,8 @@ impl Render for Page {
                 .child(header)
                 .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
                 .child(self.connect(cx))
-                .child(list),
+                .child(list)
+                .children(self.connected.ready().and_then(|connected| self.addresses(connected, cx))),
         )
     }
 }
