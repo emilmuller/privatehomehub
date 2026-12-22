@@ -1,0 +1,554 @@
+//! Talking to the hub's AI: conversations, what it wants to know, and what it does on its own.
+//!
+//! An app loads what it shows with ordinary requests and keeps it current with one stream of [`AiEvent`]s.
+
+pub mod computer;
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+/// Whether the AI can be used, and what this person may choose from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiStatus {
+    /// False until the owner has chosen a model.
+    pub ready: bool,
+    /// Names from [`AiModel::name`] to choose from. The first one is used unless a conversation says otherwise.
+    pub models: Vec<String>,
+    /// Whether search also finds things that mean the same in other words.
+    pub finds_by_meaning: bool,
+}
+
+/// The owner's choice of AI for the whole hub.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiSettings {
+    pub providers: Vec<AiProvider>,
+    /// The first one is the default.
+    pub models: Vec<AiModel>,
+    /// Name of the model for small jobs such as titles. The default model when empty.
+    pub small_model: Option<String>,
+    /// Turns texts into numbers for searching by meaning.
+    pub embeddings: Option<AiEmbeddings>,
+    /// How many tokens the AI may use per person and day for work it does on its own. Conversations with a person are
+    /// never cut off.
+    pub daily_tokens: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiProtocol {
+    Claude,
+    #[serde(rename = "openai")]
+    OpenAi,
+    /// What most programs for running models at home speak.
+    #[serde(rename = "openai_chat")]
+    OpenAiChat,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiProvider {
+    /// Chosen by the owner, such as `Claude` or `The computer in the basement`.
+    pub name: String,
+    pub protocol: AiProtocol,
+    /// Such as `http://localhost:11434/v1`. The provider's own service when empty.
+    #[serde(default)]
+    pub address: Option<String>,
+    /// Only ever sent to the hub. When reading the settings this is empty and `has_key` tells whether there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub has_key: bool,
+}
+
+impl std::fmt::Debug for AiProvider {
+    /// Leaves out the key, so that it cannot end up in a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AiProvider").field("name", &self.name).field("address", &self.address).finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiEffort {
+    Low,
+    #[default]
+    Medium,
+    High,
+    Highest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiModel {
+    /// What people see. Unique.
+    pub name: String,
+    /// Name of the [`AiProvider`].
+    pub provider: String,
+    /// The provider's name for the model.
+    pub model: String,
+    /// How many tokens fit into one request.
+    pub context_window: u32,
+    /// The longest answer.
+    pub max_output: u32,
+    #[serde(default)]
+    pub effort: AiEffort,
+    /// Lets the provider search the web for the model.
+    #[serde(default)]
+    pub web_search: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiEmbeddings {
+    pub provider: String,
+    pub model: String,
+}
+
+/// A model a provider offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiOffer {
+    pub model: String,
+    pub context_window: Option<u32>,
+    pub max_output: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationKind {
+    Chat,
+    /// Work the AI does on its own, now and then.
+    Task,
+    /// Part of the work of another conversation.
+    Helper,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationState {
+    Idle,
+    Working,
+    /// Cannot go on before somebody answers a [`Call`].
+    Waiting,
+    /// Stopped by a problem. The conversation can be continued.
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conversation {
+    pub id: Uuid,
+    pub title: String,
+    pub kind: ConversationKind,
+    /// The conversation a helper works for.
+    pub parent: Option<Uuid>,
+    pub state: ConversationState,
+    /// Why it failed, or why it is taking so long.
+    pub problem: Option<String>,
+    /// Set when it does not use the default model.
+    pub model: Option<String>,
+    /// The computer whose files this conversation may work on.
+    pub computer: Option<Computer>,
+    pub archived: bool,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+/// A folder on somebody's own computer that the AI may work in. The app there does the work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Computer {
+    pub device_id: Uuid,
+    /// Such as `Emil-stationary`.
+    pub name: String,
+    pub folder: String,
+    /// Such as `windows`.
+    pub platform: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NewConversation {
+    pub title: Option<String>,
+    pub model: Option<String>,
+    pub computer: Option<Computer>,
+}
+
+/// Fields that are missing stay as they are.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConversationChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// An empty name goes back to the default model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer: Option<Computer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
+}
+
+/// A conversation with everything there is to show.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConversationDetails {
+    pub conversation: Conversation,
+    /// Oldest first.
+    pub entries: Vec<Entry>,
+    /// Tool calls that are not finished yet.
+    pub calls: Vec<Call>,
+    /// Messages the AI has not seen yet.
+    pub queued: Vec<Queued>,
+    /// What the AI is writing right now.
+    pub draft: Option<Draft>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Draft {
+    pub thinking: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Queued {
+    pub id: Uuid,
+    pub content: Vec<Content>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Content {
+    Text {
+        text: String,
+    },
+    /// Base64 data of a PNG, JPEG, GIF or WebP.
+    Image {
+        media_type: String,
+        data: String,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NewMessage {
+    pub content: Vec<Content>,
+    /// Waits until the AI is done instead of interrupting it.
+    #[serde(default)]
+    pub later: bool,
+    /// Replaces this earlier message of the person and everything after it.
+    #[serde(default)]
+    pub replaces: Option<Uuid>,
+    /// Where the person is, such as `Europe/Oslo`. The AI needs it for times.
+    #[serde(default)]
+    pub time_zone: Option<String>,
+}
+
+/// One step of a conversation. Entries never change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Entry {
+    pub id: Uuid,
+    pub created_at: Timestamp,
+    #[serde(flatten)]
+    pub body: EntryBody,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EntryBody {
+    Person {
+        content: Vec<Content>,
+    },
+    /// Something the hub told the AI, such as that it is time for a scheduled task.
+    Notice {
+        text: String,
+    },
+    Ai {
+        parts: Vec<AiPart>,
+        /// Somebody interrupted it here.
+        #[serde(default)]
+        interrupted: bool,
+    },
+    /// What came out of a tool call of an earlier entry.
+    Result {
+        call: String,
+        output: String,
+        failed: bool,
+    },
+    /// The AI summarised everything before this to have room for more. Earlier entries are still there for people.
+    Summary {
+        text: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AiPart {
+    /// A summary of what it thought.
+    Thinking { text: String },
+    /// Markdown.
+    Text { text: String },
+    /// Something the provider of the model did, such as a web search.
+    Provider { title: String },
+    Call {
+        /// Refers to [`EntryBody::Result::call`] and [`Call::call`].
+        id: String,
+        name: String,
+        /// What it does in a few words, for people.
+        title: String,
+        input: Value,
+    },
+}
+
+/// A tool call that is not finished.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Call {
+    pub id: Uuid,
+    pub conversation: Uuid,
+    /// Refers to [`AiPart::Call::id`].
+    pub call: String,
+    pub name: String,
+    pub title: String,
+    pub waits_for: Option<WaitsFor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WaitsFor {
+    /// The AI wants to do something that somebody has to allow.
+    Approval {
+        question: String,
+        /// Exactly what would happen, such as the file it would write.
+        details: String,
+        /// Whether [`Answer::AllowAlways`] is possible.
+        can_always: bool,
+    },
+    /// The AI has a question. Any text is an answer, the choices are only suggestions.
+    Question { question: String, choices: Vec<String> },
+    /// The app on that computer has to do it.
+    Computer { device_id: Uuid },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Answer {
+    AllowOnce,
+    AllowInConversation,
+    AllowAlways,
+    /// The text can say why.
+    Deny {
+        #[serde(default)]
+        text: String,
+    },
+    Text {
+        text: String,
+    },
+}
+
+/// Work for the computer the app runs on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ComputerCall {
+    pub id: Uuid,
+    pub conversation: Uuid,
+    pub folder: String,
+    pub name: String,
+    pub input: Value,
+}
+
+/// Sent by an app when it is ready to work, also after it lost the connection.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ComputerReady {
+    /// Calls it has started and will still answer.
+    pub running: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ComputerResult {
+    pub output: String,
+    pub failed: bool,
+}
+
+/// Something that happens by itself, later or again and again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Schedule {
+    pub id: Uuid,
+    pub title: String,
+    /// What the AI will do.
+    pub instructions: String,
+    pub when: When,
+    pub time_zone: String,
+    /// When set, the hub looks at this by itself and only wakes the AI when it changed.
+    pub watches: Option<Watch>,
+    /// Where the AI does it.
+    pub conversation: Uuid,
+    pub enabled: bool,
+    pub next_at: Option<Timestamp>,
+    pub last_at: Option<Timestamp>,
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    Once(Timestamp),
+    EveryMinutes(u32),
+    /// Minute, hour, day, month and weekday, as in `0 8 * * MON-FRI`.
+    Cron(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Watch {
+    WebPage(String),
+    /// A query on the family's data.
+    Home(String),
+    /// A query on the person's private data.
+    Private(String),
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScheduleChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub when: Option<When>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notification {
+    pub id: Uuid,
+    pub title: String,
+    pub text: String,
+    /// Worth interrupting somebody for.
+    pub urgent: bool,
+    pub conversation: Option<Uuid>,
+    pub created_at: Timestamp,
+    pub read: bool,
+}
+
+/// Something the AI remembers about a person across conversations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Memory {
+    pub id: Uuid,
+    pub text: String,
+    pub created_at: Timestamp,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewMemory {
+    pub text: String,
+}
+
+/// Something the AI has learned to do, or how it wants to behave. It writes and improves them itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Skill {
+    pub name: String,
+    /// When it is useful.
+    pub about: String,
+    pub instructions: String,
+    /// Always in the AI's mind instead of being looked up.
+    pub always: bool,
+    /// For everyone in the household. Otherwise only for this person.
+    pub shared: bool,
+    pub changed_at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillVersion {
+    pub id: Uuid,
+    /// The skill was removed at this point.
+    pub removed: bool,
+    #[serde(flatten)]
+    pub skill: Skill,
+}
+
+/// Which skill is meant. A shared and a personal one can have the same name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillName {
+    pub name: String,
+    pub shared: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillGoBack {
+    #[serde(flatten)]
+    pub skill: SkillName,
+    pub version: Uuid,
+}
+
+/// A place in an earlier conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Found {
+    pub conversation: Uuid,
+    pub title: String,
+    pub entry: Uuid,
+    pub text: String,
+    pub created_at: Timestamp,
+}
+
+/// Something the person allowed for good.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Permission {
+    pub key: String,
+    pub created_at: Timestamp,
+}
+
+/// What changed. A new stream starts with [`AiEvent::Reload`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum AiEvent {
+    /// Events may have been missed, so load everything again.
+    Reload,
+    Conversation {
+        conversation: Conversation,
+    },
+    ConversationDeleted {
+        conversation: Uuid,
+    },
+    /// A message waits for the AI, or no longer does.
+    Queued {
+        conversation: Uuid,
+        queued: Vec<Queued>,
+    },
+    Entry {
+        conversation: Uuid,
+        entry: Entry,
+    },
+    /// More of what the AI is writing. The finished entry replaces it.
+    Thinking {
+        conversation: Uuid,
+        text: String,
+    },
+    Text {
+        conversation: Uuid,
+        text: String,
+    },
+    /// What the AI was writing is gone, because it starts over or was interrupted.
+    DraftDropped {
+        conversation: Uuid,
+    },
+    /// A call has started or begins to wait for somebody.
+    Call {
+        call: Call,
+    },
+    CallDone {
+        conversation: Uuid,
+        call: String,
+    },
+    Notification {
+        notification: Notification,
+    },
+    SchedulesChanged,
+    MemoriesChanged,
+    SkillsChanged,
+    /// Only sent to the computer that should do it.
+    ComputerCall {
+        call: ComputerCall,
+    },
+    /// Only sent to the computer that is doing it.
+    ComputerCancel {
+        id: Uuid,
+    },
+    #[serde(other)]
+    Unknown,
+}

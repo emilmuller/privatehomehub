@@ -1,0 +1,516 @@
+use std::{convert::Infallible, sync::Arc, time::Duration};
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, State, rejection::JsonRejection},
+    http::request::Parts,
+    response::sse::{Event as Sse, KeepAlive, Sse as Stream},
+    routing::{delete, get, patch, post},
+};
+use futures::StreamExt;
+use hub_protocol::{
+    RestorePoint,
+    ai::{
+        AiEvent, AiOffer, AiProvider, AiSettings, AiStatus, Answer, Computer, ComputerCall, ComputerReady,
+        ComputerResult, Content, Conversation, ConversationChange, ConversationDetails, ConversationKind, Found,
+        Memory, NewConversation, NewMemory, NewMessage, Notification, Permission, Queued, Schedule, ScheduleChange,
+        Skill, SkillGoBack, SkillName, SkillVersion, WaitsFor,
+    },
+};
+use hub_web::{ApiError, Gate, Owner, SignedIn};
+use jiff_sqlx::Timestamp as SqlTimestamp;
+use serde::Deserialize;
+use sqlx::types::Json as Stored;
+use uuid::Uuid;
+
+use crate::{
+    Agents,
+    account::Account,
+    books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
+    context, search, settings, show, skills, timer, work,
+};
+
+type Reply<T> = Result<Json<T>, ApiError>;
+type Sent<T> = Result<Json<T>, JsonRejection>;
+
+/// Photos in messages make requests large.
+const LARGEST_MESSAGE: usize = 24 * 1024 * 1024;
+
+/// Everything under `/v1/ai`.
+pub fn router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    Agents: FromRef<S>,
+    Gate: FromRef<S>,
+{
+    let routes = Router::new()
+        .route("/status", get(status))
+        .route("/settings", get(settings).put(change_settings))
+        .route("/models", post(models))
+        .route("/events", get(events))
+        .route("/conversations", get(conversations).post(start))
+        .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
+        .route("/conversations/{id}/stop", post(stop))
+        .route("/conversations/{id}/continue", post(go_on))
+        .route("/queued/{id}", delete(take_back))
+        .route("/calls/{id}/answer", post(answer))
+        .route("/calls/{id}/result", post(computer_result))
+        .route("/computer/ready", post(computer_ready))
+        .route("/schedules", get(schedules))
+        .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
+        .route("/notifications", get(notifications))
+        .route("/notifications/read", post(read_notifications))
+        .route("/memories", get(memories).post(add_memory))
+        .route("/memories/{id}", delete(forget))
+        .route("/skills", get(list_skills))
+        .route("/skills/history", post(skill_history))
+        .route("/skills/go-back", post(skill_go_back))
+        .route("/skills/remove", post(remove_skill))
+        .route("/permissions", get(permissions))
+        .route("/permissions/remove", post(take_permission))
+        .route("/search", post(find))
+        .route("/restore-points", get(restore_points))
+        .route("/restore-points/{id}/restore", post(restore))
+        .layer(DefaultBodyLimit::max(256 * 1024));
+    let messages =
+        Router::new().route("/conversations/{id}/messages", post(send)).layer(DefaultBodyLimit::max(LARGEST_MESSAGE));
+    Router::new().nest("/ai", routes.merge(messages))
+}
+
+/// The books of the person asking. Every handler for something personal takes this, so none can reach anybody else's.
+struct Mine {
+    account: Arc<Account>,
+    device: Uuid,
+    agents: Agents,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Mine
+where
+    Agents: FromRef<S>,
+    Gate: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let device = SignedIn::from_request_parts(parts, state).await?;
+        let agents = Agents::from_ref(state);
+        let account = agents.account(device.user_id, device.person_id).await?;
+        Ok(Self { account, device: device.device_id, agents })
+    }
+}
+
+impl Mine {
+    async fn talk(&self, id: Uuid) -> Result<Talk, ApiError> {
+        self.account.books.talk(id).await?.ok_or_else(ApiError::not_found)
+    }
+}
+
+// The choice of models
+
+async fn status(State(agents): State<Agents>, _: SignedIn) -> Json<AiStatus> {
+    let settings = agents.0.shared.settings.get();
+    Json(AiStatus {
+        ready: !settings.models.is_empty(),
+        models: settings.models.iter().map(|model| model.name.clone()).collect(),
+        finds_by_meaning: settings.embeddings.is_some(),
+    })
+}
+
+async fn settings(State(agents): State<Agents>, _: Owner) -> Json<AiSettings> {
+    Json(agents.0.shared.settings.shown())
+}
+
+async fn change_settings(State(agents): State<Agents>, _: Owner, new: Sent<AiSettings>) -> Reply<AiSettings> {
+    agents.0.shared.settings.change(new?.0).map_err(ApiError::bad_request)?;
+    let accounts: Vec<_> =
+        crate::account::lock(&agents.0.accounts).values().filter_map(|cell| cell.get().cloned()).collect();
+    accounts.iter().for_each(|account| account.index_soon());
+    Ok(Json(agents.0.shared.settings.shown()))
+}
+
+/// Asks a provider what it offers. This also shows whether the address and the key are right.
+async fn models(State(agents): State<Agents>, _: Owner, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer>> {
+    let shared = &agents.0.shared;
+    let provider = shared.settings.with_known_key(provider?.0);
+    let models = shared.ai.models(&settings::endpoint(&provider)).await;
+    let models = models.map_err(|error| ApiError::bad_request(error.to_string()))?;
+    Ok(Json(
+        models
+            .into_iter()
+            .map(|model| AiOffer {
+                model: model.name,
+                context_window: model.context_window,
+                max_output: model.max_output,
+            })
+            .collect(),
+    ))
+}
+
+// Events
+
+async fn events(mine: Mine) -> Stream<impl futures::Stream<Item = Result<Sse, Infallible>>> {
+    let news = tokio_stream::wrappers::BroadcastStream::new(mine.account.listen());
+    let mut closing = mine.agents.0.closing.subscribe();
+    let device = mine.device;
+    let connected = mine.account.computer_connected(device);
+    let news = news.filter_map(move |event| {
+        std::future::ready(match event {
+            Ok(event) if event.device.is_none_or(|only| only == device) => Some(event.event),
+            Ok(_) => None,
+            // This app was too slow and missed something.
+            Err(_) => Some(AiEvent::Reload),
+        })
+    });
+    let all = futures::stream::iter([AiEvent::Reload])
+        .chain(news)
+        .map(move |event| {
+            // Lasts as long as the stream.
+            let _connected = &connected;
+            Ok(Sse::default().json_data(event).unwrap_or_default())
+        })
+        .take_until(async move { closing.recv().await });
+    Stream::new(all).keep_alive(KeepAlive::new().interval(Duration::from_secs(20)))
+}
+
+// Conversations
+
+async fn conversations(mine: Mine) -> Reply<Vec<Conversation>> {
+    Ok(Json(mine.account.books.talks().await?.into_iter().map(|talk| talk.shown).collect()))
+}
+
+async fn start(mine: Mine, new: Sent<NewConversation>) -> Reply<Conversation> {
+    let new = new?.0;
+    let computer = new.computer.map(|computer| own_computer(&mine, computer)).transpose()?;
+    let title = new.title.unwrap_or_default();
+    let model = new.model.filter(|model| !model.is_empty());
+    let books = &mine.account.books;
+    let talk = books.new_talk(ConversationKind::Chat, None, &title, model.as_deref(), computer.as_ref(), false).await?;
+    if !title.is_empty() {
+        sqlx::query("update conversations set title_by_person = true where id = $1")
+            .bind(talk.shown.id)
+            .execute(&books.pool)
+            .await?;
+    }
+    mine.account.show(talk.shown.clone());
+    Ok(Json(talk.shown))
+}
+
+/// An app can only offer the computer it runs on.
+fn own_computer(mine: &Mine, computer: Computer) -> Result<Computer, ApiError> {
+    if computer.device_id == mine.device && !computer.folder.trim().is_empty() {
+        Ok(computer)
+    } else {
+        Err(ApiError::bad_request("A computer can only be added by the app that runs on it"))
+    }
+}
+
+async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDetails> {
+    let talk = mine.talk(id).await?;
+    let (account, books) = (&mine.account, &mine.account.books);
+    let calls = books.calls(id).await?;
+    let open = calls.iter().filter(|call| call.state != CallState::Done);
+    Ok(Json(ConversationDetails {
+        entries: books.path(talk.head).await?.iter().filter_map(show::entry).collect(),
+        calls: open.map(|call| show::call(call, call.waits_for.clone())).collect(),
+        queued: account.queued(id).await?,
+        draft: account.draft(id),
+        conversation: talk.shown,
+    }))
+}
+
+async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChange>) -> Reply<Conversation> {
+    let change = change?.0;
+    mine.talk(id).await?;
+    let computer = change.computer.map(|computer| own_computer(&mine, computer)).transpose()?;
+    sqlx::query(
+        "update conversations set title = coalesce($2, title), title_by_person = title_by_person or $2 is not null,
+             model = case when $3 is null then model else nullif($3, '') end, computer = coalesce($4, computer),
+             archived = coalesce($5, archived) where id = $1",
+    )
+    .bind(id)
+    .bind(change.title)
+    .bind(change.model)
+    .bind(computer.map(Stored))
+    .bind(change.archived)
+    .execute(&mine.account.books.pool)
+    .await?;
+    let talk = mine.talk(id).await?;
+    mine.account.show(talk.shown.clone());
+    Ok(Json(talk.shown))
+}
+
+async fn remove(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
+    let account = &mine.account;
+    // The work on it notices that there is nothing left to work on.
+    let done = sqlx::query("delete from conversations where id = $1").bind(id).execute(&account.books.pool).await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::not_found());
+    }
+    account.nudge(id);
+    account.emit(AiEvent::ConversationDeleted { conversation: id });
+    account.schedules_changed();
+    Ok(Json(()))
+}
+
+async fn send(mine: Mine, Path(id): Path<Uuid>, message: Sent<NewMessage>) -> Reply<Queued> {
+    let message = message?.0;
+    mine.talk(id).await?;
+    let has_image = message.content.iter().any(|content| matches!(content, Content::Image { .. }));
+    if text_of(&message.content).trim().is_empty() && !has_image {
+        return Err(ApiError::bad_request("The message is empty"));
+    }
+    let books = &mine.account.books;
+    if let Some(zone) = message.time_zone.filter(|zone| jiff::tz::TimeZone::get(zone).is_ok()) {
+        books.set_time_zone(&zone).await?;
+    }
+    if let Some(replaced) = message.replaces {
+        let path = books.path(mine.talk(id).await?.head).await?;
+        let is_message =
+            |entry: &crate::books::Entry| entry.id == replaced && matches!(entry.body, Body::Person { .. });
+        if !path.iter().any(is_message) {
+            return Err(ApiError::not_found());
+        }
+        books.ask_to_stop(id).await?;
+    }
+    let letter = NewLetter {
+        origin: Origin::Person,
+        notice: false,
+        content: message.content,
+        later: message.later,
+        replaces: message.replaces,
+        schedule: None,
+        private: false,
+    };
+    let letter_id = Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
+    mine.account.show_queue(id).await?;
+    mine.account.nudge(id);
+    Ok(Json(Queued { id: letter_id, content: letter.content }))
+}
+
+/// Takes back a message the AI has not seen yet.
+async fn take_back(mine: Mine, Path(id): Path<Uuid>) -> Reply<Queued> {
+    let taken: Option<(Uuid, Stored<Vec<Content>>)> =
+        sqlx::query_as("delete from inbox where id = $1 and not notice returning conversation_id, content")
+            .bind(id)
+            .fetch_optional(&mine.account.books.pool)
+            .await?;
+    let (conversation, content) = taken.ok_or_else(ApiError::not_found)?;
+    mine.account.show_queue(conversation).await?;
+    Ok(Json(Queued { id, content: content.0 }))
+}
+
+/// Stops the work. Messages the AI has not seen yet come back, so that the app can offer them again.
+async fn stop(mine: Mine, Path(id): Path<Uuid>) -> Reply<Vec<Queued>> {
+    mine.talk(id).await?;
+    let account = &mine.account;
+    let queued = account.queued(id).await?;
+    sqlx::query("delete from inbox where conversation_id = $1 and not notice")
+        .bind(id)
+        .execute(&account.books.pool)
+        .await?;
+    account.books.ask_to_stop(id).await?;
+    account.show_queue(id).await?;
+    account.nudge(id);
+    Ok(Json(queued))
+}
+
+/// Goes on after a problem or after it was stopped.
+async fn go_on(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
+    let talk = mine.talk(id).await?;
+    let books = &mine.account.books;
+    if books.run(id).await?.is_none() {
+        let path = books.path(talk.head).await?;
+        if matches!(context::last_said(&path), Some(Body::Ai { .. }) | None) {
+            let letter = NewLetter::notice(Origin::Person, "Go on where you stopped.".into(), false);
+            Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
+        } else if let Err(error) = books.start_run(id, Origin::Person).await {
+            // Pressed on two devices at the same moment.
+            tracing::debug!("Already going on: {error}");
+        }
+    }
+    mine.account.nudge(id);
+    Ok(Json(()))
+}
+
+// Calls
+
+async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply<()> {
+    let answer = answer?.0;
+    let call = mine.account.books.call(id).await?.ok_or_else(ApiError::not_found)?;
+    match (&call.waits_for, &answer) {
+        (Some(WaitsFor::Approval { can_always: false, .. }), Answer::AllowAlways) => {
+            return Err(ApiError::bad_request("This has to be allowed each time"));
+        }
+        (Some(WaitsFor::Approval { .. }), _) => {}
+        (Some(WaitsFor::Question { .. }), Answer::Text { .. } | Answer::Deny { .. }) => {}
+        (Some(WaitsFor::Question { .. }), _) => return Err(ApiError::bad_request("This question needs an answer")),
+        _ => return Err(ApiError::not_found()),
+    }
+    save_answer(&mine, id, &serde_json::to_value(answer).map_err(ApiError::internal)?).await
+}
+
+async fn save_answer(mine: &Mine, call: Uuid, answer: &serde_json::Value) -> Reply<()> {
+    let conversation = mine.account.books.answer_call(call, answer).await?.ok_or_else(ApiError::not_found)?;
+    mine.account.nudge(conversation);
+    Ok(Json(()))
+}
+
+fn is_for(call: &StoredCall, device: Uuid) -> bool {
+    matches!(call.waits_for, Some(WaitsFor::Computer { device_id }) if device_id == device)
+}
+
+async fn computer_result(mine: Mine, Path(id): Path<Uuid>, result: Sent<ComputerResult>) -> Reply<()> {
+    let result = result?.0;
+    let call = mine.account.books.call(id).await?;
+    if !call.is_some_and(|call| is_for(&call, mine.device)) {
+        return Err(ApiError::not_found());
+    }
+    save_answer(&mine, id, &serde_json::to_value(result).map_err(ApiError::internal)?).await
+}
+
+/// Gives a computer the work that waits for it.
+async fn computer_ready(mine: Mine, ready: Sent<ComputerReady>) -> Reply<Vec<ComputerCall>> {
+    let ready = ready?.0;
+    let waiting: Vec<Uuid> = sqlx::query_scalar(
+        "select id from calls where state = 'waiting' and answer is null and waits_for->>'device_id' = $1 order by id",
+    )
+    .bind(mine.device.to_string())
+    .fetch_all(&mine.account.books.pool)
+    .await?;
+    let mut calls = Vec::new();
+    for id in waiting.into_iter().filter(|id| !ready.running.contains(id)) {
+        let Some(call) = mine.account.books.call(id).await? else { continue };
+        let computer = mine.account.books.talk(call.conversation).await?.and_then(|talk| talk.shown.computer);
+        calls.extend(computer.map(|computer| work::computer_call(&call, &computer.folder)));
+    }
+    Ok(Json(calls))
+}
+
+// Schedules
+
+async fn schedules(mine: Mine) -> Reply<Vec<Schedule>> {
+    Ok(Json(timer::list(&mine.account).await?.into_iter().map(|(schedule, _)| schedule).collect()))
+}
+
+async fn change_schedule(mine: Mine, Path(id): Path<Uuid>, change: Sent<ScheduleChange>) -> Reply<Schedule> {
+    let changed = timer::change(&mine.account, id, change?.0, false).await;
+    changed.map(Json).map_err(|error| ApiError::bad_request(error.to_string()))
+}
+
+async fn remove_schedule(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
+    if timer::remove(&mine.account, id).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
+}
+
+// Notifications
+
+async fn notifications(mine: Mine) -> Reply<Vec<Notification>> {
+    Ok(Json(mine.account.books.notifications().await?))
+}
+
+#[derive(Deserialize)]
+struct Read {
+    /// Everything up to and including this one.
+    last: Uuid,
+}
+
+async fn read_notifications(mine: Mine, read: Sent<Read>) -> Reply<()> {
+    sqlx::query("update notifications set read_at = now() where id <= $1 and read_at is null")
+        .bind(read?.last)
+        .execute(&mine.account.books.pool)
+        .await?;
+    Ok(Json(()))
+}
+
+// Memories, skills and permissions
+
+async fn memories(mine: Mine) -> Reply<Vec<Memory>> {
+    let rows: Vec<(Uuid, String, SqlTimestamp)> =
+        sqlx::query_as("select id, text, created_at from memories order by created_at desc")
+            .fetch_all(&mine.account.books.pool)
+            .await?;
+    Ok(Json(rows.into_iter().map(|(id, text, at)| Memory { id, text, created_at: at.to_jiff() }).collect()))
+}
+
+async fn add_memory(mine: Mine, new: Sent<NewMemory>) -> Reply<Memory> {
+    let text = new?.0.text;
+    if text.trim().is_empty() {
+        return Err(ApiError::bad_request("There is nothing to remember"));
+    }
+    let (id, at): (Uuid, SqlTimestamp) =
+        sqlx::query_as("insert into memories (text) values ($1) returning id, created_at")
+            .bind(&text)
+            .fetch_one(&mine.account.books.pool)
+            .await?;
+    mine.account.emit(AiEvent::MemoriesChanged);
+    mine.account.index_soon();
+    Ok(Json(Memory { id, text, created_at: at.to_jiff() }))
+}
+
+async fn forget(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
+    sqlx::query("delete from memories where id = $1").bind(id).execute(&mine.account.books.pool).await?;
+    mine.account.emit(AiEvent::MemoriesChanged);
+    Ok(Json(()))
+}
+
+async fn list_skills(mine: Mine) -> Reply<Vec<Skill>> {
+    Ok(Json(skills::list(&mine.account).await?.into_iter().map(Skill::from).collect()))
+}
+
+async fn skill_history(mine: Mine, name: Sent<SkillName>) -> Reply<Vec<SkillVersion>> {
+    let SkillName { name, shared } = name?.0;
+    Ok(Json(skills::versions(&mine.account, &name, shared).await?))
+}
+
+async fn skill_go_back(mine: Mine, to: Sent<SkillGoBack>) -> Reply<()> {
+    let SkillGoBack { skill, version } = to?.0;
+    let done = skills::go_back(&mine.account, &skill.name, skill.shared, version).await?;
+    if done { Ok(Json(())) } else { Err(ApiError::not_found()) }
+}
+
+async fn remove_skill(mine: Mine, name: Sent<SkillName>) -> Reply<()> {
+    let SkillName { name, shared } = name?.0;
+    if skills::forget(&mine.account, &name, shared).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
+}
+
+async fn permissions(mine: Mine) -> Reply<Vec<Permission>> {
+    let rows: Vec<(String, SqlTimestamp)> =
+        sqlx::query_as("select key, created_at from permissions where conversation_id is null order by key")
+            .fetch_all(&mine.account.books.pool)
+            .await?;
+    Ok(Json(rows.into_iter().map(|(key, at)| Permission { key, created_at: at.to_jiff() }).collect()))
+}
+
+#[derive(Deserialize)]
+struct PermissionKey {
+    key: String,
+}
+
+async fn take_permission(mine: Mine, permission: Sent<PermissionKey>) -> Reply<()> {
+    sqlx::query("delete from permissions where conversation_id is null and key = $1")
+        .bind(&permission?.key)
+        .execute(&mine.account.books.pool)
+        .await?;
+    Ok(Json(()))
+}
+
+// Search
+
+#[derive(Deserialize)]
+struct Wanted {
+    query: String,
+}
+
+/// Not a GET, because what people search for does not belong into an address.
+async fn find(mine: Mine, wanted: Sent<Wanted>) -> Reply<Vec<Found>> {
+    Ok(Json(search::conversations(&mine.account, &wanted?.query, 40).await?))
+}
+
+// Going back in the private database
+
+async fn restore_points(mine: Mine) -> Reply<Vec<RestorePoint>> {
+    Ok(Json(mine.account.private.restore_points.list().await?))
+}
+
+async fn restore(mine: Mine, Path(id): Path<Uuid>) -> Reply<RestorePoint> {
+    Ok(Json(mine.account.private.restore_points.restore(id).await?))
+}

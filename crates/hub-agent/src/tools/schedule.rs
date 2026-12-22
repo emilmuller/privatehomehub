@@ -1,0 +1,218 @@
+use hub_protocol::ai::{ScheduleChange, Watch, When};
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use uuid::Uuid;
+
+use super::{Failure, Job, Output, Work, is_helper, web};
+use crate::{
+    books::Talk,
+    clock,
+    timer::{self, NewSchedule},
+};
+
+/// Fill in exactly one of the fields. Times are local times of the person.
+#[derive(Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Time {
+    /// Once at this time, such as 2026-12-24T08:00.
+    at: Option<String>,
+    /// Once, this many minutes from now.
+    in_minutes: Option<u32>,
+    /// Again and again with this many minutes in between.
+    every_minutes: Option<u32>,
+    /// Again and again by the calendar: minute, hour, day of the month, month and weekday, such as "0 8 * * MON-FRI".
+    cron: Option<String>,
+}
+
+impl Time {
+    fn read(&self, zone: &TimeZone) -> Result<Option<When>, Failure> {
+        let choices = [
+            self.at.as_ref().map(|at| clock::read(at, zone).map(When::Once)),
+            self.in_minutes.map(|minutes| Ok(When::Once(Timestamp::now() + SignedDuration::from_mins(minutes.into())))),
+            self.every_minutes.map(|minutes| Ok(When::EveryMinutes(minutes))),
+            self.cron.as_ref().map(|cron| Ok(When::Cron(cron.clone()))),
+        ];
+        let mut choices = choices.into_iter().flatten();
+        match (choices.next(), choices.next()) {
+            (None, _) => Ok(None),
+            (Some(when), None) => Ok(Some(when?)),
+            _ => Err(Failure("Choose only one of at, in_minutes, every_minutes and cron".into())),
+        }
+    }
+}
+
+/// Something the hub looks at by itself. Fill in one field.
+#[derive(Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Watched {
+    /// Address of a web page. Counts as changed when its text is different.
+    page: Option<String>,
+    /// An SQL query on the family's data. Counts as changed when its rows are different, so select only what matters.
+    home_query: Option<String>,
+    /// The same on the person's private data.
+    private_query: Option<String>,
+}
+
+impl Watched {
+    fn read(&self) -> Result<Option<Watch>, Failure> {
+        let choices = [
+            self.page.clone().map(Watch::WebPage),
+            self.home_query.clone().map(Watch::Home),
+            self.private_query.clone().map(Watch::Private),
+        ];
+        let mut choices = choices.into_iter().flatten();
+        match (choices.next(), choices.next()) {
+            (watch, None) => Ok(watch),
+            _ => Err(Failure("Watch only one thing per schedule".into())),
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct CreateInput {
+    /// A few words for the person's list of schedules.
+    title: String,
+    /// What to do when the time has come, written for somebody who does not know this conversation: the goal, where
+    /// the data is, and when the person should be notified.
+    instructions: String,
+    time: Time,
+    /// Only wakes you when this has changed. Costs nothing while nothing happens, so prefer it for anything the
+    /// person wants to hear about as soon as it happens.
+    #[serde(default)]
+    only_when_changed: Option<Watched>,
+    /// True to go on in this conversation, which suits a reminder or checking back on something. Otherwise it gets a
+    /// conversation of its own, which suits regular work.
+    #[serde(default)]
+    here: bool,
+}
+
+pub struct CreateSchedule;
+
+impl Job for CreateSchedule {
+    type Input = CreateInput;
+    const NAME: &'static str = "create_schedule";
+    const ABOUT: &'static str = "Makes you work later or regularly, without the person having to be there. Also use \
+        it to wait: schedule a look in a while instead of asking the person to come back.";
+    const CHANGES: bool = true;
+
+    fn title(input: &Self::Input) -> String {
+        format!("Planning: {}", input.title)
+    }
+
+    fn is_offered(talk: &Talk) -> bool {
+        !is_helper(talk)
+    }
+
+    /// The hub will open this page again and again, so it needs the same permission as opening it once.
+    async fn permission(work: &Work, input: &Self::Input) -> Result<Option<super::Request>, Failure> {
+        match input.only_when_changed.as_ref().and_then(|watched| watched.page.as_ref()) {
+            Some(page) => web::permission_to_open(work, page).await,
+            None => Ok(None),
+        }
+    }
+
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        let account = &work.account;
+        let zone = clock::zone(&account.books.time_zone().await?);
+        let when = input.time.read(&zone)?.ok_or_else(|| Failure("Say when".into()))?;
+        let watches = input.only_when_changed.as_ref().map(Watched::read).transpose()?.flatten();
+        let private = work.is_private() || matches!(watches, Some(Watch::Private(_)));
+        let new = NewSchedule { title: input.title, instructions: input.instructions, when, watches, private };
+        let conversation = input.here.then_some(work.talk.shown.id);
+        let schedule = timer::create(account, new, conversation, work.talk.shown.model.as_deref()).await?;
+        let next = schedule.next_at.map(|at| clock::written(at, &zone)).unwrap_or_default();
+        Ok(format!("Planned as {}. Next time: {next}", schedule.id).into())
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ListInput {}
+
+pub struct ListSchedules;
+
+impl Job for ListSchedules {
+    type Input = ListInput;
+    const NAME: &'static str = "list_schedules";
+    const ABOUT: &'static str = "Shows everything that is planned for this person, with the ids.";
+
+    fn title(_: &Self::Input) -> String {
+        "Looking at what is planned".into()
+    }
+
+    async fn run(work: &Work, _: Self::Input) -> Result<Output, Failure> {
+        let zone = clock::zone(&work.account.books.time_zone().await?);
+        let schedules = timer::list(&work.account).await?;
+        let lines: Vec<_> = schedules
+            .iter()
+            .map(|(schedule, _)| {
+                let when = serde_json::to_string(&schedule.when).unwrap_or_default();
+                let watches = schedule.watches.as_ref().and_then(|watch| serde_json::to_string(watch).ok());
+                let next = schedule.next_at.map_or("never".into(), |at| clock::written(at, &zone));
+                let paused = if schedule.enabled { "" } else { ", paused" };
+                let problem = schedule.problem.as_ref().map(|problem| format!(", problem: {problem}"));
+                format!(
+                    "{} “{}”{paused}: {when}{}, next: {next}{}\n  {}",
+                    schedule.id,
+                    schedule.title,
+                    watches.map(|watches| format!(" when changed: {watches}")).unwrap_or_default(),
+                    problem.unwrap_or_default(),
+                    schedule.instructions,
+                )
+            })
+            .collect();
+        let text = if lines.is_empty() { "Nothing is planned.".into() } else { lines.join("\n") };
+        let private = schedules.iter().any(|(_, private)| *private);
+        Ok(Output { text, private })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ChangeInput {
+    id: Uuid,
+    /// True to remove it for good.
+    #[serde(default)]
+    remove: bool,
+    /// False to pause it, true to go on.
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    instructions: Option<String>,
+    #[serde(default)]
+    time: Option<Time>,
+}
+
+pub struct ChangeSchedule;
+
+impl Job for ChangeSchedule {
+    type Input = ChangeInput;
+    const NAME: &'static str = "change_schedule";
+    const ABOUT: &'static str = "Changes, pauses or removes a schedule. Remove your own ones when their job is done. \
+        Fields you leave out stay as they are.";
+    const CHANGES: bool = true;
+
+    fn title(input: &Self::Input) -> String {
+        match input {
+            Self::Input { remove: true, .. } => "Removing a schedule".into(),
+            Self::Input { enabled: Some(false), .. } => "Pausing a schedule".into(),
+            _ => "Changing a schedule".into(),
+        }
+    }
+
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        let account = &work.account;
+        if input.remove {
+            let removed = timer::remove(account, input.id).await?;
+            return Ok(if removed { "Removed." } else { "There is no such schedule." }.into());
+        }
+        let zone = clock::zone(&account.books.time_zone().await?);
+        let when = input.time.as_ref().map(|time| time.read(&zone)).transpose()?.flatten();
+        let change =
+            ScheduleChange { title: input.title, instructions: input.instructions, when, enabled: input.enabled };
+        let schedule = timer::change(account, input.id, change, work.is_private()).await?;
+        let next = schedule.next_at.map_or("never".into(), |at| clock::written(at, &zone));
+        Ok(format!("Changed. Next time: {next}").into())
+    }
+}

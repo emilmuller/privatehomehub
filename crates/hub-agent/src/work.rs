@@ -1,0 +1,860 @@
+//! The loop: the model answers, its tools run, their results go back to it, until it has nothing left to do.
+//!
+//! Every step looks at the books to find out what comes next and writes down what it did. Nothing that matters is only
+//! in memory, so after a restart the loop simply starts again and continues.
+
+use std::{sync::Arc, time::Duration};
+
+use hub_ai::{Error, Model, Part, Piece, Reply, Stop, Usage};
+use hub_protocol::ai::{AiEvent, Answer, ComputerCall, ComputerResult, ConversationKind, ConversationState, WaitsFor};
+use jiff::{SignedDuration, Timestamp};
+use tokio::sync::watch;
+use uuid::Uuid;
+
+use crate::{
+    account::Account,
+    books::{Body, Books, CallState, Entry, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk, text_of},
+    context::{self, Seen},
+    show,
+    tools::{self, Failure, Work},
+};
+
+/// Longer than any sensible task. A person can let it go on.
+const MOST_STEPS: i32 = 300;
+
+/// The same call with the same result this many times means that the model is stuck.
+const MOST_REPEATS: usize = 3;
+
+const LONGEST_RESULT: usize = 30_000;
+
+const CUT_OFF: &str = "Your last answer was cut off because it was too long. Go on exactly where it stopped.";
+const SAID_NOTHING: &str = "Your last answer was empty. Finish what you were doing, then tell the person the result.";
+
+type Result<T> = anyhow::Result<T>;
+
+enum Next {
+    /// Look at the books again.
+    Again,
+    /// There is nothing to do until something new is written into them.
+    Rest,
+}
+
+/// Works on a conversation until there is nothing left to do.
+pub async fn work(account: &Arc<Account>, id: Uuid, news: &mut watch::Receiver<()>) {
+    let mut thread = Thread { account: account.clone(), path: None };
+    loop {
+        if account.hub.is_stopping() {
+            return;
+        }
+        news.mark_unchanged();
+        match thread.step(id, news).await {
+            Ok(Next::Again) => {}
+            Ok(Next::Rest) => return,
+            Err(error) => {
+                if account.hub.is_stopping() {
+                    return;
+                }
+                tracing::error!("The AI's work was interrupted by a problem: {error:#}");
+                if let Err(error) = thread.give_up(id, "Something went wrong on the hub").await {
+                    tracing::error!("That could not be written down either: {error:#}");
+                }
+                return;
+            }
+        }
+    }
+}
+
+struct Thread {
+    account: Arc<Account>,
+    /// The conversation as it is in the books. Only this task adds to it.
+    path: Option<Vec<Entry>>,
+}
+
+impl Thread {
+    async fn step(&mut self, id: Uuid, news: &mut watch::Receiver<()>) -> Result<Next> {
+        let books = self.account.books.clone();
+        let Some(talk) = books.talk(id).await? else { return Ok(Next::Rest) };
+        let letters = books.letters(id).await?;
+        let run = match books.run(id).await? {
+            Some(run) => run,
+            None => {
+                let Some(first) = letters.first() else { return Ok(Next::Rest) };
+                books.start_run(id, first.origin()).await?
+            }
+        };
+        if run.stop {
+            return self.stop(&talk, &run).await;
+        }
+        let calls = books.calls(id).await?;
+        if !calls.is_empty() {
+            return self.handle_calls(&talk, &run, calls, &letters, news).await;
+        }
+        if talk.shown.state != ConversationState::Working {
+            self.account.show(books.set_state(id, ConversationState::Working, None).await?.shown);
+        }
+        if self.path.is_none() {
+            self.path = Some(books.path(talk.head).await?);
+        }
+
+        let is_my_turn = match context::last_said(self.path()) {
+            Some(Body::Ai { reply }) => reply.stop == Stop::Pause,
+            Some(_) => true,
+            None => false,
+        };
+        let now: Vec<_> = letters.iter().filter(|letter| !letter.later || !is_my_turn).cloned().collect();
+        if !now.is_empty() {
+            return self.open_letters(&talk, &run, now).await;
+        }
+        if let Some(at) = run.retry_at.0.filter(|at| *at > Timestamp::now()) {
+            let pause = at.duration_since(Timestamp::now()).unsigned_abs();
+            let _ = tokio::time::timeout(pause, news.changed()).await;
+            return Ok(Next::Again);
+        }
+        if !is_my_turn {
+            return self.finish(&talk, &run).await;
+        }
+        self.think(&talk, &run, news).await
+    }
+
+    fn path(&self) -> &[Entry] {
+        self.path.as_deref().unwrap_or_default()
+    }
+
+    fn head(&self) -> Option<Uuid> {
+        self.path().last().map(|entry| entry.id)
+    }
+
+    /// Adds to the conversation together with whatever else has to happen at the same moment.
+    async fn append(
+        &mut self,
+        talk: &Talk,
+        bodies: Vec<Body>,
+        also: impl AsyncFnOnce(&mut sqlx::PgConnection) -> sqlx::Result<()>,
+    ) -> Result<()> {
+        let mut tx = self.account.books.pool.begin().await?;
+        let entries = Books::append(&mut tx, talk.shown.id, self.head(), bodies).await?;
+        also(&mut tx).await?;
+        tx.commit().await?;
+        for entry in &entries {
+            if let Some(entry) = show::entry(entry) {
+                self.account.emit(AiEvent::Entry { conversation: talk.shown.id, entry });
+            }
+        }
+        self.path.get_or_insert_default().extend(entries);
+        self.account.index_soon();
+        Ok(())
+    }
+
+    /// Puts what people and the hub wrote into the conversation.
+    async fn open_letters(&mut self, talk: &Talk, run: &Run, letters: Vec<Letter>) -> Result<Next> {
+        let account = self.account.clone();
+        let id = talk.shown.id;
+        // Everything up to a message that replaces an earlier one is replaced with it.
+        let replacing = letters.iter().rposition(|letter| letter.replaces.is_some());
+        if let Some(replaced) = replacing.and_then(|at| letters[at].replaces) {
+            let path = self.path.get_or_insert_default();
+            if let Some(at) = path.iter().position(|entry| entry.id == replaced) {
+                path.truncate(at);
+            }
+        }
+        let letters = &letters[replacing.unwrap_or(0)..];
+        let ids: Vec<_> = letters.iter().map(|letter| letter.id).collect();
+        let last = ids.last().copied();
+        let private = talk.private || letters.iter().any(|letter| letter.private);
+
+        let mut bodies = Vec::new();
+        let setup = context::setup(&account, talk).await?;
+        if context::differs(self.path(), &setup) {
+            bodies.push(setup);
+        }
+        bodies.extend(context::news(&account, private, self.path()).await?);
+        let note = context::note(Timestamp::now(), &account.books.time_zone().await?);
+        bodies.extend(letters.iter().map(|letter| match letter.notice {
+            true => Body::Notice { text: text_of(&letter.content), note: note.clone() },
+            false => Body::Person { content: letter.content.clone(), note: note.clone() },
+        }));
+        // From here on somebody is waiting for the answer.
+        let for_person = letters.iter().any(|letter| letter.origin() == Origin::Person);
+        let title =
+            letters.iter().find(|letter| !letter.notice).map(|letter| provisional_title(&text_of(&letter.content)));
+        self.append(talk, bodies, async |tx| {
+            sqlx::query("delete from inbox where conversation_id = $1 and (id = any($2) or ($3 and id < $4))")
+                .bind(id)
+                .bind(&ids)
+                .bind(replacing.is_some())
+                .bind(last)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "update runs set retry_at = null, failures = 0, origin = case when $2 then 'person' else origin end
+                 where id = $1",
+            )
+            .bind(run.id)
+            .bind(for_person)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "update conversations set private = private or $2, problem = null,
+                     title = case when title = '' then coalesce($3, '') else title end where id = $1",
+            )
+            .bind(id)
+            .bind(private)
+            .bind(title)
+            .execute(&mut *tx)
+            .await?;
+            Ok(())
+        })
+        .await?;
+        account.show_queue(id).await?;
+        if let Some(talk) = account.books.talk(id).await? {
+            account.show(talk.shown);
+        }
+        Ok(Next::Again)
+    }
+
+    /// Asks the model what to do next.
+    async fn think(&mut self, talk: &Talk, run: &Run, news: &mut watch::Receiver<()>) -> Result<Next> {
+        let account = self.account.clone();
+        let (hub, books, id) = (&account.hub, &account.books, talk.shown.id);
+        let Some(model) = hub.settings.model(talk.shown.model.as_deref()) else {
+            return self.fail(talk, run, "The owner of the hub has not chosen an AI model yet").await;
+        };
+        if run.steps >= MOST_STEPS {
+            return self.fail(talk, run, "This took more steps than expected, so I stopped to be safe").await;
+        }
+        if run.origin() != Origin::Person && books.tokens_today().await? >= hub.settings.daily_tokens() {
+            return self.wait_for_tokens(talk, run).await;
+        }
+        if talk.private
+            && !context::knows_private_background(self.path())
+            && let Some(news) = context::news(&account, true, self.path()).await?
+        {
+            self.append(talk, vec![news], async |_| Ok(())).await?;
+        }
+
+        let seen = Seen::of(self.path());
+        let just_shortened = context::is_just_shortened(self.path());
+        if seen.size() > context::room(&model) && !just_shortened && self.shorten(talk, run, &model).await? {
+            return Ok(Next::Again);
+        }
+
+        let conversation = id.to_string();
+        let request = seen.request(&conversation);
+        let draft = std::sync::Mutex::new(String::new());
+        let is_calling = std::sync::atomic::AtomicBool::new(false);
+        let on_piece = |piece| match piece {
+            Piece::Thinking(text) => {
+                account.write_draft(id, &text, "");
+                account.emit(AiEvent::Thinking { conversation: id, text });
+            }
+            Piece::Text(text) => {
+                account.write_draft(id, "", &text);
+                crate::account::lock(&draft).push_str(&text);
+                account.emit(AiEvent::Text { conversation: id, text });
+            }
+            Piece::Call(_) => is_calling.store(true, std::sync::atomic::Ordering::Relaxed),
+        };
+        let answer = {
+            let answer = hub.ai.reply(&model, &request, on_piece);
+            tokio::pin!(answer);
+            loop {
+                tokio::select! {
+                    answer = &mut answer => break Some(answer),
+                    Ok(()) = news.changed() => {
+                        if hub.is_stopping() {
+                            return Ok(Next::Rest);
+                        }
+                        let stop = books.run(id).await?.is_none_or(|run| run.stop);
+                        // A tool call that is half written is worth waiting for.
+                        let calling = is_calling.load(std::sync::atomic::Ordering::Relaxed);
+                        let interrupts = books.letters(id).await?.iter().any(Letter::interrupts);
+                        if stop || (interrupts && !calling) {
+                            break None;
+                        }
+                    }
+                }
+            }
+        };
+        let written = std::mem::take(&mut *crate::account::lock(&draft));
+        match answer {
+            Some(Ok(reply)) => self.take_answer(talk, run, reply).await?,
+            Some(Err(error)) => {
+                account.drop_draft(id);
+                return self.handle_error(talk, run, &model, error).await;
+            }
+            None => {
+                let usage = Usage { output: context::tokens(&written) as u64, ..Default::default() };
+                let parts = match written.trim() {
+                    "" => vec![],
+                    text => vec![Part::Text { text: text.into() }],
+                };
+                account.drop_draft(id);
+                if !parts.is_empty() {
+                    let reply = Reply { parts, stop: Stop::Interrupted, usage, original: None };
+                    self.append(talk, vec![Body::Ai { reply }], async |_| Ok(())).await?;
+                }
+            }
+        }
+        Ok(Next::Again)
+    }
+
+    async fn take_answer(&mut self, talk: &Talk, run: &Run, reply: Reply) -> Result<()> {
+        let calls: Vec<_> = reply.calls().cloned().collect();
+        let (stop, spent) = (reply.stop, spent(reply.usage));
+        let is_empty = reply.text().trim().is_empty() && calls.is_empty();
+        let mut bodies = vec![Body::Ai { reply }];
+        // Once is enough. If it happens again, going on would not help.
+        let told = |text: &str| matches!(context::last_said(self.path()), Some(Body::Notice { text: last, .. }) if last == text);
+        let remark = match stop {
+            Stop::Length if calls.is_empty() && !told(CUT_OFF) => Some(CUT_OFF),
+            Stop::Done if is_empty && !told(SAID_NOTHING) => Some(SAID_NOTHING),
+            _ => None,
+        };
+        if let Some(text) = remark {
+            bodies.push(Body::Notice { text: text.into(), note: String::new() });
+        }
+        let id = talk.shown.id;
+        self.append(talk, bodies, async |tx| {
+            for (position, call) in calls.iter().enumerate() {
+                Books::add_call(tx, id, position, call).await?;
+            }
+            if stop == Stop::Length {
+                let output = "Your answer was too long, so this call was cut off and did not run. Use smaller steps.";
+                sqlx::query("update calls set state = 'done', failed = true, output = $2 where conversation_id = $1")
+                    .bind(id)
+                    .bind(output)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            sqlx::query(
+                "update runs set steps = steps + 1, tokens = tokens + $2, failures = 0, retry_at = null where id = $1",
+            )
+            .bind(run.id)
+            .bind(spent)
+            .execute(tx)
+            .await?;
+            Ok(())
+        })
+        .await?;
+        // The finished entry has replaced it in the apps.
+        self.account.forget_draft(id);
+        if stop == Stop::Refused {
+            self.fail(talk, run, "The AI's provider declined to answer this").await?;
+        }
+        Ok(())
+    }
+
+    async fn handle_error(&mut self, talk: &Talk, run: &Run, model: &Model, error: Error) -> Result<Next> {
+        tracing::warn!("The model did not answer: {error}");
+        let (message, retry_after) = match &error {
+            Error::TooLong => {
+                let just_shortened = context::is_just_shortened(self.path());
+                if !just_shortened && self.shorten(talk, run, model).await? {
+                    return Ok(Next::Again);
+                }
+                return self.fail(talk, run, "The last message is too long for this AI model").await;
+            }
+            Error::Unavailable { message, retry_after } => (message, *retry_after),
+            _ => return self.fail(talk, run, &error.to_string()).await,
+        };
+        let pause = retry_after.unwrap_or(Duration::from_secs(2 << run.failures.clamp(0, 9)));
+        let pause = pause.clamp(Duration::from_secs(1), Duration::from_secs(60 * 60));
+        // Somebody who waits wants to know after a few minutes. Work in the background can wait for a day.
+        let patience = match run.origin() {
+            Origin::Person => 7,
+            Origin::Schedule => 60,
+        };
+        if run.failures >= patience {
+            return self.fail(talk, run, &format!("The AI cannot be reached: {message}")).await;
+        }
+        let at = Timestamp::now() + SignedDuration::try_from(pause)?;
+        self.account.books.try_again_at(run.id, at, true).await?;
+        if run.failures >= 1 {
+            let problem = "The AI does not answer right now. Trying again.";
+            let talk = self.account.books.set_state(talk.shown.id, ConversationState::Working, Some(problem)).await?;
+            self.account.show(talk.shown);
+        }
+        Ok(Next::Again)
+    }
+
+    async fn wait_for_tokens(&mut self, talk: &Talk, run: &Run) -> Result<Next> {
+        let books = &self.account.books;
+        books.try_again_at(run.id, Timestamp::now() + SignedDuration::from_mins(30), false).await?;
+        let problem = "Waits until tomorrow, because today's limit for work on my own is used up";
+        self.account.show(books.set_state(talk.shown.id, ConversationState::Working, Some(problem)).await?.shown);
+        let first_time = sqlx::query(
+            "update settings set limit_told_at = now() where limit_told_at is null or limit_told_at < now() - interval '1 day'",
+        )
+        .execute(&books.pool)
+        .await?;
+        if first_time.rows_affected() > 0 {
+            let text = "Planned work goes on when there is room again. The owner of the hub can raise the limit in the \
+                        settings for the AI. Chatting works as always.";
+            self.account.notify(None, "I have used up today's limit for work on my own", text, false).await?;
+        }
+        Ok(Next::Again)
+    }
+
+    /// Makes room in a long conversation. Returns whether that was possible.
+    async fn shorten(&mut self, talk: &Talk, run: &Run, model: &Model) -> Result<bool> {
+        let summary = context::summarise(&self.account.hub.ai, model, self.path()).await;
+        let (body, reply) = match summary {
+            Ok(Some(summary)) => summary,
+            Ok(None) => return Ok(false),
+            Err(error) => {
+                tracing::warn!("A long conversation could not be summarised: {error}");
+                return Ok(false);
+            }
+        };
+        let mut bodies = vec![body];
+        // The older part contained the background, and with it everything the AI should have in mind.
+        bodies.extend(context::news(&self.account, talk.private, &[]).await?);
+        let id = run.id;
+        self.append(talk, bodies, async |tx| {
+            sqlx::query("update runs set tokens = tokens + $2 where id = $1")
+                .bind(id)
+                .bind(spent(reply.usage))
+                .execute(tx)
+                .await?;
+            Ok(())
+        })
+        .await?;
+        Ok(true)
+    }
+
+    async fn finish(&mut self, talk: &Talk, run: &Run) -> Result<Next> {
+        let account = self.account.clone();
+        account.books.set_run_state(run.id, RunState::Done).await?;
+        account.show(account.books.set_state(talk.shown.id, ConversationState::Idle, None).await?.shown);
+        let answer = match context::last_said(self.path()) {
+            Some(Body::Ai { reply }) => reply.text(),
+            _ => String::new(),
+        };
+        self.report(talk, run, &answer).await?;
+
+        let is_chat = talk.shown.kind == ConversationKind::Chat;
+        if is_chat && run.origin() == Origin::Person && !account.is_watched() && !answer.is_empty() {
+            account.notify(Some(talk.shown.id), &talk.shown.title, &tools::first_words(&answer, 240), false).await?;
+        }
+        let answers = self.path().iter().filter(|entry| matches!(entry.body, Body::Person { .. })).count();
+        if is_chat && answers == 1 {
+            tokio::spawn(find_title(account.clone(), talk.shown.id, self.first_words()));
+        }
+        Ok(Next::Again)
+    }
+
+    /// Ends the work because of a problem that somebody has to know about.
+    async fn fail(&mut self, talk: &Talk, run: &Run, problem: &str) -> Result<Next> {
+        let books = &self.account.books;
+        books.set_run_state(run.id, RunState::Failed).await?;
+        self.account.show(books.set_state(talk.shown.id, ConversationState::Failed, Some(problem)).await?.shown);
+        self.report(talk, run, &format!("It failed: {problem}")).await?;
+        if talk.shown.kind != ConversationKind::Helper && !self.account.is_watched() {
+            let title = format!("Problem with “{}”", talk.shown.title);
+            self.account.notify(Some(talk.shown.id), &title, problem, false).await?;
+        }
+        Ok(Next::Again)
+    }
+
+    /// The way out when the books themselves cause trouble.
+    async fn give_up(&mut self, id: Uuid, problem: &str) -> Result<()> {
+        let books = self.account.books.clone();
+        if let (Some(talk), Some(run)) = (books.talk(id).await?, books.run(id).await?) {
+            self.fail(&talk, &run, problem).await?;
+        }
+        Ok(())
+    }
+
+    /// Tells the conversation a helper works for how it went.
+    async fn report(&self, talk: &Talk, run: &Run, answer: &str) -> Result<()> {
+        let Some(parent) = talk.shown.parent.filter(|_| talk.shown.kind == ConversationKind::Helper) else {
+            return Ok(());
+        };
+        let text = format!("The helper “{}” is done.\n\n{}", talk.shown.title, tools::cut(answer, LONGEST_RESULT));
+        let private = self.account.books.talk(talk.shown.id).await?.is_none_or(|talk| talk.private);
+        let letter = NewLetter::notice(run.origin(), text, private);
+        Books::post(&mut *self.account.books.pool.acquire().await?, parent, &letter).await?;
+        self.account.nudge(parent);
+        Ok(())
+    }
+
+    /// Somebody asked to stop.
+    async fn stop(&mut self, talk: &Talk, run: &Run) -> Result<Next> {
+        let account = self.account.clone();
+        let (books, id) = (&account.books, talk.shown.id);
+        for call in books.calls(id).await?.iter().filter(|call| call.state != CallState::Done) {
+            self.cancel(call);
+            books.call_done(call.id, "The person stopped this.", true).await?;
+        }
+        self.file_results(talk).await?;
+        books.set_run_state(run.id, RunState::Stopped).await?;
+        account.show(books.set_state(id, ConversationState::Idle, None).await?.shown);
+        // Whoever stops a task does not want its helpers to go on either.
+        let helpers: Vec<Uuid> = sqlx::query_scalar(
+            "update runs set stop = true from conversations c
+             where c.id = conversation_id and c.parent_id = $1 and runs.state in ('working', 'waiting') returning c.id",
+        )
+        .bind(id)
+        .fetch_all(&books.pool)
+        .await?;
+        helpers.into_iter().for_each(|helper| account.nudge(helper));
+        Ok(Next::Again)
+    }
+
+    fn cancel(&self, call: &StoredCall) {
+        if let Some(WaitsFor::Computer { device_id }) = call.waits_for {
+            self.account.emit_to(device_id, AiEvent::ComputerCancel { id: call.id });
+        }
+    }
+
+    /// Moves the results of a finished round of calls into the conversation.
+    async fn file_results(&mut self, talk: &Talk) -> Result<()> {
+        let id = talk.shown.id;
+        let calls = self.account.books.calls(id).await?;
+        if calls.is_empty() {
+            return Ok(());
+        }
+        if self.path.is_none() {
+            self.path = Some(self.account.books.path(talk.head).await?);
+        }
+        let results = calls.into_iter().map(|call| Body::Result {
+            call: call.call.id,
+            name: call.call.name,
+            output: call.output,
+            failed: call.failed,
+        });
+        self.append(talk, results.collect(), async |tx| {
+            sqlx::query("delete from calls where conversation_id = $1").bind(id).execute(tx).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn handle_calls(
+        &mut self,
+        talk: &Talk,
+        run: &Run,
+        calls: Vec<StoredCall>,
+        letters: &[Letter],
+        news: &mut watch::Receiver<()>,
+    ) -> Result<Next> {
+        if self.path.is_none() {
+            self.path = Some(self.account.books.path(talk.head).await?);
+        }
+        let speaks_up = letters.iter().any(Letter::interrupts);
+        let work = Work::new(self.account.clone(), talk.clone(), run.origin());
+        let is_ready = |call: &&StoredCall| match call.state {
+            CallState::New | CallState::Started => true,
+            CallState::Waiting => call.answer.is_some() || speaks_up,
+            CallState::Done => false,
+        };
+        let ready: Vec<_> = calls.iter().filter(is_ready).collect();
+        if !ready.is_empty() {
+            if run.is_waiting() || talk.shown.state != ConversationState::Working {
+                let books = &self.account.books;
+                books.set_run_state(run.id, RunState::Working).await?;
+                self.account.show(books.set_state(talk.shown.id, ConversationState::Working, None).await?.shown);
+            }
+            // Calls that change something run one after another, in the order the model wrote them.
+            let changes = ready.iter().any(|call| tools::find(&call.call.name).is_none_or(|tool| tool.changes()));
+            let all = async {
+                if changes {
+                    for call in &ready {
+                        self.handle_call(&work, call, speaks_up).await?;
+                    }
+                } else {
+                    futures::future::try_join_all(ready.iter().map(|call| self.handle_call(&work, call, speaks_up)))
+                        .await?;
+                }
+                Ok::<_, anyhow::Error>(())
+            };
+            tokio::pin!(all);
+            loop {
+                tokio::select! {
+                    done = &mut all => {
+                        done?;
+                        return Ok(Next::Again);
+                    }
+                    Ok(()) = news.changed() => {
+                        // Dropping the calls stops them. When the hub stops, they have a moment to finish.
+                        if self.account.books.run(talk.shown.id).await?.is_none_or(|run| run.stop) {
+                            return Ok(Next::Again);
+                        }
+                    }
+                }
+            }
+        }
+        if calls.iter().all(|call| call.state == CallState::Done) {
+            self.file_results(talk).await?;
+            return Ok(Next::Again);
+        }
+        if !run.is_waiting() {
+            self.wait(talk, run, &calls).await?;
+        }
+        Ok(Next::Rest)
+    }
+
+    /// Nothing goes on before somebody answers.
+    async fn wait(&self, talk: &Talk, run: &Run, calls: &[StoredCall]) -> Result<()> {
+        let (account, books) = (&self.account, &self.account.books);
+        books.set_run_state(run.id, RunState::Waiting).await?;
+        let waiting = calls.iter().filter_map(|call| call.waits_for.as_ref());
+        let mut problem = None;
+        let mut question = None;
+        for waits_for in waiting {
+            match waits_for {
+                WaitsFor::Computer { device_id } if !account.is_connected(*device_id) => {
+                    problem = Some("Waits until your computer is on and the app is open there");
+                }
+                WaitsFor::Computer { .. } => {}
+                WaitsFor::Approval { question: text, .. } | WaitsFor::Question { question: text, .. } => {
+                    question.get_or_insert(text);
+                }
+            }
+        }
+        account.show(books.set_state(talk.shown.id, ConversationState::Waiting, problem).await?.shown);
+        if let Some(question) = question.filter(|_| !account.is_watched() || talk.shown.kind != ConversationKind::Chat)
+        {
+            account.notify(Some(talk.shown.id), "I need an answer from you", question, true).await?;
+        }
+        Ok(())
+    }
+
+    async fn handle_call(&self, work: &Work, call: &StoredCall, speaks_up: bool) -> Result<()> {
+        let books = &self.account.books;
+        let result = match (call.state, &call.waits_for, &call.answer) {
+            (CallState::Waiting, Some(waits_for), answer) => {
+                let answer = answer.clone().and_then(|answer| serde_json::from_value::<Answer>(answer).ok());
+                match (waits_for, answer) {
+                    (WaitsFor::Computer { .. }, _) => {
+                        if speaks_up && call.answer.is_none() {
+                            // The computer may be off for days, and it finishes on its own if it is on.
+                            if self.computer_is_busy(call) {
+                                return Ok(());
+                            }
+                            self.cancel(call);
+                            Err(Failure("The person wrote something before their computer did this.".into()))
+                        } else {
+                            let result = call.answer.clone().unwrap_or_default();
+                            let result: ComputerResult = serde_json::from_value(result)?;
+                            // Files on somebody's own computer are as private as it gets.
+                            work.mark_private().await?;
+                            if result.failed { Err(Failure(result.output)) } else { Ok(result.output) }
+                        }
+                    }
+                    (
+                        WaitsFor::Approval { .. },
+                        Some(answer @ (Answer::AllowOnce | Answer::AllowInConversation | Answer::AllowAlways)),
+                    ) => {
+                        self.remember_permission(work, call, &answer).await?;
+                        match self.perform(work, call, true).await? {
+                            Some(result) => result,
+                            None => return Ok(()),
+                        }
+                    }
+                    (_, Some(Answer::Deny { text })) if !text.trim().is_empty() => {
+                        Err(Failure(format!("The person said no: {text}")))
+                    }
+                    (WaitsFor::Question { .. }, Some(Answer::Text { text })) => {
+                        Ok(format!("The person answered: {text}"))
+                    }
+                    (_, Some(Answer::Text { text })) => {
+                        Err(Failure(format!("The person did not allow it and wrote: {text}")))
+                    }
+                    (WaitsFor::Approval { .. }, Some(_)) => {
+                        Err(Failure("The person said no. Do not try to reach the same in another way.".into()))
+                    }
+                    (_, _) => {
+                        Err(Failure("The person did not answer this but wrote something else, see below.".into()))
+                    }
+                }
+            }
+            (CallState::Started, ..) if tools::find(&call.call.name).is_some_and(|tool| tool.changes()) => {
+                let text = "The hub was switched off while this was running. Check whether it took effect.";
+                Err(Failure(text.into()))
+            }
+            _ => match self.perform(work, call, false).await? {
+                Some(result) => result,
+                None => return Ok(()),
+            },
+        };
+        let (output, failed) = match result {
+            Ok(output) => (output, false),
+            Err(failure) => (failure.0, true),
+        };
+        let longest = match self.account.hub.settings.model(work.talk.shown.model.as_deref()) {
+            Some(model) => LONGEST_RESULT.min(context::room(&model) * 3 / 4),
+            None => LONGEST_RESULT,
+        };
+        books.call_done(call.id, &tools::cut(&output, longest), failed).await?;
+        let (conversation, call) = (work.talk.shown.id, call.call.id.clone());
+        self.account.emit(AiEvent::CallDone { conversation, call });
+        Ok(())
+    }
+
+    fn computer_is_busy(&self, call: &StoredCall) -> bool {
+        matches!(call.waits_for, Some(WaitsFor::Computer { device_id }) if self.account.is_connected(device_id))
+    }
+
+    /// Runs a call. None when it has to wait for somebody.
+    async fn perform(
+        &self,
+        work: &Work,
+        call: &StoredCall,
+        is_allowed: bool,
+    ) -> Result<Option<std::result::Result<String, Failure>>> {
+        let input = &call.call.input;
+        let tool = tools::find(&call.call.name).filter(|tool| tool.is_offered(&work.talk));
+        let Some(tool) = tool else {
+            return Ok(Some(Err(Failure(format!("There is no tool called {}", call.call.name)))));
+        };
+        if input.is_string() {
+            return Ok(Some(Err(Failure("The input is not valid JSON".into()))));
+        }
+        if self.repeats(call) >= MOST_REPEATS {
+            let text = "You have made exactly this call several times already with the same result. Do something else.";
+            return Ok(Some(Err(Failure(text.into()))));
+        }
+        if !is_allowed {
+            match tools::missing_permission(tool, work, input).await {
+                Ok(None) => {}
+                Ok(Some(request)) => {
+                    let waits_for = WaitsFor::Approval {
+                        question: request.question,
+                        details: request.details,
+                        can_always: request.can_always,
+                    };
+                    self.wait_for(work, call, waits_for).await?;
+                    return Ok(None);
+                }
+                Err(failure) => return Ok(Some(Err(failure))),
+            }
+        }
+        match tool.waits_for(work, input) {
+            Ok(None) => {}
+            Ok(Some(waits_for)) => {
+                self.wait_for(work, call, waits_for).await?;
+                return Ok(None);
+            }
+            Err(failure) => return Ok(Some(Err(failure))),
+        }
+        self.account.books.call_started(call.id).await?;
+        self.account.emit(AiEvent::Call { call: show::call(call, None) });
+        const LONGEST: Duration = Duration::from_secs(15 * 60);
+        let result = tokio::time::timeout(LONGEST, tools::run(tool, work, input)).await;
+        Ok(Some(result.unwrap_or_else(|_| Err(Failure("This took too long and was stopped".into())))))
+    }
+
+    async fn wait_for(&self, work: &Work, call: &StoredCall, waits_for: WaitsFor) -> Result<()> {
+        self.account.books.call_waits(call.id, &waits_for).await?;
+        self.account.emit(AiEvent::Call { call: show::call(call, Some(waits_for.clone())) });
+        if let (WaitsFor::Computer { device_id }, Some(computer)) = (waits_for, &work.talk.shown.computer) {
+            let call = computer_call(call, &computer.folder);
+            self.account.emit_to(device_id, AiEvent::ComputerCall { call });
+        }
+        Ok(())
+    }
+
+    async fn remember_permission(&self, work: &Work, call: &StoredCall, answer: &Answer) -> Result<()> {
+        let Some(tool) = tools::find(&call.call.name) else { return Ok(()) };
+        let request = tool.permission(work, &call.call.input).await.ok().flatten();
+        let Some(request) = request else { return Ok(()) };
+        match answer {
+            Answer::AllowInConversation => self.account.books.allow(&request.key, Some(work.talk.shown.id)).await?,
+            Answer::AllowAlways if request.can_always => self.account.books.allow(&request.key, None).await?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// How often the same call came to the same result right before this one.
+    fn repeats(&self, call: &StoredCall) -> usize {
+        let mut last_result: Option<&str> = None;
+        let mut count = 0;
+        let mut results: std::collections::HashMap<&str, &str> = Default::default();
+        for entry in self.path().iter().rev() {
+            match &entry.body {
+                Body::Result { call, output, .. } => {
+                    results.insert(call, output);
+                }
+                Body::Ai { reply } => {
+                    for earlier in reply.calls().filter(|earlier| earlier.id != call.call.id) {
+                        let result = results.get(earlier.id.as_str()).copied();
+                        let same = earlier.name == call.call.name && earlier.input == call.call.input;
+                        if !same || (last_result.is_some() && last_result != result) {
+                            return count;
+                        }
+                        last_result = result;
+                        count += 1;
+                    }
+                }
+                Body::Person { .. } | Body::Notice { .. } => return count,
+                _ => {}
+            }
+        }
+        count
+    }
+
+    /// The beginning of the conversation, to find a title for it.
+    fn first_words(&self) -> String {
+        let said = self.path().iter().filter_map(|entry| match &entry.body {
+            Body::Person { content, .. } => Some(format!("Person: {}", tools::first_words(&text_of(content), 1500))),
+            Body::Ai { reply } if !reply.text().is_empty() => {
+                Some(format!("Assistant: {}", tools::first_words(&reply.text(), 1500)))
+            }
+            _ => None,
+        });
+        said.take(4).collect::<Vec<_>>().join("\n\n")
+    }
+}
+
+pub fn computer_call(call: &StoredCall, folder: &str) -> ComputerCall {
+    ComputerCall {
+        id: call.id,
+        conversation: call.conversation,
+        folder: folder.into(),
+        name: call.call.name.clone(),
+        input: call.call.input.clone(),
+    }
+}
+
+/// What a day's limit counts. Providers charge about a tenth for what they remembered.
+fn spent(usage: Usage) -> i64 {
+    let read = usage.input.saturating_sub(usage.cached) + usage.cached / 10;
+    (read + usage.output).try_into().unwrap_or(i64::MAX)
+}
+
+fn provisional_title(text: &str) -> String {
+    tools::first_words(text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default(), 60)
+}
+
+async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
+    let Some(model) = account.hub.settings.small_model() else { return };
+    let messages = [hub_ai::Message::user(format!("<conversation>\n{beginning}\n</conversation>\n\nWrite its title."))];
+    let request = hub_ai::Request {
+        system: "You name conversations. Answer with a title of two to six words in the language of the person, \
+                 without quotes or a full stop, that will help them find it again.",
+        tools: &[],
+        messages: &messages,
+        conversation: None,
+        max_output: Some(2000),
+    };
+    let title = match account.hub.ai.reply(&model, &request, |_| {}).await {
+        Ok(reply) => reply.text(),
+        Err(error) => return tracing::debug!("No title for a conversation: {error}"),
+    };
+    let title = title.lines().last().unwrap_or_default().trim_matches(['"', '“', '”', '*', '#', ' ', '.']).to_owned();
+    if title.is_empty() || title.chars().count() > 80 {
+        return;
+    }
+    let changed = sqlx::query("update conversations set title = $2 where id = $1 and not title_by_person")
+        .bind(id)
+        .bind(title)
+        .execute(&account.books.pool)
+        .await;
+    if changed.is_ok()
+        && let Ok(Some(talk)) = account.books.talk(id).await
+    {
+        account.show(talk.shown);
+    }
+}

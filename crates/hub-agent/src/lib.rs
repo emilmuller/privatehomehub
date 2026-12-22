@@ -1,0 +1,138 @@
+//! The hub's AI at work.
+//!
+//! Every account has an [`Account`](account::Account) with databases of its own. [`work`] is the loop that lets a
+//! model work on a conversation, [`tools`] is what it can do, [`context`] what it gets to see, and [`timer`] wakes it
+//! up. [`books`] is where all of it is written down.
+
+mod account;
+mod books;
+mod clock;
+mod context;
+mod routes;
+mod search;
+mod settings;
+mod show;
+mod skills;
+mod timer;
+mod tools;
+mod work;
+
+pub use routes::router;
+
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use hub_home::{Home, PrivateHomes, RestorePoints};
+use hub_postgres::AccountDatabases;
+use tokio::sync::{OnceCell, broadcast};
+use uuid::Uuid;
+
+use account::{Account, Space, lock};
+use books::Books;
+use settings::Settings;
+use tools::Web;
+
+/// What the harness needs from the hub.
+pub struct Setup {
+    /// Where the choice of models and the keys of the providers are kept.
+    pub settings_file: PathBuf,
+    pub home: Home,
+    pub restore_points: RestorePoints,
+    pub databases: AccountDatabases,
+    pub private_homes: PrivateHomes,
+    /// False lets the AI open web pages on this computer and in the network at home. Only for tests.
+    pub only_public_web: bool,
+}
+
+/// What the work for all accounts has in common.
+pub struct Shared {
+    settings: Settings,
+    ai: hub_ai::Client,
+    web: Web,
+    home: Space,
+    stopping: AtomicBool,
+}
+
+impl Shared {
+    fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+}
+
+/// The AI of the hub, for everybody. Cheap to clone.
+#[derive(Clone)]
+pub struct Agents(Arc<Inner>);
+
+struct Inner {
+    shared: Arc<Shared>,
+    databases: AccountDatabases,
+    private_homes: PrivateHomes,
+    accounts: Mutex<HashMap<Uuid, Arc<OnceCell<Arc<Account>>>>>,
+    /// Ends the streams of events, which would otherwise keep the web server from stopping.
+    closing: broadcast::Sender<()>,
+}
+
+impl Agents {
+    pub fn new(setup: Setup) -> anyhow::Result<Self> {
+        let shared = Shared {
+            settings: Settings::open(setup.settings_file)?,
+            ai: hub_ai::Client::default(),
+            web: Web::new(setup.only_public_web)?,
+            home: Space { home: setup.home, restore_points: setup.restore_points },
+            stopping: AtomicBool::new(false),
+        };
+        Ok(Self(Arc::new(Inner {
+            shared: Arc::new(shared),
+            databases: setup.databases,
+            private_homes: setup.private_homes,
+            accounts: Mutex::default(),
+            closing: broadcast::channel(1).0,
+        })))
+    }
+
+    /// Goes on with everything that was planned or not finished when the hub was switched off. Takes the id of every
+    /// account and of the person it belongs to.
+    pub async fn resume(self, accounts: Vec<(Uuid, Uuid)>) {
+        for (user, person) in accounts {
+            let resumed = async {
+                // Whoever never used the AI has nothing to go on with.
+                if self.0.databases.exists("chats", user).await? {
+                    self.account(user, person).await?;
+                }
+                anyhow::Ok(())
+            };
+            if let Err(error) = resumed.await {
+                tracing::error!("The AI cannot go on with the work for an account: {error:#}");
+            }
+        }
+    }
+
+    async fn account(&self, user: Uuid, person: Uuid) -> anyhow::Result<Arc<Account>> {
+        anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
+        let cell = lock(&self.0.accounts).entry(user).or_default().clone();
+        let account = cell
+            .get_or_try_init(async || {
+                let books = Books::open(self.0.databases.open("chats", user).await?).await?;
+                let private = self.0.private_homes.open(user).await?;
+                let account = Account::new(person, self.0.shared.clone(), books, private.into());
+                account.resume().await?;
+                anyhow::Ok(account)
+            })
+            .await?;
+        Ok(account.clone())
+    }
+
+    /// Finishes what only takes a moment. Everything else goes on after the next start.
+    pub async fn stop(&self) {
+        self.0.shared.stopping.store(true, Ordering::SeqCst);
+        let _ = self.0.closing.send(());
+        let accounts: Vec<_> = lock(&self.0.accounts).values().filter_map(|cell| cell.get().cloned()).collect();
+        futures::future::join_all(accounts.iter().map(|account| account.stop())).await;
+    }
+}

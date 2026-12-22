@@ -2,6 +2,7 @@
 //!
 //! This crate does no I/O and knows nothing about encryption, so every other crate can depend on it cheaply.
 
+pub mod ai;
 mod bytes;
 pub mod calendar;
 mod files;

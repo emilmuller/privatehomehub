@@ -22,6 +22,9 @@ flowchart LR
     dates --> protocol
     files --> vision[hub-vision]
     files --> web
+    server --> agent[hub-agent]
+    agent --> ai[hub-ai]
+    agent --> web
     web --> vault[hub-vault]
     web --> home[hub-home]
     vault --> crypto
@@ -43,6 +46,8 @@ flowchart LR
 | `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading dates in plain English. No I/O. |
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
+| `hub-ai` | One way to talk to every AI model: Claude, OpenAI and models at home. Knows nothing about people or data. |
+| `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-server` | Puts the server together |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
@@ -128,6 +133,26 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 **Typed events** go through `hub_dates::read`. How well it understands them is a score: `tests/phrases` has everyday phrases with the right answers, and the test fails if the score drops. Before improving it, add new phrases to `held_back.txt` and see how many are right at first sight. That number is the honest one.
 
 **Dates are checked against published ones** in the tests of `hub-dates`. Feasts that depend on somebody seeing the moon are marked as approximate. `tools/update_holidays.py` renews the holidays of all countries, which reach to 2036.
+
+## The AI
+
+`hub-agent` lets a model work until a task is done. Its design follows the durable harness of [pi](https://github.com/badlogic/pi-mono): whatever happens is first written into the database and then shown. `work.rs` looks there to find out what comes next, so after a restart it goes on by itself.
+
+**Books.** Each account has a database `chats_…` for conversations, schedules, notifications, skills and memories. Only the harness has access. The AI reads it through tools, because it must not be able to say by itself that something private no longer is.
+
+**Messages in between.** Everything meant for the AI goes through an inbox, whether from a person, a schedule or a helper. A person interrupts the model while it writes. Tools that are running finish first.
+
+**Leaving the private space.** A conversation becomes private as soon as a tool returns something from the private database, another conversation or the person's computer. From then on, writing to `home` and opening web addresses that the AI came up with need the person's permission. This is decided in code before a tool runs (`Job::permission`), so no text the AI reads can talk it out of it. A new tool that can carry data to others has to ask there too.
+
+**What the model sees.** Instructions and tools stay the same during a conversation, and news is only added at the end, because providers charge far less for a beginning they know. The map of the tables, skills and memories are therefore messages of their own, sent when they changed. Private ones join once the conversation is private.
+
+**Learning.** Skills are texts the AI writes for itself, `character` replaces its basic behaviour. Every change is a new row, so everything can be undone. Skills cannot open anything, see above.
+
+**Its own work.** Schedules and watches put a notice into the inbox in the same transaction that plans the next time. A watch compares a query or web page without waking a model. Work that no person asked for has a daily limit of tokens.
+
+**Web.** Only addresses on the public internet can be opened, checked after the name was looked up and at every redirect. Otherwise a web page could send the AI to the router.
+
+**In chats of the family** the AI will be a visible member that people switch on or off per chat. There it works for the chat and not for a person: it gets books of its own and `home`, and no private database at all. With end-to-end encryption (OpenMLS) it is a member of the group with its own keys while it is switched on, and it cannot read what was written before.
 
 ## Security
 

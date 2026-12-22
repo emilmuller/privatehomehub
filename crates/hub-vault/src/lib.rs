@@ -284,6 +284,11 @@ impl Vault {
             .collect())
     }
 
+    /// The id of every account and of the person it belongs to.
+    pub async fn owners(&self) -> Result<Vec<(Uuid, Uuid)>> {
+        Ok(sqlx::query_as("select id, person_id from users").fetch_all(&self.pool).await?)
+    }
+
     // Devices
 
     /// Finds the device a session token belongs to and notes that it was seen.

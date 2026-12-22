@@ -43,6 +43,11 @@ impl Secrets {
         String::from_utf8(secret).with_context(|| format!("secrets/database-{role} is damaged"))
     }
 
+    /// Holds the keys of the AI providers.
+    pub fn ai_settings(&self) -> PathBuf {
+        self.folder.join("ai.json")
+    }
+
     /// Opens the keys that all stored files are sealed with. Without it, they are lost.
     pub fn files_key(&self) -> anyhow::Result<Key> {
         let secret = self.get("files", || Ok(Key::generate()?.as_bytes().to_vec()))?;

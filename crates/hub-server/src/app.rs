@@ -6,6 +6,7 @@ use axum::{
     middleware,
     routing::get,
 };
+use hub_agent::Agents;
 use hub_calendar::Calendars;
 use hub_crypto::password::PasswordServer;
 use hub_files::Files;
@@ -26,6 +27,7 @@ pub struct App {
     pub restore_points: RestorePoints,
     pub files: Files,
     pub calendars: Calendars,
+    pub agents: Agents,
     pub passwords: Arc<PasswordServer>,
     pub logins: Arc<auth::Logins>,
     pub about: Arc<About>,
@@ -77,7 +79,7 @@ pub fn router(app: App) -> Router {
         .merge(manage::router())
         .layer(DefaultBodyLimit::max(64 * 1024));
     Router::new()
-        .nest("/v1", small_requests.merge(hub_files::router()).merge(hub_calendar::router()))
+        .nest("/v1", small_requests.merge(hub_files::router()).merge(hub_calendar::router()).merge(hub_agent::router()))
         .fallback(async || ApiError::not_found())
         .layer(middleware::from_fn_with_state(app.gate.clone(), add_nonce))
         .layer(TraceLayer::new_for_http())

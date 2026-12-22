@@ -1,0 +1,220 @@
+use std::time::Duration;
+
+use eventsource_stream::Eventsource;
+use futures::{Stream, StreamExt};
+use hub_protocol::{
+    RestorePoint,
+    ai::{
+        AiEvent, AiOffer, AiProvider, AiSettings, AiStatus, Answer, ComputerCall, ComputerReady, ComputerResult,
+        Content, Conversation, ConversationChange, ConversationDetails, Found, Memory, NewConversation, NewMemory,
+        NewMessage, Notification, Permission, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
+        SkillVersion,
+    },
+};
+use reqwest::Method;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::{Error, Session, hub::read};
+
+/// Talks to the hub's AI, see [`Session::ai`].
+#[derive(Clone)]
+pub struct Ai(Session);
+
+impl Session {
+    /// The AI that works for this user.
+    pub fn ai(&self) -> Ai {
+        Ai(self.clone())
+    }
+}
+
+impl Ai {
+    pub async fn status(&self) -> Result<AiStatus, Error> {
+        self.get("/status").await
+    }
+
+    /// The owner's choice of models. Keys are never sent back.
+    pub async fn settings(&self) -> Result<AiSettings, Error> {
+        self.get("/settings").await
+    }
+
+    pub async fn change_settings(&self, settings: &AiSettings) -> Result<AiSettings, Error> {
+        self.with(Method::PUT, "/settings", settings).await
+    }
+
+    /// What a provider offers. An error means that the address or the key is wrong.
+    pub async fn models(&self, provider: &AiProvider) -> Result<Vec<AiOffer>, Error> {
+        self.post("/models", provider).await
+    }
+
+    /// Everything that happens from now on, for as long as the stream is read. It connects again by itself and then
+    /// says [`AiEvent::Reload`]. It ends when this device is signed out.
+    pub fn events(&self) -> impl Stream<Item = AiEvent> + Send + use<> {
+        let ai = self.clone();
+        let connections = futures::stream::unfold((ai, 0u32), |(ai, failures)| async move {
+            if failures > 0 {
+                tokio::time::sleep(Duration::from_millis(500 << failures.min(6))).await;
+            }
+            match ai.0.send(Method::GET, "/ai/events", |request| request).await {
+                Ok(response) => {
+                    let events = response.bytes_stream().eventsource();
+                    let events = events.take_while(|event| std::future::ready(event.is_ok())).filter_map(|event| {
+                        let event = event.ok().and_then(|event| serde_json::from_str(&event.data).ok());
+                        std::future::ready(event)
+                    });
+                    Some((events.boxed(), (ai, 1)))
+                }
+                Err(error) if error.is_signed_out() => None,
+                Err(_) => Some((futures::stream::empty().boxed(), (ai, failures + 1))),
+            }
+        });
+        connections.flatten().boxed()
+    }
+
+    /// Newest first, with tasks and helpers.
+    pub async fn conversations(&self) -> Result<Vec<Conversation>, Error> {
+        self.get("/conversations").await
+    }
+
+    pub async fn conversation(&self, id: Uuid) -> Result<ConversationDetails, Error> {
+        self.get(&format!("/conversations/{id}")).await
+    }
+
+    pub async fn start(&self, new: &NewConversation) -> Result<Conversation, Error> {
+        self.post("/conversations", new).await
+    }
+
+    pub async fn change(&self, id: Uuid, change: &ConversationChange) -> Result<Conversation, Error> {
+        self.with(Method::PATCH, &format!("/conversations/{id}"), change).await
+    }
+
+    pub async fn delete(&self, id: Uuid) -> Result<(), Error> {
+        self.with(Method::DELETE, &format!("/conversations/{id}"), &()).await
+    }
+
+    /// Writes to the AI. It interrupts what the AI is saying, unless the message says that it can wait.
+    pub async fn send(&self, conversation: Uuid, message: &NewMessage) -> Result<Queued, Error> {
+        self.post(&format!("/conversations/{conversation}/messages"), message).await
+    }
+
+    pub async fn say(&self, conversation: Uuid, text: &str) -> Result<Queued, Error> {
+        let content = vec![Content::Text { text: text.into() }];
+        let time_zone = jiff::tz::TimeZone::system().iana_name().map(str::to_owned);
+        self.send(conversation, &NewMessage { content, time_zone, ..Default::default() }).await
+    }
+
+    /// Takes back a message the AI has not seen yet.
+    pub async fn take_back(&self, queued: Uuid) -> Result<Queued, Error> {
+        self.with(Method::DELETE, &format!("/queued/{queued}"), &()).await
+    }
+
+    /// Returns the messages the AI had not seen yet.
+    pub async fn stop(&self, conversation: Uuid) -> Result<Vec<Queued>, Error> {
+        self.post(&format!("/conversations/{conversation}/stop"), &()).await
+    }
+
+    /// Lets the AI go on after a problem or after it was stopped.
+    pub async fn go_on(&self, conversation: Uuid) -> Result<(), Error> {
+        self.post(&format!("/conversations/{conversation}/continue"), &()).await
+    }
+
+    pub async fn answer(&self, call: Uuid, answer: &Answer) -> Result<(), Error> {
+        self.post(&format!("/calls/{call}/answer"), answer).await
+    }
+
+    /// Says that this computer can work, and returns what is waiting for it.
+    pub async fn computer_ready(&self, running: Vec<Uuid>) -> Result<Vec<ComputerCall>, Error> {
+        self.post("/computer/ready", &ComputerReady { running }).await
+    }
+
+    pub async fn computer_result(&self, call: Uuid, result: &ComputerResult) -> Result<(), Error> {
+        self.post(&format!("/calls/{call}/result"), result).await
+    }
+
+    pub async fn schedules(&self) -> Result<Vec<Schedule>, Error> {
+        self.get("/schedules").await
+    }
+
+    pub async fn change_schedule(&self, id: Uuid, change: &ScheduleChange) -> Result<Schedule, Error> {
+        self.with(Method::PATCH, &format!("/schedules/{id}"), change).await
+    }
+
+    pub async fn remove_schedule(&self, id: Uuid) -> Result<(), Error> {
+        self.with(Method::DELETE, &format!("/schedules/{id}"), &()).await
+    }
+
+    /// Newest first.
+    pub async fn notifications(&self) -> Result<Vec<Notification>, Error> {
+        self.get("/notifications").await
+    }
+
+    /// Marks everything up to this one as read.
+    pub async fn read_notifications(&self, last: Uuid) -> Result<(), Error> {
+        self.post("/notifications/read", &json!({ "last": last })).await
+    }
+
+    pub async fn memories(&self) -> Result<Vec<Memory>, Error> {
+        self.get("/memories").await
+    }
+
+    pub async fn add_memory(&self, text: &str) -> Result<Memory, Error> {
+        self.post("/memories", &NewMemory { text: text.into() }).await
+    }
+
+    pub async fn forget(&self, memory: Uuid) -> Result<(), Error> {
+        self.with(Method::DELETE, &format!("/memories/{memory}"), &()).await
+    }
+
+    pub async fn skills(&self) -> Result<Vec<Skill>, Error> {
+        self.get("/skills").await
+    }
+
+    /// Every version there ever was, newest first.
+    pub async fn skill_history(&self, skill: &SkillName) -> Result<Vec<SkillVersion>, Error> {
+        self.post("/skills/history", skill).await
+    }
+
+    pub async fn skill_go_back(&self, to: &SkillGoBack) -> Result<(), Error> {
+        self.post("/skills/go-back", to).await
+    }
+
+    pub async fn remove_skill(&self, skill: &SkillName) -> Result<(), Error> {
+        self.post("/skills/remove", skill).await
+    }
+
+    /// What this person allowed the AI for good.
+    pub async fn permissions(&self) -> Result<Vec<Permission>, Error> {
+        self.get("/permissions").await
+    }
+
+    pub async fn take_permission(&self, key: &str) -> Result<(), Error> {
+        self.post("/permissions/remove", &json!({ "key": key })).await
+    }
+
+    /// Searches all conversations, by words and by meaning.
+    pub async fn search(&self, query: &str) -> Result<Vec<Found>, Error> {
+        self.post("/search", &json!({ "query": query })).await
+    }
+
+    /// Earlier versions of this person's private data.
+    pub async fn restore_points(&self) -> Result<Vec<RestorePoint>, Error> {
+        self.get("/restore-points").await
+    }
+
+    pub async fn go_back_to(&self, restore_point: Uuid) -> Result<RestorePoint, Error> {
+        self.post(&format!("/restore-points/{restore_point}/restore"), &()).await
+    }
+
+    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
+        self.0.get(&format!("/ai{path}")).await
+    }
+
+    async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
+        self.0.post(&format!("/ai{path}"), body).await
+    }
+
+    async fn with<T: DeserializeOwned>(&self, method: Method, path: &str, body: &impl Serialize) -> Result<T, Error> {
+        read(self.0.send(method, &format!("/ai{path}"), |request| request.json(body)).await?).await
+    }
+}

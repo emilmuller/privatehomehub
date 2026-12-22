@@ -6,12 +6,14 @@
 //!
 //! All futures need a tokio runtime.
 
+mod ai;
 mod calendar;
 mod error;
 mod files;
 mod hub;
 mod session;
 
+pub use ai::Ai;
 pub use calendar::time_zone;
 pub use error::Error;
 pub use files::Progress;

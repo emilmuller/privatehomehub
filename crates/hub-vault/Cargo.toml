@@ -10,7 +10,7 @@ publish.workspace = true
 hub-crypto.workspace = true
 hub-protocol.workspace = true
 jiff.workspace = true
-jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
+jiff-sqlx.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 uuid.workspace = true

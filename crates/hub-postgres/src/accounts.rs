@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use sqlx::{
-    PgPool,
+    Connection, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use uuid::Uuid;
@@ -35,6 +35,17 @@ impl AccountDatabases {
     /// Makes sure the account's database for `purpose` exists and connects to it.
     pub async fn open(&self, purpose: &str, user: Uuid) -> sqlx::Result<PgPool> {
         self.with_database(purpose, user, async |database, admin| Ok(database.pool(admin))).await
+    }
+
+    /// Whether the account has used its database for `purpose` before.
+    pub async fn exists(&self, purpose: &str, user: Uuid) -> sqlx::Result<bool> {
+        let mut admin = PgConnection::connect_with(&self.admin).await?;
+        let exists = sqlx::query_scalar("select exists (select from pg_database where datname = $1)")
+            .bind(name(purpose, user))
+            .fetch_one(&mut admin)
+            .await?;
+        admin.close().await?;
+        Ok(exists)
     }
 
     /// For parts of the hub that also make restore points. Never hand the second argument on.

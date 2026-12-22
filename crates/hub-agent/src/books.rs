@@ -1,0 +1,634 @@
+//! The harness's own database about one account. Whatever happens is written here first and shown afterwards, so
+//! that the AI can go on exactly where it was when the hub is restarted.
+
+use hub_ai::{Reply, ToolCall, ToolDefinition};
+use hub_protocol::ai::{Computer, Content, Conversation, ConversationKind, ConversationState, Notification, WaitsFor};
+use jiff::Timestamp;
+use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use sqlx::{FromRow, PgConnection, PgPool, types::Json};
+use uuid::Uuid;
+
+type Result<T> = sqlx::Result<T>;
+
+#[derive(Clone)]
+pub struct Books {
+    pub pool: PgPool,
+}
+
+/// Who a piece of work is for. People get answers no matter what, everything else has a limit per day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    Person,
+    Schedule,
+}
+
+/// One step of a conversation, as it is stored.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Body {
+    /// The instructions and tools from here on. Not shown to people.
+    Setup {
+        system: String,
+        tools: Vec<ToolDefinition>,
+    },
+    Person {
+        content: Vec<Content>,
+        /// What the hub adds for the AI, such as the time.
+        note: String,
+    },
+    Notice {
+        text: String,
+        note: String,
+    },
+    /// What the AI should have in mind, by topic. A later one replaces the topics it contains. Not shown to people.
+    Background {
+        topics: Vec<(String, String)>,
+    },
+    Ai {
+        reply: Reply,
+    },
+    Result {
+        call: String,
+        name: String,
+        output: String,
+        failed: bool,
+    },
+    /// Replaces everything before `keeps_from` for the AI.
+    Summary {
+        text: String,
+        keeps_from: Option<Uuid>,
+    },
+}
+
+impl Body {
+    /// What search looks at.
+    fn text(&self) -> String {
+        match self {
+            Self::Person { content, .. } => text_of(content),
+            Self::Ai { reply } => reply.text(),
+            // Results are often copies of data that lives elsewhere, and summaries repeat what was said.
+            Self::Setup { .. }
+            | Self::Background { .. }
+            | Self::Notice { .. }
+            | Self::Result { .. }
+            | Self::Summary { .. } => String::new(),
+        }
+    }
+}
+
+pub fn text_of(content: &[Content]) -> String {
+    let texts = content.iter().filter_map(|c| if let Content::Text { text } = c { Some(text.as_str()) } else { None });
+    texts.collect::<Vec<_>>().join("\n\n")
+}
+
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub id: Uuid,
+    pub created_at: Timestamp,
+    pub body: Body,
+}
+
+#[derive(Debug, Clone)]
+pub struct Talk {
+    pub shown: Conversation,
+    pub head: Option<Uuid>,
+    pub private: bool,
+}
+
+#[derive(FromRow)]
+struct TalkRow {
+    id: Uuid,
+    kind: String,
+    parent_id: Option<Uuid>,
+    title: String,
+    model: Option<String>,
+    computer: Option<Json<Computer>>,
+    state: String,
+    problem: Option<String>,
+    head_id: Option<Uuid>,
+    private: bool,
+    archived: bool,
+    created_at: SqlTimestamp,
+    updated_at: SqlTimestamp,
+}
+
+impl From<TalkRow> for Talk {
+    fn from(row: TalkRow) -> Self {
+        Self {
+            shown: Conversation {
+                id: row.id,
+                title: row.title,
+                kind: from_word(&row.kind).unwrap_or(ConversationKind::Chat),
+                parent: row.parent_id,
+                state: from_word(&row.state).unwrap_or(ConversationState::Idle),
+                problem: row.problem,
+                model: row.model,
+                computer: row.computer.map(|computer| computer.0),
+                archived: row.archived,
+                created_at: row.created_at.to_jiff(),
+                updated_at: row.updated_at.to_jiff(),
+            },
+            head: row.head_id,
+            private: row.private,
+        }
+    }
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct Run {
+    pub id: Uuid,
+    origin: String,
+    state: String,
+    pub stop: bool,
+    pub steps: i32,
+    pub failures: i32,
+    #[sqlx(try_from = "Option<SqlTimestamp>")]
+    pub retry_at: RetryAt,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RetryAt(pub Option<Timestamp>);
+
+impl From<Option<SqlTimestamp>> for RetryAt {
+    fn from(at: Option<SqlTimestamp>) -> Self {
+        Self(at.map(|at| at.to_jiff()))
+    }
+}
+
+impl Run {
+    pub fn origin(&self) -> Origin {
+        from_word(&self.origin).unwrap_or(Origin::Schedule)
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.state == "waiting"
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Working,
+    Waiting,
+    Done,
+    Failed,
+    Stopped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallState {
+    New,
+    Started,
+    Waiting,
+    Done,
+}
+
+#[derive(Debug, Clone)]
+pub struct StoredCall {
+    pub id: Uuid,
+    pub conversation: Uuid,
+    pub call: ToolCall,
+    pub state: CallState,
+    pub waits_for: Option<WaitsFor>,
+    pub answer: Option<Value>,
+    pub output: String,
+    pub failed: bool,
+}
+
+#[derive(FromRow)]
+struct CallRow {
+    id: Uuid,
+    conversation_id: Uuid,
+    call_id: String,
+    name: String,
+    input: Json<Value>,
+    state: String,
+    waits_for: Option<Json<WaitsFor>>,
+    answer: Option<Json<Value>>,
+    output: Option<String>,
+    failed: bool,
+}
+
+impl From<CallRow> for StoredCall {
+    fn from(row: CallRow) -> Self {
+        Self {
+            id: row.id,
+            conversation: row.conversation_id,
+            call: ToolCall { id: row.call_id, name: row.name, input: row.input.0 },
+            state: from_word(&row.state).unwrap_or(CallState::Done),
+            waits_for: row.waits_for.map(|waits| waits.0),
+            answer: row.answer.map(|answer| answer.0),
+            output: row.output.unwrap_or_default(),
+            failed: row.failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct Letter {
+    pub id: Uuid,
+    origin: String,
+    /// Written by the hub and not by a person.
+    pub notice: bool,
+    #[sqlx(json)]
+    pub content: Vec<Content>,
+    pub later: bool,
+    pub replaces: Option<Uuid>,
+    pub private: bool,
+}
+
+impl Letter {
+    pub fn origin(&self) -> Origin {
+        from_word(&self.origin).unwrap_or(Origin::Schedule)
+    }
+
+    /// Somebody wants to be heard right now.
+    pub fn interrupts(&self) -> bool {
+        !self.notice && !self.later
+    }
+}
+
+/// Something to put into a conversation.
+pub struct NewLetter {
+    pub origin: Origin,
+    pub notice: bool,
+    pub content: Vec<Content>,
+    pub later: bool,
+    pub replaces: Option<Uuid>,
+    pub schedule: Option<Uuid>,
+    pub private: bool,
+}
+
+impl NewLetter {
+    pub fn notice(origin: Origin, text: String, private: bool) -> Self {
+        let content = vec![Content::Text { text }];
+        Self { origin, notice: true, content, later: false, replaces: None, schedule: None, private }
+    }
+}
+
+#[derive(FromRow)]
+struct NotificationRow {
+    id: Uuid,
+    conversation_id: Option<Uuid>,
+    title: String,
+    text: String,
+    urgent: bool,
+    read: bool,
+    created_at: SqlTimestamp,
+}
+
+impl From<NotificationRow> for Notification {
+    fn from(row: NotificationRow) -> Self {
+        Self {
+            id: row.id,
+            title: row.title,
+            text: row.text,
+            urgent: row.urgent,
+            conversation: row.conversation_id,
+            created_at: row.created_at.to_jiff(),
+            read: row.read,
+        }
+    }
+}
+
+impl Books {
+    pub async fn open(pool: PgPool) -> anyhow::Result<Self> {
+        sqlx::migrate!().run(&pool).await?;
+        Ok(Self { pool })
+    }
+
+    // Conversations
+
+    pub async fn talks(&self) -> Result<Vec<Talk>> {
+        let rows: Vec<TalkRow> = sqlx::query_as("select * from conversations order by updated_at desc limit 2000")
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows.into_iter().map(Talk::from).collect())
+    }
+
+    pub async fn talk(&self, id: Uuid) -> Result<Option<Talk>> {
+        let row: Option<TalkRow> =
+            sqlx::query_as("select * from conversations where id = $1").bind(id).fetch_optional(&self.pool).await?;
+        Ok(row.map(Talk::from))
+    }
+
+    pub async fn new_talk(
+        &self,
+        kind: ConversationKind,
+        parent: Option<&Talk>,
+        title: &str,
+        model: Option<&str>,
+        computer: Option<&Computer>,
+        private: bool,
+    ) -> Result<Talk> {
+        let row: TalkRow = sqlx::query_as(
+            "insert into conversations (kind, parent_id, title, model, computer, private)
+             values ($1, $2, $3, $4, $5, $6) returning *",
+        )
+        .bind(word(kind))
+        .bind(parent.map(|parent| parent.shown.id))
+        .bind(title)
+        .bind(model)
+        .bind(computer.map(Json))
+        .bind(private)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row.into())
+    }
+
+    pub async fn set_state(&self, id: Uuid, state: ConversationState, problem: Option<&str>) -> Result<Talk> {
+        let row: TalkRow = sqlx::query_as(
+            "update conversations set state = $2, problem = $3, updated_at = now() where id = $1 returning *",
+        )
+        .bind(id)
+        .bind(word(state))
+        .bind(problem)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row.into())
+    }
+
+    /// From now on the conversation contains something private.
+    pub async fn mark_private(&self, id: Uuid) -> Result<()> {
+        sqlx::query("update conversations set private = true where id = $1").bind(id).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    // Entries
+
+    /// Everything that leads to this entry, oldest first.
+    pub async fn path(&self, head: Option<Uuid>) -> Result<Vec<Entry>> {
+        let rows: Vec<(Uuid, SqlTimestamp, Json<Body>)> = sqlx::query_as(
+            "with recursive path as (
+                 select id, parent_id, created_at, body, 0 as depth from entries where id = $1
+                 union all
+                 select e.id, e.parent_id, e.created_at, e.body, p.depth + 1 from entries e join path p on e.id = p.parent_id
+             ) select id, created_at, body from path order by depth desc",
+        )
+        .bind(head)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(|(id, at, body)| Entry { id, created_at: at.to_jiff(), body: body.0 }).collect())
+    }
+
+    /// Adds entries at the end of a conversation.
+    pub async fn append(
+        connection: &mut PgConnection,
+        talk: Uuid,
+        mut parent: Option<Uuid>,
+        bodies: Vec<Body>,
+    ) -> Result<Vec<Entry>> {
+        let mut entries = Vec::new();
+        for body in bodies {
+            let kind = serde_json::to_value(&body).ok().and_then(|value| Some(value["kind"].as_str()?.to_owned()));
+            // PostgreSQL cannot store this character, and binary files and broken web pages contain it.
+            let text = body.text().replace('\0', "");
+            let json = serde_json::to_string(&body).map_err(|e| sqlx::Error::Encode(e.into()))?.replace("\\u0000", "");
+            let (id, at): (Uuid, SqlTimestamp) = sqlx::query_as(
+                "insert into entries (conversation_id, parent_id, kind, body, text) values ($1, $2, $3, $4::json, $5)
+                 returning id, created_at",
+            )
+            .bind(talk)
+            .bind(parent)
+            .bind(kind.unwrap_or_default())
+            .bind(json)
+            .bind(text)
+            .fetch_one(&mut *connection)
+            .await?;
+            parent = Some(id);
+            entries.push(Entry { id, created_at: at.to_jiff(), body });
+        }
+        sqlx::query("update conversations set head_id = $2, updated_at = now() where id = $1")
+            .bind(talk)
+            .bind(parent)
+            .execute(connection)
+            .await?;
+        Ok(entries)
+    }
+
+    // Runs
+
+    pub async fn run(&self, talk: Uuid) -> Result<Option<Run>> {
+        sqlx::query_as("select * from runs where conversation_id = $1 and state in ('working', 'waiting')")
+            .bind(talk)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    pub async fn start_run(&self, talk: Uuid, origin: Origin) -> Result<Run> {
+        sqlx::query_as("insert into runs (conversation_id, origin) values ($1, $2) returning *")
+            .bind(talk)
+            .bind(word(origin))
+            .fetch_one(&self.pool)
+            .await
+    }
+
+    pub async fn set_run_state(&self, run: Uuid, state: RunState) -> Result<()> {
+        let ended = !matches!(state, RunState::Working | RunState::Waiting);
+        sqlx::query("update runs set state = $2, ended_at = case when $3 then now() end where id = $1")
+            .bind(run)
+            .bind(word(state))
+            .bind(ended)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Asks the work on a conversation to stop. Returns whether there was any.
+    pub async fn ask_to_stop(&self, talk: Uuid) -> Result<bool> {
+        let done =
+            sqlx::query("update runs set stop = true where conversation_id = $1 and state in ('working', 'waiting')")
+                .bind(talk)
+                .execute(&self.pool)
+                .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    pub async fn try_again_at(&self, run: Uuid, at: Timestamp, failed: bool) -> Result<()> {
+        sqlx::query("update runs set retry_at = $2, failures = failures + $3 where id = $1")
+            .bind(run)
+            .bind(at.to_sqlx())
+            .bind(i32::from(failed))
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// How many tokens the AI used on its own during the last day.
+    pub async fn tokens_today(&self) -> Result<u64> {
+        let tokens: i64 = sqlx::query_scalar(
+            "select coalesce(sum(tokens), 0)::bigint from runs
+             where origin <> 'person' and coalesce(ended_at, now()) > now() - interval '1 day'",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(tokens.max(0) as u64)
+    }
+
+    // Calls
+
+    pub async fn calls(&self, talk: Uuid) -> Result<Vec<StoredCall>> {
+        let rows: Vec<CallRow> = sqlx::query_as("select * from calls where conversation_id = $1 order by position, id")
+            .bind(talk)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows.into_iter().map(StoredCall::from).collect())
+    }
+
+    pub async fn call(&self, id: Uuid) -> Result<Option<StoredCall>> {
+        let row: Option<CallRow> =
+            sqlx::query_as("select * from calls where id = $1").bind(id).fetch_optional(&self.pool).await?;
+        Ok(row.map(StoredCall::from))
+    }
+
+    pub async fn add_call(connection: &mut PgConnection, talk: Uuid, position: usize, call: &ToolCall) -> Result<()> {
+        sqlx::query(
+            "insert into calls (conversation_id, position, call_id, name, input) values ($1, $2, $3, $4, $5::json)",
+        )
+        .bind(talk)
+        .bind(position as i32)
+        .bind(&call.id)
+        .bind(&call.name)
+        .bind(call.input.to_string().replace("\\u0000", ""))
+        .execute(connection)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn call_started(&self, id: Uuid) -> Result<()> {
+        sqlx::query("update calls set state = 'started', waits_for = null where id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn call_waits(&self, id: Uuid, waits_for: &WaitsFor) -> Result<()> {
+        sqlx::query("update calls set state = 'waiting', waits_for = $2, answer = null where id = $1")
+            .bind(id)
+            .bind(Json(waits_for))
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn call_done(&self, id: Uuid, output: &str, failed: bool) -> Result<()> {
+        sqlx::query("update calls set state = 'done', waits_for = null, output = $2, failed = $3 where id = $1")
+            .bind(id)
+            .bind(output.replace('\0', ""))
+            .bind(failed)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Only the first answer counts, for example when a question was open on two devices.
+    pub async fn answer_call(&self, id: Uuid, answer: &Value) -> Result<Option<Uuid>> {
+        sqlx::query_scalar(
+            "update calls set answer = $2 where id = $1 and state = 'waiting' and answer is null
+             returning conversation_id",
+        )
+        .bind(id)
+        .bind(Json(answer))
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    // Inbox
+
+    pub async fn letters(&self, talk: Uuid) -> Result<Vec<Letter>> {
+        sqlx::query_as("select * from inbox where conversation_id = $1 order by id")
+            .bind(talk)
+            .fetch_all(&self.pool)
+            .await
+    }
+
+    pub async fn post(connection: &mut PgConnection, talk: Uuid, letter: &NewLetter) -> Result<Uuid> {
+        let content = serde_json::to_string(&letter.content).map_err(|error| sqlx::Error::Encode(error.into()))?;
+        sqlx::query_scalar(
+            "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice)
+             values ($1, $2, $3::json, $4, $5, $6, $7, $8) returning id",
+        )
+        .bind(talk)
+        .bind(word(letter.origin))
+        .bind(content.replace("\\u0000", ""))
+        .bind(letter.later)
+        .bind(letter.replaces)
+        .bind(letter.schedule)
+        .bind(letter.private)
+        .bind(letter.notice)
+        .fetch_one(connection)
+        .await
+    }
+
+    // Permissions
+
+    pub async fn is_allowed(&self, talk: Uuid, key: &str) -> Result<bool> {
+        sqlx::query_scalar(
+            "select exists (select from permissions
+             where key = $1 and (conversation_id is null or conversation_id = $2))",
+        )
+        .bind(key)
+        .bind(talk)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    pub async fn allow(&self, key: &str, talk: Option<Uuid>) -> Result<()> {
+        sqlx::query("insert into permissions (key, conversation_id) values ($1, $2) on conflict do nothing")
+            .bind(key)
+            .bind(talk)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    // Notifications
+
+    pub async fn notifications(&self) -> Result<Vec<Notification>> {
+        let rows: Vec<NotificationRow> = sqlx::query_as(
+            "select *, read_at is not null as read from notifications order by created_at desc limit 200",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(Notification::from).collect())
+    }
+
+    pub async fn notify(&self, talk: Option<Uuid>, title: &str, text: &str, urgent: bool) -> Result<Notification> {
+        let row: NotificationRow = sqlx::query_as(
+            "insert into notifications (conversation_id, title, text, urgent) values ($1, $2, $3, $4)
+             returning *, false as read",
+        )
+        .bind(talk)
+        .bind(title)
+        .bind(text)
+        .bind(urgent)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row.into())
+    }
+
+    // Settings
+
+    pub async fn time_zone(&self) -> Result<String> {
+        sqlx::query_scalar("select time_zone from settings").fetch_one(&self.pool).await
+    }
+
+    pub async fn set_time_zone(&self, name: &str) -> Result<()> {
+        sqlx::query("update settings set time_zone = $1 where time_zone <> $1").bind(name).execute(&self.pool).await?;
+        Ok(())
+    }
+}
+
+/// The name an enum has in JSON, which is also what the database stores.
+pub fn word(value: impl Serialize) -> String {
+    serde_json::to_value(value).ok().and_then(|value| value.as_str().map(str::to_owned)).unwrap_or_default()
+}
+
+pub fn from_word<T: DeserializeOwned>(word: &str) -> Option<T> {
+    serde_json::from_value(Value::String(word.into())).ok()
+}

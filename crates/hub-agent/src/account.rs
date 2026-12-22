@@ -1,0 +1,275 @@
+//! Everything the harness has about one account: its databases, the work going on, and the apps that watch.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, MutexGuard},
+};
+
+use hub_home::{Home, PrivateHome, RestorePoints};
+use hub_protocol::ai::{AiEvent, Conversation, ConversationKind, Draft, Queued};
+use tokio::{
+    sync::{Notify, broadcast, watch},
+    task::JoinHandle,
+};
+use uuid::Uuid;
+
+use crate::{Shared, books::Books, search, timer, work};
+
+/// A database the AI may work in, and the way back when something goes wrong in it.
+#[derive(Clone)]
+pub struct Space {
+    pub home: Home,
+    pub restore_points: RestorePoints,
+}
+
+impl From<PrivateHome> for Space {
+    fn from(private: PrivateHome) -> Self {
+        Self { home: private.home, restore_points: private.restore_points }
+    }
+}
+
+pub struct Account {
+    /// The person the AI works for.
+    pub person: Uuid,
+    pub hub: Arc<Shared>,
+    pub books: Books,
+    pub home: Space,
+    pub private: Space,
+    pub schedules_changed: Notify,
+    texts_changed: Notify,
+    events: broadcast::Sender<Event>,
+    workers: Mutex<HashMap<Uuid, Worker>>,
+    drafts: Mutex<HashMap<Uuid, Draft>>,
+    /// Computers that are ready to work, with the number of their connections.
+    computers: Mutex<HashMap<Uuid, usize>>,
+    background: Mutex<Vec<JoinHandle<()>>>,
+}
+
+#[derive(Clone)]
+pub struct Event {
+    /// Set when it is only for one device.
+    pub device: Option<Uuid>,
+    pub event: AiEvent,
+}
+
+/// The task that works on one conversation. There is never more than one, so nothing has to be locked.
+struct Worker {
+    news: watch::Sender<()>,
+    task: Option<JoinHandle<()>>,
+}
+
+impl Account {
+    pub fn new(person: Uuid, hub: Arc<Shared>, books: Books, private: Space) -> Arc<Self> {
+        let account = Arc::new(Self {
+            person,
+            home: hub.home.clone(),
+            hub,
+            books,
+            private,
+            schedules_changed: Notify::new(),
+            texts_changed: Notify::new(),
+            events: broadcast::channel(1024).0,
+            workers: Mutex::default(),
+            drafts: Mutex::default(),
+            computers: Mutex::default(),
+            background: Mutex::default(),
+        });
+        lock(&account.background)
+            .extend([tokio::spawn(timer::run(account.clone())), tokio::spawn(index(account.clone()))]);
+        account
+    }
+
+    /// Goes on with what was not finished when the hub was switched off.
+    pub async fn resume(self: &Arc<Self>) -> sqlx::Result<()> {
+        let open: Vec<Uuid> = sqlx::query_scalar(
+            "select conversation_id from runs where state = 'working' union select conversation_id from inbox",
+        )
+        .fetch_all(&self.books.pool)
+        .await?;
+        for conversation in open {
+            self.nudge(conversation);
+        }
+        Ok(())
+    }
+
+    /// Something in the books of this conversation is new. Wakes up whoever works on it, or starts to.
+    pub fn nudge(self: &Arc<Self>, conversation: Uuid) {
+        if self.hub.is_stopping() {
+            return; // It is written down and happens after the next start.
+        }
+        let mut workers = lock(&self.workers);
+        if let Some(worker) = workers.get(&conversation) {
+            worker.news.send_replace(());
+            return;
+        }
+        let (news, seen) = watch::channel(());
+        workers.insert(conversation, Worker { news, task: None });
+        // Holding the lock until the handle is stored, so the task cannot end before that.
+        let account = self.clone();
+        let task = tokio::spawn(async move { account.work_on(conversation, seen).await });
+        if let Some(worker) = workers.get_mut(&conversation) {
+            worker.task = Some(task);
+        }
+    }
+
+    async fn work_on(self: Arc<Self>, conversation: Uuid, mut news: watch::Receiver<()>) {
+        loop {
+            news.mark_unchanged();
+            work::work(&self, conversation, &mut news).await;
+            lock(&self.drafts).remove(&conversation);
+            // Under the lock, so that news cannot get lost between looking and leaving.
+            let mut workers = lock(&self.workers);
+            if self.hub.is_stopping() || !news.has_changed().unwrap_or(false) {
+                workers.remove(&conversation);
+                return;
+            }
+        }
+    }
+
+    /// Lets tools that are running finish for a moment. Everything else goes on after the next start.
+    pub async fn stop(&self) {
+        for task in lock(&self.background).drain(..) {
+            task.abort();
+        }
+        let tasks: Vec<_> = lock(&self.workers)
+            .values_mut()
+            .filter_map(|worker| {
+                worker.news.send_replace(());
+                worker.task.take()
+            })
+            .collect();
+        for task in &tasks {
+            let stop = task.abort_handle();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                stop.abort();
+            });
+        }
+        futures::future::join_all(tasks).await;
+        self.books.pool.close().await;
+    }
+
+    pub fn emit(&self, event: AiEvent) {
+        let _ = self.events.send(Event { device: None, event });
+    }
+
+    pub fn emit_to(&self, device: Uuid, event: AiEvent) {
+        let _ = self.events.send(Event { device: Some(device), event });
+    }
+
+    pub fn listen(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
+    }
+
+    /// Whether an app of this person is open somewhere.
+    pub fn is_watched(&self) -> bool {
+        self.events.receiver_count() > 0
+    }
+
+    pub fn show(&self, conversation: Conversation) {
+        self.emit(AiEvent::Conversation { conversation });
+    }
+
+    pub async fn show_queue(&self, conversation: Uuid) -> sqlx::Result<()> {
+        self.emit(AiEvent::Queued { conversation, queued: self.queued(conversation).await? });
+        Ok(())
+    }
+
+    /// What people wrote and the AI has not seen yet.
+    pub async fn queued(&self, conversation: Uuid) -> sqlx::Result<Vec<Queued>> {
+        let letters = self.books.letters(conversation).await?;
+        let from_people = letters.into_iter().filter(|letter| !letter.notice);
+        Ok(from_people.map(|letter| Queued { id: letter.id, content: letter.content }).collect())
+    }
+
+    pub async fn notify(&self, conversation: Option<Uuid>, title: &str, text: &str, urgent: bool) -> sqlx::Result<()> {
+        // People never see the conversation of a helper by itself.
+        let conversation = match conversation {
+            Some(id) => self.books.talk(id).await?.map(|talk| match talk.shown.kind {
+                ConversationKind::Helper => talk.shown.parent.unwrap_or(id),
+                _ => id,
+            }),
+            None => None,
+        };
+        let notification = self.books.notify(conversation, title, text, urgent).await?;
+        self.emit(AiEvent::Notification { notification });
+        Ok(())
+    }
+
+    pub fn schedules_changed(&self) {
+        self.schedules_changed.notify_one();
+        self.emit(AiEvent::SchedulesChanged);
+    }
+
+    /// There are new texts to make searchable.
+    pub fn index_soon(&self) {
+        self.texts_changed.notify_one();
+    }
+
+    pub fn draft(&self, conversation: Uuid) -> Option<Draft> {
+        lock(&self.drafts).get(&conversation).cloned()
+    }
+
+    /// Adds to what the AI is writing, for apps that open the conversation in the middle of it.
+    pub fn write_draft(&self, conversation: Uuid, thinking: &str, text: &str) {
+        let mut drafts = lock(&self.drafts);
+        let draft = drafts.entry(conversation).or_default();
+        draft.thinking.push_str(thinking);
+        draft.text.push_str(text);
+    }
+
+    /// The finished answer is in the books.
+    pub fn forget_draft(&self, conversation: Uuid) {
+        lock(&self.drafts).remove(&conversation);
+    }
+
+    pub fn drop_draft(&self, conversation: Uuid) {
+        if lock(&self.drafts).remove(&conversation).is_some() {
+            self.emit(AiEvent::DraftDropped { conversation });
+        }
+    }
+
+    pub fn computer_connected(self: &Arc<Self>, device: Uuid) -> Connected {
+        *lock(&self.computers).entry(device).or_default() += 1;
+        Connected { account: self.clone(), device }
+    }
+
+    pub fn is_connected(&self, device: Uuid) -> bool {
+        lock(&self.computers).contains_key(&device)
+    }
+}
+
+/// A computer counts as connected for as long as this exists.
+pub struct Connected {
+    account: Arc<Account>,
+    device: Uuid,
+}
+
+impl Drop for Connected {
+    fn drop(&mut self) {
+        let mut computers = lock(&self.account.computers);
+        if let Some(count) = computers.get_mut(&self.device) {
+            *count -= 1;
+            if *count == 0 {
+                computers.remove(&self.device);
+            }
+        }
+    }
+}
+
+/// Makes new texts searchable by meaning, whenever there is nothing else to wait for.
+async fn index(account: Arc<Account>) {
+    loop {
+        match search::index_some(&account).await {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) => tracing::warn!("New texts cannot be searched by meaning yet: {error:#}"),
+        }
+        let minutes = std::time::Duration::from_secs(10 * 60);
+        let _ = tokio::time::timeout(minutes, account.texts_changed.notified()).await;
+    }
+}
+
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}

@@ -40,6 +40,11 @@ pub struct Config {
     /// Do not look at photos to find them by what they show. This saves a download of 1.5 GB and some work.
     #[arg(long, env = "HOMEHUB_NO_PHOTO_SEARCH", global = true)]
     pub no_photo_search: bool,
+
+    /// Let the AI open web pages of this computer and of other devices at home. Off by default, because a web page
+    /// could otherwise trick it into using them.
+    #[arg(long, env = "HOMEHUB_ALLOW_LOCAL_WEB", global = true)]
+    pub allow_local_web: bool,
 }
 
 impl Config {

@@ -46,6 +46,18 @@ pub struct HomeConnection {
     _in_use: OwnedRwLockReadGuard<()>,
 }
 
+impl HomeConnection {
+    /// Closes the connection when it is dropped, so that no setting made on it reaches whoever connects next.
+    pub fn close_on_drop(&mut self) {
+        self.connection.close_on_drop();
+    }
+
+    /// Closes the connection and waits until the database has let go of it.
+    pub async fn close(self) -> Result<()> {
+        Ok(self.connection.close().await?)
+    }
+}
+
 impl Deref for HomeConnection {
     type Target = PgConnection;
 

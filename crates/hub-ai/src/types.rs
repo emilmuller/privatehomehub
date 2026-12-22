@@ -1,0 +1,262 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The language a server speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    /// Anthropic's Messages API. Also spoken by Ollama and llama.cpp.
+    Claude,
+    /// OpenAI's Responses API.
+    OpenAi,
+    /// OpenAI's older Chat Completions, which practically every local server speaks.
+    OpenAiChat,
+}
+
+/// Where models run.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Endpoint {
+    pub protocol: Protocol,
+    /// Such as `http://localhost:11434/v1`. The provider's own address when empty.
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub api_key: Option<String>,
+}
+
+impl std::fmt::Debug for Endpoint {
+    /// Leaves out the key, so that it cannot end up in a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Endpoint").field("protocol", &self.protocol).field("base_url", &self.base_url).finish()
+    }
+}
+
+impl Endpoint {
+    /// Whether this is the provider's own service, which has features that compatible servers lack.
+    pub fn is_original(&self) -> bool {
+        self.base_url.is_none()
+    }
+}
+
+/// How much the model should think before it answers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effort {
+    Low,
+    #[default]
+    Medium,
+    High,
+    /// The provider's name for "a lot more than high".
+    XHigh,
+}
+
+impl Effort {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::XHigh => "xhigh",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Model {
+    pub endpoint: Endpoint,
+    pub name: String,
+    /// How many tokens fit into one request, the answer included.
+    pub context_window: u32,
+    /// The longest answer to ask for.
+    pub max_output: u32,
+    #[serde(default)]
+    pub effort: Effort,
+    /// Whether to offer the provider's own web search. Only the providers' own services have one.
+    #[serde(default)]
+    pub web_search: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfferedModel {
+    pub name: String,
+    pub context_window: Option<u32>,
+    pub max_output: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolDefinition {
+    pub name: String,
+    pub description: String,
+    /// JSON Schema of the input object.
+    pub input: Value,
+}
+
+/// Everything the model gets to see.
+///
+/// Providers remember the beginning of a conversation and charge far less for it, and Claude ties its reasoning to it.
+/// So between two requests of a conversation only ever add to the end.
+#[derive(Debug, Clone, Copy)]
+pub struct Request<'a> {
+    pub system: &'a str,
+    pub tools: &'a [ToolDefinition],
+    pub messages: &'a [Message],
+    /// Stays the same for all requests of a conversation. Helps providers to find the remembered beginning.
+    pub conversation: Option<&'a str>,
+    /// Overrides the longest answer of the model.
+    pub max_output: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "role", rename_all = "snake_case")]
+pub enum Message {
+    User { content: Vec<Content> },
+    Assistant(Reply),
+    Tool { call_id: String, name: String, output: String, is_error: bool },
+}
+
+impl Message {
+    pub fn user(text: impl Into<String>) -> Self {
+        Self::User { content: vec![Content::Text { text: text.into() }] }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Content {
+    Text {
+        text: String,
+    },
+    /// Base64 data of a PNG, JPEG, GIF or WebP.
+    Image {
+        media_type: String,
+        data: String,
+    },
+}
+
+/// A complete message by the model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reply {
+    pub parts: Vec<Part>,
+    pub stop: Stop,
+    #[serde(default)]
+    pub usage: Usage,
+    /// The message exactly as the provider sent it. Going back to the same model it is sent like this, because it
+    /// can hold reasoning that only this model can read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<Original>,
+}
+
+impl Reply {
+    pub fn text(&self) -> String {
+        let texts: Vec<_> = self
+            .parts
+            .iter()
+            .filter_map(|p| if let Part::Text { text } = p { Some(text.as_str()) } else { None })
+            .collect();
+        texts.join("\n\n")
+    }
+
+    pub fn calls(&self) -> impl Iterator<Item = &ToolCall> {
+        self.parts.iter().filter_map(|p| if let Part::Call(call) = p { Some(call) } else { None })
+    }
+
+    pub(crate) fn original_for(&self, model: &Model) -> Option<&[Value]> {
+        let original = self.original.as_ref()?;
+        let same = original.model == model.name && original.protocol == model.endpoint.protocol;
+        same.then_some(original.content.as_slice())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Original {
+    pub protocol: Protocol,
+    pub model: String,
+    pub content: Vec<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Part {
+    /// A summary of what the model thought, for people to read.
+    Thinking {
+        text: String,
+    },
+    Text {
+        text: String,
+    },
+    /// Something the provider did itself, such as a web search.
+    Provider {
+        title: String,
+    },
+    Call(ToolCall),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub input: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stop {
+    /// Said everything it wanted to say.
+    Done,
+    /// Waits for the results of its tool calls.
+    Calls,
+    /// Reached the longest answer allowed. Tool calls in such a message can be incomplete.
+    Length,
+    /// The provider paused a long turn. Sending the conversation again continues it.
+    Pause,
+    /// The provider declined to answer.
+    Refused,
+    /// A person interrupted it.
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Usage {
+    /// Tokens the model read, including the remembered ones.
+    pub input: u64,
+    /// The part of `input` the provider remembered from before.
+    pub cached: u64,
+    pub output: u64,
+}
+
+impl std::ops::AddAssign for Usage {
+    fn add_assign(&mut self, other: Self) {
+        self.input += other.input;
+        self.cached += other.cached;
+        self.output += other.output;
+    }
+}
+
+/// A piece of an answer that is being written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    Thinking(String),
+    Text(String),
+    /// The model starts to write a tool call. The input follows with the finished message.
+    Call(String),
+}
+
+/// Removes what only some JSON Schema readers understand.
+pub(crate) fn plain_schema(schema: &Value) -> Value {
+    let mut schema = schema.clone();
+    if let Some(object) = schema.as_object_mut() {
+        object.remove("$schema");
+        object.remove("title");
+        object.entry("properties").or_insert_with(|| Value::Object(Default::default()));
+    }
+    schema
+}
+
+/// Reads the input of a tool call. Small models sometimes write broken JSON, which the tool then reports to them.
+pub(crate) fn parse_input(text: &str) -> Value {
+    if text.trim().is_empty() {
+        return Value::Object(Default::default());
+    }
+    serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.into()))
+}

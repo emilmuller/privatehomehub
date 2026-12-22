@@ -1,0 +1,215 @@
+//! Small programs by the AI. A loop over a hundred things is one step instead of a hundred.
+//!
+//! The program runs in QuickJS without files, network or anything else but the tools, which check permissions as
+//! always. It runs on a thread of its own, and a call to a tool waits there for the answer.
+
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use rquickjs::{
+    CatchResultExt, Coerced, Context, Ctx, Exception, Function, Promise, Runtime, Value as JsValue, function::Rest,
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::Value;
+use tokio::sync::{mpsc, oneshot};
+
+use super::{Failure, Job, Output, Work};
+
+const LONGEST: Duration = Duration::from_secs(5 * 60);
+const MEMORY: usize = 128 * 1024 * 1024;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ScriptInput {
+    /// What it is for, in a few words for the person.
+    purpose: String,
+    /// The body of an async function. Return what you want to know.
+    code: String,
+}
+
+pub struct RunScript;
+
+impl Job for RunScript {
+    type Input = ScriptInput;
+    const NAME: &'static str = "run_script";
+    const ABOUT: &'static str = "Runs JavaScript that can call your other tools, for calculations, for many calls at \
+        once, and to work through big results without reading them yourself. Call a tool with \
+        `hub.query({database: \"home\", sql: \"...\"})`. It returns the text of the result, and throws if it fails. The \
+        rows of a query are one JSON object per line, `hub.rows(database, sql)` returns them as objects. Has no \
+        network, files or modules. Return a value or use console.log to see something.";
+    const CHANGES: bool = true;
+
+    fn title(input: &Self::Input) -> String {
+        input.purpose.clone()
+    }
+
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        let (calls, mut incoming) = mpsc::unbounded_channel::<ToolRequest>();
+        // Tells the thread to give up when nobody waits for it any more.
+        let abandoned = Arc::new(AtomicBool::new(false));
+        let _abandon = SetOnDrop(abandoned.clone());
+        let mut program = tokio::task::spawn_blocking(move || execute(&input.code, calls, abandoned));
+        loop {
+            tokio::select! {
+                Some(request) = incoming.recv() => {
+                    let result = call(work, &request.name, &request.input).await;
+                    let _ = request.reply.send(result.map_err(|failure| failure.0));
+                }
+                result = &mut program => return Ok(result?.map_err(Failure)?.into()),
+            }
+        }
+    }
+}
+
+struct ToolRequest {
+    name: String,
+    input: Value,
+    reply: oneshot::Sender<Result<String, String>>,
+}
+
+struct SetOnDrop(Arc<AtomicBool>);
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Boxed, because a script is a tool that calls tools.
+fn call<'a>(
+    work: &'a Work,
+    name: &'a str,
+    input: &'a Value,
+) -> futures::future::BoxFuture<'a, Result<String, Failure>> {
+    Box::pin(async move {
+        let tool = super::find(name)
+            .filter(|tool| tool.is_offered(&work.talk) && tool.name() != RunScript::NAME)
+            .ok_or_else(|| Failure(format!("There is no tool called {name}")))?;
+        if super::missing_permission(tool, work, input).await?.is_some() {
+            return Err(Failure(format!(
+                "{name} needs permission for this, so call it directly instead of in a script"
+            )));
+        }
+        super::run(tool, work, input).await
+    })
+}
+
+fn execute(
+    code: &str,
+    calls: mpsc::UnboundedSender<ToolRequest>,
+    abandoned: Arc<AtomicBool>,
+) -> Result<String, String> {
+    let runtime = Runtime::new().map_err(|error| error.to_string())?;
+    runtime.set_memory_limit(MEMORY);
+    runtime.set_max_stack_size(512 * 1024);
+    let started = Instant::now();
+    runtime.set_interrupt_handler(Some(Box::new(move || {
+        started.elapsed() > LONGEST || abandoned.load(Ordering::Relaxed)
+    })));
+    let context = Context::full(&runtime).map_err(|error| error.to_string())?;
+    let log = Arc::new(Mutex::new(String::new()));
+
+    let result = context.with(|ctx| {
+        let result = start(&ctx, code, calls, log.clone()).catch(&ctx);
+        result.map_err(|error| error.to_string())
+    });
+    let mut log = std::mem::take(&mut *log.lock().unwrap_or_else(|e| e.into_inner()));
+    match result {
+        Ok(result) => {
+            log.push_str(&result);
+            Ok(if log.is_empty() { "Done, without a result.".into() } else { log })
+        }
+        Err(_) if started.elapsed() > LONGEST => Err(format!("{log}The script took too long and was stopped")),
+        Err(error) => Err(format!("{log}{error}")),
+    }
+}
+
+fn start<'js>(
+    ctx: &Ctx<'js>,
+    code: &str,
+    calls: mpsc::UnboundedSender<ToolRequest>,
+    log: Arc<Mutex<String>>,
+) -> rquickjs::Result<String> {
+    let call = move |ctx: Ctx<'js>, name: String, input: String| -> rquickjs::Result<String> {
+        let input = serde_json::from_str(&input).unwrap_or(Value::Null);
+        let (reply, answer) = oneshot::channel();
+        let sent = calls.send(ToolRequest { name, input, reply });
+        let answer = sent.ok().and_then(|()| answer.blocking_recv().ok());
+        match answer.unwrap_or_else(|| Err("The script was stopped".into())) {
+            Ok(text) => Ok(text),
+            Err(problem) => Err(Exception::throw_message(&ctx, &problem)),
+        }
+    };
+    let write = move |values: Rest<Coerced<String>>| {
+        let line = values.0.into_iter().map(|value| value.0).collect::<Vec<_>>().join(" ");
+        let mut log = log.lock().unwrap_or_else(|e| e.into_inner());
+        if log.len() < 100_000 {
+            log.push_str(&line);
+            log.push('\n');
+        }
+    };
+    let globals = ctx.globals();
+    globals.set("__call", Function::new(ctx.clone(), call)?)?;
+    globals.set("__write", Function::new(ctx.clone(), write)?)?;
+    ctx.eval::<(), _>(
+        "(() => {
+            const call = __call, write = __write;
+            delete globalThis.__call;
+            delete globalThis.__write;
+            const show = value => typeof value === 'string' ? value : value instanceof Error ? String(value) : JSON.stringify(value);
+            globalThis.hub = new Proxy({
+                rows(database, sql) {
+                    const text = call('query', JSON.stringify({ database, sql }));
+                    return text.split('\\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
+                },
+            }, { get: (own, name) => own[name] ?? (input => call(String(name), JSON.stringify(input ?? {}))) });
+            globalThis.console = {};
+            for (const kind of ['log', 'info', 'warn', 'error', 'debug'])
+                console[kind] = (...values) => write(...values.map(value => String(show(value))));
+        })()",
+    )?;
+    let promise: Promise<'js> = ctx.eval(format!("(async () => {{\n{code}\n}})()"))?;
+    let value: JsValue<'js> = promise.finish()?;
+    if value.is_undefined() {
+        return Ok(String::new());
+    }
+    if let Some(text) = value.as_string() {
+        return text.to_string();
+    }
+    Ok(ctx.json_stringify(value)?.map(|text| text.to_string()).transpose()?.unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(code: &str) -> Result<String, String> {
+        let (calls, mut incoming) = mpsc::unbounded_channel::<ToolRequest>();
+        std::thread::spawn(move || {
+            while let Some(request) = incoming.blocking_recv() {
+                let result = match request.name.as_str() {
+                    "query" => Ok("{\"n\":1}\n{\"n\":2}".into()),
+                    name => Err(format!("no {name}")),
+                };
+                request.reply.send(result).unwrap();
+            }
+        });
+        execute(code, calls, Arc::default())
+    }
+
+    #[test]
+    fn scripts_can_only_calculate_and_call_tools() {
+        assert_eq!(run("return hub.rows('home', 'select').reduce((sum, row) => sum + row.n, 0)").unwrap(), "3");
+        assert_eq!(run("console.log('a', {b: 1}); return await Promise.resolve([1])").unwrap(), "a {\"b\":1}\n[1]");
+        assert_eq!(run("try { await hub.nope() } catch (e) { return e.message }").unwrap(), "no nope");
+        assert!(run("return hub.nope()").unwrap_err().contains("no nope"));
+        assert!(run("return nothing").unwrap_err().contains("nothing"));
+        assert_eq!(run("return typeof fetch + typeof require + typeof __call").unwrap(), "undefined".repeat(3));
+        assert!(run("const big = []; while (true) big.push(new Array(1000).fill(1))").is_err());
+    }
+}

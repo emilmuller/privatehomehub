@@ -13,6 +13,7 @@ use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
+use hub_agent::Agents;
 use hub_blobs::{Folder, PlaceConfig, Store};
 use hub_calendar::Calendars;
 use hub_files::Files;
@@ -43,6 +44,8 @@ pub struct Hub {
     server: JoinHandle<io::Result<()>>,
     schedule: JoinHandle<()>,
     file_work: JoinHandle<()>,
+    agents: Agents,
+    ai_work: JoinHandle<()>,
     databases: Databases,
 }
 
@@ -81,6 +84,16 @@ impl Hub {
         )
         .await?;
 
+        let agents = Agents::new(hub_agent::Setup {
+            settings_file: secrets.ai_settings(),
+            home: databases.home.clone(),
+            restore_points: databases.restore_points.clone(),
+            databases: databases.accounts.clone(),
+            private_homes: databases.private_homes.clone(),
+            only_public_web: !config.allow_local_web,
+        })?;
+        let accounts = databases.vault.owners().await?;
+
         let app = App {
             gate: Gate::new(databases.vault.clone()),
             vault: databases.vault.clone(),
@@ -88,6 +101,7 @@ impl Hub {
             restore_points: databases.restore_points.clone(),
             files: files.clone(),
             calendars: Calendars::new(databases.home.clone(), databases.private_homes.clone()),
+            agents: agents.clone(),
             passwords: Arc::new(passwords),
             logins: Arc::default(),
             about,
@@ -108,6 +122,8 @@ impl Hub {
                 databases.private_homes.clone(),
             )),
             file_work: tokio::spawn(files.work()),
+            ai_work: tokio::spawn(agents.clone().resume(accounts)),
+            agents,
             databases,
         })
     }
@@ -121,6 +137,9 @@ impl Hub {
     pub async fn stop(self) -> anyhow::Result<()> {
         self.schedule.abort();
         self.file_work.abort();
+        self.ai_work.abort();
+        // First, because the apps keep a stream of events open for as long as it runs.
+        self.agents.stop().await;
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?;
         self.databases.close().await?;

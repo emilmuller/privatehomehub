@@ -29,6 +29,7 @@ impl TestHub {
             postgres_programs: std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from),
             models: std::env::var_os("HUB_TEST_VISION").map(PathBuf::from),
             no_photo_search: std::env::var_os("HUB_TEST_VISION").is_none(),
+            allow_local_web: true,
         };
         let running = Hub::start(&config).await.unwrap();
         Self { config, running, folder }
@@ -99,4 +100,11 @@ pub async fn connect(options: &PgConnectOptions) -> PgConnection {
         }
     }
     panic!("the database stays closed");
+}
+
+/// The harness's own books about an account.
+pub async fn books(hub: &TestHub, user: uuid::Uuid) -> PgConnection {
+    let name = format!("chats_{}", &user.simple().to_string()[18..]);
+    let password = std::fs::read_to_string(hub.folder.path().join(format!("secrets/database-{name}"))).unwrap();
+    connect(&ai_role(hub.folder.path()).username(&name).password(&password).database(&name)).await
 }

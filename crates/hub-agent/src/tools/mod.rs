@@ -1,0 +1,299 @@
+//! What the AI can do.
+//!
+//! A tool is a [`Job`]. Its input is a struct, from which the description for the model is made. Before a job runs, the
+//! harness asks it whether somebody has to allow it. That decision is code, so nothing the AI reads or thinks can talk
+//! it out of it.
+
+mod ask;
+mod computer;
+mod data;
+mod delegate;
+mod memory;
+mod past;
+mod schedule;
+mod script;
+mod skill;
+mod web;
+
+pub use data::look;
+pub use web::Web;
+
+use std::{
+    marker::PhantomData,
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use futures::future::BoxFuture;
+use hub_ai::ToolDefinition;
+use hub_protocol::ai::{ConversationKind, WaitsFor};
+use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::{
+    account::{Account, Space},
+    books::{Origin, Talk},
+};
+
+/// What a tool works with. It holds the databases of the person the AI works for and nobody else's.
+pub struct Work {
+    pub account: Arc<Account>,
+    pub talk: Talk,
+    /// Who the work is for in the end.
+    pub origin: Origin,
+    /// Whether the conversation contains something private by now.
+    private: AtomicBool,
+}
+
+impl Work {
+    pub fn new(account: Arc<Account>, talk: Talk, origin: Origin) -> Self {
+        Self { account, origin, private: AtomicBool::new(talk.private), talk }
+    }
+
+    pub fn is_private(&self) -> bool {
+        self.private.load(Ordering::SeqCst)
+    }
+
+    /// Written down before the AI sees the private data.
+    pub async fn mark_private(&self) -> sqlx::Result<()> {
+        if !self.private.swap(true, Ordering::SeqCst) {
+            self.account.books.mark_private(self.talk.shown.id).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Text for the AI, and whether it contains something that others in the household must not see.
+pub struct Output {
+    pub text: String,
+    pub private: bool,
+}
+
+impl From<String> for Output {
+    fn from(text: String) -> Self {
+        Self { text, private: false }
+    }
+}
+
+impl From<&str> for Output {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+
+/// Told to the AI, which can then try something else.
+#[derive(Debug)]
+pub struct Failure(pub String);
+
+impl<E: std::fmt::Display> From<E> for Failure {
+    fn from(error: E) -> Self {
+        Self(error.to_string())
+    }
+}
+
+/// Something a person has to allow first.
+pub struct Request {
+    /// Remembers the permission. Covers more than the single call, such as everything on one website.
+    pub key: String,
+    pub question: String,
+    pub details: String,
+    pub can_always: bool,
+}
+
+trait Job: Send + Sync + 'static {
+    type Input: DeserializeOwned + JsonSchema + Send + Sync;
+    const NAME: &'static str;
+    const ABOUT: &'static str;
+    /// Whether doing it twice is different from doing it once. Such jobs run one after another, and are not started
+    /// again if the hub was switched off in the middle.
+    const CHANGES: bool = false;
+
+    /// For people, in a few words.
+    fn title(input: &Self::Input) -> String;
+
+    fn is_offered(_talk: &Talk) -> bool {
+        true
+    }
+
+    fn permission(_work: &Work, _input: &Self::Input) -> impl Future<Output = Result<Option<Request>, Failure>> + Send {
+        async { Ok(None) }
+    }
+
+    /// Set when somebody else does the job. Then `run` is not called and their answer is the result.
+    fn waits_for(_work: &Work, _input: &Self::Input) -> Option<WaitsFor> {
+        None
+    }
+
+    fn run(work: &Work, input: Self::Input) -> impl Future<Output = Result<Output, Failure>> + Send;
+}
+
+/// A [`Job`] whose types are hidden, so that all of them fit into one list.
+pub trait Tool: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn changes(&self) -> bool;
+    fn is_offered(&self, talk: &Talk) -> bool;
+    fn definition(&self) -> ToolDefinition;
+    /// Empty when the input makes no sense.
+    fn title(&self, input: &Value) -> String;
+    fn permission<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>>;
+    fn waits_for(&self, work: &Work, input: &Value) -> Result<Option<WaitsFor>, Failure>;
+    fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>>;
+}
+
+struct Hidden<J>(PhantomData<fn() -> J>);
+
+fn read<T: DeserializeOwned>(input: &Value) -> Result<T, Failure> {
+    T::deserialize(input).map_err(|error| Failure(format!("The input does not fit: {error}")))
+}
+
+impl<J: Job> Tool for Hidden<J> {
+    fn name(&self) -> &'static str {
+        J::NAME
+    }
+
+    fn changes(&self) -> bool {
+        J::CHANGES
+    }
+
+    fn is_offered(&self, talk: &Talk) -> bool {
+        J::is_offered(talk)
+    }
+
+    fn definition(&self) -> ToolDefinition {
+        // Models get along best with schemas that do not refer to other parts of themselves.
+        let settings = schemars::generate::SchemaSettings::draft2020_12().with(|s| s.inline_subschemas = true);
+        let schema = settings.into_generator().into_root_schema_for::<J::Input>();
+        ToolDefinition { name: J::NAME.into(), description: J::ABOUT.into(), input: schema.to_value() }
+    }
+
+    fn title(&self, input: &Value) -> String {
+        read(input).map(|input| J::title(&input)).unwrap_or_default()
+    }
+
+    fn permission<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>> {
+        Box::pin(async move { J::permission(work, &read(input)?).await })
+    }
+
+    fn waits_for(&self, work: &Work, input: &Value) -> Result<Option<WaitsFor>, Failure> {
+        Ok(J::waits_for(work, &read(input)?))
+    }
+
+    fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>> {
+        Box::pin(async move { J::run(work, read(input)?).await })
+    }
+}
+
+static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
+    fn hidden<J: Job>() -> Box<dyn Tool> {
+        Box::new(Hidden::<J>(PhantomData))
+    }
+    vec![
+        hidden::<data::DescribeData>(),
+        hidden::<data::Query>(),
+        hidden::<data::ChangeData>(),
+        hidden::<memory::Remember>(),
+        hidden::<memory::Recall>(),
+        hidden::<memory::Forget>(),
+        hidden::<skill::ReadSkill>(),
+        hidden::<skill::SaveSkill>(),
+        hidden::<skill::ForgetSkill>(),
+        hidden::<past::SearchConversations>(),
+        hidden::<past::ReadConversation>(),
+        hidden::<web::WebFetch>(),
+        hidden::<schedule::CreateSchedule>(),
+        hidden::<schedule::ListSchedules>(),
+        hidden::<schedule::ChangeSchedule>(),
+        hidden::<ask::Notify>(),
+        hidden::<ask::AskPerson>(),
+        hidden::<delegate::Delegate>(),
+        hidden::<script::RunScript>(),
+        hidden::<computer::ListFiles>(),
+        hidden::<computer::ReadFile>(),
+        hidden::<computer::SearchFiles>(),
+        hidden::<computer::WriteFile>(),
+        hidden::<computer::EditFile>(),
+        hidden::<computer::RunCommand>(),
+    ]
+});
+
+pub fn find(name: &str) -> Option<&'static dyn Tool> {
+    TOOLS.iter().find(|tool| tool.name() == name).map(|tool| &**tool)
+}
+
+pub fn offered(talk: &Talk) -> impl Iterator<Item = &'static dyn Tool> {
+    TOOLS.iter().map(|tool| &**tool).filter(move |tool| tool.is_offered(talk))
+}
+
+pub fn title(name: &str, input: &Value) -> String {
+    find(name).map(|tool| tool.title(input)).filter(|title| !title.is_empty()).unwrap_or_else(|| name.replace('_', " "))
+}
+
+/// Helpers do their one job and report back. They do not plan ahead or hand on work.
+fn is_helper(talk: &Talk) -> bool {
+    talk.shown.kind == ConversationKind::Helper
+}
+
+/// The permission still needed for this call, if any.
+pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
+    let Some(request) = tool.permission(work, input).await? else { return Ok(None) };
+    let allowed = work.account.books.is_allowed(work.talk.shown.id, &request.key).await?;
+    Ok((!allowed).then_some(request))
+}
+
+/// Runs a call that needs no permission or already has it. Private results leave their mark before anybody sees them.
+pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<String, Failure> {
+    let output = tool.run(work, input).await?;
+    if output.private {
+        work.mark_private().await?;
+    }
+    Ok(output.text)
+}
+
+/// Writing where everybody in the household can read needs permission once the conversation knows something private.
+fn sharing(work: &Work, question: &str, details: String) -> Option<Request> {
+    work.is_private().then(|| Request {
+        key: "home:write".into(),
+        question: question.into(),
+        details,
+        can_always: true,
+    })
+}
+
+/// The database everybody shares, or the one of the person the AI works for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    /// The family's shared data. Everybody in the household can see it, also through their AI.
+    Home,
+    /// Private data of the person you work for. Nobody else can reach it.
+    Private,
+}
+
+impl Place {
+    pub fn space(self, account: &Account) -> &Space {
+        match self {
+            Self::Home => &account.home,
+            Self::Private => &account.private,
+        }
+    }
+}
+
+/// Shortens a text to what fits, and says so.
+pub fn cut(text: &str, longest: usize) -> String {
+    match text.char_indices().nth(longest) {
+        None => text.into(),
+        Some((end, _)) => format!("{}\n[… cut off here, {} characters in total]", &text[..end], text.chars().count()),
+    }
+}
+
+/// The beginning of a text on one line.
+pub fn first_words(text: &str, longest: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(longest) {
+        None => line,
+        Some((end, _)) => format!("{}…", line[..line[..end].rfind(' ').unwrap_or(end)].trim_end()),
+    }
+}
