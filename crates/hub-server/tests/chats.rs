@@ -12,7 +12,7 @@ use common::{TestHub, family, form};
 use hub_client::{
     Chats, Hub as FoundHub, Session,
     messenger::{Body, ChatKind, ChatView, Content, Delivery, Event, MemberRole, Text, View, Wish},
-    protocol::{HubLink, ai::*, chats::Contact},
+    protocol::{HubLink, ProblemCode, ai::*, chats::Contact},
 };
 use uuid::Uuid;
 
@@ -452,5 +452,52 @@ async fn the_ai_is_a_member_like_any_other() {
     assert_eq!(answers.iter().filter(|text| text.contains("Friday")).count(), 1);
     assert!(asked("Thank you") > 0);
     drop((emil, anna, leo));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_are_only_for_the_chat() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let (emil, anna) = (Person::open(&emil, folder.path()).await, Person::open(&anna, folder.path()).await);
+    emil.knows(2).await;
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.account], false).unwrap();
+    emil.chats.say(chat, "Look").unwrap();
+    anna.reads(chat, "Look").await;
+
+    // Around the size of a piece is where mistakes would be.
+    for size in [0, 1, (1 << 20) - 1, 1 << 20, (1 << 20) + 1, 3 << 20] {
+        let content: Vec<u8> = (0..size).map(|number: u32| (number % 251) as u8).collect();
+        let path = folder.path().join("video.mp4");
+        std::fs::write(&path, &content).unwrap();
+        let count = Arc::new(Mutex::new(0));
+        let sent = {
+            let count = count.clone();
+            emil.session.send_chat_file(chat, &path, move |so_far| *count.lock().unwrap() = so_far).await.unwrap()
+        };
+        assert_eq!(*count.lock().unwrap(), u64::from(size));
+        assert!(anna.session.chat_file(chat, &sent).await.unwrap() == content, "{size}");
+        let saved = folder.path().join("saved.mp4");
+        anna.session.save_chat_file(chat, &sent, &saved).await.unwrap();
+        assert!(std::fs::read(&saved).unwrap() == content);
+        let wrong = hub_client::SentFile { key: vec![0; 32].into(), ..sent.clone() };
+        assert!(anna.session.chat_file(chat, &wrong).await.is_err());
+    }
+    let sent = emil.session.send_chat_bytes(chat, "a small picture".into()).await.unwrap();
+    assert_eq!(anna.session.chat_file(chat, &sent).await.unwrap(), b"a small picture");
+
+    // Somebody else in the same home finds nothing, not even with the key.
+    let leo = emil.session.add_person("Leo").await.unwrap();
+    let link: HubLink = emil.session.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
+    assert_eq!(common::refusal(leo.chat_file(chat, &sent).await.unwrap_err()), ProblemCode::NotFound);
+    assert!(leo.send_chat_bytes(chat, "spam".into()).await.is_err());
+
+    // Only Emil can take it back.
+    assert!(anna.session.take_back_chat_file(chat, sent.id).await.is_err());
+    emil.session.take_back_chat_file(chat, sent.id).await.unwrap();
+    assert!(anna.session.chat_file(chat, &sent).await.is_err());
+    drop((emil, anna));
     hub.running.stop().await.unwrap();
 }

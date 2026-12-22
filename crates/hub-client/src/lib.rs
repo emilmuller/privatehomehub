@@ -10,6 +10,7 @@ mod ai;
 mod apps;
 mod backups;
 mod calendar;
+mod chat_files;
 mod chats;
 mod error;
 mod events;
@@ -19,6 +20,7 @@ mod session;
 
 pub use ai::Ai;
 pub use calendar::time_zone;
+pub use chat_files::SentFile;
 pub use chats::{Chats, HubPost};
 pub use error::Error;
 pub use files::Progress;

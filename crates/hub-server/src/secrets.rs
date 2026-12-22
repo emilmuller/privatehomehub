@@ -53,6 +53,11 @@ impl Secrets {
         self.key("files")
     }
 
+    /// The same for files that people sent each other. They are sealed before they get here, too.
+    pub fn chat_files_key(&self) -> anyhow::Result<Key> {
+        self.key("chat-files")
+    }
+
     /// Opens all backups. The owner also has it on paper, as the recovery key.
     pub fn backup_key(&self) -> anyhow::Result<Key> {
         self.key("backup")

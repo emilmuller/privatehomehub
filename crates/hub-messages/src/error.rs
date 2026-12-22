@@ -16,6 +16,8 @@ pub enum MessagesError {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
+    Files(#[from] hub_blobs::Error),
+    #[error(transparent)]
     Home(#[from] hub_home::HomeError),
     #[error(transparent)]
     Vault(#[from] hub_vault::VaultError),

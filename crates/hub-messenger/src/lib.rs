@@ -19,7 +19,7 @@ mod state;
 mod store;
 mod view;
 
-pub use content::{Attachment, Content, Event, Text};
+pub use content::{Attachment, Content, Event, Preview, Text};
 pub use core::Wish;
 pub use identity::{Address, safety_number};
 pub use messenger::Messenger;

@@ -1,9 +1,11 @@
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, FromRef, Path, Query, State},
-    http::StatusCode,
+    http::{StatusCode, header::CONTENT_LENGTH},
+    response::{IntoResponse, Response},
     routing::{get, post, put},
 };
+use futures::{StreamExt, TryStreamExt};
 use hub_protocol::chats::*;
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
@@ -30,6 +32,11 @@ where
         .route("/chats/{id}/read", post(read))
         .route("/chats/{id}/writing", post(writing))
         .layer(DefaultBodyLimit::max(LARGEST_LETTER))
+        .merge(
+            Router::new()
+                .route("/chats/{id}/files/{file}", get(file).put(keep_file).delete(take_back_file))
+                .layer(DefaultBodyLimit::disable()),
+        )
 }
 
 type Result<T> = std::result::Result<T, ApiError>;
@@ -117,5 +124,36 @@ async fn put_away(
     Body(items): Body<Vec<Archived>>,
 ) -> Result<StatusCode> {
     messages.put_away(sender(&me), &items).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn keep_file(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path((chat, file)): Path<(Uuid, Uuid)>,
+    body: axum::body::Body,
+) -> Result<StatusCode> {
+    let sealed = body.into_data_stream().map_err(|error| std::io::Error::other(error).into()).boxed();
+    messages.keep_file(sender(&me), chat, file, sealed).await?;
+    Ok(StatusCode::CREATED)
+}
+
+async fn file(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path((chat, file)): Path<(Uuid, Uuid)>,
+) -> Result<Response> {
+    let (size, sealed) = messages.file(sender(&me), chat, file).await?;
+    let mut response = axum::body::Body::from_stream(sealed).into_response();
+    response.headers_mut().insert(CONTENT_LENGTH, size.into());
+    Ok(response)
+}
+
+async fn take_back_file(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path((chat, file)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    messages.take_back_file(sender(&me), chat, file).await?;
     Ok(StatusCode::NO_CONTENT)
 }

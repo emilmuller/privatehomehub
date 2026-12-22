@@ -7,6 +7,7 @@
 
 mod ai_rooms;
 mod error;
+mod files;
 mod routes;
 
 use std::{
@@ -24,6 +25,7 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 pub use ai_rooms::AiRoom;
+pub use files::Files;
 pub use error::{MessagesError, Result};
 pub use routes::router;
 
@@ -42,6 +44,7 @@ struct Inner {
     vault: Vault,
     home: Home,
     live: Live,
+    files: Files,
 }
 
 /// The device that asks.
@@ -52,9 +55,9 @@ pub struct Sender {
 }
 
 impl Messages {
-    pub async fn open(pool: PgPool, vault: Vault, home: Home, live: Live) -> anyhow::Result<Self> {
+    pub async fn open(pool: PgPool, vault: Vault, home: Home, live: Live, files: Files) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
-        Ok(Self(Arc::new(Inner { pool, vault, home, live })))
+        Ok(Self(Arc::new(Inner { pool, vault, home, live, files })))
     }
 
     /// Throws away what everybody has, for as long as the hub runs.

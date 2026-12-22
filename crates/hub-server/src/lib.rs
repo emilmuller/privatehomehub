@@ -118,6 +118,11 @@ impl Hub {
             databases.vault.clone(),
             databases.home.clone(),
             live.clone(),
+            hub_messages::Files {
+                store: Store::open(&PlaceConfig::Folder(Folder { path: data.join("chat-files") }), data.join("uploads"))
+                    .await?,
+                key: secrets.chat_files_key()?,
+            },
         )
         .await?;
         let chat_ai = ChatAi::open(

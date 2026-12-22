@@ -58,6 +58,22 @@ pub struct Attachment {
     /// A few bytes that look like the picture, very blurred, to show until it is there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glimpse: Option<Bytes>,
+    /// A smaller picture, when this one is so large that it would take a while to come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Preview>,
+}
+
+/// A JPEG that the hub keeps like the file itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preview {
+    pub id: Uuid,
+    pub key: Bytes,
+}
+
+impl Attachment {
+    pub fn is_picture(&self) -> bool {
+        self.shape.is_some() && self.media.starts_with("image/")
+    }
 }
 
 /// Something that happened to the chat itself.
