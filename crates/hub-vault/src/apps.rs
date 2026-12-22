@@ -1,6 +1,7 @@
 //! Apps that somebody else made, and the secrets they get in with.
 
 use hub_crypto::secret::{hash_secret, new_password, new_secret, tidy_password};
+use hub_live::To;
 use hub_protocol::apps::{Allowed, ConnectedApp};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::{Postgres, Transaction, types::Json};
@@ -61,7 +62,14 @@ fn host(client_id: &str) -> Option<&str> {
     client_id.strip_prefix("https://")?.split('/').next()
 }
 
+/// The topic for whoever shows connected apps.
+const TOPIC: &str = "apps";
+
 impl Vault {
+    fn apps_changed(&self, user_id: Uuid) {
+        self.live.tell(To::User(user_id), TOPIC);
+    }
+
     /// The apps of one person, the ones used last first.
     pub async fn apps(&self, user_id: Uuid) -> Result<Vec<ConnectedApp>> {
         // An app whose last secret has run out cannot come back, so it is not connected any more.
@@ -84,6 +92,7 @@ impl Vault {
 
     /// Connects an app that signs in with a password. Returns the password, which nobody can look up again.
     pub async fn connect_with_password(&self, app: NewConnection<'_>) -> Result<(ConnectedApp, String)> {
+        let user_id = app.user_id;
         let mut tx = self.pool.begin().await?;
         let connected = connect(&mut tx, app).await?;
         let password = new_password();
@@ -93,16 +102,18 @@ impl Vault {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        self.apps_changed(user_id);
         Ok((connected, password))
     }
 
     /// Connects an app that signs in with OAuth.
     pub async fn connect_with_tokens(&self, app: NewConnection<'_>) -> Result<Tokens> {
         let mut tx = self.pool.begin().await?;
-        let allowed = app.allowed.clone();
+        let (user_id, allowed) = (app.user_id, app.allowed.clone());
         let connected = connect(&mut tx, app).await?;
         let tokens = issue(&mut tx, connected.id, allowed).await?;
         tx.commit().await?;
+        self.apps_changed(user_id);
         Ok(tokens)
     }
 
@@ -128,6 +139,7 @@ impl Vault {
             sqlx::query("delete from apps where id = $1").bind(app_id).execute(&mut *tx).await?;
             event(&mut tx, user_id, "app-token-copied", &name).await?;
             tx.commit().await?;
+            self.apps_changed(user_id);
             tracing::warn!("Disconnected {name}, because somebody used an old token of it");
             return Ok(None);
         }
@@ -166,6 +178,7 @@ impl Vault {
         let Some((app_id, user_id, person_id, username, Json(allowed), used_recently)) = row else { return Ok(None) };
         if !used_recently {
             sqlx::query("update apps set last_used_at = now() where id = $1").bind(app_id).execute(&self.pool).await?;
+            self.apps_changed(user_id);
         }
         Ok(Some(AppOfUser { app_id, user_id, person_id, username, allowed }))
     }
@@ -180,7 +193,9 @@ impl Vault {
         .bind(Json(allowed))
         .fetch_optional(&self.pool)
         .await?;
-        row.map(shown).ok_or(VaultError::NotFound)
+        let app = row.map(shown).ok_or(VaultError::NotFound)?;
+        self.apps_changed(user_id);
+        Ok(app)
     }
 
     pub async fn disconnect_app(&self, user_id: Uuid, app_id: Uuid) -> Result<()> {
@@ -192,19 +207,23 @@ impl Vault {
             .await?;
         event(&mut tx, user_id, "app-disconnected", &name.ok_or(VaultError::NotFound)?).await?;
         tx.commit().await?;
+        self.apps_changed(user_id);
         Ok(())
     }
 
     /// An app says goodbye with one of its own tokens. Unknown ones are fine, they do not work anyway.
     pub async fn app_leaves(&self, token: &str) -> Result<()> {
-        sqlx::query(
+        let left: Option<Uuid> = sqlx::query_scalar(
             "delete from apps where id = (
                  select app_id from app_secrets where secret_hash = $1 and purpose in ('access', 'refresh')
-             )",
+             ) returning user_id",
         )
         .bind(hash_secret(token).as_slice())
-        .execute(&self.pool)
+        .fetch_optional(&self.pool)
         .await?;
+        if let Some(user_id) = left {
+            self.apps_changed(user_id);
+        }
         Ok(())
     }
 }

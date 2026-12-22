@@ -6,7 +6,10 @@ use std::time::Duration;
 
 use common::{TestHub, family, hears};
 use futures::StreamExt;
-use hub_client::protocol::Changed;
+use hub_client::protocol::{
+    Changed,
+    apps::{Access, Allowed},
+};
 use sqlx::Executor;
 
 #[tokio::test]
@@ -64,5 +67,31 @@ async fn private_things_stay_private() {
         heard += usize::from(changed.concerns(&["people"]));
     }
     assert_eq!(heard, 1);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn connected_apps_show_what_they_do() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (mut emils, mut annas) = (emil.changes(), anna.changes());
+    assert_eq!((emils.next().await, annas.next().await), (Some(Changed::EVERYTHING), Some(Changed::EVERYTHING)));
+
+    let calendars = Allowed { areas: [("calendar".to_owned(), Access::Read)].into(), private: false };
+    let tablet = emil.connect_app("Tablet", calendars.clone()).await.unwrap();
+    assert!(hears(&mut emils, "apps").await);
+    let feed = format!("http://{}/calendar.ics", hub.running.apps_address);
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let reply = http.get(feed).basic_auth(&tablet.username, Some(&tablet.password)).send().await.unwrap();
+    assert!(reply.status().is_success());
+    assert!(hears(&mut emils, "apps").await);
+    emil.change_app(tablet.app.id, &Allowed { private: true, ..calendars }).await.unwrap();
+    assert!(hears(&mut emils, "apps").await);
+    emil.disconnect_app(tablet.app.id).await.unwrap();
+    assert!(hears(&mut emils, "apps").await);
+
+    while let Ok(Some(changed)) = tokio::time::timeout(Duration::from_millis(500), annas.next()).await {
+        assert!(!changed.concerns(&["apps"]), "Anna heard of an app of Emil");
+    }
     hub.running.stop().await.unwrap();
 }

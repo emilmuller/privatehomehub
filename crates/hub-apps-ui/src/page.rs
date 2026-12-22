@@ -35,7 +35,12 @@ pub struct Page {
 
 impl Page {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::load(cx);
+        Loaded::follow(
+            cx,
+            &["apps"],
+            |this: &mut Self| &mut this.connected,
+            |session| async move { session.connected_apps().await },
+        );
         let code = cx.new(|cx| InputState::new(window, cx).placeholder("abcd-2345"));
         cx.subscribe_in(&code, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => this.look(window, cx),
@@ -46,11 +51,11 @@ impl Page {
             _ => {}
         })
         .detach();
-        // An app that was let in shows up once it has picked up its access, and "last used" moves on.
+        // "Used a minute ago" has to grow older by itself.
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_secs(5)).await;
-                if this.update(cx, |_, cx| Self::load(cx)).is_err() {
+                cx.background_executor().timer(Duration::from_secs(60)).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
                 }
             }
@@ -59,14 +64,10 @@ impl Page {
         Self { connected: Loaded::Loading, code, looking: false, wrong_code: None, asking: None, trouble: None }
     }
 
-    fn load(cx: &mut Context<Self>) {
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.connected, async move { session.connected_apps().await });
-    }
-
-    pub fn reload(&mut self, cx: &mut Context<Self>) {
+    /// Something worked, so what went wrong before is history.
+    pub fn forget_trouble(&mut self, cx: &mut Context<Self>) {
         self.trouble = None;
-        Self::load(cx);
+        cx.notify();
     }
 
     fn has_code(&self, cx: &Context<Self>) -> bool {
@@ -127,7 +128,6 @@ impl Page {
                 if let Err(error) = answer {
                     this.trouble = Some(failure(&error, cx));
                 }
-                Self::load(cx);
                 cx.notify();
             })
         })

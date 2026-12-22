@@ -443,9 +443,7 @@ impl Viewer {
                 move |person, _, cx| {
                     let _ = this.update(cx, |this, cx| {
                         let tag = NewTag { person: person.id, home: None, name: person.name, face: None };
-                        this.call(cx, async move |session: Session, id| {
-                            session.add_tag(id, &tag).await.map(drop)
-                        });
+                        this.call(cx, async move |session: Session, id| session.add_tag(id, &tag).await.map(drop));
                     });
                 },
             );
@@ -648,9 +646,7 @@ impl Viewer {
                         .rounded_full()
                         .hover(|this| this.bg(style.colors.subtle_hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.call(cx, async move |session: Session, file| {
-                                session.remove_comment(file, id).await
-                            });
+                            this.call(cx, async move |session: Session, file| session.remove_comment(file, id).await);
                         }))
                         .child(Icon::Delete.size(px(14.))),
                 )

@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Window, div, px};
-use hub_app::{Account, Loaded};
+use hub_app::Loaded;
 use hub_client::protocol::apps::ConnectedApps;
 use hub_ui::{ActiveStyle, StyledText};
 
@@ -14,8 +14,12 @@ pub struct Glance {
 
 impl Glance {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.connected, async move { session.connected_apps().await });
+        Loaded::follow(
+            cx,
+            &["apps"],
+            |this: &mut Self| &mut this.connected,
+            |session| async move { session.connected_apps().await },
+        );
         Self { connected: Loaded::Loading }
     }
 }

@@ -79,6 +79,8 @@ People should be able to use the app they like best, so every feature asks itsel
 
 If the `AppUser` you get has `private` set to false, treat everything only that person can see as if it did not exist. `hub-calendar` has the smallest example, `feed`.
 
+If the standard can tell an app that something changed, use `live.listen(user_id)` with the id from `AppUser`. It hears every topic that person may know of, so pass on only the ones that belong to the area, and nothing private unless `private` is set.
+
 ### Adding a screen
 
 A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`: an id, a name, an icon, and a function that makes the page, which is any GPUI view. `SECTIONS` in `hub-desktop/src/shell.rs` lists it. That line is all the app itself has to know.

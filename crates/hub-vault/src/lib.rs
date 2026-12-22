@@ -11,6 +11,7 @@ use hub_crypto::{
     device::DevicePublicKey,
     secret::{hash_secret, new_secret},
 };
+use hub_live::Live;
 use hub_protocol::{Account, Device, LinkPurpose, Role};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -39,6 +40,7 @@ type Result<T> = std::result::Result<T, VaultError>;
 #[derive(Clone)]
 pub struct Vault {
     pool: PgPool,
+    live: Live,
 }
 
 #[derive(Debug, Clone)]
@@ -90,13 +92,13 @@ pub struct NewDevice<'a> {
 
 impl Vault {
     /// Opens the vault, creating or updating its tables.
-    pub async fn open(pool: PgPool, default_hub_name: &str) -> Result<Self> {
+    pub async fn open(pool: PgPool, default_hub_name: &str, live: Live) -> Result<Self> {
         sqlx::migrate!().run(&pool).await?;
         sqlx::query("insert into hub (name) values ($1) on conflict do nothing")
             .bind(default_hub_name)
             .execute(&pool)
             .await?;
-        Ok(Self { pool })
+        Ok(Self { pool, live })
     }
 
     pub async fn hub(&self) -> Result<Hub> {

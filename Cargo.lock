@@ -5109,6 +5109,7 @@ name = "hub-vault"
 version = "0.1.0"
 dependencies = [
  "hub-crypto",
+ "hub-live",
  "hub-protocol",
  "jiff 1.1.1",
  "jiff-sqlx",
