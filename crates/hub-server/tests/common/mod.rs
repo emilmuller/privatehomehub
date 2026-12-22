@@ -23,12 +23,17 @@ pub struct TestHub {
 
 impl TestHub {
     pub async fn start() -> Self {
+        Self::start_on("127.0.0.1:0").await
+    }
+
+    pub async fn start_on(listen: &str) -> Self {
         let _ = tracing_subscriber::fmt().with_env_filter("warn,hub_server=info").with_test_writer().try_init();
         let folder = tempfile::tempdir().unwrap();
         let config = Config {
             data: Some(folder.path().into()),
-            listen: "127.0.0.1:0".parse().unwrap(),
+            listen: listen.parse().unwrap(),
             addresses: vec![],
+            unlisted: false,
             apps_listen: "127.0.0.1:0".parse().unwrap(),
             apps_addresses: vec![],
             database_url: None,

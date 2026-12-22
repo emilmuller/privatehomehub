@@ -76,6 +76,7 @@ image = { version = "0.25.10", default-features = false, features = ["bmp", "gif
 interprocess = { version = "2.4.11", features = ["tokio"] }
 jiff = { version = "1.1.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
+mdns-sd = "0.23.1"
 liblzma = { version = "0.4.9", features = ["static"] }
 nom-exif = "3.8.0"
 occur = "0.2.1"
@@ -114,6 +115,7 @@ tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 unicode-normalization = "0.1"
 uuid = { version = "1.29.3", features = ["v4", "v7", "v8", "serde"] }
 windows = { version = "0.62.2", features = ["Foundation_Collections", "Globalization", "System_UserProfile", "UI_ViewManagement"] }
+windows-collections = "0.3.2"
 zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
 zxcvbn = "3.1.2"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }

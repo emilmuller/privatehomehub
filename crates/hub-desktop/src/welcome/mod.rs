@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui_kit::{Context, EventEmitter, SharedString, Task, Window};
 use hub_app::{
-    Account, online,
+    Account, follow, online,
     words::{capital, explain},
 };
 use hub_client::{
@@ -42,6 +42,11 @@ pub struct Welcome {
     shows_help: bool,
     /// Tries an unreachable hub again every few seconds.
     keep_trying: Option<Task<()>>,
+    /// Hubs on this network, while looking for one to connect to.
+    nearby: Vec<Hub>,
+    looks_around: Option<Task<()>>,
+    /// Somebody wants to use a link although there are hubs to pick from.
+    has_link: bool,
 }
 
 /// What brought the user here.
@@ -113,6 +118,9 @@ impl Welcome {
             shows_details: false,
             shows_help: false,
             keep_trying: None,
+            nearby: Vec::new(),
+            looks_around: None,
+            has_link: false,
         }
     }
 
@@ -239,8 +247,10 @@ impl Welcome {
     fn show_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.trouble = None;
         self.keep_trying = None;
+        self.looks_around = matches!(self.step, Step::Find).then(|| self.look_around(cx));
         self.busy = false;
         self.shows_help = false;
+        self.has_link = false;
         self.tidying = false;
         self.who = match &self.step {
             Step::SignIn { who, .. } => who.clone(),
@@ -264,6 +274,23 @@ impl Welcome {
         let who = self.who.take().filter(|known| known.person.hub.key == hub.key());
         self.form.set(Ask::Username, "", window, cx);
         self.go_to(Step::SignIn { hub, who }, window, cx);
+    }
+
+    /// Finds hubs on this network for as long as the page that shows them is open.
+    fn look_around(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        self.nearby.clear();
+        let mut hubs = follow(cx, hub_client::nearby());
+        cx.spawn(async move |this, cx| {
+            while let Some(hub) = hubs.recv().await {
+                let shown = this.update(cx, |this, cx| {
+                    this.nearby.push(hub);
+                    cx.notify();
+                });
+                if shown.is_err() {
+                    return;
+                }
+            }
+        })
     }
 
     /// Whether somebody besides the one who is coming in uses this computer.
@@ -564,6 +591,7 @@ impl Welcome {
     fn use_another_hub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.form.set(Ask::Place, "", window, cx);
         self.go_to(Step::Find, window, cx);
+        self.has_link = true;
     }
 
     fn hub(&self) -> Option<&Hub> {

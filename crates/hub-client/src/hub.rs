@@ -1,6 +1,13 @@
-use std::time::Duration;
+use std::{
+    pin::pin,
+    sync::{Arc, PoisonError, RwLock},
+    time::Duration,
+};
 
-use futures::future::select_ok;
+use futures::{
+    FutureExt,
+    future::{Either, select, select_ok},
+};
 use hub_crypto::{
     account::AccountKey,
     device::DeviceKey,
@@ -14,14 +21,20 @@ use hub_tls::{LearnedKey, Trust, client_config};
 use reqwest::{Client, Response};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{Error, SavedSession, Session};
+use crate::{Error, SavedSession, Session, nearby};
+
+/// How long a hub that is not where it used to be gets to say where it is now.
+const PATIENCE: Duration = Duration::from_secs(2);
+
+/// How many addresses of a hub are worth remembering.
+const MOST: usize = 12;
 
 /// A hub that was reached, before signing in.
 #[derive(Clone)]
 pub struct Hub {
     pub(crate) http: Client,
-    /// `host:port` that worked, followed by the others that are known.
-    pub(crate) addresses: Vec<String>,
+    /// `host:port` that worked last, followed by the others that are known. The same for every copy of this.
+    addresses: Arc<RwLock<Vec<String>>>,
     pub(crate) key: HubKey,
     pub(crate) info: HubInfo,
 }
@@ -67,23 +80,57 @@ impl Hub {
     }
 
     pub fn known(&self) -> KnownHub {
-        KnownHub { name: self.info.name.clone(), addresses: self.addresses.clone(), key: self.key }
+        KnownHub { name: self.info.name.clone(), addresses: self.addresses(), key: self.key }
     }
 
-    /// Tries all addresses at once and keeps the first where the hub with this key answers.
+    /// Finds the hub with this key at one of the addresses, or wherever else on this network it is now.
     pub(crate) async fn reach(addresses: Vec<String>, key: HubKey) -> Result<Self, Error> {
         let http = client(Trust::Only(key))?;
-        let attempts = addresses.iter().map(|address| {
-            let request = http.get(url(address, "/hub"));
-            Box::pin(async move { Ok::<_, Error>((address.clone(), read::<HubInfo>(request.send().await?).await?)) })
-        });
-        if addresses.is_empty() {
-            return Err(Error::Unreachable);
-        }
-        let ((address, info), _) = select_ok(attempts).await?;
-        let mut sorted = vec![address];
-        sorted.extend(addresses.into_iter().filter(|other| *other != sorted[0]).collect::<Vec<_>>());
-        Ok(Self { http, addresses: sorted, key, info })
+        let (address, info) = look_for(&http, &addresses, key).await?;
+        Ok(Self::new(http, addresses, address, key, info))
+    }
+
+    /// Finds the hub with this key at one of the addresses and nowhere else.
+    pub(crate) async fn reach_at(addresses: Vec<String>, key: HubKey) -> Result<Self, Error> {
+        let http = client(Trust::Only(key))?;
+        let (address, info) = ask(&http, &addresses).await?;
+        Ok(Self::new(http, addresses, address, key, info))
+    }
+
+    fn new(http: Client, addresses: Vec<String>, working: String, key: HubKey, info: HubInfo) -> Self {
+        let hub = Self { http, addresses: Arc::new(RwLock::new(addresses)), key, info };
+        hub.goes_by(working);
+        hub
+    }
+
+    /// Finds the hub again after it stopped answering. This device may have moved to another network, or the hub got
+    /// another address.
+    pub(crate) async fn look_again(&self) -> Result<(), Error> {
+        let (address, _) = look_for(&self.http, &self.addresses(), self.key).await?;
+        self.goes_by(address);
+        Ok(())
+    }
+
+    pub(crate) fn addresses(&self) -> Vec<String> {
+        self.addresses.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// From now on this address comes first.
+    fn goes_by(&self, address: String) {
+        let mut addresses = self.addresses.write().unwrap_or_else(PoisonError::into_inner);
+        addresses.retain(|other| *other != address);
+        addresses.insert(0, address);
+    }
+
+    /// Remembers what the hub itself says about where it is, for when it does not answer where it does now.
+    pub(crate) fn learn(&self, more: &[String]) {
+        let mut addresses = self.addresses.write().unwrap_or_else(PoisonError::into_inner);
+        let working = addresses[0].clone();
+        // The hub may not know every way that leads to it, so the others stay too.
+        let others: Vec<_> = addresses.drain(1..).filter(|address| !more.contains(address)).collect();
+        addresses.extend(more.iter().filter(|address| **address != working).cloned());
+        addresses.extend(others);
+        addresses.truncate(MOST);
     }
 
     pub fn info(&self) -> &HubInfo {
@@ -94,8 +141,9 @@ impl Hub {
         self.key
     }
 
-    pub fn address(&self) -> &str {
-        &self.addresses[0]
+    /// The address that worked last.
+    pub fn address(&self) -> String {
+        self.addresses.read().unwrap_or_else(PoisonError::into_inner)[0].clone()
     }
 
     pub async fn inspect(&self, link: &HubLink) -> Result<LinkDetails, Error> {
@@ -151,7 +199,34 @@ impl Hub {
     }
 
     async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
-        read(self.http.post(url(self.address(), path)).json(body).send().await?).await
+        read(self.http.post(url(&self.address(), path)).json(body).send().await?).await
+    }
+}
+
+/// Asks at all addresses at once, and takes the first where the hub answers.
+async fn ask(http: &Client, addresses: &[String]) -> Result<(String, HubInfo), Error> {
+    let attempts = addresses.iter().map(|address| {
+        let request = http.get(url(address, "/hub"));
+        async move { Ok((address.clone(), read::<HubInfo>(request.send().await?).await?)) }.boxed()
+    });
+    if addresses.is_empty() {
+        return Err(Error::Unreachable);
+    }
+    select_ok(attempts).await.map(|(answer, _)| answer)
+}
+
+/// The same, and if that takes a while or fails, the hub may have a new address on this network.
+async fn look_for(http: &Client, addresses: &[String], key: HubKey) -> Result<(String, HubInfo), Error> {
+    let around = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let addresses = nearby::whereabouts(key, PATIENCE).await.ok_or(Error::Unreachable)?;
+        ask(http, &addresses).await
+    };
+    // What went wrong where the hub should be says more than that nobody else saw it.
+    match select(pin!(ask(http, addresses)), pin!(around)).await {
+        Either::Left((Ok(answer), _)) | Either::Right((Ok(answer), _)) => Ok(answer),
+        Either::Left((Err(error), around)) => around.await.map_err(|_| error),
+        Either::Right((Err(_), asked)) => asked.await,
     }
 }
 

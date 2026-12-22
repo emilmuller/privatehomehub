@@ -1,6 +1,7 @@
 //! Everything an app needs to talk to a hub, without any user interface.
 //!
-//! 1. Reach a hub with [`Hub::find`] (someone typed an address) or [`Hub::from_link`] (someone opened a link).
+//! 1. Reach a hub with [`nearby`] (it is on the same network), [`Hub::from_link`] (someone opened a link) or
+//!    [`Hub::find`] (someone typed an address).
 //! 2. Get a [`Session`] with [`Hub::sign_in`] or [`Hub::sign_up`].
 //! 3. Store [`Session::save`] in the system's credential store and bring it back with [`Session::restore`].
 //!
@@ -16,6 +17,7 @@ mod error;
 mod events;
 mod files;
 mod hub;
+mod nearby;
 mod screens;
 mod session;
 
@@ -26,6 +28,7 @@ pub use chats::{Chats, HubPost};
 pub use error::Error;
 pub use files::Progress;
 pub use hub::{Hub, KnownHub, SignUp};
+pub use nearby::nearby;
 pub use hub_messenger as messenger;
 pub use hub_protocol as protocol;
 pub use session::{SavedSession, Session};

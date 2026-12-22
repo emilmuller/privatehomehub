@@ -5219,6 +5219,7 @@ dependencies = [
  "hub-protocol",
  "hub-tls",
  "jiff 1.1.1",
+ "mdns-sd",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -5226,6 +5227,8 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "windows 0.62.2",
+ "windows-collections 0.3.2",
 ]
 
 [[package]]
@@ -5547,10 +5550,11 @@ dependencies = [
  "hub-tls",
  "hub-vault",
  "hub-web",
- "if-addrs",
+ "if-addrs 0.16.0",
  "image",
  "interprocess",
  "jiff 1.1.1",
+ "mdns-sd",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -5939,6 +5943,16 @@ checksum = "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
+]
+
+[[package]]
+name = "if-addrs"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0a05c691e1fae256cf7013d99dad472dc52d5543322761f83ec8d47eab40d2b"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7067,6 +7081,21 @@ checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
 dependencies = [
  "cfg-if",
  "digest 0.11.3",
+]
+
+[[package]]
+name = "mdns-sd"
+version = "0.23.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f8b7c8adf0f20ef79dcd97e3d53ef9b733ed47496611a9abbccd2f8fd4eeaef"
+dependencies = [
+ "fastrand",
+ "flume",
+ "if-addrs 0.15.0",
+ "log",
+ "mio",
+ "socket-pktinfo",
+ "socket2",
 ]
 
 [[package]]
@@ -10742,6 +10771,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eeb7109d23f319619d4cc0de5464613c8b7b1a09db2774a58101459cf6be2f10"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "socket-pktinfo"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ebed71a43801aa9e62b6d9a28c5b22802537920532af04b57138973e82961d26"
+dependencies = [
+ "libc",
+ "socket2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

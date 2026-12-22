@@ -117,6 +117,9 @@ pub struct Me {
     pub person: Person,
     pub device_id: Uuid,
     pub hub: HubInfo,
+    /// Where else the hub can be reached, best first.
+    #[serde(default)]
+    pub addresses: Vec<String>,
 }
 
 /// Somebody the hub knows about. Having an account is optional.

@@ -86,7 +86,7 @@ impl Session {
     pub fn save(&self) -> SavedSession {
         let inner = &self.0;
         SavedSession {
-            addresses: inner.hub.addresses.iter().take(6).cloned().collect(),
+            addresses: inner.hub.addresses(),
             hub_key: inner.hub.key,
             username: inner.username.clone(),
             device_key: inner.device_key.as_bytes().to_vec().into(),
@@ -126,7 +126,9 @@ impl Session {
     }
 
     pub async fn me(&self) -> Result<Me, Error> {
-        self.get("/me").await
+        let me: Me = self.get("/me").await?;
+        self.hub().learn(&me.addresses);
+        Ok(me)
     }
 
     pub async fn sign_out(&self) -> Result<(), Error> {
@@ -227,7 +229,7 @@ impl Session {
 
     fn signed(&self, method: Method, path: &str) -> RequestBuilder {
         let Inner { hub, token, device_key, .. } = &*self.0;
-        let url = url(hub.address(), path);
+        let url = url(&hub.address(), path);
         // The signature covers the address without the query.
         let signed_url = url.split_once('?').map_or(url.as_str(), |(address, _)| address);
         let proof = device_key.sign(method.as_str(), signed_url, token, &self.nonce());

@@ -26,5 +26,12 @@ tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
+[target.'cfg(not(windows))'.dependencies]
+mdns-sd.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Devices_Enumeration"] }
+windows-collections.workspace = true
+
 [lints]
 workspace = true
