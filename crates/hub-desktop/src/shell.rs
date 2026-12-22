@@ -19,6 +19,7 @@ pub const SECTIONS: &[Section] = &[
     hub_chat_ui::ASSISTANT,
     hub_calendar_ui::CALENDAR,
     hub_files_ui::PHOTOS,
+    hub_files_ui::FILES,
     pages::PEOPLE,
     pages::DEVICES,
     hub_apps_ui::CONNECTED_APPS,

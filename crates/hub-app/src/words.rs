@@ -69,7 +69,7 @@ pub fn until(moment: Timestamp) -> String {
 pub fn size(bytes: i64) -> String {
     let megabytes = bytes as f64 / 1_000_000.0;
     match megabytes {
-        ..1.0 => "less than 1 MB".into(),
+        ..1.0 => format!("{:.0} KB", (megabytes * 1000.0).ceil()),
         1.0..1000.0 => format!("{megabytes:.0} MB"),
         _ => format!("{:.1} GB", megabytes / 1000.0),
     }
@@ -78,6 +78,14 @@ pub fn size(bytes: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes_are_short() {
+        assert_eq!(size(0), "0 KB");
+        assert_eq!(size(12), "1 KB");
+        assert_eq!(size(48_200_000), "48 MB");
+        assert_eq!(size(1_300_000_000), "1.3 GB");
+    }
 
     #[test]
     fn time_reads_like_people_talk() {

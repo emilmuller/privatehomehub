@@ -322,8 +322,10 @@ async fn changes_to_files_are_heard() {
     emil.create_folder(&folder(Space::Private, "Presents")).await.unwrap();
     assert!(!hears(&mut annas, "files").await);
 
-    let shared = emil.create_folder(&folder(Space::Household, "Recipes")).await.unwrap();
+    let long = "A very long name ".repeat(12) + ".pdf";
+    let shared = emil.create_folder(&folder(Space::Household, &long)).await.unwrap();
     assert!(hears(&mut annas, "files").await);
+    assert_eq!(shared.name, long);
     emil.add_comment(shared.id, "Soup is missing").await.unwrap();
     assert!(hears(&mut annas, "talk").await);
     emil.create_album(&NewAlbum { space: Space::Household, name: "Summer".into() }).await.unwrap();

@@ -13,7 +13,8 @@ use gpui_kit::component::time_field::{HourCycle, TimePrecision};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, Entity, Font, FontWeight, Hsla,
-    Pixels, Role, SharedString, SpringAnimation, StyleRefinement, TextRun, Toggled, Window, div, px, transparent_black,
+    Pixels, Point, Role, SharedString, SpringAnimation, StyleRefinement, TextRun, Toggled, Window, anchored, deferred,
+    div, px, transparent_black,
 };
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -174,6 +175,45 @@ pub fn menu(
         None,
         Some(Rc::new(on_pick)),
     ))
+}
+
+/// The same list at some place on the window, for a right click. `on_close` is called when it should go away, also after
+/// something was picked.
+pub fn menu_at(
+    place: Point<Pixels>,
+    options: &[Picked],
+    on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let (on_pick, on_close) = (Rc::new(on_pick), Rc::new(on_close));
+    let rows = options.iter().enumerate().map(|(index, option)| {
+        let (on_pick, on_close) = (on_pick.clone(), on_close.clone());
+        menu_row(("option", index), option, false, &style).on_click(move |_, window, cx| {
+            on_close(window, cx);
+            on_pick(index, window, cx);
+        })
+    });
+    let list = div()
+        .id("menu-at")
+        .role(Role::Menu)
+        .occlude()
+        .flex()
+        .flex_col()
+        .min_w(px(210.))
+        .p(px(5.))
+        .rounded(MENU_RADIUS)
+        .bg(c.flyout)
+        .border_1()
+        .border_color(c.card_border)
+        .shadow_lg()
+        .children(rows.collect::<Vec<_>>())
+        .on_mouse_down_out(move |_, window, cx| on_close(window, cx));
+    deferred(anchored().position(place).snap_to_window_with_margin(px(8.)).child(list))
+        .with_priority(2)
+        .into_any_element()
 }
 
 fn options_list(
