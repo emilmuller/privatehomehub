@@ -61,6 +61,10 @@ impl Engine {
         &self.admin
     }
 
+    pub fn snapshots(&self) -> crate::Snapshots {
+        crate::Snapshots { admin: self.admin.clone(), data: self.data.clone() }
+    }
+
     /// Stops PostgreSQL if this process started it.
     pub async fn stop(self) -> anyhow::Result<()> {
         if self.started_here {
@@ -112,6 +116,7 @@ impl Engine {
         let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port();
         // track_activities would show statements to everyone with the same role. The AIs of all people share the one of
         // the home database, and a statement can contain something private.
+        // wal_keep_size makes sure that the changes made during a snapshot are still there at its end.
         let config = format!(
             "listen_addresses = '127.0.0.1'\n\
              port = {port}\n\
@@ -119,6 +124,7 @@ impl Engine {
              max_connections = 200\n\
              track_activities = off\n\
              shared_buffers = '256MB'\n\
+             wal_keep_size = '256MB'\n\
              password_encryption = 'scram-sha-256'\n"
         );
         fs::write(self.data.join("hub.conf"), config)?;

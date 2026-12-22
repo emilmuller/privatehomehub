@@ -52,7 +52,10 @@ impl Files {
                 .execute(&mut *tx)
                 .await;
             match deleted {
-                Ok(done) if done.rows_affected() == 1 => tx.commit().await?,
+                Ok(done) if done.rows_affected() == 1 => {
+                    sqlx::query("insert into deleted_blobs (id) values ($1)").bind(&blob).execute(&mut *tx).await?;
+                    tx.commit().await?;
+                }
                 Ok(_) => continue,
                 Err(sqlx::Error::Database(error)) if error.is_foreign_key_violation() => continue,
                 Err(error) => return Err(error.into()),

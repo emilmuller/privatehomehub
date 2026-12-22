@@ -4,7 +4,6 @@
 //! ```text
 //! packs/<name>      sealed files one after another, then the sealed index and its length
 //! index/<name>      the same index, always quick to read
-//! catalogue/<name>  copies of the databases, always quick to read
 //! ```
 //!
 //! The index is written after its bundle, so an index never promises what is not there.
@@ -177,6 +176,10 @@ impl Archive {
         self.known.contains_key(id)
     }
 
+    pub fn files(&self) -> usize {
+        self.known.len()
+    }
+
     /// Bytes stored, for the cost estimate.
     pub fn bytes(&self) -> u64 {
         self.packs.values().map(Index::len).sum()
@@ -286,26 +289,6 @@ impl Archive {
         self.cold.write(&format!("packs/{name}"), len, content).await?;
         self.quick.write(&format!("index/{name}"), sealed_index.len() as u64, once(sealed_index)).await?;
         Ok(name)
-    }
-
-    /// Stores a copy of the databases. Without it, the archive has files but no names.
-    pub async fn put_catalogue(&self, name: &str, content: &[u8]) -> Result<()> {
-        let sealed = seal_small(&self.key, content)?;
-        self.quick.write(&catalogue(name)?, sealed.len() as u64, once(sealed)).await
-    }
-
-    pub async fn catalogues(&self) -> Result<Vec<String>> {
-        let mut names: Vec<_> = self.quick.list("catalogue/").await?.into_iter().map(|(name, _)| name).collect();
-        names.sort();
-        Ok(names)
-    }
-
-    pub async fn catalogue(&self, name: &str) -> Result<Vec<u8>> {
-        open_small(&self.key, &self.quick.read_all(&catalogue(name)?).await?)
-    }
-
-    pub async fn delete_catalogue(&self, name: &str) -> Result<()> {
-        self.quick.delete(&catalogue(name)?).await
     }
 
     // Getting files back
@@ -448,11 +431,4 @@ impl Archive {
 
 fn once(bytes: Vec<u8>) -> ByteStream {
     futures::stream::iter([Ok(Bytes::from(bytes))]).boxed()
-}
-
-fn catalogue(name: &str) -> Result<String> {
-    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
-        return Err(Error::Refused("catalogue names may only have letters, digits, - and _".into()));
-    }
-    Ok(format!("catalogue/{name}"))
 }

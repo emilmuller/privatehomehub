@@ -50,8 +50,17 @@ impl Secrets {
 
     /// Opens the keys that all stored files are sealed with. Without it, they are lost.
     pub fn files_key(&self) -> anyhow::Result<Key> {
-        let secret = self.get("files", || Ok(Key::generate()?.as_bytes().to_vec()))?;
-        Ok(Key::from_bytes(secret.as_slice().try_into().context("secrets/files is damaged")?))
+        self.key("files")
+    }
+
+    /// Opens all backups. The owner also has it on paper, as the recovery key.
+    pub fn backup_key(&self) -> anyhow::Result<Key> {
+        self.key("backup")
+    }
+
+    fn key(&self, name: &str) -> anyhow::Result<Key> {
+        let secret = self.get(name, || Ok(Key::generate()?.as_bytes().to_vec()))?;
+        Ok(Key::from_bytes(secret.as_slice().try_into().with_context(|| format!("secrets/{name} is damaged"))?))
     }
 
     fn get(&self, name: &str, create: impl FnOnce() -> anyhow::Result<Vec<u8>>) -> anyhow::Result<Vec<u8>> {

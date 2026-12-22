@@ -203,23 +203,7 @@ impl Store {
 
     /// Reads part of a file, for example to play a video from the middle.
     pub async fn read(&self, id: &BlobId, key: &Key, range: Range<u64>) -> Result<ByteStream> {
-        let len = self.len(id).await?;
-        let range = range.start.min(len)..range.end.min(len);
-        if range.is_empty() {
-            return Ok(futures::stream::empty().boxed());
-        }
-        let path = path(id);
-        let header: Vec<u8> = self
-            .place
-            .read(&path, 0..seal::HEADER)
-            .await?
-            .try_fold(Vec::new(), |mut all, bytes| async move {
-                all.extend_from_slice(&bytes);
-                Ok(all)
-            })
-            .await?;
-        let sealed = self.place.read(&path, seal::sealed_range(len, &range)).await?;
-        seal::unseal(key, &header, len, range, sealed)
+        read_sealed(&self.place, &path(id), key, self.len(id).await?, range).await
     }
 
     pub async fn contains(&self, id: &BlobId) -> Result<bool> {
@@ -274,7 +258,8 @@ impl Store {
         self.place.write(&path(id), len, sealed).await
     }
 
-    pub(crate) async fn sealed_len(&self, id: &BlobId) -> Result<u64> {
+    /// How much space a file takes here.
+    pub async fn sealed_len(&self, id: &BlobId) -> Result<u64> {
         self.place.size(&path(id)).await?.ok_or(Error::NotFound(*id))
     }
 
@@ -288,6 +273,24 @@ impl Store {
     pub(crate) async fn put_sealed(&self, id: &BlobId, len: u64, sealed: ByteStream) -> Result<()> {
         self.place.write(&path(id), len, verified(sealed, *id)).await
     }
+}
+
+/// Opens part of a sealed file that has `len` bytes without the seal.
+pub(crate) async fn read_sealed(
+    place: &Place,
+    path: &str,
+    key: &Key,
+    len: u64,
+    range: Range<u64>,
+) -> Result<ByteStream> {
+    let range = range.start.min(len)..range.end.min(len);
+    if range.is_empty() {
+        return Ok(futures::stream::empty().boxed());
+    }
+    let header = place.read(path, 0..seal::HEADER).await?;
+    let header: Vec<u8> = header.map_ok(|bytes| bytes.to_vec()).try_concat().await?;
+    let sealed = place.read(path, seal::sealed_range(len, &range)).await?;
+    seal::unseal(key, &header, len, range, sealed)
 }
 
 fn verified(mut stream: ByteStream, expected: BlobId) -> ByteStream {

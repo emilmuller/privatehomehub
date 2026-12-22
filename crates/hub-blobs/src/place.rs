@@ -1,5 +1,4 @@
 use std::{
-    fmt,
     ops::Range,
     path::{Path, PathBuf},
     time::Duration,
@@ -7,12 +6,12 @@ use std::{
 
 use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt, stream::BoxStream};
+use hub_protocol::PlaceConfig;
 use opendal::{
     ErrorKind, Operator,
     layers::{RetryLayer, TimeoutLayer},
     services,
 };
-use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
@@ -23,78 +22,6 @@ pub type ByteStream = BoxStream<'static, Result<Bytes>>;
 /// Half-written files wait here until they are complete.
 pub(crate) const PARTIAL: &str = ".partial";
 const PIECE: usize = 16 * 1024 * 1024;
-
-/// A place that can hold files.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum PlaceConfig {
-    /// A folder on a disk in the home.
-    Folder(Folder),
-    /// Amazon S3 or any service that speaks its protocol: Backblaze B2, Cloudflare R2,
-    /// Wasabi, Hetzner, MinIO and many more.
-    S3(S3),
-    /// For example a Hetzner Storage Box or a NAS.
-    WebDav(WebDav),
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Folder {
-    pub path: PathBuf,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct S3 {
-    /// Leave out for Amazon.
-    #[serde(default)]
-    pub endpoint: Option<String>,
-    pub region: String,
-    pub bucket: String,
-    /// A folder inside the bucket.
-    #[serde(default)]
-    pub prefix: String,
-    pub access_key_id: String,
-    pub secret_access_key: Secret,
-    /// For example `DEEP_ARCHIVE`. Leave out for the service's normal storage.
-    #[serde(default)]
-    pub storage_class: Option<String>,
-}
-
-impl S3 {
-    /// Whether files must be thawed for hours before they can be read.
-    pub fn is_frozen(&self) -> bool {
-        matches!(self.storage_class.as_deref(), Some("DEEP_ARCHIVE" | "GLACIER"))
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct WebDav {
-    pub url: String,
-    pub username: String,
-    pub password: Secret,
-    #[serde(default)]
-    pub prefix: String,
-}
-
-/// A password that does not end up in logs.
-#[derive(Clone, Serialize, Deserialize, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
-#[serde(transparent)]
-pub struct Secret(String);
-
-impl Secret {
-    pub fn new(secret: impl Into<String>) -> Self {
-        Self(secret.into())
-    }
-
-    pub(crate) fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Debug for Secret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("hidden")
-    }
-}
 
 /// How the files in a place will be used.
 #[derive(Clone, Copy, PartialEq, Eq)]

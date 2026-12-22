@@ -8,7 +8,9 @@ mod accounts;
 mod engine;
 mod install;
 mod provision;
+mod snapshot;
 
 pub use accounts::AccountDatabases;
 pub use engine::Engine;
 pub use provision::{Database, close_shared_databases, quote_name, quote_text};
+pub use snapshot::Snapshots;

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::Context;
 use hub_home::{Home, PrivateHomes, RestorePoints};
-use hub_postgres::{AccountDatabases, Database, Engine, close_shared_databases};
+use hub_postgres::{AccountDatabases, Database, Engine, Snapshots, close_shared_databases};
 use hub_vault::Vault;
 use sqlx::{
     PgPool,
@@ -81,6 +81,11 @@ impl Databases {
         let vault = Vault::open(vault.pool(admin), &default_hub_name()).await?;
         let home = Home::open(home.pool(admin), &restore_points).await?;
         Ok((vault, home, restore_points, files.pool(admin)))
+    }
+
+    /// `None` if they are in a PostgreSQL that is not the hub's own.
+    pub fn snapshots(&self) -> Option<Snapshots> {
+        self.engine.as_ref().map(Engine::snapshots)
     }
 
     pub async fn close(self) -> anyhow::Result<()> {

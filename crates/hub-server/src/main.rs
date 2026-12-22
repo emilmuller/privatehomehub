@@ -1,4 +1,7 @@
+use std::path::PathBuf;
+
 use clap::{Parser, Subcommand};
+use hub_protocol::{Folder, PlaceConfig};
 use hub_server::{Config, Hub, Maintenance};
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
@@ -19,6 +22,15 @@ enum Command {
     Run,
     /// Make a link to choose a new password for someone who forgot theirs.
     Recover { username: String },
+    /// Bring back a whole hub from a backup, into an empty data folder. Asks for the recovery key.
+    BringBack {
+        /// The folder of the backup.
+        #[arg(long, conflicts_with = "place", required_unless_present = "place")]
+        folder: Option<PathBuf>,
+        /// A file that describes another kind of place, the way "place" does when it is added as a backup.
+        #[arg(long)]
+        place: Option<PathBuf>,
+    },
     /// List, make or go back to restore points of the home database.
     RestorePoints {
         #[command(subcommand)]
@@ -46,6 +58,8 @@ async fn main() -> anyhow::Result<()> {
     let Arguments { config, command } = Arguments::parse();
     match command {
         None | Some(Command::Run) => run(&config).await,
+        // Not next to an existing hub like the other commands: there is none yet.
+        Some(Command::BringBack { folder, place }) => bring_back(&config, folder, place).await,
         Some(command) => {
             let maintenance = Maintenance::open(&config).await?;
             let result = maintain(&maintenance, command).await;
@@ -66,6 +80,20 @@ async fn run(config: &Config) -> anyhow::Result<()> {
     stop_signal().await?;
     tracing::info!("Stopping");
     hub.stop().await
+}
+
+async fn bring_back(config: &Config, folder: Option<PathBuf>, place: Option<PathBuf>) -> anyhow::Result<()> {
+    let place = match (folder, place) {
+        (Some(path), _) => PlaceConfig::Folder(Folder { path: std::path::absolute(path)? }),
+        (_, Some(file)) => serde_json::from_slice(&std::fs::read(file)?)?,
+        _ => unreachable!("one of them is required"),
+    };
+    println!("Recovery key:");
+    let mut key = String::new();
+    std::io::stdin().read_line(&mut key)?;
+    let made = hub_server::bring_back(config, place, &key).await?;
+    println!("Brought back the hub as it was at {made} UTC. Start it, and it fetches the files.");
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -92,7 +120,7 @@ async fn stop_signal() -> std::io::Result<()> {
 
 async fn maintain(maintenance: &Maintenance, command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Run => unreachable!("handled above"),
+        Command::Run | Command::BringBack { .. } => unreachable!("handled above"),
         Command::Recover { username } => {
             println!(
                 "Open this link in Private Home Hub within 24 hours to choose a new password:\n\n{}",

@@ -13,6 +13,7 @@ default-members = [
     "crates/hub-calendar",
     "crates/hub-blobs",
     "crates/hub-files",
+    "crates/hub-backup",
     "crates/hub-vision",
     "crates/hub-web",
     "crates/hub-ai",
@@ -38,6 +39,7 @@ hub-vault = { path = "crates/hub-vault" }
 hub-home = { path = "crates/hub-home" }
 hub-blobs = { path = "crates/hub-blobs" }
 hub-files = { path = "crates/hub-files" }
+hub-backup = { path = "crates/hub-backup" }
 hub-vision = { path = "crates/hub-vision" }
 hub-web = { path = "crates/hub-web" }
 hub-ai = { path = "crates/hub-ai" }

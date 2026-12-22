@@ -1,0 +1,115 @@
+//! Copies a hub to another disk, loses it, and brings it back.
+
+mod common;
+
+use std::{path::Path, time::Duration};
+
+use common::{TestHub, family, refusal};
+use hub_client::{
+    Session,
+    protocol::{BackupOverview, Folder, NewBackup, NewFolder, PlaceConfig, ProblemCode, Space},
+};
+use hub_server::{Config, Hub};
+
+async fn finished(owner: &Session) -> BackupOverview {
+    for _ in 0..300 {
+        let overview = owner.backups().await.unwrap();
+        if !overview.running {
+            return overview;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the backup does not finish");
+}
+
+fn blobs(folder: &Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else { return vec![] };
+    entries
+        .flat_map(|entry| {
+            let path = entry.unwrap().path();
+            if path.is_dir() { blobs(&path) } else { vec![path] }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_hub_survives_the_loss_of_its_computer() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for (n, space) in [Space::Household, Space::Private, Space::Private].into_iter().enumerate() {
+        let path = device.path().join(format!("{n}.txt"));
+        std::fs::write(&path, format!("content {n} ").repeat(50_000)).unwrap();
+        files.push(anna.upload(&path, space, None, |_| ()).await.unwrap());
+    }
+
+    let disk = tempfile::tempdir().unwrap();
+    let place = |path: &Path| PlaceConfig::Folder(Folder { path: path.into() });
+    let new = |path: &Path| NewBackup { name: "Second disk".into(), place: place(path) };
+    assert_eq!(refusal(anna.add_backup(&new(disk.path())).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(anna.recovery_key().await.unwrap_err()), ProblemCode::NotAllowed);
+    assert!(emil.add_backup(&new(&hub.folder.path().join("files"))).await.is_err());
+    let backup = emil.add_backup(&new(disk.path())).await.unwrap();
+    let overview = finished(&emil).await;
+    assert_eq!((overview.files, overview.lost, overview.backups[0].state.files), (3, 0, 3));
+    assert_eq!(overview.backups[0].state.problem, None);
+    assert!(overview.backups[0].state.databases_at.is_some());
+    let names = emil.backup_offers().await.unwrap();
+    assert_eq!(names[0].id, "home");
+
+    // A file that vanishes at home comes back. One that was deleted on purpose also leaves the backup.
+    let here = blobs(&hub.folder.path().join("files/blobs"));
+    assert_eq!(here.len(), 3);
+    std::fs::remove_file(&here[0]).unwrap();
+    anna.move_to_trash(files[2].id).await.unwrap();
+    anna.erase(files[2].id).await.unwrap();
+    emil.run_backups().await.unwrap();
+    let overview = finished(&emil).await;
+    assert_eq!((overview.files, overview.lost, overview.backups[0].state.files), (2, 0, 2));
+    assert_eq!(blobs(&hub.folder.path().join("files/blobs")).len(), 2);
+    assert_eq!(blobs(&disk.path().join("blobs")).len(), 2);
+
+    // An empty folder in place of the disk is not a disk that has lost everything.
+    let away = tempfile::tempdir().unwrap();
+    std::fs::rename(disk.path(), away.path().join("disk")).unwrap();
+    std::fs::create_dir(disk.path()).unwrap();
+    emil.run_backups().await.unwrap();
+    let overview = finished(&emil).await;
+    assert_eq!(overview.backups[0].state.problem.as_deref(), Some("The disk is not connected"));
+    assert_eq!(std::fs::read_dir(disk.path()).unwrap().count(), 0);
+    let disk = away.path().join("disk");
+
+    // Databases are small once compressed, so copying them often is no burden.
+    let snapshots = blobs(&disk.join("catalogue"));
+    let sizes: Vec<u64> = snapshots.iter().map(|path| path.metadata().unwrap().len()).collect();
+    assert!(!sizes.is_empty() && sizes.iter().all(|size| *size < 30_000_000), "{sizes:?}");
+
+    // The computer is gone. What is left is the disk, which has another name now, and a piece of paper.
+    let key = emil.recovery_key().await.unwrap().key;
+    let (hub_key, saved) = (hub.running.key, anna.save());
+    let address = hub.running.address;
+    let TestHub { config, running, folder } = hub;
+    running.stop().await.unwrap();
+    drop(folder);
+    let new_computer = tempfile::tempdir().unwrap();
+    let config = Config { data: Some(new_computer.path().join("hub")), listen: address, ..config };
+    let wrong = "0000-".repeat(14);
+    assert!(hub_server::bring_back(&config, place(&disk), &wrong).await.is_err());
+    hub_server::bring_back(&config, place(&disk), key.expose()).await.unwrap();
+    assert!(hub_server::bring_back(&config, place(&disk), key.expose()).await.is_err());
+
+    // Everyone's apps find the same hub, still signed in, and all files are there.
+    let running = Hub::start(&config).await.unwrap();
+    assert_eq!(running.key, hub_key);
+    let anna = Session::restore(saved).await.unwrap();
+    let overview = finished(&emil).await;
+    assert_eq!((overview.files, overview.lost), (2, 0));
+    assert_eq!(overview.backups[0].id, backup.id);
+    assert_eq!(overview.backups[0].state.problem, None);
+    let content = anna.content(files[1].id, 0..u64::MAX).await.unwrap();
+    assert_eq!(content, "content 1 ".repeat(50_000).as_bytes());
+    let folder = NewFolder { space: Space::Private, parent: None, name: "New".into() };
+    anna.create_folder(&folder).await.unwrap();
+    running.stop().await.unwrap();
+}

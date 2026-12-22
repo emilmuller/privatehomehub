@@ -14,6 +14,7 @@ use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
 use hub_agent::Agents;
+use hub_backup::Backups;
 use hub_blobs::{Folder, PlaceConfig, Store};
 use hub_calendar::Calendars;
 use hub_files::Files;
@@ -46,6 +47,7 @@ pub struct Hub {
     file_work: JoinHandle<()>,
     agents: Agents,
     ai_work: JoinHandle<()>,
+    backup_work: JoinHandle<()>,
     databases: Databases,
 }
 
@@ -93,6 +95,7 @@ impl Hub {
             only_public_web: !config.allow_local_web,
         })?;
         let accounts = databases.vault.owners().await?;
+        let backups = Backups::open(data, files.clone(), databases.snapshots(), secrets.backup_key()?)?;
 
         let app = App {
             gate: Gate::new(databases.vault.clone()),
@@ -100,6 +103,7 @@ impl Hub {
             home: databases.home.clone(),
             restore_points: databases.restore_points.clone(),
             files: files.clone(),
+            backups: backups.clone(),
             calendars: Calendars::new(databases.home.clone(), databases.private_homes.clone()),
             agents: agents.clone(),
             passwords: Arc::new(passwords),
@@ -124,6 +128,7 @@ impl Hub {
             file_work: tokio::spawn(files.work()),
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
             agents,
+            backup_work: tokio::spawn(backups.work()),
             databases,
         })
     }
@@ -140,6 +145,7 @@ impl Hub {
         self.ai_work.abort();
         // First, because the apps keep a stream of events open for as long as it runs.
         self.agents.stop().await;
+        self.backup_work.abort();
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?;
         self.databases.close().await?;
@@ -186,6 +192,12 @@ async fn automatic_restore_points(shared: RestorePoints, private: PrivateHomes) 
             }
         }
     }
+}
+
+/// Fills an empty data folder from a backup. Returns when the backup was made.
+pub async fn bring_back(config: &Config, place: PlaceConfig, recovery_key: &str) -> anyhow::Result<String> {
+    let key = recovery_key.trim().parse().context("the recovery key is not right")?;
+    hub_backup::recover(&config.data()?, place, key).await
 }
 
 /// Things to do on the hub's own computer, next to the running server or without it.

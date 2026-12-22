@@ -17,6 +17,7 @@ axum-server.workspace = true
 clap.workspace = true
 dirs.workspace = true
 gethostname.workspace = true
+hub-backup.workspace = true
 hub-blobs.workspace = true
 hub-calendar.workspace = true
 hub-agent.workspace = true

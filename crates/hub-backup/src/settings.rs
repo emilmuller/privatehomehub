@@ -1,0 +1,103 @@
+use std::{fs, io::Write, path::Path};
+
+use anyhow::{Context, ensure};
+use hub_protocol::{Backup, BackupState, PlaceConfig};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// In the folder with the hub's secrets, because it holds the logins of storage services. It is part of the snapshots,
+/// so a hub that is brought back knows its other places.
+const FILE: &str = "secrets/backups.json";
+/// Lies in the folder of a backup. A disk that is not connected must not be mistaken for an empty one.
+const MARK: &str = "private-home-hub-backup";
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub targets: Vec<Target>,
+    /// Files that are broken at home and in every place that is quick to read.
+    pub lost: u64,
+    /// The last day, counted from 1970, on which some of the files were read to see if they are still good.
+    pub checked_on: i64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Target {
+    pub id: Uuid,
+    pub name: String,
+    pub place: PlaceConfig,
+    #[serde(default)]
+    pub state: BackupState,
+    /// The files the last snapshot knows about.
+    #[serde(default)]
+    pub revision: String,
+    /// The owner agreed to pay for getting lost files out of this frozen place.
+    #[serde(default)]
+    pub bring_back: bool,
+}
+
+impl Settings {
+    pub fn load(data: &Path) -> anyhow::Result<Self> {
+        let path = data.join(FILE);
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        serde_json::from_slice(&fs::read(&path)?).with_context(|| format!("{} is damaged", path.display()))
+    }
+
+    pub fn save(&self, data: &Path) -> anyhow::Result<()> {
+        let path = data.join(FILE);
+        let folder = path.parent().context("the file is in a folder")?;
+        // Appears complete or not at all, and only for the hub's own user.
+        let mut file = tempfile::NamedTempFile::new_in(folder)?;
+        file.write_all(&serde_json::to_vec_pretty(self)?)?;
+        file.as_file().sync_all()?;
+        file.persist(&path)?;
+        Ok(())
+    }
+}
+
+impl Target {
+    pub fn new(name: String, place: PlaceConfig) -> Self {
+        Self {
+            id: Uuid::now_v7(),
+            name,
+            place,
+            state: BackupState::default(),
+            revision: String::new(),
+            bring_back: false,
+        }
+    }
+
+    pub fn show(&self) -> Backup {
+        Backup {
+            id: self.id,
+            name: self.name.clone(),
+            place: self.place.to_string(),
+            frozen: self.place.is_frozen(),
+            state: self.state.clone(),
+        }
+    }
+
+    /// Marks a folder as the place of this backup.
+    pub async fn claim(&self) -> anyhow::Result<()> {
+        if let PlaceConfig::Folder(folder) = &self.place {
+            tokio::fs::write(folder.path.join(MARK), self.id.to_string()).await?;
+        }
+        Ok(())
+    }
+
+    pub fn ensure_connected(&self) -> anyhow::Result<()> {
+        if let PlaceConfig::Folder(folder) = &self.place {
+            let mark = mark(&folder.path);
+            ensure!(mark.is_some(), "The disk is not connected");
+            ensure!(mark == Some(self.id), "There is another backup in this folder now");
+        }
+        Ok(())
+    }
+}
+
+/// Which backup a folder belongs to.
+pub fn mark(folder: &Path) -> Option<Uuid> {
+    fs::read_to_string(folder.join(MARK)).ok()?.trim().parse().ok()
+}

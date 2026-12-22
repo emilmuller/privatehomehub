@@ -15,6 +15,8 @@ flowchart LR
     server[hub-server] --> web[hub-web]
     server --> tls
     server --> files[hub-files]
+    server --> backup[hub-backup]
+    backup --> files
     files --> blobs[hub-blobs]
     server --> calendar[hub-calendar]
     calendar --> dates[hub-dates]
@@ -45,6 +47,7 @@ flowchart LR
 | `hub-files` | Folders, photos, albums, tags, uploads and previews, and who may see them |
 | `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading dates in plain English. No I/O. |
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
+| `hub-backup` | Copies the whole hub to other places, repairs damaged files from them, and brings a hub back |
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
 | `hub-ai` | One way to talk to every AI model: Claude, OpenAI and models at home. Knows nothing about people or data. |
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
@@ -153,6 +156,16 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 **Web.** Only addresses on the public internet can be opened, checked after the name was looked up and at every redirect. Otherwise a web page could send the AI to the router.
 
 **In chats of the family** the AI will be a visible member that people switch on or off per chat. There it works for the chat and not for a person: it gets books of its own and `home`, and no private database at all. With end-to-end encryption (OpenMLS) it is a member of the group with its own keys while it is switched on, and it cannot read what was written before.
+
+## Backups
+
+`hub-backup` copies everything to each place the owner adds. One place and the recovery key are enough to bring back the whole hub on a new computer (`homehub-server bring-back`), including accounts, permissions and private data. Apps stay signed in, because the hub keeps its identity.
+
+- Places that are quick to read (a disk, S3, WebDAV) get whole files. Frozen ones (Amazon Deep Archive) get bundles, because every object and every early deletion costs money there.
+- A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, and within the hour when files were added or deleted. The last thing a run stores is the snapshot, so whatever it mentions is there.
+- Every file is read once a month. What is damaged or missing at home is repaired from any quick place, and the other way round. Bringing back a hub uses the same path: its files are simply missing. Taking files out of a frozen place costs money, so the owner has to ask for it.
+- A file is only removed from a place if `files` says it was deleted on purpose. A folder without the mark of its backup counts as a disk that is not connected, not as an empty one.
+- With a PostgreSQL that is not the hub's own (`DATABASE_URL`), snapshots only hold the secrets. Its owner has to back it up.
 
 ## Security
 

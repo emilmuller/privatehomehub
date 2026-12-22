@@ -13,6 +13,7 @@ mod media;
 mod routes;
 mod search;
 mod sweep;
+mod upkeep;
 mod uploads;
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
@@ -26,6 +27,7 @@ use uuid::Uuid;
 pub use access::Viewer;
 pub use error::{FilesError, Result};
 pub use routes::router;
+pub use upkeep::Inventory;
 
 /// Everything about files. Cheap to clone.
 #[derive(Clone)]

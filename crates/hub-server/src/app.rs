@@ -7,6 +7,7 @@ use axum::{
     routing::get,
 };
 use hub_agent::Agents;
+use hub_backup::Backups;
 use hub_calendar::Calendars;
 use hub_crypto::password::PasswordServer;
 use hub_files::Files;
@@ -26,6 +27,7 @@ pub struct App {
     pub home: Home,
     pub restore_points: RestorePoints,
     pub files: Files,
+    pub backups: Backups,
     pub calendars: Calendars,
     pub agents: Agents,
     pub passwords: Arc<PasswordServer>,
@@ -77,6 +79,7 @@ pub fn router(app: App) -> Router {
         .route("/hub", get(hub_info))
         .merge(auth::router())
         .merge(manage::router())
+        .merge(hub_backup::router())
         .layer(DefaultBodyLimit::max(64 * 1024));
     Router::new()
         .nest("/v1", small_requests.merge(hub_files::router()).merge(hub_calendar::router()).merge(hub_agent::router()))

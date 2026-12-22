@@ -9,6 +9,7 @@
 //! * [`Store`]: whole files in one place. Used for main storage and for second copies.
 //! * [`Archive`]: bundles for places that are cheap to keep and expensive to read, such
 //!   as Amazon Deep Archive.
+//! * [`Catalogue`]: copies of the databases, next to the files in either kind of place.
 //! * [`cost`]: what a place costs per month and to restore from, before you choose it.
 //!
 //! A [`BlobId`] is the fingerprint of the *sealed* bytes. That way copying, checking,
@@ -20,6 +21,7 @@
 //! audiences that a file already exists would reveal what someone else keeps.
 
 mod archive;
+mod catalogue;
 pub mod cost;
 mod error;
 mod id;
@@ -30,9 +32,11 @@ mod store;
 mod thaw;
 
 pub use archive::{Archive, Candidate, Options, Report, RestorePlan, Tidied};
+pub use catalogue::Catalogue;
 pub use error::{Error, Result};
+pub use hub_protocol::{Folder, PlaceConfig, S3, Secret, WebDav};
 pub use id::BlobId;
 pub use key::Key;
-pub use place::{ByteStream, Folder, PlaceConfig, S3, Secret, WebDav};
+pub use place::ByteStream;
 pub use store::{Health, Store, Stored};
 pub use thaw::{Speed, Thaw};

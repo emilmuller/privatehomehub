@@ -1,0 +1,165 @@
+//! Places that hold files, and the copies a hub keeps there.
+
+use std::{fmt, path::PathBuf};
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// A place that can hold files.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PlaceConfig {
+    /// A folder on a disk in the home.
+    Folder(Folder),
+    /// Amazon S3 or any service that speaks its protocol: Backblaze B2, Cloudflare R2,
+    /// Wasabi, Hetzner, MinIO and many more.
+    S3(S3),
+    /// For example a Hetzner Storage Box or a NAS.
+    WebDav(WebDav),
+}
+
+impl PlaceConfig {
+    /// Whether files must be thawed for hours before they can be read.
+    pub fn is_frozen(&self) -> bool {
+        matches!(self, Self::S3(s3) if s3.is_frozen())
+    }
+}
+
+/// Says where it is, without anything secret.
+impl fmt::Display for PlaceConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Folder(folder) => folder.path.display().fmt(f),
+            Self::S3(s3) => {
+                write!(f, "{} at {} in {}", s3.bucket, s3.endpoint.as_deref().unwrap_or("Amazon"), s3.region)
+            }
+            Self::WebDav(dav) => dav.url.fmt(f),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Folder {
+    pub path: PathBuf,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct S3 {
+    /// Leave out for Amazon.
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    pub region: String,
+    pub bucket: String,
+    /// A folder inside the bucket.
+    #[serde(default)]
+    pub prefix: String,
+    pub access_key_id: String,
+    pub secret_access_key: Secret,
+    /// For example `DEEP_ARCHIVE`. Leave out for the service's normal storage.
+    #[serde(default)]
+    pub storage_class: Option<String>,
+}
+
+impl S3 {
+    /// Whether files must be thawed for hours before they can be read.
+    pub fn is_frozen(&self) -> bool {
+        matches!(self.storage_class.as_deref(), Some("DEEP_ARCHIVE" | "GLACIER"))
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WebDav {
+    pub url: String,
+    pub username: String,
+    pub password: Secret,
+    #[serde(default)]
+    pub prefix: String,
+}
+
+/// A password that does not end up in logs.
+#[derive(Clone, Serialize, Deserialize, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
+#[serde(transparent)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn new(secret: impl Into<String>) -> Self {
+        Self(secret.into())
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("hidden")
+    }
+}
+
+/// Where the hub should keep a copy of everything.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewBackup {
+    pub name: String,
+    pub place: PlaceConfig,
+}
+
+/// A copy of everything, and how it is doing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Backup {
+    pub id: Uuid,
+    pub name: String,
+    /// What to show about the place, without anything secret.
+    pub place: String,
+    /// Files come back only after hours and for a fee.
+    pub frozen: bool,
+    #[serde(flatten)]
+    pub state: BackupState,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackupState {
+    /// When everything was last found to be copied.
+    pub succeeded_at: Option<Timestamp>,
+    /// What went wrong since.
+    pub problem: Option<String>,
+    /// When names, accounts, calendars and all other databases were last copied.
+    pub databases_at: Option<Timestamp>,
+    pub files: u64,
+    pub bytes: u64,
+    /// Files that are too new for this place or still lack company for a bundle.
+    pub waiting: u64,
+}
+
+/// How the hub's own storage and all its copies are doing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BackupOverview {
+    pub running: bool,
+    pub files: u64,
+    pub bytes: u64,
+    /// Files that are damaged or missing at home and could not be repaired from any copy that is quick to read.
+    pub lost: u64,
+    pub backups: Vec<Backup>,
+}
+
+/// What keeping a copy in some place would cost.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Offer {
+    pub id: String,
+    pub name: String,
+    /// Such as USD.
+    pub currency: String,
+    pub per_month: f64,
+    /// Once.
+    pub first_upload: f64,
+    /// Once, if everything ever has to come back.
+    pub full_restore: f64,
+}
+
+/// Opens every backup of this hub. Whoever has it can read everything, so it belongs on paper and not in a mail.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecoveryKey {
+    pub key: Secret,
+}

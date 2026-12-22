@@ -143,14 +143,20 @@ async fn archive_story(place: &PlaceConfig, dir: &Path) {
     let again = archive.run(&main, &candidates, 10 * DAY).await.unwrap();
     assert_eq!(again.files, 0);
 
-    archive.put_catalogue("2027-01-01", b"names and albums").await.unwrap();
+    let names = dir.join("names");
+    std::fs::write(&names, b"names and albums").unwrap();
+    Catalogue::open(place, household.clone()).await.unwrap().put("2027-01-01", &names).await.unwrap();
 
     // The house burns down. All that is left is the recovery sheet and the archive.
     let sheet = household.reveal().parse::<Key>().unwrap();
     assert!(matches!(Archive::open(place, private.clone(), options.clone()).await, Err(Error::WrongKey)));
-    let mut archive = Archive::open(place, sheet, options).await.unwrap();
-    assert_eq!(archive.catalogues().await.unwrap(), ["2027-01-01"]);
-    assert_eq!(archive.catalogue("2027-01-01").await.unwrap(), b"names and albums");
+    let mut archive = Archive::open(place, sheet.clone(), options).await.unwrap();
+    let catalogue = Catalogue::open(place, sheet).await.unwrap();
+    assert_eq!(catalogue.names().await.unwrap(), ["2027-01-01"]);
+    catalogue.get("2027-01-01", &names).await.unwrap();
+    assert_eq!(std::fs::read(&names).unwrap(), b"names and albums");
+    let wrong = Catalogue::open(place, private.clone()).await.unwrap().get("2027-01-01", &names).await;
+    assert!(matches!(wrong, Err(Error::Unsealable)));
 
     let new = store(dir, "new home").await;
     let one = archive.plan_restore([candidates[4].id, candidates[9].id]);
