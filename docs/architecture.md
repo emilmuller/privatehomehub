@@ -69,6 +69,7 @@ flowchart LR
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
 | `hub-messenger` | One device's part in chats: encryption, what it remembers, keeping up. Used by apps and by the AI of the home. |
 | `hub-chat-ai` | The AI as a member of chats: its own keys and device, when it listens, what it says |
+| `hub-live` | Tells every open app what has changed, the moment it does |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
 | `hub-browser` | A browser without a window, for the AI: reads pages as text with numbers, clicks and types |
@@ -134,6 +135,42 @@ Rules:
 A restore point is a copy of the database inside PostgreSQL, made with `create database ... template`. Its label and date are stored as the comment of the copy, so there is no list that could disagree with it. Going back copies the restore point first and then swaps the names in one transaction. The replaced version becomes a restore point too.
 
 The hub makes one a day if something changed and keeps the last 14. It also makes one before the AI does something that is hard to undo and keeps the last 20 of those. Restore points made by people stay until somebody removes them.
+
+## Everything is live
+
+What one person changes is on everybody else's screen in the same moment. No feature has to build that for itself:
+
+1. **The hub notices.** Every table in `home` and in the private databases tells PostgreSQL's `NOTIFY` when it changes, also the tables the AI makes, so changes by hand, by a sync or by the AI count like any other. The topic is the name of the table. What is not in those databases calls `hub_live::Live::tell`.
+2. **Apps hear that something changed, not what.** `/live` sends the topics over one long answer (server-sent events). The app then asks for what it shows in the usual way. So there is one place that decides who may see what, and an app that missed something only has to ask again.
+3. **Screens follow topics.** `Loaded::follow(cx, &["entities"], ...)` fetches now and whenever one of the topics changes, and keeps showing the old answer until the new one is there.
+
+The same line of news tells the app whether the hub is there. The hub says something at least every 15 seconds. When it stays quiet for twice as long, `HubIs` becomes `Away`: the lights in the house go out, the title bar says so, and the app looks for the hub until it is back.
+
+## The desktop app
+
+**The look.** The window looks out on the home: the house, under the sky that is outside right now, at the place where the family lives. Sunrise, dusk, the moon and the season follow from the date and the coordinates, so it is summer in Sydney when it is winter in Oslo, and there is no snow in Singapore. Everything is drawn with vectors and gradients in `hub-ui/src/house`, so it is sharp at every size. Pages lie in front of it on glass. `hub-ui` holds the colours, sizes, fonts, controls and the movement. No other crate defines its own.
+
+**Movement** answers at once and never makes anybody wait. What follows the pointer is a spring, so that it can change its mind halfway. If the system is set to show no animations, there are none.
+
+**What it costs** counts as well, because the app is open all day. The picture is only drawn again when something in it moves, and the snow only falls while the window is the one in use. Two things to know about gpui: a view inside `.cached(...)` loses its window buttons on Windows, so only what lies below the title bar may be in one.
+
+**Several people on one computer** each have their own place in the app (`hub-desktop/src/remember.rs`), with their own device key and session, kept in the credential store of the system. Whoever changes to another person decides whether the first one stays signed in.
+
+**Where home is.** The owner says it once. It is kept in `home`, where the AI can read it, and `HomeLocation` has it for the app. To find an address, the hub asks Photon, which searches OpenStreetMap, and only while the owner is looking for it. If Photon doesn't answer, coordinates alone are enough.
+
+## Finding the hub
+
+Apps find the hub on the network by themselves. It says that it is there with DNS-SD over multicast DNS (`_privatehomehub._tcp`), the way printers do, and mentions only its key, not the name of the family. `--unlisted` keeps it quiet, and a hub that only listens on its own computer says nothing.
+
+Anybody on the network can claim to be a hub. That does no harm, because the app only talks to one that proves it holds the key, and signing in fails if it is not the hub that knows the password. When the known addresses stop answering, the app looks for the same key at a new one and remembers it.
+
+On Windows the app asks Windows for the hubs it knows of instead of listening itself, so that no question from the firewall comes up.
+
+## Keeping the hub running
+
+`homehub-background` is the hub without a window. `homehub-server start-by-itself on` starts it when the user signs in to the computer, and `homehub-server stop` asks the running one to stop properly, over a pipe that only the same user can open. `scripts/install.ps1` uses both to put a new version in place.
+
+Only one hub can use a data folder. If the last one was killed, the next one finds its PostgreSQL still running, stops it and starts its own.
 
 ## Files
 
