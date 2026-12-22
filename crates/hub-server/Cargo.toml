@@ -21,6 +21,7 @@ hub-backup.workspace = true
 hub-blobs.workspace = true
 hub-calendar.workspace = true
 hub-agent.workspace = true
+hub-apps.workspace = true
 hub-crypto.workspace = true
 hub-files.workspace = true
 hub-home.workspace = true
@@ -41,9 +42,12 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+aws-lc-rs.workspace = true
+data-encoding.workspace = true
 futures.workspace = true
 hub-client.workspace = true
 image.workspace = true
+reqwest = { workspace = true, features = ["form"] }
 tempfile.workspace = true
 
 [lints]

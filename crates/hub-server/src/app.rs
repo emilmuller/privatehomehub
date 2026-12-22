@@ -7,6 +7,7 @@ use axum::{
     routing::get,
 };
 use hub_agent::Agents;
+use hub_apps::Apps;
 use hub_backup::Backups;
 use hub_calendar::Calendars;
 use hub_crypto::password::PasswordServer;
@@ -14,7 +15,7 @@ use hub_files::Files;
 use hub_home::{Home, RestorePoints};
 use hub_protocol::{HubInfo, HubKey, HubLink, Me};
 use hub_vault::{SignedInDevice, Vault};
-use hub_web::{ApiError, Gate, add_nonce};
+use hub_web::{ApiError, Area, Gate, add_nonce};
 use tower_http::trace::TraceLayer;
 
 use crate::{auth, manage};
@@ -30,6 +31,7 @@ pub struct App {
     pub backups: Backups,
     pub calendars: Calendars,
     pub agents: Agents,
+    pub apps: Apps,
     pub passwords: Arc<PasswordServer>,
     pub logins: Arc<auth::Logins>,
     pub about: Arc<About>,
@@ -80,6 +82,7 @@ pub fn router(app: App) -> Router {
         .merge(auth::router())
         .merge(manage::router())
         .merge(hub_backup::router())
+        .merge(hub_apps::router())
         .layer(DefaultBodyLimit::max(64 * 1024));
     Router::new()
         .nest("/v1", small_requests.merge(hub_files::router()).merge(hub_calendar::router()).merge(hub_agent::router()))
@@ -87,6 +90,16 @@ pub fn router(app: App) -> Router {
         .layer(middleware::from_fn_with_state(app.gate.clone(), add_nonce))
         .layer(TraceLayer::new_for_http())
         .with_state(app)
+}
+
+/// What apps that somebody else made can be allowed to use. A feature that opens something for them adds its area here
+/// and its routes below.
+pub const AREAS: &[Area] = &[hub_calendar::AREA];
+
+/// The web interface for apps that somebody else made, behind a door of its own. None of the routes above are there.
+pub fn outside(app: App) -> Router {
+    let features = Router::new().merge(hub_calendar::outside_router());
+    hub_apps::outside(&app.apps, features).layer(TraceLayer::new_for_http()).with_state(app)
 }
 
 async fn hub_info(State(app): State<App>) -> Result<Json<HubInfo>, ApiError> {

@@ -7,6 +7,7 @@
 //! All futures need a tokio runtime.
 
 mod ai;
+mod apps;
 mod backups;
 mod calendar;
 mod error;

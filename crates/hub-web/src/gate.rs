@@ -49,6 +49,10 @@ impl Gate {
         Self(Arc::new(Inner { vault, started: Instant::now(), nonce_key, seen: Mutex::default() }))
     }
 
+    pub(crate) fn vault(&self) -> &Vault {
+        &self.0.vault
+    }
+
     fn nonce(&self, periods_ago: u64) -> Option<String> {
         let period = (self.0.started.elapsed().as_secs() / NONCE_PERIOD.as_secs()).checked_sub(periods_ago)?;
         Some(BASE64URL_NOPAD.encode(hmac::sign(&self.0.nonce_key, &period.to_be_bytes()).as_ref()))

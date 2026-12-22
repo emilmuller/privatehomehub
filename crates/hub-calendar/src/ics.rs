@@ -11,7 +11,7 @@ use calcard::{
     },
 };
 use hub_dates::{rule_days, tidy_rule, time_zone};
-use hub_protocol::calendar::{Calendar, EventDetails, EventStatus, Repeat, When};
+use hub_protocol::calendar::{EventDetails, EventStatus, Repeat, When};
 use jiff::{
     Timestamp, ToSpan,
     civil::{Date, DateTime, Time},
@@ -280,12 +280,13 @@ fn in_zone_of(row: &Row, stamp: Stamp) -> DateTime {
     }
 }
 
-pub fn write(calendar: &Calendar, rows: &[Row], viewer: &TimeZone) -> Result<String> {
+/// `rows` may come from several calendars.
+pub fn write(name: &str, rows: &[Row], viewer: &TimeZone) -> Result<String> {
     let mut root = ICalendarComponent::new(ICalendarComponentType::VCalendar);
     let text = |value: &str| ICalendarValue::Text(value.into());
     root.add_property(ICalendarProperty::Version, text("2.0"));
     root.add_property(ICalendarProperty::Prodid, text("-//Private Home Hub//EN"));
-    root.add_property(ICalendarProperty::Other("X-WR-CALNAME".into()), text(&calendar.details.name));
+    root.add_property(ICalendarProperty::Other("X-WR-CALNAME".into()), text(name));
 
     let names: HashMap<Uuid, String> = rows.iter().map(|row| (row.id, uid(row))).collect();
     let mut parts = vec![root];

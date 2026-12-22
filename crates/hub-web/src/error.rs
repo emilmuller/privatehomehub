@@ -8,9 +8,15 @@ use hub_home::HomeError;
 use hub_protocol::{NameError, Problem, ProblemCode};
 use hub_vault::VaultError;
 
+use crate::Permission;
+
 /// An error reply. Details of internal errors only go to the log.
 #[derive(Debug)]
-pub struct ApiError(pub Problem);
+pub struct ApiError {
+    pub problem: Problem,
+    /// What an app from elsewhere would have to be allowed.
+    missing: Option<Permission>,
+}
 
 pub type Result<T> = std::result::Result<T, ApiError>;
 
@@ -26,7 +32,7 @@ impl ApiError {
             ProblemCode::BadRequest => StatusCode::BAD_REQUEST,
             ProblemCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        Self(Problem { status: status.as_u16(), code, title: title.into() })
+        Self { problem: Problem { status: status.as_u16(), code, title: title.into() }, missing: None }
     }
 
     pub fn bad_request(title: impl Into<String>) -> Self {
@@ -37,6 +43,12 @@ impl ApiError {
         Self::new(ProblemCode::NotFound, "Not found")
     }
 
+    /// An app from elsewhere was not allowed this by its person.
+    pub fn app_may_not(missing: Permission) -> Self {
+        let title = format!("This app is not allowed to do that. Its owner can allow it: {missing}");
+        Self { missing: Some(missing), ..Self::new(ProblemCode::NotAllowed, title) }
+    }
+
     pub fn internal(error: impl std::fmt::Display) -> Self {
         tracing::error!("{error}");
         Self::new(ProblemCode::Internal, "Something went wrong on the hub")
@@ -45,9 +57,12 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let status = StatusCode::from_u16(self.0.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        let mut response = (status, Json(self.0)).into_response();
+        let status = StatusCode::from_u16(self.problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let mut response = (status, Json(self.problem)).into_response();
         response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/problem+json"));
+        if let Some(missing) = self.missing {
+            response.extensions_mut().insert(missing);
+        }
         response
     }
 }

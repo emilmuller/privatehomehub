@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Connect {{name}}</title>
+<style nonce="{{nonce}}">
+  :root {
+    --text: #1d2233; --quiet: #5a6178; --card: #ffffffd9; --edge: #ffffffb3; --line: #1d223317; --accent: #2f6fde;
+    --cell: #ffffff; --sky: linear-gradient(#8fbcf0, #c9def6 52%, #fbe6d3 84%); --far: #a9c3dd; --mid: #7fa6b5; --near: #4f7f86;
+    --wall: #fdf6ec; --roof: #b4553f; --window: #ffd98a; --stars: 0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --text: #f3f4fb; --quiet: #aab0c8; --card: #1a1f35cc; --edge: #ffffff1f; --line: #ffffff17; --accent: #8db8ff;
+      --cell: #ffffff12; --sky: linear-gradient(#0b1030, #202655 55%, #59426f 88%); --far: #2b2f59; --mid: #1d2246; --near: #111531;
+      --wall: #39406b; --roof: #23284e; --window: #ffcf73; --stars: 1;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    min-height: 100vh; display: grid; place-items: center; padding: 24px 24px 15vh; overflow-x: hidden;
+    font: 16px/1.5 "Segoe UI Variable Text", system-ui, "Segoe UI", sans-serif; color: var(--text); background: var(--sky) fixed;
+  }
+  .scene { position: fixed; z-index: -1; inset: auto 0 0; width: 100%; height: 42vh; min-height: 240px; }
+  .stars { position: fixed; z-index: -1; inset: 0; width: 100%; height: 70vh; opacity: var(--stars); fill: #fff; }
+  .glow { animation: glow 5s ease-in-out infinite; }
+  @keyframes glow { 50% { opacity: .55; } }
+  main {
+    width: 100%; max-width: 456px; padding: 34px 32px 24px; border-radius: 24px; border: 1px solid var(--edge);
+    background: var(--card); backdrop-filter: blur(28px) saturate(1.5);
+    box-shadow: 0 1px 2px #0b103014, 0 24px 64px #0b103038; animation: arrive .28s cubic-bezier(.2, .8, .2, 1);
+  }
+  @keyframes arrive { from { opacity: 0; transform: translateY(12px) scale(.985); } }
+  h1 { font-size: 26px; line-height: 1.22; font-weight: 650; letter-spacing: -.018em; overflow-wrap: anywhere; text-wrap: balance; }
+  .quiet { color: var(--quiet); font-size: 14px; }
+  h1 + .quiet { margin-top: 6px; }
+  output { display: flex; justify-content: center; align-items: center; gap: 6px; margin: 28px 0; user-select: all; }
+  output b {
+    flex: 1; max-width: 42px; height: 54px; border-radius: 11px; border: 1px solid var(--line); background: var(--cell);
+    box-shadow: 0 1px 2px #0b10300f; text-align: center;
+    font: 600 25px/52px "Cascadia Mono", "SF Mono", ui-monospace, monospace;
+  }
+  output span { width: 8px; text-align: center; color: var(--quiet); }
+  ol { padding: 0; list-style: none; counter-reset: step; }
+  li { display: flex; gap: 12px; counter-increment: step; }
+  li::before {
+    content: counter(step); flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--line);
+    color: var(--quiet); font-size: 13px; font-weight: 600; line-height: 24px; text-align: center;
+  }
+  li + li { margin-top: 10px; }
+  footer { display: flex; gap: 10px; align-items: center; margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line); }
+  footer i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: wait 1.4s ease-in-out infinite; }
+  .over footer i { animation: none; background: var(--quiet); }
+  .over output { opacity: .35; user-select: none; }
+  output, footer i { transition: opacity .2s; }
+  @keyframes wait { 50% { opacity: .25; transform: scale(.8); } }
+  @media (prefers-reduced-motion: reduce) { main, footer i, .glow { animation: none; } }
+  @media (max-width: 440px) { main { padding: 28px 22px 20px; } output { gap: 4px; } output b { font-size: 21px; } output span { width: 5px; } }
+</style>
+<svg class="stars" viewBox="0 0 1600 600" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><circle cx="488" cy="315" r="0.7" opacity="0.9"/><circle cx="816" cy="495" r="0.9" opacity="0.4"/><circle cx="141" cy="25" r="1.6" opacity="0.9"/><circle cx="597" cy="65" r="0.9" opacity="0.9"/><circle cx="1104" cy="373" r="1.2" opacity="0.4"/><circle cx="222" cy="273" r="0.9" opacity="0.4"/><circle cx="1317" cy="271" r="1.2" opacity="0.4"/><circle cx="342" cy="322" r="1.2" opacity="0.9"/><circle cx="1503" cy="386" r="0.7" opacity="0.9"/><circle cx="696" cy="402" r="0.9" opacity="0.4"/><circle cx="511" cy="489" r="1.2" opacity="0.4"/><circle cx="1126" cy="312" r="0.7" opacity="0.6"/><circle cx="1177" cy="324" r="0.9" opacity="0.6"/><circle cx="872" cy="300" r="1.6" opacity="0.6"/><circle cx="335" cy="243" r="1.2" opacity="0.6"/><circle cx="93" cy="88" r="0.7" opacity="0.6"/><circle cx="1287" cy="292" r="1.6" opacity="0.9"/><circle cx="707" cy="153" r="0.9" opacity="0.4"/><circle cx="850" cy="212" r="1.6" opacity="0.6"/><circle cx="381" cy="369" r="1.6" opacity="0.9"/><circle cx="1210" cy="333" r="0.9" opacity="0.6"/><circle cx="211" cy="68" r="0.9" opacity="0.6"/><circle cx="1572" cy="248" r="0.7" opacity="0.6"/><circle cx="368" cy="302" r="1.6" opacity="0.4"/><circle cx="92" cy="370" r="0.7" opacity="0.6"/><circle cx="1510" cy="339" r="0.7" opacity="0.6"/><circle cx="596" cy="334" r="0.9" opacity="0.9"/><circle cx="845" cy="84" r="1.2" opacity="0.9"/><circle cx="397" cy="459" r="1.2" opacity="0.4"/><circle cx="517" cy="395" r="0.9" opacity="0.6"/><circle cx="1178" cy="14" r="1.2" opacity="0.4"/><circle cx="936" cy="178" r="1.2" opacity="0.6"/><circle cx="599" cy="104" r="1.6" opacity="0.4"/><circle cx="873" cy="217" r="0.7" opacity="0.4"/><circle cx="132" cy="61" r="0.9" opacity="0.9"/><circle cx="1391" cy="158" r="0.7" opacity="0.9"/><circle cx="1009" cy="260" r="1.2" opacity="0.4"/><circle cx="255" cy="546" r="1.2" opacity="0.6"/><circle cx="1339" cy="210" r="1.6" opacity="0.4"/><circle cx="500" cy="454" r="1.6" opacity="0.6"/><circle cx="80" cy="229" r="1.6" opacity="0.6"/><circle cx="514" cy="443" r="0.9" opacity="0.6"/><circle cx="389" cy="37" r="0.7" opacity="0.6"/><circle cx="523" cy="253" r="0.9" opacity="0.4"/><circle cx="859" cy="272" r="0.9" opacity="0.6"/><circle cx="110" cy="327" r="0.7" opacity="0.9"/><circle cx="830" cy="46" r="1.6" opacity="0.6"/><circle cx="195" cy="445" r="0.9" opacity="0.9"/><circle cx="343" cy="349" r="1.2" opacity="0.9"/><circle cx="970" cy="327" r="1.6" opacity="0.9"/><circle cx="445" cy="279" r="1.2" opacity="0.6"/><circle cx="1021" cy="81" r="1.2" opacity="0.9"/><circle cx="1373" cy="200" r="0.7" opacity="0.6"/><circle cx="1273" cy="135" r="1.2" opacity="0.9"/><circle cx="128" cy="176" r="1.6" opacity="0.9"/><circle cx="972" cy="418" r="1.6" opacity="0.4"/><circle cx="11" cy="221" r="0.9" opacity="0.4"/><circle cx="1254" cy="268" r="0.7" opacity="0.6"/><circle cx="1581" cy="395" r="0.9" opacity="0.9"/><circle cx="114" cy="211" r="0.9" opacity="0.9"/><circle cx="1250" cy="343" r="1.6" opacity="0.9"/><circle cx="905" cy="32" r="0.7" opacity="0.4"/><circle cx="1429" cy="120" r="1.6" opacity="0.9"/><circle cx="531" cy="147" r="0.7" opacity="0.6"/><circle cx="168" cy="540" r="0.7" opacity="0.6"/><circle cx="715" cy="81" r="0.7" opacity="0.9"/><circle cx="934" cy="395" r="0.9" opacity="0.6"/><circle cx="800" cy="244" r="1.6" opacity="0.6"/><circle cx="199" cy="84" r="0.7" opacity="0.9"/><circle cx="754" cy="529" r="1.6" opacity="0.6"/></svg>
+<svg class="scene" viewBox="0 0 1600 420" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+  <path fill="var(--far)" d="M0 210C180 120 330 150 520 190S880 80 1080 130s340 90 520 20v270H0z"/>
+  <path fill="var(--mid)" d="M0 290c200-80 420-60 620-10s380 40 560-20 300-30 420 0v160H0z"/>
+  <path fill="var(--near)" d="M0 350c260-60 520-40 800-10s540 10 800-30v110H0z"/>
+  <g transform="translate(1130 238)">
+    <path fill="var(--wall)" d="M0 40h112v62H0z"/><path fill="var(--roof)" d="M-12 42 56-8l68 50zM84-10h14v28L84 8z"/>
+    <g class="glow" fill="var(--window)"><rect x="16" y="56" width="22" height="22" rx="2"/><rect x="74" y="56" width="22" height="22" rx="2"/></g>
+    <rect x="47" y="62" width="18" height="40" rx="2" fill="var(--roof)"/>
+  </g>
+  <g fill="var(--near)"><path d="m1040 340 26-104 26 104zM1284 338l20-78 20 78zM1318 340l28-116 28 116z"/></g>
+</svg>
+<main>
+  <h1>Connect {{name}} to {{hub}}</h1>
+  <p class="quiet">{{website}} is asking.</p>
+  <output aria-label="{{code}}"></output>
+  <ol>
+    <li><p>Open <b>Private Home Hub</b>.</p></li>
+    <li><p>Go to <b>Connected apps</b> and type this code.</p></li>
+    <li><p>Choose what {{name}} may do.</p></li>
+  </ol>
+  <footer class="quiet"><i></i><span role="status">Waiting for you. This page continues by itself.</span></footer>
+</main>
+<noscript><p>Your code is {{code}}. This page needs JavaScript to continue by itself.</p></noscript>
+<script nonce="{{nonce}}">
+  const code = document.querySelector('output');
+  for (const letter of code.getAttribute('aria-label')) {
+    const cell = document.createElement(letter === '-' ? 'span' : 'b');
+    cell.textContent = letter;
+    code.append(cell);
+  }
+  const status = document.querySelector('[role=status]');
+  const stop = (words) => { document.body.classList.add('over'); status.textContent = words; };
+  async function look() {
+    try {
+      const reply = await fetch('/oauth/waiting/{{page}}');
+      if (reply.status === 410) return stop('This code has run out. Start again in the app you came from.');
+      const { goes_on } = await reply.json();
+      if (goes_on) {
+        stop('Done. You can close this page.');
+        return location.replace(goes_on);
+      }
+    } catch { /* The hub may be busy for a moment. */ }
+    setTimeout(look, 1200);
+  }
+  setTimeout(look, 1200);
+</script>
+</html>

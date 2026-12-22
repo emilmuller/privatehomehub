@@ -9,7 +9,7 @@ mod routes;
 mod series;
 mod store;
 
-pub use routes::router;
+pub use routes::{AREA, outside_router, router};
 
 use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
 use hub_home::{Home, HomeError, PrivateHomes};
@@ -266,7 +266,20 @@ impl Calendars {
         let stores = self.stores(viewer).await?;
         let calendar = stores.writable(calendar).await?;
         let rows = stores.of(calendar.audience).events_of(calendar.id).await?;
-        ics::write(&calendar, &rows, zone)
+        ics::write(&calendar.details.name, &rows, zone)
+    }
+
+    /// All events in one file, for programs that follow a calendar by its address. With `private`, also the ones that
+    /// only this person can see.
+    pub async fn feed(&self, viewer: Viewer, private: bool, zone: &TimeZone) -> Result<String> {
+        let stores = self.stores(viewer).await?;
+        let mut rows = vec![];
+        for store in std::iter::once(&stores.family).chain(private.then_some(&stores.private)) {
+            for calendar in store.calendars().await? {
+                rows.extend(store.events_of(calendar.id).await?);
+            }
+        }
+        ics::write("Home", &rows, zone)
     }
 }
 

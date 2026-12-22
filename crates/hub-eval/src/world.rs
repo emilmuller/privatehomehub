@@ -77,6 +77,8 @@ impl World {
             data: Some(folder.path().into()),
             listen: "127.0.0.1:0".parse()?,
             addresses: vec![],
+            apps_listen: "127.0.0.1:0".parse()?,
+            apps_addresses: vec![],
             database_url: None,
             postgres_programs: Some(programs.into()),
             models: None,

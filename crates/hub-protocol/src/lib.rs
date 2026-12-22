@@ -3,6 +3,7 @@
 //! This crate does no I/O and knows nothing about encryption, so every other crate can depend on it cheaply.
 
 pub mod ai;
+pub mod apps;
 mod bytes;
 pub mod calendar;
 mod files;
@@ -24,6 +25,9 @@ pub use storage::*;
 
 /// Port a hub listens on unless it is told otherwise.
 pub const DEFAULT_PORT: u16 = 7443;
+
+/// Port for apps that somebody else made, unless the hub is told otherwise.
+pub const APPS_PORT: u16 = 7480;
 
 /// Shortest password a hub accepts. The hub never sees the password, so apps enforce this.
 pub const MIN_PASSWORD_CHARS: usize = 10;

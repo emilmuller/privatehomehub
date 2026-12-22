@@ -3,6 +3,10 @@
 //! This database is separate from the one with the family's data on purpose. The AI may reorganise that one freely and
 //! older versions of it can be brought back, and neither may ever affect who can sign in.
 
+mod apps;
+
+pub use apps::{AppOfUser, NewConnection, Tokens};
+
 use hub_crypto::{
     device::DevicePublicKey,
     secret::{hash_secret, new_secret},
@@ -204,8 +208,9 @@ impl Vault {
             .bind(account.wrapped_account_key)
             .execute(&mut *tx)
             .await?;
-            // Whoever had the old password may still be signed in somewhere.
+            // Whoever had the old password may still be signed in somewhere, or have let an app in.
             sqlx::query("delete from devices where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
+            sqlx::query("delete from apps where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
         } else {
             sqlx::query(
                 "insert into users (id, person_id, username, role, password_record, wrapped_account_key)

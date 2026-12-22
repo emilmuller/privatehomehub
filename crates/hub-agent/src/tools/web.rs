@@ -3,17 +3,13 @@
 //! The hub stands inside the home network. Without the checks here, the AI could be tricked into opening the pages of
 //! the router or of other devices at home, so only addresses on the public internet are allowed.
 
-use std::{
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    sync::Arc,
-    time::Duration,
-};
+use std::time::Duration;
 
 use futures::StreamExt;
+use hub_internet::{check_public, only_public_internet};
 use hub_protocol::ai::Content;
 use reqwest::{
     Client, Response, Url,
-    dns::{Addrs, Name, Resolve, Resolving},
     header::{ACCEPT, CONTENT_TYPE, LOCATION},
 };
 use schemars::JsonSchema;
@@ -124,12 +120,7 @@ impl Web {
             // Every step is checked like the first one, see below.
             .redirect(reqwest::redirect::Policy::none())
             .referer(false);
-        let client = if only_public {
-            // A proxy would look up names itself, and its answers could not be checked.
-            client.dns_resolver(Arc::new(PublicOnly)).no_proxy()
-        } else {
-            client
-        };
+        let client = if only_public { only_public_internet(client) } else { client };
         Ok(Self { client: client.build()?, only_public })
     }
 
@@ -168,7 +159,7 @@ impl Web {
         let mut url = parse(address)?;
         for _ in 0..10 {
             if self.only_public {
-                check(&url)?;
+                check_public(&url)?;
             }
             let request = self.client.get(url.clone()).header(ACCEPT, "text/markdown, text/html;q=0.9, */*;q=0.8");
             let response = request.send().await.map_err(|error| {
@@ -193,64 +184,6 @@ fn parse(address: &str) -> Result<Url, Failure> {
     if matches!(url.scheme(), "http" | "https") { Ok(url) } else { Err(Failure("Only web pages can be opened".into())) }
 }
 
-/// Addresses that are numbers are never looked up, so the resolver does not see them.
-fn check(url: &Url) -> Result<(), Failure> {
-    let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
-    match host.parse::<IpAddr>() {
-        Ok(ip) if !is_public(ip) => Err(Failure(NOT_PUBLIC.into())),
-        _ => Ok(()),
-    }
-}
-
-const NOT_PUBLIC: &str = "Only pages on the public internet can be opened, not devices at home";
-
-struct PublicOnly;
-
-impl Resolve for PublicOnly {
-    fn resolve(&self, name: Name) -> Resolving {
-        Box::pin(async move {
-            let found: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), 0)).await?.collect();
-            let public: Vec<_> = found.into_iter().filter(|address| is_public(address.ip())).collect();
-            if public.is_empty() {
-                return Err(NOT_PUBLIC.into());
-            }
-            Ok(Box::new(public.into_iter()) as Addrs)
-        })
-    }
-}
-
-fn is_public(ip: IpAddr) -> bool {
-    match ip.to_canonical() {
-        IpAddr::V4(ip) => is_public_v4(ip),
-        IpAddr::V6(ip) => is_public_v6(ip),
-    }
-}
-
-fn is_public_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, c, _] = ip.octets();
-    !(ip.is_private()
-        || ip.is_loopback()
-        || ip.is_link_local()
-        || ip.is_multicast()
-        || ip.is_documentation()
-        || a == 0
-        || a >= 240
-        || (a == 100 && (64..128).contains(&b)) // Shared by providers, and by Tailscale.
-        || (a == 192 && b == 0 && c == 0)
-        || (a == 198 && (18..20).contains(&b)))
-}
-
-fn is_public_v6(ip: Ipv6Addr) -> bool {
-    let [a, b, c, ..] = ip.segments();
-    // Everything public starts with 2 or 3. Some of it only wraps an IPv4 address, which could be one at home.
-    let wrapped = match (a, b) {
-        (0x2002, _) => Some(Ipv4Addr::from((u32::from(b) << 16) | u32::from(c))),
-        (0x2001, 0) => return false,
-        _ => None,
-    };
-    (0x2000..0x4000).contains(&a) && !(a == 0x2001 && b == 0xdb8) && wrapped.is_none_or(is_public_v4)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,8 +206,6 @@ mod tests {
             assert!(problem.contains("public internet"), "{address}: {problem}");
         }
         assert!(web.text("file:///etc/passwd").await.is_err());
-        assert!(is_public("93.184.216.34".parse().unwrap()) && is_public("2606:4700::1111".parse().unwrap()));
-        assert!(!is_public("fd7a:115c::1".parse().unwrap()) && !is_public("2002:c0a8:0101::1".parse().unwrap()));
     }
 
     #[test]

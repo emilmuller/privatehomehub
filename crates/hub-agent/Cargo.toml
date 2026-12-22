@@ -15,6 +15,7 @@ htmd.workspace = true
 hub-ai.workspace = true
 hub-home.workspace = true
 hub-postgres.workspace = true
+hub-internet.workspace = true
 hub-protocol.workspace = true
 hub-web.workspace = true
 jiff.workspace = true

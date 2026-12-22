@@ -72,6 +72,7 @@ async fn main() -> anyhow::Result<()> {
 async fn run(config: &Config) -> anyhow::Result<()> {
     let hub = Hub::start(config).await?;
     tracing::info!("The hub is running on {}, identity {}", hub.address, hub.key.short());
+    tracing::info!("Other apps can connect at http://{}", hub.apps_address);
     if let Some(link) = &hub.setup_link {
         println!(
             "\nThis hub has no owner yet. Open Private Home Hub on this computer, or paste this link into it:\n\n{link}\n"

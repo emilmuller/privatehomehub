@@ -4,6 +4,7 @@
 //! It is filled the way people would do it, through `hub-client`. A feature that wants something to show adds a module
 //! next to [`family`] and calls it in [`fill`].
 
+mod apps;
 mod family;
 mod photos;
 mod pretend_ai;
@@ -71,6 +72,7 @@ async fn main() -> anyhow::Result<()> {
 
 /// What there is to see. Every feature adds its own.
 async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
+    apps::connect(family).await?;
     if let Err(error) = photos::add(family, &data.join("samples")).await {
         // Most likely there is no internet. Everything else works without them.
         tracing::warn!("{error:#}");

@@ -4,7 +4,7 @@ use std::{
 };
 
 use anyhow::Context;
-use hub_protocol::DEFAULT_PORT;
+use hub_protocol::{APPS_PORT, DEFAULT_PORT};
 use sqlx::postgres::PgConnectOptions;
 
 /// Settings that apply to every command.
@@ -21,6 +21,21 @@ pub struct Config {
     /// An address the hub can be reached at from elsewhere, such as hub.example.com:443. Can be given several times.
     #[arg(long = "address", env = "HOMEHUB_ADDRESS", global = true, value_delimiter = ',', value_name = "HOST:PORT")]
     pub addresses: Vec<String>,
+
+    /// Address and port for apps that somebody else made, such as calendar programs. This is not encrypted, so leave it
+    /// on this computer and let something with a certificate, such as Tailscale Serve, lead there from elsewhere.
+    #[arg(long, env = "HOMEHUB_APPS_LISTEN", global = true, default_value_t = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), APPS_PORT))]
+    pub apps_listen: SocketAddr,
+
+    /// The address that leads there from elsewhere, such as https://hub.example.com. Can be given several times.
+    #[arg(
+        long = "apps-address",
+        env = "HOMEHUB_APPS_ADDRESS",
+        global = true,
+        value_delimiter = ',',
+        value_name = "URL"
+    )]
+    pub apps_addresses: Vec<String>,
 
     /// Use this PostgreSQL (version 18 or newer) instead of the hub's own. The user must be allowed to create
     /// databases and roles.

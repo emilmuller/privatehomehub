@@ -14,6 +14,7 @@ use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
 use hub_agent::Agents;
+use hub_apps::{Apps, Door};
 use hub_backup::Backups;
 use hub_blobs::{Folder, PlaceConfig, Store};
 use hub_calendar::Calendars;
@@ -38,11 +39,14 @@ const SETUP_LINK_FILE: &str = "setup-link.txt";
 /// A running hub.
 pub struct Hub {
     pub address: SocketAddr,
+    /// Where apps that somebody else made come in.
+    pub apps_address: SocketAddr,
     pub key: HubKey,
     /// Set while the hub has no owner yet.
     pub setup_link: Option<HubLink>,
     handle: Handle<SocketAddr>,
     server: JoinHandle<io::Result<()>>,
+    outside: JoinHandle<io::Result<()>>,
     schedule: JoinHandle<()>,
     file_work: JoinHandle<()>,
     agents: Agents,
@@ -59,10 +63,9 @@ impl Hub {
         let passwords = secrets.passwords(&identity)?;
 
         // Taken first: if another hub is already running here, nothing else should be touched.
-        let listener = std::net::TcpListener::bind(config.listen)
-            .with_context(|| format!("{} is in use. Is the hub already running?", config.listen))?;
-        listener.set_nonblocking(true)?;
-        let address = listener.local_addr()?;
+        let (listener, address) = listen(config.listen)?;
+        let (apps_listener, apps_address) = listen(config.apps_listen)?;
+        let door = Door::new(&config.apps_addresses, apps_address)?;
 
         let databases = Databases::open(config, &data, &secrets).await?;
         let about = Arc::new(About {
@@ -106,21 +109,26 @@ impl Hub {
             backups: backups.clone(),
             calendars: Calendars::new(databases.home.clone(), databases.private_homes.clone()),
             agents: agents.clone(),
+            apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
             passwords: Arc::new(passwords),
             logins: Arc::default(),
             about,
         };
+        let outside = app::outside(app.clone()).into_make_service();
         let service = app::router(app).into_make_service_with_connect_info::<SocketAddr>();
         let handle = Handle::new();
         let tls = RustlsConfig::from_config(Arc::new(identity.server_config()?));
+        let outside = axum_server::from_tcp(apps_listener)?.handle(handle.clone()).serve(outside);
         let server = axum_server::from_tcp_rustls(listener, tls)?.handle(handle.clone()).serve(service);
 
         Ok(Self {
             address,
+            apps_address,
             key: identity.key(),
             setup_link,
             handle,
             server: tokio::spawn(server),
+            outside: tokio::spawn(outside),
             schedule: tokio::spawn(automatic_restore_points(
                 databases.restore_points.clone(),
                 databases.private_homes.clone(),
@@ -147,10 +155,18 @@ impl Hub {
         self.agents.stop().await;
         self.backup_work.abort();
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
-        let served = self.server.await?;
+        let served = self.server.await?.and(self.outside.await?);
         self.databases.close().await?;
         served.context("the web server stopped with an error")
     }
+}
+
+fn listen(wanted: SocketAddr) -> anyhow::Result<(std::net::TcpListener, SocketAddr)> {
+    let listener = std::net::TcpListener::bind(wanted)
+        .with_context(|| format!("{wanted} is in use. Is the hub already running?"))?;
+    listener.set_nonblocking(true)?;
+    let address = listener.local_addr()?;
+    Ok((listener, address))
 }
 
 async fn prepare_setup(databases: &Databases, about: &About) -> anyhow::Result<Option<HubLink>> {

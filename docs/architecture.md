@@ -25,6 +25,10 @@ flowchart LR
     files --> vision[hub-vision]
     files --> web
     server --> agent[hub-agent]
+    server --> apps[hub-apps]
+    apps --> web
+    apps --> internet[hub-internet]
+    agent --> internet
     agent --> ai[hub-ai]
     agent --> web
     web --> vault[hub-vault]
@@ -52,16 +56,28 @@ flowchart LR
 | `hub-ai` | One way to talk to every AI model: Claude, OpenAI and models at home. Knows nothing about people or data. |
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
 | `hub-web` | What every web route shares: who is asking, how errors look |
+| `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
+| `hub-internet` | Opens addresses on the public internet and never a device at home |
 | `hub-server` | Puts the server together |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
 | `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls and the house |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
+| `hub-apps-ui` | The screen for connected apps |
 | `hub-desktop` | The desktop app |
 
 ### Adding a feature
 
 Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes its state and returns an axum `Router`. It uses the `SignedIn` and `Owner` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities.
+
+### Opening a feature to other apps
+
+People should be able to use the app they like best, so every feature asks itself which open standard other apps already speak: CalDAV for calendars, WebDAV for files, MCP for AI, a feed for anything that has news. Then it exports two things:
+
+- an `Area`, a constant with an id, a name and what an app can do there. Add it to `AREAS` in `hub-server/src/app.rs`, and people can allow it.
+- an `outside_router`, which `outside` in the same file merges. Its handlers take `OutsideApp`, and call `app.may(AREA.read())?` or `app.may(AREA.write())?` to find out who the person is. There is no other way to find out, so the check cannot be forgotten.
+
+If the `AppUser` you get has `private` set to false, treat everything only that person can see as if it did not exist. `hub-calendar` has the smallest example, `feed`.
 
 ### Adding a screen
 
@@ -167,6 +183,18 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 - A file is only removed from a place if `files` says it was deleted on purpose. A folder without the mark of its backup counts as a disk that is not connected, not as an empty one.
 - With a PostgreSQL that is not the hub's own (`DATABASE_URL`), snapshots only hold the secrets. Its owner has to back it up.
 
+## Other apps
+
+Apps that somebody else made come in through a door of their own: a second address of the hub, port 7480. They cannot check the hub's identity as our own apps do, and most do not know post-quantum encryption either. So the door is separate, and none of the routes of our own apps are behind it.
+
+**The door** (`hub_apps::Door`) speaks plain HTTP and is only open on the hub's own computer. For other devices, something with a certificate that every app trusts stands in front of it, such as `tailscale serve 7480`, and `--apps-address https://...` tells the hub about it. The door only answers to the addresses it knows and turns away web pages of others, so no website can talk to it through somebody's browser.
+
+**An app** is a row in the vault next to devices. It works for one person, has a list of areas it may read or write, and says whether it also sees what only this person can see. A change works at once. Choosing a new password after forgetting the old one disconnects all of them.
+
+**Two ways in.** Programs that ask for a username and a password get a password made for them, with 100 bits of randomness, which also works as a bearer token. Others use OAuth 2.1 as MCP 2026-07-28 describes it: they are known by the address of their description (Client ID Metadata Document), prove with PKCE that they are the one who asked, and get tokens for an hour with refresh tokens that work once. If an old refresh token turns up again after more than a minute, it was copied, and the app is disconnected. There is no dynamic registration, because MCP has deprecated it and it lets anybody fill our database.
+
+**Letting an app in** happens in our own app. The page that opens in the browser only shows a code. Whoever types it into Private Home Hub sees which website vouches for the app and chooses what it may do. Nobody ever types the password of the hub into a web page. Somebody could still talk a person into typing a stranger's code, so the screen names the website and says so.
+
 ## Security
 
 **The hub's identity** is an ML-DSA-65 key made at the first start. Apps remember its fingerprint (SHA-256). They do not trust certificate authorities, because a computer at home has no domain name to get a certificate for. Connections use TLS 1.3 and only the post-quantum key exchange X25519MLKEM768.
@@ -178,6 +206,8 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 | Everything between apps and hub | X25519 and ML-KEM-768 together, AES-256 | Yes, both would have to be broken |
 | Proof that the hub is the real one | ML-DSA-65 | Yes |
 | Stored data, account key, backups | AES-256 and other symmetric ciphers | Yes |
+| Other apps, on the hub's computer | They never leave it | Yes |
+| Other apps, elsewhere | Whatever stands in front of the door, such as Tailscale | Depends on it and on the app. Most cannot yet |
 | Password sign-in | OPAQUE on Ristretto255 | Not by itself. It only travels inside the connection above. `opaque-ke` 5 adds ML-KEM; switch when it is released |
 | Proof that a request comes from the device | ECDSA P-256 | Not by itself. It proves something at one moment, so a recording is worthless. Switch when the secure hardware of all platforms can hold ML-DSA keys |
 
@@ -197,7 +227,8 @@ What this does not protect against yet: somebody with full access to the hub's c
 
 ## Later
 
-- **OAuth and MCP** (spec 2026-07-28, with Client ID Metadata Documents). Their tokens become another way to pass `hub_web::Gate`.
+- **MCP** for other AI apps, in `hub-agent`, behind the door for other apps.
+- **A certificate of the hub's own** for the door, so that other apps on phones and laptops work without Tailscale or a tunnel.
 - **Reaching the hub from outside.** Tailscale works as it is. A Cloudflare tunnel ends the encryption at Cloudflare, so it needs a second layer keyed to the hub's identity.
 - **Sharing with other homes.** A friend's AI may ask ours about one event, a whole calendar or everything of a kind, and people grant and withdraw that access. Everything having an id in `entities` is what makes such grants possible.
 - **Passkeys**, once the hub has a public name.

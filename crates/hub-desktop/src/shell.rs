@@ -6,7 +6,8 @@ use hub_ui::{ActiveStyle, Avatar, Button, Icon, NavItem, Platform, StyledText, T
 use crate::{desktop::Going, pages};
 
 /// Everything there is to see, in the order of the list on the left. A new feature adds its section here.
-const SECTIONS: &[Section] = &[pages::HOME, pages::PEOPLE, pages::DEVICES, pages::RESTORE_POINTS];
+const SECTIONS: &[Section] =
+    &[pages::HOME, pages::PEOPLE, pages::DEVICES, hub_apps_ui::CONNECTED_APPS, pages::RESTORE_POINTS];
 
 /// The inside of the hub: places to go on the left, and the one you are at on the right.
 pub struct Shell {

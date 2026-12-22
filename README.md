@@ -32,6 +32,12 @@ This runs a hub with a family in it instead: sign in as `bob`, `alice`, `emma` o
 
 A feature that wants something to show adds a module to `crates/hub-test-home`.
 
+## Use the apps you already like
+
+Open **Connected apps** in Private Home Hub, make a password for a program such as Thunderbird, and enter it there with the address you are shown. Each app may only do what you allow, and you can disconnect it at any time.
+
+These addresses work on the computer that runs the hub. To use them on other devices, let something with a certificate lead there, for example `tailscale serve 7480`, and start the hub with `--apps-address https://<name>.ts.net`.
+
 ## Look after it
 
 | Task | Command |

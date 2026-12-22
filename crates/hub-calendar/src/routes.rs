@@ -7,7 +7,7 @@ use axum::{
 };
 use hub_dates::{holidays, time_zone};
 use hub_protocol::{ProblemCode, calendar::*};
-use hub_web::{ApiError, Body, Gate, SignedIn};
+use hub_web::{ApiError, Area, Body, Gate, OutsideApp, SignedIn};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -38,6 +38,25 @@ where
         .route("/calendar/special-days", get(list_special_days))
         .route("/calendar/countries", get(countries))
         .route("/people/{id}/birthday", put(set_birthday))
+}
+
+/// What apps from elsewhere can do with calendars.
+pub const AREA: Area = Area {
+    id: "calendar",
+    name: "Calendars",
+    about: "What is on, when and where",
+    can_write: false,
+    path: Some("/calendar.ics"),
+};
+
+/// For apps from elsewhere.
+pub fn outside_router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    Gate: FromRef<S>,
+    Calendars: FromRef<S>,
+{
+    Router::new().route("/calendar.ics", get(feed))
 }
 
 impl From<CalendarError> for ApiError {
@@ -107,6 +126,15 @@ async fn export(
     Query(place): Query<Place>,
 ) -> Result<impl IntoResponse> {
     let file = calendars.export(viewer(&me), id, &place.zone()?).await?;
+    Ok(([(CONTENT_TYPE, "text/calendar; charset=utf-8")], file))
+}
+
+/// Every calendar program can follow an address like this one. It only reads.
+async fn feed(State(calendars): State<Calendars>, app: OutsideApp) -> Result<impl IntoResponse> {
+    let me = app.may(AREA.read())?;
+    let viewer = Viewer { user: me.user_id, person: me.person_id };
+    // Programs that follow an address do not say where they are. The hub is at home, so its time zone is a good guess.
+    let file = calendars.feed(viewer, me.private, &TimeZone::system()).await?;
     Ok(([(CONTENT_TYPE, "text/calendar; charset=utf-8")], file))
 }
 
