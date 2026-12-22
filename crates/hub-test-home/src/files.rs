@@ -1,0 +1,104 @@
+//! The papers of a family.
+
+use std::{fs, path::Path};
+
+use anyhow::Context;
+use hub_client::{
+    Session,
+    protocol::{ChangeFile, Destination, FileKind, NewFolder, Space},
+};
+use uuid::Uuid;
+
+use crate::family::Family;
+
+const PAPERS: &[(&str, &[&str])] = &[
+    (
+        "House",
+        &["Floor plan.pdf", "Insurance 2026.pdf", "Boiler manual.pdf", "Paint colours.md", "Renovation budget.csv"],
+    ),
+    ("Recipes", &["Cinnamon buns.md", "Rose's tomato soup.md", "Sunday pancakes.md", "Christmas dinner.md"]),
+    ("School", &["Leo's timetable.pdf", "Emma's history essay.docx", "Class list.xlsx", "Science fair.pptx"]),
+    ("Holidays", &["Packing list.md", "Ferry tickets.pdf", "Route.gpx"]),
+];
+const LOOSE: &[&str] = &["Wifi for guests.txt", "Emergency numbers.pdf", "Shopping list.md", "Birthday playlist.mp3"];
+const BOBS: &[&str] = &["Ideas for Alice's birthday.md", "Salary 2026.xlsx", "Passport.pdf"];
+
+pub async fn add(family: &Family, scratch: &Path) -> anyhow::Result<()> {
+    fs::create_dir_all(scratch)?;
+    for (n, (name, papers)) in PAPERS.iter().enumerate() {
+        let who = if n % 2 == 0 { &family.alice } else { &family.bob };
+        let folder = NewFolder { space: Space::Household, parent: None, name: (*name).into() };
+        let folder = who.create_folder(&folder).await?.id;
+        upload(who, scratch, papers, Space::Household, Some(folder)).await?;
+    }
+    upload(&family.alice, scratch, LOOSE, Space::Household, None).await?;
+    upload(&family.bob, scratch, BOBS, Space::Private, None).await?;
+    collect_garden(&family.alice).await
+}
+
+/// Photos can be in a folder, too.
+async fn collect_garden(alice: &Session) -> anyhow::Result<()> {
+    let albums = alice.albums().await?;
+    // Without the internet there are no photos.
+    let Some(garden) = albums.iter().find(|album| album.name == "Our garden") else { return Ok(()) };
+    let folder = NewFolder { space: Space::Household, parent: None, name: "Garden plans".into() };
+    let parent = Some(alice.create_folder(&folder).await?.id);
+    let move_to = Some(Destination { space: Space::Household, parent });
+    for photo in alice.album(garden.id, 0).await?.iter().filter(|file| file.kind == FileKind::Photo).take(6) {
+        alice.change_file(photo.id, &ChangeFile { move_to, ..Default::default() }).await?;
+    }
+    Ok(())
+}
+
+async fn upload(
+    who: &Session,
+    scratch: &Path,
+    names: &[&str],
+    space: Space,
+    parent: Option<Uuid>,
+) -> anyhow::Result<()> {
+    for name in names {
+        let path = scratch.join(name);
+        fs::write(&path, content(name))?;
+        who.upload(&path, space, parent, |_| {}).await.with_context(|| format!("{name} could not be added"))?;
+        fs::remove_file(&path)?;
+    }
+    Ok(())
+}
+
+fn content(name: &str) -> Vec<u8> {
+    let (title, ending) = name.rsplit_once('.').unwrap_or((name, ""));
+    match ending {
+        "pdf" => pdf(title),
+        "csv" => "What,Planned,Spent\nKitchen,8000,7420\nBathroom,5000,5610\nPaint,400,312\n".into(),
+        // Their insides do not matter here. The length is what a real one could have.
+        "docx" | "xlsx" | "pptx" | "mp3" => format!("{title}\n").repeat(9000).into_bytes(),
+        _ => format!("# {title}\n\nA sample file of the test home.\n").into_bytes(),
+    }
+}
+
+/// The smallest PDF with a title on it.
+fn pdf(title: &str) -> Vec<u8> {
+    let title = title.replace(['(', ')', '\\'], "");
+    let page = format!("BT /F1 28 Tf 72 740 Td ({title}) Tj ET");
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_owned(),
+        format!("<< /Length {} >>\nstream\n{page}\nendstream", page.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+    ];
+    let mut pdf = "%PDF-1.4\n".to_owned();
+    let mut places = String::new();
+    for (n, object) in objects.iter().enumerate() {
+        places += &format!("{:010} 00000 n \n", pdf.len());
+        pdf += &format!("{} 0 obj\n{object}\nendobj\n", n + 1);
+    }
+    let start = pdf.len();
+    let count = objects.len() + 1;
+    pdf += &format!("xref\n0 {count}\n0000000000 65535 f \n{places}");
+    pdf += &format!("trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n");
+    pdf.into_bytes()
+}

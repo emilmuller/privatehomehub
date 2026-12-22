@@ -7,6 +7,7 @@ mod config;
 mod databases;
 mod live;
 mod manage;
+mod place;
 mod secrets;
 mod throttle;
 
@@ -92,6 +93,7 @@ impl Hub {
             databases.private_homes.clone(),
             databases.restore_points.clone(),
             (!config.no_photo_search).then(|| config.models.clone().unwrap_or_else(|| data.join("models"))),
+            live.clone(),
         )
         .await?;
 
@@ -125,6 +127,7 @@ impl Hub {
             messages: messages.clone(),
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
             live: live.clone(),
+            map: place::Map::new()?,
             passwords: Arc::new(passwords),
             logins: Arc::default(),
             about,

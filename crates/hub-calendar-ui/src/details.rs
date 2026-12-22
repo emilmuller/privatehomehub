@@ -59,7 +59,6 @@ impl Details {
                 this.busy = false;
                 match answer {
                     Ok(()) => {
-                        this.known.changed(cx);
                         close_dialog(window, cx);
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),

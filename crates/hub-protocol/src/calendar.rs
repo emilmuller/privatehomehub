@@ -436,6 +436,9 @@ pub struct EventDraft {
     pub location: String,
     /// People of the family who were mentioned.
     pub people: Vec<Uuid>,
+    /// Where events like this one went before, if that is clear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<Uuid>,
     /// Which part of the text was read as what, to highlight while typing.
     pub words: Vec<TextPart>,
 }

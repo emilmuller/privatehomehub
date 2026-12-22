@@ -4,10 +4,13 @@
 //! both go through it, so there is a single place that decides who sees what.
 
 mod agenda;
+mod dav;
 mod ics;
+mod items;
 mod routes;
 mod series;
 mod store;
+mod suggest;
 
 pub use routes::{AREA, outside_router, router};
 
@@ -235,9 +238,13 @@ impl Calendars {
 
     /// Reads an event written in plain English. Nothing is saved.
     pub async fn read(&self, viewer: Viewer, typed: &ReadText) -> Result<EventDraft> {
-        let store = self.stores(viewer).await?.family;
-        let people: Vec<KnownPerson> = store.known_people().await?;
-        Ok(hub_dates::read::read_event(typed, &people)?)
+        let stores = self.stores(viewer).await?;
+        let people: Vec<KnownPerson> = stores.family.known_people().await?;
+        let mut draft = hub_dates::read::read_event(typed, &people)?;
+        let mut before = stores.family.latest().await?;
+        before.extend(stores.private.latest().await?);
+        draft.calendar = suggest::calendar(&draft.title, &draft.people, &before);
+        Ok(draft)
     }
 
     /// Gives a person a birthday, which then shows up in the live calendar for birthdays, or takes it away.
@@ -267,19 +274,6 @@ impl Calendars {
         let calendar = stores.writable(calendar).await?;
         let rows = stores.of(calendar.audience).events_of(calendar.id).await?;
         ics::write(&calendar.details.name, &rows, zone)
-    }
-
-    /// All events in one file, for programs that follow a calendar by its address. With `private`, also the ones that
-    /// only this person can see.
-    pub async fn feed(&self, viewer: Viewer, private: bool, zone: &TimeZone) -> Result<String> {
-        let stores = self.stores(viewer).await?;
-        let mut rows = vec![];
-        for store in std::iter::once(&stores.family).chain(private.then_some(&stores.private)) {
-            for calendar in store.calendars().await? {
-                rows.extend(store.events_of(calendar.id).await?);
-            }
-        }
-        ics::write("Home", &rows, zone)
     }
 }
 

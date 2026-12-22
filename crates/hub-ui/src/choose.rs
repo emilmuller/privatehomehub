@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::{
-    ActiveStyle, Icon, Style, StyledText,
+    ActiveStyle, Avatar, Icon, Style, StyledText,
     focus::KeyboardFocus,
     motion::{GLIDE, blend},
     region,
@@ -13,7 +13,8 @@ use gpui_kit::component::time_field::{HourCycle, TimePrecision};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, Entity, Font, FontWeight, Hsla,
-    Pixels, Role, SharedString, SpringAnimation, StyleRefinement, TextRun, Toggled, Window, div, px, transparent_black,
+    Pixels, Point, Role, SharedString, SpringAnimation, StyleRefinement, TextRun, Toggled, Window, anchored, deferred,
+    div, px, transparent_black,
 };
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -57,12 +58,14 @@ pub struct Picked {
     text: SharedString,
     color: Option<Hsla>,
     icon: Option<Icon>,
+    person: bool,
+    note: Option<SharedString>,
     divided: bool,
 }
 
 impl<T: Into<SharedString>> From<T> for Picked {
     fn from(text: T) -> Self {
-        Self { text: text.into(), color: None, icon: None, divided: false }
+        Self { text: text.into(), color: None, icon: None, person: false, note: None, divided: false }
     }
 }
 
@@ -75,6 +78,18 @@ impl Picked {
 
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// With the portrait of the person whose name it is.
+    pub fn person(mut self) -> Self {
+        self.person = true;
+        self
+    }
+
+    /// With small words under it.
+    pub fn note(mut self, note: impl Into<SharedString>) -> Self {
+        self.note = Some(note.into());
         self
     }
 
@@ -162,6 +177,45 @@ pub fn menu(
     ))
 }
 
+/// The same list at some place on the window, for a right click. `on_close` is called when it should go away, also after
+/// something was picked.
+pub fn menu_at(
+    place: Point<Pixels>,
+    options: &[Picked],
+    on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let (on_pick, on_close) = (Rc::new(on_pick), Rc::new(on_close));
+    let rows = options.iter().enumerate().map(|(index, option)| {
+        let (on_pick, on_close) = (on_pick.clone(), on_close.clone());
+        menu_row(("option", index), option, false, &style).on_click(move |_, window, cx| {
+            on_close(window, cx);
+            on_pick(index, window, cx);
+        })
+    });
+    let list = div()
+        .id("menu-at")
+        .role(Role::Menu)
+        .occlude()
+        .flex()
+        .flex_col()
+        .min_w(px(210.))
+        .p(px(5.))
+        .rounded(MENU_RADIUS)
+        .bg(c.flyout)
+        .border_1()
+        .border_color(c.card_border)
+        .shadow_lg()
+        .children(rows.collect::<Vec<_>>())
+        .on_mouse_down_out(move |_, window, cx| on_close(window, cx));
+    deferred(anchored().position(place).snap_to_window_with_margin(px(8.)).child(list))
+        .with_priority(2)
+        .into_any_element()
+}
+
 fn options_list(
     options: Vec<Picked>,
     selected: Option<usize>,
@@ -222,7 +276,15 @@ fn menu_row(
         })
         .children(option.color.map(dot))
         .children(option.icon.map(|icon| icon.size(px(16.)).text_color(c.text_secondary)))
-        .child(div().flex_1().child(option.text.clone()))
+        .when(option.person, |this| this.child(Avatar::new(option.text.clone()).size(px(26.))))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .child(option.text.clone())
+                .children(option.note.clone().map(|note| div().text_caption(style).child(note))),
+        )
         .when(selected, |this| this.child(Icon::Check.size(px(14.)).text_color(c.accent_text)))
 }
 

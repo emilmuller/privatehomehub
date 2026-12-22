@@ -6,6 +6,8 @@ use gpui_kit::{
     WindowAppearance, linear_color_stop, linear_gradient, px, rgba,
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::house::{Place, Sky};
 
 /// Decides about the window buttons, the order of buttons in a dialog and the like. The look is the same everywhere.
@@ -30,7 +32,8 @@ impl Platform {
 }
 
 /// When the app is light and when it is dark.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Appearance {
     /// Light by day, and dark once the sun is down where the home is. A system that is set to dark stays dark.
     #[default]

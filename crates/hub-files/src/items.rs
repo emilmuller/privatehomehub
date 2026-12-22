@@ -1,10 +1,11 @@
 use std::ops::Range;
 
 use hub_blobs::{BlobId, ByteStream};
-use hub_protocol::{ChangeFile, Destination, File, FileKind, NewFolder, PreviewSize, Space, WallPhoto, clean_name};
+use hub_protocol::{ChangeFile, Destination, File, FileKind, NewFolder, PreviewSize, Space, WallPhoto};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::PgConnection;
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use crate::{Files, FilesError, Result, Viewer};
@@ -28,6 +29,8 @@ pub(crate) struct Item {
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
     pub has_preview: bool,
+    pub glimpse: Option<Vec<u8>>,
+    pub inside: Option<i64>,
     pub uploaded_by: Uuid,
     pub added_at: SqlTimestamp,
     pub trashed_at: Option<SqlTimestamp>,
@@ -39,8 +42,12 @@ macro_rules! items {
         concat!(
             "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, i.width, i.height, i.taken_at,
                     i.latitude, i.longitude, i.uploaded_by, i.added_at, i.trashed_at,
-                    exists (select from previews p where p.source = i.blob) as has_preview
-             from items i left join blobs b on b.id = i.blob ",
+                    p.source is not null as has_preview, p.glimpse,
+                    case when i.kind = 'folder' then
+                        (select count(*) from items c where c.parent = i.id and c.trashed_at is not distinct from i.trashed_at)
+                    end as inside
+             from items i left join blobs b on b.id = i.blob
+             left join previews p on p.source = i.blob and p.size = 'small' ",
             $rest
         )
     };
@@ -81,6 +88,8 @@ impl Item {
             taken_at: self.taken_at.to_jiff(),
             place: self.latitude.zip(self.longitude),
             has_preview: self.has_preview,
+            glimpse: self.glimpse.map(Into::into),
+            inside: self.inside.map(|n| n as u64),
             uploaded_by: self.uploaded_by,
             added_at: self.added_at.to_jiff(),
             trashed_at: self.trashed_at.map(SqlTimestamp::to_jiff),
@@ -102,10 +111,12 @@ impl Files {
         Ok(self.item(viewer, id).await?.show(viewer))
     }
 
-    /// What is in a folder, folders first.
+    /// What is in a folder, folders first. Photos and videos that are in no folder are left out at the top: there can be
+    /// a whole life of them, and [`wall`](Self::wall) is their place.
     pub async fn list(&self, viewer: &Viewer, space: Space, parent: Option<Uuid>, after: i64) -> Result<Vec<File>> {
         let items: Vec<Item> = sqlx::query_as(items!(
             "where i.audience = $1 and i.parent is not distinct from $2 and i.trashed_at is null
+               and (i.parent is not null or i.kind not in ('photo', 'video'))
              order by i.kind <> 'folder', lower(i.name), i.id limit $3 offset $4"
         ))
         .bind(viewer.audience(space))
@@ -420,9 +431,14 @@ pub(crate) fn preview_name(size: PreviewSize) -> &'static str {
 /// A name every system can store, because apps save files under it.
 pub(crate) fn clean_file_name(name: &str) -> Result<String> {
     let name: String = name.chars().map(|c| if r#"/\:*?"<>|"#.contains(c) { '_' } else { c }).collect();
-    let name = clean_name(&name)?;
+    let name = name.nfc().filter(|c| !c.is_control()).collect::<String>();
+    let name = name.trim();
+    // As long as file systems allow.
+    if name.is_empty() || name.len() > 255 {
+        return Err(FilesError::BadRequest("The name is empty or too long".into()));
+    }
     if name.chars().all(|c| c == '.') {
         return Err(FilesError::BadRequest("The name needs a letter or a number".into()));
     }
-    Ok(name)
+    Ok(name.into())
 }

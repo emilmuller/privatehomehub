@@ -23,7 +23,7 @@ pub struct Progress {
 }
 
 impl Session {
-    /// What is in a folder. Ask again with `after` set to the number of files so far until nothing more comes.
+    /// What is in a folder. At the top, photos and videos are left out, because [`wall`](Self::wall) has them. Ask again with `after` set to the number of files so far until nothing more comes.
     pub async fn files(&self, space: Space, parent: Option<Uuid>, after: usize) -> Result<Vec<File>, Error> {
         let parent = parent.map(|id| format!("&parent={id}")).unwrap_or_default();
         self.get(&format!("/files?space={}{parent}&after={after}", name(space))).await

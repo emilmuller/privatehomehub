@@ -12,38 +12,11 @@ use hub_client::{
 use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, PAGE_WIDTH, StyledText, Tone, page, row};
 use uuid::Uuid;
 
-use super::glance;
-
 pub const RESTORE_POINTS: Section = Section::new("restore-points", "Restore points", Icon::History, |window, cx| {
     cx.new(|cx| RestorePoints::new(window, cx)).into()
 })
 .for_owners()
-.glance(|_, cx| cx.new(Newest::new).into());
-
-/// On Home: how far back it is to the newest one.
-struct Newest(Loaded<Vec<RestorePoint>>);
-
-impl Newest {
-    fn new(cx: &mut Context<Self>) -> Self {
-        // Making one is a moment in which everything stands still, and after that apps hear that all may be new.
-        Loaded::follow(cx, &[], |this: &mut Self| &mut this.0, |session| async move { session.restore_points().await });
-        Self(Loaded::Loading)
-    }
-}
-
-impl Render for Newest {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.0.show(cx, |points| {
-            let newest = points.iter().map(|point| point.created_at).max();
-            let words = match points.len() {
-                0 => "The hub makes the first one by itself".to_owned(),
-                1 => "One moment to go back to".to_owned(),
-                count => format!("{count} moments to go back to"),
-            };
-            glance(newest.map_or("None yet".to_owned(), |moment| capital(&ago(moment))), words, cx)
-        })
-    }
-}
+.setting();
 
 /// Copies of everything the AI may change, to go back to when it made a mistake.
 pub struct RestorePoints {

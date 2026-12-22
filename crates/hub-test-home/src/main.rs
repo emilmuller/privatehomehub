@@ -7,6 +7,7 @@
 mod apps;
 mod calendar;
 mod family;
+mod files;
 mod photos;
 mod pretend_ai;
 
@@ -15,7 +16,7 @@ use std::{fs, net::SocketAddr, path::Path};
 use anyhow::Context;
 use clap::Parser;
 use family::Family;
-use hub_client::protocol::DEFAULT_PORT;
+use hub_client::protocol::{DEFAULT_PORT, Location};
 use hub_server::{Config, Hub};
 use tracing_subscriber::EnvFilter;
 
@@ -73,12 +74,20 @@ async fn main() -> anyhow::Result<()> {
 
 /// What there is to see. Every feature adds its own.
 async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
+    let home = Location {
+        address: "Fjordveien 7, 1450 Nesoddtangen, Norge".into(),
+        latitude: 59.8638,
+        longitude: 10.6601,
+        country: Some("NO".into()),
+    };
+    family.bob.set_location(&home).await?;
     apps::connect(family).await?;
     calendar::fill(family).await?;
     if let Err(error) = photos::add(family, &data.join("samples")).await {
         // Most likely there is no internet. Everything else works without them.
         tracing::warn!("{error:#}");
     }
+    files::add(family, &data.join("papers")).await?;
     pretend_ai::move_in(&family.bob).await
 }
 

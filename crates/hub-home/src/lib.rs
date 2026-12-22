@@ -4,6 +4,7 @@
 //! version, and the server depends on as little of the shape as possible.
 
 mod announce;
+mod place;
 mod private;
 mod restore;
 
@@ -98,7 +99,7 @@ impl Home {
         sqlx::migrate!().run(&pool).await?;
         announce::give_voice(&mut *pool.acquire().await?).await?;
         let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to));
-        let needed = Arc::new(RwLock::new(vec![NEEDED]));
+        let needed = Arc::new(RwLock::new(vec![NEEDED, place::NEEDED]));
         let home =
             Self { pool, needed, in_use: restore_points.in_use.clone(), _listening: Arc::new(Listening(listening)) };
         for part in home.missing_parts().await? {

@@ -44,6 +44,12 @@ struct Stamp {
 
 /// `home_zone` is for times that do not say where they are.
 pub fn read(text: &str, calendar: Uuid, person: Uuid, home_zone: &str) -> Result<File> {
+    read_again(text, calendar, person, home_zone, None)
+}
+
+/// Reads an event that another program got from here and sends back. `repeat` is how it repeated: programs that do not
+/// understand that only send the dates it was turned into.
+pub fn read_again(text: &str, calendar: Uuid, person: Uuid, home_zone: &str, repeat: Option<&Repeat>) -> Result<File> {
     time_zone(home_zone)?;
     let Ok(file) = ICalendar::parse(text) else {
         return invalid("This is not a calendar file");
@@ -53,7 +59,7 @@ pub fn read(text: &str, calendar: Uuid, person: Uuid, home_zone: &str) -> Result
     if events.len() > MOST_EVENTS {
         return invalid("This calendar file is too large");
     }
-    let reader = Reader { file: &file, zones: zones(&file), home_zone, calendar, person };
+    let reader = Reader { file: &file, zones: zones(&file), home_zone, calendar, person, repeat };
     let mut result = File { rows: vec![], skipped: vec![] };
     let is_exception = |event: &&&ICalendarComponent| event.has_property(&ICalendarProperty::RecurrenceId);
 
@@ -123,21 +129,22 @@ struct Reader<'a> {
     home_zone: &'a str,
     calendar: Uuid,
     person: Uuid,
+    repeat: Option<&'a Repeat>,
 }
 
 impl Reader<'_> {
     /// Usually one event. One with a list of extra dates becomes several, because a rule cannot say that.
     fn event(&self, event: &ICalendarComponent) -> Result<Vec<Row>> {
         let mut row = self.row(event)?;
-        let ours = event.property(&ICalendarProperty::Other(OUR_REPEAT.into()));
-        let ours = ours.and_then(|entry| entry.values.first()?.as_text());
-        let repeat = match ours.map(serde_json::from_str::<Repeat>) {
-            Some(Ok(repeat)) => Some(repeat),
-            _ => event.property(&ICalendarProperty::Rrule).and_then(|entry| match entry.values.first() {
-                Some(ICalendarValue::RecurrenceRule(rule)) => Some(Repeat::Rule { rule: rule.to_string() }),
-                _ => None,
-            }),
-        };
+        let rule = event.property(&ICalendarProperty::Rrule).and_then(|entry| match entry.values.first() {
+            Some(ICalendarValue::RecurrenceRule(rule)) => Some(Repeat::Rule { rule: rule.to_string() }),
+            _ => None,
+        });
+        // Whoever gave it a rule or took its dates away did not want ours any more.
+        let ours =
+            (rule.is_none() && event.has_property(&ICalendarProperty::Rdate)).then(|| self.ours(event)).flatten();
+        let only_dates = rule.is_none() && ours.is_none();
+        let repeat = rule.or(ours);
         if let Some(repeat) = &repeat {
             let (when, repeat) = tidy_rule(&row.when(), repeat, &time_zone(self.home_zone)?)?;
             row.set_when(when);
@@ -148,7 +155,7 @@ impl Reader<'_> {
             }
         }
         let mut rows = vec![row];
-        if ours.is_none() {
+        if only_dates {
             for entry in event.properties(&ICalendarProperty::Rdate) {
                 for stamp in self.stamps(entry) {
                     let first = &rows[0];
@@ -164,6 +171,12 @@ impl Reader<'_> {
             }
         }
         Ok(rows)
+    }
+
+    fn ours(&self, event: &ICalendarComponent) -> Option<Repeat> {
+        let written = event.property(&ICalendarProperty::Other(OUR_REPEAT.into()));
+        let written = written.and_then(|entry| serde_json::from_str(entry.values.first()?.as_text()?).ok());
+        written.or_else(|| self.repeat.filter(|repeat| matches!(repeat, Repeat::Days { .. })).cloned())
     }
 
     fn exception(&self, event: &ICalendarComponent, series: Option<&Row>) -> Result<Exception> {
@@ -280,13 +293,15 @@ fn in_zone_of(row: &Row, stamp: Stamp) -> DateTime {
     }
 }
 
-/// `rows` may come from several calendars.
+/// `rows` may come from several calendars. Without a `name` it is a file for one event.
 pub fn write(name: &str, rows: &[Row], viewer: &TimeZone) -> Result<String> {
     let mut root = ICalendarComponent::new(ICalendarComponentType::VCalendar);
     let text = |value: &str| ICalendarValue::Text(value.into());
     root.add_property(ICalendarProperty::Version, text("2.0"));
     root.add_property(ICalendarProperty::Prodid, text("-//Private Home Hub//EN"));
-    root.add_property(ICalendarProperty::Other("X-WR-CALNAME".into()), text(name));
+    if !name.is_empty() {
+        root.add_property(ICalendarProperty::Other("X-WR-CALNAME".into()), text(name));
+    }
 
     let names: HashMap<Uuid, String> = rows.iter().map(|row| (row.id, uid(row))).collect();
     let mut parts = vec![root];
@@ -337,7 +352,10 @@ pub fn write(name: &str, rows: &[Row], viewer: &TimeZone) -> Result<String> {
         parts.push(event);
         parts.extend(alarms.into_iter().map(|(_, alarm)| alarm));
     }
-    Ok(ICalendar { components: parts }.to_string())
+    let mut file = ICalendar { components: parts };
+    // Some programs do not know time zones by their names.
+    file.add_missing_timezones();
+    Ok(file.to_string())
 }
 
 fn write_repeat(event: &mut ICalendarComponent, row: &Row, viewer: &TimeZone) -> Result<()> {
@@ -373,7 +391,7 @@ fn rule_entry(rule: &str) -> Result<ICalendarEntry> {
     rules.next().ok_or_else(|| CalendarError::Invalid("a repeat cannot be written".into()))
 }
 
-fn uid(row: &Row) -> String {
+pub fn uid(row: &Row) -> String {
     row.uid.clone().unwrap_or_else(|| row.id.to_string())
 }
 

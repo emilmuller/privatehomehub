@@ -16,7 +16,7 @@ use crate::app::App;
 
 /// Said by whatever signs a device in or out.
 pub const DEVICES: &str = "devices";
-/// Said when somebody gets an account.
+/// Said when somebody gets an account, and when the hub gets another name.
 pub const ACCOUNTS: &str = "accounts";
 
 /// Apps hang up when they hear nothing for twice as long, so that they notice when the hub is out of reach.

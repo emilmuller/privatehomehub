@@ -14,7 +14,7 @@ use hub_tls::{LearnedKey, Trust, client_config};
 use reqwest::{Client, Response};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{Error, Session};
+use crate::{Error, SavedSession, Session};
 
 /// A hub that was reached, before signing in.
 #[derive(Clone)]
@@ -127,8 +127,16 @@ impl Hub {
     }
 
     pub async fn sign_in(&self, username: &str, password: &str) -> Result<Session, Error> {
+        self.sign_in_with(DeviceKey::generate(), username, password).await
+    }
+
+    /// For somebody who used this device before. The hub then knows that it is the same device.
+    pub async fn sign_in_again(&self, saved: &SavedSession, password: &str) -> Result<Session, Error> {
+        self.sign_in_with(saved.device_key()?, saved.username(), password).await
+    }
+
+    async fn sign_in_with(&self, device_key: DeviceKey, username: &str, password: &str) -> Result<Session, Error> {
         let (login, request) = Login::start(password).map_err(|_| Error::Protocol)?;
-        let device_key = DeviceKey::generate();
         let request =
             LoginStart { username: username.into(), request: request.into(), device: this_device(&device_key) };
         let started: LoginStarted = self.post("/auth/login/start", &request).await?;

@@ -82,3 +82,7 @@ Tax deadline 01.05.2027 | Tax deadline | 2027-05-01 | | |
 Read chapter 5 on Monday | Read chapter 5 | 2026-12-28 | | |
 Buy 2 tickets for the zoo on Saturday | Buy 2 tickets for the zoo | 2026-12-26 | | |
 Office party this Friday 4-6pm | Office party | 2026-12-25T16:00 | 2026-12-25T18:00 | |
+Dinner two days before every full moon at 7pm | Dinner | 2026-12-22T19:00 | | 12-22 01-20 02-19 |
+Night swim every full moon until April | Night swim | 2026-12-24 | | 12-24 01-22 02-21 |
+Water the cactus the day after each new moon | Water the cactus | 2027-01-08 | | 01-08 02-07 03-09 |
+Quarterly review on Tuesday at 2pm | Review | 2026-12-29T14:00 | | 12-29 03-29 06-29 |

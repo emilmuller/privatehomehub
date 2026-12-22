@@ -16,15 +16,25 @@ use hub_client::{
 
 use crate::{
     desktop::Going,
-    remember::{self, LastHub},
+    remember::{self, Known, Person},
 };
 use form::{Ask, Form, Strength};
-use start::{Again, Start};
+use start::{Again, Start, find_out, sign_in, try_again};
 
-/// Everything before the user is signed in.
+/// Everything before somebody is signed in.
 pub struct Welcome {
     form: Form,
     step: Step,
+    /// The pages to go back to.
+    before: Vec<Step>,
+    /// Everybody who signed in on this computer before.
+    people: Vec<Known>,
+    /// Whoever is coming in right now, when the app knows them already.
+    who: Option<Known>,
+    /// Whether they get in without their password next time.
+    stays: bool,
+    /// Taking people off this computer instead of letting them in.
+    tidying: bool,
     busy: bool,
     trouble: Option<Trouble>,
     strength: Option<Strength>,
@@ -34,9 +44,23 @@ pub struct Welcome {
     keep_trying: Option<Task<()>>,
 }
 
+/// What brought the user here.
+pub enum Arrival {
+    /// The app just started.
+    Start,
+    /// Whoever was here is gone, perhaps for a reason they should know.
+    SignedOut(Option<SharedString>),
+    /// Somebody else takes over.
+    Person(Person),
+    /// Somebody this computer has not met yet takes over, at the same hub.
+    Somebody(Hub),
+}
+
 enum Step {
     Looking,
     Unreachable(Again),
+    /// Everybody who uses this computer, to pick from.
+    Who,
     Find,
     /// The first half of setting up: names.
     SetUp {
@@ -51,6 +75,7 @@ enum Step {
     },
     SignIn {
         hub: Hub,
+        who: Option<Known>,
     },
 }
 
@@ -63,37 +88,25 @@ struct Trouble {
 impl EventEmitter<Going> for Welcome {}
 
 impl Welcome {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let this = Self::with_step(Step::Looking, window, cx);
-        let saved = remember::saved_session(cx);
+    /// Waits for `ready` first: whoever left before may still be putting their things away.
+    pub fn new(arrival: Arrival, ready: Task<()>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.spawn_in(window, async move |this, cx| {
-            let saved = saved.await;
-            let start = this.update(cx, |_, cx| online(cx, start::find_out(saved, LastHub::load())))?.await;
-            this.update_in(cx, |this, window, cx| this.begin(start, window, cx))
-        })
-        .detach();
-        this
-    }
-
-    /// After somebody signed out, on purpose or not.
-    pub fn signed_out(reason: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let this = Self::with_step(Step::Looking, window, cx);
-        let looking = online(cx, start::find_out(None, LastHub::load()));
-        cx.spawn_in(window, async move |this, cx| {
-            let start = looking.await;
+            ready.await;
+            let people = this.update(cx, |_, cx| remember::everybody(cx))?.await;
             this.update_in(cx, |this, window, cx| {
-                this.begin(start, window, cx);
-                this.trouble = reason.map(|words| Trouble { at: None, words });
+                this.people = people;
+                this.arrive_by(arrival, window, cx);
             })
         })
         .detach();
-        this
-    }
-
-    fn with_step(step: Step, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             form: Form::new(window, cx, Self::enter_pressed, Self::changed),
-            step,
+            step: Step::Looking,
+            before: Vec::new(),
+            people: Vec::new(),
+            who: None,
+            stays: true,
+            tidying: false,
             busy: false,
             trouble: None,
             strength: None,
@@ -103,27 +116,104 @@ impl Welcome {
         }
     }
 
+    fn arrive_by(&mut self, arrival: Arrival, window: &mut Window, cx: &mut Context<Self>) {
+        let last = self.people.first().map(|known| known.person.hub.clone());
+        if let (Arrival::Start, Some((username, password))) = (&arrival, test_account()) {
+            let known = self.people.iter().find(|known| known.person.username == username);
+            let saved = known.and_then(|known| known.saved.clone());
+            let start = async move {
+                match find_out(last).await {
+                    Start::SignIn(hub) => match sign_in(&hub, saved, &username, &password).await {
+                        Ok((session, me)) => Start::Inside(session, me),
+                        Err(_) => Start::SignIn(hub),
+                    },
+                    other => other,
+                }
+            };
+            return self.look(start, window, cx);
+        }
+        match arrival {
+            Arrival::Somebody(hub) => {
+                self.before.push(Step::Who);
+                self.begin(Start::SignIn(hub), window, cx);
+            }
+            Arrival::Person(person) => {
+                let known = self.people.iter().find(|known| known.person.is_same(&person)).cloned();
+                match known {
+                    Some(known) => {
+                        self.before.push(Step::Who);
+                        self.let_in(known, window, cx);
+                    }
+                    None => self.go_to(Step::Who, window, cx),
+                }
+            }
+            Arrival::Start | Arrival::SignedOut(_) => {
+                match self.people.as_slice() {
+                    [] => self.look(find_out(None), window, cx),
+                    [known] if known.is_open() => self.let_in(known.clone(), window, cx),
+                    [known] => {
+                        self.who = Some(known.clone());
+                        self.look(find_out(last), window, cx);
+                    }
+                    _ => self.go_to(Step::Who, window, cx),
+                }
+                if let Arrival::SignedOut(Some(words)) = arrival {
+                    self.trouble = Some(Trouble { at: None, words });
+                }
+            }
+        }
+    }
+
+    /// Somebody this computer knows wants to come in.
+    fn let_in(&mut self, known: Known, window: &mut Window, cx: &mut Context<Self>) {
+        let again = match &known.saved {
+            Some(saved) if saved.is_open() => Again::Session(saved.clone()),
+            _ => Again::Hub(known.person.hub.clone()),
+        };
+        self.who = Some(known);
+        self.look(try_again(again), window, cx);
+    }
+
+    /// Somebody else wants to come in, at the hub that everybody here uses.
+    fn let_somebody_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.who = None;
+        match (&self.step, self.people.first()) {
+            (Step::SignIn { hub, .. }, _) => self.begin(Start::SignIn(hub.clone()), window, cx),
+            (_, Some(known)) => self.look(try_again(Again::Hub(known.person.hub.clone())), window, cx),
+            (_, None) => self.go_to(Step::Find, window, cx),
+        }
+    }
+
+    fn look(
+        &mut self,
+        start: impl Future<Output = Start> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.busy = true;
+        let start = online(cx, start);
+        cx.spawn_in(window, async move |this, cx| {
+            let start = start.await;
+            this.update_in(cx, |this, window, cx| this.begin(start, window, cx))
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn begin(&mut self, start: Start, window: &mut Window, cx: &mut Context<Self>) {
         match start {
-            Start::Inside(session, me) => {
-                LastHub { hub: session.hub().known(), username: me.username.clone() }.save();
-                cx.emit(Going::Inside(Account { session, me }));
-            }
+            Start::Inside(session, me) => self.come_in(session, me, true, cx),
             Start::SetUp(hub, link, details) => self.open_link(hub, link, details, window, cx),
-            Start::SignIn(hub) => {
-                self.show_sign_in(hub, window, cx);
-                self.sign_in_for_a_test(window, cx);
-            }
+            Start::SignIn(hub) => self.show_sign_in(hub, window, cx),
             Start::SignedOut(hub) => {
-                remember::forget_session(cx).detach();
                 self.show_sign_in(hub, window, cx);
                 self.trouble = Some(Trouble { at: None, words: "You were signed out on this device.".into() });
             }
             Start::Unreachable(again, error) => {
-                self.trouble = Some(Trouble { at: None, words: explain(&error) });
                 if !matches!(self.step, Step::Unreachable(_)) {
                     self.go_to(Step::Unreachable(again), window, cx);
                 }
+                self.trouble = Some(Trouble { at: None, words: explain(&error) });
                 self.try_again_later(window, cx);
             }
             Start::Find => self.go_to(Step::Find, window, cx),
@@ -132,13 +222,36 @@ impl Welcome {
     }
 
     fn go_to(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(step, Step::Unreachable(_)) {
-            self.trouble = None;
-            self.keep_trying = None;
+        let left = std::mem::replace(&mut self.step, step);
+        if !matches!(left, Step::Looking | Step::Unreachable(_)) {
+            self.before.push(left);
         }
-        self.step = step;
+        self.show_step(window, cx);
+    }
+
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(step) = self.before.pop() {
+            self.step = step;
+            self.show_step(window, cx);
+        }
+    }
+
+    fn show_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.trouble = None;
+        self.keep_trying = None;
         self.busy = false;
         self.shows_help = false;
+        self.tidying = false;
+        self.who = match &self.step {
+            Step::SignIn { who, .. } => who.clone(),
+            Step::Unreachable(_) => self.who.take(),
+            _ => None,
+        };
+        self.stays = match &self.who {
+            Some(known) => known.person.stays,
+            None => self.people.is_empty(),
+        };
+        self.form.set(Ask::Password, "", window, cx);
         // The first thing that still has to be filled in.
         let asks = self.asks();
         if let Some(ask) = asks.iter().find(|ask| self.form.is_empty(**ask, cx)).or(asks.first()) {
@@ -148,11 +261,31 @@ impl Welcome {
     }
 
     fn show_sign_in(&mut self, hub: Hub, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(last) = LastHub::load().filter(|last| last.hub.key == hub.key()) {
-            self.form.set(Ask::Username, last.username, window, cx);
+        let who = self.who.take().filter(|known| known.person.hub.key == hub.key());
+        self.form.set(Ask::Username, "", window, cx);
+        self.go_to(Step::SignIn { hub, who }, window, cx);
+    }
+
+    /// Whether somebody besides the one who is coming in uses this computer.
+    fn is_shared(&self) -> bool {
+        let who = self.who.as_ref().map(|known| &known.person);
+        self.people.iter().any(|known| who.is_none_or(|who| !who.is_same(&known.person)))
+    }
+
+    /// Takes somebody off this computer. Their account stays as it is.
+    fn remove(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Known { person, saved } = self.people.remove(index);
+        remember::forget(&person, cx).detach();
+        if let Some(saved) = saved.filter(|saved| saved.is_open()) {
+            // Without a connection it still may not be used again from here.
+            online(cx, async move { Session::restore(saved).await?.sign_out().await }).detach();
         }
-        self.form.set(Ask::Password, "", window, cx);
-        self.go_to(Step::SignIn { hub }, window, cx);
+        if self.people.is_empty() {
+            self.before.clear();
+            self.step = Step::Looking;
+            self.look(find_out(Some(person.hub)), window, cx);
+        }
+        cx.notify();
     }
 
     fn open_link(
@@ -163,7 +296,6 @@ impl Welcome {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.form.set(Ask::Password, "", window, cx);
         self.form.set(Ask::Username, details.username.clone().unwrap_or_default(), window, cx);
         if let Some(name) = &details.person_name {
             self.form.set(Ask::Name, name.clone(), window, cx);
@@ -189,7 +321,7 @@ impl Welcome {
     /// The fields on the current page, from top to bottom.
     fn asks(&self) -> &'static [Ask] {
         match &self.step {
-            Step::Looking | Step::Unreachable(_) => &[],
+            Step::Looking | Step::Unreachable(_) | Step::Who => &[],
             Step::Find => &[Ask::Place],
             Step::SetUp { .. } => &[Ask::HubName, Ask::Name],
             Step::Account { details, .. } => match details.purpose {
@@ -197,7 +329,8 @@ impl Welcome {
                 LinkPurpose::Join if details.person_name.is_none() => &[Ask::Name, Ask::Username, Ask::Password],
                 LinkPurpose::Join | LinkPurpose::Claim => &[Ask::Username, Ask::Password],
             },
-            Step::SignIn { .. } => &[Ask::Username, Ask::Password],
+            Step::SignIn { who: Some(_), .. } => &[Ask::Password],
+            Step::SignIn { who: None, .. } => &[Ask::Username, Ask::Password],
         }
     }
 
@@ -240,11 +373,11 @@ impl Welcome {
             Step::Find => self.submit_place(window, cx),
             Step::SetUp { .. } => self.submit_names(window, cx),
             Step::Account { .. } => self.submit_account(window, cx),
-            Step::SignIn { hub } => {
+            Step::SignIn { hub, .. } => {
                 let hub = hub.clone();
                 self.submit_sign_in(hub, window, cx);
             }
-            Step::Looking | Step::Unreachable(_) => {}
+            Step::Looking | Step::Unreachable(_) | Step::Who => {}
         }
         cx.notify();
     }
@@ -331,32 +464,21 @@ impl Welcome {
     }
 
     fn submit_sign_in(&mut self, hub: Hub, window: &mut Window, cx: &mut Context<Self>) {
-        let username = self.form.text(Ask::Username, cx).to_string();
+        let username = match &self.who {
+            Some(known) => known.person.username.clone(),
+            None => self.form.text(Ask::Username, cx).trim().to_lowercase(),
+        };
         let password = self.form.text(Ask::Password, cx).to_string();
-        if username.trim().is_empty() {
+        if username.is_empty() {
             return self.complain(Ask::Username, "Type your username.", window, cx);
         }
         if password.is_empty() {
             return self.complain(Ask::Password, "Type your password.", window, cx);
         }
-        let sign_in = async move {
-            let session = hub.sign_in(&username, &password).await?;
-            let me = session.me().await?;
-            Ok((session, me))
-        };
+        let known = self.people.iter().find(|known| known.person.is(&hub, &username));
+        let saved = known.and_then(|known| known.saved.clone());
+        let sign_in = async move { sign_in(&hub, saved, &username, &password).await };
         self.wait_for(sign_in, window, cx, Self::arrive);
-    }
-
-    /// Saves developers from typing: `HOMEHUB_SIGN_IN=bob:123` signs in at the start. Not in the app people get.
-    fn sign_in_for_a_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if cfg!(debug_assertions)
-            && let Ok(who) = std::env::var("HOMEHUB_SIGN_IN")
-            && let Some((username, password)) = who.split_once(':')
-        {
-            self.form.set(Ask::Username, username.to_owned(), window, cx);
-            self.form.set(Ask::Password, password.to_owned(), window, cx);
-            self.submit(window, cx);
-        }
     }
 
     /// Shows that something is going on until the hub has answered, then goes on or says what went wrong.
@@ -407,8 +529,12 @@ impl Welcome {
 
     fn arrive(&mut self, (session, me): (Session, Me), window: &mut Window, cx: &mut Context<Self>) {
         self.form.set(Ask::Password, "", window, cx);
-        LastHub { hub: session.hub().known(), username: me.username.clone() }.save();
-        let saved = remember::save_session(&session, cx);
+        let stays = self.stays;
+        self.come_in(session, me, stays, cx);
+    }
+
+    fn come_in(&mut self, session: Session, me: Me, stays: bool, cx: &mut Context<Self>) {
+        let saved = remember::came_in(&session, &me, stays, cx);
         self.busy = true;
         cx.spawn(async move |this, cx| {
             saved.await;
@@ -422,7 +548,7 @@ impl Welcome {
         let again = again.clone();
         self.keep_trying = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(4)).await;
-            let Ok(call) = this.update(cx, |_, cx| online(cx, start::try_again(again))) else { return };
+            let Ok(call) = this.update(cx, |_, cx| online(cx, try_again(again))) else { return };
             let start = call.await;
             // Going on replaces this very task, so that must not happen from inside it.
             let _ = this.update_in(cx, |_, window, cx| {
@@ -442,8 +568,14 @@ impl Welcome {
 
     fn hub(&self) -> Option<&Hub> {
         match &self.step {
-            Step::SetUp { hub, .. } | Step::Account { hub, .. } | Step::SignIn { hub } => Some(hub),
+            Step::SetUp { hub, .. } | Step::Account { hub, .. } | Step::SignIn { hub, .. } => Some(hub),
             _ => None,
         }
     }
+}
+
+/// Saves developers from typing: `HOMEHUB_SIGN_IN=bob:123` signs in at the start. Not in the app that people get.
+fn test_account() -> Option<(String, String)> {
+    let who = std::env::var("HOMEHUB_SIGN_IN").ok().filter(|_| cfg!(debug_assertions))?;
+    who.split_once(':').map(|(username, password)| (username.to_owned(), password.to_owned()))
 }

@@ -2,13 +2,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, Section, failure, online, words::ago};
 use hub_client::protocol::Device;
-use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, PAGE_WIDTH, Tone, page, row};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, page, row, switch};
 use uuid::Uuid;
 
-use crate::hub_details::hub_details;
+use crate::{hub_details::hub_details, remember};
 
 pub const DEVICES: Section =
-    Section::new("devices", "Your devices", Icon::Devices, |_, cx| cx.new(Devices::new).into());
+    Section::new("devices", "Your devices", Icon::Devices, |_, cx| cx.new(Devices::new).into()).setting();
 
 /// Every place where the user is signed in, and a way to end it.
 pub struct Devices {
@@ -16,6 +16,8 @@ pub struct Devices {
     leaving: Option<Uuid>,
     trouble: Option<SharedString>,
     shows_details: bool,
+    /// Whether the user gets in without their password on this computer.
+    stays: bool,
 }
 
 impl Devices {
@@ -26,7 +28,8 @@ impl Devices {
             |this: &mut Self| &mut this.devices,
             |session| async move { session.devices().await },
         );
-        Self { devices: Loaded::Loading, leaving: None, trouble: None, shows_details: false }
+        let stays = remember::stays(&Account::session(cx)).unwrap_or(false);
+        Self { devices: Loaded::Loading, leaving: None, trouble: None, shows_details: false, stays }
     }
 
     fn sign_out(&mut self, id: Uuid, cx: &mut Context<Self>) {
@@ -79,6 +82,35 @@ impl Devices {
         row(front, device.name.clone(), seen, actions, first, cx)
     }
 
+    /// How the user comes in on this very computer.
+    fn way_in(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let toggle = cx.listener(|this, stays: &bool, _, cx| {
+            this.stays = *stays;
+            remember::set_stays(&Account::session(cx), *stays, cx).detach();
+            cx.notify();
+        });
+        let words = if self.stays {
+            "Anybody who uses this computer can open what is yours."
+        } else {
+            "The app asks for your password when it starts, and when you come back after somebody else."
+        };
+        Card::new().child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(switch(
+                    "stays",
+                    "Let me in without my password on this computer",
+                    self.stays,
+                    cx,
+                    move |stays, window, cx| toggle(&stays, window, cx),
+                ))
+                .child(div().pl(px(54.)).text_body(&style).text_color(style.colors.text_secondary).child(words)),
+        )
+    }
+
     /// What all these devices are connected to.
     fn hub(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -127,6 +159,7 @@ impl Render for Devices {
                     .max_w(PAGE_WIDTH)
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
                     .child(list)
+                    .child(self.way_in(cx))
                     .child(self.hub(cx)),
             )
     }

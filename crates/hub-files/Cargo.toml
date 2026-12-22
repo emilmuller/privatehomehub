@@ -13,6 +13,7 @@ bytes.workspace = true
 futures.workspace = true
 hub-blobs.workspace = true
 hub-home.workspace = true
+hub-live.workspace = true
 hub-protocol.workspace = true
 hub-vision.workspace = true
 hub-web.workspace = true
@@ -26,6 +27,7 @@ thiserror.workspace = true
 thumbhash = "0.1.0"
 tokio.workspace = true
 tracing.workspace = true
+unicode-normalization.workspace = true
 uuid.workspace = true
 
 [lints]

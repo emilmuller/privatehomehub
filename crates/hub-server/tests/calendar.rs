@@ -277,6 +277,9 @@ async fn words_files_and_restore_points() {
     let lunch = EventDetails { people, ..event(family, &draft.title, draft.when, draft.repeat) };
     emil.add_event(&lunch).await.unwrap();
     assert_eq!(anna.search_events("LUNCH").await.unwrap().len(), 1);
+    // The next one goes where the last one went.
+    let again = ReadText { text: "Lunch with Anna tomorrow".into(), ..typed };
+    assert_eq!(emil.read_event(&again).await.unwrap().calendar, Some(family));
 
     // To a file and back into another calendar, twice.
     let (from, to) = (date(2027, 5, 1), date(2027, 6, 1));

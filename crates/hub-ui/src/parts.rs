@@ -2,9 +2,8 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, Pixels, Role,
-    SharedString, SpringAnimation, Transformation, Window, div, linear_color_stop, linear_gradient, percentage, px,
-    rgb, svg, transparent_black,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, Pixels, Role, SharedString,
+    SpringAnimation, Transformation, Window, div, percentage, px, svg, transparent_black,
 };
 
 use crate::{
@@ -190,81 +189,6 @@ impl RenderOnce for Notice {
     }
 }
 
-/// A person as a coloured circle with initials. The same name always gets the same colour.
-#[derive(IntoElement)]
-pub struct Avatar {
-    name: SharedString,
-    size: Pixels,
-}
-
-impl Avatar {
-    pub fn new(name: impl Into<SharedString>) -> Self {
-        Self { name: name.into(), size: px(32.) }
-    }
-
-    pub fn size(mut self, size: Pixels) -> Self {
-        self.size = size;
-        self
-    }
-}
-
-impl RenderOnce for Avatar {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let style = cx.style();
-        let (light, deep) = colors_of(&self.name);
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(self.size)
-            .rounded_full()
-            .bg(linear_gradient(145., linear_color_stop(light, 0.), linear_color_stop(deep, 1.)))
-            .shadow(vec![BoxShadow::new(px(0.), px(1.), gpui_kit::white().opacity(0.35)).inset()])
-            .font_family(style.text_font.clone())
-            .text_size(self.size * 0.38)
-            .line_height(self.size)
-            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            .text_color(gpui_kit::white())
-            .child(initials(&self.name))
-    }
-}
-
-/// Colours that look good together, light and deep.
-const PORTRAITS: [(u32, u32); 12] = [
-    (0xf5bd85, 0xd66f58),
-    (0x93ccba, 0x3b8c86),
-    (0xc9abe9, 0x7a60c2),
-    (0xa2bff2, 0x4f6fc7),
-    (0xf3abbb, 0xc25a7b),
-    (0xecd487, 0xb9832b),
-    (0xb1d594, 0x558a45),
-    (0x95d5ea, 0x3480a8),
-    (0xf0a08c, 0xb34a4f),
-    (0xd3b69c, 0x8c6247),
-    (0xe3a6dc, 0x9a4e9d),
-    (0xa7b4c9, 0x56678a),
-];
-
-/// The two colours that stand for a name, light and deep. The same name always gets the same ones.
-pub fn colors_of(name: &str) -> (Hsla, Hsla) {
-    let (light, deep) = PORTRAITS[portrait(name)];
-    (rgb(light).into(), rgb(deep).into())
-}
-
-fn portrait(name: &str) -> usize {
-    // FNV-1a, because it spreads short names well.
-    let hash = name.bytes().fold(0x811c_9dc5_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
-    hash as usize % PORTRAITS.len()
-}
-
-fn initials(name: &str) -> String {
-    let mut words = name.split_whitespace().filter_map(|word| word.chars().next());
-    let first = words.next();
-    let last = words.next_back();
-    first.into_iter().chain(last).flat_map(char::to_uppercase).collect()
-}
-
 /// Turns until whatever it stands for is done.
 pub fn progress_ring(id: impl Into<ElementId>, size: Pixels, cx: &App) -> impl IntoElement {
     progress_ring_on(id, size, cx.style().colors.accent_text)
@@ -403,17 +327,4 @@ pub fn details_row(
             .when(mono, |this| this.font_family(style.mono_font.clone()))
             .child(value.into()),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::initials;
-
-    #[test]
-    fn initials_come_from_the_first_and_last_name() {
-        assert_eq!(initials("Emil"), "E");
-        assert_eq!(initials("ada maria lovelace"), "AL");
-        assert_eq!(initials("Åse Ødegård"), "ÅØ");
-        assert_eq!(initials("  "), "");
-    }
 }

@@ -4,7 +4,10 @@
 //! for it, and some models only understand their own earlier thoughts if nothing before them changed.
 
 use hub_ai::{Message, Model, Reply, Request, ToolDefinition};
-use hub_protocol::ai::{Content, PageKind};
+use hub_protocol::{
+    Location,
+    ai::{Content, PageKind},
+};
 use jiff::Timestamp;
 
 use crate::{
@@ -110,6 +113,13 @@ pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
     system.push_str(&format!("\n\n# How you are\n{}", character.unwrap_or(DEFAULT_CHARACTER)));
     for page in always().filter(|page| page.name != CHARACTER) {
         system.push_str(&format!("\n\n# Your page “{}”\n{}", page.name, page.text));
+    }
+    if let Some(Location { address, latitude, longitude, .. }) = account.home.home.location().await? {
+        system.push_str(&format!(
+            "\n\n# Where the home is\n{address} ({latitude:.5}, {longitude:.5}). Think of it whenever the place \
+             matters, such as for weather, daylight, travel, opening hours and customs. Everybody in the household \
+             knows it. Outside the hub, give no more of it than a task needs. The town is usually enough."
+        ));
     }
     if let Some(computer) = &talk.shown.computer {
         system.push_str(&format!(

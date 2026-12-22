@@ -9,7 +9,7 @@ use gpui_kit::{
     Pixels, Point, Role, ScrollEvent, SharedString, Window, anchored, black, deferred, div, hsla, point, px, size,
     white,
 };
-use hub_app::{Account, Loaded, failure, online, words};
+use hub_app::{Account, Loaded, failure, on_change, online, words};
 use hub_client::{
     Error, Session,
     protocol::{Album, Comment, FileDetails, NewTag, Person, PreviewSize, Space, Tag, WallPhoto},
@@ -34,12 +34,10 @@ const NEAREST: f32 = 6.;
 
 pub enum ViewerEvent {
     /// Another photo is in view.
-    Turned(usize),
+    Turned(Uuid),
     /// It is about to go back to its place. Call [`Viewer::land_on`].
-    Closing(usize),
+    Closing(Uuid),
     Closed,
-    /// Something about the photos is different now.
-    Changed,
 }
 
 impl EventEmitter<ViewerEvent> for Viewer {}
@@ -48,7 +46,7 @@ pub struct Viewer {
     photos: Arc<Vec<WallPhoto>>,
     index: usize,
     people: Vec<Person>,
-    albums: Vec<Album>,
+    albums: Loaded<Vec<Album>>,
     details: Loaded<FileDetails>,
     /// The details are still those of the photo before.
     stale: bool,
@@ -76,7 +74,6 @@ impl Viewer {
         index: usize,
         from: Option<Bounds<Pixels>>,
         people: Vec<Person>,
-        albums: Vec<Album>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -93,7 +90,7 @@ impl Viewer {
             photos,
             index,
             people,
-            albums,
+            albums: Loaded::Loading,
             details: Loaded::Loading,
             stale: false,
             opening: Rise::now(300),
@@ -112,6 +109,8 @@ impl Viewer {
             focus,
         };
         this.load(cx);
+        on_change(cx, &["files", "albums", "tags", "talk"], |this, cx| this.load(cx));
+        Loaded::follow(cx, &["albums"], |this: &mut Self| &mut this.albums, async |session| session.albums().await);
         this
     }
 
@@ -157,20 +156,20 @@ impl Viewer {
         self.stale = true;
         self.trouble = None;
         self.load(cx);
-        cx.emit(ViewerEvent::Turned(index));
+        cx.emit(ViewerEvent::Turned(self.current()));
         cx.notify();
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
         if self.closing.is_none() {
             self.closing = Some(Rise::now(240));
-            cx.emit(ViewerEvent::Closing(self.index));
+            cx.emit(ViewerEvent::Closing(self.current()));
             cx.notify();
         }
     }
 
     /// Calls the hub about the photo in view, then shows how it is now.
-    fn call<F>(&mut self, cx: &mut Context<Self>, wall: bool, call: impl FnOnce(Session, Uuid) -> F)
+    fn call<F>(&mut self, cx: &mut Context<Self>, call: impl FnOnce(Session, Uuid) -> F)
     where
         F: Future<Output = Result<(), Error>> + Send + 'static,
     {
@@ -181,9 +180,9 @@ impl Viewer {
             this.update(cx, |this, cx| {
                 this.busy = false;
                 this.trouble = answer.err().map(|error| failure(&error, cx));
-                this.load(cx);
-                if wall {
-                    cx.emit(ViewerEvent::Changed);
+                // Changes are heard from the hub. After a failure, nothing changed and the screen may be ahead.
+                if this.trouble.is_some() {
+                    this.load(cx);
                 }
                 cx.notify();
             })
@@ -196,7 +195,7 @@ impl Viewer {
         let text = self.comment.read(cx).value().trim().to_owned();
         if !text.is_empty() && !self.busy {
             self.comment.update(cx, |comment, cx| comment.set_value("", window, cx));
-            self.call(cx, false, async move |session: Session, id| session.add_comment(id, &text).await.map(drop));
+            self.call(cx, async move |session: Session, id| session.add_comment(id, &text).await.map(drop));
         }
     }
 
@@ -213,7 +212,7 @@ impl Viewer {
         } else {
             details.hearts.retain(|person| person.id != me.id);
         }
-        self.call(cx, false, async move |session: Session, id| session.set_heart(id, loved).await);
+        self.call(cx, async move |session: Session, id| session.set_heart(id, loved).await);
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -238,7 +237,7 @@ impl Viewer {
     }
 
     fn trash(&mut self, cx: &mut Context<Self>) {
-        self.call(cx, true, async move |session: Session, id| session.move_to_trash(id).await);
+        self.call(cx, async move |session: Session, id| session.move_to_trash(id).await);
         self.from = None;
         self.close(cx);
     }
@@ -444,9 +443,7 @@ impl Viewer {
                 move |person, _, cx| {
                     let _ = this.update(cx, |this, cx| {
                         let tag = NewTag { person: person.id, home: None, name: person.name, face: None };
-                        this.call(cx, true, async move |session: Session, id| {
-                            session.add_tag(id, &tag).await.map(drop)
-                        });
+                        this.call(cx, async move |session: Session, id| session.add_tag(id, &tag).await.map(drop));
                     });
                 },
             );
@@ -454,15 +451,21 @@ impl Viewer {
             let add_album = pick::album(
                 "into",
                 Button::new("into-button", "Add to an album").icon(Icon::Add).kind(Kind::Subtle),
-                self.albums.iter().filter(|album| !details.albums.contains(&album.id)).cloned().collect(),
+                self.albums
+                    .ready()
+                    .into_iter()
+                    .flatten()
+                    .filter(|album| !details.albums.contains(&album.id))
+                    .cloned()
+                    .collect(),
                 file.space,
                 move |album, _, cx| {
                     let _ = this.update(cx, |this, cx| {
-                        this.call(cx, true, async move |session: Session, id| session.add_to_album(album, id).await);
+                        this.call(cx, async move |session: Session, id| session.add_to_album(album, id).await);
                     });
                 },
             );
-            let albums = self.albums.iter().filter(|album| details.albums.contains(&album.id));
+            let albums = self.albums.ready().into_iter().flatten().filter(|album| details.albums.contains(&album.id));
             let facts = [
                 ("Name", file.name.clone()),
                 (
@@ -599,7 +602,7 @@ impl Viewer {
                     .group_hover("tag", |this| this.opacity(1.))
                     .hover(|this| this.bg(c.subtle_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.call(cx, true, async move |session: Session, file| session.remove_tag(file, id).await);
+                        this.call(cx, async move |session: Session, file| session.remove_tag(file, id).await);
                     }))
                     .child(Icon::Close.size(px(12.))),
             )
@@ -643,9 +646,7 @@ impl Viewer {
                         .rounded_full()
                         .hover(|this| this.bg(style.colors.subtle_hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.call(cx, false, async move |session: Session, file| {
-                                session.remove_comment(file, id).await
-                            });
+                            this.call(cx, async move |session: Session, file| session.remove_comment(file, id).await);
                         }))
                         .child(Icon::Delete.size(px(14.))),
                 )

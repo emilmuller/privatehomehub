@@ -1,42 +1,125 @@
-//! What the app remembers between runs. Secrets go in the credential store of the system: Credential Manager on
-//! Windows, Keychain on macOS and the Secret Service on Linux. The rest is a small file.
+//! Who uses this computer. Several people may share it, and each has their own place in the app.
+//!
+//! Secrets go in the credential store of the system: Credential Manager on Windows, Keychain on macOS and the Secret
+//! Service on Linux. The rest is a small file.
 
-use std::path::PathBuf;
+use std::{fs, io, path::PathBuf};
 
 use gpui_kit::{App, Task};
-use hub_client::{KnownHub, SavedSession, Session};
+use hub_client::{Hub, KnownHub, SavedSession, Session, protocol::Me};
 use serde::{Deserialize, Serialize};
 
-const CREDENTIAL: &str = "PrivateHomeHub";
+/// Somebody who signed in on this computer before.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Person {
+    pub hub: KnownHub,
+    pub username: String,
+    pub name: String,
+    /// Whether they want to get in without their password here.
+    pub stays: bool,
+}
 
-pub fn saved_session(cx: &App) -> Task<Option<SavedSession>> {
-    let read = cx.read_credentials(CREDENTIAL);
+/// A person with what the credential store has for them.
+#[derive(Clone)]
+pub struct Known {
+    pub person: Person,
+    pub saved: Option<SavedSession>,
+}
+
+impl Person {
+    pub fn first_name(&self) -> &str {
+        self.name.split_whitespace().next().unwrap_or(&self.username)
+    }
+
+    pub fn is(&self, hub: &Hub, username: &str) -> bool {
+        self.hub.key == hub.key() && self.username == username
+    }
+
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.hub.key == other.hub.key && self.username == other.username
+    }
+
+    /// Where the credential store keeps their secrets.
+    fn credential(&self) -> String {
+        format!("PrivateHomeHub/{}/{}", self.hub.key, self.username)
+    }
+}
+
+impl Known {
+    /// Whether they get in without their password.
+    pub fn is_open(&self) -> bool {
+        self.saved.as_ref().is_some_and(SavedSession::is_open)
+    }
+}
+
+/// Everybody who signed in on this computer before, the last one first.
+pub fn people() -> Vec<Person> {
+    let read = || serde_json::from_slice(&fs::read(file()?).ok()?).ok();
+    read().unwrap_or_default()
+}
+
+/// Everybody, with their secrets.
+pub fn everybody(cx: &App) -> Task<Vec<Known>> {
+    let reads: Vec<_> =
+        people().into_iter().map(|person| (cx.read_credentials(&person.credential()), person)).collect();
     cx.background_executor().spawn(async move {
-        match read.await {
-            Ok(Some((_, secret))) => serde_json::from_slice(&secret).ok(),
-            Ok(None) => None,
-            Err(error) => {
-                tracing::warn!("The credential store cannot be read: {error:#}");
-                None
-            }
+        let mut everybody = Vec::new();
+        for (read, person) in reads {
+            let saved = match read.await {
+                Ok(secret) => secret.and_then(|(_, secret)| serde_json::from_slice(&secret).ok()),
+                Err(error) => {
+                    tracing::warn!("The credential store cannot be read: {error:#}");
+                    None
+                }
+            };
+            everybody.push(Known { person, saved });
         }
+        everybody
     })
 }
 
-/// Without a credential store the user has to sign in at the next start. Better that than secrets in a file.
-pub fn save_session(session: &Session, cx: &App) -> Task<()> {
-    let saved = session.save();
-    let secret = serde_json::to_vec(&saved).expect("a session can always be written as JSON");
-    let write = cx.write_credentials(CREDENTIAL, saved.username(), &secret);
-    cx.background_executor().spawn(async move {
-        if let Err(error) = write.await {
-            tracing::warn!("The credential store cannot be used: {error:#}");
-        }
-    })
+/// Remembers who came in. Next time they need their password, unless they stay.
+pub fn came_in(session: &Session, me: &Me, stays: bool, cx: &App) -> Task<()> {
+    let person =
+        Person { hub: session.hub().known(), username: me.username.clone(), name: me.person.name.clone(), stays };
+    let mut people = people();
+    people.retain(|other| !other.is(session.hub(), &me.username));
+    people.insert(0, person.clone());
+    write(&people);
+    save(&person, if stays { session.save() } else { session.save().locked() }, cx)
 }
 
-pub fn forget_session(cx: &App) -> Task<()> {
-    let delete = cx.delete_credentials(CREDENTIAL);
+/// How this person wants to come in on this computer. Nothing if they were never remembered.
+pub fn stays(session: &Session) -> Option<bool> {
+    people().iter().find(|person| person.is(session.hub(), session.username())).map(|person| person.stays)
+}
+
+/// Changes how this person comes in on this computer.
+pub fn set_stays(session: &Session, stays: bool, cx: &App) -> Task<()> {
+    let mut people = people();
+    let Some(person) = people.iter_mut().find(|person| person.is(session.hub(), session.username())) else {
+        return Task::ready(());
+    };
+    person.stays = stays;
+    let person = person.clone();
+    write(&people);
+    save(&person, if stays { session.save() } else { session.save().locked() }, cx)
+}
+
+/// From now on this person needs their password here. The hub still knows the device then.
+pub fn lock(session: &Session, cx: &App) -> Task<()> {
+    match people().into_iter().find(|person| person.is(session.hub(), session.username())) {
+        Some(person) => save(&person, session.save().locked(), cx),
+        None => Task::ready(()),
+    }
+}
+
+/// Removes every trace of somebody from this computer.
+pub fn forget(person: &Person, cx: &App) -> Task<()> {
+    let mut people = people();
+    people.retain(|other| !other.is_same(person));
+    write(&people);
+    let delete = cx.delete_credentials(&person.credential());
     cx.background_executor().spawn(async move {
         if let Err(error) = delete.await {
             tracing::warn!("The credential store cannot be changed: {error:#}");
@@ -44,34 +127,39 @@ pub fn forget_session(cx: &App) -> Task<()> {
     })
 }
 
-/// The hub somebody signed in to last on this device, and as whom.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LastHub {
-    pub hub: KnownHub,
-    pub username: String,
+/// Without a credential store everybody has to sign in at the next start. Better that than secrets in a file.
+fn save(person: &Person, saved: SavedSession, cx: &App) -> Task<()> {
+    let secret = serde_json::to_vec(&saved).expect("a session can always be written as JSON");
+    let write = cx.write_credentials(&person.credential(), &person.username, &secret);
+    cx.background_executor().spawn(async move {
+        if let Err(error) = write.await {
+            tracing::warn!("The credential store cannot be used: {error:#}");
+        }
+    })
 }
 
-impl LastHub {
-    pub fn load() -> Option<Self> {
-        serde_json::from_slice(&std::fs::read(Self::file()?).ok()?).ok()
+fn write(people: &[Person]) {
+    let write = || {
+        let file = file().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
+        fs::create_dir_all(file.parent().unwrap_or(&file))?;
+        // A computer that loses power halfway must not lose everybody.
+        let new = file.with_extension("new");
+        fs::write(&new, serde_json::to_vec_pretty(people)?)?;
+        fs::rename(new, file)
+    };
+    if let Err(error) = write() {
+        tracing::warn!(%error, "the people on this computer could not be saved");
     }
+}
 
-    pub fn save(&self) {
-        let write = || {
-            let file = Self::file().ok_or_else(|| std::io::Error::other("this user has no folder for app data"))?;
-            std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
-            std::fs::write(file, serde_json::to_vec_pretty(self)?)
-        };
-        if let Err(error) = write() {
-            tracing::warn!(%error, "the address of the hub could not be saved");
-        }
-    }
+fn file() -> Option<PathBuf> {
+    Some(folder()?.join("people.json"))
+}
 
-    fn file() -> Option<PathBuf> {
-        let folder = match std::env::var_os("HOMEHUB_APP_DATA") {
-            Some(folder) => folder.into(),
-            None => dirs::data_local_dir()?.join("PrivateHomeHub").join("app"),
-        };
-        Some(folder.join("last-hub.json"))
+/// Where the app keeps its own files.
+pub fn folder() -> Option<PathBuf> {
+    match std::env::var_os("HOMEHUB_APP_DATA") {
+        Some(folder) => Some(folder.into()),
+        None => Some(dirs::data_local_dir()?.join("PrivateHomeHub").join("app")),
     }
 }

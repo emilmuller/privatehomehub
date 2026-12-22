@@ -34,10 +34,10 @@ pub struct KnownPerson {
 
 /// Phrases for things that happen many times a year, which no yearly rule covers.
 const MOONS: [(&str, MoonPhase); 4] = [
-    ("every full moon", MoonPhase::Full),
-    ("every new moon", MoonPhase::New),
-    ("every first quarter moon", MoonPhase::FirstQuarter),
-    ("every last quarter moon", MoonPhase::LastQuarter),
+    ("full moon", MoonPhase::Full),
+    ("new moon", MoonPhase::New),
+    ("first quarter moon", MoonPhase::FirstQuarter),
+    ("last quarter moon", MoonPhase::LastQuarter),
 ];
 
 /// Longer texts are notes, not events.
@@ -56,9 +56,18 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
     let special = catalogue::mentioned(&text);
     rest.simplify(&special);
     // What the reader does not know is read here and taken out of the text.
+    let reader = Reader::new(Options::new(Locale::Uk))
+        .with_calendar(Calendar { named_days: named_days(&special, today, &zone), ..Calendar::default() })
+        .with_named_dates(birthdays(people));
+    let moved = offset_before_each(rest.text(), &reader).map(|(range, offset)| (rest.replace(range, ""), offset));
     let moon = MOONS.iter().find_map(|(phrase, phase)| {
-        let start = rest.text().to_ascii_lowercase().find(phrase)?;
-        Some((rest.replace(start..start + phrase.len(), ""), *phase))
+        let text = rest.text().to_ascii_lowercase();
+        let (start, each) = ["every", "each"].iter().find_map(|each| {
+            let each = format!("{each} {phrase}");
+            Some((text.find(&each)?, each.len()))
+        })?;
+        // Read as every day, so that a time and an end are understood as well.
+        Some((rest.replace(start..start + each, "every day"), *phase))
     });
     let from_now = from_now(rest.text()).map(|(range, minutes)| {
         let start = typed.now.saturating_add(minutes.minutes());
@@ -66,16 +75,12 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
     });
 
     let (mentions, mentioned) = mentions(rest.text(), people);
-    let reader = Reader::new(Options::new(Locale::Uk))
-        .with_calendar(Calendar { named_days: named_days(&special, today, &zone), ..Calendar::default() })
-        .with_named_dates(birthdays(people));
     // Something without a time is at the next full hour, which is what most calendars suggest.
     let next_hour = typed.now.date().at(typed.now.hour(), 0, 0, 0).saturating_add(1.hour());
     let suggested = from_now.as_ref().map_or(next_hour, |(_, start)| *start);
     let mut context = EventContext::new(to_day(today), to_time(suggested.time()));
     context.fallback_day = to_day(suggested.date());
     context.mentions = mentions;
-    let moved = offset_before_each(rest.text(), &reader).map(|(range, offset)| (rest.replace(range, ""), offset));
     let found = reader.event(rest.text(), &context);
 
     let (first, last) = (from_day(found.start_day), from_day(found.end_day));
@@ -96,8 +101,13 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
 
     let repeat = match &moon {
         Some((_, phase)) => {
-            let anchor = Anchor::Moon { phase: *phase, from: None, time_zone: None };
-            Some(Repeat::Days { days: DayRule { anchor, shifts: vec![] }, until: None })
+            let days = DayRule { anchor: Anchor::Moon { phase: *phase, from: None, time_zone: None }, shifts: vec![] };
+            let days = match &moved {
+                Some((_, offset)) => shifted(days, offset),
+                None => Some(days),
+            };
+            let until = found.repeat.as_ref().and_then(|found| found.repeat.rule.until).map(from_day);
+            days.map(|days| Repeat::Days { days, until })
         }
         None => found.repeat.as_ref().and_then(|found| {
             let mut rule = found.repeat.rule.clone();
@@ -129,6 +139,7 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
         repeat,
         location: found.location.clone().unwrap_or_default(),
         people: invited,
+        calendar: None,
         words,
     })
 }
@@ -172,8 +183,6 @@ fn not_over(when: When, repeat: &Repeat, now: DateTime, zone: &jiff::tz::TimeZon
     later.into_iter().find(|when| !over(when)).unwrap_or(when)
 }
 
-/// What is left of the text, and the name of a day if it describes the event: a `New Year's Eve party` is not only a
-/// party, but `Party on New Year's Eve` is.
 /// "Quarterly review" leaves "review" when the repeat is taken out. It was a sentence, so it starts like one.
 fn started_like(text: &str, title: String) -> String {
     let mut letters = title.chars();
@@ -185,6 +194,8 @@ fn started_like(text: &str, title: String) -> String {
     }
 }
 
+/// What is left of the text, and the name of a day if it describes the event: a `New Year's Eve party` is not only a
+/// party, but `Party on New Year's Eve` is.
 fn title(found: &say_when::EventReading, text: &str, people: &[KnownPerson]) -> String {
     let mut title = found.title.split_whitespace().collect::<Vec<_>>().join(" ");
     let is_title = |role| matches!(role, WordRole::Title | WordRole::Mention(_));

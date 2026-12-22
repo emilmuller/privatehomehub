@@ -1,10 +1,11 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Window, div, px};
-use hub_app::{Account, Section, go_to};
+use hub_app::{Account, HomeLocation, Section, go_to};
+use hub_client::protocol::Role;
 use hub_ui::{ActiveStyle, Icon, StyledText, Tile, motion::Rise, outlook};
 use jiff::ZonedDateTime;
 
-use crate::shell::SECTIONS;
+use crate::{locate, shell::SECTIONS};
 
 pub const HOME: Section =
     Section::new("home", "Home", Icon::Home, |window, cx| cx.new(|cx| Home::new(window, cx)).into());
@@ -15,12 +16,14 @@ pub struct Home {
 }
 
 impl Home {
-    fn new(window: &mut Window, cx: &mut App) -> Self {
-        let sections = SECTIONS.iter().filter(|section| section.is_for_me(cx)).copied().collect::<Vec<_>>();
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let sections =
+            SECTIONS.iter().filter(|section| !section.setting && section.is_for_me(cx)).copied().collect::<Vec<_>>();
         let glances = sections
             .into_iter()
             .filter_map(|section| section.glance.map(|glance| (section, glance(window, cx))))
             .collect();
+        cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         Self { glances }
     }
 
@@ -48,32 +51,53 @@ impl Home {
     }
 
     fn tile(&self, turn: usize, (section, view): &(Section, AnyView), cx: &Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let (id, name) = (section.id, section.name);
-        div()
-            .flex()
-            .flex_1()
-            .min_w(px(232.))
-            .child(
-                Tile::new(id, format!("Open {name}"), move |_, _, cx| go_to(id, cx))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(9.))
-                            .pb(px(16.))
-                            .child(section.icon.size(px(17.)).text_color(style.colors.accent_text))
-                            .child(div().text_strong(&style).child(name)),
-                    )
-                    .child(view.clone()),
-            )
-            .rise(("tile", turn), turn + 2)
+        place(
+            turn,
+            Tile::new(id, format!("Open {name}"), move |_, _, cx| go_to(id, cx))
+                .child(tile_name(section.icon, name, cx))
+                .child(view.clone()),
+        )
     }
+
+    /// The hub works without it, but much of what it says about the day only fits once it knows.
+    fn asks_where(&self, turn: usize, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let style = cx.style();
+        let nobody_said = *cx.global::<HomeLocation>() == HomeLocation::Nowhere;
+        (nobody_said && cx.global::<Account>().me.role == Role::Owner).then(|| {
+            place(
+                turn,
+                Tile::new("locate", "Say where home is", |_, window, cx| locate::ask(window, cx))
+                    .child(tile_name(Icon::Place, "Your home", cx))
+                    .child(div().text_subtitle(&style).child("Where is home?"))
+                    .child(
+                        div().pt(px(6.)).text_caption(&style).child("So that the sun sets here when it does outside"),
+                    ),
+            )
+        })
+    }
+}
+
+/// Where a tile stands, and when it appears.
+fn place(turn: usize, tile: Tile) -> impl IntoElement {
+    div().flex().flex_1().min_w(px(232.)).child(tile).rise(("tile", turn), turn + 2)
+}
+
+fn tile_name(icon: Icon, name: &'static str, cx: &App) -> impl IntoElement {
+    let style = cx.style();
+    div()
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .pb(px(16.))
+        .child(icon.size(px(17.)).text_color(style.colors.accent_text))
+        .child(div().text_strong(&style).child(name))
 }
 
 impl Render for Home {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tiles: Vec<_> = self.glances.iter().enumerate().map(|(i, glance)| self.tile(i, glance, cx)).collect();
+        let asks = self.asks_where(tiles.len(), cx);
         div().id("home").size_full().overflow_y_scroll().child(
             div()
                 .flex()
@@ -85,7 +109,7 @@ impl Render for Home {
                 .pt(px(24.))
                 .pb(px(32.))
                 .child(self.greeting(cx))
-                .child(div().flex().flex_wrap().gap(px(16.)).children(tiles)),
+                .child(div().flex().flex_wrap().gap(px(16.)).children(tiles).children(asks)),
         )
     }
 }

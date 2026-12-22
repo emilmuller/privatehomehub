@@ -1,0 +1,118 @@
+use hub_chat_ui::talk::{Effect, Row, StepState, Talk};
+use hub_client::protocol::ai::{
+    AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationKind, ConversationState, Draft,
+    Entry, EntryBody, Queued, WaitsFor,
+};
+use jiff::Timestamp;
+use serde_json::json;
+use uuid::Uuid;
+
+const ID: Uuid = Uuid::nil();
+
+fn conversation(state: ConversationState) -> Conversation {
+    Conversation {
+        id: ID,
+        title: "Milk".into(),
+        kind: ConversationKind::Chat,
+        parent: None,
+        state,
+        problem: None,
+        model: None,
+        computer: None,
+        archived: false,
+        created_at: Timestamp::UNIX_EPOCH,
+        updated_at: Timestamp::UNIX_EPOCH,
+    }
+}
+
+fn talk(draft: Option<Draft>) -> Talk {
+    let conversation = conversation(ConversationState::Working);
+    Talk::new(ConversationDetails { conversation, entries: vec![], calls: vec![], queued: vec![], draft })
+}
+
+fn entry(body: EntryBody) -> AiEvent {
+    AiEvent::Entry { conversation: ID, entry: Entry { id: Uuid::now_v7(), created_at: Timestamp::now(), body } }
+}
+
+fn words(text: &str) -> Vec<Content> {
+    vec![Content::Text { text: text.into() }]
+}
+
+fn writes(at: usize, text: &str) -> AiEvent {
+    AiEvent::Text { conversation: ID, at, text: text.into() }
+}
+
+fn call(id: &str) -> AiPart {
+    AiPart::Call { id: id.into(), name: "change_data".into(), title: "Add milk".into(), input: json!({ "a": 1 }) }
+}
+
+fn answers(talk: &Talk) -> Vec<(usize, String, bool)> {
+    let answer = |row| match row {
+        Row::Answer { number, text, is_writing } => Some((number, text.to_string(), is_writing)),
+        _ => None,
+    };
+    talk.rows().into_iter().filter_map(answer).collect()
+}
+
+#[test]
+fn an_answer_stays_the_same_one_from_the_first_word_to_the_last() {
+    let mut talk = talk(None);
+    talk.sending(&words("Is there milk?"));
+    assert!(matches!(&talk.rows()[..], [Row::Person(said), Row::Beginning] if said.is_sending));
+    let queued = Queued { id: Uuid::now_v7(), content: words("Is there milk?") };
+    talk.sent(Some(queued.clone()));
+    // The hub says the same once more, and later that the AI has seen it.
+    talk.apply(AiEvent::Queued { conversation: ID, queued: vec![queued] });
+    assert_eq!(talk.rows().iter().filter(|row| matches!(row, Row::Person(_))).count(), 1);
+    talk.apply(entry(EntryBody::Person { content: words("Is there milk?") }));
+    talk.apply(AiEvent::Queued { conversation: ID, queued: vec![] });
+    assert!(matches!(&talk.rows()[..], [Row::Person(said), Row::Beginning] if said.queued.is_none()));
+
+    talk.apply(writes(0, "There "));
+    talk.apply(writes(6, "is."));
+    assert_eq!(answers(&talk), [(0, "There is.".into(), true)]);
+    let done = AiPart::Text { text: "There is.".into() };
+    talk.apply(entry(EntryBody::Ai { parts: vec![done], interrupted: false }));
+    assert_eq!(answers(&talk), [(0, "There is.".into(), false)]);
+}
+
+#[test]
+fn nothing_is_missed_or_repeated_when_the_conversation_is_opened_in_the_middle_of_an_answer() {
+    let mut talk = talk(Some(Draft { thinking: String::new(), text: "Snø på ".into() }));
+    // Sent before the draft was loaded, and one that overlaps with it.
+    assert_eq!(talk.apply(writes(0, "Snø ")), Effect::Nothing);
+    assert_eq!(talk.apply(writes(5, "på taket")), Effect::Changed);
+    assert_eq!(answers(&talk)[0].1, "Snø på taket");
+    assert_eq!(talk.apply(writes(99, "later")), Effect::Stale);
+}
+
+#[test]
+fn what_the_ai_does_between_two_answers_is_one_row() {
+    let mut talk = talk(None);
+    let thought = AiPart::Thinking { text: "Milk is out.".into() };
+    talk.apply(entry(EntryBody::Ai { parts: vec![thought, call("a"), call("b")], interrupted: false }));
+    talk.apply(entry(EntryBody::Result { call: "a".into(), output: "Done".into(), failed: false }));
+    let states = |talk: &Talk| match &talk.rows()[..] {
+        [Row::Work { steps, .. }] => steps.iter().map(|step| step.state).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(states(&talk), [StepState::Done, StepState::Done, StepState::Running]);
+    talk.apply(entry(EntryBody::Result { call: "b".into(), output: "No".into(), failed: true }));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    assert_eq!(states(&talk), [StepState::Done, StepState::Done, StepState::Failed]);
+}
+
+#[test]
+fn a_question_takes_the_place_of_its_step_until_it_is_answered() {
+    let mut talk = talk(None);
+    let id = Uuid::now_v7();
+    let waits_for = Some(WaitsFor::Question { question: "Which milk?".into(), choices: vec![] });
+    talk.apply(entry(EntryBody::Ai { parts: vec![call("a")], interrupted: false }));
+    talk.apply(AiEvent::Call {
+        call: Call { id, conversation: ID, call: "a".into(), name: "x".into(), title: "x".into(), waits_for },
+    });
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Waiting) });
+    assert!(matches!(&talk.rows()[..], [Row::Wait(_)]));
+    talk.answered(id);
+    assert!(matches!(&talk.rows()[..], [Row::Work { .. }]));
+}

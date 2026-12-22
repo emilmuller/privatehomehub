@@ -124,7 +124,7 @@ impl Decide {
                 this.busy = false;
                 match answer {
                     Ok(password) => {
-                        this.page.update(cx, |page, cx| page.reload(cx)).ok();
+                        this.page.update(cx, |page, cx| page.forget_trouble(cx)).ok();
                         if password.is_none() {
                             close_dialog(window, cx);
                         }

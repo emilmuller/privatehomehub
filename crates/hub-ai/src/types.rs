@@ -79,6 +79,8 @@ pub struct Model {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OfferedModel {
     pub name: String,
+    /// How the provider writes the name for people.
+    pub title: Option<String>,
     pub context_window: Option<u32>,
     pub max_output: Option<u32>,
 }

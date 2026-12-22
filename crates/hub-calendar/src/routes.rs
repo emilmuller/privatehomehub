@@ -3,16 +3,16 @@ use axum::{
     extract::{DefaultBodyLimit, FromRef, Path, Query, State},
     http::{StatusCode, header::CONTENT_TYPE},
     response::IntoResponse,
-    routing::{get, post, put},
+    routing::{any, get, post, put},
 };
 use hub_dates::{holidays, time_zone};
 use hub_protocol::{ProblemCode, calendar::*};
-use hub_web::{ApiError, Area, Body, Gate, OutsideApp, SignedIn};
+use hub_web::{ApiError, Area, Body, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{CalendarError, Calendars, Viewer, preview, special_days};
+use crate::{CalendarError, Calendars, Viewer, dav, preview, special_days};
 
 /// Years of a busy calendar are a few megabytes.
 const LARGEST_FILE: usize = 32 * 1024 * 1024;
@@ -45,8 +45,8 @@ pub const AREA: Area = Area {
     id: "calendar",
     name: "Calendars",
     about: "What is on, when and where",
-    can_write: false,
-    path: Some("/calendar.ics"),
+    can_write: true,
+    path: Some(dav::FRONT),
 };
 
 /// For apps from elsewhere.
@@ -56,7 +56,14 @@ where
     Gate: FromRef<S>,
     Calendars: FromRef<S>,
 {
-    Router::new().route("/calendar.ics", get(feed))
+    let everything = || any(dav::dav).options(dav::options);
+    Router::new()
+        .route("/.well-known/caldav", any(dav::well_known))
+        .route("/", everything())
+        .route(dav::FRONT, everything())
+        .route("/calendars", everything())
+        .route(dav::HOME, everything())
+        .route("/calendars/{*path}", everything())
 }
 
 impl From<CalendarError> for ApiError {
@@ -130,14 +137,6 @@ async fn export(
 }
 
 /// Every calendar program can follow an address like this one. It only reads.
-async fn feed(State(calendars): State<Calendars>, app: OutsideApp) -> Result<impl IntoResponse> {
-    let me = app.may(AREA.read())?;
-    let viewer = Viewer { user: me.user_id, person: me.person_id };
-    // Programs that follow an address do not say where they are. The hub is at home, so its time zone is a good guess.
-    let file = calendars.feed(viewer, me.private, &TimeZone::system()).await?;
-    Ok(([(CONTENT_TYPE, "text/calendar; charset=utf-8")], file))
-}
-
 async fn import(
     State(calendars): State<Calendars>,
     me: SignedIn,

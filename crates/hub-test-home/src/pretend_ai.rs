@@ -6,7 +6,7 @@ use std::{convert::Infallible, time::Duration};
 use axum::{
     Json, Router,
     response::sse::{Event, KeepAlive, Sse},
-    routing::post,
+    routing::{get, post},
 };
 use futures::Stream;
 use hub_client::{
@@ -29,7 +29,9 @@ struct Say {
 /// Runs for as long as the test home does.
 pub async fn start() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(ADDRESS).await?;
-    let app = Router::new().route("/v1/chat/completions", post(answer));
+    let app = Router::new()
+        .route("/v1/chat/completions", post(answer))
+        .route("/v1/models", get(async || Json(json!({ "data": [{ "id": "pretend" }, { "id": "pretend-quick" }] }))));
     tokio::spawn(async move { axum::serve(listener, app).await });
     Ok(())
 }
@@ -107,7 +109,7 @@ fn text(message: &Value) -> String {
 }
 
 fn decide(messages: &[Value]) -> Say {
-    let is_person = |message: &&Value| message["role"] == "user" && !text(message).starts_with('[');
+    let is_person = |message: &&Value| message["role"] == "user" && !text(message).starts_with("[For you to know");
     let question = messages.iter().rfind(is_person).map(text).unwrap_or_default().to_lowercase();
     // How often the model has already been asked since the person wrote.
     let since = messages.iter().rposition(|message| is_person(&message)).unwrap_or_default();
@@ -116,10 +118,10 @@ fn decide(messages: &[Value]) -> Say {
 
     if about("write its title") {
         let text = match () {
-            () if about("shopping") => "Shopping list for everyone",
-            () if about("weekend") => "Ideas for the weekend",
-            () if about("birthday") => "Planning a birthday",
             () if about("can you do") => "What the AI can do",
+            () if about("this weekend") => "Ideas for the weekend",
+            () if about("birthday") => "Planning a birthday",
+            () if about("shopping") => "Shopping list for everyone",
             () => "A little chat",
         };
         return Say { text, ..Say::default() };
@@ -182,7 +184,7 @@ fn weekend(turn: usize) -> Say {
                        something that suits everybody, also Leo, who is the youngest.",
             calls: vec![
                 (
-                    "read_data",
+                    "query",
                     json!({ "database": "home", "sql": "select e.name, p.birthday from people p join entities e using (id)" }),
                 ),
                 ("recall", json!({ "query": "things the family likes to do at the weekend" })),
@@ -218,10 +220,7 @@ fn secret(turn: usize) -> Say {
     match turn {
         0 => Say {
             thinking: "This is about something private, so I look in Bob's own space.",
-            calls: vec![(
-                "read_data",
-                json!({ "database": "private", "sql": "select 'A telescope for Emma' as present" }),
-            )],
+            calls: vec![("query", json!({ "database": "private", "sql": "select 'A telescope for Emma' as present" }))],
             ..Say::default()
         },
         1 => Say {

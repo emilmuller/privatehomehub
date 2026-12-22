@@ -4,16 +4,22 @@
 //! - [`online`] runs a call to the hub and brings the answer back to the user interface.
 //! - [`Loaded`] is something that comes from the hub and may still be on its way. [`Loaded::follow`] keeps it up to date
 //!   when somebody else changes it.
+//! - [`keep`] holds on to something while people go to other places in the app.
 //! - [`Account`] is who is signed in.
+//! - [`HomeLocation`] is where the family lives.
 //! - [`Section`] is a place to go in the app. Every feature exports one.
 //! - [`words`] says things the way the whole app says them.
 
+mod facts;
+mod kept;
 mod loaded;
 mod news;
 mod online;
 mod section;
 pub mod words;
 
+pub use facts::HomeLocation;
+pub use kept::{keep, let_go};
 pub use loaded::Loaded;
 pub use news::on_change;
 pub use online::{Online, follow, online};
@@ -55,5 +61,6 @@ pub fn init(cx: &mut App) {
     cx.set_global(Online::start());
     cx.set_global(SignedOut::default());
     cx.set_global(Destination::default());
+    cx.set_global(HomeLocation::default());
     news::init(cx);
 }

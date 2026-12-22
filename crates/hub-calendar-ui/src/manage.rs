@@ -120,7 +120,6 @@ impl CalendarEditor {
                 this.busy = false;
                 match answer {
                     Ok(value) => {
-                        this.known.changed(cx);
                         done(this, value, window, cx);
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),

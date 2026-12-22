@@ -10,6 +10,7 @@ mod error;
 mod homes;
 mod items;
 mod media;
+mod news;
 mod routes;
 mod search;
 mod sweep;
@@ -21,6 +22,7 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 
 use hub_blobs::{Key, Store};
 use hub_home::{Home, PrivateHomes, RestorePoints};
+use hub_live::Live;
 use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -36,6 +38,7 @@ pub struct Files(Arc<Inner>);
 
 struct Inner {
     pool: PgPool,
+    live: Live,
     store: Store,
     /// Seals the keys of all audiences. It lies with the hub's other secrets, not in the database.
     key: Key,
@@ -60,10 +63,12 @@ impl Files {
         private_homes: PrivateHomes,
         restore_points: RestorePoints,
         models: Option<PathBuf>,
+        live: Live,
     ) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
         Ok(Self(Arc::new(Inner {
             pool,
+            live,
             store,
             key,
             home,
@@ -82,6 +87,7 @@ impl Files {
         const MINUTE: Duration = Duration::from_secs(60);
         let never = Notify::new();
         tokio::join!(
+            news::pass_on(&self.0.pool, &self.0.live),
             repeat("Making previews", 10 * MINUTE, &self.0.new_pictures, || self.make_previews()),
             repeat("Looking at pictures", MINUTE, &self.0.new_previews, || {
                 self.0.eyes.rest();

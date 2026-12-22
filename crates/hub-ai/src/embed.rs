@@ -32,6 +32,7 @@ pub async fn models(http: &Http, endpoint: &Endpoint) -> Result<Vec<OfferedModel
             let window = [&model["max_model_len"], &model["meta"]["n_ctx"]].into_iter().find_map(Value::as_u64);
             Some(OfferedModel {
                 name: model["id"].as_str()?.into(),
+                title: None,
                 context_window: window.and_then(|window| window.try_into().ok()),
                 max_output: None,
             })

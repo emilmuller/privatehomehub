@@ -16,7 +16,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, migrate::Migrator, types::Json};
 use uuid::Uuid;
 
-use crate::{CalendarError, Result};
+use crate::{CalendarError, Result, suggest::Before};
 
 /// The server relies on these. The AI can add to the tables and reshape everything else.
 const NEEDED: &[Part] = &[
@@ -41,6 +41,7 @@ const NEEDED: &[Part] = &[
     ("events", "status", "text"),
     ("events", "reminders", "ARRAY"),
     ("events", "uid", "text"),
+    ("events", "file", "text"),
     ("events", "created_by", "uuid"),
     ("events", "version", "bigint"),
     ("people", "birthday", "date"),
@@ -82,6 +83,8 @@ pub struct Row {
     pub status: EventStatus,
     pub reminders: Vec<i32>,
     pub uid: Option<String>,
+    /// What a calendar program that added this calls it.
+    pub file: Option<String>,
     pub created_by: Option<Uuid>,
     pub version: i64,
     pub updated_at: Timestamp,
@@ -110,6 +113,7 @@ impl Row {
             status: EventStatus::Confirmed,
             reminders: vec![],
             uid: None,
+            file: None,
             created_by,
             version: 1,
             updated_at: Timestamp::now(),
@@ -434,6 +438,17 @@ impl Store {
         Ok(readable(rows))
     }
 
+    /// The events that were added last, to learn from.
+    pub async fn latest(&self) -> Result<Vec<Before>> {
+        let rows = sqlx::query_as(
+            "select e.calendar_id, n.name as title,
+                    array(select l.from_id from links l where l.to_id = e.id and l.relation = 'attends') as people
+             from events e join entities n on n.id = e.id
+             where e.series_id is null order by n.created_at desc limit 500",
+        );
+        Ok(rows.fetch_all(&mut *self.connection().await?).await?)
+    }
+
     /// Finds an event by its name in the file it was imported from.
     pub async fn imported(&self, calendar: Uuid) -> Result<Vec<(String, Uuid)>> {
         let rows = sqlx::query_as(
@@ -532,9 +547,9 @@ async fn insert(tx: &mut PgConnection, row: &Row) -> Result<()> {
     add_entity(tx, row.id, "event", &row.title).await?;
     sqlx::query(
         "insert into events (id, calendar_id, starts, ends, time_zone, end_time_zone, repeat, skipped, series_id,
-             original, location, notes, color, busy, status, reminders, uid, created_by, version)
+             original, location, notes, color, busy, status, reminders, uid, file, created_by, version)
          select id, calendar_id, starts, ends, time_zone, end_time_zone, nullif(repeat, 'null'), skipped, series_id,
-             original, location, notes, color, busy, status, reminders, uid, created_by, version
+             original, location, notes, color, busy, status, reminders, uid, file, created_by, version
          from jsonb_populate_record(null::events, $1)",
     )
     .bind(Json(row))
@@ -548,7 +563,7 @@ async fn update(tx: &mut PgConnection, row: &Row) -> Result<()> {
         "update events e set calendar_id = r.calendar_id, starts = r.starts, ends = r.ends, time_zone = r.time_zone,
              end_time_zone = r.end_time_zone, repeat = nullif(r.repeat, 'null'), skipped = r.skipped,
              series_id = r.series_id, original = r.original, location = r.location, notes = r.notes, color = r.color,
-             busy = r.busy, status = r.status, reminders = r.reminders, uid = r.uid
+             busy = r.busy, status = r.status, reminders = r.reminders, uid = r.uid, file = r.file
          from jsonb_populate_record(null::events, $1) r
          where e.id = r.id and e.version = r.version",
     )

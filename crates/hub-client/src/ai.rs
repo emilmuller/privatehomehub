@@ -45,6 +45,11 @@ impl Ai {
         self.post("/models", provider).await
     }
 
+    /// Programs on the hub's own computer that run a model.
+    pub async fn at_home(&self) -> Result<Vec<AiProvider>, Error> {
+        self.get("/at-home").await
+    }
+
     /// Everything that happens from now on, for as long as the stream is read. It connects again by itself and then
     /// says [`AiEvent::Reload`]. It ends when this device is signed out.
     pub fn events(&self) -> impl Stream<Item = AiEvent> + Send + use<> {

@@ -1,4 +1,4 @@
-//! Finds out where the user stands when the app starts, before showing anything.
+//! Finds out where somebody stands, before showing them anything.
 
 use std::time::Duration;
 
@@ -7,10 +7,8 @@ use hub_client::{
     protocol::{HubLink, LinkDetails, LinkPurpose, Me},
 };
 
-use crate::remember::LastHub;
-
 pub enum Start {
-    /// Signed in already.
+    /// No password needed.
     Inside(Session, Me),
     /// A new hub on this computer waits for its owner.
     SetUp(Hub, HubLink, LinkDetails),
@@ -29,10 +27,8 @@ pub enum Again {
     Hub(KnownHub),
 }
 
-pub async fn find_out(saved: Option<SavedSession>, last: Option<LastHub>) -> Start {
-    if let Some(saved) = saved {
-        return try_again(Again::Session(saved)).await;
-    }
+/// `last` is the hub that this computer used last.
+pub async fn find_out(last: Option<KnownHub>) -> Start {
     if let Some(link) = hub_client::local_setup_link()
         && let Ok(hub) = Hub::from_link(&link).await
         && let Ok(details) = hub.inspect(&link).await
@@ -41,7 +37,7 @@ pub async fn find_out(saved: Option<SavedSession>, last: Option<LastHub>) -> Sta
         return Start::SetUp(hub, link, details);
     }
     if let Some(last) = last {
-        return try_again(Again::Hub(last.hub)).await;
+        return try_again(Again::Hub(last)).await;
     }
     // Perhaps the hub runs on this very computer.
     match tokio::time::timeout(Duration::from_millis(1500), Hub::find("localhost")).await {
@@ -68,4 +64,19 @@ pub async fn try_again(again: Again) -> Start {
             Err(error) => Start::Unreachable(again, error),
         },
     }
+}
+
+/// `saved` is what this device kept of the same user. The hub then knows that it is the same device as last time.
+pub async fn sign_in(
+    hub: &Hub,
+    saved: Option<SavedSession>,
+    username: &str,
+    password: &str,
+) -> Result<(Session, Me), Error> {
+    let session = match saved {
+        Some(saved) => hub.sign_in_again(&saved, password).await?,
+        None => hub.sign_in(username, password).await?,
+    };
+    let me = session.me().await?;
+    Ok((session, me))
 }

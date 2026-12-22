@@ -42,6 +42,12 @@ pub struct File {
     /// Where it was taken, as latitude and longitude.
     pub place: Option<(f64, f64)>,
     pub has_preview: bool,
+    /// The picture as a blur, see [`WallPhoto::glimpse`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glimpse: Option<Bytes>,
+    /// How many things are in a folder, not counting what is in the folders inside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inside: Option<u64>,
     pub uploaded_by: Uuid,
     pub added_at: Timestamp,
     pub trashed_at: Option<Timestamp>,

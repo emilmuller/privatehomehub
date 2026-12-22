@@ -7,7 +7,7 @@ mod common;
 use common::{TestHub, ai_role, connect, form, owner, refusal};
 use hub_client::{
     Error, Hub as FoundHub, SavedSession, Session,
-    protocol::{HubLink, LinkPurpose, ProblemCode, RestorePointReason, Role},
+    protocol::{HubLink, LinkPurpose, Location, ProblemCode, RestorePointReason, Role},
 };
 use hub_server::{Config, Maintenance};
 use sqlx::{Connection, PgConnection};
@@ -41,6 +41,15 @@ async fn setting_up_signing_in_and_inviting() {
     let devices = second.devices().await.unwrap();
     assert_eq!((devices.len(), devices.iter().filter(|d| d.current).count()), (2, 1));
 
+    // Without its session the second device needs the password, and is still the same device after that.
+    let locked = second.save().locked();
+    assert!(!locked.is_open() && Session::restore(locked.clone()).await.is_err());
+    assert!(matches!(found.sign_in_again(&locked, "wrong horse").await, Err(Error::WrongPassword)));
+    let again = found.sign_in_again(&locked, "correct horse").await.unwrap();
+    assert!(second.me().await.unwrap_err().is_signed_out());
+    assert_eq!(again.devices().await.unwrap().len(), 2);
+    let second = again;
+
     // Anna is a person first and gets an account later.
     let anna = first.add_person("Anna").await.unwrap();
     let link: HubLink = first.invite(anna.id).await.unwrap().link.parse().unwrap();
@@ -59,6 +68,24 @@ async fn setting_up_signing_in_and_inviting() {
     assert_eq!(refusal(anna_session.restore_points().await.unwrap_err()), ProblemCode::NotAllowed);
     assert_eq!(refusal(anna_session.invite(anna.id).await.unwrap_err()), ProblemCode::NotAllowed);
     assert_eq!(refusal(anna_session.sign_out_device(devices[0].id).await.unwrap_err()), ProblemCode::NotFound);
+
+    // Everybody at home knows where it is, and the owner says so.
+    assert_eq!(anna_session.location().await.unwrap(), None);
+    let mut location = Location {
+        address: "Storgata 12,  0155 Oslo".into(),
+        latitude: 59.91,
+        longitude: 10.75,
+        country: Some("no".into()),
+    };
+    assert_eq!(refusal(anna_session.set_location(&location).await.unwrap_err()), ProblemCode::NotAllowed);
+    first.set_location(&location).await.unwrap();
+    location.latitude = 69.65;
+    first.set_location(&location).await.unwrap();
+    let known = anna_session.location().await.unwrap().unwrap();
+    assert_eq!((known.address.as_str(), known.latitude), ("Storgata 12, 0155 Oslo", 69.65));
+    assert_eq!(known.country.as_deref(), Some("NO"));
+    first.rename_hub("The cabin").await.unwrap();
+    assert_eq!(anna_session.me().await.unwrap().hub.name, "The cabin");
 
     // Signing out one device leaves the other one alone.
     second.sign_out().await.unwrap();

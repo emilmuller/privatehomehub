@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Window, div, px};
-use hub_app::{Account, Loaded};
+use hub_app::Loaded;
 use hub_client::protocol::WallPhoto;
 use hub_ui::{ActiveStyle, StyledText, motion::Rise};
 
@@ -17,11 +17,15 @@ pub struct Newest {
 
 impl Newest {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.photos, async move {
-            let wall = session.wall().await?;
-            Ok(wall.into_iter().filter(|photo| photo.glimpse.is_some()).take(SHOWN).collect())
-        });
+        Loaded::follow(
+            cx,
+            &["files"],
+            |this: &mut Self| &mut this.photos,
+            async |session| {
+                let wall = session.wall().await?;
+                Ok(wall.into_iter().filter(|photo| photo.glimpse.is_some()).take(SHOWN).collect())
+            },
+        );
         Self { photos: Loaded::Loading, pictures: cover::follow(cx) }
     }
 }

@@ -2,8 +2,11 @@
 
 mod desktop;
 mod hub_details;
+mod locate;
+mod look;
 mod pages;
 mod remember;
+mod share;
 mod shell;
 mod welcome;
 
@@ -22,6 +25,7 @@ fn main() {
     gpui_kit::application().with_assets(hub_ui::Assets).run(|cx| {
         hub_ui::init(cx);
         hub_app::init(cx);
+        look::init(cx);
         cx.activate(true);
         let options = hub_ui::app_window_options(NAME, APP_ID, size(px(1180.), px(760.)), cx);
         gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| desktop::Desktop::new(window, cx)))

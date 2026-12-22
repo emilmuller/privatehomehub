@@ -1,11 +1,15 @@
 //! A complete hub in a temporary folder.
 #![allow(dead_code, reason = "not every test needs everything")]
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
+use futures::{Stream, StreamExt};
 use hub_client::{
     Error, Hub as FoundHub, Session, SignUp,
-    protocol::{HubLink, ProblemCode},
+    protocol::{Changed, HubLink, ProblemCode},
 };
 use hub_server::{Config, Hub};
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
@@ -109,4 +113,17 @@ pub async fn books(hub: &TestHub, user: uuid::Uuid) -> PgConnection {
     let name = format!("chats_{}", &user.simple().to_string()[18..]);
     let password = std::fs::read_to_string(hub.folder.path().join(format!("secrets/database-{name}"))).unwrap();
     connect(&ai_role(hub.folder.path()).username(&name).password(&password).database(&name)).await
+}
+
+/// Waits for a change that concerns `topic` and does not just say that everything may be new.
+pub async fn hears(changes: &mut (impl Stream<Item = Changed> + Unpin), topic: &str) -> bool {
+    let heard = async {
+        while let Some(changed) = changes.next().await {
+            if changed.topics.is_some() && changed.concerns(&[topic]) {
+                return true;
+            }
+        }
+        false
+    };
+    tokio::time::timeout(Duration::from_secs(5), heard).await.unwrap_or(false)
 }

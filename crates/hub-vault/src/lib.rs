@@ -11,6 +11,7 @@ use hub_crypto::{
     device::DevicePublicKey,
     secret::{hash_secret, new_secret},
 };
+use hub_live::Live;
 use hub_protocol::{Account, Device, LinkPurpose, Role};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -39,6 +40,7 @@ type Result<T> = std::result::Result<T, VaultError>;
 #[derive(Clone)]
 pub struct Vault {
     pool: PgPool,
+    live: Live,
 }
 
 #[derive(Debug, Clone)]
@@ -90,19 +92,24 @@ pub struct NewDevice<'a> {
 
 impl Vault {
     /// Opens the vault, creating or updating its tables.
-    pub async fn open(pool: PgPool, default_hub_name: &str) -> Result<Self> {
+    pub async fn open(pool: PgPool, default_hub_name: &str, live: Live) -> Result<Self> {
         sqlx::migrate!().run(&pool).await?;
         sqlx::query("insert into hub (name) values ($1) on conflict do nothing")
             .bind(default_hub_name)
             .execute(&pool)
             .await?;
-        Ok(Self { pool })
+        Ok(Self { pool, live })
     }
 
     pub async fn hub(&self) -> Result<Hub> {
         let (name, claimed) =
             sqlx::query_as("select name, claimed_at is not null from hub").fetch_one(&self.pool).await?;
         Ok(Hub { name, claimed })
+    }
+
+    pub async fn rename_hub(&self, name: &str) -> Result<()> {
+        sqlx::query("update hub set name = $1").bind(name).execute(&self.pool).await?;
+        Ok(())
     }
 
     // Links
@@ -386,6 +393,12 @@ impl Vault {
 }
 
 async fn sign_in(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, device: NewDevice<'_>) -> Result<String> {
+    // Signing in again on the same device takes the place of the last time.
+    sqlx::query("delete from devices where user_id = $1 and key_thumbprint = $2")
+        .bind(user_id)
+        .bind(device.key.thumbprint().as_slice())
+        .execute(&mut **tx)
+        .await?;
     let token = new_secret();
     sqlx::query(
         "insert into devices (user_id, name, platform, key_thumbprint, token_hash) values ($1, $2, $3, $4, $5)",

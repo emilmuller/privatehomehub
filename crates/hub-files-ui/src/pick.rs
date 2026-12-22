@@ -6,7 +6,7 @@ use gpui_kit::{
     Anchor, App, Context, ElementId, Entity, Focusable, PathPromptOptions, SharedString, Subscription, Window, div, px,
 };
 use hub_app::{Account, failure, online};
-use hub_client::protocol::{Album, NewAlbum, Person, Space, clean_name};
+use hub_client::protocol::{Album, NewAlbum, Person, Space};
 use hub_ui::{Button, Field, Icon, Kind, Picked, close_dialog, dialog_buttons, menu, open_dialog};
 use uuid::Uuid;
 
@@ -19,20 +19,27 @@ pub fn upload_button(uploads: Entity<Uploads>) -> impl IntoElement {
         vec![Picked::from("For everyone at home").icon(Icon::People), Picked::from("Only for me").icon(Icon::Lock)];
     menu("upload-menu", trigger, Anchor::TopRight, options, move |index, _, cx| {
         let space = if index == 0 { Space::Household } else { Space::Private };
-        ask_for_files(uploads.clone(), Target { space, folder: None }, true, cx);
+        ask_for(uploads.clone(), Target { space, folder: None }, Wanted::Photos, cx);
     })
 }
 
-pub fn ask_for_files(uploads: Entity<Uploads>, target: Target, pictures: bool, cx: &mut App) {
+#[derive(Clone, Copy, PartialEq)]
+pub enum Wanted {
+    Photos,
+    Files,
+    Folder,
+}
+
+pub fn ask_for(uploads: Entity<Uploads>, target: Target, wanted: Wanted, cx: &mut App) {
     let asked = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
+        files: wanted != Wanted::Folder,
+        directories: wanted == Wanted::Folder,
         multiple: true,
         prompt: Some("Bring home".into()),
     });
     cx.spawn(async move |cx| {
         if let Ok(Ok(Some(paths))) = asked.await {
-            uploads.update(cx, |uploads, cx| uploads.add(paths, target, pictures, cx));
+            uploads.update(cx, |uploads, cx| uploads.add(paths, target, wanted == Wanted::Photos, cx));
         }
     })
     .detach();
@@ -133,10 +140,14 @@ impl NameForm {
         Self { name, label, button, busy: false, on_name: Box::new(on_name), _changes: changes }
     }
 
+    pub fn starting_with(self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        self.name.update(cx, |state, cx| state.set_value(name.to_owned(), window, cx));
+        self
+    }
+
     fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Ok(name) = clean_name(&self.name.read(cx).value())
-            && !self.busy
-        {
+        let name = self.name.read(cx).value().trim().to_owned();
+        if !name.is_empty() && !self.busy {
             self.busy = true;
             (self.on_name)(name, window, cx);
             cx.notify();
@@ -152,7 +163,7 @@ impl Focusable for NameForm {
 
 impl Render for NameForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let empty = clean_name(&self.name.read(cx).value()).is_err();
+        let empty = self.name.read(cx).value().trim().is_empty();
         div().flex().flex_col().gap(px(20.)).child(Field::new(&self.name, self.label.clone())).child(dialog_buttons(
             Button::new("name-done", self.button.clone())
                 .primary()

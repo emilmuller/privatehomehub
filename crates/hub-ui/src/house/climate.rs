@@ -91,9 +91,18 @@ impl Climate {
 fn zone(place: Place) -> &'static str {
     let (width, height) = MAP.dimensions();
     let x = ((place.longitude + 180.0) / 360.0 * f64::from(width)) as u32 % width;
-    let y = ((90.0 - place.latitude) / 180.0 * f64::from(height)) as u32;
-    match ZONES.get(usize::from(MAP.get_pixel(x, y.min(height - 1)).0[0])) {
-        Some(zone) if !zone.is_empty() => zone,
+    let y = (((90.0 - place.latitude) / 180.0 * f64::from(height)) as u32).min(height - 1);
+    let at = |x: u32, y: u32| ZONES.get(usize::from(MAP.get_pixel(x, y).0[0])).copied().unwrap_or("");
+    let here = at(x, y);
+    if !here.is_empty() && !here.starts_with('E') {
+        return here;
+    }
+    // A map this coarse shows the mountains and the sea, and people live in the valleys and on the coast.
+    let around = (y.saturating_sub(1)..=(y + 1).min(height - 1))
+        .flat_map(|y| [x + width - 1, x, x + 1].map(|x| at(x % width, y)))
+        .find(|zone| !zone.is_empty() && !zone.starts_with('E'));
+    match around.unwrap_or(here) {
+        zone if !zone.is_empty() => zone,
         // Small islands are not on the map. The sea keeps them mild, so how far north or south they are says enough.
         _ => match place.latitude.abs() {
             ..28.0 => "Af",
@@ -115,6 +124,9 @@ mod tests {
     #[test]
     fn every_place_gets_its_own_land() {
         assert_eq!(climate(59.9, 10.8, 1), Climate { land: Land::Firs, season: Season::Winter, snow: true });
+        // A valley between mountains without a tree.
+        assert_eq!(climate(61.77, 9.54, 1).land, Land::Firs);
+        assert_eq!(climate(78.2, 15.6, 1).land, Land::Tundra);
         assert_eq!(climate(51.5, -0.1, 1), Climate { land: Land::Leafy, season: Season::Winter, snow: false });
         assert_eq!(climate(41.9, 12.5, 7).land, Land::Dry);
         assert_eq!(climate(1.3, 103.8, 1).land, Land::Palms);

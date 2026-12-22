@@ -1,0 +1,396 @@
+//! What a conversation looks like to people: the hub's entries, live events and open calls put together into
+//! [`Row`]s. Nothing here draws anything.
+
+use std::collections::HashMap;
+
+use gpui_kit::SharedString;
+use hub_client::protocol::ai::{
+    AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationState, Draft, Entry, EntryBody,
+    Queued, WaitsFor,
+};
+use serde_json::Value;
+use uuid::Uuid;
+
+/// One thing in the conversation, from top to bottom.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Row {
+    Person(Said),
+    /// Markdown. `number` counts the answers of the conversation, so an answer that is still being written is the same
+    /// one when it is finished.
+    Answer {
+        number: usize,
+        text: SharedString,
+        is_writing: bool,
+    },
+    /// What the AI thought and did between two answers.
+    Work {
+        number: usize,
+        steps: Vec<Step>,
+    },
+    /// The AI needs somebody before it can go on.
+    Wait(Call),
+    /// Something happened that made the AI go on by itself.
+    Notice(SharedString),
+    /// The AI has begun, but there is nothing to show yet.
+    Beginning,
+    Interrupted,
+    /// The AI only remembers a summary of what is above.
+    Shortened,
+    Problem(SharedString),
+}
+
+impl Row {
+    /// Two rows that are alike are the same one at another time.
+    pub fn is_like(&self) -> (std::mem::Discriminant<Self>, usize) {
+        let number = match self {
+            Self::Answer { number, .. } | Self::Work { number, .. } => *number,
+            _ => 0,
+        };
+        (std::mem::discriminant(self), number)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Said {
+    pub text: SharedString,
+    pub images: usize,
+    /// Set while the AI has not seen it, to take it back.
+    pub queued: Option<Uuid>,
+    /// Still on its way to the hub.
+    pub is_sending: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    pub kind: StepKind,
+    pub title: SharedString,
+    pub state: StepState,
+    /// What went in, for those who want to know exactly.
+    pub input: SharedString,
+    pub output: SharedString,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepKind {
+    Thinking,
+    Data,
+    Web,
+    Knowledge,
+    Computer,
+    Time,
+    Helper,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepState {
+    Running,
+    Done,
+    Failed,
+}
+
+/// A finished piece of the conversation, ready to be put into rows.
+enum Piece {
+    Person(Said),
+    Thought(SharedString),
+    Text(SharedString),
+    Call { id: String, kind: StepKind, title: SharedString, input: SharedString },
+    Notice(SharedString),
+    Interrupted,
+    Shortened,
+}
+
+pub struct Talk {
+    pub conversation: Conversation,
+    pieces: Vec<Piece>,
+    last: Option<Uuid>,
+    results: HashMap<String, (SharedString, bool)>,
+    calls: Vec<Call>,
+    queued: Vec<Queued>,
+    /// Written here, but the hub has not confirmed it.
+    sending: Vec<Said>,
+    draft: Draft,
+}
+
+/// What an event did to a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    Nothing,
+    Changed,
+    /// Something was missed, so the conversation has to be loaded again.
+    Stale,
+}
+
+impl Talk {
+    pub fn new(details: ConversationDetails) -> Self {
+        let mut talk = Self {
+            conversation: details.conversation,
+            pieces: Vec::new(),
+            last: None,
+            results: HashMap::new(),
+            calls: details.calls,
+            queued: details.queued,
+            sending: Vec::new(),
+            draft: details.draft.unwrap_or_default(),
+        };
+        details.entries.into_iter().for_each(|entry| talk.add(entry));
+        talk
+    }
+
+    pub fn is_working(&self) -> bool {
+        self.conversation.state == ConversationState::Working || !self.sending.is_empty()
+    }
+
+    /// Shows what somebody wrote before the hub knows about it.
+    pub fn sending(&mut self, content: &[Content]) {
+        self.sending.push(Said { is_sending: true, ..said(content, None) });
+    }
+
+    /// The hub has it, or it did not get there.
+    pub fn sent(&mut self, queued: Option<Queued>) {
+        if !self.sending.is_empty() {
+            self.sending.remove(0);
+        }
+        // The event that says the same can be earlier or later.
+        if let Some(queued) = queued
+            && self.last.is_none_or(|last| last < queued.id)
+            && self.queued.iter().all(|other| other.id != queued.id)
+        {
+            self.queued.push(queued);
+        }
+    }
+
+    /// Lets the question disappear as soon as it was answered.
+    pub fn answered(&mut self, call: Uuid) {
+        self.calls.retain(|other| other.id != call);
+        self.conversation.state = ConversationState::Working;
+    }
+
+    pub fn apply(&mut self, event: AiEvent) -> Effect {
+        match event {
+            AiEvent::Conversation { conversation } => self.conversation = conversation,
+            AiEvent::Queued { queued, .. } => self.queued = queued,
+            AiEvent::Entry { entry, .. } => {
+                if self.last.is_some_and(|last| entry.id <= last) {
+                    return Effect::Nothing;
+                }
+                if matches!(entry.body, EntryBody::Ai { .. }) {
+                    self.draft = Draft::default();
+                }
+                self.add(entry);
+            }
+            AiEvent::Thinking { at, text, .. } => return write(&mut self.draft.thinking, at, &text),
+            AiEvent::Text { at, text, .. } => return write(&mut self.draft.text, at, &text),
+            AiEvent::DraftDropped { .. } => self.draft = Draft::default(),
+            AiEvent::Call { call } => {
+                self.calls.retain(|other| other.id != call.id);
+                self.calls.push(call);
+            }
+            AiEvent::CallDone { call, .. } => self.calls.retain(|other| other.call != call),
+            _ => return Effect::Nothing,
+        }
+        Effect::Changed
+    }
+
+    fn add(&mut self, entry: Entry) {
+        self.last = Some(entry.id);
+        match entry.body {
+            EntryBody::Person { content } => {
+                self.queued.retain(|queued| queued.content != content);
+                self.pieces.push(Piece::Person(said(&content, None)));
+            }
+            EntryBody::Notice { text } => self.pieces.push(Piece::Notice(text.into())),
+            EntryBody::Ai { parts, interrupted } => {
+                self.pieces.extend(parts.into_iter().filter_map(piece));
+                if interrupted {
+                    self.pieces.push(Piece::Interrupted);
+                }
+            }
+            EntryBody::Result { call, output, failed } => {
+                self.results.insert(call, (output.into(), failed));
+            }
+            EntryBody::Summary { .. } => self.pieces.push(Piece::Shortened),
+        }
+    }
+
+    /// Everything from top to bottom. Texts are shared, so this is quick for long conversations too.
+    pub fn rows(&self) -> Vec<Row> {
+        let mut rows = Rows::default();
+        for piece in &self.pieces {
+            match piece {
+                Piece::Person(said) => rows.push(Row::Person(said.clone())),
+                Piece::Thought(text) => rows.step(thought(text.clone(), StepState::Done)),
+                Piece::Text(text) => rows.answer(text.clone(), false),
+                Piece::Call { id, kind, title, input } => {
+                    let (output, state) = match self.results.get(id) {
+                        Some((output, failed)) => {
+                            (output.clone(), if *failed { StepState::Failed } else { StepState::Done })
+                        }
+                        // The question itself is shown instead.
+                        None if self.waiting().any(|call| call.call == *id) => continue,
+                        // An interrupted call has no result.
+                        None if self.conversation.state == ConversationState::Idle => {
+                            (SharedString::default(), StepState::Done)
+                        }
+                        None => (SharedString::default(), StepState::Running),
+                    };
+                    rows.step(Step { kind: *kind, title: title.clone(), state, input: input.clone(), output });
+                }
+                Piece::Notice(text) => rows.push(Row::Notice(text.clone())),
+                Piece::Interrupted => rows.push(Row::Interrupted),
+                Piece::Shortened => rows.push(Row::Shortened),
+            }
+        }
+        if !self.draft.thinking.trim().is_empty() {
+            let state = if self.draft.text.is_empty() { StepState::Running } else { StepState::Done };
+            rows.step(thought(self.draft.thinking.trim().to_owned().into(), state));
+        }
+        if !self.draft.text.trim().is_empty() {
+            rows.answer(self.draft.text.clone().into(), true);
+        }
+        self.waiting().for_each(|call| rows.push(Row::Wait(call.clone())));
+        rows.all.extend(self.queued.iter().map(|queued| Row::Person(said(&queued.content, Some(queued.id)))));
+        rows.all.extend(self.sending.iter().cloned().map(Row::Person));
+        if self.is_working() && self.draft == Draft::default() && !rows.shows_work() {
+            rows.push(Row::Beginning);
+        }
+        if let Some(problem) = &self.conversation.problem {
+            rows.push(Row::Problem(problem.clone().into()));
+        }
+        rows.all
+    }
+
+    fn waiting(&self) -> impl Iterator<Item = &Call> {
+        let is_for_people =
+            |call: &&Call| matches!(call.waits_for, Some(WaitsFor::Approval { .. } | WaitsFor::Question { .. }));
+        self.calls.iter().filter(is_for_people)
+    }
+}
+
+/// Adds a part of the draft that comes after the first `at` bytes.
+fn write(draft: &mut String, at: usize, text: &str) -> Effect {
+    if at > draft.len() {
+        return Effect::Stale;
+    }
+    match text.get(draft.len() - at..) {
+        Some(new) if !new.is_empty() => {
+            draft.push_str(new);
+            Effect::Changed
+        }
+        _ => Effect::Nothing,
+    }
+}
+
+#[derive(Default)]
+struct Rows {
+    all: Vec<Row>,
+    answers: usize,
+    works: usize,
+}
+
+impl Rows {
+    fn push(&mut self, row: Row) {
+        self.all.push(row);
+    }
+
+    fn answer(&mut self, text: SharedString, is_writing: bool) {
+        self.all.push(Row::Answer { number: self.answers, text, is_writing });
+        self.answers += 1;
+    }
+
+    fn step(&mut self, step: Step) {
+        if let Some(Row::Work { steps, .. }) = self.all.last_mut() {
+            steps.push(step);
+            return;
+        }
+        self.all.push(Row::Work { number: self.works, steps: vec![step] });
+        self.works += 1;
+    }
+
+    /// Whether the last row already says that something is going on.
+    fn shows_work(&self) -> bool {
+        matches!(self.all.last(), Some(Row::Work { steps, .. }) if steps.iter().any(|s| s.state == StepState::Running))
+    }
+}
+
+fn said(content: &[Content], queued: Option<Uuid>) -> Said {
+    let texts: Vec<&str> = content
+        .iter()
+        .filter_map(|c| if let Content::Text { text } = c { Some(text.as_str()) } else { None })
+        .collect();
+    let images = content.len() - texts.len();
+    Said { text: texts.join("\n\n").into(), images, queued, is_sending: false }
+}
+
+fn piece(part: AiPart) -> Option<Piece> {
+    let text = |text: String| (!text.trim().is_empty()).then(|| SharedString::from(text.trim().to_owned()));
+    match part {
+        AiPart::Thinking { text: thoughts } => text(thoughts).map(Piece::Thought),
+        AiPart::Text { text: words } => text(words).map(Piece::Text),
+        AiPart::Provider { title } => Some(Piece::Call {
+            id: String::new(),
+            kind: StepKind::Web,
+            title: title.into(),
+            input: SharedString::default(),
+        }),
+        AiPart::Call { id, name, title, input } => {
+            Some(Piece::Call { id, kind: StepKind::of(&name), title: title.into(), input: readable(&input).into() })
+        }
+    }
+}
+
+fn thought(text: SharedString, state: StepState) -> Step {
+    Step { kind: StepKind::Thinking, title: "Thinking".into(), state, input: SharedString::default(), output: text }
+}
+
+/// What a tool was given, the way a person would write it down: one line for each value, and programs as they are.
+fn readable(input: &Value) -> String {
+    let Value::Object(fields) = input else { return String::new() };
+    let lines = fields.iter().filter_map(|(name, value)| {
+        let value = match value {
+            Value::String(text) => text.clone(),
+            Value::Array(items) if items.iter().all(Value::is_string) => {
+                items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")
+            }
+            Value::Null => return None,
+            other => other.to_string(),
+        };
+        Some(if value.contains('\n') || value.len() > 60 { value } else { format!("{name}: {value}") })
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+impl StepKind {
+    fn of(tool: &str) -> Self {
+        match tool {
+            "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
+            "web_fetch" => Self::Web,
+            "read_page"
+            | "save_page"
+            | "remove_page"
+            | "recall"
+            | "remember"
+            | "forget"
+            | "search_conversations"
+            | "read_conversation" => Self::Knowledge,
+            "create_schedule" | "list_schedules" | "change_schedule" | "notify" => Self::Time,
+            "delegate" => Self::Helper,
+            _ if tool.contains("file") || tool.contains("command") => Self::Computer,
+            _ => Self::Other,
+        }
+    }
+
+    pub fn icon(self) -> hub_ui::Icon {
+        use hub_ui::Icon;
+        match self {
+            Self::Thinking => Icon::Idea,
+            Self::Data => Icon::Table,
+            Self::Web => Icon::Globe,
+            Self::Knowledge => Icon::Book,
+            Self::Computer => Icon::Laptop,
+            Self::Time => Icon::Clock,
+            Self::Helper => Icon::People,
+            Self::Other => Icon::Sparkle,
+        }
+    }
+}
