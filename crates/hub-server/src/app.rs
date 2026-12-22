@@ -111,11 +111,14 @@ pub fn router(app: App) -> Router {
 
 /// What apps that somebody else made can be allowed to use. A feature that opens something for them adds its area here
 /// and its routes below.
-pub const AREAS: &[Area] = &[hub_calendar::AREA, hub_agent::AREA];
+pub const AREAS: &[Area] = &[hub_calendar::AREA, hub_files::AREA, hub_agent::AREA];
 
 /// The web interface for apps that somebody else made, behind a door of its own. None of the routes above are there.
 pub fn outside(app: App) -> Router {
-    let features = Router::new().merge(hub_calendar::outside_router()).merge(hub_agent::outside_router());
+    let features = Router::new()
+        .merge(hub_calendar::outside_router())
+        .merge(hub_files::outside_router())
+        .merge(hub_agent::outside_router());
     hub_apps::outside(&app.apps, features).layer(TraceLayer::new_for_http()).with_state(app)
 }
 

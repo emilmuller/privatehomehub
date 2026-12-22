@@ -290,6 +290,44 @@ impl Files {
         self.remove_unused_blobs().await
     }
 
+    /// A copy of a file, or of a folder with everything in it.
+    pub(crate) async fn copy(&self, viewer: &Viewer, id: Uuid, to: Destination, name: &str) -> Result<Uuid> {
+        let name = clean_file_name(name)?;
+        let item = self.item(viewer, id).await?;
+        let audience = viewer.audience(to.space);
+        self.check_folder(audience, to.parent).await?;
+        let inside: Vec<Item> =
+            self.with_contents(id).await?.into_iter().filter(|i| i.trashed_at.is_none() || i.id == id).collect();
+        for blob in inside.iter().filter_map(|i| i.blob.as_deref()) {
+            self.copy_to_audience(blob, item.audience, audience).await?;
+        }
+        let old: Vec<Uuid> = inside.iter().map(|i| i.id).collect();
+        let new: Vec<Uuid> = inside.iter().map(|_| Uuid::now_v7()).collect();
+        sqlx::query(
+            "with copies as (select * from unnest($1::uuid[], $2::uuid[]) as c (old, new))
+             insert into items (id, audience, parent, kind, name, mime, blob, width, height, taken_at, latitude,
+                                longitude, uploaded_by)
+             select c.new, $3, case when i.id = $4 then $5 else p.new end, i.kind,
+                    case when i.id = $4 then $6 else i.name end, i.mime,
+                    (select there.id from blobs here join blobs there on there.content = here.content
+                     where here.id = i.blob and there.audience = $3),
+                    i.width, i.height, i.taken_at, i.latitude, i.longitude, $7
+             from copies c join items i on i.id = c.old left join copies p on p.old = i.parent",
+        )
+        .bind(&old)
+        .bind(&new)
+        .bind(audience)
+        .bind(id)
+        .bind(to.parent)
+        .bind(name)
+        .bind(viewer.user)
+        .execute(&self.0.pool)
+        .await?;
+        self.0.new_pictures.notify_one();
+        self.home_changed();
+        old.iter().position(|old| *old == id).map(|at| new[at]).ok_or(FilesError::NotFound)
+    }
+
     async fn copy_to_audience(&self, blob: &[u8], from: Uuid, to: Uuid) -> Result<()> {
         let kept = sqlx::query(
             "update blobs there set keep_until = now() + interval '1 day' from blobs here
