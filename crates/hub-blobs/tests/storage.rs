@@ -1,0 +1,239 @@
+use std::{collections::HashSet, path::Path};
+
+use bytes::Bytes;
+use futures::{StreamExt, TryStreamExt};
+use hub_blobs::*;
+
+const DAY: u64 = 86_400;
+
+fn bytes(seed: u8, len: usize) -> Vec<u8> {
+    let mut out = vec![0; len];
+    blake3::Hasher::new().update(&[seed]).finalize_xof().fill(&mut out);
+    out
+}
+
+fn stream(data: &[u8]) -> ByteStream {
+    let pieces: Vec<_> = data.chunks(50_000).map(|c| Ok(Bytes::copy_from_slice(c))).collect();
+    futures::stream::iter(pieces).boxed()
+}
+
+async fn collect(stream: ByteStream) -> Result<Vec<u8>> {
+    stream.map_ok(|b| b.to_vec()).try_concat().await
+}
+
+fn folder(path: &Path) -> PlaceConfig {
+    PlaceConfig::Folder(Folder { path: path.into() })
+}
+
+async fn store(dir: &Path, name: &str) -> Store {
+    Store::open(&folder(&dir.join(name)), dir.join("scratch")).await.unwrap()
+}
+
+/// Overwrites a byte the way a failing disk would.
+fn damage(dir: &Path, id: &BlobId) {
+    let name = id.to_string();
+    let path = dir.join("blobs").join(&name[..2]).join(&name);
+    let mut content = std::fs::read(&path).unwrap();
+    let middle = content.len() / 2;
+    content[middle] ^= 1;
+    std::fs::write(path, content).unwrap();
+}
+
+#[tokio::test]
+async fn an_upload_survives_interruptions() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = store(dir.path(), "main").await;
+    let key = Key::generate().unwrap();
+    let data = bytes(1, 900_000);
+
+    let upload = main.begin_upload().await.unwrap();
+    let broken = stream(&data[..300_000]).chain(futures::stream::iter([Err(Error::Unsealable)]));
+    assert!(main.append(&upload, 0, broken).await.is_err());
+
+    // A new process continues where the last one stopped.
+    let main = store(dir.path(), "main").await;
+    let have = main.upload_len(&upload).await.unwrap();
+    assert_eq!(have, 300_000);
+    let wrong = main.append(&upload, 0, stream(&data)).await;
+    assert!(matches!(wrong, Err(Error::WrongOffset { have: 300_000, offset: 0 })));
+    main.append(&upload, have, stream(&data[300_000..])).await.unwrap();
+
+    let wrong = main.finish_upload(&upload, &key, Some(BlobId::of(b"something else"))).await;
+    assert!(matches!(wrong, Err(Error::Mismatch { .. })));
+    let stored = main.finish_upload(&upload, &key, Some(BlobId::of(&data))).await.unwrap();
+    assert_eq!(stored.content, BlobId::of(&data));
+    assert_eq!(stored.len, 900_000);
+    assert_eq!(collect(main.read(&stored.id, &key, 0..u64::MAX).await.unwrap()).await.unwrap(), data);
+    assert_eq!(
+        collect(main.read(&stored.id, &key, 500_000..500_010).await.unwrap()).await.unwrap(),
+        data[500_000..500_010]
+    );
+
+    assert!(matches!(main.upload_len(&upload).await, Err(Error::NoSuchUpload(_))));
+    assert!(matches!(main.upload_len("../../etc/passwd").await, Err(Error::NoSuchUpload(_))));
+    // Neither failed attempts nor finished uploads leave anything behind.
+    assert_eq!(std::fs::read_dir(dir.path().join("scratch")).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(dir.path().join("main/.partial")).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn private_files_stay_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = store(dir.path(), "main").await;
+    let (hers, his) = (Key::generate().unwrap(), Key::generate().unwrap());
+    let letter = b"Dear diary, nobody else may read this.".repeat(100);
+
+    let a = main.put(&hers, stream(&letter)).await.unwrap();
+    let b = main.put(&his, stream(&letter)).await.unwrap();
+    // Nothing about the stored file shows that both have the same letter.
+    assert_ne!(a.id, b.id);
+    let peek = main.read(&a.id, &his, 0..u64::MAX).await.unwrap();
+    assert!(collect(peek).await.is_err());
+    let name = a.id.to_string();
+    let raw = std::fs::read(dir.path().join("main/blobs").join(&name[..2]).join(name)).unwrap();
+    assert!(!raw.windows(10).any(|w| w == b"Dear diary"));
+}
+
+#[tokio::test]
+async fn a_second_disk_repairs_the_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let (main, second) = (store(dir.path(), "main").await, store(dir.path(), "second").await);
+    let key = Key::generate().unwrap();
+    let data = bytes(2, 700_000);
+    let id = main.put(&key, stream(&data)).await.unwrap().id;
+
+    assert!(second.copy_from(&main, &id).await.unwrap());
+    assert!(!second.copy_from(&main, &id).await.unwrap());
+    assert_eq!(second.list().await.unwrap().len(), 1);
+
+    damage(&dir.path().join("main"), &id);
+    assert_eq!(main.check(&id).await.unwrap(), Health::Damaged);
+    // Damage must not spread.
+    let third = store(dir.path(), "third").await;
+    assert!(third.copy_from(&main, &id).await.is_err());
+    assert_eq!(third.check(&id).await.unwrap(), Health::Missing);
+
+    main.repair_from(&second, &id).await.unwrap();
+    assert_eq!(main.check(&id).await.unwrap(), Health::Good);
+    assert_eq!(collect(main.read(&id, &key, 0..u64::MAX).await.unwrap()).await.unwrap(), data);
+}
+
+/// The whole life of an archive, on any kind of place.
+async fn archive_story(place: &PlaceConfig, dir: &Path) {
+    let main = store(dir, "main").await;
+    let (household, private) = (Key::generate().unwrap(), Key::generate().unwrap());
+    let options = Options { pack_size: 1_000_000, ..Default::default() };
+    let mut archive = Archive::open(place, household.clone(), options.clone()).await.unwrap();
+
+    // Ten photos on ten days, one of them private.
+    let mut photos = Vec::new();
+    for i in 0..10u8 {
+        let data = bytes(i, 300_000 + i as usize);
+        let key = if i == 4 { &private } else { &household };
+        let id = main.put(key, stream(&data)).await.unwrap().id;
+        photos.push((Candidate { id, added: u64::from(i) * DAY }, data));
+    }
+    let candidates: Vec<_> = photos.iter().map(|(c, _)| *c).collect();
+    damage(&dir.join("main"), &candidates[1].id);
+
+    // On day 10, the photos of days 9 and later still wait at home.
+    let report = archive.run(&main, &candidates, 10 * DAY).await.unwrap();
+    assert_eq!(report.skipped, [candidates[1].id]);
+    assert_eq!((report.files, report.packs, report.waiting), (7, 2, 2));
+    let again = archive.run(&main, &candidates, 10 * DAY).await.unwrap();
+    assert_eq!(again.files, 0);
+
+    archive.put_catalogue("2027-01-01", b"names and albums").await.unwrap();
+
+    // The house burns down. All that is left is the recovery sheet and the archive.
+    let sheet = household.reveal().parse::<Key>().unwrap();
+    assert!(matches!(Archive::open(place, private.clone(), options.clone()).await, Err(Error::WrongKey)));
+    let mut archive = Archive::open(place, sheet, options).await.unwrap();
+    assert_eq!(archive.catalogues().await.unwrap(), ["2027-01-01"]);
+    assert_eq!(archive.catalogue("2027-01-01").await.unwrap(), b"names and albums");
+
+    let new = store(dir, "new home").await;
+    let one = archive.plan_restore([candidates[4].id, candidates[9].id]);
+    assert_eq!((one.packs(), one.files(), one.missing.len()), (1, 1, 1));
+    assert!(one.download_bytes < one.thaw_bytes);
+    let all = archive.plan_restore(archive.everything().collect::<Vec<_>>());
+    if all.frozen {
+        assert!(matches!(archive.restore(&all, &new).await, Err(Error::Frozen(2))));
+        archive.thaw(&all, 7, Speed::Cheap).await.unwrap();
+        while archive.still_frozen(&all).await.unwrap() > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    }
+    assert_eq!(archive.restore(&all, &new).await.unwrap(), 7);
+    assert_eq!(archive.restore(&all, &new).await.unwrap(), 0);
+    for (i, (c, data)) in photos.iter().enumerate().filter(|(i, _)| ![1, 8, 9].contains(i)) {
+        let key = if i == 4 { &private } else { &household };
+        assert_eq!(&collect(new.read(&c.id, key, 0..u64::MAX).await.unwrap()).await.unwrap(), data);
+    }
+
+    // Later, most photos are deleted. Nothing is removed while it is still charged for.
+    let live = HashSet::from([candidates[0].id, candidates[5].id]);
+    let soon = archive.tidy(&new, |id| live.contains(id), 100 * DAY).await.unwrap();
+    assert_eq!(soon.packs, 0);
+    let later = archive.tidy(&new, |id| live.contains(id), 300 * DAY).await.unwrap();
+    assert_eq!(later.packs, 2);
+    assert!(later.bytes_freed > 1_000_000);
+    assert!(live.iter().all(|id| archive.contains(id)));
+    assert!(!archive.contains(&candidates[2].id));
+    let left = archive.plan_restore(live);
+    assert_eq!((left.packs(), left.files()), (1, 2));
+}
+
+#[tokio::test]
+async fn archive_in_a_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    archive_story(&folder(&dir.path().join("archive")), dir.path()).await;
+}
+
+/// Needs an S3 simulator, for example `moto_server -p 5555` with a bucket named `hub`:
+/// `HUB_TEST_S3=http://127.0.0.1:5555 cargo test -p hub-blobs -- --ignored`
+fn simulator(prefix: &str, storage_class: Option<&str>) -> S3 {
+    S3 {
+        endpoint: Some(std::env::var("HUB_TEST_S3").expect("HUB_TEST_S3 is the address of the simulator")),
+        region: "us-east-1".into(),
+        bucket: "hub".into(),
+        prefix: prefix.into(),
+        access_key_id: "test".into(),
+        secret_access_key: Secret::new("test"),
+        storage_class: storage_class.map(Into::into),
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs an S3 simulator"]
+async fn archive_in_deep_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    archive_story(&PlaceConfig::S3(simulator("deep archive", Some("DEEP_ARCHIVE"))), dir.path()).await;
+}
+
+#[tokio::test]
+#[ignore = "needs an S3 simulator"]
+async fn main_storage_on_s3() {
+    let dir = tempfile::tempdir().unwrap();
+    let frozen = PlaceConfig::S3(simulator("main", Some("DEEP_ARCHIVE")));
+    assert!(matches!(Store::open(&frozen, dir.path()).await, Err(Error::TooSlow)));
+
+    let cloud = Store::open(&PlaceConfig::S3(simulator("main", None)), dir.path().join("scratch")).await.unwrap();
+    let home = store(dir.path(), "home").await;
+    let key = Key::generate().unwrap();
+    // Large enough to be sent in several pieces.
+    let data = bytes(3, 40_000_000);
+
+    let id = home.put(&key, stream(&data)).await.unwrap().id;
+    assert!(cloud.copy_from(&home, &id).await.unwrap());
+    assert_eq!(cloud.check(&id).await.unwrap(), Health::Good);
+    let middle = cloud.read(&id, &key, 30_000_000..30_100_000).await.unwrap();
+    assert_eq!(collect(middle).await.unwrap(), data[30_000_000..30_100_000]);
+
+    let direct = cloud.put(&key, stream(&data[..1000])).await.unwrap();
+    assert_eq!(collect(cloud.read(&direct.id, &key, 0..u64::MAX).await.unwrap()).await.unwrap(), data[..1000]);
+    assert_eq!(cloud.list().await.unwrap().len(), 2);
+    cloud.delete(&direct.id).await.unwrap();
+    assert!(!cloud.contains(&direct.id).await.unwrap());
+    assert_eq!(std::fs::read_dir(dir.path().join("scratch")).unwrap().count(), 0);
+}

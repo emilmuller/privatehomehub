@@ -28,6 +28,7 @@ flowchart LR
 | `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
 | `hub-vault` | Accounts, devices, links to set up, join or recover |
 | `hub-home` | People, entities, links between them, restore points |
+| `hub-blobs` | Where files are kept: main storage, second copies, archives, and what they cost |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-server` | Puts the server together |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
@@ -58,6 +59,16 @@ Rules:
 A restore point is a copy of the database inside PostgreSQL, made with `create database ... template`. Its label and date are stored as the comment of the copy, so there is no list that could disagree with it. Going back copies the restore point first and then swaps the names in one transaction. The replaced version becomes a restore point too.
 
 The hub makes one a day if something changed and keeps the last 14. Restore points made by people stay until somebody removes them.
+
+## Files
+
+`hub-blobs` stores bytes and knows nothing about names, folders or people.
+
+- Every file is sealed before it is stored, at home as well. There is one key per audience: one for the household and one for each person's private files.
+- A `BlobId` is the fingerprint of the *sealed* bytes. Copying, checking, repairing and archiving therefore work without a key, also for private files.
+- Duplicates are found by the fingerprint of the original content, within one audience only. Anything else would reveal what somebody else keeps.
+- An archive holds bundles in cheap, slow storage. The indexes and a copy of the databases lie beside them in quick storage. Without the databases, the files have no names.
+- Bundles are rewritten from the copy at home, never by reading the archive, because reading is what costs money there.
 
 ## Security
 

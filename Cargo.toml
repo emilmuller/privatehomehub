@@ -9,6 +9,7 @@ default-members = [
     "crates/hub-postgres",
     "crates/hub-vault",
     "crates/hub-home",
+    "crates/hub-blobs",
     "crates/hub-web",
     "crates/hub-server",
     "crates/hub-client",
@@ -27,24 +28,34 @@ hub-tls = { path = "crates/hub-tls" }
 hub-postgres = { path = "crates/hub-postgres" }
 hub-vault = { path = "crates/hub-vault" }
 hub-home = { path = "crates/hub-home" }
+hub-blobs = { path = "crates/hub-blobs" }
 hub-web = { path = "crates/hub-web" }
 hub-client = { path = "crates/hub-client" }
 
 anyhow = "1.0.105"
+async-stream = "0.3.6"
 aws-lc-rs = "1"
 axum = "0.8.9"
 axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
+blake3 = "1.8.9"
+bytes = "1.11"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 data-encoding = "2.11.1"
 dirs = "7.0.0"
 futures = "0.3.34"
 gethostname = "1.1.0"
+http = "1.4"
 if-addrs = "0.16.0"
 jiff = { version = "1.1.1", features = ["serde"] }
 liblzma = { version = "0.4.9", features = ["static"] }
 opaque-ke = { version = "4.0.1", features = ["argon2", "std"] }
+opendal = { version = "0.60.0", default-features = false, features = ["executors-tokio", "http-transport-reqwest-rustls", "layers-retry", "layers-timeout", "reqsign-rustcrypto", "services-s3", "services-webdav"] }
+percent-encoding = "2.3"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "http2"] }
+reqsign-aws-v4 = { version = "4.0.0", default-features = false }
+reqsign-core = { version = "4.0.0", default-features = false }
+reqsign-crypto-rustcrypto = "1.0.0"
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "logging"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -53,6 +64,7 @@ tar = "0.4.47"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "process", "signal", "sync", "time", "fs"] }
+tokio-util = { version = "0.7.17", features = ["io"] }
 tower-http = { version = "0.7.1", features = ["trace", "timeout"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
