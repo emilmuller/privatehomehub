@@ -52,6 +52,11 @@ pub fn outlook(cx: &App) -> Option<String> {
     Sky::outlook(&jiff::ZonedDateTime::now(), cx.global::<HomePlace>().0)
 }
 
+/// Where the home is, if the app knows.
+pub fn home_place(cx: &App) -> Option<Place> {
+    cx.global::<HomePlace>().0
+}
+
 /// Tells the sky where to be. Without this it goes by the time zone.
 pub fn set_place(place: Option<Place>, cx: &mut App) {
     cx.set_global(HomePlace(place));

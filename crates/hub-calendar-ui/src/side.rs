@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, SharedString, div, px, transparent_black};
 use hub_client::protocol::calendar::{Audience, Calendar, CalendarContent};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, region};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, glass, region};
 use jiff::{ToSpan, civil::Date};
 
 use crate::{
@@ -15,7 +15,6 @@ use crate::{
 /// The panel on the right: a small month to get around quickly, and the calendars.
 pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
-    let c = &style.colors;
     let of = |wanted: fn(&Calendar) -> bool| page.calendars.iter().filter(move |calendar| wanted(calendar));
     let is_combined = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Combined { .. });
     let family: Vec<_> = of(|calendar| calendar.audience == Audience::Family).filter(|c| !is_combined(c)).collect();
@@ -49,16 +48,12 @@ pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
                 .into_any_element(),
         );
     }
-    div()
+    let panel = div()
         .id("calendar-side")
-        .flex_none()
-        .w(px(248.))
-        .h_full()
+        .size_full()
         .overflow_y_scroll()
-        .border_l_1()
-        .border_color(c.divider)
         .px(px(12.))
-        .py(px(18.))
+        .py(px(16.))
         .flex()
         .flex_col()
         .gap(px(18.))
@@ -74,7 +69,16 @@ pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
                     cx.listener(|this, _, window, cx| CalendarEditor::open(None, this.known(cx), window, cx)),
                 )),
         )
-        .children(groups)
+        .children(groups);
+    let radius = style.metrics.card_radius;
+    div()
+        .flex_none()
+        .w(px(262.))
+        .h_full()
+        .pt(px(16.))
+        .pr(px(20.))
+        .pb(px(20.))
+        .child(div().relative().size_full().rounded(radius).child(glass(radius)).child(panel))
         .into_any_element()
 }
 
@@ -195,7 +199,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
         .flex()
         .items_center()
         .gap(px(10.))
-        .h(px(34.))
+        .h(px(32.))
         .pl(px(8.))
         .pr(px(2.))
         .rounded(style.metrics.control_radius)

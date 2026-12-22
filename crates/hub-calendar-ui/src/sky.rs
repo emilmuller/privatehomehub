@@ -1,13 +1,18 @@
 //! The sky through a day, as it is where the home is: when it gets light, when it gets dark, and the moon.
 
-use std::{cell::RefCell, collections::HashMap, f32::consts::TAU, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    f32::consts::TAU,
+    rc::Rc,
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Hsla, PathBuilder, Pixels, Rgba, canvas, div, linear_color_stop, linear_gradient, point, px, relative,
-    rgb,
+    AnyElement, App, Hsla, PathBuilder, Pixels, Rgba, canvas, div, linear_color_stop, linear_gradient, point, px,
+    relative, rgb,
 };
-use hub_ui::{Climate, Sky};
+use hub_ui::{Place, Sky, home_place};
 use jiff::{
     ToSpan,
     civil::{Date, Time},
@@ -21,7 +26,6 @@ pub struct Daylight {
     pub rise: Option<Time>,
     pub set: Option<Time>,
     pub moon: Moon,
-    pub climate: Climate,
 }
 
 #[derive(Clone, Copy)]
@@ -29,31 +33,36 @@ pub struct Moon {
     /// 0 is new, 0.5 is full.
     phase: f64,
     /// People in the south see it the other way around.
-    pub turned: bool,
+    turned: bool,
     /// The day of a new, half or full moon.
     pub notable: bool,
 }
 
 /// Days that were looked at before. Working one out takes a moment, and a week is drawn many times a second.
 #[derive(Default)]
-pub struct Days(RefCell<HashMap<Date, Rc<Daylight>>>);
+pub struct Days {
+    /// Where they were seen from.
+    place: Cell<Option<Place>>,
+    known: RefCell<HashMap<Date, Rc<Daylight>>>,
+}
 
 impl Days {
-    pub fn on(&self, day: Date, zone: &TimeZone) -> Rc<Daylight> {
-        let mut known = self.0.borrow_mut();
-        if known.len() > 500 {
+    pub fn on(&self, day: Date, zone: &TimeZone, cx: &App) -> Rc<Daylight> {
+        let place = home_place(cx);
+        let mut known = self.known.borrow_mut();
+        if self.place.replace(place) != place || known.len() > 500 {
             known.clear();
         }
-        known.entry(day).or_insert_with(|| Rc::new(Daylight::new(day, zone))).clone()
+        known.entry(day).or_insert_with(|| Rc::new(Daylight::new(day, zone, place))).clone()
     }
 }
 
 impl Daylight {
-    fn new(day: Date, zone: &TimeZone) -> Self {
+    fn new(day: Date, zone: &TimeZone, place: Option<Place>) -> Self {
         let at = |minutes: i64| {
             let shown = day.at(0, 0, 0, 0).saturating_add(minutes.minutes());
             let moment = zone.to_timestamp(shown).unwrap_or_default();
-            Sky::at(&moment.to_zoned_datetime(zone.clone()), None)
+            Sky::at(&moment.to_zoned_datetime(zone.clone()), place)
         };
         let sun: [f64; 25] = std::array::from_fn(|hour| at(hour as i64 * 60).sun_altitude);
         // The upper edge of the sun shows a little before its centre is level with the horizon.
@@ -75,7 +84,6 @@ impl Daylight {
                 turned: noon.leftward,
                 notable: quarter(at(0).moon_phase) != quarter(at(24 * 60).moon_phase),
             },
-            climate: noon.climate,
         }
     }
 
@@ -215,7 +223,7 @@ mod tests {
     use super::*;
 
     fn day(day: Date, zone: &str) -> Daylight {
-        Daylight::new(day, &TimeZone::get(zone).unwrap())
+        Daylight::new(day, &TimeZone::get(zone).unwrap(), None)
     }
 
     #[test]

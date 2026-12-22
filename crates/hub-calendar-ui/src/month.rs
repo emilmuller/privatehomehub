@@ -4,7 +4,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Render, SharedString, Window, div, px, relative};
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
-use hub_ui::{ActiveStyle, StyledText, region};
+use hub_ui::{ActiveStyle, StyledText, glass, region};
 use jiff::civil::Date;
 
 use crate::{
@@ -50,7 +50,6 @@ const ROOM_FOR_TIMES: f32 = 128.;
 
 pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
-    let c = &style.colors;
     let first = region().first_weekday;
     let weeks = layout::month_weeks(page.day, first);
     let height = (page.room.get().1 - NAMES - 2.) / weeks.len() as f32;
@@ -86,15 +85,16 @@ pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
                 .flex_1()
                 .min_h_0()
                 .overflow_hidden()
+                .relative()
                 .rounded(style.metrics.card_radius)
-                .border_1()
-                .border_color(c.card_border)
-                .bg(c.card)
+                .child(glass(style.metrics.card_radius))
                 .children(
                     weeks
                         .iter()
                         .enumerate()
-                        .map(|(index, start)| week(page, *start, index == 0, &items, lanes, &tints, cx))
+                        .map(|(index, start)| {
+                            week(page, *start, (index == 0, index + 1 == weeks.len()), &items, lanes, &tints, cx)
+                        })
                         .collect::<Vec<_>>(),
                 ),
         )
@@ -120,7 +120,7 @@ impl Item {
 fn week(
     page: &CalendarPage,
     start: Date,
-    top: bool,
+    (top, bottom): (bool, bool),
     items: &[Item],
     lanes: usize,
     tints: &Tints,
@@ -144,7 +144,13 @@ fn week(
                 .child(words::week_number(words::days_after(start, 3)).to_string()),
         );
     for column in 0..7 {
-        row = row.child(day_cell(page, words::days_after(start, column), cx));
+        row = row.child({
+            let cell = day_cell(page, words::days_after(start, column), cx);
+            let radius = style.metrics.card_radius;
+            // Nothing shows outside the round corners of the glass.
+            cell.when(top && column == 6, |this| this.rounded_tr(radius))
+                .when(bottom && column == 6, |this| this.rounded_br(radius))
+        });
     }
     let mut over = div().absolute().top_0().bottom_0().left(px(WEEK_NUMBERS)).right_0();
     for bar in shown {
@@ -212,7 +218,7 @@ fn fit(bars: Vec<Bar>, lanes: usize) -> (Vec<Bar>, [usize; 7]) {
     (shown.collect(), more)
 }
 
-fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> AnyElement {
+fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> gpui_kit::Stateful<gpui_kit::Div> {
     let style = cx.style();
     let c = &style.colors;
     let is_today = day == page.today;
@@ -225,7 +231,7 @@ fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> A
         _ => c.text,
     };
     let highlight = c.accent.opacity(0.14);
-    let moon = page.sky.on(day, &page.zone).moon;
+    let moon = page.sky.on(day, &page.zone, cx).moon;
     let (lit, unlit) = crate::tint::moon(&style);
     div()
         .id(SharedString::from(format!("day-{day}")))
@@ -235,7 +241,7 @@ fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> A
         .h_full()
         .border_l_1()
         .border_color(c.divider)
-        .when(weekend || outside, |this| this.bg(c.subtle_pressed))
+        .when(weekend || outside, |this| this.bg(c.subtle_pressed.opacity(0.6)))
         .hover(|this| this.bg(c.subtle_hover))
         .on_click(cx.listener(move |this, _, window, cx| this.new_event(day.at(9, 0, 0, 0), true, window, cx)))
         .drag_over::<Dragged>(move |this, _, _, _| this.bg(highlight))
@@ -281,7 +287,6 @@ fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> A
                 }))
                 .child(words),
         )
-        .into_any_element()
 }
 
 /// One event in the month: filled if it takes whole days, otherwise its time with a dot in front.

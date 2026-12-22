@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, Window, div, px, relative};
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
-use hub_ui::{ActiveStyle, StyledText, region};
+use hub_ui::{ActiveStyle, StyledText, glass, region};
 use jiff::civil::{Date, Time};
 
 use crate::{
@@ -77,7 +77,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
         );
     }
 
-    let light = page.sky.on(if from <= page.today && page.today < to { page.today } else { from }, &page.zone);
+    let light = page.sky.on(if from <= page.today && page.today < to { page.today } else { from }, &page.zone, cx);
     let mut grid = div().relative().flex().flex_none().w_full().h(px(24. * HOUR)).child(hour_labels(page, &light, cx));
     for day in &days {
         grid = grid.child(column(page, *day, &visible, &tints, cx));
@@ -88,10 +88,12 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
         .flex()
         .flex_col()
         .overflow_hidden()
+        .relative()
         .rounded(style.metrics.card_radius)
-        .border_1()
-        .border_color(c.card_border)
-        .bg(c.card)
+        .child(glass(style.metrics.card_radius))
+        // Keeps the square ends of what scrolls away from the round corners of the glass.
+        .px(px(8.))
+        .pb(px(8.))
         .child(
             div()
                 .flex()
@@ -109,7 +111,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
     let c = &style.colors;
     let is_today = day == page.today;
     let alone = page.view == View::Day;
-    let light = page.sky.on(day, &page.zone);
+    let light = page.sky.on(day, &page.zone, cx);
     let (lit, unlit) = crate::tint::moon(&style);
     let name = div()
         .text_caption(&style)
@@ -270,8 +272,8 @@ fn column(
         .h_full()
         .border_l_1()
         .border_color(c.divider)
-        .when(weekend, |this| this.bg(c.subtle_pressed))
-        .child(page.sky.on(day, &page.zone).shade(night))
+        .when(weekend, |this| this.bg(c.subtle_pressed.opacity(0.6)))
+        .child(page.sky.on(day, &page.zone, cx).shade(night))
         .children(slots)
         .child(div().absolute().top_0().bottom_0().left(px(2.)).right(px(8.)).children(blocks))
         .when(day == page.today, |this| {

@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, div, px};
 use hub_client::protocol::calendar::Occurrence;
-use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, StyledText, region};
+use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, StyledText, glass, region};
 use jiff::civil::Date;
 
 use crate::{
@@ -117,9 +117,8 @@ fn draw_day(
                 .flex_1()
                 .min_w_0()
                 .rounded(style.metrics.card_radius)
-                .border_1()
-                .border_color(c.card_border)
-                .bg(c.card)
+                .relative()
+                .child(glass(style.metrics.card_radius))
                 .p(px(5.))
                 .children(rows),
         )

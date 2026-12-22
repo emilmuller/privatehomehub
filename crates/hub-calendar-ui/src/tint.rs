@@ -1,7 +1,7 @@
 //! Turns the colour of a calendar into the shades that go with the app's look.
 
 use gpui_kit::{Hsla, Rgba, rgb};
-use hub_ui::{Platform, Style};
+use hub_ui::Style;
 
 /// What people can pick from. Far enough apart to tell them from each other, also side by side.
 pub const COLORS: [&str; 12] = [
@@ -57,14 +57,7 @@ impl Tint {
 
 /// The page as if it were opaque.
 pub fn surface(style: &Style) -> Hsla {
-    let color = match (style.platform, style.dark) {
-        (Platform::Windows, true) => 0x272727,
-        (Platform::Windows, false) => 0xf9f9f9,
-        (Platform::MacOs, true) => 0x1f1f1f,
-        (Platform::MacOs, false) => 0xfbfbfb,
-        (Platform::Gnome, true) => 0x222226,
-        (Platform::Gnome, false) => 0xfafafb,
-    };
+    let color = if style.dark { 0x1d2447 } else { 0xf7f5f5 };
     rgb(color).into()
 }
 

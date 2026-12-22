@@ -38,7 +38,9 @@ pub use parts::{
     Avatar, Card, NavItem, Navigation, Notice, Tile, Tone, colors_of, details_row, progress_ring, progress_ring_on,
 };
 pub use region::{Region, region};
-pub use style::{ActiveStyle, Appearance, Colors, Metrics, Platform, Style, StyledText, outlook, set_place};
+pub use style::{
+    ActiveStyle, Appearance, Colors, Metrics, Platform, Style, StyledText, home_place, outlook, set_place,
+};
 pub use window::{TitleBar, app_window_options};
 
 use gpui_kit::App;

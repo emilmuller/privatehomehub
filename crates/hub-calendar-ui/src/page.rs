@@ -21,11 +21,11 @@ use jiff::{
 use uuid::Uuid;
 
 use crate::{
-    backdrop::{self, Backdrop, Mood},
     details::{self, Details},
     editor::Editor,
     layout,
     motion::slide_in,
+    next,
     quick::{Quick, QuickEvent},
     sky::Days,
     tint::Tint,
@@ -103,7 +103,6 @@ pub struct CalendarPage {
     pub sky: Days,
     /// How much room there was for the days when they were last drawn.
     pub room: Rc<Cell<(f32, f32)>>,
-    backdrop: Entity<Backdrop>,
     quick: Entity<Quick>,
     focus: FocusHandle,
     loaded: bool,
@@ -161,7 +160,6 @@ impl CalendarPage {
             hours,
             sky: Days::default(),
             room: Rc::new(Cell::new((620., 520.))),
-            backdrop: cx.new(|_| Backdrop::default()),
             quick,
             focus,
             loaded: false,
@@ -458,8 +456,12 @@ impl CalendarPage {
         let arrow = |id, icon, name, by| {
             Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.step(by, cx)))
         };
-        let title =
-            div().flex().items_baseline().text_display(&style).child(div().min_w_0().truncate().child(heading)).child(
+        let title = div()
+            .flex()
+            .items_baseline()
+            .heading(&style, px(38.))
+            .child(div().min_w_0().truncate().child(heading))
+            .child(
                 div()
                     .flex_none()
                     .pl(px(10.))
@@ -467,14 +469,14 @@ impl CalendarPage {
                     .text_color(style.colors.text_secondary)
                     .child(year.trim().to_owned()),
             );
-        let next = self.next_up().map(|(tint, words)| {
+        let next = self.next_up(cx).map(|(color, words)| {
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .text_body(&style)
                 .text_color(style.colors.text_secondary)
-                .child(div().flex_none().size(px(8.)).rounded_full().bg(tint(cx)))
+                .child(div().flex_none().size(px(8.)).rounded_full().bg(color))
                 .child(div().min_w_0().truncate().child(words))
         });
         div()
@@ -488,7 +490,7 @@ impl CalendarPage {
                     .items_start()
                     .gap(px(4.))
                     .child(
-                        div().flex().flex_col().flex_1().min_w_0().h(px(62.)).gap(px(2.)).child(title).children(next),
+                        div().flex().flex_col().flex_1().min_w_0().gap(px(6.)).mt(px(-3.)).child(title).children(next),
                     )
                     .child(arrow("back", Icon::ChevronLeft, "Earlier", -1))
                     .child(
@@ -514,35 +516,20 @@ impl CalendarPage {
     }
 
     /// What is on now or comes next, in a few words, and the colour that goes with it.
-    fn next_up(&self) -> Option<(impl Fn(&App) -> gpui_kit::Hsla, String)> {
+    fn next_up(&self, cx: &App) -> Option<(gpui_kit::Hsla, String)> {
         let now = self.zone.to_timestamp(self.now).ok()?;
         let visible = self.visible();
-        let with_time = |o: &&Occurrence| !layout::is_bar(o) && o.status != EventStatus::Cancelled && o.ends_at > now;
-        let next = visible.iter().filter(with_time).min_by_key(|o| o.starts_at)?.clone();
-        let color = match &next.color {
-            Some(color) => color.clone(),
-            None => self.calendar(next.calendar)?.details.color.clone(),
-        };
-        let starts = self.zone.to_datetime(next.starts_at);
-        let minutes = (next.starts_at.as_second() - now.as_second() + 59) / 60;
-        let time = region().time(starts.time());
-        let when = match (starts.date() - self.today).get_days() {
-            _ if minutes <= 0 => format!("until {}", region().time(self.zone.to_datetime(next.ends_at).time())),
-            _ if minutes == 1 => "in a minute".into(),
-            _ if minutes < 60 => format!("in {minutes} minutes"),
-            0 => format!("at {time}"),
-            1 => format!("tomorrow at {time}"),
-            2..7 => format!("{} at {time}", starts.strftime("%A")),
-            _ => return None,
-        };
-        let label = if minutes <= 0 { "Now" } else { "Next" };
-        Some((move |cx: &App| Tint::of(&color, &cx.style()).solid, format!("{label}: {}, {when}", next.title)))
-    }
-
-    fn mood(&self, cx: &App) -> Mood {
-        let day = if self.view == View::Month { self.day.first_of_month() } else { self.day };
-        let sky = self.sky.on(day, &self.zone);
-        Mood { month: day.month(), south: sky.moon.turned, climate: sky.climate, dark: cx.style().dark }
+        let next = next::next(&visible, now)?;
+        // The agenda of another month may be here instead of what is really next.
+        if self.range().0 > self.today
+            || layout::is_bar(next)
+            || next.starts_at.as_second() - now.as_second() > 6 * 86_400
+        {
+            return None;
+        }
+        let label = if next.starts_at <= now { "Now" } else { "Next" };
+        let words = format!("{label}: {}, {}", next.title, next::when(next, now, &self.zone));
+        Some((self.tints(cx).of(next, cx).solid, words))
     }
 
     /// Notices how much room the days have. If that changed, they are drawn once more to fit.
@@ -570,13 +557,10 @@ impl Render for CalendarPage {
             View::Agenda => crate::agenda::draw(self, cx),
         };
         let (from, count) = self.moved;
-        let mood = self.mood(cx);
-        self.backdrop.update(cx, |backdrop, cx| backdrop.set(mood, cx));
         div()
             .size_full()
             .relative()
             .flex()
-            .child(div().absolute().top_0().left_0().right_0().h(px(backdrop::HEIGHT)).child(self.backdrop.clone()))
             .child(
                 div()
                     .flex()
@@ -586,8 +570,9 @@ impl Render for CalendarPage {
                     .h_full()
                     .relative()
                     .gap(px(14.))
-                    .px(px(24.))
-                    .pt(px(20.))
+                    .pl(px(24.))
+                    .pr(px(20.))
+                    .pt(px(16.))
                     .pb(px(20.))
                     .child(self.header(cx))
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, words)))

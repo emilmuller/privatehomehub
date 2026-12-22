@@ -4,13 +4,13 @@
 //! the panel on the [`side`]. [`layout`] works out where events go and draws nothing.
 
 mod agenda;
-mod backdrop;
 mod details;
 mod editor;
 pub mod layout;
 mod manage;
 mod month;
 mod motion;
+mod next;
 mod page;
 mod quick;
 mod side;
@@ -24,10 +24,7 @@ use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_ui::Icon;
 
-pub const CALENDAR: Section = Section {
-    id: "calendar",
-    name: "Calendar",
-    icon: Icon::Calendar,
-    owner_only: false,
-    open: |window, cx| cx.new(|cx| page::CalendarPage::new(window, cx)).into(),
-};
+pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calendar, |window, cx| {
+    cx.new(|cx| page::CalendarPage::new(window, cx)).into()
+})
+.glance(|_, cx| cx.new(next::Next::new).into());
