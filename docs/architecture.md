@@ -186,6 +186,8 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 **Web.** Only addresses on the public internet can be opened, checked after the name was looked up and at every redirect. Otherwise a web page could send the AI to the router.
 
+**For other AI apps** the hub speaks the Model Context Protocol at `/mcp`, behind the door for other apps (`mcp.rs`). They get a few of the tools our own AI has, and `ask_hub_ai`, which hands it a whole task that goes on when the other app is gone. What an app may do follows from what its person allowed, not from questions in between: without private things, the private database and the tools around it do not exist. Every request stands on its own, so there are no sessions to keep.
+
 **In chats between people** the AI is a visible member that can be let in and sent away (`chat.rs`). It hears everything there, and a small model decides whether there is something to add. Only then does the real work start, in one long conversation with the chat in the place of the person. A chat therefore has books and a private database of its own, like an account, and what belongs to one of its members is out of reach.
 
 - What the AI remembers belongs to exactly the people who were there. When somebody joins, the chat gets a new `Room::memory`, so the AI cannot tell them what was said before they came.
@@ -268,7 +270,6 @@ What this does not protect against yet: somebody with full access to the hub's c
 
 ## Later
 
-- **MCP** for other AI apps, in `hub-agent`, behind the door for other apps.
 - **A certificate of the hub's own** for the door, so that other apps on phones and laptops work without Tailscale or a tunnel.
 - **Reaching the hub from outside.** Tailscale works as it is. A Cloudflare tunnel ends the encryption at Cloudflare, so it needs a second layer keyed to the hub's identity.
 - **Sharing with other homes.** A friend's AI may ask ours about one event, a whole calendar or everything of a kind, and people grant and withdraw that access. Everything having an id in `entities` is what makes such grants possible.

@@ -9,6 +9,7 @@ mod books;
 mod chat;
 mod clock;
 mod context;
+mod mcp;
 mod pages;
 mod routes;
 mod search;
@@ -20,7 +21,8 @@ mod tools;
 mod work;
 
 pub use chat::{Member, Room, Said, Spoken, mentions};
-pub use routes::router;
+pub use mcp::AREA;
+pub use routes::{outside_router, router};
 
 use std::{
     collections::HashMap,

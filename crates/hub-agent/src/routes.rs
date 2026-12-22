@@ -5,7 +5,7 @@ use axum::{
     extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, State, rejection::JsonRejection},
     http::request::Parts,
     response::sse::{Event as Sse, KeepAlive, Sse as Stream},
-    routing::{delete, get, patch, post},
+    routing::{any, delete, get, patch, post},
 };
 use futures::StreamExt;
 use hub_protocol::{
@@ -27,7 +27,7 @@ use crate::{
     Agents,
     account::{self, Account},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
-    context, pages, search, settings, show, tidy, timer, work,
+    context, mcp, pages, search, settings, show, tidy, timer, work,
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -77,6 +77,16 @@ where
     let messages =
         Router::new().route("/conversations/{id}/messages", post(send)).layer(DefaultBodyLimit::max(LARGEST_MESSAGE));
     Router::new().nest("/ai", routes.merge(messages))
+}
+
+/// For AI apps from elsewhere.
+pub fn outside_router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    Gate: FromRef<S>,
+    Agents: FromRef<S>,
+{
+    Router::new().route(mcp::PATH, any(mcp::answer))
 }
 
 /// The books of the person asking. Every handler for something personal takes this, so none can reach anybody else's.

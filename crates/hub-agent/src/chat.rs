@@ -194,7 +194,9 @@ impl Agents {
             };
             Books::post(&mut *account.books.pool.acquire().await?, talk.shown.id, &letter).await?;
         }
-        let answer = finished(&account, talk.shown.id).await?;
+        let answer = match finished(&account, talk.shown.id).await? {
+            Outcome::Done(text) | Outcome::Asks(text) => worth_saying(&text),
+        };
         if let Some(answer) = &answer {
             write_down(&account, None, answer, Timestamp::now()).await?;
         }
@@ -400,8 +402,16 @@ async fn answer_to(account: &Account, call: &StoredCall, said: &[Said]) -> anyho
     })
 }
 
-/// Waits until the AI has nothing left to do and returns what it said last, or what it needs to know.
-async fn finished(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Option<String>> {
+/// How work on a conversation ended.
+pub enum Outcome {
+    /// What the AI said last.
+    Done(String),
+    /// It waits for an answer to this.
+    Asks(String),
+}
+
+/// Lets the AI work on a conversation and waits until there is nothing left to do.
+pub async fn finished(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Outcome> {
     let mut events = account.listen();
     account.nudge(id);
     loop {
@@ -414,7 +424,8 @@ async fn finished(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Option<Str
         let look = account.books.look_at(id).await?.context("the conversation is gone")?;
         match account.books.run(id).await? {
             Some(run) if run.is_waiting() => {
-                return Ok(look.calls.iter().filter(|call| call.state == CallState::Waiting).find_map(question));
+                let mut waiting = look.calls.iter().filter(|call| call.state == CallState::Waiting);
+                return Ok(Outcome::Asks(waiting.find_map(question).unwrap_or_default()));
             }
             Some(_) => continue,
             None if !look.letters.is_empty() => continue,
@@ -423,10 +434,10 @@ async fn finished(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Option<Str
         if let Some(problem) = look.talk.shown.problem {
             anyhow::bail!("{problem}");
         }
-        return Ok(match context::last_said(&look.path) {
-            Some(Body::Ai { reply }) => worth_saying(&reply.text()),
-            _ => None,
-        });
+        return Ok(Outcome::Done(match context::last_said(&look.path) {
+            Some(Body::Ai { reply }) => reply.text(),
+            _ => String::new(),
+        }));
     }
 }
 
