@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     rc::Rc,
     time::Duration,
@@ -6,8 +7,8 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Global, KeyBinding, ScrollHandle, SharedString, Task, WeakEntity,
-    Window, actions, div, px,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, ScrollHandle, SharedString,
+    Task, WeakEntity, Window, actions, canvas, div, px,
 };
 use hub_app::{Account, failure, online};
 use hub_client::protocol::{Person, calendar::*};
@@ -20,11 +21,13 @@ use jiff::{
 use uuid::Uuid;
 
 use crate::{
+    backdrop::{self, Backdrop, Mood},
     details::{self, Details},
     editor::Editor,
     layout,
     motion::slide_in,
     quick::{Quick, QuickEvent},
+    sky::Days,
     tint::Tint,
     words,
 };
@@ -97,6 +100,10 @@ pub struct CalendarPage {
     /// The month the small calendar shows.
     pub small: Date,
     pub hours: ScrollHandle,
+    pub sky: Days,
+    /// How much room there was for the days when they were last drawn.
+    pub room: Rc<Cell<(f32, f32)>>,
+    backdrop: Entity<Backdrop>,
     quick: Entity<Quick>,
     focus: FocusHandle,
     loaded: bool,
@@ -128,7 +135,7 @@ impl CalendarPage {
 
         // Somewhere in the morning, or a bit above the current time.
         let hours = ScrollHandle::new();
-        let first_hour = f32::from(now.hour()).clamp(1., 16.).min(8.) - 0.75;
+        let first_hour = if now.hour() < 13 { 7.25 } else { f32::from(now.hour()) - 5. };
         hours.set_offset(gpui_kit::point(px(0.), px(-first_hour * crate::week::HOUR)));
 
         let clock = cx.spawn(async move |this, cx| {
@@ -152,6 +159,9 @@ impl CalendarPage {
             only: kept.only,
             small: now.date().first_of_month(),
             hours,
+            sky: Days::default(),
+            room: Rc::new(Cell::new((620., 520.))),
+            backdrop: cx.new(|_| Backdrop::default()),
             quick,
             focus,
             loaded: false,
@@ -430,7 +440,7 @@ impl CalendarPage {
 
     fn heading(&self) -> (String, String) {
         match self.view {
-            View::Day => (self.day.strftime("%A %-d %B").to_string(), self.day.strftime(" %Y").to_string()),
+            View::Day => (self.day.strftime("%-d %B").to_string(), self.day.strftime("%A").to_string()),
             View::Month => (self.day.strftime("%B").to_string(), self.day.strftime(" %Y").to_string()),
             View::Week => {
                 let (from, to) = self.range();
@@ -448,54 +458,125 @@ impl CalendarPage {
         let arrow = |id, icon, name, by| {
             Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.step(by, cx)))
         };
+        let title =
+            div().flex().items_baseline().text_display(&style).child(div().min_w_0().truncate().child(heading)).child(
+                div()
+                    .flex_none()
+                    .pl(px(10.))
+                    .font_weight(gpui_kit::FontWeight::LIGHT)
+                    .text_color(style.colors.text_secondary)
+                    .child(year.trim().to_owned()),
+            );
+        let next = self.next_up().map(|(tint, words)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_body(&style)
+                .text_color(style.colors.text_secondary)
+                .child(div().flex_none().size(px(8.)).rounded_full().bg(tint(cx)))
+                .child(div().min_w_0().truncate().child(words))
+        });
         div()
             .flex()
             .flex_none()
-            .items_center()
-            .gap(px(8.))
+            .flex_col()
+            .gap(px(16.))
             .child(
                 div()
                     .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_baseline()
-                    .text_title(&style)
-                    .child(div().truncate().child(heading))
+                    .items_start()
+                    .gap(px(4.))
                     .child(
-                        div()
-                            .flex_none()
-                            .pl(px(8.))
-                            .font_weight(gpui_kit::FontWeight::LIGHT)
-                            .text_color(style.colors.text_tertiary)
-                            .child(year.trim().to_owned()),
+                        div().flex().flex_col().flex_1().min_w_0().h(px(62.)).gap(px(2.)).child(title).children(next),
+                    )
+                    .child(arrow("back", Icon::ChevronLeft, "Earlier", -1))
+                    .child(
+                        Button::new("today", "Today").on_click(cx.listener(|this, _, _, cx| this.go(this.today, cx))),
+                    )
+                    .child(arrow("on", Icon::ChevronRight, "Later", 1))
+                    .child(div().w(px(6.)))
+                    .child(
+                        Button::new("new", "New event")
+                            .primary()
+                            .icon(Icon::Add)
+                            .on_click(cx.listener(|this, _, window, cx| this.new_event_now(window, cx))),
                     ),
             )
-            .child(arrow("back", Icon::ChevronLeft, "Earlier", -1))
-            .child(Button::new("today", "Today").on_click(cx.listener(|this, _, _, cx| this.go(this.today, cx))))
-            .child(arrow("on", Icon::ChevronRight, "Later", 1))
-            .child(div().w(px(4.)))
-            .child(Segmented::new("view", VIEW_NAMES, view, move |index, window, cx| pick(&index, window, cx)))
-            .child(div().w(px(4.)))
             .child(
-                Button::new("new", "New event")
-                    .primary()
-                    .icon(Icon::Add)
-                    .on_click(cx.listener(|this, _, window, cx| this.new_event_now(window, cx))),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(div().flex_1().min_w_0().child(self.quick.clone()))
+                    .child(Segmented::new("view", VIEW_NAMES, view, move |index, window, cx| pick(&index, window, cx))),
             )
+    }
+
+    /// What is on now or comes next, in a few words, and the colour that goes with it.
+    fn next_up(&self) -> Option<(impl Fn(&App) -> gpui_kit::Hsla, String)> {
+        let now = self.zone.to_timestamp(self.now).ok()?;
+        let visible = self.visible();
+        let with_time = |o: &&Occurrence| !layout::is_bar(o) && o.status != EventStatus::Cancelled && o.ends_at > now;
+        let next = visible.iter().filter(with_time).min_by_key(|o| o.starts_at)?.clone();
+        let color = match &next.color {
+            Some(color) => color.clone(),
+            None => self.calendar(next.calendar)?.details.color.clone(),
+        };
+        let starts = self.zone.to_datetime(next.starts_at);
+        let minutes = (next.starts_at.as_second() - now.as_second() + 59) / 60;
+        let time = region().time(starts.time());
+        let when = match (starts.date() - self.today).get_days() {
+            _ if minutes <= 0 => format!("until {}", region().time(self.zone.to_datetime(next.ends_at).time())),
+            _ if minutes == 1 => "in a minute".into(),
+            _ if minutes < 60 => format!("in {minutes} minutes"),
+            0 => format!("at {time}"),
+            1 => format!("tomorrow at {time}"),
+            2..7 => format!("{} at {time}", starts.strftime("%A")),
+            _ => return None,
+        };
+        let label = if minutes <= 0 { "Now" } else { "Next" };
+        Some((move |cx: &App| Tint::of(&color, &cx.style()).solid, format!("{label}: {}, {when}", next.title)))
+    }
+
+    fn mood(&self, cx: &App) -> Mood {
+        let day = if self.view == View::Month { self.day.first_of_month() } else { self.day };
+        let sky = self.sky.on(day, &self.zone);
+        Mood { month: day.month(), south: sky.moon.turned, climate: sky.climate, dark: cx.style().dark }
+    }
+
+    /// Notices how much room the days have. If that changed, they are drawn once more to fit.
+    fn measure(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (room, page) = (self.room.clone(), cx.entity());
+        canvas(
+            move |bounds: Bounds<Pixels>, _, cx| {
+                let now = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                if room.replace(now) != now {
+                    cx.defer(move |cx| page.update(cx, |_, cx| cx.notify()));
+                }
+            },
+            |_, (), _, _| (),
+        )
+        .absolute()
+        .size_full()
     }
 }
 
 impl Render for CalendarPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content: AnyElement = match self.view {
-            View::Month => crate::month::draw(self, window, cx),
+            View::Month => crate::month::draw(self, cx),
             View::Week | View::Day => crate::week::draw(self, window, cx),
             View::Agenda => crate::agenda::draw(self, cx),
         };
         let (from, count) = self.moved;
+        let mood = self.mood(cx);
+        self.backdrop.update(cx, |backdrop, cx| backdrop.set(mood, cx));
         div()
             .size_full()
+            .relative()
             .flex()
+            .child(div().absolute().top_0().left_0().right_0().h(px(backdrop::HEIGHT)).child(self.backdrop.clone()))
             .child(
                 div()
                     .flex()
@@ -503,12 +584,12 @@ impl Render for CalendarPage {
                     .flex_1()
                     .min_w_0()
                     .h_full()
+                    .relative()
                     .gap(px(14.))
                     .px(px(24.))
-                    .pt(px(18.))
+                    .pt(px(20.))
                     .pb(px(20.))
                     .child(self.header(cx))
-                    .child(self.quick.clone())
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, words)))
                     .child(
                         div()
@@ -525,7 +606,9 @@ impl Render for CalendarPage {
                             .on_action(cx.listener(|this, _: &NewEvent, window, cx| this.new_event_now(window, cx)))
                             .flex_1()
                             .min_h_0()
+                            .relative()
                             .overflow_hidden()
+                            .child(self.measure(cx))
                             .child(slide_in(("view", count), from, content)),
                     ),
             )

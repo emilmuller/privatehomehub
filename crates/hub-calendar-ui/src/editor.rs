@@ -6,7 +6,7 @@ use hub_app::{Account, Loaded, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Choice, DateField, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog,
-    date_state, dialog_buttons, open_dialog, region, switch,
+    date_state, dialog_buttons, dialog_content, open_dialog, region, switch,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -80,6 +80,8 @@ pub struct Editor {
     ends: bool,
     end: Entity<DatePickerState>,
     preview: Option<RepeatPreview>,
+    /// Where the start has to move to at the next chance.
+    starts_on: Option<Date>,
     special: Loaded<Vec<SpecialDay>>,
     search: Entity<InputState>,
     typed: Entity<InputState>,
@@ -198,6 +200,7 @@ impl Editor {
             ends: false,
             end,
             preview: None,
+            starts_on: None,
             special: Loaded::Loading,
             search,
             typed,
@@ -229,6 +232,17 @@ impl Editor {
         }
         self.look_ahead(cx);
         cx.notify();
+    }
+
+    fn start_on(&mut self, day: Date, window: &mut Window, cx: &mut Context<Self>) {
+        for (kind, states) in [&self.days, &self.times].into_iter().enumerate() {
+            let Some(start) = states[0].read(cx).date_time().start() else { continue };
+            let start = day.to_datetime(start.time());
+            let end = start.saturating_add(self.lasts[kind]);
+            for (state, at) in states.iter().zip([start, end]) {
+                state.update(cx, |state, cx| state.set_date_time(at, window, cx));
+            }
+        }
     }
 
     fn when(&self, cx: &App) -> When {
@@ -287,6 +301,11 @@ impl Editor {
             this.update(cx, |this, cx| {
                 if this.asked == asked {
                     this.preview = answer.ok();
+                    // It cannot start on a day it does not happen on.
+                    if matches!(this.pattern, Pattern::Special { .. }) {
+                        let first = this.preview.as_ref().and_then(|preview| preview.next.first());
+                        this.starts_on = first.map(|when| when.start().date());
+                    }
                     cx.notify();
                 }
             })
@@ -507,7 +526,7 @@ impl Editor {
                     .gap(px(12.))
                     .child(div().flex().h(px(36.)).items_center().child(switch(
                         "ends",
-                        "Stops one day",
+                        "Stop on a day",
                         self.ends,
                         cx,
                         move |on, window, cx| change(&on, window, cx),
@@ -703,6 +722,9 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(day) = self.starts_on.take() {
+            self.start_on(day, window, cx);
+        }
         let content = match self.step {
             Step::PickDay => return div().child(self.day_picker(cx)),
             Step::TypeRepeat => return div().child(self.repeat_typing(cx)),
@@ -721,13 +743,11 @@ impl Render for Editor {
             let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
             dialog_buttons(save, cancel, None, cx).into_any_element()
         };
-        // The buttons stay in view on small windows.
-        let most = window.viewport_size().height - px(280.);
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(div().id("form").max_h(most).mx(px(-6.)).px(px(6.)).overflow_y_scroll().child(content))
+            .child(dialog_content(content, window))
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(buttons)
     }

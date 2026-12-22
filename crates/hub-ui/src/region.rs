@@ -12,6 +12,8 @@ pub struct Region {
     pub first_weekday: Weekday,
     /// Whether clocks count to 24.
     pub clock_24: bool,
+    /// The country, as two letters such as `CA`.
+    pub country: Option<String>,
 }
 
 /// Read once: people hardly ever change this, and it is asked for in every frame.
@@ -48,6 +50,7 @@ fn from_windows() -> windows::core::Result<Region> {
     Ok(Region {
         first_weekday: Weekday::from_sunday_zero_offset(first).unwrap_or(Weekday::Monday),
         clock_24: clock != "12HourClock",
+        country: Some(GlobalizationPreferences::HomeGeographicRegion()?.to_string()).filter(|code| code.len() == 2),
     })
 }
 
@@ -70,7 +73,8 @@ fn from_locale(locale: &str) -> Region {
          KN KR KW KY LB LC LR LS LY MH MO MP MR MW MY NA NZ OM PG PH PK PR PS PW QA SA SB SD SG SL SO SS SY SZ TC TD \
          TN TO TT TW UM US VC VE VG VI VU WS YE ZM",
     );
-    Region { first_weekday, clock_24 }
+    let country = (!region.is_empty()).then(|| region.to_ascii_uppercase());
+    Region { first_weekday, clock_24, country }
 }
 
 #[cfg(test)]

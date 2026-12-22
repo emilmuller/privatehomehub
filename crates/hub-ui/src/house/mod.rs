@@ -14,6 +14,7 @@ use gpui_kit::{
     Subscription, Task, Window, div, ease_in_out, img, linear_color_stop, linear_gradient,
 };
 
+pub use climate::{Climate, Land, Season};
 pub use scene::Frame;
 pub use sky::{Place, Sky};
 

@@ -41,6 +41,18 @@ impl Tint {
             text,
         }
     }
+
+    /// For what is over: closer to the page, but opaque, so that no line shows through.
+    pub fn faded(self, style: &Style) -> Self {
+        let paler = |color| mix(color, surface(style), 0.5);
+        Self {
+            solid: paler(self.solid),
+            on_solid: self.on_solid,
+            soft: mix(self.soft, surface(style), 0.45),
+            soft_hover: paler(self.soft_hover),
+            text: mix(self.text, surface(style), 0.42),
+        }
+    }
 }
 
 /// The page as if it were opaque.
@@ -60,4 +72,10 @@ fn mix(under: Hsla, over: Hsla, amount: f32) -> Hsla {
     let (a, b): (Rgba, Rgba) = (under.into(), over.into());
     let part = |a: f32, b: f32| a + (b - a) * amount;
     Rgba { r: part(a.r, b.r), g: part(a.g, b.g), b: part(a.b, b.b), a: 1. }.into()
+}
+
+/// The lit and the dark part of a small moon.
+pub fn moon(style: &Style) -> (Hsla, Hsla) {
+    let (lit, unlit) = if style.dark { (0xf3ecd2, 0x4a4d63) } else { (0xf6c95c, 0xc9cede) };
+    (rgb(lit).into(), rgb(unlit).into())
 }

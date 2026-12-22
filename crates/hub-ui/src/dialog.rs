@@ -42,6 +42,14 @@ pub fn close_dialog(window: &mut Window, cx: &mut App) {
     window.close_dialog(cx);
 }
 
+/// What a dialog asks. Scrolls if the window is too small for it, so that the buttons under it always stay in view.
+pub fn dialog_content(content: impl IntoElement, window: &Window) -> impl IntoElement {
+    // The title, the buttons, a line that says what went wrong, and some air around the dialog.
+    let most = window.viewport_size().height - px(280.);
+    // Rings around whatever has the focus need a little room at the sides.
+    gpui_kit::div().id("dialog-content").max_h(most).mx(px(-6.)).px(px(6.)).overflow_y_scroll().child(content)
+}
+
 /// The buttons at the end of a dialog: `main` does it, `other` leaves it. Windows has the main one first, macOS and
 /// GNOME last. `aside` stands on the opposite side.
 pub fn dialog_buttons(

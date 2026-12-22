@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Render, SharedString, Window, div, px, relative};
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
@@ -40,19 +41,20 @@ impl Render for Ghost {
 }
 
 /// How far down the first event of a day is, and how far apart they are.
-const TOP: f32 = 34.;
-const LANE: f32 = 23.;
-const WEEK_NUMBERS: f32 = 30.;
-/// Everything above and below the weeks.
-const AROUND: f32 = 246.;
+const TOP: f32 = 31.;
+const LANE: f32 = 22.;
+const WEEK_NUMBERS: f32 = 26.;
+const NAMES: f32 = 26.;
+/// A day has to be this wide to show times next to the names.
+const ROOM_FOR_TIMES: f32 = 128.;
 
-pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarPage>) -> AnyElement {
+pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
     let first = region().first_weekday;
     let weeks = layout::month_weeks(page.day, first);
-    let height = (f32::from(window.viewport_size().height) - AROUND) / weeks.len() as f32;
-    let lanes = ((height - TOP - 3.) / LANE).floor().max(1.) as usize;
+    let height = (page.room.get().1 - NAMES - 2.) / weeks.len() as f32;
+    let lanes = ((height - TOP - 1.) / LANE).floor().max(1.) as usize;
 
     let mut items: Vec<Item> = page.visible().into_iter().map(|occurrence| Item::new(occurrence, page)).collect();
     // Bars first and the longest of them on top, then everything with a time.
@@ -72,7 +74,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
             div()
                 .flex()
                 .flex_none()
-                .h(px(26.))
+                .h(px(NAMES))
                 .pl(px(WEEK_NUMBERS))
                 .text_caption(&style)
                 .children(names.collect::<Vec<_>>()),
@@ -223,8 +225,11 @@ fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> A
         _ => c.text,
     };
     let highlight = c.accent.opacity(0.14);
+    let moon = page.sky.on(day, &page.zone).moon;
+    let (lit, unlit) = crate::tint::moon(&style);
     div()
         .id(SharedString::from(format!("day-{day}")))
+        .relative()
         .flex_1()
         .min_w_0()
         .h_full()
@@ -238,23 +243,32 @@ fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> A
             let time = this.zone.to_datetime(dragged.0.starts_at).time();
             this.move_to(&dragged.0, day.to_datetime(time), window, cx);
         }))
+        .children(moon.notable.then(|| {
+            div()
+                .id("moon")
+                .absolute()
+                .top(px(9.))
+                .right(px(8.))
+                .tooltip(move |window, cx| Tooltip::new(moon.name()).build(window, cx))
+                .child(moon.draw(px(14.), lit, unlit))
+        }))
         .child(
             div()
                 .id("number")
                 .flex()
                 .items_center()
                 .justify_center()
-                .h(px(24.))
-                .min_w(px(24.))
+                .h(px(22.))
+                .min_w(px(22.))
                 .mt(px(5.))
                 .ml(px(5.))
                 .px(px(5.))
                 .w_auto()
                 .flex_none()
-                .max_w(px(62.))
+                .max_w(px(48.))
                 .rounded_full()
-                .when(words.len() > 2, |this| this.w(px(56.)))
-                .when(words.len() <= 2, |this| this.w(px(24.)).px_0())
+                .when(words.len() > 2, |this| this.w(px(42.)).px_0())
+                .when(words.len() <= 2, |this| this.w(px(22.)).px_0())
                 .text_body(&style)
                 .text_size(px(13.))
                 .text_color(color)
@@ -281,9 +295,9 @@ fn chip(
     cx: &mut Context<CalendarPage>,
 ) -> AnyElement {
     let style = cx.style();
-    let c = &style.colors;
-    let tint = tints.of(occurrence, cx);
     let over = page.zone.to_datetime(occurrence.ends_at) <= page.now;
+    let tint = tints.of(occurrence, cx);
+    let tint = if over { tint.faded(&style) } else { tint };
     let radius = px(if style.metrics.control_radius > px(6.) { 6. } else { 4. });
     let element = event(("event", bar.index), page, occurrence, tint, cx)
         .id(SharedString::from(format!("event-{week}-{}", bar.index)))
@@ -291,27 +305,43 @@ fn chip(
         .items_center()
         .gap(px(6.))
         .size_full()
-        .px(px(7.))
+        .pl(px(7.))
+        .pr(px(3.))
         .overflow_hidden()
         .text_caption(&style)
         .when(!bar.continues_before, |this| this.rounded_l(radius))
-        .when(!bar.continues_after, |this| this.rounded_r(radius))
-        .when(over && !is_bar, |this| this.opacity(0.6));
+        .when(!bar.continues_after, |this| this.rounded_r(radius));
     if is_bar {
         return element
-            .bg(tint.solid.opacity(if over { 0.55 } else { 1. }))
+            .bg(tint.solid)
             .text_color(tint.on_solid)
             .font_weight(gpui_kit::FontWeight::MEDIUM)
             .hover(|this| this.opacity(0.88))
-            .child(div().truncate().child(occurrence.title.clone()))
+            .shadow_xs()
+            .child(div().overflow_hidden().whitespace_nowrap().child(occurrence.title.clone()))
             .into_any_element();
     }
     let time = region().time(page.zone.to_datetime(occurrence.starts_at).time());
     element
-        .hover(|this| this.bg(tint.soft))
-        .child(div().flex_none().size(px(7.)).rounded_full().bg(tint.solid))
-        .child(div().flex_none().text_color(c.text_secondary).child(time))
-        .child(div().min_w_0().truncate().text_color(c.text).child(occurrence.title.clone()))
+        .relative()
+        .pl(px(9.))
+        .bg(tint.soft)
+        .hover(|this| this.bg(tint.soft_hover))
+        .text_color(tint.text)
+        .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(tint.solid))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                // Without dots, which would take the place of two letters.
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .child(occurrence.title.clone()),
+        )
+        .when(page.room.get().0 / 7. > ROOM_FOR_TIMES, |this| {
+            this.child(div().flex_none().text_size(px(11.)).opacity(0.75).child(time))
+        })
         .into_any_element()
 }
 

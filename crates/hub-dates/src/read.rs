@@ -123,7 +123,7 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
     words.dedup_by_key(|word| (word.start, word.end));
     let invited = found.mentioned.iter().filter_map(|index| mentioned.get(*index).copied()).collect();
     Ok(EventDraft {
-        title: title(&found, rest.text(), people),
+        title: started_like(&text, title(&found, rest.text(), people)),
         repeats: repeat.as_ref().map(|repeat| describe(&when, repeat)),
         when,
         repeat,
@@ -174,6 +174,17 @@ fn not_over(when: When, repeat: &Repeat, now: DateTime, zone: &jiff::tz::TimeZon
 
 /// What is left of the text, and the name of a day if it describes the event: a `New Year's Eve party` is not only a
 /// party, but `Party on New Year's Eve` is.
+/// "Quarterly review" leaves "review" when the repeat is taken out. It was a sentence, so it starts like one.
+fn started_like(text: &str, title: String) -> String {
+    let mut letters = title.chars();
+    match letters.next() {
+        Some(first) if text.trim_start().starts_with(char::is_uppercase) => {
+            first.to_uppercase().chain(letters).collect()
+        }
+        _ => title,
+    }
+}
+
 fn title(found: &say_when::EventReading, text: &str, people: &[KnownPerson]) -> String {
     let mut title = found.title.split_whitespace().collect::<Vec<_>>().join(" ");
     let is_title = |role| matches!(role, WordRole::Title | WordRole::Mention(_));

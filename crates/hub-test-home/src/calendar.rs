@@ -1,0 +1,123 @@
+//! A calendar that looks like a family lives with it, around whatever day it is today.
+
+use hub_client::{Session, protocol::calendar::*};
+use jiff::{ToSpan, ZonedDateTime, civil::Date};
+use uuid::Uuid;
+
+use crate::family::Family;
+
+/// What a calendar is filled with: in which week from this one, and what somebody would type on the Monday of it.
+type Plans = &'static [(i32, &'static str)];
+
+const FAMILY: Plans = &[
+    (-20, "Pizza night every Friday at 6pm"),
+    (-20, "Clean the house every other Saturday 10:00-11:30"),
+    (-3, "Parents' evening on Wednesday 19:00-20:30 at Hillside School"),
+    (-2, "Dinner with Rose on Sunday at 5pm"),
+    (-1, "Plumber on Thursday 8:00-10:00"),
+    (0, "Movie night on Saturday 19:30-22:00"),
+    (0, "Boiler service on Tuesday 9:00-10:00"),
+    (1, "Lunch at Rose's place on Sunday 12:30-15:00"),
+    (1, "Ice skating with Emma and Leo on Wednesday 14:00-16:00"),
+    (2, "Photo day at the zoo on Saturday 10:00-15:00"),
+    (3, "Book the summer house on Monday"),
+    (4, "Winter break in the mountains from Saturday to next Friday"),
+    (6, "The Larsens for dinner on Friday 18:30-22:00"),
+];
+const KIDS: Plans = &[
+    (-20, "Swimming with Emma every Tuesday 17:00-18:00 at Riverside Pool"),
+    (-20, "Football with Leo every Thursday 16:30-17:45"),
+    (-20, "Piano lesson with Emma every Monday 16:00-16:45"),
+    (-1, "Leo's class trip on Friday 8:30-14:00"),
+    (0, "Dentist with Leo on Wednesday 14:15-15:00"),
+    (0, "Playdate with Leo on Sunday 14:00-17:00"),
+    (1, "Sleepover at Mia's from Monday to Tuesday"),
+    (2, "Emma's recital on Thursday 18:00-19:30 at the Concert Hall"),
+    (3, "Football cup with Leo on Saturday 9:00-16:00"),
+];
+const WORK: Plans = &[
+    (-20, "Team meeting every Monday 9:30-10:00"),
+    (-20, "Night shift every third Wednesday 22:00-23:59"),
+    (-1, "Conference in Lisbon from Tuesday to Thursday"),
+    (0, "Quarterly review on Tuesday 13:00-14:30"),
+    (0, "Lunch with Priya on Wednesday 12:00-13:00"),
+    (1, "Project deadline on Thursday"),
+    (2, "Interview on Tuesday 11:00-12:00"),
+];
+const BOB_PERSONAL: Plans = &[
+    (-20, "Run every Monday and Thursday 7:00-7:45"),
+    (0, "Pick up Alice's present on Wednesday 16:45-17:30"),
+    (1, "Doctor on Tuesday 10:30-11:00"),
+    (2, "Guitar with Sam on Wednesday 20:00-22:00"),
+];
+const ALICE_PERSONAL: Plans =
+    &[(-20, "Yoga every Wednesday 18:30-19:30"), (0, "Plan Bob's surprise party on Tuesday 20:00-21:00")];
+
+pub async fn fill(family: &Family) -> anyhow::Result<()> {
+    let (bob, alice) = (&family.bob, &family.alice);
+    let home = named(bob, "Family").await?;
+    let kids = add(bob, Audience::Family, "Kids", "#F0803C", CalendarContent::Events).await?;
+    let work = add(alice, Audience::Family, "Alice's work", "#12A383", CalendarContent::Events).await?;
+    let holidays = CalendarContent::Holidays { country: "US".into(), region: None };
+    add(bob, Audience::Family, "Holidays", "#E5534B", holidays).await?;
+    let sky = ["full-moon", "new-moon", "hanukkah", "eid-al-fitr", "easter-sunday", "lunar-new-year", "diwali"];
+    let sky = CalendarContent::SpecialDays { days: sky.map(Into::into).into() };
+    add(bob, Audience::Family, "Moon and feasts", "#6D66E3", sky).await?;
+    let both = CalendarContent::Combined { calendars: vec![home, kids] };
+    add(bob, Audience::Family, "Family and kids", "#7A8794", both).await?;
+
+    plan(bob, home, FAMILY).await?;
+    plan(bob, kids, KIDS).await?;
+    plan(alice, work, WORK).await?;
+    plan(bob, named(bob, "Personal").await?, BOB_PERSONAL).await?;
+    plan(alice, named(alice, "Personal").await?, ALICE_PERSONAL).await
+}
+
+async fn named(session: &Session, name: &str) -> anyhow::Result<Uuid> {
+    let calendars = session.calendars().await?;
+    let found = calendars.into_iter().find(|calendar| calendar.details.name == name);
+    Ok(found.ok_or_else(|| anyhow::anyhow!("there is no calendar called {name}"))?.id)
+}
+
+async fn add(
+    session: &Session,
+    audience: Audience,
+    name: &str,
+    color: &str,
+    content: CalendarContent,
+) -> anyhow::Result<Uuid> {
+    let details = CalendarDetails { name: name.into(), description: String::new(), color: color.into(), content };
+    Ok(session.add_calendar(&NewCalendar { audience, details }).await?.id)
+}
+
+async fn plan(session: &Session, calendar: Uuid, plans: Plans) -> anyhow::Result<()> {
+    let today = ZonedDateTime::now().date();
+    let monday = today - i32::from(today.weekday().to_monday_zero_offset()).days();
+    for (week, text) in plans {
+        let draft = read(session, monday + (7 * week).days(), text).await?;
+        let reminders = if matches!(draft.when, When::Times { .. }) { vec![30] } else { vec![] };
+        let people = draft.people.into_iter().map(|person| Participant { person, reply: Reply::Yes }).collect();
+        let event = EventDetails {
+            calendar,
+            title: draft.title,
+            when: draft.when,
+            repeat: draft.repeat,
+            location: draft.location,
+            notes: String::new(),
+            color: None,
+            busy: true,
+            status: EventStatus::Confirmed,
+            reminders,
+            people,
+            about: vec![],
+        };
+        session.add_event(&event).await?;
+    }
+    Ok(())
+}
+
+async fn read(session: &Session, monday: Date, text: &str) -> anyhow::Result<EventDraft> {
+    let typed =
+        ReadText { text: text.into(), now: monday.at(0, 0, 0, 0), time_zone: hub_client::time_zone(), clock_24: true };
+    Ok(session.read_event(&typed).await?)
+}

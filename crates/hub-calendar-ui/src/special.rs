@@ -25,7 +25,10 @@ pub fn list(
     };
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut tradition = None;
-    for day in days.iter().filter(fits) {
+    // Days that are called that, and after them the ones that have to do with it.
+    let mut found: Vec<_> = days.iter().filter(fits).collect();
+    found.sort_by_key(|day| !wanted.is_empty() && !day.name.to_lowercase().contains(&wanted));
+    for day in found {
         if tradition != Some(&day.tradition) {
             tradition = Some(&day.tradition);
             rows.push(

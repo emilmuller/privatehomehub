@@ -34,13 +34,13 @@ pub fn day(day: Date, today: Date) -> String {
     }
 }
 
-/// Such as `21 to 27 December 2026`.
+/// Such as `21 to 27 Dec` and `2026`.
 pub fn span(first: Date, last: Date) -> (String, String) {
     let year = last.strftime(" %Y").to_string();
     let words = if first.month() == last.month() {
-        format!("{} to {}", first.day(), last.strftime("%-d %B"))
+        format!("{} to {}", first.day(), last.strftime("%-d %b"))
     } else {
-        format!("{} to {}", first.strftime("%-d %B"), last.strftime("%-d %B"))
+        format!("{} to {}", first.strftime("%-d %b"), last.strftime("%-d %b"))
     };
     (words, year)
 }

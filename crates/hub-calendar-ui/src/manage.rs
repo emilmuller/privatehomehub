@@ -10,7 +10,7 @@ use hub_app::{Account, Loaded, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
     ActiveStyle, Button, Choice, DateField, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, date_state,
-    dialog_buttons, open_dialog,
+    dialog_buttons, dialog_content, open_dialog, region,
 };
 use uuid::Uuid;
 
@@ -267,7 +267,10 @@ impl CalendarEditor {
                     this.content = match index {
                         0 => CalendarContent::Events,
                         1 => CalendarContent::Combined { calendars: vec![] },
-                        2 => CalendarContent::Holidays { country: String::new(), region: None },
+                        2 => CalendarContent::Holidays {
+                            country: region().country.clone().unwrap_or_default(),
+                            region: None,
+                        },
                         _ => CalendarContent::SpecialDays { days: vec![] },
                     };
                     let names = ["", "Everything", "Holidays", "Special days"];
@@ -398,31 +401,55 @@ impl CalendarEditor {
                         .into_any_element(),
                 )
             }
-            CalendarContent::Holidays { country, region } => {
-                Some(self.countries.show(cx, |countries| self.holidays(countries, country, region.as_deref(), cx)))
-            }
+            CalendarContent::Holidays { country, region } => Some(
+                self.countries.show(cx, |countries| self.holidays(countries, country, region.as_deref(), &search, cx)),
+            ),
         }
     }
 
     fn holidays(&self, countries: &[Country], country: &str, region: Option<&str>, cx: &App) -> AnyElement {
         let style = cx.style();
         let picked = countries.iter().position(|known| known.code == country);
-        let names = countries.iter().map(|known| known.name.clone().into()).collect();
-        let codes: Vec<(String, String)> =
-            countries.iter().map(|known| (known.code.clone(), known.name.clone())).collect();
-        let editor = self.me.clone();
-        let mut fields = div().flex().flex_col().gap(px(12.)).child(
-            Choice::new("country", names, picked).label("Country").placeholder("Pick a country").on_pick(
-                move |index, window, cx| {
-                    let (code, name) = codes[index].clone();
+        let c = &style.colors;
+        let wanted = search.trim().to_lowercase();
+        let rows = countries.iter().filter(|known| known.name.to_lowercase().contains(&wanted)).map(|known| {
+            let (editor, code, name) = (self.me.clone(), known.code.clone(), known.name.clone());
+            let is_picked = known.code == country;
+            div()
+                .id(SharedString::from(format!("country-{code}")))
+                .flex()
+                .items_center()
+                .h(px(34.))
+                .px(px(10.))
+                .rounded(style.metrics.control_radius)
+                .when(is_picked, |this| this.bg(c.accent.opacity(0.14)))
+                .hover(|this| this.bg(c.subtle_hover))
+                .cursor_pointer()
+                .text_body(&style)
+                .on_click(move |_, window, cx| {
                     let _ = editor.update(cx, |this, cx| {
-                        this.content = CalendarContent::Holidays { country: code, region: None };
+                        this.content = CalendarContent::Holidays { country: code.clone(), region: None };
                         this.suggest_name(format!("Holidays in {name}"), window, cx);
                         cx.notify();
                     });
-                },
-            ),
-        );
+                })
+                .child(div().flex_1().child(known.name.clone()))
+                .when(is_picked, |this| this.child(Icon::Check.size(px(14.)).text_color(c.accent_text)))
+                .into_any_element()
+        });
+        let label = picked.map_or("Which country?".to_owned(), |index| format!("Country: {}", countries[index].name));
+        let mut fields =
+            div().flex().flex_col().gap(px(12.)).child(Field::new(&self.search, label).icon(Icon::Search)).child(
+                div()
+                    .id("countries")
+                    .h(px(190.))
+                    .overflow_y_scroll()
+                    .p(px(4.))
+                    .rounded(style.metrics.control_radius)
+                    .border_1()
+                    .border_color(c.control_border)
+                    .children(rows.collect::<Vec<_>>()),
+            );
         let regions = picked.map(|index| countries[index].regions.clone()).unwrap_or_default();
         if !regions.is_empty() {
             let mut names: Vec<hub_ui::Picked> = vec!["The whole country".into()];
@@ -538,7 +565,7 @@ impl CalendarEditor {
 }
 
 impl Render for CalendarEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_new = self.existing.is_none();
         let pick = cx.listener(|this, index: &usize, _, cx| {
             this.audience = [Audience::Family, Audience::OnlyMe][*index];
@@ -546,7 +573,7 @@ impl Render for CalendarEditor {
         });
         let content = self.content(cx);
         let files = self.existing.is_some() && self.content == CalendarContent::Events;
-        div()
+        let form = div()
             .flex()
             .flex_col()
             .gap(px(16.))
@@ -586,7 +613,12 @@ impl Render for CalendarEditor {
                                 .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
                         ),
                 )
-            })
+            });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(dialog_content(form, window))
             .children(self.good.clone().map(|words| Notice::new(Tone::Success, words)))
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(self.buttons(cx))

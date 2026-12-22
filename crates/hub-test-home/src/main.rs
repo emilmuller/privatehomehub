@@ -5,6 +5,7 @@
 //! next to [`family`] and calls it in [`fill`].
 
 mod apps;
+mod calendar;
 mod family;
 mod photos;
 mod pretend_ai;
@@ -73,6 +74,7 @@ async fn main() -> anyhow::Result<()> {
 /// What there is to see. Every feature adds its own.
 async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
     apps::connect(family).await?;
+    calendar::fill(family).await?;
     if let Err(error) = photos::add(family, &data.join("samples")).await {
         // Most likely there is no internet. Everything else works without them.
         tracing::warn!("{error:#}");

@@ -4,6 +4,7 @@
 //! the panel on the [`side`]. [`layout`] works out where events go and draws nothing.
 
 mod agenda;
+mod backdrop;
 mod details;
 mod editor;
 pub mod layout;
@@ -13,6 +14,7 @@ mod motion;
 mod page;
 mod quick;
 mod side;
+mod sky;
 mod special;
 mod tint;
 mod week;

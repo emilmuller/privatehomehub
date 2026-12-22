@@ -28,10 +28,10 @@ mod window;
 
 pub use button::{Button, Kind, Link};
 pub use choose::{Choice, DateField, Picked, Segmented, date_state, flyout, switch};
-pub use dialog::{close_dialog, dialog_buttons, open_dialog};
+pub use dialog::{close_dialog, dialog_buttons, dialog_content, open_dialog};
 pub use field::Field;
 pub use glass::glass;
-pub use house::{Backdrop, Place};
+pub use house::{Backdrop, Place, Sky};
 pub use icon::{Assets, Icon, logo};
 pub use page::{PAGE_WIDTH, page, row};
 pub use parts::{

@@ -33,10 +33,7 @@ impl EventEmitter<QuickEvent> for Quick {}
 
 impl Quick {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let text = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Type what's happening: Swimming with Emma every Tuesday at 5pm until June")
-        });
+        let text = cx.new(|cx| InputState::new(window, cx).placeholder("Add: Swimming every Tuesday at 5"));
         cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.read(cx),
             InputEvent::PressEnter { .. } => this.add(window, cx),
@@ -219,13 +216,14 @@ impl Quick {
                     .child(title),
             )
             .child(div().flex().flex_wrap().gap(px(8.)).children(parts))
+            .child(div().flex().flex_wrap().gap(px(6.)).children(calendars))
             .children(self.trouble.clone().map(|words| div().text_body(&style).text_color(c.critical).child(words)))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .child(div().flex().flex_1().min_w_0().flex_wrap().gap(px(6.)).children(calendars))
+                    .justify_end()
+                    .gap(px(8.))
                     .child(Button::new("more", "More details").kind(hub_ui::Kind::Subtle).on_click(cx.listener(
                         |this, _, window, cx| {
                             if let Some(details) = this.details() {
@@ -300,13 +298,7 @@ impl Render for Quick {
             )
             .children(understood.map(|panel| {
                 deferred(
-                    div()
-                        .absolute()
-                        .top(height + px(6.))
-                        .left_0()
-                        .right_0()
-                        .max_w(px(760.))
-                        .child(drop_in("understood-in", panel)),
+                    div().absolute().top(height + px(6.)).left_0().w(px(560.)).child(drop_in("understood-in", panel)),
                 )
                 .with_priority(1)
             }))
