@@ -407,7 +407,14 @@ impl CalendarEditor {
         }
     }
 
-    fn holidays(&self, countries: &[Country], country: &str, region: Option<&str>, cx: &App) -> AnyElement {
+    fn holidays(
+        &self,
+        countries: &[Country],
+        country: &str,
+        region: Option<&str>,
+        search: &str,
+        cx: &App,
+    ) -> AnyElement {
         let style = cx.style();
         let picked = countries.iter().position(|known| known.code == country);
         let c = &style.colors;

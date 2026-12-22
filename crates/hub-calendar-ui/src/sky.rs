@@ -222,7 +222,7 @@ mod tests {
     fn knows_when_it_gets_light() {
         // Published for Paris: 08:41 to 16:56.
         let paris = day(date(2026, 12, 22), "Europe/Paris");
-        let near = |time: Option<Time>, hour, minute| {
+        let near = |time: Option<Time>, hour: i32, minute: i32| {
             let time = time.unwrap();
             let off = i32::from(time.hour()) * 60 + i32::from(time.minute()) - hour * 60 - minute;
             assert!(off.abs() <= 4, "{time}");
