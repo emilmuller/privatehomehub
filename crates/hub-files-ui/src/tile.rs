@@ -1,13 +1,13 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, App, Bounds, ClickEvent, Context, CursorStyle, Div, ElementId, Entity, Hsla, Pixels, Role,
+    AnimationExt, App, Bounds, ClickEvent, Context, CursorStyle, ElementId, Entity, Hsla, Pixels, Role,
     SpringAnimation, SpringConfig, Window, black, div, linear_color_stop, linear_gradient, px, transparent_black,
     white,
 };
 use hub_client::protocol::{Space, WallPhoto};
 use hub_ui::{ActiveStyle, Icon};
 
-use crate::{cover, motion::mix, pictures::Pictures};
+use crate::{chosen::choose_button, cover, motion::mix, pictures::Pictures};
 
 pub const RADIUS: Pixels = px(10.);
 /// Quick, and without swinging.
@@ -33,8 +33,7 @@ pub fn tile(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let style = cx.style();
-    let (accent, on_accent) = (style.colors.accent, style.colors.on_accent);
+    let accent = cx.style().colors.accent;
     let id = ElementId::from(photo.id);
     let hovered = window.use_keyed_state((id.clone(), "hovered"), cx, |_, _: &mut Context<bool>| false);
     let is_hovered = *hovered.read(cx);
@@ -79,10 +78,17 @@ pub fn tile(
                 }
             },
         ))
-        .child(choose_button(id, being, is_hovered, (accent, on_accent), move |event, window, cx| {
-            cx.stop_propagation();
-            on_choose(true, event, window, cx);
-        }))
+        .child(choose_button(
+            id,
+            being.chosen,
+            being.choosing || is_hovered,
+            (Hsla { a: 0.9, ..white() }, Hsla { a: 0.15, ..black() }),
+            move |event, window, cx| {
+                cx.stop_propagation();
+                on_choose(true, event, window, cx);
+            },
+            cx,
+        ))
 }
 
 /// Drawn last, so that it can use the value of the spring.
@@ -152,33 +158,6 @@ pub fn length(seconds: f32) -> String {
     let whole = seconds.round().max(1.) as u64;
     let (hours, minutes, seconds) = (whole / 3600, whole / 60 % 60, whole % 60);
     if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
-}
-
-fn choose_button(
-    id: ElementId,
-    being: Being,
-    hovered: bool,
-    (accent, on_accent): (Hsla, Hsla),
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let visible = being.chosen || being.choosing || hovered;
-    let round: Div = div().flex().items_center().justify_center().size(px(22.)).rounded_full().border_2();
-    div()
-        .id((id, "choose"))
-        .role(Role::CheckBox)
-        .aria_label("Choose")
-        .aria_selected(being.chosen)
-        .absolute()
-        .top_0()
-        .left_0()
-        .p(px(9.))
-        .opacity(if visible { 1. } else { 0. })
-        .on_click(on_click)
-        .child(if being.chosen {
-            round.bg(accent).border_color(white()).child(Icon::Check.size(px(12.)).text_color(on_accent))
-        } else {
-            round.border_color(Hsla { a: 0.9, ..white() }).bg(Hsla { a: 0.15, ..black() })
-        })
 }
 
 #[cfg(test)]

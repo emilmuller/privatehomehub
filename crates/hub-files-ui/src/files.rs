@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::{
     art,
+    chosen::{Chosen, bar, choose_button, each},
     cover::{follow, photo},
     motion::Rise,
     open,
@@ -74,7 +75,7 @@ struct Photos {
 
 /// What somebody drags.
 #[derive(Clone)]
-struct Dragged(File);
+struct Dragged(Arc<[File]>);
 
 struct FilesPage {
     showing: Showing,
@@ -84,7 +85,8 @@ struct FilesPage {
     arrived: Rise,
     waiting: Rise,
     /// What a right click was on, and where.
-    asked: Option<(File, Point<Pixels>)>,
+    asked: Option<(Vec<File>, Point<Pixels>)>,
+    chosen: Chosen,
     /// On its way to be opened by another program.
     opening: Option<Uuid>,
     viewer: Option<Entity<Viewer>>,
@@ -118,6 +120,7 @@ impl FilesPage {
             arrived: Rise::now(260),
             waiting: Rise::now(1200),
             asked: None,
+            chosen: Chosen::default(),
             opening: None,
             viewer: None,
             search,
@@ -156,7 +159,10 @@ impl FilesPage {
                         return false;
                     }
                     match answer {
-                        Ok(shown) => this.shown = Loaded::Ready(Arc::new(shown)),
+                        Ok(shown) => {
+                            this.chosen.keep(shown.files.iter().map(|file| file.id));
+                            this.shown = Loaded::Ready(Arc::new(shown));
+                        }
                         Err(error) => {
                             let words = failure(&error, cx);
                             match this.shown {
@@ -190,6 +196,7 @@ impl FilesPage {
         self.shown = Loaded::Loading;
         self.trouble = None;
         self.asked = None;
+        self.chosen.clear();
         self.arrived = Rise::now(260);
         self.waiting = Rise::now(1200);
         self.scroll = UniformListScrollHandle::new();
@@ -237,7 +244,15 @@ impl FilesPage {
         }
         match event.keystroke.key.as_str() {
             "escape" | "backspace" if self.asked.is_some() => self.asked = None,
+            "escape" if !self.chosen.is_empty() => self.chosen.clear(),
             "escape" => self.up(window, cx),
+            "a" if event.keystroke.modifiers.secondary(cx) && self.focus.is_focused(window) => {
+                self.chosen.choose_all(self.shown.ready().iter().flat_map(|shown| shown.files.iter().map(|it| it.id)));
+            }
+            "delete" if !self.chosen.is_empty() && self.focus.is_focused(window) => {
+                let deed = if self.showing == Showing::Trash { Deed::Erase } else { Deed::Trash };
+                self.act(deed, &self.all_chosen(), window, cx);
+            }
             "backspace" if self.focus.is_focused(window) => self.up(window, cx),
             _ => return,
         }
@@ -333,15 +348,48 @@ impl FilesPage {
         .detach();
     }
 
+    /// The same for several, and then nothing is chosen anymore.
+    fn call_each<F>(
+        &mut self,
+        files: &[File],
+        cx: &mut Context<Self>,
+        call: impl Fn(Session, Uuid) -> F + Send + 'static,
+    ) where
+        F: Future<Output = Result<(), Error>> + Send + 'static,
+    {
+        self.chosen.clear();
+        let session = Account::session(cx);
+        self.call(cx, each(session, files.iter().map(|file| file.id).collect(), call));
+    }
+
+    fn move_to(&mut self, files: &[File], space: Space, parent: Option<Uuid>, cx: &mut Context<Self>) {
+        self.call_each(files, cx, move |session, id| async move {
+            let change = ChangeFile { move_to: Some(Destination { space, parent }), ..Default::default() };
+            session.change_file(id, &change).await.map(drop)
+        });
+    }
+
+    /// In the order they are shown in.
+    fn all_chosen(&self) -> Vec<File> {
+        let shown = self.shown.ready().into_iter().flat_map(|shown| &shown.files);
+        shown.filter(|file| self.chosen.contains(&file.id)).cloned().collect()
+    }
+
+    /// What somebody means by pointing at a file: all that are chosen if it is one of them.
+    fn meant(&self, file: &File) -> Vec<File> {
+        if self.chosen.contains(&file.id) { self.all_chosen() } else { vec![file.clone()] }
+    }
+
     fn change(&mut self, file: Uuid, change: ChangeFile, cx: &mut Context<Self>) {
         let session = Account::session(cx);
         self.call(cx, async move { session.change_file(file, &change).await.map(drop) });
     }
 
     fn put_into(&mut self, dragged: &Dragged, space: Space, parent: Option<Uuid>, cx: &mut Context<Self>) {
-        if dragged.0.parent != parent || dragged.0.space != space {
-            let move_to = Some(Destination { space, parent });
-            self.change(dragged.0.id, ChangeFile { move_to, ..Default::default() }, cx);
+        let elsewhere = |file: &&File| (file.space, file.parent) != (space, parent) && Some(file.id) != parent;
+        let files: Vec<File> = dragged.0.iter().filter(elsewhere).cloned().collect();
+        if !files.is_empty() {
+            self.move_to(&files, space, parent, cx);
         }
     }
 
@@ -375,38 +423,68 @@ impl FilesPage {
         open_dialog("New folder", px(440.), form, Some(focus), window, cx);
     }
 
-    fn erase(&mut self, file: &File, window: &mut Window, cx: &mut Context<Self>) {
-        let (page, file_id) = (cx.entity().downgrade(), file.id);
-        let sure = cx.new(|_| Sure { page, file: file_id });
-        open_dialog(format!("Delete “{}” for good?", file.name), px(460.), sure, None, window, cx);
+    fn erase(&mut self, files: &[File], window: &mut Window, cx: &mut Context<Self>) {
+        let title = match files {
+            [file] => format!("Delete “{}” for good?", file.name),
+            files => format!("Delete {} for good?", things(files.len() as u64)),
+        };
+        let (page, files) = (cx.entity().downgrade(), files.to_vec());
+        let sure = cx.new(|_| Sure { page, files });
+        open_dialog(title, px(460.), sure, None, window, cx);
     }
 
-    fn deeds(&self, file: &File) -> Vec<Deed> {
+    fn deeds(&self, files: &[File]) -> Vec<Deed> {
         if self.showing == Showing::Trash {
             return vec![Deed::BringBack, Deed::Erase];
         }
+        let share = if files.iter().any(|file| file.space == Space::Household) { Deed::Hide } else { Deed::Share };
+        let [file] = files else { return vec![share, Deed::Trash] };
         let open = match file.kind {
             FileKind::Folder => vec![Deed::Open],
             _ if open::is_program(&file.name) => vec![Deed::Save],
             _ => vec![Deed::Open, Deed::Save],
         };
-        let share = if file.space == Space::Household { Deed::Hide } else { Deed::Share };
         open.into_iter().chain([Deed::Rename, share, Deed::Trash]).collect()
     }
 
-    fn act(&mut self, deed: Deed, file: &File, window: &mut Window, cx: &mut Context<Self>) {
-        let (session, id) = (Account::session(cx), file.id);
-        let to = |space| ChangeFile { move_to: Some(Destination { space, parent: None }), ..Default::default() };
-        match deed {
-            Deed::Open => self.click(file, window, cx),
-            Deed::Save => self.save(file, cx),
-            Deed::Rename => self.rename(file, window, cx),
-            Deed::Share => self.change(id, to(Space::Household), cx),
-            Deed::Hide => self.change(id, to(Space::Private), cx),
-            Deed::Trash => self.call(cx, async move { session.move_to_trash(id).await }),
-            Deed::BringBack => self.call(cx, async move { session.bring_back(id).await.map(drop) }),
-            Deed::Erase => self.erase(file, window, cx),
+    fn act(&mut self, deed: Deed, files: &[File], window: &mut Window, cx: &mut Context<Self>) {
+        match (deed, files) {
+            (Deed::Open, [file]) => self.click(file, window, cx),
+            (Deed::Save, [file]) => self.save(file, cx),
+            (Deed::Rename, [file]) => self.rename(file, window, cx),
+            // These are only offered for one.
+            (Deed::Open | Deed::Save | Deed::Rename, _) => {}
+            (Deed::Share, _) => self.move_to(files, Space::Household, None, cx),
+            (Deed::Hide, _) => self.move_to(files, Space::Private, None, cx),
+            (Deed::Trash, _) => self.call_each(files, cx, |session, id| async move { session.move_to_trash(id).await }),
+            (Deed::BringBack, _) => {
+                self.call_each(files, cx, |session, id| async move { session.bring_back(id).await.map(drop) })
+            }
+            (Deed::Erase, _) => self.erase(files, window, cx),
         }
+    }
+
+    /// What can be done with everything that is chosen.
+    fn actions(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let files = self.all_chosen();
+        // One can do more, but not with a button for each.
+        let deeds = self.deeds(&files).into_iter().filter(|deed| deed.for_many());
+        let buttons: Vec<AnyElement> = deeds
+            .map(|deed| {
+                let (icon, text) = deed.looks();
+                let files = files.clone();
+                Button::new(text, text)
+                    .icon(icon)
+                    .kind(Kind::Subtle)
+                    .on_click(cx.listener(move |this, _, window, cx| this.act(deed, &files, window, cx)))
+                    .into_any_element()
+            })
+            .collect();
+        let none = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.chosen.clear();
+            cx.notify();
+        });
+        bar(files.len(), |_, _| buttons, none, window, cx)
     }
 
     fn header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -515,7 +593,7 @@ impl FilesPage {
         Some(row.children(steps.collect::<Vec<_>>()).into_any_element())
     }
 
-    fn card(&self, file: &File, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn card(&self, index: usize, file: &File, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = style.colors.clone();
         let id = file.id;
@@ -530,7 +608,8 @@ impl FilesPage {
             FileKind::Folder => things(inside),
             _ => format!("{}, {}", words::size(file.size as i64), words::ago(file.trashed_at.unwrap_or(file.added_at))),
         };
-        let asked = self.asked.as_ref().is_some_and(|(asked, _)| asked.id == id);
+        let asked = self.asked.as_ref().is_some_and(|(asked, _)| asked.iter().any(|file| file.id == id));
+        let (chosen, choosing) = (self.chosen.contains(&id), !self.chosen.is_empty());
         let for_click = file.clone();
         let for_menu = file.clone();
         let for_button = file.clone();
@@ -543,7 +622,7 @@ impl FilesPage {
             .role(Role::Button)
             .aria_label(file.name.clone())
             .when(!trash, |this| this.cursor_pointer())
-            .when(asked, |this| this.bg(c.glow).border_color(c.glow_border))
+            .when(asked || chosen, |this| this.bg(c.glow).border_color(c.glow_border))
             .hover(|this| this.bg(c.control_hover))
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |hovered, cx| {
@@ -551,25 +630,34 @@ impl FilesPage {
                     cx.notify();
                 })
             })
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.click(&for_click, window, cx)))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                let keys = event.modifiers();
+                if choosing || keys.secondary(cx) || keys.shift {
+                    this.choose(index, keys.shift, cx);
+                } else {
+                    this.click(&for_click, window, cx);
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.asked = Some((for_menu.clone(), event.position));
+                    this.asked = Some((this.meant(&for_menu), event.position));
                     cx.notify();
                 }),
             )
             .when(!trash, |this| {
-                this.on_drag(Dragged(file.clone()), |dragged, grabbed, _, cx| {
-                    cx.new(|_| Carried { file: dragged.0.clone(), grabbed })
+                this.on_drag(Dragged(self.meant(file).into()), |dragged, grabbed, _, cx| {
+                    cx.new(|_| Carried { files: dragged.0.clone(), grabbed })
                 })
             })
             .when(is_folder && !trash, |this| {
-                this.can_drop(move |dragged, _, _| dragged.downcast_ref::<Dragged>().is_some_and(|it| it.0.id != id))
-                    .drag_over::<Dragged>(move |this, _, _, _| this.bg(glow.glow).border_color(glow.accent))
-                    .on_drop(cx.listener(move |this, dragged: &Dragged, _, cx| {
-                        this.put_into(dragged, space, Some(id), cx);
-                    }))
+                this.can_drop(move |dragged, _, _| {
+                    dragged.downcast_ref::<Dragged>().is_some_and(|it| it.0.iter().all(|file| file.id != id))
+                })
+                .drag_over::<Dragged>(move |this, _, _, _| this.bg(glow.glow).border_color(glow.accent))
+                .on_drop(cx.listener(move |this, dragged: &Dragged, _, cx| {
+                    this.put_into(dragged, space, Some(id), cx);
+                }))
             })
             .child(
                 div()
@@ -617,14 +705,31 @@ impl FilesPage {
                             .child(Button::icon_only((ElementId::from(id), "more"), Icon::More, "More").on_click(
                                 cx.listener(move |this, event: &ClickEvent, _, cx| {
                                     cx.stop_propagation();
-                                    this.asked = Some((for_button.clone(), event.position()));
+                                    this.asked = Some((this.meant(&for_button), event.position()));
                                     cx.notify();
                                 }),
                             ))
                             .into_any_element()
                     }),
             )
+            .child(choose_button(
+                ElementId::from(id),
+                chosen,
+                choosing || is_hovered,
+                (c.text_tertiary, c.flyout),
+                cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.choose(index, event.modifiers().shift, cx);
+                }),
+                cx,
+            ))
             .into_any_element()
+    }
+
+    fn choose(&mut self, index: usize, range: bool, cx: &mut Context<Self>) {
+        let Some(shown) = self.shown.ready() else { return };
+        self.chosen.choose(index, range, shown.files.iter().map(|file| file.id));
+        cx.notify();
     }
 
     /// Stands for all photos, which have a place of their own.
@@ -685,7 +790,7 @@ impl FilesPage {
         rows.map(|row| {
             let cells = (row * columns..(row + 1) * columns).map(|n| match (n, &shown.photos) {
                 (0, Some(photos)) => Some(self.photos_card(photos, window, cx)),
-                _ => shown.files.get(n - photos).map(|file| self.card(file, window, cx)),
+                _ => shown.files.get(n - photos).map(|file| self.card(n - photos, file, window, cx)),
             });
             let cells: Vec<_> =
                 cells.map(|cell| div().flex_basis(px(0.)).flex_grow(1.).min_w_0().children(cell)).collect();
@@ -829,8 +934,13 @@ enum Deed {
 }
 
 impl Deed {
-    fn picked(self) -> Picked {
-        let (icon, text) = match self {
+    /// Whether it makes sense for more than one.
+    fn for_many(self) -> bool {
+        !matches!(self, Self::Open | Self::Save | Self::Rename)
+    }
+
+    fn looks(self) -> (Icon, &'static str) {
+        match self {
             Self::Open => (Icon::Eye, "Open"),
             Self::Save => (Icon::Download, "Save a copy"),
             Self::Rename => (Icon::Edit, "Rename"),
@@ -839,7 +949,11 @@ impl Deed {
             Self::Trash => (Icon::Delete, "Move to the trash"),
             Self::BringBack => (Icon::Undo, "Put it back"),
             Self::Erase => (Icon::Delete, "Delete for good"),
-        };
+        }
+    }
+
+    fn picked(self) -> Picked {
+        let (icon, text) = self.looks();
         let picked = Picked::from(text).icon(icon);
         if matches!(self, Self::Rename | Self::Trash | Self::Erase) { picked.divided() } else { picked }
     }
@@ -847,18 +961,24 @@ impl Deed {
 
 /// What follows the pointer while something is dragged.
 struct Carried {
-    file: File,
+    files: Arc<[File]>,
     grabbed: Point<Pixels>,
 }
 
 impl Render for Carried {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let icon = match self.file.kind {
-            FileKind::Folder => Icon::Folder,
-            FileKind::Photo => Icon::Photos,
-            FileKind::Video => Icon::Video,
-            FileKind::File => Icon::File,
+        let (icon, name) = match &*self.files {
+            [file] => {
+                let icon = match file.kind {
+                    FileKind::Folder => Icon::Folder,
+                    FileKind::Photo => Icon::Photos,
+                    FileKind::Video => Icon::Video,
+                    FileKind::File => Icon::File,
+                };
+                (icon, file.name.clone())
+            }
+            files => (Icon::Folder, things(files.len() as u64)),
         };
         // It is drawn outside of everything, so it has no font yet.
         div().font_family(style.text_font.clone()).pl(self.grabbed.x + px(10.)).pt(self.grabbed.y + px(6.)).child(
@@ -875,7 +995,7 @@ impl Render for Carried {
                 .border_color(style.colors.glow_border)
                 .shadow_lg()
                 .child(icon.size(px(17.)).text_color(style.colors.accent_text))
-                .child(div().text_strong(&style).truncate().child(self.file.name.clone())),
+                .child(div().text_strong(&style).truncate().child(name)),
         )
     }
 }
@@ -883,18 +1003,19 @@ impl Render for Carried {
 /// Asks before something is gone for good.
 struct Sure {
     page: gpui_kit::WeakEntity<FilesPage>,
-    file: Uuid,
+    files: Vec<File>,
 }
 
 impl Render for Sure {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (page, id) = (self.page.clone(), self.file);
+        let (page, files) = (self.page.clone(), self.files.clone());
         let words = "Nobody can bring it back after this, and it also leaves your backups.";
         div().flex().flex_col().gap(px(18.)).child(div().text_body(&cx.style()).child(words)).child(dialog_buttons(
             Button::new("erase", "Delete").kind(Kind::Primary).on_click(move |_, window, cx| {
                 close_dialog(window, cx);
-                let session = Account::session(cx);
-                let _ = page.update(cx, |page, cx| page.call(cx, async move { session.erase(id).await }));
+                let _ = page.update(cx, |page, cx| {
+                    page.call_each(&files, cx, |session, id| async move { session.erase(id).await });
+                });
             }),
             Button::new("keep", "Keep it").on_click(|_, window, cx| close_dialog(window, cx)),
             None,
@@ -907,15 +1028,15 @@ impl Render for FilesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let arrived = self.arrived.at(window, cx);
         let content = self.content(window, cx);
-        let asked = self.asked.clone().map(|(file, place)| {
-            let deeds = self.deeds(&file);
+        let asked = self.asked.clone().map(|(files, place)| {
+            let deeds = self.deeds(&files);
             let options: Vec<Picked> = deeds.iter().map(|deed| deed.picked()).collect();
             let (page, closing) = (cx.entity().downgrade(), cx.entity().downgrade());
             menu_at(
                 place,
                 &options,
                 move |index, window, cx| {
-                    let _ = page.update(cx, |page, cx| page.act(deeds[index], &file, window, cx));
+                    let _ = page.update(cx, |page, cx| page.act(deeds[index], &files, window, cx));
                 },
                 move |_, cx| {
                     let _ = closing.update(cx, |page, cx| {
@@ -946,6 +1067,7 @@ impl Render for FilesPage {
                     .opacity(arrived)
                     .child(div().size_full().pt(px(4. + 14. * (1. - arrived))).child(content)),
             )
+            .children(self.actions(window, cx))
             .children(asked)
             .child(self.uploads.clone())
             .children(self.viewer.clone());
