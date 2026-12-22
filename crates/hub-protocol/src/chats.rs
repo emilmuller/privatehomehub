@@ -1,0 +1,188 @@
+//! Chats between people. The hub passes letters on and keeps them in order, but cannot open them.
+//!
+//! What the hub does see is who is in a chat, when somebody writes, and how far everybody has read.
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::Bytes;
+
+/// The public half of the keys that make somebody themselves in chats. Both halves follow from the account key, so all
+/// devices of a person have the same identity and the hub cannot make one up unnoticed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicIdentity {
+    /// Vouches for the devices of the person. ML-DSA-65.
+    pub signing: Bytes,
+    /// Seals something so that only this person can open it. X-Wing, which is X25519 and ML-KEM-768 together.
+    pub sealing: Bytes,
+}
+
+/// Somebody one can chat with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Contact {
+    pub account: Uuid,
+    /// `None` for the AI of the home.
+    pub person: Option<Uuid>,
+    pub name: String,
+    /// `None` until this person used an app that knows chats.
+    pub identity: Option<PublicIdentity>,
+}
+
+impl Contact {
+    pub fn is_ai(&self) -> bool {
+        self.person.is_none()
+    }
+}
+
+/// What the hub knows about a chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chat {
+    pub id: Uuid,
+    /// Grows with every change of the group. Letters have to be sealed for the current one.
+    pub epoch: u64,
+    /// The number of the newest letter.
+    pub last: i64,
+    /// Everybody in the chat, with what they have read.
+    pub members: Vec<ChatMember>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatMember {
+    pub account: Uuid,
+    /// The number of the newest letter this person has seen.
+    pub read: i64,
+    /// Devices that are in the chat and still signed in.
+    pub devices: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LetterKind {
+    /// Something a person sent, or their app did for them.
+    Message,
+    /// The group changed: other people, another name, or simply new keys.
+    Change,
+}
+
+/// Something that everybody in a chat gets, in the same order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Letter {
+    /// Counts up within the chat, without gaps.
+    pub number: i64,
+    pub id: Uuid,
+    pub kind: LetterKind,
+    pub device: Uuid,
+    pub at: Timestamp,
+    pub data: Bytes,
+}
+
+/// Something only some people can open, whichever device they use.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Sealed {
+    pub data: Bytes,
+    /// The key to `data`, sealed for each of them.
+    pub keys: Vec<SealedKey>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SealedKey {
+    pub account: Uuid,
+    pub key: Bytes,
+}
+
+/// How things are after a change of the group.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Change {
+    /// The way into the chat for devices that are not in it yet. Only members can open it.
+    pub door: Sealed,
+    /// Everybody in the chat from now on.
+    pub members: Vec<Uuid>,
+    /// Every device in the chat from now on.
+    pub devices: Vec<Uuid>,
+}
+
+/// Starts a chat with the sending device in it. The devices of the others come in through the door.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewChat {
+    pub id: Uuid,
+    pub change: Change,
+}
+
+/// Sending the same letter twice is harmless: the second time only repeats the answer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewLetter {
+    pub id: Uuid,
+    /// The epoch it is sealed for. If that is not the current one, the hub answers with a conflict.
+    pub epoch: u64,
+    pub data: Bytes,
+    /// Set if the letter changes the group.
+    pub change: Option<Change>,
+    /// The same message for members who have no device in the chat at the moment.
+    pub copy: Option<Sealed>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Posted {
+    pub number: i64,
+    pub at: Timestamp,
+}
+
+/// The current way into a chat for one person.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatDoor {
+    pub epoch: u64,
+    /// The newest letter. Those who come in now can read what follows it.
+    pub last: i64,
+    pub data: Bytes,
+    pub key: Bytes,
+}
+
+/// A message in somebody's own archive. Only their devices can open it. It lets a new device show old messages.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Archived {
+    pub chat: Uuid,
+    /// The letter it came with.
+    pub letter: Uuid,
+    pub number: i64,
+    pub at: Timestamp,
+    pub data: Bytes,
+    /// Set for a copy that somebody sent while this person had no device in the chat.
+    pub key: Option<Bytes>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchivePage {
+    pub items: Vec<Archived>,
+    /// Where to go on reading.
+    pub next: i64,
+    pub more: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct ReadUpTo {
+    pub number: i64,
+}
+
+/// What an app hears of in [`crate::Changed`] when there is a new chat or letter, or somebody has read one.
+pub const CHATS: &str = "chats";
+/// The same for new people to chat with, and for people with new keys.
+pub const CONTACTS: &str = "contacts";
+
+/// Somebody is writing at this moment. An app hears it as a topic of its own, because there is nothing to ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Writing {
+    pub chat: Uuid,
+    pub account: Uuid,
+}
+
+impl Writing {
+    pub fn topic(&self) -> String {
+        format!("writing/{}/{}", self.chat, self.account)
+    }
+
+    pub fn from_topic(topic: &str) -> Option<Self> {
+        let (chat, account) = topic.strip_prefix("writing/")?.split_once('/')?;
+        Some(Self { chat: chat.parse().ok()?, account: account.parse().ok()? })
+    }
+}

@@ -1,0 +1,32 @@
+[package]
+name = "hub-messenger"
+description = "One device's part in end-to-end encrypted chats: keys, groups, what it remembers, and keeping up"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+data-encoding.workspace = true
+hub-crypto.workspace = true
+hub-protocol.workspace = true
+jiff.workspace = true
+openmls.workspace = true
+openmls_libcrux_crypto.workspace = true
+openmls_memory_storage.workspace = true
+openmls_traits.workspace = true
+redb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid = { workspace = true, features = ["v8"] }
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

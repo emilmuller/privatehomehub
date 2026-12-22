@@ -1,0 +1,114 @@
+use std::path::Path;
+
+use futures::StreamExt;
+use hub_messenger::{Address, Messenger, Post, PostError};
+use hub_protocol::{ProblemCode, chats::*};
+use reqwest::Method;
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::{Error, Session};
+
+/// The chats of the person signed in, on this device.
+pub type Chats = Messenger<HubPost>;
+
+/// Sends and fetches letters over the network.
+pub struct HubPost(Session);
+
+impl Session {
+    /// Opens the chats this device remembers. `folder` is where it keeps them, the same one every time.
+    ///
+    /// They only move while [`Session::keep_up`] runs.
+    pub async fn chats(&self, folder: &Path) -> Result<Chats, Error> {
+        let me = self.me().await?;
+        let address = Address { home: self.hub().key(), account: me.user_id };
+        let file = folder.join(me.user_id.to_string()).join(format!("{}.chats", me.device_id));
+        let (session, key) = (self.clone(), self.account_key().clone());
+        let opened = tokio::task::spawn_blocking(move || {
+            Messenger::open(HubPost(session), &file, address, me.device_id, &key)
+        });
+        opened.await.map_err(|_| Error::Protocol)?.map_err(|error| {
+            tracing::error!("The chats on this device cannot be opened: {error}");
+            Error::Protocol
+        })
+    }
+
+    /// Keeps chats up to date until this device is signed out.
+    pub async fn keep_up(&self, chats: &Chats) {
+        let mut changes = std::pin::pin!(self.changes());
+        let listen = async {
+            while let Some(changed) = changes.next().await {
+                chats.hear(&changed);
+            }
+        };
+        tokio::join!(chats.run(), listen);
+    }
+
+    async fn tell(&self, method: Method, path: &str, body: &(impl Serialize + Sync)) -> Result<(), PostError> {
+        self.send(method, path, |request| request.json(body)).await.map(drop).map_err(problem)
+    }
+}
+
+fn problem(error: Error) -> PostError {
+    if error.is_signed_out() {
+        return PostError::SignedOut;
+    }
+    match error {
+        Error::Refused(problem) => match problem.code {
+            ProblemCode::Conflict => PostError::Conflict,
+            ProblemCode::NotFound => PostError::NotFound,
+            ProblemCode::BadRequest | ProblemCode::NotAllowed => PostError::Refused(problem.title),
+            _ => PostError::Unreachable(problem.title),
+        },
+        other => PostError::Unreachable(other.to_string()),
+    }
+}
+
+impl Post for HubPost {
+    async fn contacts(&self) -> Result<Vec<Contact>, PostError> {
+        self.0.get("/chats/contacts").await.map_err(problem)
+    }
+
+    async fn set_identity(&self, identity: &PublicIdentity) -> Result<(), PostError> {
+        self.0.tell(Method::PUT, "/chats/identity", identity).await
+    }
+
+    async fn chats(&self) -> Result<Vec<Chat>, PostError> {
+        self.0.get("/chats").await.map_err(problem)
+    }
+
+    async fn start(&self, new: &NewChat) -> Result<(), PostError> {
+        self.0.tell(Method::POST, "/chats", new).await
+    }
+
+    async fn letters(&self, chat: Uuid, after: i64) -> Result<Vec<Letter>, PostError> {
+        let path = format!("/chats/{chat}/letters");
+        let response = self.0.send(Method::GET, &path, |request| request.query(&[("after", after)])).await;
+        crate::hub::read(response.map_err(problem)?).await.map_err(problem)
+    }
+
+    async fn send(&self, chat: Uuid, letter: &NewLetter) -> Result<Posted, PostError> {
+        self.0.post(&format!("/chats/{chat}/letters"), letter).await.map_err(problem)
+    }
+
+    async fn door(&self, chat: Uuid) -> Result<ChatDoor, PostError> {
+        self.0.get(&format!("/chats/{chat}/door")).await.map_err(problem)
+    }
+
+    async fn read(&self, chat: Uuid, number: i64) -> Result<(), PostError> {
+        self.0.tell(Method::POST, &format!("/chats/{chat}/read"), &ReadUpTo { number }).await
+    }
+
+    async fn writing(&self, chat: Uuid) -> Result<(), PostError> {
+        self.0.tell(Method::POST, &format!("/chats/{chat}/writing"), &()).await
+    }
+
+    async fn archive(&self, after: i64) -> Result<ArchivePage, PostError> {
+        let response = self.0.send(Method::GET, "/chats/archive", |request| request.query(&[("after", after)])).await;
+        crate::hub::read(response.map_err(problem)?).await.map_err(problem)
+    }
+
+    async fn put_away(&self, items: &[Archived]) -> Result<(), PostError> {
+        self.0.tell(Method::POST, "/chats/archive", &items).await
+    }
+}

@@ -1,0 +1,336 @@
+//! What a person gets to see: letters put together into messages with their edits, reactions and answers.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
+
+use hub_protocol::chats::{Contact, PublicIdentity};
+use jiff::Timestamp;
+use uuid::Uuid;
+
+use crate::{
+    content::{Attachment, Content, Event, Item, What},
+    core::{ChatRow, Job, Task},
+    identity::Address,
+    state::{ChatKind, MemberRole},
+};
+
+/// Everything there is to see at one moment. Cheap to clone.
+#[derive(Debug, Clone, Default)]
+pub struct View {
+    /// Everybody on this hub, also those who are not in any chat.
+    pub contacts: Arc<Vec<Contact>>,
+    /// The newest first.
+    pub chats: Vec<Arc<ChatView>>,
+    /// False until the hub has answered for the first time, and while it is out of reach.
+    pub online: bool,
+}
+
+impl View {
+    pub fn chat(&self, id: Uuid) -> Option<&Arc<ChatView>> {
+        self.chats.iter().find(|chat| chat.id == id)
+    }
+
+    pub fn unread(&self) -> usize {
+        self.chats.iter().map(|chat| chat.unread).sum()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatView {
+    pub id: Uuid,
+    pub kind: ChatKind,
+    /// The name of the group, of the other person, or of those in a group without a name.
+    pub title: String,
+    pub emoji: String,
+    /// The person who looks at this comes last.
+    pub members: Vec<MemberView>,
+    pub messages: Arc<Vec<Message>>,
+    /// How many messages this person has not seen.
+    pub unread: usize,
+    /// The number of the newest letter this person has seen.
+    pub read: i64,
+    /// This person is not in the chat any more and can only look back.
+    pub gone: bool,
+    /// When something last happened.
+    pub at: Timestamp,
+}
+
+impl ChatView {
+    pub fn has_ai(&self) -> bool {
+        self.members.iter().any(|member| member.role == MemberRole::Ai)
+    }
+
+    pub fn member(&self, address: Address) -> Option<&MemberView> {
+        self.members.iter().find(|member| member.address == address)
+    }
+
+    pub fn me(&self) -> Option<&MemberView> {
+        self.members.iter().find(|member| member.is_me)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemberView {
+    pub address: Address,
+    /// `None` for the AI and for people from other homes.
+    pub person: Option<Uuid>,
+    pub name: String,
+    pub role: MemberRole,
+    pub is_me: bool,
+    /// The number of the newest letter this person has seen.
+    pub read: i64,
+    pub identity: PublicIdentity,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Message {
+    pub id: Uuid,
+    /// `None` while it is on its way to the hub.
+    pub number: Option<i64>,
+    pub at: Timestamp,
+    pub from: Address,
+    /// Who that is, by the name they have now.
+    pub name: String,
+    pub is_mine: bool,
+    pub is_ai: bool,
+    pub body: Body,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Body {
+    Text {
+        text: String,
+        edited: bool,
+        answers: Option<Quote>,
+        files: Vec<Attachment>,
+        /// Every emoji with those who chose it.
+        reactions: Vec<(String, Vec<Address>)>,
+        delivery: Delivery,
+    },
+    TakenBack,
+    /// Something that happened to the chat.
+    Event(Event),
+    /// Sealed with keys this device never had.
+    Unreadable,
+}
+
+/// The beginning of the message that another one answers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Quote {
+    pub message: Uuid,
+    pub name: String,
+    pub text: String,
+}
+
+/// How far one's own message has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    OnItsWay,
+    Failed,
+    Sent,
+    /// Everybody has seen it.
+    Read,
+}
+
+/// Names people by what the hub calls them now, and those it does not know by what they are called in the chat.
+pub(crate) struct Names<'a> {
+    pub contacts: &'a [Contact],
+    pub row: &'a ChatRow,
+    pub me: Address,
+}
+
+impl Names<'_> {
+    fn contact(&self, address: Address) -> Option<&Contact> {
+        self.contacts.iter().find(|contact| address.home == self.me.home && contact.account == address.account)
+    }
+
+    pub fn of(&self, address: Address) -> String {
+        match (self.contact(address), self.row.state.member(address)) {
+            (Some(contact), _) => contact.name.clone(),
+            (None, Some(member)) => member.name.clone(),
+            (None, None) => "Somebody".into(),
+        }
+    }
+}
+
+pub(crate) fn chat<'a>(
+    names: &Names<'_>,
+    items: &BTreeMap<(i64, Uuid), Item>,
+    jobs: impl Iterator<Item = &'a Job>,
+) -> ChatView {
+    let (row, me) = (names.row, names.me);
+    let hub_member = |address: Address| {
+        row.hub.as_ref().and_then(|chat| chat.members.iter().find(|member| member.account == address.account))
+    };
+    let mut members: Vec<MemberView> = row
+        .state
+        .members
+        .iter()
+        .map(|member| MemberView {
+            address: member.address,
+            person: names.contact(member.address).and_then(|contact| contact.person),
+            name: names.of(member.address),
+            role: member.role,
+            is_me: member.address == me,
+            read: hub_member(member.address).map_or(0, |member| member.read),
+            identity: member.identity.clone(),
+        })
+        .collect();
+    members.sort_by_key(|member| (member.is_me, member.role == MemberRole::Ai, member.name.to_lowercase()));
+
+    let title = if row.state.title.is_empty() {
+        let others = members.iter().filter(|member| !member.is_me && member.role != MemberRole::Ai);
+        let others: Vec<&str> = others
+            .map(|member| match row.state.kind {
+                ChatKind::Direct => member.name.as_str(),
+                ChatKind::Group => member.name.split(' ').next().unwrap_or_default(),
+            })
+            .collect();
+        if others.is_empty() { "Just you".into() } else { others.join(", ") }
+    } else {
+        row.state.title.clone()
+    };
+
+    // The AI answers at once or never, so it does not count.
+    let read_by_all = members
+        .iter()
+        .filter(|member| !member.is_me && member.role != MemberRole::Ai)
+        .map(|member| member.read)
+        .min()
+        .unwrap_or(i64::MAX);
+    let read = members.iter().find(|member| member.is_me).map_or(0, |member| member.read).max(row.read);
+    let messages = messages(names, items, jobs, read_by_all);
+    let is_new = |message: &&Message| {
+        !message.is_mine
+            && message.number.is_some_and(|number| number > read)
+            && matches!(message.body, Body::Text { .. } | Body::Unreadable)
+    };
+    ChatView {
+        id: row.id,
+        kind: row.state.kind,
+        title,
+        emoji: row.state.emoji.clone(),
+        members,
+        unread: if row.gone { 0 } else { messages.iter().filter(is_new).count() },
+        read,
+        gone: row.gone,
+        at: messages.last().map_or(row.since, |message| message.at),
+        messages: messages.into(),
+    }
+}
+
+fn messages<'a>(
+    names: &Names<'_>,
+    items: &BTreeMap<(i64, Uuid), Item>,
+    jobs: impl Iterator<Item = &'a Job>,
+    read_by_all: i64,
+) -> Vec<Message> {
+    let mut all = Folding { names, read_by_all, messages: Vec::new(), places: HashMap::new() };
+    for item in items.values() {
+        match &item.what {
+            What::Said(content) => {
+                all.add(item.letter, Some(item.number), item.at, item.from, content, false);
+            }
+            What::Happened(events) => {
+                for event in events {
+                    all.push(item.letter, Some(item.number), item.at, item.from, Body::Event(event.clone()));
+                }
+            }
+            What::Unreadable => {
+                all.push(item.letter, Some(item.number), item.at, item.from, Body::Unreadable);
+            }
+        }
+    }
+    for job in jobs {
+        if let Task::Say(content) = &job.task {
+            all.add(job.id, None, job.at, names.me, content, job.failed);
+        }
+    }
+    all.messages
+}
+
+struct Folding<'a> {
+    names: &'a Names<'a>,
+    read_by_all: i64,
+    messages: Vec<Message>,
+    /// Where each message is, for those that come later and are about it.
+    places: HashMap<Uuid, usize>,
+}
+
+impl Folding<'_> {
+    fn push(&mut self, id: Uuid, number: Option<i64>, at: Timestamp, from: Address, body: Body) {
+        let is_ai = self.names.row.state.ai().is_some_and(|ai| ai.address == from)
+            || self.names.contact(from).is_some_and(Contact::is_ai);
+        let name = self.names.of(from);
+        self.places.insert(id, self.messages.len());
+        self.messages.push(Message { id, number, at, from, name, is_mine: from == self.names.me, is_ai, body });
+    }
+
+    fn add(&mut self, id: Uuid, number: Option<i64>, at: Timestamp, from: Address, content: &Content, failed: bool) {
+        match content {
+            Content::Text(said) => {
+                let answers = said.answers.and_then(|message| self.quote(message));
+                let delivery = match number {
+                    None if failed => Delivery::Failed,
+                    None => Delivery::OnItsWay,
+                    Some(number) if number <= self.read_by_all => Delivery::Read,
+                    Some(_) => Delivery::Sent,
+                };
+                let body = Body::Text {
+                    text: said.text.clone(),
+                    edited: false,
+                    answers,
+                    files: said.files.clone(),
+                    reactions: Vec::new(),
+                    delivery,
+                };
+                self.push(id, number, at, from, body);
+            }
+            Content::Edit { message, text: new } => {
+                if let Some(Body::Text { text, edited, .. }) = self.body_of(*message, Some(from)) {
+                    text.clone_from(new);
+                    *edited = true;
+                }
+            }
+            Content::TakeBack { message } => {
+                if let Some(body) = self.body_of(*message, Some(from)) {
+                    *body = Body::TakenBack;
+                }
+            }
+            Content::React { message, emoji } => {
+                if let Some(Body::Text { reactions, .. }) = self.body_of(*message, None) {
+                    for (_, people) in reactions.iter_mut() {
+                        people.retain(|person| *person != from);
+                    }
+                    if let Some(emoji) = emoji {
+                        match reactions.iter_mut().find(|(other, _)| other == emoji) {
+                            Some((_, people)) => people.push(from),
+                            None => reactions.push((emoji.clone(), vec![from])),
+                        }
+                    }
+                    reactions.retain(|(_, people)| !people.is_empty());
+                }
+            }
+            Content::Leave => {}
+            Content::Unknown => self.push(id, number, at, from, Body::Unreadable),
+        }
+    }
+
+    /// The body of an earlier message, if `by` wrote it.
+    fn body_of(&mut self, message: Uuid, by: Option<Address>) -> Option<&mut Body> {
+        let message = self.messages.get_mut(*self.places.get(&message)?)?;
+        by.is_none_or(|by| by == message.from).then_some(&mut message.body)
+    }
+
+    fn quote(&self, message: Uuid) -> Option<Quote> {
+        let original = self.messages.get(*self.places.get(&message)?)?;
+        let text = match &original.body {
+            Body::Text { text, files, .. } if text.is_empty() => files.first()?.name.clone(),
+            Body::Text { text, .. } => text.chars().take(200).collect(),
+            _ => return None,
+        };
+        Some(Quote { message, name: original.name.clone(), text })
+    }
+}

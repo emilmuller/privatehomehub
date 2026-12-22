@@ -9,7 +9,7 @@ use aws_lc_rs::{
     aead::{AES_256_GCM_SIV, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey},
     hkdf,
 };
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::{password::ExportKey, secret::random_bytes};
 
@@ -41,6 +41,17 @@ impl AccountKey {
         &self.0
     }
 
+    /// A key for one purpose. Knowing it does not help to find the others or the account key.
+    pub fn derive(&self, purpose: &str) -> Zeroizing<[u8; 32]> {
+        let mut bytes = Zeroizing::new([0; 32]);
+        hkdf::Salt::new(hkdf::HKDF_SHA512, b"private home hub derived key v1")
+            .extract(&self.0)
+            .expand(&[purpose.as_bytes()], &AES_256_GCM_SIV)
+            .and_then(|okm| okm.fill(bytes.as_mut()))
+            .expect("32 bytes is a valid HKDF length");
+        bytes
+    }
+
     /// Locks the key for storage on the hub.
     pub fn wrap(&self, export_key: &ExportKey) -> Vec<u8> {
         let nonce: [u8; NONCE_LEN] = random_bytes();
@@ -54,7 +65,7 @@ impl AccountKey {
     pub fn unwrap(wrapped: &[u8], export_key: &ExportKey) -> Result<Self, UnlockError> {
         let (nonce, sealed) = wrapped.split_at_checked(NONCE_LEN).ok_or(UnlockError)?;
         let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| UnlockError)?;
-        let mut sealed = zeroize::Zeroizing::new(sealed.to_vec());
+        let mut sealed = Zeroizing::new(sealed.to_vec());
         let key =
             wrapping_key(export_key).open_in_place(nonce, Aad::from(PURPOSE), &mut sealed).map_err(|_| UnlockError)?;
         Self::from_bytes(key)
@@ -62,7 +73,7 @@ impl AccountKey {
 }
 
 fn wrapping_key(export_key: &ExportKey) -> LessSafeKey {
-    let mut bytes = zeroize::Zeroizing::new([0; 32]);
+    let mut bytes = Zeroizing::new([0; 32]);
     hkdf::Salt::new(hkdf::HKDF_SHA512, b"")
         .extract(export_key)
         .expand(&[PURPOSE], &AES_256_GCM_SIV)
@@ -74,7 +85,14 @@ fn wrapping_key(export_key: &ExportKey) -> LessSafeKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zeroize::Zeroizing;
+
+    #[test]
+    fn each_purpose_has_its_own_key() {
+        let key = AccountKey::generate();
+        assert_eq!(key.derive("letters"), key.derive("letters"));
+        assert_ne!(key.derive("letters"), key.derive("photos"));
+        assert_ne!(key.derive("letters"), AccountKey::generate().derive("letters"));
+    }
 
     #[test]
     fn only_the_right_password_unlocks_the_key() {

@@ -344,6 +344,11 @@ impl Vault {
             .await?)
     }
 
+    /// Every device that is signed in, with the account it belongs to.
+    pub async fn all_devices(&self) -> Result<Vec<(Uuid, Uuid)>> {
+        Ok(sqlx::query_as("select id, user_id from devices").fetch_all(&self.pool).await?)
+    }
+
     pub async fn devices(&self, user_id: Uuid, current: Uuid) -> Result<Vec<Device>> {
         let rows: Vec<(Uuid, String, String, SqlTimestamp, SqlTimestamp)> = sqlx::query_as(
             "select id, name, platform, signed_in_at, last_seen_at from devices where user_id = $1

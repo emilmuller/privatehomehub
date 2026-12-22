@@ -1,0 +1,39 @@
+use std::future::Future;
+
+use hub_protocol::chats::*;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PostError {
+    /// The chat has changed. Catch up and try again.
+    #[error("the chat has changed")]
+    Conflict,
+    #[error("the chat is gone")]
+    NotFound,
+    /// This device is not signed in any more.
+    #[error("signed out")]
+    SignedOut,
+    /// Nobody knows whether it arrived.
+    #[error("{0}")]
+    Unreachable(String),
+    /// The hub does not want it, and trying again would not help.
+    #[error("the hub refused: {0}")]
+    Refused(String),
+}
+
+type Result<T> = std::result::Result<T, PostError>;
+
+/// The way to the hub's post office, for one signed-in device.
+pub trait Post: Send + Sync + 'static {
+    fn contacts(&self) -> impl Future<Output = Result<Vec<Contact>>> + Send;
+    fn set_identity(&self, identity: &PublicIdentity) -> impl Future<Output = Result<()>> + Send;
+    fn chats(&self) -> impl Future<Output = Result<Vec<Chat>>> + Send;
+    fn start(&self, new: &NewChat) -> impl Future<Output = Result<()>> + Send;
+    fn letters(&self, chat: Uuid, after: i64) -> impl Future<Output = Result<Vec<Letter>>> + Send;
+    fn send(&self, chat: Uuid, letter: &NewLetter) -> impl Future<Output = Result<Posted>> + Send;
+    fn door(&self, chat: Uuid) -> impl Future<Output = Result<ChatDoor>> + Send;
+    fn read(&self, chat: Uuid, number: i64) -> impl Future<Output = Result<()>> + Send;
+    fn writing(&self, chat: Uuid) -> impl Future<Output = Result<()>> + Send;
+    fn archive(&self, after: i64) -> impl Future<Output = Result<ArchivePage>> + Send;
+    fn put_away(&self, items: &[Archived]) -> impl Future<Output = Result<()>> + Send;
+}

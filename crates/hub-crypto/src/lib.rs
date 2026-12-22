@@ -5,10 +5,12 @@
 //! * [`device`]: every signed-in device signs its requests with its own key (DPoP, RFC 9449), so a stolen session
 //!   token is worthless elsewhere.
 //! * [`account`]: the secret all of a user's end-to-end encryption will hang on, stored on the hub only in locked form.
+//! * [`locker`]: seals anything with a key of 256 bits.
 //!
 //! Only well reviewed implementations are used: `opaque-ke` and `argon2` for passwords, AWS-LC for the rest.
 
 pub mod account;
 pub mod device;
+pub mod locker;
 pub mod password;
 pub mod secret;

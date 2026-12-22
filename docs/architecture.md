@@ -12,8 +12,12 @@ flowchart LR
     app --> client[hub-client]
     client --> tls[hub-tls]
     client --> crypto[hub-crypto]
+    client --> messenger[hub-messenger]
+    messenger --> crypto
     server[hub-server] --> web[hub-web]
     server --> tls
+    server --> messages[hub-messages]
+    messages --> web
     server --> files[hub-files]
     server --> backup[hub-backup]
     backup --> files
@@ -55,6 +59,8 @@ flowchart LR
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
 | `hub-ai` | One way to talk to every AI model: Claude, OpenAI and models at home. Knows nothing about people or data. |
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
+| `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
+| `hub-messenger` | One device's part in chats: encryption, what it remembers, keeping up. Used by apps and by the AI of the home. |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
 | `hub-internet` | Opens addresses on the public internet and never a device at home |
@@ -174,6 +180,26 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 **Web.** Only addresses on the public internet can be opened, checked after the name was looked up and at every redirect. Otherwise a web page could send the AI to the router.
 
 **In chats of the family** the AI will be a visible member that people switch on or off per chat. There it works for the chat and not for a person: it gets books of its own and `home`, and no private database at all. With end-to-end encryption (OpenMLS) it is a member of the group with its own keys while it is switched on, and it cannot read what was written before.
+
+## Chats
+
+`hub-messenger` on every device seals and opens, `hub-messages` on the hub passes on. The hub sees who is in a chat, when somebody writes and how far everybody has read, and nothing else.
+
+**Encryption** is MLS (RFC 9420) through OpenMLS. Every device is a member of the group. The ciphersuite is `MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44`, from the draft for post-quantum MLS: keys are exchanged with X25519 and ML-KEM-768 together, signatures are ML-DSA. Its number may still change, and then chats need a new group.
+
+**Who somebody is** follows from the account key: an ML-DSA-65 key that vouches for their devices and an X-Wing key to seal things for them, whatever device they use. The hub cannot add a device to somebody, because nobody would vouch for it. It could lie about the keys of a person when somebody writes to them for the first time, so two people can compare a safety number. If the keys of a person change later, the chat says so.
+
+**Nobody adds devices.** With every change of a group goes a description of it, sealed for its members: the door. A device of a member comes in through it by itself (an external commit), so a new computer has all chats at once, even when nobody else is online. MLS invitations are not used at all.
+
+**What the chat is**, its name, members and roles, is part of the group. Every device checks every change against the rules in `ChatState::may_become` and refuses what is not allowed. The hub cannot know, and does not have to be trusted with it.
+
+**One order.** The hub numbers the letters of a chat and only takes those sealed for the current epoch. Whoever was slower catches up and seals again. Sending a letter twice is harmless, because it has an id. So keys can be deleted as soon as they are used.
+
+**The archive** lets a new device show old messages. Each device puts what it could open there, sealed with a key from the account key. Somebody who has no device in the chat at the moment gets a signed copy into their archive. The price is that whoever has the hub's data *and* somebody's account key can read their old messages. Signal has the same trade-off with its backups. After recovering an account with a link, the archive stays closed.
+
+**What a device remembers** is one file, sealed as well. Letters and the keys that opened them are written together, because a key moves on with every letter. Everything a person does is written down first and sent by one loop (`Messenger::run`), so it works offline too.
+
+**Later.** An `Address` names a home and an account, and so do the certificates of devices, so people of other homes can become members once hubs can pass letters to each other: one hub gives the order, the others fetch. Calls get their keys from the group of the chat (the MLS exporter) and their signals as letters.
 
 ## Backups
 

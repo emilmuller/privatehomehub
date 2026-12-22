@@ -28,6 +28,8 @@ hub-ai = { path = "crates/hub-ai" }
 hub-agent = { path = "crates/hub-agent" }
 hub-apps-ui = { path = "crates/hub-apps-ui" }
 hub-apps = { path = "crates/hub-apps" }
+hub-messenger = { path = "crates/hub-messenger" }
+hub-messages = { path = "crates/hub-messages" }
 hub-internet = { path = "crates/hub-internet" }
 hub-server = { path = "crates/hub-server" }
 hub-client = { path = "crates/hub-client" }
@@ -70,7 +72,13 @@ occur = "0.2.1"
 occur-icu = "0.2.1"
 opaque-ke = { version = "4.0.1", features = ["argon2", "std"] }
 opendal = { version = "0.60.0", default-features = false, features = ["executors-tokio", "http-transport-reqwest-rustls", "layers-retry", "layers-timeout", "reqsign-rustcrypto", "services-s3", "services-webdav"] }
+# Group chats by RFC 9420. The feature brings the post-quantum ciphersuites, whose numbers are still a draft.
+openmls = { version = "0.10.0", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_libcrux_crypto = { version = "0.5.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_memory_storage = "0.7.0"
+openmls_traits = "0.7.0"
 percent-encoding = "2.3"
+redb = "5.0.1"
 regex-lite = "0.1.9"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 reqsign-aws-v4 = { version = "4.0.0", default-features = false }
@@ -115,6 +123,12 @@ opt-level = 1
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]
+opt-level = 3
+
+# Post-quantum signatures and key exchange take many times as long without it, and every message needs some.
+[profile.dev.package.libcrux-ml-dsa]
+opt-level = 3
+[profile.dev.package.libcrux-ml-kem]
 opt-level = 3
 
 # The same goes for the model that looks at photos.

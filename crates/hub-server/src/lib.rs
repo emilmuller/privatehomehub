@@ -22,6 +22,7 @@ use hub_calendar::Calendars;
 use hub_files::Files;
 use hub_home::{PrivateHomes, RestorePoints};
 use hub_live::Live;
+use hub_messages::Messages;
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
 use hub_vault::VaultError;
 use hub_web::Gate;
@@ -54,6 +55,7 @@ pub struct Hub {
     agents: Agents,
     ai_work: JoinHandle<()>,
     backup_work: JoinHandle<()>,
+    message_work: JoinHandle<()>,
     live: Live,
     databases: Databases,
 }
@@ -101,6 +103,13 @@ impl Hub {
             private_homes: databases.private_homes.clone(),
             only_public_web: !config.allow_local_web,
         })?;
+        let messages = Messages::open(
+            databases.messages.clone(),
+            databases.vault.clone(),
+            databases.home.clone(),
+            live.clone(),
+        )
+        .await?;
         let accounts = databases.vault.owners().await?;
         let backups = Backups::open(data, files.clone(), databases.snapshots(), secrets.backup_key()?)?;
 
@@ -113,6 +122,7 @@ impl Hub {
             backups: backups.clone(),
             calendars: Calendars::new(databases.home.clone(), databases.private_homes.clone()),
             agents: agents.clone(),
+            messages: messages.clone(),
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
             live: live.clone(),
             passwords: Arc::new(passwords),
@@ -142,6 +152,7 @@ impl Hub {
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
             agents,
             backup_work: tokio::spawn(backups.work()),
+            message_work: tokio::spawn(messages.work()),
             live,
             databases,
         })
@@ -161,6 +172,7 @@ impl Hub {
         self.live.close();
         self.agents.stop().await;
         self.backup_work.abort();
+        self.message_work.abort();
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?.and(self.outside.await?);
         self.databases.close().await?;

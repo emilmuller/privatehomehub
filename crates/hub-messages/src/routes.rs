@@ -1,0 +1,121 @@
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, FromRef, Path, Query, State},
+    http::StatusCode,
+    routing::{get, post, put},
+};
+use hub_protocol::chats::*;
+use hub_web::{ApiError, Body, Gate, SignedIn};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::{Messages, Sender};
+
+/// The door of a chat with hundreds of devices is a few megabytes.
+const LARGEST_LETTER: usize = 8 * 1024 * 1024;
+
+pub fn router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    Gate: FromRef<S>,
+    Messages: FromRef<S>,
+{
+    Router::new()
+        .route("/chats", get(chats).post(start))
+        .route("/chats/contacts", get(contacts))
+        .route("/chats/identity", put(set_identity))
+        .route("/chats/archive", get(archive).post(put_away))
+        .route("/chats/{id}/letters", get(letters).post(post_letter))
+        .route("/chats/{id}/door", get(door))
+        .route("/chats/{id}/read", post(read))
+        .route("/chats/{id}/writing", post(writing))
+        .layer(DefaultBodyLimit::max(LARGEST_LETTER))
+}
+
+type Result<T> = std::result::Result<T, ApiError>;
+
+fn sender(me: &SignedIn) -> Sender {
+    Sender { account: me.user_id, device: me.device_id }
+}
+
+#[derive(Deserialize)]
+struct After {
+    #[serde(default)]
+    after: i64,
+}
+
+async fn chats(State(messages): State<Messages>, me: SignedIn) -> Result<Json<Vec<Chat>>> {
+    Ok(Json(messages.chats(sender(&me)).await?))
+}
+
+async fn start(State(messages): State<Messages>, me: SignedIn, Body(new): Body<NewChat>) -> Result<StatusCode> {
+    messages.start(sender(&me), &new).await?;
+    Ok(StatusCode::CREATED)
+}
+
+async fn contacts(State(messages): State<Messages>, _: SignedIn) -> Result<Json<Vec<Contact>>> {
+    Ok(Json(messages.contacts().await?))
+}
+
+async fn set_identity(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Body(identity): Body<PublicIdentity>,
+) -> Result<StatusCode> {
+    messages.set_identity(me.user_id, &identity, false).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn letters(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path(chat): Path<Uuid>,
+    Query(After { after }): Query<After>,
+) -> Result<Json<Vec<Letter>>> {
+    Ok(Json(messages.letters(sender(&me), chat, after).await?))
+}
+
+async fn post_letter(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path(chat): Path<Uuid>,
+    Body(letter): Body<NewLetter>,
+) -> Result<Json<Posted>> {
+    Ok(Json(messages.post(sender(&me), chat, &letter).await?))
+}
+
+async fn door(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<Json<ChatDoor>> {
+    Ok(Json(messages.door(sender(&me), chat).await?))
+}
+
+async fn read(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path(chat): Path<Uuid>,
+    Body(up_to): Body<ReadUpTo>,
+) -> Result<StatusCode> {
+    messages.read(sender(&me), chat, up_to.number).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn writing(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<StatusCode> {
+    messages.writing(sender(&me), chat).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn archive(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Query(After { after }): Query<After>,
+) -> Result<Json<ArchivePage>> {
+    Ok(Json(messages.archive(sender(&me), after).await?))
+}
+
+async fn put_away(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Body(items): Body<Vec<Archived>>,
+) -> Result<StatusCode> {
+    messages.put_away(sender(&me), &items).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

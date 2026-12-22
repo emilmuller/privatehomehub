@@ -1,0 +1,97 @@
+//! What people send each other. Only the devices in a chat ever see it in this form.
+
+use hub_protocol::Bytes;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::identity::Address;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Content {
+    Text(Text),
+    /// Replaces the text of one's own earlier message.
+    Edit { message: Uuid, text: String },
+    /// Removes one's own earlier message for everybody.
+    TakeBack { message: Uuid },
+    /// One reaction per person and message. `None` takes it away.
+    React { message: Uuid, emoji: Option<String> },
+    /// Asks the others to take this person out of the chat, because nobody can do that to themselves.
+    Leave,
+    /// From a newer app.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Text {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// The message this one answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attachment>,
+}
+
+impl From<&str> for Content {
+    fn from(text: &str) -> Self {
+        Self::Text(Text { text: text.into(), ..Text::default() })
+    }
+}
+
+/// A file that goes with a message. The hub keeps it sealed, and the key is only here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    /// Where the hub keeps it.
+    pub id: Uuid,
+    pub key: Bytes,
+    pub name: String,
+    /// Such as `image/jpeg`.
+    pub media: String,
+    /// In bytes.
+    pub size: u64,
+    /// Width and height of a picture or video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<(u32, u32)>,
+    /// A few bytes that look like the picture, very blurred, to show until it is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glimpse: Option<Bytes>,
+}
+
+/// Something that happened to the chat itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    Renamed { title: String },
+    Added { who: Address, name: String },
+    Removed { who: Address, name: String },
+    AiCame,
+    AiWent,
+    /// Somebody chose a new password after forgetting the old one, or somebody else pretends to be them. Comparing the
+    /// safety number tells which.
+    NewKeys { who: Address, name: String },
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum What {
+    Said(Content),
+    Happened(Vec<Event>),
+    /// A letter this device could not open.
+    Unreadable,
+}
+
+/// One letter after it was opened, as a device remembers it and as it lies in the archive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Item {
+    pub chat: Uuid,
+    pub letter: Uuid,
+    pub number: i64,
+    pub at: Timestamp,
+    pub from: Address,
+    pub what: What,
+}

@@ -1,0 +1,817 @@
+//! Everything a device knows about its chats. It never waits for the network: `messenger` asks it what to send, and
+//! tells it what came back.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    path::Path,
+    sync::Arc,
+};
+
+use aws_lc_rs::digest;
+use hub_crypto::{account::AccountKey, locker::Locker};
+use hub_protocol::{Bytes, chats::*};
+use jiff::{SignedDuration, Timestamp};
+use openmls_traits::OpenMlsProvider;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    Error,
+    content::{Content, Event, Item, What},
+    envelope::{self, Purpose},
+    group::{Changed, Device, Opened, is_signed_by, new_device_keys},
+    identity::{Address, Certificate},
+    state::{ChatKind, ChatState, Member, MemberRole},
+    store::Store,
+    view::{self, ChatView, Names, View},
+};
+
+/// Keys are renewed at least this often in a chat that is in use, so that whoever stole them is locked out again.
+const RENEW_AFTER: SignedDuration = SignedDuration::from_hours(7 * 24);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatRow {
+    pub id: Uuid,
+    pub state: ChatState,
+    /// The number of the newest letter this device has dealt with.
+    pub cursor: i64,
+    /// What the hub last said about it.
+    pub hub: Option<Chat>,
+    pub gone: bool,
+    /// Members who asked to be taken out.
+    leaving: Vec<Address>,
+    /// Not on the hub yet.
+    pub start: Option<NewChat>,
+    /// With this letter the device came in, and it may not have arrived yet.
+    pub joining: Option<NewLetter>,
+    /// This change is waiting for the hub to accept it.
+    pub changing: Option<NewLetter>,
+    renewed: Timestamp,
+    /// When this device first knew of the chat.
+    pub since: Timestamp,
+    /// The newest letter the person has seen on this device.
+    pub read: i64,
+}
+
+/// Something a person did that has not reached the hub yet. It survives closing the app.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Job {
+    /// Becomes the id of the letter.
+    pub id: Uuid,
+    pub chat: Uuid,
+    pub at: Timestamp,
+    pub task: Task,
+    /// Sent exactly like this until the hub answers, because it may have arrived.
+    pub sealed: Option<NewLetter>,
+    pub failed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Task {
+    Say(Content),
+    Change(Wish),
+}
+
+/// How somebody wants to change a chat. It is applied to whatever the chat is like when its turn comes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wish {
+    Describe { title: String, emoji: String },
+    Add(Vec<Uuid>),
+    Remove(Address),
+    MakeAdmin(Address),
+    /// Lets the AI of the home in, or sends it away.
+    Ai(bool),
+}
+
+/// A message for somebody who has no device in the chat, signed by the device that sends it.
+#[derive(Serialize, Deserialize)]
+struct SignedCopy {
+    certificate: Certificate,
+    device_key: Bytes,
+    content: Bytes,
+    signature: Bytes,
+}
+
+fn copy_message(chat: Uuid, letter: Uuid, content: &[u8]) -> Vec<u8> {
+    [b"private home hub chat copy v1", chat.as_bytes().as_slice(), letter.as_bytes(), content].concat()
+}
+
+pub struct Core {
+    device: Device,
+    store: Store,
+    archive_key: Locker,
+    pub contacts: Arc<Vec<Contact>>,
+    rows: HashMap<Uuid, ChatRow>,
+    items: HashMap<Uuid, BTreeMap<(i64, Uuid), Item>>,
+    /// Where each letter is, to notice what is here already.
+    known: HashMap<Uuid, i64>,
+    jobs: BTreeMap<u64, Job>,
+    pub archive_after: i64,
+    views: HashMap<Uuid, Arc<ChatView>>,
+    /// Chats whose view has to be made anew.
+    stale: HashSet<Uuid>,
+}
+
+impl Core {
+    pub fn open(file: &Path, me: Address, device: Uuid, account_key: &AccountKey) -> Result<Self, Error> {
+        let mut store = Store::open(file, &account_key.derive("chat memory"))?;
+        let keys: Option<(Bytes, Bytes)> = store.single("device")?;
+        let (private, public) = match &keys {
+            Some((private, public)) => (private.0.clone(), public.0.clone()),
+            None => new_device_keys()?,
+        };
+        let device = Device::new(me, device, account_key, (private.clone(), public.clone()))?;
+        store.load_keys(&device.provider.storage().values)?;
+        if keys.is_none() {
+            store.save(&device.provider.storage().values, |changes| {
+                changes.set_single("device", &(Bytes(private), Bytes(public)))
+            })?;
+        }
+        let rows: HashMap<Uuid, ChatRow> = store.chats()?.into_iter().map(|row: ChatRow| (row.id, row)).collect();
+        let mut core = Self {
+            device,
+            archive_key: Locker::new(&account_key.derive("chat archive")),
+            contacts: store.single::<Vec<Contact>>("contacts")?.unwrap_or_default().into(),
+            stale: rows.keys().copied().collect(),
+            rows,
+            items: HashMap::new(),
+            known: HashMap::new(),
+            jobs: store.jobs()?.into_iter().collect(),
+            archive_after: store.single("archive_after")?.unwrap_or_default(),
+            views: HashMap::new(),
+            store,
+        };
+        for item in core.store.items()? {
+            core.remember(item);
+        }
+        Ok(core)
+    }
+
+    pub fn me(&self) -> Address {
+        self.device.identity.address
+    }
+
+    pub fn identity(&self) -> PublicIdentity {
+        self.device.identity.public()
+    }
+
+    pub fn row(&self, chat: Uuid) -> Option<&ChatRow> {
+        self.rows.get(&chat)
+    }
+
+    pub fn chat_ids(&self) -> Vec<Uuid> {
+        self.rows.values().filter(|row| !row.gone).map(|row| row.id).collect()
+    }
+
+    /// Writes down chats and jobs together with the keys, then marks what has to be drawn anew.
+    fn save(
+        &mut self,
+        chats: &[Uuid],
+        change: impl FnOnce(&mut crate::store::Changes<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let rows = &self.rows;
+        self.store.save(&self.device.provider.storage().values, |changes| {
+            for row in chats.iter().filter_map(|chat| rows.get(chat)) {
+                changes.set_chat(row.id, row)?;
+            }
+            change(changes)
+        })?;
+        self.stale.extend(chats);
+        Ok(())
+    }
+
+    fn remember(&mut self, item: Item) {
+        if let Some(number) = self.known.insert(item.letter, item.number) {
+            self.items.entry(item.chat).or_default().remove(&(number, item.letter));
+        }
+        self.items.entry(item.chat).or_default().insert((item.number, item.letter), item);
+    }
+
+    /// Whether a letter is here in readable form.
+    fn has(&self, chat: Uuid, letter: Uuid) -> bool {
+        let item = self.known.get(&letter).and_then(|number| self.items.get(&chat)?.get(&(*number, letter)));
+        item.is_some_and(|item| item.what != What::Unreadable)
+    }
+
+    // What to see
+
+    pub fn view(&mut self, online: bool) -> View {
+        for chat in std::mem::take(&mut self.stale) {
+            let Some(row) = self.rows.get(&chat) else { continue };
+            let names = Names { contacts: &self.contacts, row, me: self.device.identity.address };
+            let nothing = BTreeMap::new();
+            let items = self.items.get(&chat).unwrap_or(&nothing);
+            let jobs = self.jobs.values().filter(|job| job.chat == chat);
+            let view = view::chat(&names, items, jobs);
+            if self.views.get(&chat).is_none_or(|before| **before != view) {
+                self.views.insert(chat, view.into());
+            }
+        }
+        let mut chats: Vec<_> = self.views.values().cloned().collect();
+        chats.sort_by_key(|chat| (std::cmp::Reverse(chat.at), chat.id));
+        View { contacts: self.contacts.clone(), chats, online }
+    }
+
+    // What the hub says
+
+    pub fn set_contacts(&mut self, contacts: Vec<Contact>) -> Result<(), Error> {
+        if *self.contacts != contacts {
+            self.contacts = contacts.into();
+            let contacts = self.contacts.clone();
+            self.save(&[], |changes| changes.set_single("contacts", &*contacts))?;
+            self.stale.extend(self.rows.keys());
+        }
+        Ok(())
+    }
+
+    pub fn set_chats(&mut self, chats: Vec<Chat>) -> Result<(), Error> {
+        let mut changed = Vec::new();
+        let there: HashSet<Uuid> = chats.iter().map(|chat| chat.id).collect();
+        for chat in chats {
+            let row = self.rows.entry(chat.id).or_insert_with(|| ChatRow {
+                id: chat.id,
+                // Only until the door is open.
+                state: ChatState {
+                    kind: ChatKind::Group,
+                    title: String::new(),
+                    emoji: String::new(),
+                    members: Vec::new(),
+                },
+                cursor: 0,
+                hub: None,
+                gone: false,
+                leaving: Vec::new(),
+                start: None,
+                joining: None,
+                changing: None,
+                renewed: Timestamp::now(),
+                since: Timestamp::now(),
+                read: 0,
+            });
+            if row.hub.as_ref() != Some(&chat) || row.gone {
+                row.gone = false;
+                row.hub = Some(chat);
+                changed.push(row.id);
+            }
+        }
+        // Somebody took this person out of these.
+        for row in self.rows.values_mut().filter(|row| !row.gone && row.start.is_none() && !there.contains(&row.id)) {
+            row.gone = true;
+            row.joining = None;
+            row.changing = None;
+            changed.push(row.id);
+            self.device.forget(row.id)?;
+        }
+        if changed.is_empty() { Ok(()) } else { self.save(&changed, |_| Ok(())) }
+    }
+
+    // Coming in
+
+    pub fn is_in(&mut self, chat: Uuid) -> bool {
+        self.device.is_in(chat)
+    }
+
+    fn row_mut(&mut self, chat: Uuid) -> Result<&mut ChatRow, Error> {
+        self.rows.get_mut(&chat).ok_or(Error::NotInChat)
+    }
+
+    /// Goes through the door. The letter that says so still has to be sent.
+    pub fn join(&mut self, chat: Uuid, door: &ChatDoor) -> Result<(), Error> {
+        let Changed { data, change } = self.device.join(chat, &door.data, &door.key)?;
+        let state = self.device.state(chat)?;
+        let row = self.row_mut(chat)?;
+        row.state = state;
+        row.leaving.clear();
+        row.changing = None;
+        row.renewed = Timestamp::now();
+        row.joining = Some(NewLetter {
+            id: Uuid::now_v7(),
+            epoch: door.epoch,
+            data: data.into(),
+            change: Some(change),
+            copy: None,
+        });
+        self.save(&[chat], |_| Ok(()))
+    }
+
+    pub fn joined(&mut self, chat: Uuid, posted: Posted) -> Result<(), Error> {
+        let row = self.row_mut(chat)?;
+        row.joining = None;
+        row.cursor = posted.number;
+        if let Some(hub) = &mut row.hub {
+            hub.last = hub.last.max(posted.number);
+        }
+        self.save(&[chat], |_| Ok(()))
+    }
+
+    /// Starts over with a chat. What was said stays.
+    pub fn forget(&mut self, chat: Uuid) -> Result<(), Error> {
+        self.device.forget(chat)?;
+        for job in self.jobs.values_mut().filter(|job| job.chat == chat) {
+            job.sealed = None;
+        }
+        let row = self.row_mut(chat)?;
+        row.joining = None;
+        row.changing = None;
+        row.start = None;
+        self.save(&[chat], |_| Ok(()))
+    }
+
+    pub fn started(&mut self, chat: Uuid) -> Result<(), Error> {
+        self.row_mut(chat)?.start = None;
+        self.save(&[chat], |_| Ok(()))
+    }
+
+    // Letters
+
+    /// Deals with letters that follow each other. Fails with [`Error::StartOver`] if this device lost track.
+    pub fn take(&mut self, chat: Uuid, letters: Vec<Letter>) -> Result<(), Error> {
+        let mut new = Vec::new();
+        let mut settled = Vec::new();
+        let mut result = Ok(());
+        for letter in letters {
+            let number = letter.number;
+            match self.take_one(chat, letter, &mut settled) {
+                Ok(item) => new.extend(item),
+                Err(error) => {
+                    tracing::warn!("Lost track of chat {chat} at letter {number}: {error}");
+                    result = Err(Error::StartOver);
+                    break;
+                }
+            }
+            self.row_mut(chat)?.cursor = number;
+        }
+        self.save(&[chat], |changes| {
+            for item in &new {
+                changes.add_item(item, item.what == What::Unreadable)?;
+            }
+            settled.iter().try_for_each(|job| changes.remove_job(*job))
+        })?;
+        for item in new {
+            self.remember(item);
+        }
+        result
+    }
+
+    fn take_one(&mut self, chat: Uuid, letter: Letter, settled: &mut Vec<u64>) -> Result<Option<Item>, Error> {
+        let cursor = self.row_mut(chat)?.cursor;
+        if letter.number != cursor + 1 {
+            return Err(Error::Forged("a letter out of order"));
+        }
+        let item = |from, what| Item { chat, letter: letter.id, number: letter.number, at: letter.at, from, what };
+        let me = self.me();
+
+        if letter.device == self.device.certificate.device {
+            if self.row_mut(chat)?.changing.take_if(|change| change.id == letter.id).is_some() {
+                let before = self.device.state(chat)?;
+                self.device.confirm(chat)?;
+                return Ok(self.changed(chat, me, &before)?.map(|events| item(me, events)));
+            }
+            let job = self.jobs.iter().find(|(_, job)| job.id == letter.id).map(|(number, _)| *number);
+            let job = job.and_then(|number| {
+                settled.push(number);
+                self.jobs.remove(&number)
+            });
+            return Ok(job.and_then(|job| match job.task {
+                Task::Say(content) => Some(item(me, What::Said(content))),
+                Task::Change(_) => None,
+            }));
+        }
+
+        if letter.kind == LetterKind::Change {
+            if self.row_mut(chat)?.changing.take().is_some() {
+                self.device.discard(chat)?;
+            }
+            let leaving = self.row_mut(chat)?.leaving.clone();
+            return match self.device.open(chat, letter.data.as_ref(), &leaving)? {
+                Opened::Changed { by, before } => {
+                    Ok(self.changed(chat, by, &before)?.map(|events| item(by, events)))
+                }
+                Opened::Removed => Ok(None),
+                Opened::Message { .. } => Err(Error::Forged("a message in the clothes of a change")),
+            };
+        }
+
+        if self.has(chat, letter.id) {
+            // From the archive, where another device of this person was faster. The keys still have to move on.
+            let _ = self.device.open(chat, letter.data.as_ref(), &[]);
+            return Ok(None);
+        }
+        match self.device.open(chat, letter.data.as_ref(), &[]) {
+            Ok(Opened::Message { from, device, data }) if device == letter.device => {
+                let content = serde_json::from_slice(&data).unwrap_or(Content::Unknown);
+                if content == Content::Leave {
+                    self.row_mut(chat)?.leaving.push(from);
+                }
+                Ok(Some(item(from, What::Said(content))))
+            }
+            Ok(Opened::Message { .. }) => Err(Error::Forged("a letter with the wrong sender")),
+            Ok(_) => Err(Error::Forged("a change in the clothes of a message")),
+            Err(error) => {
+                tracing::warn!("Letter {} of chat {chat} does not open: {error}", letter.number);
+                Ok(Some(item(me, What::Unreadable)))
+            }
+        }
+    }
+
+    /// Takes over the new state of the group and says what is different.
+    fn changed(&mut self, chat: Uuid, by: Address, before: &ChatState) -> Result<Option<What>, Error> {
+        let after = self.device.state(chat)?;
+        let mut events = Vec::new();
+        for member in &before.members {
+            match after.member(member.address) {
+                None if member.role == MemberRole::Ai => events.push(Event::AiWent),
+                None => events.push(Event::Removed { who: member.address, name: member.name.clone() }),
+                Some(now) if now.identity != member.identity => {
+                    events.push(Event::NewKeys { who: member.address, name: member.name.clone() });
+                }
+                Some(_) => {}
+            }
+        }
+        for member in after.members.iter().filter(|member| before.member(member.address).is_none()) {
+            events.push(match member.role {
+                MemberRole::Ai => Event::AiCame,
+                _ => Event::Added { who: member.address, name: member.name.clone() },
+            });
+        }
+        if (&before.title, &before.emoji) != (&after.title, &after.emoji) {
+            events.push(Event::Renamed { title: after.title.clone() });
+        }
+        let is_me = by == self.me();
+        let row = self.row_mut(chat)?;
+        row.leaving.retain(|address| after.member(*address).is_some());
+        row.state = after;
+        if is_me {
+            row.renewed = Timestamp::now();
+        }
+        Ok((!events.is_empty()).then_some(What::Happened(events)))
+    }
+
+    // Changing a chat
+
+    /// Prepares a change of the group. It waits in [`ChatRow::changing`].
+    fn change(&mut self, chat: Uuid, state: &ChatState) -> Result<(), Error> {
+        let hub = self.row_mut(chat)?.hub.clone();
+        let home = self.me().home;
+        let is_in_use = |address: Address, device: Uuid| {
+            address.home != home
+                || hub.as_ref().is_none_or(|hub| hub.members.iter().any(|member| member.devices.contains(&device)))
+        };
+        let epoch = self.device.epoch(chat)?;
+        let Changed { data, change } = self.device.prepare(chat, state, is_in_use)?;
+        self.row_mut(chat)?.changing =
+            Some(NewLetter { id: Uuid::now_v7(), epoch, data: data.into(), change: Some(change), copy: None });
+        self.save(&[chat], |_| Ok(()))
+    }
+
+    pub fn discard_change(&mut self, chat: Uuid) -> Result<(), Error> {
+        if self.row_mut(chat)?.changing.take().is_some() {
+            self.device.discard(chat)?;
+            self.save(&[chat], |_| Ok(()))?;
+        }
+        Ok(())
+    }
+
+    /// Prepares whatever keeps the chat in order: devices that were signed out leave, people with new keys get them,
+    /// and old keys are replaced. Returns whether there is something to send.
+    pub fn tidy(&mut self, chat: Uuid) -> Result<bool, Error> {
+        let me = self.me();
+        let Some(row) = self.rows.get(&chat) else { return Ok(false) };
+        let Some(hub) = row.hub.clone().filter(|hub| hub.last == row.cursor) else { return Ok(false) };
+        let mut state = row.state.clone();
+        if state.member(me).is_none_or(|member| member.role == MemberRole::Ai) {
+            // The AI keeps out of what happens to a chat. It only renews its own keys.
+            return Ok(false);
+        }
+        state.members.retain(|member| member.address == me || !row.leaving.contains(&member.address));
+        for member in state.members.iter_mut().filter(|member| member.address.home == me.home) {
+            let contact = self.contacts.iter().find(|contact| contact.account == member.address.account);
+            if let Some(identity) = contact.and_then(|contact| contact.identity.as_ref()) {
+                member.identity = identity.clone();
+            }
+        }
+        let used = self.items.get(&chat).and_then(|items| items.values().last()).is_some_and(|item| item.at > row.renewed);
+        let is_old = used && row.renewed + RENEW_AFTER < Timestamp::now();
+        let has_new_state = state != row.state;
+        let in_use: BTreeSet<Uuid> = hub.members.iter().flat_map(|member| member.devices.iter().copied()).collect();
+        let has_strangers = self.device.devices(chat)?.iter().any(|(address, device)| {
+            address.home == me.home && !in_use.contains(device) && *device != self.device.certificate.device
+        });
+        if has_new_state || has_strangers || is_old || self.device.has_old_self(chat)? {
+            self.change(chat, &state)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Tries to make a wish come true. Returns whether there is something to send for it.
+    pub fn grant(&mut self, chat: Uuid, wish: &Wish) -> Result<bool, Error> {
+        let before = self.rows.get(&chat).ok_or(Error::NotInChat)?.state.clone();
+        let mut after = before.clone();
+        match wish {
+            Wish::Describe { title, emoji } => {
+                after.title = title.trim().chars().take(80).collect();
+                after.emoji.clone_from(emoji);
+            }
+            Wish::Add(accounts) => {
+                for account in accounts {
+                    let member = self.new_member(*account, MemberRole::Member)?;
+                    if after.member(member.address).is_none() {
+                        after.members.push(member);
+                    }
+                }
+            }
+            Wish::Remove(address) => after.members.retain(|member| member.address != *address),
+            Wish::MakeAdmin(address) => {
+                for member in after.members.iter_mut().filter(|member| member.address == *address) {
+                    member.role = MemberRole::Admin;
+                }
+            }
+            Wish::Ai(true) if after.ai().is_none() => {
+                let ai = self.contacts.iter().find(|contact| contact.is_ai()).ok_or(Error::NoSuchContact)?.account;
+                after.members.push(self.new_member(ai, MemberRole::Ai)?);
+            }
+            Wish::Ai(true) => {}
+            Wish::Ai(false) => after.members.retain(|member| member.role != MemberRole::Ai),
+        }
+        if before == after {
+            return Ok(false);
+        }
+        before.may_become(&after, self.me(), &[])?;
+        self.change(chat, &after)?;
+        Ok(true)
+    }
+
+    fn new_member(&self, account: Uuid, role: MemberRole) -> Result<Member, Error> {
+        let contact = self.contacts.iter().find(|contact| contact.account == account).ok_or(Error::NoSuchContact)?;
+        Ok(Member {
+            address: Address { home: self.me().home, account },
+            name: contact.name.clone(),
+            identity: contact.identity.clone().ok_or(Error::NotReachable)?,
+            role: if contact.is_ai() { MemberRole::Ai } else { role },
+        })
+    }
+
+    // What a person does
+
+    /// Starts a chat, or finds the one there already is for two people.
+    pub fn start(
+        &mut self,
+        kind: ChatKind,
+        title: &str,
+        emoji: &str,
+        others: &[Uuid],
+        with_ai: bool,
+    ) -> Result<Uuid, Error> {
+        let me = self.me();
+        let id = match (kind, others) {
+            (ChatKind::Direct, [other]) => direct_chat(me, Address { home: me.home, account: *other }),
+            (ChatKind::Direct, _) => return Err(Error::NoSuchContact),
+            (ChatKind::Group, _) => Uuid::now_v7(),
+        };
+        if self.rows.get(&id).is_some_and(|row| !row.gone) {
+            return Ok(id);
+        }
+        let mut members = vec![self.new_member(me.account, MemberRole::Admin)?];
+        for account in others.iter().filter(|account| **account != me.account) {
+            // In a chat of two, both can do the same.
+            let role = if kind == ChatKind::Direct { MemberRole::Admin } else { MemberRole::Member };
+            members.push(self.new_member(*account, role)?);
+        }
+        if with_ai && let Some(ai) = self.contacts.iter().find(|contact| contact.is_ai() && contact.identity.is_some()) {
+            members.push(self.new_member(ai.account, MemberRole::Ai)?);
+        }
+        let state = ChatState { kind, title: title.trim().into(), emoji: emoji.into(), members };
+        self.device.forget(id)?;
+        let change = self.device.create(id, &state)?;
+        let now = Timestamp::now();
+        let row = ChatRow {
+            id,
+            state,
+            cursor: 0,
+            hub: None,
+            gone: false,
+            leaving: Vec::new(),
+            start: Some(NewChat { id, change }),
+            joining: None,
+            changing: None,
+            renewed: now,
+            since: now,
+            read: 0,
+        };
+        self.rows.insert(id, row);
+        self.save(&[id], |_| Ok(()))?;
+        Ok(id)
+    }
+
+    /// Puts something on the list of what has to be sent.
+    pub fn add_job(&mut self, chat: Uuid, task: Task) -> Result<Uuid, Error> {
+        if self.rows.get(&chat).is_none_or(|row| row.gone) {
+            return Err(Error::NotInChat);
+        }
+        let number = self.jobs.last_key_value().map_or(1, |(number, _)| number + 1);
+        let job = Job { id: Uuid::now_v7(), chat, at: Timestamp::now(), task, sealed: None, failed: false };
+        let id = job.id;
+        self.save(&[chat], |changes| changes.set_job(number, &job))?;
+        self.jobs.insert(number, job);
+        Ok(id)
+    }
+
+    /// Removes a message that could not be sent, or tries it again.
+    pub fn deal_with_failed(&mut self, id: Uuid, again: bool) -> Result<(), Error> {
+        let Some((&number, job)) = self.jobs.iter_mut().find(|(_, job)| job.id == id && job.failed) else {
+            return Ok(());
+        };
+        let chat = job.chat;
+        job.failed = false;
+        let job = job.clone();
+        if !again {
+            self.jobs.remove(&number);
+        }
+        self.save(&[chat], |changes| if again { changes.set_job(number, &job) } else { changes.remove_job(number) })
+    }
+
+    pub fn see(&mut self, chat: Uuid, number: i64) -> Result<bool, Error> {
+        let me = self.me().account;
+        let row = self.row_mut(chat)?;
+        let seen = row.hub.as_ref().and_then(|hub| hub.members.iter().find(|member| member.account == me));
+        if number <= row.read.max(seen.map_or(0, |member| member.read)) {
+            return Ok(false);
+        }
+        row.read = number;
+        self.stale.insert(chat);
+        Ok(true)
+    }
+
+    // Sending
+
+    pub fn next_job(&self, skip: &HashSet<Uuid>) -> Option<(u64, Job)> {
+        self.jobs
+            .iter()
+            .find(|(_, job)| !job.failed && !skip.contains(&job.chat))
+            .map(|(number, job)| (*number, job.clone()))
+    }
+
+    /// Seals a message, and a copy for everybody who has no device in the chat.
+    pub fn seal(&mut self, number: u64) -> Result<NewLetter, Error> {
+        let job = self.jobs.get(&number).ok_or(Error::NotInChat)?.clone();
+        if let Some(sealed) = job.sealed {
+            return Ok(sealed);
+        }
+        let Task::Say(content) = &job.task else { return Err(Error::Forged("a change as a message")) };
+        let content = serde_json::to_vec(content).expect("plain data");
+        let row = self.rows.get(&job.chat).ok_or(Error::NotInChat)?;
+        let me = self.me();
+        let has_device = |address: Address| {
+            let hub = row.hub.as_ref();
+            hub.and_then(|hub| hub.members.iter().find(|member| member.account == address.account))
+                .is_some_and(|member| !member.devices.is_empty())
+        };
+        let without: Vec<&Member> =
+            row.state.members.iter().filter(|member| member.address != me && !has_device(member.address)).collect();
+        let copy = if without.is_empty() {
+            None
+        } else {
+            let copy = SignedCopy {
+                certificate: self.device.certificate.clone(),
+                device_key: self.device.public_key().to_vec().into(),
+                signature: self.device.sign(&copy_message(job.chat, job.id, &content))?.into(),
+                content: content.clone().into(),
+            };
+            let copy = serde_json::to_vec(&copy).expect("plain data");
+            Some(envelope::seal(self.device.provider.crypto(), Purpose::Copy, job.chat, without, &copy)?)
+        };
+        let epoch = self.device.epoch(job.chat)?;
+        let data = self.device.seal(job.chat, &content)?.into();
+        let sealed = NewLetter { id: job.id, epoch, data, change: None, copy };
+        let job = Job { sealed: Some(sealed.clone()), ..job };
+        self.save(&[], |changes| changes.set_job(number, &job))?;
+        self.jobs.insert(number, job);
+        Ok(sealed)
+    }
+
+    /// The chat has changed, so it has to be sealed again.
+    pub fn unseal(&mut self, number: u64) {
+        if let Some(job) = self.jobs.get_mut(&number) {
+            job.sealed = None;
+        }
+    }
+
+    pub fn sent(&mut self, number: u64, posted: Posted) -> Result<(), Error> {
+        let Some(job) = self.jobs.remove(&number) else { return Ok(()) };
+        let me = self.me();
+        let Task::Say(content) = job.task else { return Ok(()) };
+        let item = Item {
+            chat: job.chat,
+            letter: job.id,
+            number: posted.number,
+            at: posted.at,
+            from: me,
+            what: What::Said(content),
+        };
+        self.save(&[job.chat], |changes| {
+            changes.add_item(&item, false)?;
+            changes.remove_job(number)
+        })?;
+        self.remember(item);
+        Ok(())
+    }
+
+    pub fn finish_job(&mut self, number: u64) -> Result<(), Error> {
+        let Some(job) = self.jobs.remove(&number) else { return Ok(()) };
+        self.save(&[job.chat], |changes| changes.remove_job(number))
+    }
+
+    pub fn fail_job(&mut self, number: u64) -> Result<(), Error> {
+        let Some(job) = self.jobs.get_mut(&number) else { return Ok(()) };
+        job.failed = true;
+        job.sealed = None;
+        let job = job.clone();
+        self.save(&[job.chat], |changes| changes.set_job(number, &job))
+    }
+
+    // The archive
+
+    pub fn to_archive(&self, most: usize) -> Result<Vec<Item>, Error> {
+        self.store.not_archived(most)
+    }
+
+    pub fn seal_for_archive(&self, item: &Item) -> Archived {
+        let data = serde_json::to_vec(item).expect("plain data");
+        Archived {
+            chat: item.chat,
+            letter: item.letter,
+            number: item.number,
+            at: item.at,
+            data: self.archive_key.seal(&archive_place(item.chat, item.letter), &data).into(),
+            key: None,
+        }
+    }
+
+    pub fn archived(&mut self, items: &[Item]) -> Result<(), Error> {
+        self.save(&[], |changes| items.iter().try_for_each(|item| changes.archived(item)))
+    }
+
+    /// Takes over what other devices of this person knew, and copies of messages that came while there was none.
+    pub fn read_archive(&mut self, page: ArchivePage) -> Result<(), Error> {
+        let mut new = Vec::new();
+        for archived in page.items.iter().filter(|archived| !self.has(archived.chat, archived.letter)) {
+            match self.open_archived(archived) {
+                Ok(item) => new.push((item, archived.key.is_none())),
+                Err(error) => tracing::warn!("Something in the archive does not open: {error}"),
+            }
+        }
+        self.archive_after = page.next;
+        let chats: Vec<Uuid> = new.iter().map(|(item, _)| item.chat).collect();
+        self.save(&chats, |changes| {
+            new.iter().try_for_each(|(item, archived)| changes.add_item(item, *archived))?;
+            changes.set_single("archive_after", &page.next)
+        })?;
+        for (item, _) in new {
+            self.remember(item);
+        }
+        Ok(())
+    }
+
+    fn open_archived(&self, archived: &Archived) -> Result<Item, Error> {
+        let Archived { chat, letter, number, at, data, key } = archived;
+        let Some(key) = key else {
+            let data = self
+                .archive_key
+                .open(&archive_place(*chat, *letter), data.as_ref())
+                .map_err(|_| Error::Forged("an archive with another key"))?;
+            return serde_json::from_slice(&data).map_err(|_| Error::Forged("an archive that makes no sense"));
+        };
+        let crypto = self.device.provider.crypto();
+        let copy = envelope::open(crypto, Purpose::Copy, *chat, &self.device.identity, data, key)?;
+        let copy: SignedCopy =
+            serde_json::from_slice(&copy).map_err(|_| Error::Forged("a copy that makes no sense"))?;
+        let from = copy.certificate.address;
+        let member = self.rows.get(chat).and_then(|row| row.state.member(from)).map(|member| &member.identity);
+        let contact = self.contacts.iter().find(|contact| contact.account == from.account && from.home == self.me().home);
+        let identity = member
+            .or(contact.and_then(|contact| contact.identity.as_ref()))
+            .ok_or(Error::Forged("a copy from a stranger"))?;
+        let message = copy_message(*chat, *letter, copy.content.as_ref());
+        let key = copy.device_key.as_ref();
+        if !is_signed_by(crypto, identity, &copy.certificate, key, &message, copy.signature.as_ref()) {
+            return Err(Error::Forged("a copy with a wrong signature"));
+        }
+        let content = serde_json::from_slice(copy.content.as_ref()).unwrap_or(Content::Unknown);
+        Ok(Item { chat: *chat, letter: *letter, number: *number, at: *at, from, what: What::Said(content) })
+    }
+}
+
+fn archive_place(chat: Uuid, letter: Uuid) -> Vec<u8> {
+    [chat.as_bytes().as_slice(), letter.as_bytes()].concat()
+}
+
+/// The id of the chat between two people. Both get the same one, so there is never a second.
+fn direct_chat(one: Address, other: Address) -> Uuid {
+    let mut both = [one, other].map(|address| [address.home.0.as_slice(), address.account.as_bytes()].concat());
+    both.sort();
+    let hash = digest::digest(&digest::SHA256, &both.concat());
+    Uuid::new_v8(hash.as_ref()[..16].try_into().expect("SHA-256 is longer"))
+}

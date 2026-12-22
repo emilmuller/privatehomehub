@@ -6,6 +6,7 @@ pub mod ai;
 pub mod apps;
 mod bytes;
 pub mod calendar;
+pub mod chats;
 mod files;
 mod key;
 mod link;

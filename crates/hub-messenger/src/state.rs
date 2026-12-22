@@ -1,0 +1,115 @@
+//! What everybody in a chat agrees on. It is part of the group itself, so all devices always have the same version and
+//! nobody outside can change it, not even the hub that passes it on.
+
+use hub_protocol::chats::PublicIdentity;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{Error, identity::Address};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatState {
+    pub kind: ChatKind,
+    /// Empty for a chat of two, and for a group that nobody has given a name.
+    #[serde(default)]
+    pub title: String,
+    /// An emoji that stands for the group.
+    #[serde(default)]
+    pub emoji: String,
+    pub members: Vec<Member>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatKind {
+    /// Two people. The AI may join them, but nobody else.
+    Direct,
+    Group,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Member {
+    pub address: Address,
+    /// For somebody whose home does not tell us their name.
+    pub name: String,
+    pub identity: PublicIdentity,
+    pub role: MemberRole,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberRole {
+    /// May also remove others.
+    Admin,
+    Member,
+    /// The AI of a home. Everybody can let it in and send it away.
+    Ai,
+}
+
+impl ChatState {
+    pub fn member(&self, address: Address) -> Option<&Member> {
+        self.members.iter().find(|member| member.address == address)
+    }
+
+    pub fn ai(&self) -> Option<&Member> {
+        self.members.iter().find(|member| member.role == MemberRole::Ai)
+    }
+
+    pub fn accounts(&self) -> Vec<Uuid> {
+        self.members.iter().map(|member| member.address.account).collect()
+    }
+
+    pub(crate) fn to_bytes(&self) -> Vec<u8> {
+        serde_json::to_vec(self).expect("plain data")
+    }
+
+    pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        serde_json::from_slice(bytes).map_err(|_| Error::Forged("a chat that says nothing about itself"))
+    }
+
+    /// Whether this member may turn the chat into `next`. Every device decides this for itself, because the hub cannot
+    /// and should not. `leaving` are members who said that they want to go.
+    pub(crate) fn may_become(&self, next: &Self, by: Address, leaving: &[Address]) -> Result<(), Error> {
+        let refuse = |why| Err(Error::Forged(why));
+        let Some(author) = self.member(by) else { return refuse("a change by somebody who is not in the chat") };
+        if author.role == MemberRole::Ai && self != next {
+            return refuse("a change by the AI");
+        }
+        if self.kind != next.kind {
+            return refuse("another kind of chat");
+        }
+        for (at, member) in next.members.iter().enumerate() {
+            if next.members[..at].iter().any(|other| other.address == member.address) {
+                return refuse("somebody who is there twice");
+            }
+            match self.member(member.address) {
+                Some(before) if before.role != member.role && author.role != MemberRole::Admin => {
+                    return refuse("a new role that only an admin can give");
+                }
+                Some(before) if (before.role == MemberRole::Ai) != (member.role == MemberRole::Ai) => {
+                    return refuse("an AI that pretends to be a person");
+                }
+                None if member.role == MemberRole::Admin && author.role != MemberRole::Admin => {
+                    return refuse("a new admin that only an admin can add");
+                }
+                None if self.kind == ChatKind::Direct && member.role != MemberRole::Ai => {
+                    return refuse("a third person in a chat of two");
+                }
+                _ => {}
+            }
+        }
+        if next.members.iter().filter(|member| member.role == MemberRole::Ai).count() > 1 {
+            return refuse("a second AI");
+        }
+        let gone = self.members.iter().filter(|member| next.member(member.address).is_none());
+        for member in gone {
+            let may = member.role == MemberRole::Ai
+                || leaving.contains(&member.address)
+                || (author.role == MemberRole::Admin && self.kind == ChatKind::Group);
+            if !may {
+                return refuse("somebody removed by a member who may not do that");
+            }
+        }
+        Ok(())
+    }
+}

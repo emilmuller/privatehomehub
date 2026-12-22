@@ -14,6 +14,7 @@ use hub_crypto::password::PasswordServer;
 use hub_files::Files;
 use hub_home::{Home, RestorePoints};
 use hub_live::Live;
+use hub_messages::Messages;
 use hub_protocol::{HubInfo, HubKey, HubLink, Me};
 use hub_vault::{SignedInDevice, Vault};
 use hub_web::{ApiError, Area, Gate, add_nonce};
@@ -32,6 +33,7 @@ pub struct App {
     pub backups: Backups,
     pub calendars: Calendars,
     pub agents: Agents,
+    pub messages: Messages,
     pub apps: Apps,
     pub live: Live,
     pub passwords: Arc<PasswordServer>,
@@ -88,7 +90,7 @@ pub fn router(app: App) -> Router {
         .merge(hub_apps::router())
         .layer(DefaultBodyLimit::max(64 * 1024));
     Router::new()
-        .nest("/v1", small_requests.merge(hub_files::router()).merge(hub_calendar::router()).merge(hub_agent::router()))
+        .nest("/v1", small_requests.merge(hub_files::router()).merge(hub_calendar::router()).merge(hub_agent::router()).merge(hub_messages::router()))
         .fallback(async || ApiError::not_found())
         .layer(middleware::from_fn_with_state(app.gate.clone(), add_nonce))
         .layer(TraceLayer::new_for_http())

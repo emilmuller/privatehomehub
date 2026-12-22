@@ -1,0 +1,332 @@
+//! Chats between people on one hub, with the app's own code on every side.
+
+mod common;
+
+use std::{path::Path, time::Duration};
+
+use common::{TestHub, family, form};
+use hub_client::{
+    Chats, Hub as FoundHub, Session,
+    messenger::{Body, ChatKind, ChatView, Content, Delivery, Event, Text, View, Wish},
+    protocol::HubLink,
+};
+use uuid::Uuid;
+
+/// Somebody with an app that is open.
+struct Person {
+    session: Session,
+    chats: Chats,
+    account: Uuid,
+    app: tokio::task::JoinHandle<()>,
+}
+
+impl Person {
+    async fn open(session: &Session, folder: &Path) -> Self {
+        let chats = session.chats(folder).await.unwrap();
+        let account = chats.me().account;
+        let (session, chats) = (session.clone(), chats);
+        let app = tokio::spawn({
+            let (session, chats) = (session.clone(), chats.clone());
+            async move { session.keep_up(&chats).await }
+        });
+        Self { session, chats, account, app }
+    }
+
+    /// Closes the app. What it remembers stays in its file.
+    async fn close(self) -> Session {
+        self.app.abort();
+        let _ = self.app.await;
+        self.session
+    }
+
+    async fn sees<T>(&self, what: &str, look: impl Fn(&View) -> Option<T>) -> T {
+        let mut view = self.chats.view();
+        let found = async {
+            loop {
+                if let Some(found) = look(&view.borrow_and_update()) {
+                    return found;
+                }
+                view.changed().await.unwrap();
+            }
+        };
+        match tokio::time::timeout(Duration::from_secs(20), found).await {
+            Ok(found) => found,
+            Err(_) => panic!("never saw {what}: {:#?}", self.chats.view().borrow().chats),
+        }
+    }
+
+    async fn reads(&self, chat: Uuid, text: &str) {
+        self.sees(text, |view| texts(view.chat(chat)?).contains(&text.to_owned()).then_some(())).await;
+    }
+
+    /// Until everybody else can be written to.
+    async fn knows(&self, people: usize) {
+        self.sees("the others", |view| {
+            (view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= people).then_some(())
+        })
+        .await;
+    }
+}
+
+fn texts(chat: &ChatView) -> Vec<String> {
+    let texts = chat.messages.iter().filter_map(|message| match &message.body {
+        Body::Text { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    texts.collect()
+}
+
+fn events(chat: &ChatView) -> Vec<Event> {
+    let events = chat.messages.iter().filter_map(|message| match &message.body {
+        Body::Event(event) => Some(event.clone()),
+        _ => None,
+    });
+    events.collect()
+}
+
+/// Signs in on another computer.
+async fn another_device(hub: &TestHub, username: &str, password: &str) -> Session {
+    let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    found.sign_in(username, password).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_people_talk() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let (emil, anna) = (Person::open(&emil, folder.path()).await, Person::open(&anna, folder.path()).await);
+    emil.knows(2).await;
+    anna.knows(2).await;
+
+    // Both have the same idea at the same time, and still end up in one chat.
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.account], false).unwrap();
+    assert_eq!(anna.chats.start(ChatKind::Direct, "", "", &[emil.account], false).unwrap(), chat);
+    emil.chats.say(chat, "Hello!").unwrap();
+    anna.chats.say(chat, "Hi :)").unwrap();
+    for person in [&emil, &anna] {
+        person.reads(chat, "Hello!").await;
+        person.reads(chat, "Hi :)").await;
+    }
+    let title = |view: &View| Some(view.chat(chat)?.title.clone());
+    assert_eq!(emil.sees("a title", title).await, "Anna");
+    assert_eq!(anna.sees("a title", title).await, "Emil Müller");
+
+    // Reactions, answers, edits, and taking something back.
+    let hello = emil.sees("it arrived", |view| view.chat(chat)?.messages.iter().find(|m| m.is_mine && m.number.is_some()).map(|m| m.id)).await;
+    anna.chats.say(chat, Content::React { message: hello, emoji: Some("❤️".into()) }).unwrap();
+    anna.chats.say(chat, Content::Text(Text { text: "Dinner?".into(), answers: Some(hello), files: vec![] })).unwrap();
+    emil.chats.say(chat, Content::Edit { message: hello, text: "Hello Anna!".into() }).unwrap();
+    // Nobody can edit what somebody else said.
+    anna.chats.say(chat, Content::Edit { message: hello, text: "I am silly".into() }).unwrap();
+    let wait = emil.chats.say(chat, "Wrong chat").unwrap();
+    emil.chats.say(chat, Content::TakeBack { message: wait }).unwrap();
+    anna.chats.say(chat, "the end").unwrap();
+    emil.chats.say(chat, "the end, too").unwrap();
+    for person in [&emil, &anna] {
+        person.reads(chat, "the end").await;
+        person.reads(chat, "the end, too").await;
+        let view = person.chats.view().borrow().clone();
+        let messages = &view.chat(chat).unwrap().messages;
+        let find = |id| &messages.iter().find(|message| message.id == id).unwrap().body;
+        assert!(matches!(find(hello), Body::Text { text, edited: true, reactions, .. }
+            if text == "Hello Anna!" && reactions.len() == 1));
+        assert_eq!(*find(wait), Body::TakenBack);
+        let answer = messages.iter().find_map(|message| match &message.body {
+            Body::Text { answers, .. } => answers.clone(),
+            _ => None,
+        });
+        assert_eq!(answer.unwrap().name, "Emil Müller");
+    }
+
+    // Reading, writing and safety numbers.
+    emil.chats.say(chat, "One more thing").unwrap();
+    anna.reads(chat, "One more thing").await;
+    let last = anna.sees("the last", |view| view.chat(chat)?.messages.iter().filter_map(|m| m.number).max()).await;
+    assert!(anna.chats.view().borrow().unread() > 0);
+    anna.chats.read(chat, last).unwrap();
+    assert_eq!(anna.chats.view().borrow().unread(), 0);
+    emil.sees("that Anna read it", |view| {
+        let message = view.chat(chat)?.messages.iter().rfind(|message| message.is_mine)?.clone();
+        matches!(message.body, Body::Text { delivery: Delivery::Read, .. }).then_some(())
+    })
+    .await;
+    let mut writing = emil.chats.writing();
+    anna.chats.tell_writing(chat).await;
+    tokio::time::timeout(Duration::from_secs(5), writing.wait_for(|all| !all.is_empty())).await.unwrap().unwrap();
+    drop(writing);
+    assert_eq!(emil.chats.safety_number(anna.account), anna.chats.safety_number(emil.account));
+    assert!(emil.chats.safety_number(anna.account).is_some());
+
+    // The hub never had anything it could read.
+    let dump = letters(&hub).await;
+    assert!(!dump.is_empty());
+    assert!(dump.iter().all(|data| !data.windows(5).any(|part| part == b"Hello" || part == b"Dinne")));
+    drop((emil, anna));
+    hub.running.stop().await.unwrap();
+}
+
+/// Everything the post office keeps, as bytes.
+async fn letters(hub: &TestHub) -> Vec<Vec<u8>> {
+    let password = std::fs::read_to_string(hub.folder.path().join("secrets/database-messages")).unwrap();
+    let options = common::ai_role(hub.folder.path()).username("hub_messages").password(&password).database("messages");
+    let mut connection = common::connect(&options).await;
+    sqlx::query_scalar("select data from letters union all select data from archive union all select door from chats")
+        .fetch_all(&mut connection)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_and_people_who_come_and_go() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let leo = emil.add_person("Leo").await.unwrap();
+    let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
+    let emil = Person::open(&emil, folder.path()).await;
+    let anna = Person::open(&anna, folder.path()).await;
+    emil.knows(2).await;
+    let chat = emil.chats.start(ChatKind::Group, "Weekend", "⛺", &[anna.account], false).unwrap();
+    emil.chats.say(chat, "Only for Anna").unwrap();
+    anna.reads(chat, "Only for Anna").await;
+
+    // Leo comes later and does not see what was said before.
+    let leo = Person::open(&leo, folder.path()).await;
+    emil.knows(3).await;
+    emil.chats.change(chat, Wish::Add(vec![leo.account])).unwrap();
+    emil.chats.say(chat, "Welcome Leo").unwrap();
+    leo.reads(chat, "Welcome Leo").await;
+    leo.sees("only new messages", |view| {
+        (!texts(view.chat(chat)?).contains(&"Only for Anna".into())).then_some(())
+    })
+    .await;
+    leo.chats.change(chat, Wish::Describe { title: "Camping".into(), emoji: "🏕️".into() }).unwrap();
+    anna.sees("the new name", |view| (view.chat(chat)?.title == "Camping").then_some(())).await;
+
+    // Leo is no admin. Emil is.
+    leo.chats.change(chat, Wish::Remove(anna.chats.me())).unwrap();
+    leo.chats.say(chat, "Still here, Anna?").unwrap();
+    anna.reads(chat, "Still here, Anna?").await;
+    emil.chats.change(chat, Wish::Remove(leo.chats.me())).unwrap();
+    leo.sees("that it is over", |view| view.chat(chat)?.gone.then_some(())).await;
+    emil.chats.say(chat, "About the surprise for Leo").unwrap();
+    anna.reads(chat, "About the surprise for Leo").await;
+    assert!(!texts(leo.chats.view().borrow().chat(chat).unwrap()).contains(&"About the surprise for Leo".into()));
+
+    // Anna leaves by herself.
+    anna.chats.say(chat, Content::Leave).unwrap();
+    anna.sees("that she left", |view| view.chat(chat)?.gone.then_some(())).await;
+    let happened = emil.sees("what happened", |view| {
+        let events = events(view.chat(chat)?);
+        (events.len() == 4).then_some(events)
+    });
+    assert!(matches!(
+        happened.await.as_slice(),
+        [Event::Added { .. }, Event::Renamed { .. }, Event::Removed { .. }, Event::Removed { .. }]
+    ));
+    drop((emil, anna, leo));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_come_and_go() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let (emil, anna) = (Person::open(&emil, folder.path()).await, Person::open(&anna, folder.path()).await);
+    emil.knows(2).await;
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.account], false).unwrap();
+    emil.chats.say(chat, "From the old days").unwrap();
+    anna.reads(chat, "From the old days").await;
+
+    // Anna's new laptop knows everything at once, and both keep up.
+    let laptop = Person::open(&another_device(&hub, "anna", "battery staple").await, folder.path()).await;
+    laptop.reads(chat, "From the old days").await;
+    laptop.chats.say(chat, "From the laptop").unwrap();
+    emil.reads(chat, "From the laptop").await;
+    anna.reads(chat, "From the laptop").await;
+    let mine = |view: &View| {
+        let chat = view.chat(chat)?;
+        chat.messages.iter().any(|message| message.is_mine && message.number.is_some()).then_some(())
+    };
+    anna.sees("that she wrote it herself", mine).await;
+
+    // Closed for a while, and written to meanwhile. Writing works before there is a connection.
+    let session = anna.close().await;
+    emil.chats.say(chat, "While you were away").unwrap();
+    laptop.reads(chat, "While you were away").await;
+    let chats = session.chats(folder.path()).await.unwrap();
+    assert!(texts(chats.view().borrow().chat(chat).unwrap()).contains(&"From the laptop".into()));
+    chats.say(chat, "Written offline").unwrap();
+    drop(chats);
+    let anna = Person::open(&session, folder.path()).await;
+    anna.reads(chat, "While you were away").await;
+    emil.reads(chat, "Written offline").await;
+
+    // Signed out everywhere. What Emil writes then still arrives on the next device.
+    anna.session.sign_out().await.unwrap();
+    laptop.session.sign_out().await.unwrap();
+    emil.chats.say(chat, "For your next computer").unwrap();
+    emil.sees("it on its way", |view| {
+        view.chat(chat)?.messages.iter().find(|message| {
+            message.number.is_some() && matches!(&message.body, Body::Text { text, .. } if text == "For your next computer")
+        })?;
+        Some(())
+    })
+    .await;
+    let phone = Person::open(&another_device(&hub, "anna", "battery staple").await, folder.path()).await;
+    phone.reads(chat, "From the old days").await;
+    phone.reads(chat, "For your next computer").await;
+    phone.chats.say(chat, "Got everything").unwrap();
+    emil.reads(chat, "Got everything").await;
+
+    // The hub restarts, and nobody notices.
+    let hub = hub.restart().await;
+    emil.chats.say(chat, "Still working").unwrap();
+    phone.reads(chat, "Still working").await;
+    drop((emil, anna, laptop, phone));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forgotten_password_means_new_keys() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let (emil, anna) = (Person::open(&emil, folder.path()).await, Person::open(&anna, folder.path()).await);
+    emil.knows(2).await;
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.account], false).unwrap();
+    emil.chats.say(chat, "Before").unwrap();
+    anna.reads(chat, "Before").await;
+    let number = emil.chats.safety_number(anna.account);
+    drop(anna);
+
+    let hub = {
+        // The command for this runs next to a hub that is stopped, because both need the database.
+        let TestHub { mut config, running, folder } = hub;
+        config.listen = running.address;
+        running.stop().await.unwrap();
+        let maintenance = hub_server::Maintenance::open(&config).await.unwrap();
+        let link = maintenance.recover("anna").await.unwrap();
+        maintenance.close().await.unwrap();
+        let running = hub_server::Hub::start(&config).await.unwrap();
+        let link = HubLink { addresses: vec![running.address.to_string()], ..link };
+        (TestHub { config, running, folder }, link)
+    };
+    let (hub, link) = hub;
+    let anna = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("anna", "Anna", "a new password")).await.unwrap();
+    let anna = Person::open(&anna, folder.path()).await;
+    emil.sees("that Anna has new keys", |view| {
+        events(view.chat(chat)?).iter().any(|event| matches!(event, Event::NewKeys { .. })).then_some(())
+    })
+    .await;
+    assert_ne!(emil.chats.safety_number(anna.account), number);
+    emil.chats.say(chat, "After").unwrap();
+    anna.reads(chat, "After").await;
+    anna.chats.say(chat, "I forgot everything else").unwrap();
+    emil.reads(chat, "I forgot everything else").await;
+    drop((emil, anna));
+    hub.running.stop().await.unwrap();
+}
