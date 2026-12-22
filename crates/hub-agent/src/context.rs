@@ -138,8 +138,11 @@ const PRIVATE_TABLES: &str = "Tables in private";
 /// What the AI should have in mind and has not been told yet. Private things only join once the conversation is
 /// private anyway, because everything after them needs more permissions.
 pub async fn news(account: &Account, private: bool, path: &[Entry]) -> anyhow::Result<Option<Body>> {
-    let mut topics = vec![("Tables in home".to_owned(), map(&account.home).await)];
-    let private_tables = map(&account.private).await;
+    let (home, own) = tokio::join!(tables(&account.home), tables(&account.private));
+    // Most of them start out the same, and saying so twice would only cost room.
+    let (same, own): (Vec<_>, Vec<_>) = own.into_iter().partition(|table| home.contains(table));
+    let names = same.iter().filter_map(|table| table.split([' ', ':']).next()).collect::<Vec<_>>().join(", ");
+    let mut topics = vec![("Tables in home".to_owned(), map(home))];
     let pages = pages::list(account).await?;
     let memories: Vec<(String, bool)> =
         sqlx::query_as("select text, private from memories order by created_at desc limit 300")
@@ -160,7 +163,7 @@ pub async fn news(account: &Account, private: bool, path: &[Entry]) -> anyhow::R
     topics.push(("What you remember about the person".into(), list(memory_lines(false))));
     let hidden = pages.iter().filter(|page| page.private).count();
     if private {
-        topics.push((PRIVATE_TABLES.into(), private_tables));
+        topics.push((PRIVATE_TABLES.into(), format!("The same as in home: {names}. Others:\n\n{}", map(own))));
         let (always, others): (Vec<_>, Vec<_>) = seen.iter().filter(|page| page.private).partition(|page| page.always);
         topics.push(("Your private pages".into(), list(others.iter().map(line).collect())));
         for page in always {
@@ -168,6 +171,12 @@ pub async fn news(account: &Account, private: bool, path: &[Entry]) -> anyhow::R
         }
         topics.push(("Private memories".into(), list(memory_lines(true))));
     } else {
+        let others = if own.is_empty() {
+            "It has no others.".to_owned()
+        } else {
+            "It also has others. describe_data shows them, which makes this conversation private.".to_owned()
+        };
+        topics.push(("The private database".into(), format!("It has these tables like home: {names}. {others}")));
         let memories = memory_lines(true).len();
         if hidden + memories > 0 {
             let text = format!(
@@ -198,28 +207,31 @@ pub fn knows_private_background(path: &[Entry]) -> bool {
 
 /// The shape of a database. In full as long as that is short enough, which saves the AI from looking first. Without
 /// the number of rows, because this is only sent again when it changes.
-async fn map(space: &Space) -> String {
+fn map(tables: Vec<String>) -> String {
     const IN_FULL: usize = 12_000;
-    match tools::shape(space, None, false).await {
-        Ok(tables) if tables.is_empty() => "None yet.".into(),
-        Ok(tables) if tables.iter().map(String::len).sum::<usize>() <= IN_FULL => tables.join("\n\n"),
-        Ok(tables) => {
-            let first_lines = tables.iter().map(|table| {
-                let mut lines = table.lines();
-                let name = lines.next().unwrap_or_default().split(". ").next().unwrap_or_default();
-                let columns = lines
-                    .filter_map(|line| line.trim().split(' ').next())
-                    .filter(|word| word.chars().all(|c| c.is_lowercase() || c.is_numeric() || c == '_'));
-                format!("{name} [{}]", columns.collect::<Vec<_>>().join(", "))
-            });
-            let list = short(first_lines.collect(), IN_FULL);
-            format!("Only names, because there are many. describe_data shows more.\n{list}")
-        }
-        Err(error) => {
-            tracing::warn!("The map of a database could not be made: {error}");
-            "Use describe_data.".into()
-        }
+    if tables.is_empty() {
+        return "None yet.".into();
     }
+    if tables.iter().map(String::len).sum::<usize>() <= IN_FULL {
+        return tables.join("\n\n");
+    }
+    let first_lines = tables.iter().map(|table| {
+        let mut lines = table.lines();
+        let name = lines.next().unwrap_or_default().split(". ").next().unwrap_or_default();
+        let columns = lines
+            .filter_map(|line| line.trim().split(' ').next())
+            .filter(|word| word.chars().all(|c| c.is_lowercase() || c.is_numeric() || c == '_'));
+        format!("{name} [{}]", columns.collect::<Vec<_>>().join(", "))
+    });
+    let list = short(first_lines.collect(), IN_FULL);
+    format!("Only names, because there are many. describe_data shows more.\n{list}")
+}
+
+async fn tables(space: &Space) -> Vec<String> {
+    tools::shape(space, None, false).await.unwrap_or_else(|error| {
+        tracing::warn!("The map of a database could not be made: {error}");
+        vec!["The tables could not be listed. Use describe_data.".into()]
+    })
 }
 
 fn short(lines: Vec<String>, most: usize) -> String {

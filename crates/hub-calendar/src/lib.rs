@@ -106,6 +106,11 @@ impl Stores {
     }
 }
 
+/// Puts the tables of the calendar into a database. Whoever opens a database does this before the AI can use it.
+pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
+    Store::open(home, audience).await.map(drop)
+}
+
 impl Calendars {
     pub fn new(family: Home, private: PrivateHomes) -> Self {
         Self { family, private }

@@ -535,13 +535,16 @@ pub enum AiEvent {
         conversation: Uuid,
         entry: Entry,
     },
-    /// More of what the AI is writing. The finished entry replaces it.
+    /// More of what the AI is thinking and writing. The finished entry replaces it. `at` is how many bytes of the
+    /// [`Draft`] come before it, so that an app that has just loaded the draft neither repeats nor misses anything.
     Thinking {
         conversation: Uuid,
+        at: usize,
         text: String,
     },
     Text {
         conversation: Uuid,
+        at: usize,
         text: String,
     },
     /// What the AI was writing is gone, because it starts over or was interrupted.

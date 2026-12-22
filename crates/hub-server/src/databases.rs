@@ -1,8 +1,9 @@
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use anyhow::Context;
-use hub_home::{Home, PrivateHomes, RestorePoints};
+use hub_home::{Furnish, Home, PrivateHomes, RestorePoints};
 use hub_postgres::{AccountDatabases, Database, Engine, Snapshots, close_shared_databases};
+use hub_protocol::calendar::Audience;
 use hub_vault::Vault;
 use sqlx::{
     PgPool,
@@ -23,6 +24,12 @@ pub struct Databases {
     pub files: PgPool,
 }
 
+/// What every private database starts with. A feature that keeps private things adds itself here, and to
+/// [`Databases::prepare`] when it also keeps things for the family.
+fn features() -> Vec<Furnish> {
+    vec![Arc::new(|home| Box::pin(async { Ok(hub_calendar::furnish(home, Audience::OnlyMe).await?) }))]
+}
+
 impl Databases {
     pub async fn open(config: &Config, data: &Path, secrets: &Secrets) -> anyhow::Result<Self> {
         let (engine, admin) = match &config.database_url {
@@ -41,7 +48,7 @@ impl Databases {
                 let accounts = AccountDatabases::new(admin, move |role| {
                     secrets.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
                 });
-                let private_homes = PrivateHomes::new(accounts.clone());
+                let private_homes = PrivateHomes::new(accounts.clone(), features());
                 Ok(Self { engine, vault, home, restore_points, accounts, private_homes, files })
             }
             Err(error) => {
@@ -80,6 +87,7 @@ impl Databases {
         restore_points.clean_up().await?;
         let vault = Vault::open(vault.pool(admin), &default_hub_name()).await?;
         let home = Home::open(home.pool(admin), &restore_points).await?;
+        hub_calendar::furnish(home.clone(), Audience::Family).await?;
         Ok((vault, home, restore_points, files.pool(admin)))
     }
 

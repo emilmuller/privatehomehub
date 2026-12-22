@@ -216,11 +216,21 @@ impl Account {
     }
 
     /// Adds to what the AI is writing, for apps that open the conversation in the middle of it.
-    pub fn write_draft(&self, conversation: Uuid, thinking: &str, text: &str) {
+    pub fn think(&self, conversation: Uuid, text: String) {
         let mut drafts = lock(&self.drafts);
-        let draft = drafts.entry(conversation).or_default();
-        draft.thinking.push_str(thinking);
-        draft.text.push_str(text);
+        let thinking = &mut drafts.entry(conversation).or_default().thinking;
+        let at = thinking.len();
+        thinking.push_str(&text);
+        // Still under the lock, so that nobody gets the pieces in another order.
+        self.emit(AiEvent::Thinking { conversation, at, text });
+    }
+
+    pub fn write(&self, conversation: Uuid, text: String) {
+        let mut drafts = lock(&self.drafts);
+        let written = &mut drafts.entry(conversation).or_default().text;
+        let at = written.len();
+        written.push_str(&text);
+        self.emit(AiEvent::Text { conversation, at, text });
     }
 
     /// The finished answer is in the books.

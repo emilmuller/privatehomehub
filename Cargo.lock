@@ -4874,6 +4874,8 @@ dependencies = [
 name = "hub-home"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "futures",
  "hub-postgres",
  "hub-protocol",
  "jiff 1.1.1",
@@ -4962,11 +4964,15 @@ name = "hub-test-home"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-stream",
+ "axum",
  "clap",
  "dirs 7.0.0",
+ "futures",
  "hub-client",
  "hub-server",
  "jiff 1.1.1",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",

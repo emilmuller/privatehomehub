@@ -244,13 +244,11 @@ impl Thread {
         let is_calling = std::sync::atomic::AtomicBool::new(false);
         let on_piece = |piece| match piece {
             Piece::Thinking(text) => {
-                account.write_draft(id, &text, "");
-                account.emit(AiEvent::Thinking { conversation: id, text });
+                account.think(id, text);
             }
             Piece::Text(text) => {
-                account.write_draft(id, "", &text);
                 crate::account::lock(&draft).push_str(&text);
-                account.emit(AiEvent::Text { conversation: id, text });
+                account.write(id, text);
             }
             Piece::Call(_) => is_calling.store(true, std::sync::atomic::Ordering::Relaxed),
         };

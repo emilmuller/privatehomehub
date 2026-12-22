@@ -3,6 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use futures::future::BoxFuture;
 use hub_postgres::AccountDatabases;
 use tokio::sync::OnceCell;
 use uuid::Uuid;
@@ -18,6 +19,10 @@ pub struct PrivateHome {
     pub restore_points: RestorePoints,
 }
 
+/// Puts the tables of a feature into a private database. It happens before anybody else gets to use the database, so that
+/// the AI finds the calendar there instead of inventing one of its own.
+pub type Furnish = Arc<dyn Fn(Home) -> BoxFuture<'static, anyhow::Result<()>> + Send + Sync>;
+
 /// Opens the private database of an account, creating it on first use. Cheap to clone.
 ///
 /// Whoever holds this can reach the private data of everyone, so only ever pass on the [`PrivateHome`] of the account a
@@ -25,26 +30,35 @@ pub struct PrivateHome {
 #[derive(Clone)]
 pub struct PrivateHomes {
     databases: AccountDatabases,
+    furnish: Arc<[Furnish]>,
     opened: Arc<Mutex<HashMap<Uuid, Arc<OnceCell<PrivateHome>>>>>,
 }
 
 impl PrivateHomes {
-    pub fn new(databases: AccountDatabases) -> Self {
-        Self { databases, opened: Arc::default() }
+    pub fn new(databases: AccountDatabases, furnish: Vec<Furnish>) -> Self {
+        Self { databases, furnish: furnish.into(), opened: Arc::default() }
     }
 
     /// `user` is the id of the account, not of the person it belongs to.
     pub async fn open(&self, user: Uuid) -> Result<PrivateHome> {
         let cell = self.lock().entry(user).or_default().clone();
         cell.get_or_try_init(async || {
-            self.databases
+            let opened = self
+                .databases
                 .with_database("private", user, async |database, admin| {
                     let restore_points = RestorePoints::new(admin.clone(), database);
                     restore_points.clean_up().await?;
                     let home = Home::open(database.pool(admin), &restore_points).await?;
                     Ok::<_, HomeError>(PrivateHome { home, restore_points })
                 })
-                .await
+                .await?;
+            for furnish in self.furnish.iter() {
+                // The feature tries again when somebody uses it. Until then the rest of the database is still good.
+                if let Err(error) = furnish(opened.home.clone()).await {
+                    tracing::error!("A private database is missing the tables of a feature: {error:#}");
+                }
+            }
+            Ok(opened)
         })
         .await
         .cloned()

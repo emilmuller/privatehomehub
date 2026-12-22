@@ -6,7 +6,7 @@
 mod private;
 mod restore;
 
-pub use private::{PrivateHome, PrivateHomes};
+pub use private::{Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
 
 use std::{
