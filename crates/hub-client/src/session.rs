@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use hub_crypto::{account::AccountKey, device::DeviceKey};
 use hub_protocol::{
-    Bytes, Device, HubKey, InviteCreated, Me, NewPerson, NewRestorePoint, Person, PersonSummary, ProblemCode,
-    RestorePoint, SignedIn,
+    Bytes, Device, HubKey, InviteCreated, Location, Me, NewHubName, NewPerson, NewRestorePoint, Person, PersonSummary,
+    ProblemCode, RestorePoint, SignedIn,
 };
 use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -152,6 +152,26 @@ impl Session {
     /// Makes a link with which this person can create an account.
     pub async fn invite(&self, person: Uuid) -> Result<InviteCreated, Error> {
         self.post(&format!("/people/{person}/invite"), &()).await
+    }
+
+    /// Where the family lives, once the owner has said so.
+    pub async fn location(&self) -> Result<Option<Location>, Error> {
+        self.get("/home/location").await
+    }
+
+    pub async fn set_location(&self, location: &Location) -> Result<(), Error> {
+        self.send(Method::PUT, "/home/location", |request| request.json(location)).await.map(drop)
+    }
+
+    /// Looks up an address, or what is at coordinates such as `59.91, 10.75`.
+    pub async fn find_locations(&self, words: &str) -> Result<Vec<Location>, Error> {
+        let query = [("search", words)];
+        read(self.send(Method::GET, "/locations", |request| request.query(&query)).await?).await
+    }
+
+    pub async fn rename_hub(&self, name: &str) -> Result<(), Error> {
+        let name = NewHubName { name: name.into() };
+        self.send(Method::PUT, "/hub/name", |request| request.json(&name)).await.map(drop)
     }
 
     pub async fn restore_points(&self) -> Result<Vec<RestorePoint>, Error> {

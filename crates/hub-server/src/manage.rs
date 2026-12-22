@@ -4,24 +4,28 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use hub_home::{Home, RestorePoints};
 use hub_live::{Live, To};
 use hub_protocol::{
-    Device, InviteCreated, NewPerson, NewRestorePoint, Person, PersonSummary, RestorePoint, RestorePointReason,
-    clean_name,
+    Device, InviteCreated, NewHubName, NewPerson, NewRestorePoint, Person, PersonSummary, RestorePoint,
+    RestorePointReason, clean_name,
 };
 use hub_vault::{Vault, VaultError};
 use hub_web::{ApiError, Owner, SignedIn};
 use uuid::Uuid;
 
-use crate::{app::App, live::DEVICES};
+use crate::{
+    app::App,
+    live::{ACCOUNTS, DEVICES},
+};
 
 pub fn router() -> Router<App> {
     Router::new()
         .route("/devices", get(devices))
         .route("/devices/{id}", delete(sign_out_device))
+        .route("/hub/name", put(rename_hub))
         .route("/people", get(people).post(add_person))
         .route("/people/{id}/invite", post(invite))
         .route("/restore-points", get(restore_points).post(create_restore_point))
@@ -40,6 +44,17 @@ async fn sign_out_device(
 ) -> Result<StatusCode, ApiError> {
     vault.sign_out(me.user_id, id).await?;
     live.tell(To::User(me.user_id), DEVICES);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn rename_hub(
+    State(vault): State<Vault>,
+    State(live): State<Live>,
+    _: Owner,
+    Json(new): Json<NewHubName>,
+) -> Result<StatusCode, ApiError> {
+    vault.rename_hub(&clean_name(&new.name)?).await?;
+    live.tell(To::Everyone, ACCOUNTS);
     Ok(StatusCode::NO_CONTENT)
 }
 

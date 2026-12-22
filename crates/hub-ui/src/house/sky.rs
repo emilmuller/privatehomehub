@@ -3,6 +3,7 @@
 use std::f64::consts::{PI, TAU};
 
 use jiff::{Span, Timestamp, ZonedDateTime};
+use serde::{Deserialize, Serialize};
 
 use super::climate::Climate;
 use crate::region;
@@ -142,7 +143,7 @@ impl Sun {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Place {
     pub latitude: f64,
     pub longitude: f64,

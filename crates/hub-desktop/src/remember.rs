@@ -153,9 +153,13 @@ fn write(people: &[Person]) {
 }
 
 fn file() -> Option<PathBuf> {
-    let folder = match std::env::var_os("HOMEHUB_APP_DATA") {
-        Some(folder) => folder.into(),
-        None => dirs::data_local_dir()?.join("PrivateHomeHub").join("app"),
-    };
-    Some(folder.join("people.json"))
+    Some(folder()?.join("people.json"))
+}
+
+/// Where the app keeps its own files.
+pub fn folder() -> Option<PathBuf> {
+    match std::env::var_os("HOMEHUB_APP_DATA") {
+        Some(folder) => Some(folder.into()),
+        None => Some(dirs::data_local_dir()?.join("PrivateHomeHub").join("app")),
+    }
 }

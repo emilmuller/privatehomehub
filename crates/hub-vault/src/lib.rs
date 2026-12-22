@@ -107,6 +107,11 @@ impl Vault {
         Ok(Hub { name, claimed })
     }
 
+    pub async fn rename_hub(&self, name: &str) -> Result<()> {
+        sqlx::query("update hub set name = $1").bind(name).execute(&self.pool).await?;
+        Ok(())
+    }
+
     // Links
 
     /// Creates the link to set up this hub, and makes earlier ones useless. Fails once the hub is set up.

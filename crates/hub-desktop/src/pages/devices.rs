@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::{hub_details::hub_details, remember};
 
 pub const DEVICES: Section =
-    Section::new("devices", "Your devices", Icon::Devices, |_, cx| cx.new(Devices::new).into());
+    Section::new("devices", "Your devices", Icon::Devices, |_, cx| cx.new(Devices::new).into()).setting();
 
 /// Every place where the user is signed in, and a way to end it.
 pub struct Devices {

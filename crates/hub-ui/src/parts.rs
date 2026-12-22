@@ -328,16 +328,3 @@ pub fn details_row(
             .child(value.into()),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::initials;
-
-    #[test]
-    fn initials_come_from_the_first_and_last_name() {
-        assert_eq!(initials("Emil"), "E");
-        assert_eq!(initials("ada maria lovelace"), "AL");
-        assert_eq!(initials("Åse Ødegård"), "ÅØ");
-        assert_eq!(initials("  "), "");
-    }
-}

@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, Global, Task};
 use hub_client::protocol::Changed;
 
-use crate::{Account, SignedOut, let_go, online::follow};
+use crate::{Account, SignedOut, facts::TheFacts, let_go, online::follow};
 
 /// What changes on the hub, for every page that wants to stay up to date.
 pub(crate) struct News(Option<Task<()>>);
@@ -36,11 +36,13 @@ impl Account {
                 cx.update(|cx| cx.set_global(SignedOut(true)));
             }));
         });
+        TheFacts::follow(cx);
     }
 
     /// Stops listening. The rest goes when somebody else enters.
     pub fn leave(cx: &mut App) {
         cx.global::<TheNews>().0.clone().update(cx, |news, _| news.0 = None);
+        TheFacts::forget(cx);
         let_go(cx);
     }
 }

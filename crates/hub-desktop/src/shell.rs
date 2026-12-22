@@ -21,6 +21,8 @@ pub const SECTIONS: &[Section] = &[
     hub_files_ui::PHOTOS,
     hub_files_ui::FILES,
     pages::PEOPLE,
+    // Under Settings.
+    pages::YOUR_HOME,
     pages::DEVICES,
     hub_apps_ui::CONNECTED_APPS,
     pages::RESTORE_POINTS,
@@ -28,7 +30,9 @@ pub const SECTIONS: &[Section] = &[
 
 /// The inside of the hub: places to go on the left, and the one you are at on the right.
 pub struct Shell {
-    section: &'static str,
+    section: &'static Section,
+    /// Where to go back to from the settings.
+    before: &'static Section,
     page: AnyView,
     /// Counts the pages, so that each one moves into view.
     visit: usize,
@@ -52,12 +56,17 @@ impl Shell {
             }
         })
         .detach();
+        cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
         let first = &SECTIONS[0];
-        Self { section: first.id, page: (first.open)(window, cx), visit: 0, backdrop, people: remember::people() }
+        let page = (first.open)(window, cx);
+        Self { section: first, before: first, page, visit: 0, backdrop, people: remember::people() }
     }
 
-    fn open(&mut self, section: &Section, window: &mut Window, cx: &mut Context<Self>) {
-        self.section = section.id;
+    fn open(&mut self, section: &'static Section, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.section.setting {
+            self.before = self.section;
+        }
+        self.section = section;
         self.page = (section.open)(window, cx);
         self.visit += 1;
         // The house is what Home is about. Everywhere else it stays in the background.
@@ -67,14 +76,32 @@ impl Shell {
 
     fn navigation(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
+        let settings = self.section.setting;
         let items: Vec<NavItem> = SECTIONS
             .iter()
-            .filter(|section| section.is_for_me(cx))
+            .filter(|section| section.setting == settings && section.is_for_me(cx))
             .map(|section| {
                 let go = cx.listener(move |this, _, window, cx| this.open(section, window, cx));
-                NavItem::new(section.id, section.icon, section.name, go).selected(self.section == section.id)
+                NavItem::new(section.id, section.icon, section.name, go).selected(self.section.id == section.id)
             })
             .collect();
+        // The settings take the place of everything else until somebody goes back.
+        let list = if settings {
+            let back = cx.listener(|this, _, window, cx| this.open(this.before, window, cx));
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(NavItem::new("back", Icon::Back, "Settings", back))
+                .child(Navigation::new(items))
+        } else {
+            div().child(Navigation::new(items))
+        };
+        let first_setting = SECTIONS.iter().find(|section| section.setting && section.is_for_me(cx));
+        let settings = first_setting.filter(|_| !settings).map(|section| {
+            let open = cx.listener(move |this, _, window, cx| this.open(section, window, cx));
+            NavItem::new("settings", Icon::Settings, "Settings", open)
+        });
         div()
             .flex()
             .flex_col()
@@ -84,8 +111,10 @@ impl Shell {
             .px(px(12.))
             .pt(px(12.))
             .pb(px(14.))
-            .child(Navigation::new(items))
+            .child(list.rise(("list", usize::from(self.section.setting)), 0))
             .child(div().flex_1())
+            .children(settings)
+            .child(div().h(px(6.)))
             .child(self.profile(cx))
     }
 

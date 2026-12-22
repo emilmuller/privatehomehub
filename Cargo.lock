@@ -5110,6 +5110,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "jiff 1.1.1",
+ "serde",
  "sys-locale",
  "tracing",
  "windows 0.62.2",

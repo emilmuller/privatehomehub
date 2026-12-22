@@ -1,12 +1,13 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, AnyView, Context, Entity, StyleRefinement, Subscription, Task, Window, div};
-use hub_app::{Account, SignedOut, online};
+use hub_app::{Account, HomeLocation, SignedOut, online};
 use hub_ui::{
     ActiveStyle, Backdrop, Style, StyledText,
     motion::{PAGE, settle},
 };
 
 use crate::{
+    look,
     remember::{self, Person},
     shell::Shell,
     welcome::{Arrival, Welcome},
@@ -47,6 +48,7 @@ impl Desktop {
                 this.leave(Arrival::SignedOut(Some("You were signed out on this device.".into())), ready, window, cx);
             }
         }));
+        subscriptions.push(cx.observe_global::<HomeLocation>(|_, cx| look::save(cx)));
         let welcome = cx.new(|cx| Welcome::new(Arrival::Start, Task::ready(()), window, cx));
         cx.subscribe_in(&welcome, window, Self::go).detach();
         let backdrop = cx.new(|cx| Backdrop::new(false, window, cx));

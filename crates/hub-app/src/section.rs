@@ -23,17 +23,24 @@ pub struct Section {
     /// The page. It may use everything between the navigation and the edge of the window.
     pub open: Open,
     pub owner_only: bool,
+    pub setting: bool,
     pub glance: Option<Open>,
 }
 
 impl Section {
     pub const fn new(id: &'static str, name: &'static str, icon: Icon, open: Open) -> Self {
-        Self { id, name, icon, open, owner_only: false, glance: None }
+        Self { id, name, icon, open, owner_only: false, setting: false, glance: None }
     }
 
     /// Only for whoever runs the hub. The hub checks this too, so it only keeps the list tidy.
     pub const fn for_owners(mut self) -> Self {
         self.owner_only = true;
+        self
+    }
+
+    /// Something to set up once and then forget about. It is listed under Settings.
+    pub const fn setting(mut self) -> Self {
+        self.setting = true;
         self
     }
 
