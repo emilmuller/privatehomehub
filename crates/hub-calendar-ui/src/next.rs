@@ -142,23 +142,25 @@ impl Render for Next {
             div().flex_none().w(px(4.)).h(px(44.)).rounded_full().bg(Tint::of(&found.color, &style).solid)
         });
         let faces = found.iter().flat_map(|found| &found.people).take(4);
-        let faces: Vec<_> = faces.map(|name| Avatar::new(name.clone()).size(px(26.))).collect();
-        div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .children(bar)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(5.))
-                    .child(div().text_subtitle(&style).line_clamp(2).child(title))
-                    .child(div().text_caption(&style).truncate().child(text)),
-            )
-            .child(div().flex().flex_none().gap(px(4.)).children(faces))
+        let faces: Vec<_> = faces.map(|name| Avatar::new(name.clone()).size(px(22.))).collect();
+        div().flex().items_center().gap(px(12.)).children(bar).child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(5.))
+                .child(div().text_subtitle(&style).line_clamp(2).child(title))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .h(px(22.))
+                        .child(div().flex_1().min_w_0().text_caption(&style).truncate().child(text))
+                        .child(div().flex().flex_none().gap(px(3.)).children(faces)),
+                ),
+        )
     }
 }
 
