@@ -16,7 +16,7 @@ pub const HOME: Section = Section {
     name: "Home",
     icon: Icon::Home,
     owner_only: false,
-    open: |_, cx| cx.new(|cx| Home::new(cx)).into(),
+    open: |_, cx| cx.new(Home::new).into(),
 };
 
 /// Where you land: a warm welcome and how the home is doing.

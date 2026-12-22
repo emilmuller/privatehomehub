@@ -10,7 +10,7 @@ pub const DEVICES: Section = Section {
     name: "Your devices",
     icon: Icon::Devices,
     owner_only: false,
-    open: |_, cx| cx.new(|cx| Devices::new(cx)).into(),
+    open: |_, cx| cx.new(Devices::new).into(),
 };
 
 /// Every place where the user is signed in, and a way to end it.
