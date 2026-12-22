@@ -10,6 +10,7 @@ publish.workspace = true
 axum.workspace = true
 calcard.workspace = true
 hub-dates.workspace = true
+hub-dav.workspace = true
 hub-home.workspace = true
 hub-postgres.workspace = true
 hub-protocol.workspace = true

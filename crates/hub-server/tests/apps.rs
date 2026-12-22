@@ -256,3 +256,163 @@ fn vault_role(hub: &TestHub) -> sqlx::postgres::PgConnectOptions {
     let password = std::fs::read_to_string(hub.folder.path().join("secrets/database-vault")).unwrap();
     common::ai_role(hub.folder.path()).username("hub_vault").password(&password).database("vault")
 }
+
+/// A calendar program that speaks CalDAV.
+struct Program {
+    http: Client,
+    door: String,
+    username: String,
+    password: String,
+}
+
+impl Program {
+    async fn ask(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&'static str, &str)],
+        body: &str,
+    ) -> (StatusCode, String) {
+        let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
+        let mut request = self.http.request(method, format!("{}{path}", self.door)).body(body.to_owned());
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let reply = request.basic_auth(&self.username, Some(&self.password)).send().await.unwrap();
+        (reply.status(), reply.text().await.unwrap())
+    }
+
+    /// The tag of an event.
+    async fn tag(&self, path: &str) -> String {
+        let (status, text) = self.ask("PROPFIND", path, &[("depth", "0")], "").await;
+        assert_eq!(status, StatusCode::MULTI_STATUS, "{text}");
+        between(&text, "<d:getetag>", "</d:getetag>").replace("&quot;", "\"")
+    }
+}
+
+fn between(text: &str, from: &str, to: &str) -> String {
+    text.split_once(from).unwrap().1.split_once(to).unwrap().0.to_owned()
+}
+
+fn event_file(lines: &str) -> String {
+    format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n{}\r\nEND:VCALENDAR\r\n", lines.trim())
+}
+
+#[tokio::test]
+async fn a_calendar_program_changes_what_its_person_allowed() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    calendar(&emil, "Dinner with everybody", Audience::Family).await;
+    calendar(&emil, "Present for Anna", Audience::OnlyMe).await;
+    let made = emil.connect_app("Thunderbird", calendars(false)).await.unwrap();
+    let program = Program { http: http(), door: door(&hub), username: made.username, password: made.password };
+
+    // It finds the calendars from the name of the server alone.
+    let nowhere = program.http.get(format!("{}/.well-known/caldav", program.door)).send().await.unwrap();
+    assert_eq!(
+        (nowhere.status(), nowhere.headers()["location"].as_bytes()),
+        (StatusCode::MOVED_PERMANENTLY, &b"/calendars/"[..])
+    );
+    let (_, home) = program.ask("PROPFIND", "/calendars/", &[("depth", "1")], "").await;
+    assert!(
+        home.contains("Dinner with everybody") && home.contains("Birthdays") && !home.contains("Present"),
+        "{home}"
+    );
+    let shown = emil.calendars().await.unwrap();
+    let id = |name: &str| shown.iter().find(|calendar| calendar.details.name == name).unwrap().id;
+    let shared = format!("/calendars/{}", id("Dinner with everybody"));
+    let hidden = format!("/calendars/{}/", id("Present for Anna"));
+    assert_eq!(program.ask("PROPFIND", &hidden, &[], "").await.0, StatusCode::NOT_FOUND);
+
+    // Looking does not mean changing.
+    let swim = |time: &str, more: &str| {
+        event_file(&format!(
+            "BEGIN:VEVENT\r\nUID:swim@test\r\nDTSTART;TZID=Europe/Copenhagen:20270105T{time}\r\nDURATION:PT1H\r\n\
+             RRULE:FREQ=WEEKLY\r\nSUMMARY:Swimming\r\nEND:VEVENT\r\n{more}"
+        ))
+    };
+    let path = format!("{shared}/swim%20one.ics");
+    let write = async |file: &str, headers: &[(&'static str, &str)]| program.ask("PUT", &path, headers, file).await.0;
+    assert_eq!(write(&swim("160000", ""), &[]).await, StatusCode::FORBIDDEN);
+    let all = |access| Allowed { areas: [("calendar".to_owned(), access)].into(), private: false };
+    emil.change_app(made.app.id, &all(Access::Write)).await.unwrap();
+    assert_eq!(write(&swim("160000", ""), &[("if-none-match", "*")]).await, StatusCode::CREATED);
+    assert_eq!(write(&swim("160000", ""), &[("if-none-match", "*")]).await, StatusCode::PRECONDITION_FAILED);
+    let elsewhere = format!("{hidden}sneaky.ics");
+    assert_eq!(program.ask("PUT", &elsewhere, &[], &swim("160000", "")).await.0, StatusCode::NOT_FOUND);
+
+    // Everybody else sees it, and what they add stays when the program changes something else.
+    let found = async || anna.search_events("Swimming").await.unwrap();
+    let mut event = found().await.pop().unwrap();
+    event.details.color = Some("#E04F5F".into());
+    let edit = json!({ "version": event.version, "scope": "all", "details": event.details });
+    let old = program.tag(&path).await;
+    anna.change_event(event.id, &serde_json::from_value(edit).unwrap()).await.unwrap();
+    assert_eq!(write(&swim("170000", ""), &[("if-match", &old)]).await, StatusCode::PRECONDITION_FAILED);
+    let moved = "BEGIN:VEVENT\r\nUID:swim@test\r\nRECURRENCE-ID;TZID=Europe/Copenhagen:20270112T170000\r\n\
+        DTSTART;TZID=Europe/Copenhagen:20270112T190000\r\nDURATION:PT1H\r\nSUMMARY:Swimming gala\r\nEND:VEVENT";
+    let now = program.tag(&path).await;
+    assert_eq!(write(&swim("170000", moved), &[("if-match", &now)]).await, StatusCode::NO_CONTENT);
+    let events = found().await;
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(events.iter().all(|event| event.details.color.as_deref() == Some("#E04F5F")), "{events:?}");
+    assert!(events.iter().any(|one| one.id == event.id) && events.iter().any(|one| one.series.is_some()));
+
+    // It asks for a time, and for files by their address.
+    let query = |from: &str, to: &str| {
+        format!(
+            "<c:calendar-query xmlns=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><prop><getetag/>\
+             <c:calendar-data/></prop><c:filter><c:comp-filter name=\"VCALENDAR\"><c:comp-filter name=\"VEVENT\">\
+             <c:time-range start=\"{from}\" end=\"{to}\"/></c:comp-filter></c:comp-filter></c:filter>\
+             </c:calendar-query>"
+        )
+    };
+    let (_, that_day) =
+        program.ask("REPORT", &format!("{shared}/"), &[], &query("20270202T000000Z", "20270203T000000Z")).await;
+    assert!(that_day.contains("Swimming gala") && that_day.contains("BEGIN:VTIMEZONE"), "{that_day}");
+    assert!(!that_day.contains("SUMMARY:Dinner"));
+    let (_, day_after) =
+        program.ask("REPORT", &format!("{shared}/"), &[], &query("20270203T000000Z", "20270204T000000Z")).await;
+    assert!(!day_after.contains("Swimming"), "{day_after}");
+    let these = format!(
+        "<c:calendar-multiget xmlns=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><prop><c:calendar-data/></prop>\
+         <href>{path}</href><href>{shared}/gone.ics</href></c:calendar-multiget>"
+    );
+    let (_, these) = program.ask("REPORT", &format!("{shared}/"), &[], &these).await;
+    assert!(these.contains("Swimming gala") && these.contains("404 Not Found"), "{these}");
+
+    // Taking it back out of the series, then all of it.
+    assert_eq!(write(&swim("170000", ""), &[]).await, StatusCode::NO_CONTENT);
+    assert_eq!(found().await.len(), 1);
+    assert_eq!(write("BEGIN:VCALENDAR\r\nEND:VCALENDAR", &[]).await, StatusCode::FORBIDDEN);
+    let (status, _) = program.ask("DELETE", &path, &[("if-match", &program.tag(&path).await)], "").await;
+    assert_eq!((status, found().await.len()), (StatusCode::NO_CONTENT, 0));
+    assert_eq!(program.ask("DELETE", &format!("{shared}/"), &[], "").await.0, StatusCode::FORBIDDEN);
+}
+
+/// Programs do not know what a full moon is. They get dates, and sending those back changes nothing.
+#[tokio::test]
+async fn days_without_a_pattern_survive_other_programs() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let made =
+        emil.connect_app("DAVx5", Allowed { areas: [("calendar".to_owned(), Access::Write)].into(), private: true });
+    let made = made.await.unwrap();
+    let program = Program { http: http(), door: door(&hub), username: made.username, password: made.password };
+    let calendar = emil.calendars().await.unwrap().into_iter().find(|one| one.details.name == "Personal").unwrap();
+    let details = json!({
+        "calendar": calendar.id, "title": "Walk", "repeat": {"type": "days", "days": {"anchor": {"type": "moon", "phase": "full"}}},
+        "when": {"type": "times", "start": "2027-01-22T19:00:00", "end": "2027-01-22T20:00:00", "time_zone": "Europe/Copenhagen"},
+    });
+    let event = emil.add_event(&serde_json::from_value(details).unwrap()).await.unwrap();
+    let path = format!("/calendars/{}/{}.ics", calendar.id, event.id);
+    let (_, file) = program.ask("GET", &path, &[], "").await;
+    let without_ours: Vec<_> =
+        file.replace("\r\n ", "").split("\r\n").filter(|line| !line.starts_with("X-")).map(str::to_owned).collect();
+    let file = without_ours.join("\r\n").replace("SUMMARY:Walk", "SUMMARY:Long walk");
+    assert!(file.contains("RDATE") && !file.contains("PRIVATEHOMEHUB"), "{file}");
+    assert_eq!(program.ask("PUT", &path, &[], &file).await.0, StatusCode::NO_CONTENT);
+    let events = emil.search_events("walk").await.unwrap();
+    assert_eq!((events.len(), events[0].details.title.as_str()), (1, "Long walk"));
+    assert_eq!((events[0].id, &events[0].details.repeat), (event.id, &event.details.repeat));
+}

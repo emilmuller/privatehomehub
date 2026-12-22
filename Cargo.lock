@@ -4759,6 +4759,7 @@ dependencies = [
  "axum",
  "calcard",
  "hub-dates",
+ "hub-dav",
  "hub-home",
  "hub-postgres",
  "hub-protocol",
@@ -4857,6 +4858,15 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "hub-dav"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "percent-encoding",
+ "roxmltree",
 ]
 
 [[package]]

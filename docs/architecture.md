@@ -50,6 +50,7 @@ flowchart LR
 | `hub-blobs` | Where files are kept: main storage, second copies, archives, and what they cost |
 | `hub-files` | Folders, photos, albums, tags, uploads and previews, and who may see them |
 | `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading dates in plain English. No I/O. |
+| `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
 | `hub-backup` | Copies the whole hub to other places, repairs damaged files from them, and brings a hub back |
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
@@ -77,7 +78,7 @@ People should be able to use the app they like best, so every feature asks itsel
 - an `Area`, a constant with an id, a name and what an app can do there. Add it to `AREAS` in `hub-server/src/app.rs`, and people can allow it.
 - an `outside_router`, which `outside` in the same file merges. Its handlers take `OutsideApp`, and call `app.may(AREA.read())?` or `app.may(AREA.write())?` to find out who the person is. There is no other way to find out, so the check cannot be forgotten.
 
-If the `AppUser` you get has `private` set to false, treat everything only that person can see as if it did not exist. `hub-calendar` has the smallest example, `feed`.
+If the `AppUser` you get has `private` set to false, treat everything only that person can see as if it did not exist. `hub-calendar/src/dav.rs` is an example: one address, `/calendar.ics`, is a file for programs that only read, and leads the ones that speak CalDAV to calendars they can change. `hub-dav` has the WebDAV that contacts and files need too.
 
 If the standard can tell an app that something changed, use `live.listen(user_id)` with the id from `AppUser`. It hears every topic that person may know of, so pass on only the ones that belong to the area, and nothing private unless `private` is set.
 
@@ -139,6 +140,8 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 ## Calendar
 
 **Where events are.** Family calendars live in `home`, the calendars only you can see in your own private database. Both have the same tables, and `hub-calendar` opens exactly those two for whoever asks. An event or calendar of somebody else answers like one that does not exist. Moving an event between the two adds it in one database before it leaves the other, so an interruption can only leave it twice.
+
+**Other calendar programs** use CalDAV. For them an event and all changed occurrences of it are one file (`items`). What a file cannot say, such as who is linked to it, stays when a program sends one back. A repeat no program knows, such as every full moon, travels as a list of dates, and is recognised when it returns. Calendars that fill themselves can only be read, and combined ones are left out because everything in them would show twice.
 
 **What a calendar contains** is its `content`:
 

@@ -41,6 +41,7 @@ const NEEDED: &[Part] = &[
     ("events", "status", "text"),
     ("events", "reminders", "ARRAY"),
     ("events", "uid", "text"),
+    ("events", "file", "text"),
     ("events", "created_by", "uuid"),
     ("events", "version", "bigint"),
     ("people", "birthday", "date"),
@@ -82,6 +83,8 @@ pub struct Row {
     pub status: EventStatus,
     pub reminders: Vec<i32>,
     pub uid: Option<String>,
+    /// What a calendar program that added this calls it.
+    pub file: Option<String>,
     pub created_by: Option<Uuid>,
     pub version: i64,
     pub updated_at: Timestamp,
@@ -110,6 +113,7 @@ impl Row {
             status: EventStatus::Confirmed,
             reminders: vec![],
             uid: None,
+            file: None,
             created_by,
             version: 1,
             updated_at: Timestamp::now(),
@@ -543,9 +547,9 @@ async fn insert(tx: &mut PgConnection, row: &Row) -> Result<()> {
     add_entity(tx, row.id, "event", &row.title).await?;
     sqlx::query(
         "insert into events (id, calendar_id, starts, ends, time_zone, end_time_zone, repeat, skipped, series_id,
-             original, location, notes, color, busy, status, reminders, uid, created_by, version)
+             original, location, notes, color, busy, status, reminders, uid, file, created_by, version)
          select id, calendar_id, starts, ends, time_zone, end_time_zone, nullif(repeat, 'null'), skipped, series_id,
-             original, location, notes, color, busy, status, reminders, uid, created_by, version
+             original, location, notes, color, busy, status, reminders, uid, file, created_by, version
          from jsonb_populate_record(null::events, $1)",
     )
     .bind(Json(row))
@@ -559,7 +563,7 @@ async fn update(tx: &mut PgConnection, row: &Row) -> Result<()> {
         "update events e set calendar_id = r.calendar_id, starts = r.starts, ends = r.ends, time_zone = r.time_zone,
              end_time_zone = r.end_time_zone, repeat = nullif(r.repeat, 'null'), skipped = r.skipped,
              series_id = r.series_id, original = r.original, location = r.location, notes = r.notes, color = r.color,
-             busy = r.busy, status = r.status, reminders = r.reminders, uid = r.uid
+             busy = r.busy, status = r.status, reminders = r.reminders, uid = r.uid, file = r.file
          from jsonb_populate_record(null::events, $1) r
          where e.id = r.id and e.version = r.version",
     )

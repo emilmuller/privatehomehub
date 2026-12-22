@@ -13,6 +13,7 @@ hub-protocol = { path = "crates/hub-protocol" }
 hub-calendar = { path = "crates/hub-calendar" }
 hub-calendar-ui = { path = "crates/hub-calendar-ui" }
 hub-dates = { path = "crates/hub-dates" }
+hub-dav = { path = "crates/hub-dav" }
 hub-crypto = { path = "crates/hub-crypto" }
 hub-tls = { path = "crates/hub-tls" }
 hub-postgres = { path = "crates/hub-postgres" }
@@ -60,6 +61,7 @@ gethostname = "1.1.0"
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
 http = "1.4"
 htmd = "0.8.1"
+roxmltree = "0.21.3"
 rquickjs = "0.15.0"
 schemars = { version = "1.2.3", features = ["uuid1"] }
 if-addrs = "0.16.0"
@@ -95,7 +97,7 @@ tower-http = { version = "0.7.1", features = ["trace", "timeout"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 unicode-normalization = "0.1"
-uuid = { version = "1.29.3", features = ["v4", "v7", "serde"] }
+uuid = { version = "1.29.3", features = ["v4", "v7", "v8", "serde"] }
 windows = { version = "0.62.2", features = ["Foundation_Collections", "Globalization", "System_UserProfile", "UI_ViewManagement"] }
 zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
 zxcvbn = "3.1.2"
