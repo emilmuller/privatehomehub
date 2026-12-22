@@ -34,7 +34,9 @@ pub use glass::glass;
 pub use house::{Backdrop, Place};
 pub use icon::{Assets, Icon, logo};
 pub use page::{PAGE_WIDTH, page, row};
-pub use parts::{Avatar, Card, NavItem, Navigation, Notice, Tile, Tone, details_row, progress_ring, progress_ring_on};
+pub use parts::{
+    Avatar, Card, NavItem, Navigation, Notice, Tile, Tone, colors_of, details_row, progress_ring, progress_ring_on,
+};
 pub use region::{Region, region};
 pub use style::{ActiveStyle, Appearance, Colors, Metrics, Platform, Style, StyledText, outlook, set_place};
 pub use window::{TitleBar, app_window_options};

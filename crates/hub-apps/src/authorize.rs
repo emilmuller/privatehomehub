@@ -6,7 +6,7 @@ use axum::{
     extract::{FromRef, Path, Query, State},
     http::{
         HeaderName, StatusCode,
-        header::{CONTENT_SECURITY_POLICY, LOCATION, REFERRER_POLICY},
+        header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, LOCATION, REFERRER_POLICY},
     },
     response::{Html, IntoResponse, Response},
     routing::get,
@@ -24,7 +24,10 @@ where
     S: Clone + Send + Sync + 'static,
     Apps: FromRef<S>,
 {
-    Router::new().route("/oauth/authorize", get(ask)).route("/oauth/waiting/{page}", get(waiting))
+    Router::new()
+        .route("/oauth/authorize", get(ask))
+        .route("/oauth/waiting/{page}", get(waiting))
+        .route("/oauth/fonts/{name}", get(font))
 }
 
 /// The query as pairs, because some of it may be there more than once.
@@ -143,7 +146,7 @@ fn show_code(hub: &str, name: &str, website: &str, code: &str, page: &str) -> Re
     );
     let policy = format!(
         "default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; connect-src 'self'; \
-         base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+         font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     );
     (headers(policy), Html(html)).into_response()
 }
@@ -152,12 +155,25 @@ fn show_code(hub: &str, name: &str, website: &str, code: &str, page: &str) -> Re
 fn stop(words: &str) -> Response {
     let nonce = new_secret();
     let html = fill(include_str!("stop.html"), &[("nonce", &nonce), ("words", words)]);
-    let policy = format!("default-src 'none'; style-src 'nonce-{nonce}'; base-uri 'none'; frame-ancestors 'none'");
+    let policy = format!(
+        "default-src 'none'; style-src 'nonce-{nonce}'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+    );
     (StatusCode::BAD_REQUEST, headers(policy), Html(html)).into_response()
 }
 
 fn headers(policy: String) -> [(HeaderName, String); 2] {
     [(CONTENT_SECURITY_POLICY, policy), (REFERRER_POLICY, "no-referrer".into())]
+}
+
+/// The fonts of our own apps, so that these pages look like they belong to them.
+async fn font(Path(name): Path<String>) -> Response {
+    let font: &'static [u8] = match name.as_str() {
+        "text" => include_bytes!("../../hub-ui/fonts/Onest-Regular.ttf"),
+        "strong" => include_bytes!("../../hub-ui/fonts/Onest-SemiBold.ttf"),
+        "title" => include_bytes!("../../hub-ui/fonts/Fraunces-Regular.ttf"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(CONTENT_TYPE, "font/ttf"), (CACHE_CONTROL, "public, max-age=86400")], font).into_response()
 }
 
 /// Replaces `{{name}}` by its value, as text and never as HTML.

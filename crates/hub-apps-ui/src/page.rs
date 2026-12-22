@@ -11,10 +11,11 @@ use hub_client::{
         apps::{AreaInfo, ConnectedApp, ConnectedApps},
     },
 };
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, page};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, glass};
 use uuid::Uuid;
 
 use crate::{
+    constellation::{HEIGHT, constellation},
     decide::{About, Decide},
     look::{permissions, tile},
 };
@@ -138,45 +139,40 @@ impl Page {
     fn connect(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let ready = self.connected.ready().is_some();
         let has_code = self.has_code(cx);
-        let code = way(Icon::Sparkle, "It shows you a code", "Newer apps and AI assistants open a page with one.", cx)
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(10.))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Field::new(&self.code, "Code").error(self.wrong_code.clone()).disabled(self.looking),
-                        ),
-                    )
-                    .child(
-                        // In line with the field, which has its label above it.
-                        div().pt(px(26.)).child(
-                            Button::new("look", "Continue")
-                                .primary()
-                                .large()
-                                .busy(self.looking)
-                                .disabled(!has_code || !ready)
-                                .on_click(cx.listener(|this, _, window, cx| this.look(window, cx))),
-                        ),
+        let code = way(Icon::Sparkle, "The app shows a code", "As newer apps and AI assistants do.", cx).child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Field::new(&self.code, "Code").error(self.wrong_code.clone()).disabled(self.looking)),
+                )
+                .child(
+                    // In line with the field, which has its label above it.
+                    div().pt(px(26.)).child(
+                        Button::new("look", "Continue")
+                            .primary()
+                            .large()
+                            .busy(self.looking)
+                            .disabled(!has_code || !ready)
+                            .on_click(cx.listener(|this, _, window, cx| this.look(window, cx))),
                     ),
-            );
-        let password = way(
-            Icon::Key,
-            "It asks for a password",
-            "Calendar programs and most others. Each gets one of its own.",
-            cx,
-        )
-        .child(div().flex_1())
-        .child(
-            div().flex().child(
-                Button::new("new", "Make a password")
-                    .icon(Icon::Add)
-                    .large()
-                    .disabled(!ready)
-                    .on_click(cx.listener(|this, _, window, cx| this.decide(About::New, window, cx))),
-            ),
+                ),
         );
+        let password = way(Icon::Key, "The app asks for a password", "As calendar programs and most others do.", cx)
+            .child(div().flex_1())
+            .child(
+                div().flex().child(
+                    Button::new("new", "Make a password")
+                        .icon(Icon::Add)
+                        .large()
+                        .disabled(!ready)
+                        .on_click(cx.listener(|this, _, window, cx| this.decide(About::New, window, cx))),
+                ),
+            );
         div().flex().flex_wrap().gap(px(16.)).child(code).child(password)
     }
 
@@ -184,7 +180,7 @@ impl Page {
         &self,
         app: &ConnectedApp,
         areas: &[AreaInfo],
-        first: bool,
+        (first, last): (bool, bool),
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let style = cx.style();
@@ -233,7 +229,12 @@ impl Page {
             .gap(px(16.))
             .p(px(16.))
             .when(!first, |this| this.border_t_1().border_color(style.colors.divider))
-            .when(asking, |this| this.bg(style.colors.subtle_hover))
+            .when(asking, |this| {
+                let radius = style.metrics.card_radius;
+                this.bg(style.colors.critical_background)
+                    .when(first, |this| this.rounded_t(radius))
+                    .when(last, |this| this.rounded_b(radius))
+            })
             .child(tile(&app.name, px(44.), cx))
             .child(
                 div()
@@ -243,7 +244,7 @@ impl Page {
                     .min_w_0()
                     .child(div().text_strong(&style).truncate().child(title))
                     .child(div().text_caption(&style).child(text))
-                    .when(!asking, |this| this.child(div().pt(px(8.)).child(permissions(&app.allowed, areas, cx)))),
+                    .child(div().pt(px(8.)).child(permissions(&app.allowed, areas, cx))),
             )
             .children(buttons)
     }
@@ -251,15 +252,13 @@ impl Page {
     fn list(&self, connected: &ConnectedApps, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let style = cx.style();
         if connected.apps.is_empty() {
-            let examples = ["Thunderbird", "Outlook", "Claude", "Apple Calendar"];
             return div()
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(6.))
-                .py(px(44.))
-                .child(div().flex().gap(px(10.)).pb(px(12.)).children(examples.map(|name| tile(name, px(40.), cx))))
-                .child(div().text_subtitle(&style).child("Keep the apps you like"))
+                .gap(px(4.))
+                .py(px(32.))
+                .child(div().text_subtitle(&style).child("Nothing connected yet"))
                 .child(
                     div()
                         .text_body(&style)
@@ -270,7 +269,7 @@ impl Page {
         }
         let mut card = Card::new().flush();
         for (index, app) in connected.apps.iter().enumerate() {
-            card = card.child(self.app(app, &connected.areas, index == 0, cx));
+            card = card.child(self.app(app, &connected.areas, (index == 0, index + 1 == connected.apps.len()), cx));
         }
         div()
             .flex()
@@ -292,10 +291,9 @@ fn way(icon: Icon, title: &'static str, text: &'static str, cx: &Context<Page>) 
         .min_w(px(320.))
         .gap(px(18.))
         .p(px(20.))
+        .relative()
         .rounded(style.metrics.card_radius)
-        .border_1()
-        .border_color(style.colors.card_border)
-        .bg(style.colors.card)
+        .child(glass(style.metrics.card_radius))
         .child(
             div()
                 .flex()
@@ -308,7 +306,7 @@ fn way(icon: Icon, title: &'static str, text: &'static str, cx: &Context<Page>) 
                         .justify_center()
                         .size(px(40.))
                         .rounded(px(11.))
-                        .bg(style.colors.info_background)
+                        .bg(style.colors.glow)
                         .child(icon.size(px(20.)).text_color(style.colors.accent_text)),
                 )
                 .child(
@@ -330,14 +328,35 @@ impl Render for Page {
             Loaded::Ready(connected) => self.list(connected, cx),
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
-        let text =
-            "Use your hub from the apps you already like. Each one works for you alone, and only gets what you allow.";
-        page("apps", "Connected apps", text, cx).child(
+        let text = "They work for you alone, and get only what you allow.";
+        let style = cx.style();
+        let known = self.connected.ready().map(|connected| connected.apps.as_slice());
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .h(px(HEIGHT))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(px(400.))
+                    .gap(px(8.))
+                    .child(div().text_title(&style).child("Connected apps"))
+                    .child(
+                        div().text_body(&style).text_size(px(15.)).text_color(style.colors.text_secondary).child(text),
+                    ),
+            )
+            .child(constellation(known, cx));
+        div().id("apps").size_full().overflow_y_scroll().px(px(32.)).pb(px(48.)).child(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(24.))
                 .max_w(PAGE_WIDTH)
+                .child(header)
                 .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
                 .child(self.connect(cx))
                 .child(list),

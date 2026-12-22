@@ -300,7 +300,11 @@ impl Decide {
         if paths.is_empty() {
             fields.push(("Address".to_owned(), hub.clone()));
         }
-        fields.extend(paths.into_iter().map(|(name, path)| (format!("{name} address"), format!("{hub}{path}"))));
+        let single = paths.len() == 1;
+        fields.extend(paths.into_iter().map(|(name, path)| {
+            let label = if single { "Address".to_owned() } else { format!("Address for {}", name.to_lowercase()) };
+            (label, format!("{hub}{path}"))
+        }));
         fields.push(("Username".into(), made.username.clone()));
         fields.push(("Password".into(), made.password.clone()));
         let rows = fields.into_iter().enumerate().map(|(index, (label, value))| {
@@ -361,7 +365,7 @@ fn frame(cx: &App) -> gpui_kit::Div {
         .flex_col()
         .rounded(style.metrics.card_radius)
         .border_1()
-        .border_color(style.colors.card_border)
+        .border_color(style.colors.divider)
         .bg(style.colors.card)
 }
 

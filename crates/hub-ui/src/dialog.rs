@@ -32,7 +32,7 @@ pub fn open_dialog(
             .p(px(26.))
             // Enter belongs to the view, which knows what is filled in and what comes next. It would close this otherwise.
             .on_ok(|_, _, _| false)
-            .title(gpui_kit::div().text_subtitle(&style).child(title.clone()))
+            .title(gpui_kit::div().pb(px(10.)).text_subtitle(&style).child(title.clone()))
             .child(view.clone())
     });
 }

@@ -4,17 +4,15 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClipboardItem, ElementId, FontWeight, Hsla, Pixels, SharedString, Window, div, linear_color_stop,
+    App, BoxShadow, ClipboardItem, ElementId, FontWeight, Pixels, SharedString, Window, div, linear_color_stop,
     linear_gradient, px, white,
 };
 use hub_client::protocol::apps::{Access, Allowed, AreaInfo};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, colors_of};
 
 /// An app as a rounded tile with its first letter. The same name always gets the same colour.
 pub fn tile(name: &str, size: Pixels, cx: &App) -> impl IntoElement + use<> {
-    let number = name.to_lowercase().chars().fold(11_u32, |hash, c| hash.wrapping_mul(33).wrapping_add(c as u32));
-    let hue = (number % 360) as f32 / 360.0;
-    let shade = |turn: f32, lightness| Hsla { h: (hue + turn).fract(), s: 0.58, l: lightness, a: 1.0 };
+    let (light, deep) = colors_of(name);
     let letter: String = name.chars().find(|c| c.is_alphanumeric()).into_iter().flat_map(char::to_uppercase).collect();
     div()
         .flex()
@@ -23,8 +21,9 @@ pub fn tile(name: &str, size: Pixels, cx: &App) -> impl IntoElement + use<> {
         .justify_center()
         .size(size)
         .rounded(size * 0.26)
-        .bg(linear_gradient(160., linear_color_stop(shade(0., 0.6), 0.), linear_color_stop(shade(0.08, 0.44), 1.)))
-        .font_family(cx.style().display_font.clone())
+        .bg(linear_gradient(150., linear_color_stop(light, 0.), linear_color_stop(deep, 1.)))
+        .shadow(vec![BoxShadow::new(px(0.), px(1.), white().opacity(0.35)).inset()])
+        .font_family(cx.style().text_font.clone())
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(size * 0.48)
         .line_height(size)

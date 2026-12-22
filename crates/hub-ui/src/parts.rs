@@ -211,8 +211,7 @@ impl Avatar {
 impl RenderOnce for Avatar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
-        let (light, deep) = PORTRAITS[portrait(&self.name)];
-        let paint = |color: u32| Hsla::from(rgb(color));
+        let (light, deep) = colors_of(&self.name);
         div()
             .flex()
             .flex_none()
@@ -220,7 +219,7 @@ impl RenderOnce for Avatar {
             .justify_center()
             .size(self.size)
             .rounded_full()
-            .bg(linear_gradient(145., linear_color_stop(paint(light), 0.), linear_color_stop(paint(deep), 1.)))
+            .bg(linear_gradient(145., linear_color_stop(light, 0.), linear_color_stop(deep, 1.)))
             .shadow(vec![BoxShadow::new(px(0.), px(1.), gpui_kit::white().opacity(0.35)).inset()])
             .font_family(style.text_font.clone())
             .text_size(self.size * 0.38)
@@ -246,6 +245,12 @@ const PORTRAITS: [(u32, u32); 12] = [
     (0xe3a6dc, 0x9a4e9d),
     (0xa7b4c9, 0x56678a),
 ];
+
+/// The two colours that stand for a name, light and deep. The same name always gets the same ones.
+pub fn colors_of(name: &str) -> (Hsla, Hsla) {
+    let (light, deep) = PORTRAITS[portrait(name)];
+    (rgb(light).into(), rgb(deep).into())
+}
 
 fn portrait(name: &str) -> usize {
     // FNV-1a, because it spreads short names well.

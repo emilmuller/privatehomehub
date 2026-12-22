@@ -5,9 +5,20 @@
 <meta name="color-scheme" content="light dark">
 <title>This app cannot be connected</title>
 <style nonce="{{nonce}}">
-  body { min-height: 100vh; margin: 0; display: grid; place-items: center; font: 16px/1.5 system-ui, "Segoe UI", sans-serif; }
-  main { max-width: 440px; padding: 32px; }
-  h1 { font-size: 24px; line-height: 1.25; margin: 0 0 8px; }
+  @font-face { font-family: Onest; src: url(/oauth/fonts/text); }
+  @font-face { font-family: Fraunces; src: url(/oauth/fonts/title); }
+  :root { --text: #1d2440; --card: #ffffffa6; --edge: #ffffffc7; --sky: linear-gradient(#83b2e6, #b9d7f2 52%, #f0e4d6); }
+  @media (prefers-color-scheme: dark) {
+    :root { --text: #f4f1ea; --card: #2a316066; --edge: #ffffff17; --sky: linear-gradient(#070b20, #121a3c 55%, #2b2a4c); }
+  }
+  * { box-sizing: border-box; }
+  body {
+    min-height: 100vh; margin: 0; padding: 24px; display: grid; place-items: center; color: var(--text);
+    font: 16px/1.5 Onest, system-ui, sans-serif; background: var(--sky) fixed;
+  }
+  main { max-width: 456px; padding: 32px; border: 1px solid var(--edge); border-radius: 24px; background: var(--card); }
+  h1 { font: 30px/1.16 Fraunces, serif; margin: 0 0 10px; text-wrap: balance; }
+  p { margin: 0; }
 </style>
 <main>
   <h1>This app cannot be connected</h1>

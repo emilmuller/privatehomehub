@@ -5,22 +5,28 @@
 <meta name="color-scheme" content="light dark">
 <title>Connect {{name}}</title>
 <style nonce="{{nonce}}">
+  /* The colours and fonts of the app, from hub-ui. */
+  @font-face { font-family: Onest; font-weight: 400; src: url(/oauth/fonts/text); }
+  @font-face { font-family: Onest; font-weight: 600; src: url(/oauth/fonts/strong); }
+  @font-face { font-family: Fraunces; src: url(/oauth/fonts/title); }
   :root {
-    --text: #1d2233; --quiet: #5a6178; --card: #ffffffd9; --edge: #ffffffb3; --line: #1d223317; --accent: #2f6fde;
-    --cell: #ffffff; --sky: linear-gradient(#8fbcf0, #c9def6 52%, #fbe6d3 84%); --far: #a9c3dd; --mid: #7fa6b5; --near: #4f7f86;
-    --wall: #fdf6ec; --roof: #b4553f; --window: #ffd98a; --stars: 0;
+    --text: #1d2440; --quiet: #1d2440bd; --card: #ffffffa6; --edge: #ffffffc7; --line: #28285017; --accent: #ffb547;
+    --cell: #ffffffb3; --cell-edge: #e09a3a61; --code: #1d2440; --shade: #283c6e38; --warm: #964a08; --step: #ffe0a8d1;
+    --sky: linear-gradient(#83b2e6, #b9d7f2 52%, #f0e4d6 84%); --far: #b3c4c4; --mid: #94a98a; --near: #7d8e58;
+    --wall: #7f9da0; --trim: #fdf1e2; --roof: #6e4639; --window: #ffc761; --stars: 0;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --text: #f3f4fb; --quiet: #aab0c8; --card: #1a1f35cc; --edge: #ffffff1f; --line: #ffffff17; --accent: #8db8ff;
-      --cell: #ffffff12; --sky: linear-gradient(#0b1030, #202655 55%, #59426f 88%); --far: #2b2f59; --mid: #1d2246; --near: #111531;
-      --wall: #39406b; --roof: #23284e; --window: #ffcf73; --stars: 1;
+      --text: #f4f1ea; --quiet: #ece8f5b8; --card: #2a316066; --edge: #ffffff17; --line: #ffffff14; --accent: #ffc873;
+      --cell: #ffc46e2b; --cell-edge: #ffcd823d; --code: #ffce85; --shade: #03061a80; --warm: #ffce85; --step: #ffc46e2b;
+      --sky: linear-gradient(#070b20, #121a3c 55%, #2b2a4c 88%); --far: #1c2444; --mid: #151d38; --near: #10182c;
+      --wall: #2c3b52; --trim: #6b6a7c; --roof: #221d2e; --window: #ffc873; --stars: 1;
     }
   }
   * { box-sizing: border-box; margin: 0; }
   body {
     min-height: 100vh; display: grid; place-items: center; padding: 24px 24px 15vh; overflow-x: hidden;
-    font: 16px/1.5 "Segoe UI Variable Text", system-ui, "Segoe UI", sans-serif; color: var(--text); background: var(--sky) fixed;
+    font: 16px/1.5 Onest, system-ui, sans-serif; color: var(--text); background: var(--sky) fixed;
   }
   .scene { position: fixed; z-index: -1; inset: auto 0 0; width: 100%; height: 42vh; min-height: 240px; }
   .stars { position: fixed; z-index: -1; inset: 0; width: 100%; height: 70vh; opacity: var(--stars); fill: #fff; }
@@ -29,24 +35,24 @@
   main {
     width: 100%; max-width: 456px; padding: 34px 32px 24px; border-radius: 24px; border: 1px solid var(--edge);
     background: var(--card); backdrop-filter: blur(28px) saturate(1.5);
-    box-shadow: 0 1px 2px #0b103014, 0 24px 64px #0b103038; animation: arrive .28s cubic-bezier(.2, .8, .2, 1);
+    box-shadow: inset 0 1px var(--edge), 0 24px 64px var(--shade); animation: arrive .28s cubic-bezier(.2, .8, .2, 1);
   }
   @keyframes arrive { from { opacity: 0; transform: translateY(12px) scale(.985); } }
-  h1 { font-size: 26px; line-height: 1.22; font-weight: 650; letter-spacing: -.018em; overflow-wrap: anywhere; text-wrap: balance; }
+  h1 { font: 32px/1.16 Fraunces, serif; letter-spacing: -.01em; overflow-wrap: anywhere; text-wrap: balance; }
   .quiet { color: var(--quiet); font-size: 14px; }
   h1 + .quiet { margin-top: 6px; }
   output { display: flex; justify-content: center; align-items: center; gap: 6px; margin: 28px 0; user-select: all; }
   output b {
-    flex: 1; max-width: 42px; height: 54px; border-radius: 11px; border: 1px solid var(--line); background: var(--cell);
-    box-shadow: 0 1px 2px #0b10300f; text-align: center;
+    flex: 1; max-width: 42px; height: 54px; border-radius: 11px; border: 1px solid var(--cell-edge); background: var(--cell);
+    color: var(--code); text-align: center;
     font: 600 25px/52px "Cascadia Mono", "SF Mono", ui-monospace, monospace;
   }
   output span { width: 8px; text-align: center; color: var(--quiet); }
   ol { padding: 0; list-style: none; counter-reset: step; }
   li { display: flex; gap: 12px; counter-increment: step; }
   li::before {
-    content: counter(step); flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--line);
-    color: var(--quiet); font-size: 13px; font-weight: 600; line-height: 24px; text-align: center;
+    content: counter(step); flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--step);
+    color: var(--warm); font-size: 13px; font-weight: 600; line-height: 24px; text-align: center;
   }
   li + li { margin-top: 10px; }
   footer { display: flex; gap: 10px; align-items: center; margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line); }
@@ -64,7 +70,7 @@
   <path fill="var(--mid)" d="M0 290c200-80 420-60 620-10s380 40 560-20 300-30 420 0v160H0z"/>
   <path fill="var(--near)" d="M0 350c260-60 520-40 800-10s540 10 800-30v110H0z"/>
   <g transform="translate(1130 238)">
-    <path fill="var(--wall)" d="M0 40h112v62H0z"/><path fill="var(--roof)" d="M-12 42 56-8l68 50zM84-10h14v28L84 8z"/>
+    <path fill="var(--wall)" stroke="var(--trim)" stroke-width="3" d="M0 40h112v62H0z"/><path fill="var(--roof)" d="M-12 42 56-8l68 50zM84-10h14v28L84 8z"/>
     <g class="glow" fill="var(--window)"><rect x="16" y="56" width="22" height="22" rx="2"/><rect x="74" y="56" width="22" height="22" rx="2"/></g>
     <rect x="47" y="62" width="18" height="40" rx="2" fill="var(--roof)"/>
   </g>
