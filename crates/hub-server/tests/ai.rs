@@ -12,9 +12,13 @@ use common::{TestHub, family, owner};
 use futures::{Stream, StreamExt};
 use hub_client::{
     Ai, Session,
-    protocol::ai::{
-        AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, Content, ConversationDetails,
-        ConversationKind, ConversationState, EntryBody, NewConversation, NewMessage, PageGoBack, PageName, WaitsFor,
+    protocol::{
+        ai::{
+            AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, Content, ConversationDetails,
+            ConversationKind, ConversationState, EntryBody, NewConversation, NewMessage, PageGoBack, PageName,
+            WaitsFor,
+        },
+        apps::{Access, Allowed},
     },
 };
 use serde_json::{Value, json};
@@ -706,4 +710,131 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
     hear(&room, "When is the dentist?").await;
     let last = model.seen.lock().unwrap().last().unwrap().to_string();
     assert!(!last.contains("note the party"), "{last}");
+}
+
+/// Another AI app, which speaks the Model Context Protocol as it is since July 2026.
+struct OtherApp {
+    http: reqwest::Client,
+    address: String,
+    password: String,
+}
+
+impl OtherApp {
+    async fn new(hub: &TestHub, person: &Session, access: Access, private: bool) -> Self {
+        let allowed = Allowed { areas: [("ai".to_owned(), access)].into(), private };
+        let made = person.connect_app("Another AI", allowed).await.unwrap();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        Self { http, address: format!("http://{}/mcp", hub.running.apps_address), password: made.password }
+    }
+
+    async fn ask(&self, method: &str, mut params: Value) -> Value {
+        let version = "2026-07-28";
+        params["_meta"] = json!({
+            "io.modelcontextprotocol/protocolVersion": version,
+            "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" },
+            "io.modelcontextprotocol/clientCapabilities": {}
+        });
+        let mut request = self
+            .http
+            .post(&self.address)
+            .bearer_auth(&self.password)
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-protocol-version", version)
+            .header("mcp-method", method);
+        if let Some(name) = params["name"].as_str() {
+            request = request.header("mcp-name", name);
+        }
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        let text = request.json(&body).send().await.unwrap().text().await.unwrap();
+        // The answer comes as the last event of a short stream.
+        let data = text.lines().filter_map(|line| line.strip_prefix("data:")).rfind(|data| !data.trim().is_empty());
+        let answer: Value = serde_json::from_str(data.unwrap_or(&text)).unwrap_or_else(|_| panic!("{text}"));
+        assert!(answer.get("error").is_none(), "{answer}");
+        answer["result"].clone()
+    }
+
+    async fn tools(&self) -> Vec<String> {
+        let list = self.ask("tools/list", json!({})).await;
+        list["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap().into()).collect()
+    }
+
+    /// What a tool says, and whether it failed.
+    async fn call(&self, name: &str, input: Value) -> (String, bool) {
+        let result = self.ask("tools/call", json!({ "name": name, "arguments": input })).await;
+        (result["content"][0]["text"].as_str().unwrap().into(), result["isError"] == true)
+    }
+}
+
+#[tokio::test]
+async fn other_ai_apps_use_the_hub_as_far_as_their_person_allows() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last_is_result() {
+        false if seen.last().contains("which day") => {
+            call("ask_person", json!({ "question": "Which day suits you?", "options": ["Monday", "Tuesday"] }))
+        }
+        false => call("query", json!({ "database": "private", "sql": "select secret from diary" })),
+        true => say(&format!("I found {}", seen.last())),
+    })
+    .await;
+
+    let full = OtherApp::new(&hub, &emil, Access::Write, true).await;
+    let about = full.ask("server/discover", json!({})).await;
+    assert!(about["instructions"].as_str().unwrap().contains("ask_hub_ai"), "{about}");
+    let make = |database: &str, table: &str, text: &str| {
+        let make = format!("create table {table} as select '{text}' as secret");
+        let comment = format!("comment on table {table} is 'A test'");
+        json!({ "database": database, "summary": "Test", "statements": [make, comment] })
+    };
+    for input in [make("private", "diary", "a present for Anna"), make("home", "shopping", "milk")] {
+        let (text, failed) = full.call("change_data", input).await;
+        assert!(!failed, "{text}");
+    }
+    assert!(!full.call("remember", json!({ "text": "Likes short answers", "private": true })).await.1);
+    assert!(full.call("recall", json!({ "query": "short answers" })).await.0.contains("Likes short answers"));
+
+    // The hub's own AI does the work and answers here, and its conversation is in the hub's app as well.
+    let (text, failed) = full.call("ask_hub_ai", json!({ "task": "What is in my diary?" })).await;
+    assert!(!failed && text.contains("a present for Anna"), "{text}");
+    let (text, _) = full.call("ask_hub_ai", json!({ "task": "Find out which day" })).await;
+    assert!(text.contains("Which day suits you?"), "{text}");
+    assert_eq!(emil.ai().conversations().await.unwrap().len(), 2);
+
+    // An app that may only look at what everybody sees.
+    let small = OtherApp::new(&hub, &emil, Access::Read, false).await;
+    assert_eq!(small.tools().await, ["describe_data", "query"]);
+    let look = |database: &str, table: &str| json!({ "database": database, "sql": format!("select * from {table}") });
+    assert!(small.call("query", look("home", "shopping")).await.0.contains("milk"));
+    for (name, input) in [
+        ("query", look("private", "diary")),
+        ("describe_data", json!({ "database": "private" })),
+        ("change_data", make("home", "sneaky", "x")),
+        ("recall", json!({ "query": "short answers" })),
+        ("web_fetch", json!({ "url": "https://example.com" })),
+        ("ask_hub_ai", json!({ "task": "What is in my diary?" })),
+    ] {
+        let (text, failed) = small.call(name, input).await;
+        assert!(failed && !text.contains("present"), "{name}: {text}");
+    }
+
+    // Everybody has their own private database, whatever their app is allowed.
+    let annas = OtherApp::new(&hub, &anna, Access::Write, true).await;
+    let (text, failed) = annas.call("query", look("private", "diary")).await;
+    assert!(failed && !text.contains("present"), "{text}");
+
+    // Apps for something else do not get in, and older apps start with a greeting.
+    let calendars = Allowed { areas: [("calendar".to_owned(), Access::Write)].into(), private: true };
+    let other = emil.connect_app("Calendar", calendars).await.unwrap();
+    let hello = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "old", "version": "1" }
+    }});
+    let greet = async |password: &str| {
+        let request = small.http.post(&small.address).bearer_auth(password).json(&hello);
+        let reply = request.header("accept", "application/json, text/event-stream").send().await.unwrap();
+        (reply.status().as_u16(), reply.text().await.unwrap())
+    };
+    assert_eq!(greet(&other.password).await.0, 403);
+    assert_eq!(greet("wrong").await.0, 401);
+    let (status, text) = greet(&small.password).await;
+    assert!(status == 200 && text.contains("\"2025-06-18\"") && text.contains("Private Home Hub"), "{text}");
 }

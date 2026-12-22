@@ -66,6 +66,7 @@ http = "1.4"
 htmd = "0.8.1"
 roxmltree = "0.21.3"
 rquickjs = "0.15.0"
+rmcp = { version = "3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 schemars = { version = "1.2.3", features = ["uuid1"] }
 if-addrs = "0.16.0"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
