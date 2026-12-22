@@ -5,6 +5,7 @@
 //! only what keeps the post moving: who is in a chat, that a letter is sealed for the newest keys, and that nobody is
 //! left out.
 
+mod ai_rooms;
 mod error;
 mod routes;
 
@@ -22,6 +23,7 @@ use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+pub use ai_rooms::AiRoom;
 pub use error::{MessagesError, Result};
 pub use routes::router;
 

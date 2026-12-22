@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::{Context, ensure};
 use hub_blobs::Key;
-use hub_crypto::{password::PasswordServer, secret::new_secret};
+use hub_crypto::{account::AccountKey, password::PasswordServer, secret::new_secret};
 use hub_tls::HubIdentity;
 
 /// The hub's own secrets, one file each. Created on first use.
@@ -56,6 +56,12 @@ impl Secrets {
     /// Opens all backups. The owner also has it on paper, as the recovery key.
     pub fn backup_key(&self) -> anyhow::Result<Key> {
         self.key("backup")
+    }
+
+    /// Who the AI is in chats. It has an account key like everybody else.
+    pub fn ai_account(&self) -> anyhow::Result<AccountKey> {
+        let secret = self.get("ai-account", || Ok(AccountKey::generate().as_bytes().to_vec()))?;
+        AccountKey::from_bytes(&secret).context("secrets/ai-account is damaged")
     }
 
     fn key(&self, name: &str) -> anyhow::Result<Key> {

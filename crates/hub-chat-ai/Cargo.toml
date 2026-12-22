@@ -1,0 +1,23 @@
+[package]
+name = "hub-chat-ai"
+description = "The AI as a member of chats: a device like any other, except that it runs on the hub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+hub-agent.workspace = true
+hub-crypto.workspace = true
+hub-live.workspace = true
+hub-messages.workspace = true
+hub-messenger.workspace = true
+hub-protocol.workspace = true
+hub-vault.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid = { workspace = true, features = ["v8"] }
+
+[lints]
+workspace = true

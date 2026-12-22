@@ -19,7 +19,7 @@ mod timer;
 mod tools;
 mod work;
 
-pub use chat::{Member, Room, Said, Spoken};
+pub use chat::{Member, Room, Said, Spoken, mentions};
 pub use routes::router;
 
 use std::{

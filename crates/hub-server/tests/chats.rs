@@ -2,13 +2,17 @@
 
 mod common;
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use common::{TestHub, family, form};
 use hub_client::{
     Chats, Hub as FoundHub, Session,
-    messenger::{Body, ChatKind, ChatView, Content, Delivery, Event, Text, View, Wish},
-    protocol::HubLink,
+    messenger::{Body, ChatKind, ChatView, Content, Delivery, Event, MemberRole, Text, View, Wish},
+    protocol::{HubLink, ai::*, chats::Contact},
 };
 use uuid::Uuid;
 
@@ -62,7 +66,8 @@ impl Person {
     /// Until everybody else can be written to.
     async fn knows(&self, people: usize) {
         self.sees("the others", |view| {
-            (view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= people).then_some(())
+            let there = |contact: &&Contact| contact.identity.is_some() && !contact.is_ai();
+            (view.contacts.iter().filter(there).count() >= people).then_some(())
         })
         .await;
     }
@@ -328,5 +333,124 @@ async fn a_forgotten_password_means_new_keys() {
     anna.chats.say(chat, "I forgot everything else").unwrap();
     emil.reads(chat, "I forgot everything else").await;
     drop((emil, anna));
+    hub.running.stop().await.unwrap();
+}
+
+/// A model that speaks when somebody asks for something, and says what `script` makes of the last lines. Returns every
+/// request it got.
+async fn model(owner: &Session, script: fn(&str) -> &'static str) -> Arc<Mutex<Vec<String>>> {
+    use axum::{Json, Router, extract::State, response::sse, routing::post};
+    use serde_json::{Value, json};
+    type Seen = Arc<Mutex<Vec<String>>>;
+    let seen = Seen::default();
+    let answer = async move |State(seen): State<Seen>, Json(request): Json<Value>| {
+        let text = request.to_string();
+        let last = request["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
+        let say = script(&last);
+        seen.lock().unwrap().push(text);
+        let chunks = [
+            json!({ "choices": [{ "delta": { "content": say } }] }),
+            json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }),
+        ];
+        let events = chunks.map(|chunk| Ok::<_, std::convert::Infallible>(sse::Event::default().data(chunk.to_string())));
+        sse::Sse::new(futures::stream::iter(events))
+    };
+    let app = Router::new().route("/v1/chat/completions", post(answer)).with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let provider = AiProvider {
+        name: "Test".into(),
+        protocol: AiProtocol::OpenAiChat,
+        address: Some(address),
+        key: Some("secret key".into()),
+        has_key: true,
+    };
+    let model = AiModel {
+        name: "Fake".into(),
+        provider: "Test".into(),
+        model: "fake".into(),
+        context_window: 100_000,
+        max_output: 2000,
+        effort: Default::default(),
+        web_search: false,
+    };
+    let settings = AiSettings { providers: vec![provider], models: vec![model], ..AiSettings::default() };
+    owner.ai().change_settings(&settings).await.unwrap();
+    seen
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ai_is_a_member_like_any_other() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let seen = model(&emil, |last| match () {
+        () if last.contains("Should the AI speak?") && last.contains("the dentist") => "speak",
+        () if last.contains("Should the AI speak?") => "quiet",
+        () if last.contains("the dentist") => "On Friday at **ten**.",
+        () => "[quiet]",
+    })
+    .await;
+    let asked = |text: &str| seen.lock().unwrap().iter().filter(|seen| seen.contains(text)).count();
+    let leo = emil.add_person("Leo").await.unwrap();
+    let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
+    let emil = Person::open(&emil, folder.path()).await;
+    let anna = Person::open(&anna, folder.path()).await;
+    let leo = Person::open(&leo, folder.path()).await;
+    emil.knows(3).await;
+    emil.sees("the AI", |view| {
+        view.contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some()).then_some(())
+    })
+    .await;
+
+    // It listens, and only says something when that helps.
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.account], true).unwrap();
+    emil.chats.say(chat, "The cat slept on my keyboard").unwrap();
+    emil.sees("that the AI listened", |view| {
+        let ai = view.chat(chat)?.members.iter().find(|member| member.role == MemberRole::Ai)?.read;
+        let last = view.chat(chat)?.messages.iter().filter_map(|message| message.number).max()?;
+        (ai >= last).then_some(())
+    })
+    .await;
+    emil.chats.say(chat, "When is the dentist?").unwrap();
+    for person in [&emil, &anna] {
+        person.reads(chat, "On Friday at **ten**.").await;
+    }
+    let view = anna.chats.view().borrow().clone();
+    assert!(view.chat(chat).unwrap().has_ai());
+    assert!(view.chat(chat).unwrap().messages.last().unwrap().is_ai);
+    assert!(asked("The cat slept on my keyboard") > 0);
+
+    // Without it, nobody but the two can read a word.
+    emil.chats.change(chat, Wish::Ai(false)).unwrap();
+    anna.sees("that it left", |view| (!view.chat(chat)?.has_ai()).then_some(())).await;
+    anna.chats.say(chat, "Now something private about the dentist").unwrap();
+    emil.reads(chat, "Now something private about the dentist").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(asked("something private"), 0);
+
+    // When it comes back, and when somebody new comes in, it has forgotten what was said.
+    let group = emil.chats.start(ChatKind::Group, "Surprise", "🎁", &[anna.account], true).unwrap();
+    emil.chats.say(group, "We will give Leo a bike. When is the dentist?").unwrap();
+    emil.reads(group, "On Friday at **ten**.").await;
+    assert!(asked("a bike") > 0);
+    emil.chats.change(group, Wish::Add(vec![leo.account])).unwrap();
+    leo.sees("the group", |view| view.chat(group).map(drop)).await;
+    let before = asked("a bike");
+    leo.chats.say(group, "Hello! When is the dentist?").unwrap();
+    leo.reads(group, "On Friday at **ten**.").await;
+    assert_eq!(asked("a bike"), before);
+
+    // It goes on after the hub was restarted, and does not answer anything twice.
+    let hub = hub.restart().await;
+    emil.chats.say(group, "Thank you").unwrap();
+    leo.reads(group, "Thank you").await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let answers = texts(leo.chats.view().borrow().chat(group).unwrap());
+    assert_eq!(answers.iter().filter(|text| text.contains("Friday")).count(), 1);
+    assert!(asked("Thank you") > 0);
+    drop((emil, anna, leo));
     hub.running.stop().await.unwrap();
 }

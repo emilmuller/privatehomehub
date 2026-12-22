@@ -326,8 +326,8 @@ impl Core {
 
     // Letters
 
-    /// Deals with letters that follow each other. Fails with [`Error::StartOver`] if this device lost track.
-    pub fn take(&mut self, chat: Uuid, letters: Vec<Letter>) -> Result<(), Error> {
+    /// Deals with letters that follow each other and returns whose they were. Fails with [`Error::StartOver`] if this device lost track.
+    pub fn take(&mut self, chat: Uuid, letters: Vec<Letter>) -> Result<Vec<Address>, Error> {
         let mut new = Vec::new();
         let mut settled = Vec::new();
         let mut result = Ok(());
@@ -349,10 +349,11 @@ impl Core {
             }
             settled.iter().try_for_each(|job| changes.remove_job(*job))
         })?;
+        let senders = new.iter().map(|item| item.from).collect();
         for item in new {
             self.remember(item);
         }
-        result
+        result.map(|()| senders)
     }
 
     fn take_one(&mut self, chat: Uuid, letter: Letter, settled: &mut Vec<u64>) -> Result<Option<Item>, Error> {

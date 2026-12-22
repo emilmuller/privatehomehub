@@ -347,7 +347,7 @@ async fn should_speak(account: &Account, chat: &Chat, said: &[Said]) -> anyhow::
 }
 
 /// Whether somebody calls the AI by its name.
-fn mentions(text: &str, name: &str) -> bool {
+pub fn mentions(text: &str, name: &str) -> bool {
     let (text, name) = (text.to_lowercase(), name.trim().to_lowercase());
     if name.is_empty() {
         return false;

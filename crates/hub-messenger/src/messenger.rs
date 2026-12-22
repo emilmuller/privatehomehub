@@ -212,6 +212,15 @@ impl<P: Post> Messenger<P> {
         }
     }
 
+    /// Whoever sent something is done with it.
+    fn stopped_writing(&self, chat: Uuid, senders: &[Address]) {
+        self.0.writing.send_if_modified(|all| {
+            let before = all.len();
+            all.retain(|writing, _| writing.chat != chat || senders.iter().all(|from| from.account != writing.account));
+            all.len() != before
+        });
+    }
+
     /// Keeps up with the hub, until this device is signed out.
     pub async fn run(&self) {
         let mut failures = 0;
@@ -396,7 +405,8 @@ impl<P: Post> Messenger<P> {
                     core.forget(chat)?;
                     return Ok(false);
                 }
-                other => other?,
+                Ok(senders) => self.stopped_writing(chat, &senders),
+                Err(error) => return Err(error.into()),
             }
         }
         if row.changing.is_some() {

@@ -20,6 +20,7 @@ use hub_apps::{Apps, Door};
 use hub_backup::Backups;
 use hub_blobs::{Folder, PlaceConfig, Store};
 use hub_calendar::Calendars;
+use hub_chat_ai::ChatAi;
 use hub_files::Files;
 use hub_home::{PrivateHomes, RestorePoints};
 use hub_live::Live;
@@ -57,6 +58,8 @@ pub struct Hub {
     ai_work: JoinHandle<()>,
     backup_work: JoinHandle<()>,
     message_work: JoinHandle<()>,
+    chat_ai: ChatAi,
+    chat_ai_work: JoinHandle<()>,
     live: Live,
     databases: Databases,
 }
@@ -117,6 +120,16 @@ impl Hub {
             live.clone(),
         )
         .await?;
+        let chat_ai = ChatAi::open(
+            messages.clone(),
+            agents.clone(),
+            databases.vault.clone(),
+            live.clone(),
+            identity.key(),
+            secrets.ai_account()?,
+            &data.join("ai-chats"),
+        )
+        .await?;
         let accounts = databases.vault.owners().await?;
         let backups = Backups::open(data, files.clone(), databases.snapshots(), secrets.backup_key()?)?;
 
@@ -161,6 +174,8 @@ impl Hub {
             agents,
             backup_work: tokio::spawn(backups.work()),
             message_work: tokio::spawn(messages.work()),
+            chat_ai_work: tokio::spawn(chat_ai.clone().work()),
+            chat_ai,
             live,
             databases,
         })
@@ -176,6 +191,9 @@ impl Hub {
         self.schedule.abort();
         self.file_work.abort();
         self.ai_work.abort();
+        self.chat_ai_work.abort();
+        let _ = self.chat_ai_work.await;
+        self.chat_ai.stop().await;
         // First, because the apps keep streams of events open for as long as these run.
         self.live.close();
         self.agents.stop().await;
