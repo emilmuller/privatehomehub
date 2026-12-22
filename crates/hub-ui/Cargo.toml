@@ -1,0 +1,18 @@
+[package]
+name = "hub-ui"
+description = "The look and feel of the desktop apps: platform styles, controls and the house"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+jiff.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+
+[lints]
+workspace = true

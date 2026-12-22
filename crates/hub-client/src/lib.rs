@@ -15,7 +15,7 @@ mod session;
 pub use calendar::time_zone;
 pub use error::Error;
 pub use files::Progress;
-pub use hub::{Hub, SignUp};
+pub use hub::{Hub, KnownHub, SignUp};
 pub use hub_protocol as protocol;
 pub use session::{SavedSession, Session};
 

@@ -12,7 +12,7 @@ use hub_protocol::{
 };
 use hub_tls::{LearnedKey, Trust, client_config};
 use reqwest::{Client, Response};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{Error, Session};
 
@@ -24,6 +24,14 @@ pub struct Hub {
     pub(crate) addresses: Vec<String>,
     pub(crate) key: HubKey,
     pub(crate) info: HubInfo,
+}
+
+/// Where to find a hub again. Contains nothing secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownHub {
+    pub name: String,
+    pub addresses: Vec<String>,
+    pub key: HubKey,
 }
 
 /// What a new user fills in.
@@ -51,6 +59,15 @@ impl Hub {
 
     pub async fn from_link(link: &HubLink) -> Result<Self, Error> {
         Self::reach(link.addresses.clone(), link.hub_key).await
+    }
+
+    /// Reaches a hub this device has met before, and nothing else that may answer in its place.
+    pub async fn find_again(known: &KnownHub) -> Result<Self, Error> {
+        Self::reach(known.addresses.clone(), known.key).await
+    }
+
+    pub fn known(&self) -> KnownHub {
+        KnownHub { name: self.info.name.clone(), addresses: self.addresses.clone(), key: self.key }
     }
 
     /// Tries all addresses at once and keeps the first where the hub with this key answers.

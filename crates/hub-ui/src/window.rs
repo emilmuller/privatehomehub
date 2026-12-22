@@ -1,0 +1,219 @@
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Bounds, FontWeight, Hsla, MouseButton, Pixels, Role, SharedString, Size, TitlebarOptions, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, div, point, px, rgb,
+    size,
+};
+
+use crate::{ActiveStyle, Platform, Style, StyledText};
+
+/// How every window of the app opens: with room for our own title bar and the system's material behind it.
+pub fn app_window_options(title: &str, app_id: &str, wanted: Size<Pixels>, cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, wanted, cx))),
+        window_min_size: Some(size(px(860.), px(620.))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(SharedString::from(title.to_owned())),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(14.), px(13.))),
+        }),
+        app_owns_titlebar_drag: true,
+        app_id: Some(app_id.to_owned()),
+        window_background: if cfg!(target_os = "windows") {
+            WindowBackgroundAppearance::MicaBackdrop
+        } else if cfg!(target_os = "macos") {
+            WindowBackgroundAppearance::Blurred
+        } else {
+            WindowBackgroundAppearance::Transparent
+        },
+        window_decorations: Some(WindowDecorations::Client),
+        ..Default::default()
+    }
+}
+
+/// The strip at the top that moves the window. Windows and Linux get their window buttons here, macOS brings its own.
+#[derive(IntoElement, Default)]
+pub struct TitleBar {
+    children: Vec<AnyElement>,
+    over_picture: bool,
+}
+
+impl TitleBar {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// For a bar whose left part lies on top of the house.
+    pub fn over_picture(mut self) -> Self {
+        self.over_picture = true;
+        self
+    }
+}
+
+impl ParentElement for TitleBar {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for TitleBar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let style = cx.style();
+        let faded = !window.is_window_active() && !self.over_picture;
+        div()
+            .id("title-bar")
+            .flex()
+            .flex_none()
+            .w_full()
+            .h(style.metrics.title_bar_height)
+            .child(
+                div()
+                    .id("title-bar-drag")
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(12.))
+                    .pl(if style.platform == Platform::MacOs { px(84.) } else { px(16.) })
+                    .window_control_area(WindowControlArea::Drag)
+                    // Windows moves the window by itself. The others want to be asked.
+                    .when(!cfg!(target_os = "windows"), |this| {
+                        this.on_mouse_down(MouseButton::Left, |event, window, _| {
+                            if event.click_count == 2 {
+                                window.titlebar_double_click();
+                            } else {
+                                window.start_window_move();
+                            }
+                        })
+                    })
+                    .text_caption(&style)
+                    .text_color(if faded { style.colors.text_disabled } else { style.colors.text })
+                    .children(self.children),
+            )
+            .when(style.platform != Platform::MacOs, |this| this.child(window_buttons(&style, window)))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Control {
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+}
+
+impl Control {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Minimize => "Minimize",
+            Self::Maximize => "Maximize",
+            Self::Restore => "Restore",
+            Self::Close => "Close",
+        }
+    }
+
+    fn area(self) -> WindowControlArea {
+        match self {
+            Self::Minimize => WindowControlArea::Min,
+            Self::Maximize | Self::Restore => WindowControlArea::Max,
+            Self::Close => WindowControlArea::Close,
+        }
+    }
+
+    fn act(self, window: &mut Window) {
+        match self {
+            Self::Minimize => window.minimize_window(),
+            Self::Maximize | Self::Restore => window.zoom_window(),
+            Self::Close => window.remove_window(),
+        }
+    }
+}
+
+fn window_buttons(style: &Style, window: &Window) -> impl IntoElement {
+    let middle = if window.is_maximized() { Control::Restore } else { Control::Maximize };
+    let fluent = style.platform == Platform::Windows;
+    let active = window.is_window_active();
+    div().flex().flex_none().h_full().when(!fluent, |this| this.items_center().gap(px(10.)).pr(px(12.))).children(
+        [Control::Minimize, middle, Control::Close].map(|control| {
+            let button = div()
+                .id(control.name())
+                .role(Role::Button)
+                .aria_label(control.name())
+                .flex()
+                .items_center()
+                .justify_center()
+                .window_control_area(control.area())
+                // On Windows the system acts on the area above, and shows its snap layouts for it.
+                .when(!cfg!(target_os = "windows"), |this| {
+                    this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, window, _| control.act(window))
+                });
+            let color = if active { style.colors.text } else { style.colors.text_disabled };
+            if fluent {
+                fluent_button(button, control, color, style)
+            } else {
+                round_button(button, control, color, style)
+            }
+        }),
+    )
+}
+
+/// 46 by 32 pixels, right up in the corner, and a close button that turns red.
+fn fluent_button(
+    button: gpui_kit::Stateful<gpui_kit::Div>,
+    control: Control,
+    color: Hsla,
+    style: &Style,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let glyph = match control {
+        Control::Minimize => "\u{e921}",
+        Control::Maximize => "\u{e922}",
+        Control::Restore => "\u{e923}",
+        Control::Close => "\u{e8bb}",
+    };
+    let (hover, pressed) = if control == Control::Close {
+        (rgb(0xc42b1c).into(), Hsla { a: 0.9, ..rgb(0xc42b1c).into() })
+    } else {
+        (style.colors.subtle_hover, style.colors.subtle_pressed)
+    };
+    button
+        .w(px(46.))
+        .h(px(32.))
+        .text_color(color)
+        .hover(|this| {
+            let this = this.bg(hover);
+            if control == Control::Close { this.text_color(gpui_kit::white()) } else { this }
+        })
+        .active(|this| this.bg(pressed))
+        .map(|this| match &style.icon_font {
+            Some(font) => {
+                this.font_family(font.clone()).text_size(px(10.)).font_weight(FontWeight::NORMAL).child(glyph)
+            }
+            None => this.child(lucide(control, px(12.), color)),
+        })
+}
+
+fn round_button(
+    button: gpui_kit::Stateful<gpui_kit::Div>,
+    control: Control,
+    color: Hsla,
+    style: &Style,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    button
+        .size(px(24.))
+        .rounded_full()
+        .bg(style.colors.control)
+        .hover(|this| this.bg(style.colors.control_hover))
+        .active(|this| this.bg(style.colors.control_pressed))
+        .child(lucide(control, px(14.), color))
+}
+
+fn lucide(control: Control, size: Pixels, color: Hsla) -> impl IntoElement {
+    let name = match control {
+        Control::Minimize => "minus",
+        Control::Maximize => "square",
+        Control::Restore => "copy",
+        Control::Close => "x",
+    };
+    gpui_kit::svg().path(format!("icons/{name}.svg")).size(size).text_color(color)
+}

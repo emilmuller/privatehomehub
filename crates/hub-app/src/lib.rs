@@ -1,0 +1,51 @@
+//! What every part of the desktop app shares. A new feature, such as the calendar, is a crate that builds on this
+//! one and on `hub-ui`, and gives the app a page to show.
+//!
+//! - [`online`] runs a call to the hub and brings the answer back to the user interface.
+//! - [`Loaded`] is something that comes from the hub and may still be on its way.
+//! - [`Account`] is who is signed in.
+//! - [`words`] says things the way the whole app says them.
+
+mod loaded;
+mod online;
+pub mod words;
+
+pub use loaded::Loaded;
+pub use online::{Online, online};
+
+use gpui_kit::{App, BorrowAppContext, Global, SharedString};
+use hub_client::{Error, Session, protocol::Me};
+
+/// Who is signed in, for as long as the main part of the app is open.
+#[derive(Clone)]
+pub struct Account {
+    pub session: Session,
+    pub me: Me,
+}
+
+impl Global for Account {}
+
+impl Account {
+    pub fn session(cx: &App) -> Session {
+        cx.global::<Self>().session.clone()
+    }
+}
+
+/// Set when the hub turns out not to accept this device any more. The app watches it and goes back to signing in.
+#[derive(Default)]
+pub struct SignedOut(pub bool);
+
+impl Global for SignedOut {}
+
+/// Words for what went wrong, after telling the app if it means that the user is signed out.
+pub fn failure(error: &Error, cx: &mut App) -> SharedString {
+    if error.is_signed_out() {
+        cx.update_global::<SignedOut, _>(|signed_out, _| signed_out.0 = true);
+    }
+    words::explain(error)
+}
+
+pub fn init(cx: &mut App) {
+    cx.set_global(Online::start());
+    cx.set_global(SignedOut::default());
+}

@@ -39,6 +39,8 @@ hub-files = { path = "crates/hub-files" }
 hub-vision = { path = "crates/hub-vision" }
 hub-web = { path = "crates/hub-web" }
 hub-client = { path = "crates/hub-client" }
+hub-ui = { path = "crates/hub-ui" }
+hub-app = { path = "crates/hub-app" }
 
 anyhow = "1.0.105"
 astro-rust = "2.1.0"
@@ -53,8 +55,11 @@ clap = { version = "4.6.10", features = ["derive", "env"] }
 data-encoding = "2.11.1"
 dirs = "7.0.0"
 flate2 = "1.1.11"
+embed-resource = "3"
 futures = "0.3.34"
 gethostname = "1.1.0"
+# Brings the matching gpui with it. Never add gpui on its own: two copies do not mix.
+gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
 http = "1.4"
 if-addrs = "0.16.0"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
@@ -87,7 +92,9 @@ tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 unicode-normalization = "0.1"
 uuid = { version = "1.29.3", features = ["v4", "v7", "serde"] }
+windows = { version = "0.62.2", features = ["UI_ViewManagement"] }
 zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
+zxcvbn = "3.1.2"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
