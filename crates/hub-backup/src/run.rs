@@ -4,8 +4,7 @@ use std::{
 };
 
 use anyhow::Context;
-use hub_blobs::{Archive, BlobId, Candidate, Catalogue, Error, Health, Options, Speed, Store};
-use hub_files::Inventory;
+use hub_blobs::{Archive, BlobId, Candidate, Catalogue, Error, Health, Inventory, Options, Speed, Store};
 use hub_protocol::{BackupState, PlaceConfig};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 
@@ -21,7 +20,6 @@ const SNAPSHOT_AGE: SignedDuration = SignedDuration::from_hours(6);
 struct Home<'a> {
     store: &'a Store,
     inventory: Inventory,
-    deleted: HashSet<BlobId>,
     /// Files that need a copy from elsewhere.
     broken: BTreeSet<BlobId>,
     /// The part of the files whose turn it is to be read.
@@ -42,9 +40,7 @@ impl Backups {
         let due = (self.settings().checked_on != today).then_some(today % CHECK_DAYS);
 
         // What is deleted during this run is dealt with in the next one.
-        let deleted = files.deleted().await?;
-        let mut home =
-            Home { store: files.store(), inventory: files.inventory().await?, deleted, broken: BTreeSet::new(), due };
+        let mut home = Home { store: files.store(), inventory: self.inventory().await?, broken: BTreeSet::new(), due };
         let present: HashSet<BlobId> = home.store.list().await?.into_iter().map(|(id, _)| id).collect();
         for Candidate { id, .. } in &home.inventory.blobs {
             if !present.contains(id) || (home.is_due(id) && home.store.check(id).await? != Health::Good) {
@@ -53,7 +49,7 @@ impl Backups {
         }
 
         let newest = |target: &Target| target.state.databases_at.unwrap_or(Timestamp::UNIX_EPOCH);
-        let revision = home.inventory.revision.clone();
+        let revision = home.inventory.revision();
         let needs_snapshot = |target: &Target| {
             target.revision != revision || Timestamp::now().duration_since(newest(target)) > SNAPSHOT_AGE
         };
@@ -86,7 +82,7 @@ impl Backups {
         }
 
         // Something that was deleted while this ran is not lost.
-        let still: HashSet<BlobId> = files.inventory().await?.blobs.into_iter().map(|blob| blob.id).collect();
+        let still: HashSet<BlobId> = self.inventory().await?.blobs.into_iter().map(|blob| blob.id).collect();
         home.broken.retain(|id| still.contains(id));
         if !home.broken.is_empty() {
             tracing::error!("{} files are damaged or missing", home.broken.len());
@@ -115,7 +111,7 @@ impl Backups {
             let now = Timestamp::now();
             catalogue.put(&now.strftime("%Y-%m-%dT%H-%M-%S").to_string(), snapshot).await?;
             target.state.databases_at = Some(now);
-            target.revision.clone_from(&home.inventory.revision);
+            target.revision = home.inventory.revision();
             for name in superfluous(&catalogue.names().await?, TimeZone::UTC.to_datetime(now).date()) {
                 catalogue.delete(&name).await?;
             }
@@ -154,7 +150,7 @@ impl Backups {
                 Err(error) => return Err(error.into()),
             }
         }
-        for id in home.deleted.iter().filter(|id| copies.remove(id).is_some()) {
+        for id in home.inventory.deleted.iter().filter(|id| copies.remove(id).is_some()) {
             there.delete(id).await?;
         }
         (target.state.files, target.state.bytes, target.state.waiting) =
@@ -178,7 +174,7 @@ impl Backups {
             home.inventory.blobs.iter().filter(|blob| !home.broken.contains(&blob.id)).copied().collect();
         let now = Timestamp::now().as_second() as u64;
         let report = archive.run(home.store, &good, now).await?;
-        archive.tidy(home.store, |id| !home.deleted.contains(id), now).await?;
+        archive.tidy(home.store, |id| !home.inventory.deleted.contains(id), now).await?;
         target.state = BackupState {
             files: archive.files() as u64,
             bytes: archive.bytes(),

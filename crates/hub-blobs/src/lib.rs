@@ -10,6 +10,7 @@
 //! * [`Archive`]: bundles for places that are cheap to keep and expensive to read, such
 //!   as Amazon Deep Archive.
 //! * [`Catalogue`]: copies of the databases, next to the files in either kind of place.
+//! * [`Ledger`]: how the parts of the hub that keep files tell the backup which ones.
 //! * [`cost`]: what a place costs per month and to restore from, before you choose it.
 //!
 //! A [`BlobId`] is the fingerprint of the *sealed* bytes. That way copying, checking,
@@ -26,6 +27,7 @@ pub mod cost;
 mod error;
 mod id;
 mod key;
+mod ledger;
 mod place;
 mod seal;
 mod store;
@@ -37,6 +39,7 @@ pub use error::{Error, Result};
 pub use hub_protocol::{Folder, PlaceConfig, S3, Secret, WebDav};
 pub use id::BlobId;
 pub use key::Key;
+pub use ledger::{Inventory, Ledger};
 pub use place::ByteStream;
 pub use store::{Health, Store, Stored};
 pub use thaw::{Speed, Thaw};
