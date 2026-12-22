@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, BoxShadow, ClickEvent, ElementId, Hsla, Role, SharedString, Window, div, px, transparent_black,
@@ -32,6 +33,7 @@ pub struct Button {
     wide: bool,
     busy: bool,
     disabled: bool,
+    held: bool,
     on_click: Option<OnClick>,
 }
 
@@ -56,6 +58,7 @@ impl Button {
             wide: false,
             busy: false,
             disabled: false,
+            held: false,
             on_click: None,
         }
     }
@@ -100,6 +103,18 @@ impl Button {
     pub fn on_click(mut self, listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(listener));
         self
+    }
+}
+
+/// So that a button can open a flyout, and looks pressed for as long as that is open.
+impl Selectable for Button {
+    fn selected(mut self, selected: bool) -> Self {
+        self.held = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.held
     }
 }
 
@@ -164,7 +179,7 @@ impl RenderOnce for Button {
             .rounded(style.metrics.button_radius)
             .border_1()
             .border_color(look.border)
-            .bg(look.rest)
+            .bg(if self.held { look.pressed } else { look.rest })
             .text_body(&style)
             .text_color(look.text)
             .when(self.kind == Kind::Primary && style.platform != Platform::Windows, |this| {

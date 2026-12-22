@@ -10,6 +10,7 @@ publish.workspace = true
 gpui-kit.workspace = true
 image.workspace = true
 jiff.workspace = true
+sys-locale.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]

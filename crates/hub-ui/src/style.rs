@@ -209,6 +209,7 @@ fn apply(appearance: WindowAppearance, cx: &mut App) {
         theme.mono_font_family = style.mono_font.clone();
         theme.font_size = style.metrics.body;
         theme.radius = style.metrics.control_radius;
+        theme.radius_lg = style.metrics.card_radius;
         theme.focus_ring = false;
         theme.colors.foreground = colors.text;
         theme.colors.muted_foreground = colors.text_tertiary;
@@ -218,6 +219,10 @@ fn apply(appearance: WindowAppearance, cx: &mut App) {
         theme.colors.border = colors.control_border;
         theme.colors.popover = colors.flyout;
         theme.colors.popover_foreground = colors.text;
+        theme.colors.accent = colors.subtle_hover;
+        theme.colors.accent_foreground = colors.text;
+        theme.colors.switch = colors.text_disabled;
+        theme.colors.overlay = gpui_kit::black().opacity(if style.dark { 0.45 } else { 0.28 });
         theme.colors.primary = colors.accent;
         theme.colors.primary_foreground = colors.on_accent;
         theme.colors.scrollbar = gpui_kit::transparent_black();
