@@ -1,6 +1,6 @@
 use gpui_kit::component::input::{Input, InputContentType, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, BoxShadow, ElementId, Entity, Focusable, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{App, ElementId, Entity, Focusable, FontWeight, SharedString, Window, div, px};
 
 use crate::{
     ActiveStyle, Icon, StyledText,
@@ -112,8 +112,17 @@ impl RenderOnce for Field {
             )
             .child(div().flex().items_center().flex_1().min_w_0().h_full().child(input))
             .warm(&id, focused || failed, move |this, t| {
-                this.bg(blend(rest.0, lit.0, t)).border_color(blend(rest.1, lit.1, t)).when(t > 0., |this| {
-                    this.shadow(vec![BoxShadow::new(px(0.), px(0.), line.opacity(0.22 * t)).spread_radius(px(3.5 * t))])
+                // Light spills over the edge of the field you are typing in.
+                let spill = px(3.5 * t);
+                this.bg(blend(rest.0, lit.0, t)).border_color(blend(rest.1, lit.1, t)).when(t > 0.01, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .inset(-spill - px(1.))
+                            .rounded(radius + spill)
+                            .border(spill)
+                            .border_color(line.opacity(0.24 * t)),
+                    )
                 })
             });
 
