@@ -57,6 +57,7 @@ flowchart LR
 | `hub-home` | People, entities, links between them, restore points |
 | `hub-blobs` | Where files are kept: main storage, second copies, archives, and what they cost |
 | `hub-files` | Folders, photos, albums, tags, uploads and previews, and who may see them |
+| `hub-media` | What photos and videos say about themselves, and previews made from them. |
 | `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading dates in plain English. No I/O. |
 | `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
@@ -154,7 +155,7 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 - Triggers in the database `files` tell `news.rs` about every change, which passes it on to the apps that may know.
 - Search first shows what has all words in its name, folder, albums or people, then pictures that show what the text describes. The names of people in the text must be tagged in the picture. Only the two audiences of the person asking are ever compared, and vectors are as private as the picture they describe.
 - Pictures are understood by SigLIP 2, which runs on the hub's processor. It is downloaded once there is a picture (1.5 GB, checked against a known SHA-256), uses half of the processor's cores, and leaves memory when idle. Vectors carry the name of their model, so a better one can take over by looking at everything again. They are compared one by one, which is fast enough for a home and needs no extension in PostgreSQL.
-- A preview that cannot be made is not tried again. HEIC photos and videos have none yet.
+- `hub-media` makes the previews, in safe Rust, because files come from anywhere: HEIC and AVIF photos as well as all common ones, and the first frame of a video that shows something (H.264, HEVC, AV1). A frame of an HEVC or AV1 video is wrapped as a HEIC or AVIF photo, so one decoder does both. Previews always have ordinary colours (sRGB), also those of HDR videos. Of a video only the parts that are needed are read, still sealed on the disk. A preview that cannot be made is not tried again; WebM and MKV have none yet.
 
 ## Calendar
 

@@ -25,6 +25,7 @@ pub(crate) struct Item {
     pub len: Option<i64>,
     pub width: Option<i32>,
     pub height: Option<i32>,
+    pub seconds: Option<f32>,
     pub taken_at: SqlTimestamp,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
@@ -40,8 +41,8 @@ pub(crate) struct Item {
 macro_rules! items {
     ($rest:literal) => {
         concat!(
-            "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, i.width, i.height, i.taken_at,
-                    i.latitude, i.longitude, i.uploaded_by, i.added_at, i.trashed_at,
+            "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, i.width, i.height, i.seconds,
+                    i.taken_at, i.latitude, i.longitude, i.uploaded_by, i.added_at, i.trashed_at,
                     p.source is not null as has_preview, p.glimpse,
                     case when i.kind = 'folder' then
                         (select count(*) from items c where c.parent = i.id and c.trashed_at is not distinct from i.trashed_at)
@@ -85,6 +86,7 @@ impl Item {
             size: self.len.unwrap_or_default() as u64,
             width: self.width.map(|n| n as u32),
             height: self.height.map(|n| n as u32),
+            seconds: self.seconds,
             taken_at: self.taken_at.to_jiff(),
             place: self.latitude.zip(self.longitude),
             has_preview: self.has_preview,
@@ -155,9 +157,9 @@ impl Files {
 
     /// All photos and videos at once, newest first, but only what it takes to lay them out.
     pub async fn wall(&self, viewer: &Viewer) -> Result<Vec<WallPhoto>> {
-        type Row = (Uuid, Uuid, bool, Option<i32>, Option<i32>, SqlTimestamp, Option<Vec<u8>>);
+        type Row = (Uuid, Uuid, bool, Option<f32>, Option<i32>, Option<i32>, SqlTimestamp, Option<Vec<u8>>);
         let rows: Vec<Row> = sqlx::query_as(
-            "select i.id, i.audience, i.kind = 'video', i.width, i.height, i.taken_at, p.glimpse
+            "select i.id, i.audience, i.kind = 'video', i.seconds, i.width, i.height, i.taken_at, p.glimpse
              from items i left join previews p on p.source = i.blob and p.size = 'small'
              where i.audience = any($1) and i.kind in ('photo', 'video') and i.trashed_at is null
              order by i.taken_at desc, i.id desc",
@@ -167,10 +169,11 @@ impl Files {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, audience, video, width, height, taken_at, glimpse)| WallPhoto {
+            .map(|(id, audience, video, seconds, width, height, taken_at, glimpse)| WallPhoto {
                 id,
                 space: viewer.space(audience),
                 video,
+                seconds,
                 width: width.map(|n| n as u32),
                 height: height.map(|n| n as u32),
                 taken_at: taken_at.to_jiff(),
@@ -305,13 +308,13 @@ impl Files {
         let new: Vec<Uuid> = inside.iter().map(|_| Uuid::now_v7()).collect();
         sqlx::query(
             "with copies as (select * from unnest($1::uuid[], $2::uuid[]) as c (old, new))
-             insert into items (id, audience, parent, kind, name, mime, blob, width, height, taken_at, latitude,
-                                longitude, uploaded_by)
+             insert into items (id, audience, parent, kind, name, mime, blob, width, height, seconds, taken_at,
+                                latitude, longitude, uploaded_by)
              select c.new, $3, case when i.id = $4 then $5 else p.new end, i.kind,
                     case when i.id = $4 then $6 else i.name end, i.mime,
                     (select there.id from blobs here join blobs there on there.content = here.content
                      where here.id = i.blob and there.audience = $3),
-                    i.width, i.height, i.taken_at, i.latitude, i.longitude, $7
+                    i.width, i.height, i.seconds, i.taken_at, i.latitude, i.longitude, $7
              from copies c join items i on i.id = c.old left join copies p on p.old = i.parent",
         )
         .bind(&old)

@@ -22,6 +22,7 @@ hub-home = { path = "crates/hub-home" }
 hub-blobs = { path = "crates/hub-blobs" }
 hub-live = { path = "crates/hub-live" }
 hub-files = { path = "crates/hub-files" }
+hub-media = { path = "crates/hub-media" }
 hub-backup = { path = "crates/hub-backup" }
 hub-vision = { path = "crates/hub-vision" }
 hub-web = { path = "crates/hub-web" }

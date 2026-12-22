@@ -336,3 +336,23 @@ async fn changes_to_files_are_heard() {
     assert!(hears(&mut annas, "files").await);
     hub.running.stop().await.unwrap();
 }
+
+#[tokio::test]
+async fn videos_and_photos_of_phones_have_previews() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let video = write(device.path(), "turned.mov", include_bytes!("../../hub-media/tests/samples/turned.mov"));
+    let photo = write(device.path(), "phone.heic", include_bytes!("../../hub-media/tests/samples/phone.heic"));
+    let turned = emil.upload(&video, Space::Private, None, |_| ()).await.unwrap();
+    assert_eq!((turned.kind, turned.seconds), (FileKind::Video, Some(1.)));
+    assert_eq!((turned.width, turned.height), (Some(96), Some(128)));
+    let heic = emil.upload(&photo, Space::Private, None, |_| ()).await.unwrap();
+    for (file, size) in [(turned, (96, 128)), (heic, (300, 400))] {
+        with_preview(&emil, file.id).await;
+        let preview = emil.preview(file.id, PreviewSize::Small).await.unwrap();
+        let preview = image::load_from_memory(&preview).unwrap();
+        assert_eq!((preview.width(), preview.height()), size, "{}", file.name);
+        assert_eq!((file.width, file.height), (Some(size.0), Some(size.1)));
+    }
+}

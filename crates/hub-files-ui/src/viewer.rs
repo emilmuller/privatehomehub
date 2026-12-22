@@ -14,14 +14,14 @@ use hub_client::{
     Error, Session,
     protocol::{Album, Comment, FileDetails, NewTag, Person, PreviewSize, Space, Tag, WallPhoto},
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Kind, StyledText, TitleBar, details_row};
+use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Kind, StyledText, TitleBar, details_row, progress_ring_on};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 use crate::{
     cover::{between, filling, follow, photo},
     motion::{Glide, Rise, mix, spring},
-    pick,
+    open, pick,
     pictures::Pictures,
     tile,
 };
@@ -63,6 +63,8 @@ pub struct Viewer {
     grabbed: Option<Point<Pixels>>,
     comment: Entity<InputState>,
     busy: bool,
+    /// A video is on its way to the player.
+    playing: bool,
     trouble: Option<SharedString>,
     pictures: Entity<Pictures>,
     focus: FocusHandle,
@@ -104,6 +106,7 @@ impl Viewer {
             grabbed: None,
             comment,
             busy: false,
+            playing: false,
             trouble: None,
             pictures: follow(cx),
             focus,
@@ -236,6 +239,64 @@ impl Viewer {
         .detach();
     }
 
+    /// Opens a video in the player this person likes to use.
+    fn play(&mut self, cx: &mut Context<Self>) {
+        let Some(details) = self.details.ready().filter(|_| !self.stale && !self.playing) else { return };
+        let opened = open::open(&details.file, cx);
+        self.playing = true;
+        cx.spawn(async move |this, cx| {
+            let opened = opened.await;
+            this.update(cx, |this, cx| {
+                this.playing = false;
+                this.trouble = opened.err().map(|error| failure(&error, cx));
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn play_button(&self, middle: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
+        const SIZE: f32 = 88.;
+        let ink = hsla(0.07, 0.2, 0.12, 1.);
+        let face = if self.playing {
+            div().child(progress_ring_on("coming", px(34.), ink))
+        } else {
+            // A triangle looks centred when it is a little to the right.
+            div().pl(px(5.)).child(Icon::Play.size(px(32.)).text_color(ink))
+        };
+        div()
+            .id("play")
+            .role(Role::Button)
+            .aria_label("Play")
+            .absolute()
+            .left(middle.x - px(SIZE / 2.))
+            .top(middle.y - px(SIZE / 2.))
+            .size(px(SIZE))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .bg(faint(0.9))
+            .shadow(vec![gpui_kit::BoxShadow {
+                color: Hsla { a: 0.45, ..black() },
+                offset: point(px(0.), px(8.)),
+                blur_radius: px(32.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .hover(|this| this.bg(white()))
+            .active(|this| this.bg(faint(0.8)))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.play(cx);
+            }))
+            .child(face)
+            .into_any_element()
+    }
+
     fn trash(&mut self, cx: &mut Context<Self>) {
         self.call(cx, async move |session: Session, id| session.move_to_trash(id).await);
         self.from = None;
@@ -250,6 +311,7 @@ impl Viewer {
             "escape" => self.close(cx),
             _ if writing => return,
             "left" => self.turn_to(self.index.wrapping_sub(1), window, cx),
+            "space" if self.photos[self.index].video => self.play(cx),
             "right" | "space" => self.turn_to(self.index + 1, window, cx),
             "home" => self.turn_to(0, window, cx),
             "end" => self.turn_to(self.photos.len() - 1, window, cx),
@@ -477,6 +539,7 @@ impl Viewer {
                         _ => words::size(file.size as i64).to_string(),
                     },
                 ),
+                ("Length", file.seconds.map(tile::length).unwrap_or_default()),
                 ("Who sees it", if private { "Only you".into() } else { "Everyone at home".to_owned() }),
             ];
             div()
@@ -485,7 +548,7 @@ impl Viewer {
                 .gap(px(26.))
                 .child(
                     div()
-                        .child(part("In this photo"))
+                        .child(part(if self.photos[self.index].video { "In this video" } else { "In this photo" }))
                         .child(
                             div()
                                 .flex()
@@ -540,12 +603,12 @@ impl Viewer {
                         ),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(part("Details").pb(px(2.)))
-                        .children(facts.map(|(name, value)| details_row(name, value, false, &style))),
+                    div().flex().flex_col().gap(px(8.)).child(part("Details").pb(px(2.))).children(
+                        facts
+                            .into_iter()
+                            .filter(|(_, value)| !value.is_empty())
+                            .map(|(name, value)| details_row(name, value, false, &style)),
+                    ),
                 )
                 .into_any_element()
         });
@@ -732,6 +795,7 @@ impl Render for Viewer {
                     .into_any_element(),
             );
         };
+        let is_video = current.video;
         let mut arriving = 1.;
         if let Some((turning, before, to)) = self.turning {
             let turned = turning.at(window, cx);
@@ -842,6 +906,9 @@ impl Render for Viewer {
                             )
                             .children(frames),
                     )
+                    .when(is_video, |this| {
+                        this.child(div().opacity(loose * arriving).child(self.play_button(place.center(), cx)))
+                    })
                     .child(
                         div()
                             .absolute()

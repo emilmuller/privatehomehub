@@ -1,0 +1,25 @@
+//! What photos and videos say about themselves, and smaller pictures made from them.
+//!
+//! Files come from anywhere, so everything that reads them is written in safe Rust and has limits.
+
+mod facts;
+mod frame;
+mod picture;
+
+pub use facts::{Facts, facts, kind};
+pub use frame::video_previews;
+pub use picture::{MAX_PICTURE, Previews, previews};
+
+pub type Result<T, E = MediaError> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum MediaError {
+    #[error(transparent)]
+    Picture(#[from] image::ImageError),
+    #[error(transparent)]
+    Heif(#[from] heifer::Error),
+    #[error("not a video this can read: {0}")]
+    Video(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}

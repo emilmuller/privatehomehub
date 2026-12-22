@@ -55,11 +55,7 @@ pub async fn add(family: &Family, cache: &Path) -> anyhow::Result<()> {
                 let picture = web.get(address).send().await?.error_for_status()?.bytes().await?;
                 fs::write(&path, picture)?;
             }
-            let taken = TimeZone::system().to_timestamp(photo.taken)?;
-            fs::File::options()
-                .write(true)
-                .open(&path)?
-                .set_modified(UNIX_EPOCH + taken.duration_since(Timestamp::UNIX_EPOCH).unsigned_abs())?;
+            set_time(&path, photo.taken)?;
             // What is private is Bob's.
             let who = if photo.space == Space::Private { photographers[0] } else { photographers[n % 3] };
             let file = who.upload(&path, photo.space, None, |_| {}).await?;
@@ -79,7 +75,31 @@ pub async fn add(family: &Family, cache: &Path) -> anyhow::Result<()> {
         }
         family.alice.add_to_album(albums[photo.album], file.id).await?;
     }
+    for (name, taken, album, content) in VIDEOS {
+        let path = cache.join(name);
+        fs::write(&path, content)?;
+        set_time(&path, taken.parse()?)?;
+        let file = family.bob.upload(&path, Space::Household, None, |_| {}).await?;
+        family
+            .alice
+            .add_to_album(*albums.get(album).context("a video is in an album without photos")?, file.id)
+            .await?;
+    }
     talk(family, &files).await
+}
+
+/// Slow moves over three of the photos.
+const VIDEOS: [(&str, &str, &str, &[u8]); 3] = [
+    ("MOV_0107.mov", "2026-07-07T15:41", "Road trip to the mountains", include_bytes!("videos/waterfall.mov")),
+    ("VID_0108.mp4", "2026-08-10T11:32", "A week by the sea", include_bytes!("videos/kites.mp4")),
+    ("VID_0109.mp4", "2026-12-05T13:41", "First snow", include_bytes!("videos/snow.mp4")),
+];
+
+fn set_time(path: &Path, taken: DateTime) -> anyhow::Result<()> {
+    let taken = TimeZone::system().to_timestamp(taken)?;
+    let taken = UNIX_EPOCH + taken.duration_since(Timestamp::UNIX_EPOCH).unsigned_abs();
+    fs::File::options().write(true).open(path)?.set_modified(taken)?;
+    Ok(())
 }
 
 /// Some life around the photos.
