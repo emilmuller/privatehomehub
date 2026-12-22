@@ -9,53 +9,10 @@ use hub_ui::{ActiveStyle, Avatar, Button, Card, Field, Icon, Notice, PAGE_WIDTH,
 use uuid::Uuid;
 
 pub const PEOPLE: Section =
-    Section::new("people", "People", Icon::People, |window, cx| cx.new(|cx| People::new(window, cx)).into())
-        .glance(|_, cx| cx.new(Faces::new).into());
+    Section::new("people", "People", Icon::People, |window, cx| cx.new(|cx| People::new(window, cx)).into());
 
 /// What the hub says when this has to be fetched again.
-const TOPICS: &[&str] = &["entities", "people", "accounts"];
-
-/// On Home: who is there.
-struct Faces(Loaded<Vec<PersonSummary>>);
-
-impl Faces {
-    fn new(cx: &mut Context<Self>) -> Self {
-        Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.0, |session| async move { session.people().await });
-        Self(Loaded::Loading)
-    }
-}
-
-impl Render for Faces {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        const ROOM: usize = 6;
-        let style = cx.style();
-        self.0.show(cx, |people| {
-            let names: Vec<&str> =
-                people.iter().filter_map(|person| person.person.name.split_whitespace().next()).collect();
-            let words = match names.as_slice() {
-                [_] => "Only you so far. Invite the others at home.".to_owned(),
-                [others @ .., last] if names.len() <= ROOM => format!("{} and {last}", others.join(", ")),
-                _ => format!("{} people", names.len()),
-            };
-            let faces = people.iter().take(ROOM).enumerate().map(|(i, person)| {
-                // An edge in the colour of the card, so that they stand apart.
-                div()
-                    .when(i > 0, |this| this.ml(px(-9.)))
-                    .rounded_full()
-                    .border_2()
-                    .border_color(style.colors.flyout)
-                    .child(Avatar::new(person.person.name.clone()).size(px(36.)))
-            });
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(div().flex().children(faces))
-                .child(div().text_caption(&style).child(words))
-                .into_any_element()
-        })
-    }
-}
+pub const TOPICS: &[&str] = &["entities", "people", "accounts"];
 
 /// Everybody the hub knows. Some have an account, some are just remembered.
 pub struct People {

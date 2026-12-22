@@ -1,7 +1,7 @@
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
 use hub_blobs::BlobId;
-use hub_protocol::{File, NewUpload, UploadState};
+use hub_protocol::{File, FileKind, NewUpload, UploadState};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
@@ -9,7 +9,6 @@ use uuid::Uuid;
 use crate::{
     Files, FilesError, Result, Viewer,
     items::{add_blob, blob_id, clean_file_name, kind_name},
-    media,
 };
 
 /// Marks an upload as in use until dropped.
@@ -68,9 +67,9 @@ impl Files {
     /// Adds content the space already has. `None` if it vanished in the meantime or is unlike the original.
     async fn add_again(&self, viewer: &Viewer, new: &NewUpload, blob: &[u8]) -> Result<Option<File>> {
         let id: Option<Uuid> = sqlx::query_scalar(
-            "insert into items (audience, parent, kind, name, mime, blob, width, height, taken_at, latitude, longitude,
-                                uploaded_by)
-             select audience, $2, kind, $3, mime, blob, width, height, taken_at, latitude, longitude, $4
+            "insert into items (audience, parent, kind, name, mime, blob, width, height, seconds, taken_at, latitude,
+                                longitude, uploaded_by)
+             select audience, $2, kind, $3, mime, blob, width, height, seconds, taken_at, latitude, longitude, $4
              from items where blob = $1 order by added_at limit 1 returning id",
         )
         .bind(blob)
@@ -143,8 +142,8 @@ impl Files {
         };
 
         let path = self.0.store.upload_file(&name).await?;
-        let facts = tokio::task::spawn_blocking(move || media::facts(&path)).await.unwrap_or_default();
-        let (kind, mime) = media::kind(&request.mime, &request.name);
+        let facts = tokio::task::spawn_blocking(move || hub_media::facts(&path)).await.unwrap_or_default();
+        let (kind, mime) = hub_media::kind(&request.mime, &request.name);
         let key = self.key(audience).await?;
         // Our own apps say in advance what they send. Others do not.
         let expected: Option<BlobId> = match request.content.0.as_slice() {
@@ -157,12 +156,12 @@ impl Files {
         let blob = add_blob(&mut tx, audience, &stored).await?;
         let taken_at = facts.taken_at.or(request.modified_at);
         const ADD: &str =
-            "insert into items (audience, parent, kind, name, mime, blob, width, height, taken_at, latitude, longitude,
-                                uploaded_by)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, coalesce($9, now()), $10, $11, $12) returning id";
+            "insert into items (audience, parent, kind, name, mime, blob, width, height, seconds, taken_at, latitude,
+                                longitude, uploaded_by)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $13, coalesce($9, now()), $10, $11, $12) returning id";
         // Edited pictures often lose what the camera wrote. When and where it was does not change.
         const REPLACE: &str =
-            "update items set audience = $1, parent = $2, kind = $3, name = $4, mime = $5, blob = $6, width = $7, height = $8,
+            "update items set audience = $1, parent = $2, kind = $3, name = $4, mime = $5, blob = $6, width = $7, height = $8, seconds = $13,
                  taken_at = coalesce($9, case when $3 in ('photo', 'video') and kind = $3 then taken_at else now() end),
                  latitude = coalesce($10, latitude), longitude = coalesce($11, longitude)
              where id = $12 returning id";
@@ -183,9 +182,10 @@ impl Files {
             .bind(facts.place.map(|p| p.1))
             // Who added it, or which one it is.
             .bind(instead_of.unwrap_or(viewer.user))
+            .bind(facts.seconds.map(|n| n as f32))
             .fetch_one(&mut *tx)
             .await?;
-        if kind == hub_protocol::FileKind::Photo {
+        if matches!(kind, FileKind::Photo | FileKind::Video) {
             sqlx::query("insert into preview_jobs (blob) values ($1) on conflict do nothing")
                 .bind(blob.as_bytes())
                 .execute(&mut *tx)
@@ -215,9 +215,9 @@ impl Files {
 /// that save every minute leave one version an hour.
 pub(crate) async fn keep_version(tx: &mut PgConnection, item: Uuid, new: BlobId) -> Result<()> {
     sqlx::query(
-        "insert into items (audience, parent, kind, name, mime, blob, width, height, taken_at, latitude, longitude,
-                            uploaded_by, trashed_at)
-         select i.audience, i.parent, i.kind, i.name, i.mime, i.blob, i.width, i.height, i.taken_at, i.latitude,
+        "insert into items (audience, parent, kind, name, mime, blob, width, height, seconds, taken_at, latitude,
+                            longitude, uploaded_by, trashed_at)
+         select i.audience, i.parent, i.kind, i.name, i.mime, i.blob, i.width, i.height, i.seconds, i.taken_at, i.latitude,
                 i.longitude, i.uploaded_by, now()
          from items i join blobs b on b.id = i.blob
          where i.id = $1 and b.len > 0 and i.blob <> $2 and not exists (

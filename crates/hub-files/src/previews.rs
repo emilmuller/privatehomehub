@@ -1,0 +1,172 @@
+//! Small versions of photos and videos for every app, made in the background.
+
+use std::io::{self, Read, Seek, SeekFrom};
+
+use futures::{StreamExt, TryStreamExt};
+use hub_blobs::{BlobId, Key};
+use hub_media::MAX_PICTURE;
+use hub_protocol::PreviewSize;
+use tokio::runtime::Handle;
+use uuid::Uuid;
+
+use crate::{
+    Files, Result,
+    items::{blob_id, preview_name},
+};
+
+const TRIES: i32 = 3;
+
+impl Files {
+    /// Makes all previews that are missing, one picture at a time to leave the computer usable.
+    pub(crate) async fn make_previews(&self) -> Result<()> {
+        loop {
+            // Counted before trying, so that a picture that crashes the hub is not tried forever.
+            let job: Option<(Vec<u8>, Uuid, i64, bool)> = sqlx::query_as(
+                "with job as (
+                     update preview_jobs set tries = tries + 1
+                     where blob = (select j.blob from preview_jobs j where j.tries < $1 order by j.tries, j.blob limit 1)
+                     returning blob
+                 ) select b.id, b.audience, b.len,
+                          exists (select from items i where i.blob = b.id and i.kind = 'video')
+                   from job join blobs b on b.id = job.blob",
+            )
+            .bind(TRIES)
+            .fetch_optional(&self.0.pool)
+            .await?;
+            let Some((blob, audience, len, is_video)) = job else { return Ok(()) };
+            let source = blob_id(&blob)?;
+            let key = self.key(audience).await?;
+            let reader = BlobReader::new(self.clone(), source, key.clone(), len as u64);
+            let work = move || match is_video {
+                true => hub_media::video_previews(reader),
+                false => reader.all().map_err(Into::into).and_then(hub_media::previews),
+            };
+            let made = match tokio::task::spawn_blocking(work).await {
+                Ok(Ok(made)) => made,
+                Ok(Err(error)) => {
+                    tracing::debug!("No preview for {source}: {error}");
+                    // Trying again will not help.
+                    sqlx::query("update preview_jobs set tries = $2 where blob = $1")
+                        .bind(&blob)
+                        .bind(TRIES)
+                        .execute(&self.0.pool)
+                        .await?;
+                    continue;
+                }
+                Err(crashed) => {
+                    tracing::warn!("Making a preview for {source} failed: {crashed}");
+                    continue;
+                }
+            };
+            let mut stored = Vec::new();
+            for (size, jpeg) in made.sizes {
+                let put = self.0.store.put(&key, futures::stream::iter([Ok(jpeg.into())]).boxed()).await?;
+                stored.push((size, put.id));
+            }
+            let saved = self.save_previews(&blob, &stored, &made.glimpse).await;
+            for (_, id) in stored.iter().filter(|(_, id)| !saved.as_ref().is_ok_and(|saved| saved.contains(id))) {
+                self.0.store.delete(id).await?;
+            }
+            saved?;
+        }
+    }
+
+    /// Finishes a job. All sizes appear at the same moment, because apps ask for any of them once there is a preview.
+    /// Returns the ones that are in use now.
+    async fn save_previews(
+        &self,
+        source: &[u8],
+        previews: &[(PreviewSize, BlobId)],
+        glimpse: &[u8],
+    ) -> Result<Vec<BlobId>> {
+        let mut tx = self.0.pool.begin().await?;
+        let mut saved = Vec::new();
+        for (size, id) in previews {
+            let done = sqlx::query(
+                "insert into previews (source, size, blob, glimpse)
+                 select $1, $2, $3, $4 where exists (select from blobs where id = $1)
+                 on conflict do nothing",
+            )
+            .bind(source)
+            .bind(preview_name(*size))
+            .bind(id.as_bytes())
+            .bind((*size == PreviewSize::Small).then_some(glimpse))
+            .execute(&mut *tx)
+            .await?;
+            if done.rows_affected() == 1 {
+                saved.push(*id);
+            }
+        }
+        sqlx::query("delete from preview_jobs where blob = $1").bind(source).execute(&mut *tx).await?;
+        tx.commit().await?;
+        self.0.new_previews.notify_one();
+        Ok(saved)
+    }
+}
+
+/// Reads a sealed file here and there, for things that wait while they read. A long video never has to be opened as a
+/// whole, or lie around unsealed.
+struct BlobReader {
+    files: Files,
+    id: BlobId,
+    key: Key,
+    len: u64,
+    at: u64,
+    /// The last piece that was read, and where it begins.
+    piece: Vec<u8>,
+    from: u64,
+    runtime: Handle,
+}
+
+const PIECE: u64 = 1 << 20;
+
+impl BlobReader {
+    /// Must be called where Tokio runs, and used where waiting is fine.
+    fn new(files: Files, id: BlobId, key: Key, len: u64) -> Self {
+        Self { files, id, key, len, at: 0, piece: Vec::new(), from: 0, runtime: Handle::current() }
+    }
+
+    fn read_range(&self, from: u64, to: u64) -> io::Result<Vec<u8>> {
+        self.runtime.block_on(async {
+            let content = self.files.0.store.read(&self.id, &self.key, from..to).await.map_err(io::Error::other)?;
+            content.map_ok(|bytes| bytes.to_vec()).try_concat().await.map_err(io::Error::other)
+        })
+    }
+
+    fn all(self) -> io::Result<Vec<u8>> {
+        if self.len > MAX_PICTURE {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        self.read_range(0, self.len)
+    }
+}
+
+impl Read for BlobReader {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let end = self.from + self.piece.len() as u64;
+        if !(self.from..end).contains(&self.at) {
+            if self.at >= self.len {
+                return Ok(0);
+            }
+            self.piece = self.read_range(self.at, self.len.min(self.at + PIECE))?;
+            self.from = self.at;
+        }
+        let rest = &self.piece[(self.at - self.from) as usize..];
+        let count = rest.len().min(into.len());
+        into[..count].copy_from_slice(&rest[..count]);
+        self.at += count as u64;
+        Ok(count)
+    }
+}
+
+impl Seek for BlobReader {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let at = match to {
+            SeekFrom::Start(at) => Some(at),
+            SeekFrom::End(by) => self.len.checked_add_signed(by),
+            SeekFrom::Current(by) => self.at.checked_add_signed(by),
+        };
+        self.at = at.ok_or(io::ErrorKind::InvalidInput)?;
+        Ok(self.at)
+    }
+}

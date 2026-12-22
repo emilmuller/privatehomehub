@@ -45,7 +45,6 @@ use xmltree::Element;
 use crate::{
     Files, FilesError, Result, Viewer,
     items::{Item, blob_id, clean_file_name, items},
-    media,
     uploads::keep_version,
 };
 
@@ -382,7 +381,7 @@ impl Drive {
 
     /// Photos have no folders of their own, and nothing but photos belongs there.
     fn fits(&self, folder: Folder, name: &str, is_folder: bool) -> Result<()> {
-        let is_photo = !is_folder && matches!(media::kind("", name).0, FileKind::Photo | FileKind::Video);
+        let is_photo = !is_folder && matches!(hub_media::kind("", name).0, FileKind::Photo | FileKind::Video);
         match folder.inside {
             Inside::Photos | Inside::Month(_) if !is_photo => {
                 Err(FilesError::NotAllowed("Only photos and videos go here"))
@@ -493,7 +492,7 @@ impl Drive {
             let mut tx = self.files.0.pool.begin().await?;
             keep_version(&mut tx, old.id, blob_id(blob)?).await?;
             sqlx::query(
-                "update items old set blob = new.blob, width = new.width, height = new.height,
+                "update items old set blob = new.blob, width = new.width, height = new.height, seconds = new.seconds,
                      taken_at = case when old.kind in ('photo', 'video') then old.taken_at else new.taken_at end
                  from items new where old.id = $1 and new.id = $2",
             )

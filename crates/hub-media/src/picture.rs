@@ -1,0 +1,130 @@
+//! Smaller versions of pictures.
+
+use std::io::Cursor;
+
+use hub_protocol::PreviewSize;
+use image::{
+    DynamicImage, GenericImageView, ImageDecoder, ImageReader, RgbImage, RgbaImage, codecs::jpeg::JpegEncoder,
+    metadata::Orientation,
+};
+use moxcms::{ColorProfile, Layout, TransformOptions};
+
+use crate::Result;
+
+/// Larger pictures are kept but not decoded, so that one file cannot use up the memory of a small computer.
+pub const MAX_PICTURE: u64 = 200 << 20;
+const MAX_DECODED: u64 = 1 << 30;
+
+pub struct Previews {
+    /// JPEG files.
+    pub sizes: Vec<(PreviewSize, Vec<u8>)>,
+    /// A ThumbHash.
+    pub glimpse: Vec<u8>,
+}
+
+/// Decodes a picture once and makes a JPEG for each size. They have ordinary colours (sRGB) whatever the picture had,
+/// so every app shows them right.
+pub fn previews(picture: Vec<u8>) -> Result<Previews> {
+    if picture.len() as u64 > MAX_PICTURE {
+        return Err(std::io::Error::from(std::io::ErrorKind::FileTooLarge).into());
+    }
+    if is_heif(&picture) {
+        let picture = heif(&picture)?;
+        return shrink(picture, Orientation::NoTransforms, None);
+    }
+    let mut reader = ImageReader::new(Cursor::new(picture)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_DECODED);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder()?;
+    let orientation = decoder.orientation()?;
+    let colours = decoder.icc_profile()?;
+    shrink(DynamicImage::from_decoder(decoder)?, orientation, colours)
+}
+
+/// HEIC, which phones take photos in, and AVIF.
+pub(crate) fn is_heif(start: &[u8]) -> bool {
+    use heifer::FileTypeResult::*;
+    start.len() >= 12 && matches!(heifer::check_file_type(start), Supported | MayBe)
+}
+
+/// The right way up and in ordinary colours. What is brighter than a screen can show is made to fit.
+pub(crate) fn heif(file: &[u8]) -> Result<DynamicImage> {
+    let options = heifer::Options::new()
+        .with_max_threads(std::thread::available_parallelism().map_or(1, |cores| cores.get().div_ceil(2)))
+        .with_max_pixels(MAX_DECODED / 4)
+        .with_fallback_to_coded_color(true);
+    let picture = heifer::decode_srgb_rgba8(file, &options)?;
+    let has_alpha = picture.has_alpha;
+    let picture = RgbaImage::from_raw(picture.width, picture.height, picture.data).expect("four bytes for each pixel");
+    let picture = DynamicImage::from(picture);
+    Ok(if has_alpha { picture } else { picture.to_rgb8().into() })
+}
+
+pub(crate) fn shrink(mut picture: DynamicImage, turn: Orientation, colours: Option<Vec<u8>>) -> Result<Previews> {
+    let mut sizes = Vec::new();
+    // The small one is made from the large one, which is much quicker than starting over.
+    for (size, side, quality) in [(PreviewSize::Large, 1600, 82), (PreviewSize::Small, 560, 78)] {
+        let (width, height) = picture.dimensions();
+        if width.max(height) > side {
+            picture = picture.thumbnail(side, side);
+        }
+        if size == PreviewSize::Large {
+            picture.apply_orientation(turn);
+            picture = on_white(picture);
+            if let (DynamicImage::ImageRgb8(picture), Some(colours)) = (&mut picture, &colours) {
+                // A profile nobody understands is as good as none.
+                let _ = to_ordinary_colours(picture, colours);
+            }
+        }
+        let mut jpeg = Vec::new();
+        picture.write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, quality))?;
+        sizes.push((size, jpeg));
+    }
+    let tiny = picture.thumbnail(100, 100).to_rgba8();
+    let glimpse = thumbhash::rgba_to_thumb_hash(tiny.width() as usize, tiny.height() as usize, &tiny);
+    Ok(Previews { sizes, glimpse })
+}
+
+/// Photos from modern phones have stronger colours than most programs expect, and look pale in them.
+fn to_ordinary_colours(picture: &mut RgbImage, profile: &[u8]) -> Result<(), moxcms::CmsError> {
+    let from = ColorProfile::new_from_slice(profile)?;
+    let options = TransformOptions::default();
+    let change = from.create_transform_8bit(Layout::Rgb, &ColorProfile::new_srgb(), Layout::Rgb, options)?;
+    let before = picture.as_raw().clone();
+    change.transform(&before, picture)
+}
+
+/// JPEG has no transparency.
+fn on_white(picture: DynamicImage) -> DynamicImage {
+    if !picture.color().has_alpha() {
+        return if picture.color().has_color() { picture.to_rgb8().into() } else { picture.to_luma8().into() };
+    }
+    let mut flat = picture.to_rgba8();
+    for pixel in flat.pixels_mut() {
+        let alpha = u32::from(pixel[3]);
+        for channel in 0..3 {
+            pixel[channel] = ((u32::from(pixel[channel]) * alpha + 255 * (255 - alpha)) / 255) as u8;
+        }
+    }
+    DynamicImage::from(flat).to_rgb8().into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn previews_fit_and_have_no_transparency() {
+        let picture = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(3000, 1000, image::Rgba([255, 0, 0, 0])));
+        let mut png = Vec::new();
+        picture.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let made = previews(png).unwrap();
+        assert!(made.glimpse.len() < 30);
+        let made = made.sizes;
+        let open = |i: usize| image::load_from_memory(&made[i].1).unwrap();
+        assert_eq!((made[0].0, open(0).dimensions()), (PreviewSize::Large, (1600, 533)));
+        assert_eq!((made[1].0, open(1).dimensions()), (PreviewSize::Small, (560, 187)));
+        assert!(open(1).to_rgb8().get_pixel(5, 5).0.iter().all(|c| *c > 250));
+    }
+}

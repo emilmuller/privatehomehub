@@ -1,0 +1,274 @@
+// Reads a page for the AI and finds what it wants to use. This runs in a world of its own inside the page: the page
+// cannot see it, and nothing the page redefined has any effect here.
+(() => {
+    if (globalThis.__hub) return;
+
+    const things = [];
+    const numbers = new WeakMap();
+    const number = element => {
+        if (!numbers.has(element)) {
+            things.push(new WeakRef(element));
+            numbers.set(element, things.length);
+        }
+        return numbers.get(element);
+    };
+
+    let changed = performance.now();
+    const watch = () => new MutationObserver(() => { changed = performance.now(); })
+        .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    watch();
+
+    const clean = text => (text ?? '').replace(/\s+/g, ' ').trim();
+    const short = (text, most = 160) => text.length > most ? `${text.slice(0, most).trimEnd()}…` : text;
+    const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK', 'CANVAS', 'AUDIO', 'OBJECT', 'EMBED']);
+    const USED = new Set(['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox',
+        'menuitemradio', 'option', 'combobox', 'textbox', 'searchbox', 'slider', 'spinbutton', 'treeitem', 'gridcell']);
+
+    const is_seen = element => {
+        if (element.checkVisibility && !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+        return element.getAttribute('aria-hidden') !== 'true';
+    };
+
+    const label = element => {
+        const from = (element.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean)
+            .map(id => element.getRootNode().getElementById?.(id)?.textContent);
+        const image = element.querySelector?.('img[alt], svg title');
+        return clean(from.join(' ')) || clean(element.getAttribute('aria-label'))
+            || clean([...element.labels ?? []].map(label => label.innerText).join(' '))
+            || clean(element.innerText) || clean(element.getAttribute('placeholder')) || clean(element.getAttribute('title'))
+            || clean(image?.getAttribute('alt') ?? image?.textContent) || clean(element.getAttribute('name'))
+            || (element.type === 'submit' || element.type === 'button' ? clean(element.value) : '');
+    };
+
+    // What it is to somebody who uses it, or nothing when it is only there to be read.
+    const kind = element => {
+        const role = element.getAttribute('role');
+        switch (element.tagName) {
+            case 'A': return element.hasAttribute('href') ? 'link' : role && USED.has(role) ? role : null;
+            case 'BUTTON': case 'SUMMARY': return USED.has(role) ? role : 'button';
+            case 'SELECT': return 'choice';
+            case 'TEXTAREA': return 'field';
+            case 'INPUT': switch (element.type) {
+                case 'hidden': return null;
+                case 'checkbox': case 'radio': return element.type;
+                case 'button': case 'submit': case 'reset': case 'image': return 'button';
+                case 'file': return 'file';
+                default: return 'field';
+            }
+        }
+        if (element.isContentEditable && !element.parentElement?.isContentEditable) return 'field';
+        if (role && USED.has(role)) return role === 'textbox' || role === 'searchbox' ? 'field' : role;
+        if (element.hasAttribute('onclick')) return 'button';
+        return null;
+    };
+
+    const words = (element, what) => {
+        const about = short(label(element), what === 'link' ? 200 : 120);
+        const off = element.disabled || element.getAttribute('aria-disabled') === 'true' ? ' (off)' : '';
+        const n = number(element);
+        const on = element.checked ?? (element.getAttribute('aria-checked') ?? element.getAttribute('aria-selected')) === 'true';
+        const open = element.getAttribute('aria-expanded');
+        switch (what) {
+            case 'link': return about ? `[${n}: ${about}]` : '';
+            case 'field': {
+                const secret = element.type === 'password';
+                const value = secret ? (element.value ? '•••' : '') : clean(element.value ?? element.innerText);
+                const type = element.type && !['text', 'textarea', 'search'].includes(element.type) ? ` ${element.type}` : '';
+                return `[${n}${type} field: ${about}${value ? ` = "${short(value)}"` : ''}${element.required ? ' (needed)' : ''}${off}]`;
+            }
+            case 'choice': {
+                const options = [...element.options].map(option => clean(option.label));
+                const all = options.length > 25 ? `${options.slice(0, 25).join(' | ')} | … ${options.length - 25} more` : options.join(' | ');
+                const now = [...element.selectedOptions].map(option => clean(option.label)).join(', ');
+                return `[${n} choice: ${about} = "${now}" of ${all}${off}]`;
+            }
+            case 'checkbox': case 'radio': case 'switch': case 'tab': case 'option': case 'menuitemcheckbox': case 'menuitemradio':
+                return `[${n} ${what}: ${about}${on ? ' (on)' : ''}${off}]`;
+            default: return `[${n} ${what}: ${about}${open === null ? '' : open === 'true' ? ' (open)' : ' (closed)'}${off}]`;
+        }
+    };
+
+    const children = node => {
+        if (node.tagName === 'SLOT') {
+            const given = node.assignedNodes({ flatten: true });
+            if (given.length) return given;
+        }
+        return (node.shadowRoot ?? node).childNodes;
+    };
+
+    const read = () => {
+        const lines = [''];
+        const say = text => { lines[lines.length - 1] += text; };
+        const end = () => { if (lines[lines.length - 1].trim()) lines.push(''); else lines[lines.length - 1] = ''; };
+        const walk = (node, depth) => {
+            if (node.nodeType === Node.TEXT_NODE) return say(node.textContent.replace(/\s+/g, ' '));
+            if (node.nodeType !== Node.ELEMENT_NODE || SKIP.has(node.tagName) || depth > 200 || !is_seen(node)) return;
+            const what = kind(node);
+            const display = getComputedStyle(node).display;
+            const is_block = !(display.startsWith('inline') || display === 'contents');
+            if (is_block) end();
+            if (what) {
+                say(` ${words(node, what)} `);
+                if (is_block) end();
+                return;
+            }
+            switch (node.tagName) {
+                case 'IMG': case 'VIDEO': {
+                    const alt = clean(node.getAttribute('alt') ?? node.getAttribute('aria-label'));
+                    if (alt) say(` (picture: ${short(alt)}) `);
+                    return;
+                }
+                case 'svg': case 'SVG': return;
+                // What it says is the name of the field already.
+                case 'LABEL': if (node.control && is_seen(node.control)) {
+                    if (inside(node.control, node)) walk(node.control, depth + 1);
+                    return;
+                } break;
+                case 'BR': return end();
+                case 'HR': return end();
+                case 'IFRAME': case 'FRAME': {
+                    const { width, height } = node.getBoundingClientRect();
+                    if (width < 40 || height < 40) return;
+                    let inside = null;
+                    try { inside = node.contentDocument?.body; } catch {}
+                    if (inside) walk(inside, depth + 1);
+                    return end();
+                }
+                case 'H1': case 'H2': case 'H3': case 'H4': case 'H5': case 'H6':
+                    say(`${'#'.repeat(Number(node.tagName[1]))} `);
+                    break;
+                case 'LI': say('- '); break;
+                case 'TD': case 'TH': for (const child of children(node)) walk(child, depth + 1); say(' | '); return;
+            }
+            if (node.tagName === 'DIALOG' || node.getAttribute('aria-modal') === 'true') { end(); say('A window on top of the page:'); end(); }
+            const before = lines.length;
+            if (node.tagName === 'TR') {
+                // A row is one line, whatever its cells look like.
+                for (const child of children(node)) walk(child, depth + 1);
+                const row = lines.splice(before - 1).map(clean).filter(Boolean).join(' ');
+                lines.push(row);
+            } else {
+                for (const child of children(node)) walk(child, depth + 1);
+            }
+            if (is_block) end();
+        };
+        if (document.body) walk(document.body, 0);
+        return lines.map(clean).filter((line, at, all) => line && line !== '-' && line !== '|' && line !== all[at - 1]).join('\n');
+    };
+
+    const find = n => {
+        const element = things[n - 1]?.deref();
+        if (!element?.isConnected) throw new Error(`Number ${n} is not on the page any more. Look at the page again`);
+        return element;
+    };
+
+    // Where the element is seen from the top of this page, through all frames around it.
+    const place = element => {
+        let { left, top, width, height } = element.getBoundingClientRect();
+        let view = element.ownerDocument.defaultView;
+        while (view !== globalThis && view.frameElement) {
+            const frame = view.frameElement.getBoundingClientRect();
+            left += frame.left + view.frameElement.clientLeft;
+            top += frame.top + view.frameElement.clientTop;
+            view = view.frameElement.ownerDocument.defaultView;
+        }
+        return { x: left + width / 2, y: top + height / 2, width, height };
+    };
+
+    const at = (x, y) => {
+        let root = document, found = null;
+        for (;;) {
+            const next = root.elementFromPoint(x, y);
+            if (!next || next === found) return found;
+            found = next;
+            if (next.shadowRoot) root = next.shadowRoot;
+            else return found;
+        }
+    };
+
+    const inside = (element, outer) => {
+        for (let node = element; node; node = node.parentNode ?? node.host) if (node === outer) return true;
+        return false;
+    };
+
+    const kind_of_field = element => {
+        if (element.type === 'password' || /(^|\s)(current|new)-password|one-time-code|cc-(number|csc)/.test(element.autocomplete ?? '')) return 'secret';
+        return kind(element);
+    };
+
+    globalThis.__hub = {
+        read: () => ({ title: document.title, address: location.href, text: read() }),
+
+        // Resolves once nothing has moved for a while. Some pages never rest.
+        settle: (quiet, longest) => new Promise(resolve => {
+            const start = performance.now();
+            const look = () => {
+                const now = performance.now();
+                const rests = document.readyState !== 'loading' && now - Math.max(changed, start) >= quiet;
+                if (rests || now - start > longest) resolve(true); else setTimeout(look, 50);
+            };
+            look();
+        }),
+
+        async target(n) {
+            const element = find(n);
+            element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+            await new Promise(done => setTimeout(done, 60));
+            let spot = place(element);
+            if (spot.width < 1 || spot.height < 1) {
+                const seen = [...element.labels ?? [], ...element.children].find(e => e.getBoundingClientRect().width > 1);
+                if (!seen) throw new Error(`Number ${n} cannot be seen`);
+                spot = place(seen);
+            }
+            if (element.ownerDocument === document) {
+                const top = at(spot.x, spot.y);
+                const its = [element, ...element.labels ?? []];
+                if (top && !its.some(e => inside(top, e) || inside(e, top))) {
+                    let cover = top;
+                    while (cover && !kind(cover) && !cover.innerText?.trim()) cover = cover.parentElement;
+                    throw new Error(`Something lies on top of number ${n}: ${short(clean(cover?.innerText) || cover?.tagName || '')}`);
+                }
+            }
+            return spot;
+        },
+
+        // Gets a field ready to be typed into.
+        focus(n) {
+            const element = find(n);
+            const what = kind_of_field(element);
+            if (what === 'secret') {
+                throw new Error('Passwords, codes and card numbers are only for the person. Ask them to do this part themselves');
+            }
+            if (what === 'file') throw new Error('Files cannot be handed to a website');
+            element.scrollIntoView({ block: 'center', behavior: 'instant' });
+            element.focus();
+            if (element.select) element.select();
+            else element.ownerDocument.getSelection().selectAllChildren(element);
+            return true;
+        },
+
+        choose(n, option) {
+            const element = find(n);
+            if (element.tagName !== 'SELECT') throw new Error(`Number ${n} is not a choice. Click it instead`);
+            const wanted = clean(option).toLowerCase();
+            const all = [...element.options];
+            const found = all.find(o => clean(o.label).toLowerCase() === wanted || o.value.toLowerCase() === wanted)
+                ?? all.find(o => clean(o.label).toLowerCase().includes(wanted));
+            if (!found) throw new Error(`There is no “${option}”. There is: ${short(all.map(o => clean(o.label)).join(' | '), 1500)}`);
+            element.focus();
+            if (element.multiple) found.selected = true; else element.value = found.value;
+            element.dispatchEvent(new Event('input', { bubbles: true }));
+            element.dispatchEvent(new Event('change', { bubbles: true }));
+            return true;
+        },
+
+        scroll(way) {
+            const areas = [document.scrollingElement, ...document.querySelectorAll('main, [role=main], [role=feed], div')]
+                .filter(e => e && e.scrollHeight > e.clientHeight + 40 && (e === document.scrollingElement || /auto|scroll/.test(getComputedStyle(e).overflowY)));
+            const area = areas.sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth)[0];
+            const far = innerHeight * 0.85;
+            area?.scrollBy({ top: way === 'up' ? -far : way === 'end' ? area.scrollHeight : far, behavior: 'instant' });
+            return true;
+        },
+    };
+})();

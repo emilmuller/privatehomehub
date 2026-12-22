@@ -22,7 +22,9 @@ hub-home = { path = "crates/hub-home" }
 hub-blobs = { path = "crates/hub-blobs" }
 hub-live = { path = "crates/hub-live" }
 hub-files = { path = "crates/hub-files" }
+hub-media = { path = "crates/hub-media" }
 hub-backup = { path = "crates/hub-backup" }
+hub-browser = { path = "crates/hub-browser" }
 hub-vision = { path = "crates/hub-vision" }
 hub-web = { path = "crates/hub-web" }
 hub-ai = { path = "crates/hub-ai" }
@@ -108,6 +110,7 @@ tempfile = "3.27.0"
 thiserror = "2.0.21"
 thumbhash = "0.1.0"
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "process", "signal", "sync", "time", "fs"] }
+tokio-tungstenite = "0.30.0"
 tokio-stream = { version = "0.1.19", features = ["sync"] }
 tokio-util = { version = "0.7.17", features = ["io"] }
 tower-http = { version = "0.7.1", features = ["trace", "timeout"] }
@@ -115,6 +118,7 @@ tracing = "0.1.45"
 tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 unicode-normalization = "0.1"
+url = "2.5.8"
 uuid = { version = "1.29.3", features = ["v4", "v7", "v8", "serde"] }
 windows = { version = "0.62.2", features = ["Foundation_Collections", "Globalization", "System_UserProfile", "UI_ViewManagement"] }
 windows-collections = "0.3.2"

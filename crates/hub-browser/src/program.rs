@@ -1,0 +1,120 @@
+//! Finds a browser on this computer and starts it.
+
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+
+use tokio::process::{Child, Command};
+use uuid::Uuid;
+
+use crate::{BrowserError, Result, cdp::Connection, gate::Gate};
+
+/// Every browser that is built on Chromium will do. One that people use themselves is kept up to date by its maker.
+pub fn find() -> Option<PathBuf> {
+    if let Some(given) = std::env::var_os("HOMEHUB_BROWSER") {
+        return Some(given.into());
+    }
+    #[cfg(windows)]
+    let found = {
+        let folders = ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"];
+        let programs = [
+            r"Google\Chrome\Application\chrome.exe",
+            r"Microsoft\Edge\Application\msedge.exe",
+            r"BraveSoftware\Brave-Browser\Application\brave.exe",
+            r"Chromium\Application\chrome.exe",
+        ];
+        let folders: Vec<PathBuf> = folders.iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
+        programs.iter().flat_map(|program| folders.iter().map(move |folder| folder.join(program))).collect::<Vec<_>>()
+    };
+    #[cfg(target_os = "macos")]
+    let found = ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"]
+        .map(|name| PathBuf::from(format!("/Applications/{name}.app/Contents/MacOS/{name}")));
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let found = {
+        let names = [
+            "chromium",
+            "chromium-browser",
+            "google-chrome-stable",
+            "google-chrome",
+            "microsoft-edge",
+            "brave-browser",
+        ];
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let folders: Vec<PathBuf> = std::env::split_paths(&path).chain([PathBuf::from("/snap/bin")]).collect();
+        names.iter().flat_map(|name| folders.iter().map(move |folder| folder.join(name))).collect::<Vec<_>>()
+    };
+    found.into_iter().find(|program| program.is_file())
+}
+
+/// A running browser. It ends when this is dropped.
+pub struct Program {
+    pub connection: Connection,
+    child: Child,
+    folder: PathBuf,
+    _gate: Gate,
+}
+
+impl Program {
+    /// `folder` is where it may leave its things until it ends.
+    pub async fn start(folder: &Path, only_public: bool) -> Result<Self> {
+        let program = find().ok_or(BrowserError::Missing)?;
+        let folder = folder.join(Uuid::now_v7().simple().to_string());
+        let wrong = |error: std::io::Error| BrowserError::Start(error.to_string());
+        tokio::fs::create_dir_all(&folder).await.map_err(wrong)?;
+        let gate = Gate::open(only_public).await.map_err(wrong)?;
+        let mut command = Command::new(&program);
+        command
+            .arg("--headless=new")
+            .arg("--remote-debugging-port=0")
+            .arg(format!("--user-data-dir={}", folder.display()))
+            .arg(format!("--proxy-server=http://{}", gate.address))
+            // Addresses on this computer would go around the proxy otherwise.
+            .arg("--proxy-bypass-list=<-loopback>")
+            // Calls between browsers would look for ways around it too.
+            .arg("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
+            .args(["--disable-quic", "--no-first-run", "--no-default-browser-check", "--disable-extensions"])
+            .args(["--disable-background-networking", "--disable-component-update", "--disable-sync", "--mute-audio"])
+            .args(["--password-store=basic", "--use-mock-keychain", "--hide-scrollbars", "--window-size=1280,900"])
+            .arg("about:blank")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000); // No window flashes up.
+        let mut child = command.spawn().map_err(wrong)?;
+
+        // It writes down where it listens as soon as it does.
+        let place = folder.join("DevToolsActivePort");
+        let mut address = None;
+        for _ in 0..300 {
+            if let Ok(text) = tokio::fs::read_to_string(&place).await
+                && let Some((port, path)) = text.trim().split_once('\n')
+            {
+                address = Some(format!("ws://127.0.0.1:{}{}", port.trim(), path.trim()));
+                break;
+            }
+            if let Ok(Some(status)) = child.try_wait() {
+                return Err(BrowserError::Start(format!("It ended at once with {status}")));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let address = address.ok_or_else(|| BrowserError::Start("It takes too long".into()))?;
+        Ok(Self { connection: Connection::open(&address).await?, child, folder, _gate: gate })
+    }
+
+    pub async fn stop(mut self) {
+        // Asked to close, it takes its helpers along.
+        let _ = self.connection.call(None, "Browser.close", serde_json::json!({})).await;
+        if tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await.is_err() {
+            let _ = self.child.kill().await;
+        }
+        let _ = tokio::fs::remove_dir_all(&self.folder).await;
+    }
+
+    pub fn is_running(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+}

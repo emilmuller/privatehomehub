@@ -415,7 +415,7 @@ impl StepKind {
     fn of(tool: &str) -> Self {
         match tool {
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
-            "web_fetch" => Self::Web,
+            "web_fetch" | "browser_open" | "browser_use" | "browser_look" => Self::Web,
             "read_page"
             | "save_page"
             | "remove_page"

@@ -768,6 +768,7 @@ fn as_photo(file: &File) -> Option<WallPhoto> {
         id: file.id,
         space: file.space,
         video: file.kind == FileKind::Video,
+        seconds: file.seconds,
         width: file.width,
         height: file.height,
         taken_at: file.taken_at,

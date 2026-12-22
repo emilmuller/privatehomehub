@@ -142,6 +142,7 @@ mod tests {
             id: Uuid::from_u128(1),
             space: Space::Household,
             video: false,
+            seconds: None,
             width: Some(width),
             height: Some(height),
             taken_at: taken.parse().unwrap(),

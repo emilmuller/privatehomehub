@@ -37,6 +37,9 @@ pub struct File {
     pub size: u64,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// How long a video is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f32>,
     /// When the photo or video was taken, or else when the file was last changed before the upload.
     pub taken_at: Timestamp,
     /// Where it was taken, as latitude and longitude.
@@ -116,6 +119,9 @@ pub struct WallPhoto {
     /// True for a video.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub video: bool,
+    /// How long it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f32>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub taken_at: Timestamp,

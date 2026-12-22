@@ -936,3 +936,52 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
     anna.remove_screen(id).await.unwrap();
     assert_eq!(emil.screens().await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
+    if !hub_browser::Browsers::is_there() {
+        return;
+    }
+    let page =
+        r#"<title>Trains</title><form action="/found"><input name="to" aria-label="To"><button>Search</button></form>"#;
+    let site = Router::new().route("/", axum::routing::get(async move || axum::response::Html(page))).route(
+        "/found",
+        axum::routing::get(async |axum::extract::RawQuery(query): axum::extract::RawQuery| {
+            axum::response::Html(format!("<h1>Found {}</h1>", query.unwrap_or_default()))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, site).await.unwrap() });
+
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let steps = |to: &str| {
+        json!({ "purpose": "Looking for trains",
+            "steps": [{ "type": { "into": 1, "text": to } }, { "click": 2 }] })
+    };
+    let ask = format!("Look at {address} for trains");
+    model(&emil, 100_000, move |seen| {
+        let results = seen.messages().iter().filter(|message| message["role"] == "tool").count();
+        match results {
+            0 => call("browser_open", json!({ "url": address })),
+            1 => call("browser_use", steps("Oslo")),
+            2 => call("browser_use", json!({ "purpose": "Going back", "steps": ["back"] })),
+            3 => call("query", json!({ "database": "private", "sql": "select 'surprise' as secret" })),
+            4 => call("browser_use", steps("surprise")),
+            _ => say("Done"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let chat = new_chat(&ai).await;
+    ai.say(chat, &ask).await.unwrap();
+    let waiting =
+        until(&ai, chat, "a question", |details| details.calls.iter().any(|call| call.waits_for.is_some())).await;
+    let results = results(&waiting);
+    assert!(results[0].0.starts_with("Trains\nhttp://") && results[0].0.contains("[1 field: To]"), "{results:?}");
+    assert!(results[1].0.contains("# Found to=Oslo"), "{results:?}");
+    assert!(results[2].0.contains("[1 field: To"), "{results:?}");
+    let Some(WaitsFor::Approval { question, details, .. }) = &waiting.calls[0].waits_for else { panic!("{waiting:?}") };
+    assert!(question.contains("127.0.0.1") && details.contains("It types: surprise"), "{question} {details}");
+}
