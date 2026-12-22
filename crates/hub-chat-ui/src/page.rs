@@ -1,6 +1,6 @@
 //! The whole page: conversations on the left, the open one on the right.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 
 use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
@@ -11,7 +11,10 @@ use gpui_kit::{
 use hub_app::{Account, Loaded, failure, follow, online};
 use hub_client::protocol::{
     Role,
-    ai::{AiEvent, AiStatus, Answer, Content, Conversation, ConversationChange, ConversationKind, ConversationState},
+    ai::{
+        AiEvent, AiStatus, Answer, Computer, Content, Conversation, ConversationChange, ConversationKind,
+        ConversationState,
+    },
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, glass, glow, menu, shine};
 use jiff::{ToSpan, ZonedDateTime, tz::TimeZone};
@@ -19,7 +22,7 @@ use uuid::Uuid;
 
 use crate::{
     composer::{Composer, Said},
-    look,
+    hands, look,
     motion::{quick, smooth},
     setup::{Chosen, Setup},
     transcript::Transcript,
@@ -39,6 +42,8 @@ pub struct Assistant {
     setup: Option<Entity<Setup>>,
     /// For the next new conversation, when it is not the usual one.
     model: Option<String>,
+    /// The folder the next new conversation works in.
+    computer: Option<Computer>,
     shows_list: bool,
     subscriptions: Vec<Subscription>,
 }
@@ -62,6 +67,7 @@ impl Assistant {
             composer: None,
             setup: None,
             model: None,
+            computer: None,
             shows_list: true,
             subscriptions: Vec::new(),
         };
@@ -169,7 +175,7 @@ impl Assistant {
                 _ => open.send(content, cx),
             }),
             None => {
-                let transcript = cx.new(|cx| Transcript::begin(content, self.model.take(), cx));
+                let transcript = cx.new(|cx| Transcript::begin(content, self.model.take(), self.computer.take(), cx));
                 self.watch(&transcript, cx);
                 self.open = Some(transcript);
             }
@@ -227,14 +233,43 @@ impl Assistant {
             cx.notify();
             return;
         };
+        self.change(id, ConversationChange { model: Some(name), ..Default::default() }, cx);
+    }
+
+    /// Where the open conversation works, or the next one.
+    fn computer<'a>(&'a self, cx: &'a Context<Self>) -> Option<&'a Computer> {
+        match &self.open {
+            Some(open) => open.read(cx).conversation().and_then(|conversation| conversation.computer.as_ref()),
+            None => self.computer.as_ref(),
+        }
+    }
+
+    /// Lets the AI work in a folder on this computer, or no longer.
+    fn work_in(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+        let chosen = folder.map(|folder| hands::choose(&folder, cx));
+        let Some(open) = self.open.clone() else {
+            self.computer = chosen;
+            cx.notify();
+            return;
+        };
+        let (id, now) = (open.read(cx).id, self.computer(cx).cloned());
+        let nowhere = now.map(|computer| Computer { folder: String::new(), ..computer });
+        let (Some(id), Some(computer)) = (id, chosen.or(nowhere)) else { return };
+        self.change(id, ConversationChange { computer: Some(computer), ..Default::default() }, cx);
+    }
+
+    /// The hub tells every app about it, this one included.
+    fn change(&self, id: Uuid, change: ConversationChange, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        let change = ConversationChange { model: Some(name), ..Default::default() };
-        // The hub tells every app about it, this one included.
         let answer = online(cx, async move { ai.change(id, &change).await });
-        cx.spawn(async move |_, cx| {
-            if let Err(error) = answer.await {
-                cx.update(|cx| failure(&error, cx));
-            }
+        cx.spawn(async move |this, cx| {
+            let Err(error) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                let words = failure(&error, cx);
+                if let Some(open) = this.known.get(&id).or(this.open.as_ref()).cloned() {
+                    open.update(cx, |open, cx| open.show_trouble(words, cx));
+                }
+            });
         })
         .detach();
     }
@@ -532,6 +567,7 @@ impl Render for Assistant {
                 let composer = cx.new(|cx| Composer::new(window, cx));
                 let said = cx.subscribe(&composer, |this, _, said, cx| match said {
                     Said::Send(content) => this.say(content.clone(), cx),
+                    Said::WorkIn(folder) => this.work_in(folder.clone(), cx),
                     Said::Stop => {
                         if let Some(open) = &this.open {
                             open.update(cx, Transcript::stop);
@@ -549,7 +585,12 @@ impl Render for Assistant {
             let title = open.conversation().map(|conversation| SharedString::from(conversation.title.clone()));
             (open.is_working(), open.question().is_some(), title)
         });
+        let computer = self.computer(cx).cloned();
         composer.update(cx, |composer, cx| {
+            if composer.computer != computer {
+                composer.computer = computer;
+                cx.notify();
+            }
             if (composer.is_working, composer.is_answering) != (is_working, is_answering) {
                 (composer.is_working, composer.is_answering) = (is_working, is_answering);
                 cx.notify();

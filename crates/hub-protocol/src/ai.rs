@@ -185,6 +185,7 @@ pub struct ConversationChange {
     /// An empty name goes back to the default model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// An empty folder ends the work on a computer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub computer: Option<Computer>,
     #[serde(skip_serializing_if = "Option::is_none")]

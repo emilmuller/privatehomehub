@@ -3,10 +3,12 @@
 //! - [`talk`] turns what the hub sends into what people see. It draws nothing, so it can be tested without a window.
 //! - `transcript` draws one conversation, `composer` is where people write, and `page` puts everything together.
 //! - `glance` is the field on Home.
+//! - `hands` is how the AI works in folders on this computer.
 //! - `setup` is where the owner chooses the AI of the home.
 
 mod composer;
 mod glance;
+mod hands;
 pub mod look;
 pub mod motion;
 pub mod offers;
@@ -23,6 +25,7 @@ use hub_ui::Icon;
 /// Stays open while people go to other places in the app, so that nothing is loaded twice.
 pub const ASSISTANT: Section =
     Section::new("assistant", "Assistant", Icon::Sparkle, |_, cx| keep(cx, page::Assistant::new).into())
+        .starts(hands::start)
         .glance(|window, cx| cx.new(|cx| glance::Glance::new(window, cx)).into());
 
 /// Asks the AI in a new conversation, from anywhere in the app, and shows it.

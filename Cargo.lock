@@ -5259,9 +5259,12 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-local",
  "hub-ui",
  "jiff 1.1.1",
  "serde_json",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -5467,6 +5470,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-local"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gethostname",
+ "hub-client",
+ "ignore",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "hub-media"
 version = "0.1.0"
 dependencies = [
@@ -5647,6 +5667,7 @@ dependencies = [
  "hub-home",
  "hub-internet",
  "hub-live",
+ "hub-local",
  "hub-messages",
  "hub-postgres",
  "hub-protocol",

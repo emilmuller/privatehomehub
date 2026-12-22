@@ -267,6 +267,7 @@ fn menu_row(
         .px(px(12.))
         .rounded(style.metrics.control_radius)
         .text_body(style)
+        .when(option.note.is_some(), |this| this.py(px(6.)))
         .when(option.divided, |this| this.mt(px(9.)))
         .bg(if selected { c.glow } else { transparent_black() })
         .when(!selected, |this| this.hover(|this| this.bg(c.subtle_hover)))

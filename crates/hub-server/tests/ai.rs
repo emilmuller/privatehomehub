@@ -985,3 +985,56 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     let Some(WaitsFor::Approval { question, details, .. }) = &waiting.calls[0].waits_for else { panic!("{waiting:?}") };
     assert!(question.contains("127.0.0.1") && details.contains("It types: surprise"), "{question} {details}");
 }
+
+#[tokio::test]
+async fn it_works_in_a_folder_on_the_persons_own_computer() {
+    let hub = TestHub::start().await;
+    let owner = owner(&hub).await;
+    model(&owner, 100_000, |seen| match seen.last().as_str() {
+        last if last.contains("Tidy up") => call("read_file", json!({ "path": "list.txt" })),
+        "1\told" => call("edit_file", json!({ "path": "list.txt", "old": "old", "new": "tidy" })),
+        "Changed" => call("run_command", json!({ "command": "echo from here", "purpose": "To try it." })),
+        last if last.contains("from here") => say("All tidy."),
+        last => say(last),
+    })
+    .await;
+    let ai = owner.ai();
+    let place = tempfile::tempdir().unwrap();
+    let folder = place.path().join("notes");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("list.txt"), "old").unwrap();
+    let me = owner.me().await.unwrap();
+    let folders = Arc::new(hub_local::Folders::open(place.path().join("folders.json"), me.user_id));
+    folders.choose(&folder).unwrap();
+
+    // Nobody can offer a computer that is not theirs.
+    let elsewhere = hub_local::this_computer(Uuid::now_v7(), &folder);
+    let new = NewConversation { computer: Some(elsewhere), ..Default::default() };
+    assert_eq!(refusal(ai.start(&new).await.unwrap_err()), ProblemCode::BadRequest);
+
+    // The app only comes when the AI is already waiting for it.
+    let computer = hub_local::this_computer(me.device_id, &folder);
+    let id = ai.start(&NewConversation { computer: Some(computer.clone()), ..Default::default() }).await.unwrap().id;
+    ai.say(id, "Tidy up").await.unwrap();
+    until(&ai, id, "a wait for the computer", |details| {
+        matches!(details.calls.first().and_then(|call| call.waits_for.as_ref()), Some(WaitsFor::Computer { .. }))
+    })
+    .await;
+    let app = tokio::spawn(hub_local::serve(ai.clone(), folders));
+    for file in ["old", "tidy"] {
+        let details = until(&ai, id, "a question", |details| {
+            matches!(details.calls.first().and_then(|call| call.waits_for.as_ref()), Some(WaitsFor::Approval { .. }))
+                && std::fs::read_to_string(folder.join("list.txt")).unwrap() == file
+        })
+        .await;
+        ai.answer(details.calls[0].id, &Answer::AllowOnce).await.unwrap();
+    }
+    let details = until_idle(&ai, id).await;
+    assert_eq!(answers(&details), ["All tidy."]);
+
+    // Without the folder the AI no longer has the tools.
+    let nowhere = hub_client::protocol::ai::Computer { folder: String::new(), ..computer };
+    let change = hub_client::protocol::ai::ConversationChange { computer: Some(nowhere), ..Default::default() };
+    assert_eq!(ai.change(id, &change).await.unwrap().computer, None);
+    app.abort();
+}

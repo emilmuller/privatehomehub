@@ -1,19 +1,24 @@
 //! Where people write to the AI.
 
-use std::sync::Arc;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui_kit::base::motion::transition;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    BoxShadow, ClipboardEntry, ClipboardItem, Context, EventEmitter, Focusable, Image, PathPromptOptions, Pixels, Role,
-    SharedString, Subscription, Window, div, img, linear_color_stop, linear_gradient, px, white,
+    Anchor, AnyElement, BoxShadow, ClipboardEntry, ClipboardItem, Context, EventEmitter, ExternalPaths, Focusable,
+    Image, PathPromptOptions, Pixels, Role, SharedString, Subscription, Window, div, img, linear_color_stop,
+    linear_gradient, px, white,
 };
-use hub_client::protocol::ai::Content;
-use hub_ui::{ActiveStyle, Button, Icon, glass, glow};
+use hub_app::Account;
+use hub_client::protocol::ai::{Computer, Content};
+use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, glass, glow, menu};
 
-use crate::{look, motion::quick, transcript::WIDTH};
+use crate::{hands::Hands, look, motion::quick, transcript::WIDTH};
 
 pub struct Composer {
     text: gpui_kit::Entity<TextareaState>,
@@ -22,6 +27,8 @@ pub struct Composer {
     pub is_working: bool,
     /// The AI asked something, and what is written here is the answer.
     pub is_answering: bool,
+    /// Where the AI may work.
+    pub computer: Option<Computer>,
     hint: SharedString,
     _typing: Subscription,
 }
@@ -29,6 +36,8 @@ pub struct Composer {
 pub enum Said {
     Send(Vec<Content>),
     Stop,
+    /// The person picked a folder on this computer for the AI, or wants it to stop working in one.
+    WorkIn(Option<PathBuf>),
 }
 
 impl EventEmitter<Said> for Composer {}
@@ -52,6 +61,7 @@ impl Composer {
             pictures: Vec::new(),
             is_working: false,
             is_answering: false,
+            computer: None,
             hint: SharedString::default(),
             _typing: typing,
         }
@@ -101,6 +111,13 @@ impl Composer {
         let chosen = cx.prompt_for_paths(options);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let _ = this.update(cx, |this, cx| this.add_pictures(paths, cx));
+        })
+        .detach();
+    }
+
+    fn add_pictures(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
             let read = cx.background_executor().spawn(async move {
                 let read = paths.into_iter().filter_map(|path| {
                     let kind = path.extension()?.to_str()?.to_lowercase();
@@ -118,6 +135,100 @@ impl Composer {
             });
         })
         .detach();
+    }
+
+    fn choose_folder(&mut self, cx: &mut Context<Self>) {
+        let options = PathPromptOptions { files: false, directories: true, multiple: false, prompt: None };
+        let chosen = cx.prompt_for_paths(options);
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let _ = this.update(cx, |_, cx| cx.emit(Said::WorkIn(paths.into_iter().next())));
+        })
+        .detach();
+    }
+
+    /// Folders are for the AI to work in, and pictures to look at.
+    pub fn drop_in(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        match paths.iter().find(|path| path.is_dir()) {
+            Some(folder) => cx.emit(Said::WorkIn(Some(folder.clone()))),
+            None => self.add_pictures(paths.to_vec(), cx),
+        }
+    }
+
+    /// Picks a folder on this computer, one of the last ones or another.
+    fn folder_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        const NAME: &str = "Work in a folder on this computer";
+        let mut known = Hands::of_the_ai(cx).read(cx).folders.mine();
+        known.retain(|folder| folder.is_dir());
+        known.truncate(5);
+        if known.is_empty() {
+            return Button::icon_only("folder", Icon::Folder, NAME)
+                .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx)))
+                .into_any_element();
+        }
+        let mut options: Vec<Picked> = known
+            .iter()
+            .map(|folder| Picked::from(name(folder)).icon(Icon::Folder).note(folder.to_string_lossy().into_owned()))
+            .collect();
+        options.push(Picked::from("Another folder").icon(Icon::Add).divided());
+        let this = cx.weak_entity();
+        let trigger = Button::icon_only("folder", Icon::Folder, NAME);
+        menu("folders", trigger, Anchor::BottomLeft, options, move |index, window, cx| {
+            let _ = this.update(cx, |this, cx| match known.get(index) {
+                Some(folder) => cx.emit(Said::WorkIn(Some(folder.clone()))),
+                None => this.choose_folder(cx),
+            });
+            // The menu gives the focus back to its button when it closes, and people want to write now.
+            let this = this.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = this.update(cx, |this, cx| this.focus(window, cx));
+            });
+        })
+        .into_any_element()
+    }
+
+    /// Says where the AI works, for as long as it may.
+    fn place(&self, computer: &Computer, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let style = cx.style();
+        let c = &style.colors;
+        let is_here = cx.global::<Account>().me.device_id == computer.device_id;
+        let place = if is_here { "on this computer".to_owned() } else { format!("on {}", computer.name) };
+        div()
+            .id("place")
+            .flex()
+            .items_center()
+            .self_start()
+            .max_w_full()
+            .gap(px(8.))
+            .h(px(30.))
+            .pl(px(11.))
+            .pr(px(3.))
+            .rounded_full()
+            .bg(c.glow_along())
+            .text_caption(&style)
+            .child(Icon::Folder.size(px(14.)).flex_none().text_color(c.accent_text))
+            .child(div().truncate().text_color(c.text).child(name(Path::new(&computer.folder))))
+            .child(div().flex_none().text_color(c.text_secondary).child(place))
+            .child(
+                div()
+                    .id("leave")
+                    .role(Role::Button)
+                    .aria_label("Stop working in this folder")
+                    .flex_none()
+                    .size(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_color(c.text_secondary)
+                    .hover(|this| this.bg(c.subtle_hover).text_color(c.text))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(Said::WorkIn(None));
+                    }))
+                    .child(Icon::Close.size(px(9.))),
+            )
     }
 
     fn button(&self, is_empty: bool, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -167,6 +278,12 @@ impl Composer {
                     .child(div().size(px(11.)).rounded(px(3.)).bg(white())),
             )
     }
+}
+
+/// The last part of a path, also of one from a computer with another system.
+fn name(folder: &Path) -> String {
+    let folder = folder.to_string_lossy();
+    folder.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(&folder).to_owned()
 }
 
 impl Focusable for Composer {
@@ -223,6 +340,9 @@ impl Render for Composer {
                 )
         });
         let pictures: Vec<_> = pictures.collect();
+        let folder = self.folder_menu(cx);
+        let place = self.computer.as_ref().map(|computer| self.place(computer, cx));
+        let dropped = c.glow_along();
         let this = cx.weak_entity();
         let text = Textarea::new(&self.text)
             .appearance(false)
@@ -255,6 +375,9 @@ impl Render for Composer {
             .p(px(5.))
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
+            .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(dropped))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.drop_in(paths.paths(), cx)))
+            .children(place.map(|place| div().flex().pt(px(6.)).px(px(8.)).child(place)))
             .when(!pictures.is_empty(), |this| {
                 this.child(div().flex().flex_wrap().gap(px(8.)).pt(px(7.)).px(px(7.)).children(pictures))
             })
@@ -263,10 +386,17 @@ impl Render for Composer {
                     .flex()
                     .items_end()
                     .child(
-                        div().flex().items_center().h(px(40.)).pl(px(2.)).text_color(c.text_secondary).child(
-                            Button::icon_only("attach", Icon::Attach, "Add pictures")
-                                .on_click(cx.listener(|this, _, _, cx| this.choose_pictures(cx))),
-                        ),
+                        div()
+                            .flex()
+                            .items_center()
+                            .h(px(40.))
+                            .pl(px(2.))
+                            .text_color(c.text_secondary)
+                            .child(
+                                Button::icon_only("attach", Icon::Attach, "Add pictures")
+                                    .on_click(cx.listener(|this, _, _, cx| this.choose_pictures(cx))),
+                            )
+                            .child(folder),
                     )
                     .child(div().flex_1().min_w_0().child(text))
                     .child(self.button(is_empty, window, cx)),

@@ -121,7 +121,10 @@ on_the_computer!(
     true,
     "Runs a command on the person's computer, in the folder of this conversation. On Windows it is PowerShell, \
      elsewhere sh. It ends after two minutes at the latest unless you allow more.",
-    |input| if input.purpose.is_empty() { format!("Running {}", input.command) } else { input.purpose.clone() },
+    |input| match input.purpose.trim().trim_end_matches('.') {
+        "" => format!("Running {}", input.command),
+        purpose => purpose.into(),
+    },
     |work, input| {
         let question = format!("Run this on {}? {}", place(work), input.purpose);
         request(work, "run", question, input.command.clone(), false)

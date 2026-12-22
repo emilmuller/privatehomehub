@@ -73,6 +73,7 @@ flowchart LR
 | `hub-live` | Tells every open app what has changed, the moment it does |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
+| `hub-local` | The AI's hands on the computer the app runs on: files in chosen folders, and commands |
 | `hub-browser` | A browser without a window, for the AI: reads pages as text with numbers, clicks and types |
 | `hub-internet` | Opens addresses on the public internet and never a device at home |
 | `hub-server` | Puts the server together |
@@ -239,6 +240,12 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 **Its own work.** Schedules and watches put a notice into the inbox in the same transaction that plans the next time. A watch compares a query or web page without waking a model. Work that no person asked for has a daily limit of tokens.
 
 **Web.** Only addresses on the public internet can be opened, checked after the name was looked up and at every redirect. Otherwise a web page could send the AI to the router.
+
+**The person's own computer.** Somebody can pick a folder there for a conversation, in the field where they write or by dropping it on it. The AI still thinks on the hub, and asks the app to do what has to happen on that computer (`hub-local`): list, read, search, write and change files, and run commands. The work goes on while the person is elsewhere in the app, and waits while the app is closed.
+
+- Which folders may be used is written down on that computer, for each person on their own. So a hub that asks for another folder gets nothing, and neither do paths and links that lead out of the folder.
+- Changes and commands need permission, each kind on its own. Commands are not confined to the folder, so they can never be allowed for good. Nothing is written into `.git`, because git runs what is in there.
+- When somebody stops the AI or signs out, a running command ends together with everything it has started.
 
 **Browser.** Many pages have to be used and not only read. `hub-browser` starts a browser that is installed on the hub's computer, such as Chrome or Edge, and speaks its DevTools protocol. The AI gets a page as text in which everything that can be used has a number, which takes far fewer tokens than pictures and works with every model. Clicks and keys are real ones, so pages behave as they do for people.
 
