@@ -62,6 +62,11 @@ pub struct Hub {
 }
 
 impl Hub {
+    /// The AI of the hub. Apps reach it over the network, this is for programs that contain a hub.
+    pub fn agents(&self) -> &Agents {
+        &self.agents
+    }
+
     pub async fn start(config: &Config) -> anyhow::Result<Self> {
         let data = config.data()?;
         let secrets = Secrets::open(&data)?;

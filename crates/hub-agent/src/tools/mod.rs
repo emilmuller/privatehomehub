@@ -228,12 +228,17 @@ pub fn find(name: &str) -> Option<&'static dyn Tool> {
     TOOLS.iter().find(|tool| tool.name() == name).map(|tool| &**tool)
 }
 
-pub fn offered(talk: &Talk) -> impl Iterator<Item = &'static dyn Tool> {
+pub fn offered(account: &Account, talk: &Talk) -> impl Iterator<Item = &'static dyn Tool> {
+    TOOLS.iter().map(|tool| &**tool).filter(|tool| is_offered(*tool, account, talk))
+}
+
+pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_tidying = talk.shown.kind == ConversationKind::Tidying;
-    TOOLS
-        .iter()
-        .map(|tool| &**tool)
-        .filter(move |tool| tool.is_offered(talk) && (!is_tidying || FOR_TIDYING.contains(&tool.name())))
+    // In a chat, a question is simply something to say.
+    let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
+    tool.is_offered(talk)
+        && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
+        && (!is_question || account.chat().is_none())
 }
 
 pub fn title(name: &str, input: &Value) -> String {
@@ -263,7 +268,9 @@ pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<String, 
 
 /// Writing where everybody in the household can read needs permission once the conversation knows something private.
 fn sharing(work: &Work, question: &str, details: String) -> Option<Request> {
-    work.is_private().then(|| Request {
+    // What a chat knows is no secret at home when everybody who lives there is in it.
+    let is_known_anyway = work.account.chat().is_some_and(|chat| chat.is_whole_home());
+    (work.is_private() && !is_known_anyway).then(|| Request {
         key: "home:write".into(),
         question: question.into(),
         details,

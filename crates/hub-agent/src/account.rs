@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::{
     Shared,
     books::{Books, Letter},
+    chat::Chat,
     search, tidy, timer, work,
 };
 
@@ -32,9 +33,15 @@ impl From<PrivateHome> for Space {
     }
 }
 
+/// Who the AI works for. A chat between people is like an account of its own: it has its own books and its own private
+/// database, and what belongs to one of the people in it is out of reach.
+pub enum WorksFor {
+    Person(Uuid),
+    Chat(Arc<Chat>),
+}
+
 pub struct Account {
-    /// The person the AI works for.
-    pub person: Uuid,
+    pub works_for: WorksFor,
     pub hub: Arc<Shared>,
     pub books: Books,
     pub home: Space,
@@ -63,10 +70,14 @@ struct Worker {
 }
 
 impl Account {
-    pub fn new(person: Uuid, hub: Arc<Shared>, books: Books, private: Space) -> Arc<Self> {
+    pub fn new(works_for: WorksFor, hub: Arc<Shared>, books: Books, private: Space) -> Arc<Self> {
         let account = Arc::new(Self {
-            person,
-            home: hub.home.clone(),
+            home: match &works_for {
+                // With guests around, there is no way to the data of the home at all.
+                WorksFor::Chat(chat) if chat.has_guests() => private.clone(),
+                _ => hub.home.clone(),
+            },
+            works_for,
             hub,
             books,
             private,
@@ -84,6 +95,13 @@ impl Account {
             tokio::spawn(index(account.clone())),
         ]);
         account
+    }
+
+    pub fn chat(&self) -> Option<&Arc<Chat>> {
+        match &self.works_for {
+            WorksFor::Chat(chat) => Some(chat),
+            WorksFor::Person(_) => None,
+        }
     }
 
     /// Goes on with what was not finished when the hub was switched off.
@@ -188,6 +206,10 @@ impl Account {
     }
 
     pub async fn notify(&self, conversation: Option<Uuid>, title: &str, text: &str, urgent: bool) -> sqlx::Result<()> {
+        if let Some(chat) = self.chat() {
+            chat.say(format!("**{title}**\n{text}"));
+            return Ok(());
+        }
         // People never see the conversation of a helper by itself.
         let conversation = match conversation {
             Some(id) => self.books.talk(id).await?.map(|talk| match talk.shown.kind {

@@ -48,6 +48,27 @@ impl AccountDatabases {
         Ok(exists)
     }
 
+    /// Deletes everything there is of an account for these purposes, copies included. This cannot be undone.
+    pub async fn remove(&self, purposes: &[&str], user: Uuid) -> sqlx::Result<()> {
+        let mut admin = PgConnection::connect_with(&self.admin).await?;
+        for purpose in purposes {
+            let name = name(purpose, user);
+            // Copies have the name of the original and something after it.
+            let databases: Vec<String> =
+                sqlx::query_scalar("select quote_ident(datname) from pg_database where starts_with(datname, $1)")
+                    .bind(&name)
+                    .fetch_all(&mut admin)
+                    .await?;
+            for database in databases {
+                let drop = format!("drop database if exists {database} with (force)");
+                sqlx::raw_sql(sqlx::AssertSqlSafe(drop)).execute(&mut admin).await?;
+            }
+            // The name consists of the purpose and a hexadecimal number.
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!("drop role if exists {name}"))).execute(&mut admin).await?;
+        }
+        admin.close().await
+    }
+
     /// For parts of the hub that also make restore points. Never hand the second argument on.
     pub async fn with_database<T, E: From<sqlx::Error>>(
         &self,

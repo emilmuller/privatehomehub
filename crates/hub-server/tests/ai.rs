@@ -608,3 +608,102 @@ async fn long_conversations_are_shortened_and_it_learns() {
     until(&ai, id, "a problem", |details| details.conversation.state == ConversationState::Failed).await;
     hub.running.stop().await.unwrap();
 }
+
+#[tokio::test]
+async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
+    use hub_agent::{Member, Room, Said};
+    let soon =
+        || (jiff::ZonedDateTime::now() + jiff::SignedDuration::from_secs(3)).strftime("%Y-%m-%dT%H:%M:%S").to_string();
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, move |seen| {
+        let last = seen.last();
+        let write = || {
+            json!({
+                "database": "home", "summary": "Note the party",
+                "statements": ["insert into entities (kind, name) values ('note', 'Party')"],
+            })
+        };
+        match () {
+            () if last.contains("Should the AI speak?") => say(match last.contains("When is the dentist") {
+                true => "speak",
+                false => "quiet",
+            }),
+            () if last.contains("Yes, no or other?") => say(if last.contains("sure") { "yes" } else { "other" }),
+            () if seen.last_is_result() => say(&format!("Result: {last}")),
+            () if last.contains("note the party") => call("change_data", write()),
+            () if last.contains("When is the dentist") => say("On Friday at ten."),
+            () if last.contains("remind us") => call("create_schedule", json!({
+                "title": "Bins", "instructions": "Say it is time for the bins", "time": { "at": soon() }, "here": true,
+            })),
+            () if last.contains("is due") => say("Time for the bins!"),
+            () => say("[quiet]"),
+        }
+    })
+    .await;
+    let agents = hub.running.agents().clone();
+    let member = |name: &str, is_guest| Member { name: name.into(), is_guest };
+    let mut room = Room {
+        memory: Uuid::now_v7(),
+        name: Some("Family".into()),
+        ai_name: "Hubert".into(),
+        people: vec![member("Emil", false), member("Anna", false)],
+        is_whole_home: true,
+    };
+    let hear = async |room: &Room, text: &str| {
+        let said = vec![Said { name: "Emil".into(), at: jiff::Timestamp::now(), text: text.into() }];
+        let mut speaks = false;
+        let answer = agents.hear(room.clone(), said, || speaks = true).await.unwrap();
+        (answer, speaks)
+    };
+    let asked = |text: &str| model.seen.lock().unwrap().iter().filter(|seen| seen.to_string().contains(text)).count();
+
+    // It stays quiet, but remembers what was said once it speaks.
+    assert_eq!(hear(&room, "The cat slept on my keyboard").await, (None, false));
+    let answer = hear(&room, "When is the dentist?").await;
+    assert_eq!(answer, (Some("On Friday at ten.".into()), true));
+    let last = model.seen.lock().unwrap().last().unwrap().to_string();
+    assert!(last.contains("Emil: The cat slept on my keyboard") && last.contains("called Hubert"), "{last}");
+    // It answers when it is called, unless the real model finds that there is nothing to say.
+    let before = asked("Should the AI speak?");
+    assert_eq!(hear(&room, "Good night, Hubert").await, (None, true));
+    assert_eq!(asked("Should the AI speak?"), before);
+
+    // Everybody at home is here, so there is nobody to keep a secret from.
+    let answer = hear(&room, "Hubert, note the party").await.0.unwrap();
+    assert!(answer.contains("Done, 1 rows"), "{answer}");
+
+    // Reminders come by themselves.
+    let mut spoken = agents.spoken();
+    hear(&room, "Hubert, remind us").await;
+    let reminder = tokio::time::timeout(Duration::from_secs(30), spoken.recv()).await.unwrap().unwrap();
+    assert_eq!((reminder.memory, reminder.text.as_str()), (room.memory, "Time for the bins!"));
+
+    // Two of three: what they say is not for the third one without a yes.
+    room.memory = Uuid::now_v7();
+    room.is_whole_home = false;
+    let question = hear(&room, "Hubert, note the party").await.0.unwrap();
+    assert!(question.contains("Note the party"), "{question}");
+    assert_eq!(hear(&room, "By the way, the cat is back").await, (None, false));
+    let answer = hear(&room, "sure").await.0.unwrap();
+    assert!(answer.contains("Done, 1 rows"), "{answer}");
+
+    // With a guest, “home” is only what belongs to this chat.
+    room.memory = Uuid::now_v7();
+    room.people.push(member("Priya", true));
+    let mut home = hub.home().await;
+    let mut notes = async || -> i64 {
+        sqlx::query_scalar("select count(*) from entities where kind = 'note'").fetch_one(&mut home).await.unwrap()
+    };
+    let before = notes().await;
+    assert_eq!(before, 2);
+    let answer = hear(&room, "Hubert, note the party").await.0.unwrap();
+    assert!(answer.contains("Done, 1 rows"), "{answer}");
+    assert_eq!(notes().await, before);
+
+    // Forgetting leaves nothing, and the next word starts from the beginning.
+    agents.forget_room(room.memory).await.unwrap();
+    hear(&room, "When is the dentist?").await;
+    let last = model.seen.lock().unwrap().last().unwrap().to_string();
+    assert!(!last.contains("note the party"), "{last}");
+}

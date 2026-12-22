@@ -431,6 +431,13 @@ impl Thread {
         self.report(talk, run, &answer).await?;
 
         let is_chat = talk.shown.kind == ConversationKind::Chat;
+        if let Some(chat) = account.chat() {
+            // Whoever waits for an answer gets it from there.
+            if is_chat && !chat.is_awaited() {
+                chat.say(answer);
+            }
+            return Ok(Next::Again);
+        }
         if is_chat && run.origin() == Origin::Person && !account.is_watched() && !answer.is_empty() {
             account.notify(Some(talk.shown.id), &talk.shown.title, &tools::first_words(&answer, 240), false).await?;
         }
@@ -449,6 +456,8 @@ impl Thread {
         self.report(talk, run, &format!("It failed: {problem}")).await?;
         // Nobody waits for helpers, and what could not be put in order now has time.
         let matters = !matches!(talk.shown.kind, ConversationKind::Helper | ConversationKind::Tidying);
+        // A chat between people is no place for problems of the hub.
+        let matters = matters && self.account.chat().is_none();
         if matters && !self.account.is_watched() {
             let title = format!("Problem with “{}”", talk.shown.title);
             self.account.notify(Some(talk.shown.id), &title, problem, false).await?;
@@ -613,6 +622,9 @@ impl Thread {
             }
         }
         account.show(books.set_state(talk.shown.id, ConversationState::Waiting, problem).await?.shown);
+        if account.chat().is_some() {
+            return Ok(()); // The question is what the AI says next, see `chat`.
+        }
         if let Some(question) = question.filter(|_| !account.is_watched() || talk.shown.kind != ConversationKind::Chat)
         {
             account.notify(Some(talk.shown.id), "I need an answer from you", question, true).await?;
@@ -704,7 +716,7 @@ impl Thread {
         is_allowed: bool,
     ) -> Result<Option<std::result::Result<String, Failure>>> {
         let input = &call.call.input;
-        let tool = tools::find(&call.call.name).filter(|tool| tool.is_offered(&work.talk));
+        let tool = tools::find(&call.call.name).filter(|tool| tools::is_offered(*tool, &self.account, &work.talk));
         let Some(tool) = tool else {
             return Ok(Some(Err(Failure(format!("There is no tool called {}", call.call.name)))));
         };
@@ -718,6 +730,10 @@ impl Thread {
         if !is_allowed {
             match tools::missing_permission(tool, work, input).await {
                 Ok(None) => {}
+                Ok(Some(_)) if self.account.chat().is_some() && work.talk.shown.kind != ConversationKind::Chat => {
+                    let text = "This needs permission, and nobody can give it here. Do without, or ask in the chat.";
+                    return Ok(Some(Err(Failure(text.into()))));
+                }
                 Ok(Some(request)) => {
                     let waits_for = WaitsFor::Approval {
                         question: request.question,
