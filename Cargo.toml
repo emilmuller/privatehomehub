@@ -19,6 +19,7 @@ hub-postgres = { path = "crates/hub-postgres" }
 hub-vault = { path = "crates/hub-vault" }
 hub-home = { path = "crates/hub-home" }
 hub-blobs = { path = "crates/hub-blobs" }
+hub-live = { path = "crates/hub-live" }
 hub-files = { path = "crates/hub-files" }
 hub-backup = { path = "crates/hub-backup" }
 hub-vision = { path = "crates/hub-vision" }

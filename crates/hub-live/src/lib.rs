@@ -1,0 +1,169 @@
+//! Tells every open app what has changed, the moment it does.
+//!
+//! An app hears only *that* something changed, never what it is now. It asks for that the usual way, so there is a
+//! single place that decides who may see what.
+//!
+//! - Tables in the databases of the family and of each person speak for themselves, and so do the ones the AI makes. The
+//!   topic is the name of the table, see `hub_home::Home::announce`.
+//! - Everything else calls [`Live::tell`] after it has changed something.
+
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
+
+use tokio::sync::broadcast::{
+    self,
+    error::{RecvError, TryRecvError},
+};
+use uuid::Uuid;
+
+/// Who may know that something changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum To {
+    Everyone,
+    /// All devices of one account.
+    User(Uuid),
+}
+
+impl To {
+    fn includes(self, user: Uuid) -> bool {
+        self == Self::Everyone || self == Self::User(user)
+    }
+}
+
+/// Cheap to clone. Every part of the hub that changes something holds one.
+#[derive(Clone)]
+pub struct Live(broadcast::Sender<(To, Topic)>);
+
+#[derive(Debug, Clone)]
+enum Topic {
+    One(Arc<str>),
+    Everything,
+    /// The hub is about to stop.
+    Goodbye,
+}
+
+/// What changed since the last time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Changed {
+    Topics(BTreeSet<Arc<str>>),
+    /// So much, or nobody knows. After going back to a restore point, for example.
+    Everything,
+}
+
+/// One change rarely comes alone. This is how long to wait for the others.
+const TOGETHER: Duration = Duration::from_millis(25);
+
+/// An app that is further behind than this is told that everything changed.
+const MOST_WAITING: usize = 1024;
+
+impl Default for Live {
+    fn default() -> Self {
+        Self(broadcast::channel(MOST_WAITING).0)
+    }
+}
+
+impl Live {
+    /// Says that something changed. Costs nothing when nobody is listening.
+    pub fn tell(&self, to: To, topic: &str) {
+        let _ = self.0.send((to, Topic::One(topic.into())));
+    }
+
+    pub fn tell_everything(&self, to: To) {
+        let _ = self.0.send((to, Topic::Everything));
+    }
+
+    /// Ends all [`Listening`].
+    pub fn close(&self) {
+        let _ = self.0.send((To::Everyone, Topic::Goodbye));
+    }
+
+    /// Everything that changes from now on and that this account may know of.
+    pub fn listen(&self, user: Uuid) -> Listening {
+        Listening { user, news: self.0.subscribe(), heard: None }
+    }
+}
+
+pub struct Listening {
+    user: Uuid,
+    news: broadcast::Receiver<(To, Topic)>,
+    /// Not told yet.
+    heard: Option<Changed>,
+}
+
+impl Listening {
+    /// Waits for the next change and takes along whatever happens right after it. `None` when the hub stops.
+    ///
+    /// Nothing gets lost when the future is dropped before it is done.
+    pub async fn next(&mut self) -> Option<Changed> {
+        while self.heard.is_none() {
+            match self.news.recv().await {
+                Ok((_, Topic::Goodbye)) | Err(RecvError::Closed) => return None,
+                Ok((to, topic)) => self.hear(to, topic),
+                Err(RecvError::Lagged(_)) => self.heard = Some(Changed::Everything),
+            }
+        }
+        tokio::time::sleep(TOGETHER).await;
+        loop {
+            match self.news.try_recv() {
+                Ok((_, Topic::Goodbye)) => return None,
+                Ok((to, topic)) => self.hear(to, topic),
+                Err(TryRecvError::Lagged(_)) => self.heard = Some(Changed::Everything),
+                Err(TryRecvError::Empty | TryRecvError::Closed) => return self.heard.take(),
+            }
+        }
+    }
+
+    fn hear(&mut self, to: To, topic: Topic) {
+        if !to.includes(self.user) {
+            return;
+        }
+        match (topic, self.heard.get_or_insert_with(|| Changed::Topics(BTreeSet::new()))) {
+            (Topic::One(topic), Changed::Topics(topics)) => {
+                topics.insert(topic);
+            }
+            (Topic::Everything, heard) => *heard = Changed::Everything,
+            (Topic::One(_) | Topic::Goodbye, _) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn topics(names: &[&str]) -> Changed {
+        Changed::Topics(names.iter().map(|name| Arc::from(*name)).collect())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn changes_that_come_together_are_told_together() {
+        let live = Live::default();
+        let mut listening = live.listen(Uuid::from_u128(1));
+        for topic in ["events", "people", "events"] {
+            live.tell(To::Everyone, topic);
+        }
+        assert_eq!(listening.next().await, Some(topics(&["events", "people"])));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nobody_hears_of_what_belongs_to_somebody_else() {
+        let (bob, alice) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let live = Live::default();
+        let mut listening = live.listen(alice);
+        live.tell(To::User(bob), "diary");
+        live.tell(To::User(alice), "notes");
+        assert_eq!(listening.next().await, Some(topics(&["notes"])));
+        live.tell_everything(To::User(bob));
+        live.close();
+        assert_eq!(listening.next().await, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn whoever_falls_behind_starts_over() {
+        let live = Live::default();
+        let mut listening = live.listen(Uuid::from_u128(1));
+        for _ in 0..MOST_WAITING * 2 {
+            live.tell(To::Everyone, "photos");
+        }
+        assert_eq!(listening.next().await, Some(Changed::Everything));
+    }
+}

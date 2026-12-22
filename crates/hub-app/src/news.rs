@@ -1,0 +1,62 @@
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, EventEmitter, Global, Task};
+use hub_client::protocol::Changed;
+
+use crate::{Account, SignedOut, online::follow};
+
+/// What changes on the hub, for every page that wants to stay up to date.
+pub(crate) struct News(Option<Task<()>>);
+
+impl EventEmitter<Changed> for News {}
+
+struct TheNews(Entity<News>);
+
+impl Global for TheNews {}
+
+pub(crate) fn init(cx: &mut App) {
+    let news = cx.new(|_| News(None));
+    cx.set_global(TheNews(news));
+}
+
+impl Account {
+    /// Makes this the account that the app works for, and starts to hear what changes on its hub.
+    pub fn enter(self, cx: &mut App) {
+        let mut changes = follow(cx, self.session.changes());
+        cx.set_global(self);
+        let news = cx.global::<TheNews>().0.clone();
+        news.update(cx, |news, cx| {
+            news.0 = Some(cx.spawn(async move |this, cx| {
+                while let Some(changed) = changes.recv().await {
+                    if this.update(cx, |_, cx| cx.emit(changed)).is_err() {
+                        return;
+                    }
+                }
+                // The hub only ends this when it no longer knows this device.
+                cx.update(|cx| cx.set_global(SignedOut(true)));
+            }));
+        });
+    }
+
+    /// Stops listening. The rest goes when somebody else enters.
+    pub fn leave(cx: &mut App) {
+        cx.global::<TheNews>().0.clone().update(cx, |news, _| news.0 = None);
+    }
+}
+
+/// Runs `then` every time one of `topics` changes on the hub, for as long as the view is there. For what the calendar
+/// and the AI keep, topics are the names of their tables.
+///
+/// Most pages want [`Loaded::follow`](crate::Loaded::follow), which does this and fetches the thing again.
+pub fn on_change<V: 'static>(
+    cx: &mut Context<V>,
+    topics: &'static [&'static str],
+    mut then: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) {
+    let news = cx.global::<TheNews>().0.clone();
+    cx.subscribe(&news, move |this, _, changed, cx| {
+        if changed.concerns(topics) {
+            then(this, cx);
+        }
+    })
+    .detach();
+}

@@ -1,7 +1,4 @@
-use std::time::Duration;
-
-use eventsource_stream::Eventsource;
-use futures::{Stream, StreamExt};
+use futures::Stream;
 use hub_protocol::{
     RestorePoint,
     ai::{
@@ -51,25 +48,7 @@ impl Ai {
     /// Everything that happens from now on, for as long as the stream is read. It connects again by itself and then
     /// says [`AiEvent::Reload`]. It ends when this device is signed out.
     pub fn events(&self) -> impl Stream<Item = AiEvent> + Send + use<> {
-        let ai = self.clone();
-        let connections = futures::stream::unfold((ai, 0u32), |(ai, failures)| async move {
-            if failures > 0 {
-                tokio::time::sleep(Duration::from_millis(500 << failures.min(6))).await;
-            }
-            match ai.0.send(Method::GET, "/ai/events", |request| request).await {
-                Ok(response) => {
-                    let events = response.bytes_stream().eventsource();
-                    let events = events.take_while(|event| std::future::ready(event.is_ok())).filter_map(|event| {
-                        let event = event.ok().and_then(|event| serde_json::from_str(&event.data).ok());
-                        std::future::ready(event)
-                    });
-                    Some((events.boxed(), (ai, 1)))
-                }
-                Err(error) if error.is_signed_out() => None,
-                Err(_) => Some((futures::stream::empty().boxed(), (ai, failures + 1))),
-            }
-        });
-        connections.flatten().boxed()
+        self.0.events("/ai/events")
     }
 
     /// Newest first, with tasks and helpers.

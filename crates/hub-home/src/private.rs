@@ -4,6 +4,7 @@ use std::{
 };
 
 use futures::future::BoxFuture;
+use hub_live::{Live, To};
 use hub_postgres::AccountDatabases;
 use tokio::sync::OnceCell;
 use uuid::Uuid;
@@ -31,12 +32,13 @@ pub type Furnish = Arc<dyn Fn(Home) -> BoxFuture<'static, anyhow::Result<()>> + 
 pub struct PrivateHomes {
     databases: AccountDatabases,
     furnish: Arc<[Furnish]>,
+    live: Live,
     opened: Arc<Mutex<HashMap<Uuid, Arc<OnceCell<PrivateHome>>>>>,
 }
 
 impl PrivateHomes {
-    pub fn new(databases: AccountDatabases, furnish: Vec<Furnish>) -> Self {
-        Self { databases, furnish: furnish.into(), opened: Arc::default() }
+    pub fn new(databases: AccountDatabases, furnish: Vec<Furnish>, live: Live) -> Self {
+        Self { databases, furnish: furnish.into(), live, opened: Arc::default() }
     }
 
     /// `user` is the id of the account, not of the person it belongs to.
@@ -48,7 +50,8 @@ impl PrivateHomes {
                 .with_database("private", user, async |database, admin| {
                     let restore_points = RestorePoints::new(admin.clone(), database);
                     restore_points.clean_up().await?;
-                    let home = Home::open(database.pool(admin), &restore_points).await?;
+                    let pool = database.pool(admin);
+                    let home = Home::open(pool, &restore_points, &self.live, To::User(user)).await?;
                     Ok::<_, HomeError>(PrivateHome { home, restore_points })
                 })
                 .await?;

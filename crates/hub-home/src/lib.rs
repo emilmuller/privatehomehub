@@ -3,6 +3,7 @@
 //! It belongs to the AI, which may reshape it. Two things keep that safe: [`restore`] can bring back an earlier
 //! version, and the server depends on as little of the shape as possible.
 
+mod announce;
 mod private;
 mod restore;
 
@@ -15,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+use hub_live::{Live, To};
 use hub_protocol::Person;
 use sqlx::{Connection, PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
 use tokio::sync::OwnedRwLockReadGuard;
@@ -37,6 +39,16 @@ pub struct Home {
     pool: PgPool,
     needed: Arc<RwLock<Vec<&'static [Part]>>>,
     in_use: restore::Gate,
+    /// Listens to the tables until the last copy of this is gone.
+    _listening: Arc<Listening>,
+}
+
+struct Listening(tokio::task::JoinHandle<()>);
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// A connection to the home database. No restore point is made while somebody holds one, so keep it only for as long
@@ -81,11 +93,14 @@ const NEEDED: &[Part] =
 
 impl Home {
     /// Opens the database, creating or updating its first tables. Knows about its restore points, so that making one
-    /// waits for whoever is using the database.
-    pub async fn open(pool: PgPool, restore_points: &RestorePoints) -> Result<Self> {
+    /// waits for whoever is using the database. `to` hears about it whenever something in the database changes.
+    pub async fn open(pool: PgPool, restore_points: &RestorePoints, live: &Live, to: To) -> Result<Self> {
         sqlx::migrate!().run(&pool).await?;
+        announce::give_voice(&mut *pool.acquire().await?).await?;
+        let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to));
         let needed = Arc::new(RwLock::new(vec![NEEDED]));
-        let home = Self { pool, needed, in_use: restore_points.in_use.clone() };
+        let home =
+            Self { pool, needed, in_use: restore_points.in_use.clone(), _listening: Arc::new(Listening(listening)) };
         for part in home.missing_parts().await? {
             tracing::error!("The home database has changed in a way the server cannot work with: {part} is missing");
         }
@@ -96,7 +111,13 @@ impl Home {
     /// every feature has its own, because each would otherwise take the others' entries for mistakes.
     pub async fn update(&self, mut migrations: Migrator, list: &'static str) -> Result<()> {
         migrations.dangerous_set_table_name(list);
-        Ok(migrations.run(&self.pool).await?)
+        migrations.run(&self.pool).await?;
+        announce::give_voice(&mut *self.pool.acquire().await?).await
+    }
+
+    /// Lets new tables tell the apps when they change. Call it in the same transaction that made them.
+    pub async fn announce_new_tables(&self, connection: &mut PgConnection) -> Result<()> {
+        announce::give_voice(connection).await
     }
 
     /// A connection to the database.

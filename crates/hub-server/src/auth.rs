@@ -12,6 +12,7 @@ use axum::{
     routing::{get, post},
 };
 use hub_crypto::{device::DevicePublicKey, password::PendingLogin, secret::hash_secret};
+use hub_live::To;
 use hub_protocol::{
     InspectLink, LinkDetails, LinkPurpose, LoginFinish, LoginStart, LoginStarted, Me, NewDevice, ProblemCode,
     RegisterFinish, RegisterStart, RegisterStarted, SignedIn as SignedInReply, clean_name, normalize_username,
@@ -22,6 +23,7 @@ use uuid::Uuid;
 
 use crate::{
     app::{App, LOGIN_TIMEOUT},
+    live::{ACCOUNTS, DEVICES},
     throttle::Throttle,
 };
 
@@ -163,6 +165,7 @@ async fn register_finish(
         hub_name: hub_name.as_deref(),
     };
     let token = app.vault.redeem_link(&link, account, device.as_new()).await?;
+    app.live.tell(To::Everyone, ACCOUNTS);
     if link.purpose == LinkPurpose::Claim {
         let _ = std::fs::remove_file(&app.about.setup_link_file);
         tracing::info!("The hub now belongs to {username}");
@@ -211,6 +214,7 @@ async fn signed_in(app: &App, token: String) -> Result<Json<SignedInReply>, ApiE
         .device_for_token(&token)
         .await?
         .ok_or_else(|| ApiError::internal("a device that just signed in is missing"))?;
+    app.live.tell(To::User(device.user_id), DEVICES);
     Ok(Json(SignedInReply {
         token,
         wrapped_account_key: app.vault.wrapped_account_key(device.user_id).await?.into(),
@@ -224,5 +228,6 @@ async fn me(State(app): State<App>, device: SignedIn) -> Result<Json<Me>, ApiErr
 
 async fn sign_out(State(app): State<App>, device: SignedIn) -> Result<StatusCode, ApiError> {
     app.vault.sign_out(device.user_id, device.device_id).await?;
+    app.live.tell(To::User(device.user_id), DEVICES);
     Ok(StatusCode::NO_CONTENT)
 }

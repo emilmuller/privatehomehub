@@ -2,18 +2,21 @@
 //! one and on `hub-ui`, and gives the app a page to show.
 //!
 //! - [`online`] runs a call to the hub and brings the answer back to the user interface.
-//! - [`Loaded`] is something that comes from the hub and may still be on its way.
+//! - [`Loaded`] is something that comes from the hub and may still be on its way. [`Loaded::follow`] keeps it up to date
+//!   when somebody else changes it.
 //! - [`Account`] is who is signed in.
 //! - [`Section`] is a place to go in the app. Every feature exports one.
 //! - [`words`] says things the way the whole app says them.
 
 mod loaded;
+mod news;
 mod online;
 mod section;
 pub mod words;
 
 pub use loaded::Loaded;
-pub use online::{Online, online};
+pub use news::on_change;
+pub use online::{Online, follow, online};
 pub use section::{Destination, Section, go_to};
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};
@@ -52,4 +55,5 @@ pub fn init(cx: &mut App) {
     cx.set_global(Online::start());
     cx.set_global(SignedOut::default());
     cx.set_global(Destination::default());
+    news::init(cx);
 }

@@ -12,10 +12,12 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+async-stream.workspace = true
 axum = { workspace = true, features = ["macros"] }
 axum-server.workspace = true
 clap.workspace = true
 dirs.workspace = true
+futures.workspace = true
 gethostname.workspace = true
 hub-backup.workspace = true
 hub-blobs.workspace = true
@@ -25,6 +27,7 @@ hub-apps.workspace = true
 hub-crypto.workspace = true
 hub-files.workspace = true
 hub-home.workspace = true
+hub-live.workspace = true
 hub-postgres.workspace = true
 hub-protocol.workspace = true
 hub-tls.workspace = true
@@ -44,7 +47,6 @@ uuid.workspace = true
 [dev-dependencies]
 aws-lc-rs.workspace = true
 data-encoding.workspace = true
-futures.workspace = true
 hub-client.workspace = true
 image.workspace = true
 reqwest = { workspace = true, features = ["form"] }

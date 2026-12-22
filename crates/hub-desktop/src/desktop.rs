@@ -1,7 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyView, BorrowAppContext, Context, Entity, SharedString, StyleRefinement, Subscription,
-    Window, div,
+    Animation, AnimationExt, AnyView, Context, Entity, SharedString, StyleRefinement, Subscription, Window, div,
 };
 use hub_app::{Account, SignedOut, online};
 use hub_ui::{
@@ -49,7 +48,7 @@ impl Desktop {
     fn go<V: 'static>(&mut self, _: &Entity<V>, going: &Going, window: &mut Window, cx: &mut Context<Self>) {
         match going {
             Going::Inside(account) => {
-                cx.set_global(account.clone());
+                account.clone().enter(cx);
                 let shell = cx.new(|cx| Shell::new(self.backdrop.clone(), window, cx));
                 cx.subscribe_in(&shell, window, Self::go).detach();
                 // Somebody is home.
@@ -82,6 +81,7 @@ impl Desktop {
     }
 
     fn leave(&mut self, reason: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
+        Account::leave(cx);
         remember::forget_session(cx).detach();
         let welcome = cx.new(|cx| Welcome::signed_out(reason, window, cx));
         cx.subscribe_in(&welcome, window, Self::go).detach();

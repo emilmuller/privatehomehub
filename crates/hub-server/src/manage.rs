@@ -7,6 +7,7 @@ use axum::{
     routing::{delete, get, post},
 };
 use hub_home::{Home, RestorePoints};
+use hub_live::{Live, To};
 use hub_protocol::{
     Device, InviteCreated, NewPerson, NewRestorePoint, Person, PersonSummary, RestorePoint, RestorePointReason,
     clean_name,
@@ -15,7 +16,7 @@ use hub_vault::{Vault, VaultError};
 use hub_web::{ApiError, Owner, SignedIn};
 use uuid::Uuid;
 
-use crate::app::App;
+use crate::{app::App, live::DEVICES};
 
 pub fn router() -> Router<App> {
     Router::new()
@@ -33,10 +34,12 @@ async fn devices(State(vault): State<Vault>, me: SignedIn) -> Result<Json<Vec<De
 
 async fn sign_out_device(
     State(vault): State<Vault>,
+    State(live): State<Live>,
     me: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     vault.sign_out(me.user_id, id).await?;
+    live.tell(To::User(me.user_id), DEVICES);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -75,6 +78,7 @@ async fn restore_points(State(points): State<RestorePoints>, _: Owner) -> Result
 
 async fn create_restore_point(
     State(points): State<RestorePoints>,
+    State(live): State<Live>,
     _: Owner,
     Json(new): Json<NewRestorePoint>,
 ) -> Result<(StatusCode, Json<RestorePoint>), ApiError> {
@@ -83,15 +87,18 @@ async fn create_restore_point(
     let point = tokio::spawn(async move { points.create(&label, RestorePointReason::Manual).await })
         .await
         .map_err(ApiError::internal)??;
+    live.tell_everything(To::Everyone);
     Ok((StatusCode::CREATED, Json(point)))
 }
 
 async fn restore(
     State(points): State<RestorePoints>,
+    State(live): State<Live>,
     _: Owner,
     Path(id): Path<Uuid>,
 ) -> Result<Json<RestorePoint>, ApiError> {
     let replaced = tokio::spawn(async move { points.restore(id).await }).await.map_err(ApiError::internal)??;
+    live.tell_everything(To::Everyone);
     tracing::info!("Went back to restore point {id}");
     Ok(Json(replaced))
 }

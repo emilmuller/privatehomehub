@@ -12,13 +12,15 @@ pub const PEOPLE: Section =
     Section::new("people", "People", Icon::People, |window, cx| cx.new(|cx| People::new(window, cx)).into())
         .glance(|_, cx| cx.new(Faces::new).into());
 
+/// What the hub says when this has to be fetched again.
+const TOPICS: &[&str] = &["entities", "people", "accounts"];
+
 /// On Home: who is there.
 struct Faces(Loaded<Vec<PersonSummary>>);
 
 impl Faces {
     fn new(cx: &mut Context<Self>) -> Self {
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.0, async move { session.people().await });
+        Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.0, |session| async move { session.people().await });
         Self(Loaded::Loading)
     }
 }
@@ -74,7 +76,7 @@ struct Invite {
 
 impl People {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::load(cx);
+        Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
         let name = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => this.add(window, cx),
@@ -83,11 +85,6 @@ impl People {
         })
         .detach();
         Self { people: Loaded::Loading, name, adding: false, invite: None, trouble: None }
-    }
-
-    fn load(cx: &mut Context<Self>) {
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.people, async move { session.people().await });
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -104,10 +101,7 @@ impl People {
             this.update_in(cx, |this, window, cx| {
                 this.adding = false;
                 match answer {
-                    Ok(_) => {
-                        this.name.update(cx, |name, cx| name.set_value("", window, cx));
-                        Self::load(cx);
-                    }
+                    Ok(_) => this.name.update(cx, |name, cx| name.set_value("", window, cx)),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();

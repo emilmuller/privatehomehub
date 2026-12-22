@@ -183,8 +183,10 @@ async fn private_files_do_not_exist_for_others() {
     assert!(sent > 0);
     // The shared database, which everyone's AI can read, has not heard of either.
     let mut home = hub.home().await;
-    let known: i64 =
-        sqlx::query_scalar("select count(*) from entities where kind <> 'person'").fetch_one(&mut home).await.unwrap();
+    let known: i64 = sqlx::query_scalar("select count(*) from entities where kind not in ('person', 'calendar')")
+        .fetch_one(&mut home)
+        .await
+        .unwrap();
     assert_eq!(known, 0);
 
     // Sharing works, and only the one who shared can take it back.

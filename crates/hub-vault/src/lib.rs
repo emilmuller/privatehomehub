@@ -336,6 +336,14 @@ impl Vault {
         }))
     }
 
+    /// Whether a device is still signed in. Does not count as using it.
+    pub async fn is_signed_in(&self, device_id: Uuid) -> Result<bool> {
+        Ok(sqlx::query_scalar("select exists (select from devices where id = $1)")
+            .bind(device_id)
+            .fetch_one(&self.pool)
+            .await?)
+    }
+
     pub async fn devices(&self, user_id: Uuid, current: Uuid) -> Result<Vec<Device>> {
         let rows: Vec<(Uuid, String, String, SqlTimestamp, SqlTimestamp)> = sqlx::query_as(
             "select id, name, platform, signed_in_at, last_seen_at from devices where user_id = $1

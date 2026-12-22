@@ -25,8 +25,8 @@ struct Newest(Loaded<Vec<RestorePoint>>);
 
 impl Newest {
     fn new(cx: &mut Context<Self>) -> Self {
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.0, async move { session.restore_points().await });
+        // Making one is a moment in which everything stands still, and after that apps hear that all may be new.
+        Loaded::follow(cx, &[], |this: &mut Self| &mut this.0, |session| async move { session.restore_points().await });
         Self(Loaded::Loading)
     }
 }
@@ -57,7 +57,12 @@ pub struct RestorePoints {
 
 impl RestorePoints {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::load(cx);
+        Loaded::follow(
+            cx,
+            &[],
+            |this: &mut Self| &mut this.points,
+            |session| async move { session.restore_points().await },
+        );
         let label = cx.new(|cx| InputState::new(window, cx).placeholder("Before the big clean-up"));
         cx.subscribe_in(&label, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
@@ -66,11 +71,6 @@ impl RestorePoints {
         })
         .detach();
         Self { points: Loaded::Loading, label, busy: false, asking: None, outcome: None }
-    }
-
-    fn load(cx: &mut Context<Self>) {
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.points, async move { session.restore_points().await });
     }
 
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -104,7 +104,6 @@ impl RestorePoints {
                     Ok(_) => (Tone::Success, done.into()),
                     Err(error) => (Tone::Critical, failure(&error, cx)),
                 });
-                Self::load(cx);
                 cx.notify();
             })
         })
@@ -140,7 +139,7 @@ impl RestorePoints {
         let question = "What was saved after this moment goes away. You can undo it.";
         row(
             front,
-            format!("Go back to {}?", ago(point.created_at)),
+            format!("Go back to how it was {}?", ago(point.created_at)),
             question,
             vec![cancel.into_any_element(), sure.into_any_element()],
             first,

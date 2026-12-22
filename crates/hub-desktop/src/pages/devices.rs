@@ -20,13 +20,13 @@ pub struct Devices {
 
 impl Devices {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self::load(cx);
+        Loaded::follow(
+            cx,
+            &["devices"],
+            |this: &mut Self| &mut this.devices,
+            |session| async move { session.devices().await },
+        );
         Self { devices: Loaded::Loading, leaving: None, trouble: None, shows_details: false }
-    }
-
-    fn load(cx: &mut Context<Self>) {
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.devices, async move { session.devices().await });
     }
 
     fn sign_out(&mut self, id: Uuid, cx: &mut Context<Self>) {
@@ -38,10 +38,7 @@ impl Devices {
             let answer = call.await;
             this.update(cx, |this, cx| {
                 this.leaving = None;
-                match answer {
-                    Ok(()) => Self::load(cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
+                this.trouble = answer.err().map(|error| failure(&error, cx));
                 cx.notify();
             })
         })

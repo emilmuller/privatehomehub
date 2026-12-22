@@ -4660,6 +4660,7 @@ dependencies = [
 name = "hub-app"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui-kit",
  "hub-client",
  "hub-ui",
@@ -4919,6 +4920,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "futures",
+ "hub-live",
  "hub-postgres",
  "hub-protocol",
  "jiff 1.1.1",
@@ -4937,6 +4939,14 @@ version = "0.1.0"
 dependencies = [
  "reqwest 0.13.5",
  "tokio",
+]
+
+[[package]]
+name = "hub-live"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -4977,6 +4987,7 @@ name = "hub-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-stream",
  "aws-lc-rs",
  "axum",
  "axum-server",
@@ -4994,6 +5005,7 @@ dependencies = [
  "hub-crypto",
  "hub-files",
  "hub-home",
+ "hub-live",
  "hub-postgres",
  "hub-protocol",
  "hub-tls",

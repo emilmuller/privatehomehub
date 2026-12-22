@@ -217,6 +217,7 @@ async fn change(space: &Space, statements: &[String]) -> Result<Vec<String>, Tro
             missing.join(", ")
         )));
     }
+    space.home.announce_new_tables(&mut tx).await?;
     tx.commit().await.map_err(|error| Trouble::Other(format!("It is not clear whether this took effect: {error}")))?;
     let _ = connection.close().await;
     if statements.iter().any(|s| starts_with(s, &["create table"]))

@@ -2,6 +2,7 @@ use std::{path::Path, sync::Arc};
 
 use anyhow::Context;
 use hub_home::{Furnish, Home, PrivateHomes, RestorePoints};
+use hub_live::{Live, To};
 use hub_postgres::{AccountDatabases, Database, Engine, Snapshots, close_shared_databases};
 use hub_protocol::calendar::Audience;
 use hub_vault::Vault;
@@ -31,7 +32,7 @@ fn features() -> Vec<Furnish> {
 }
 
 impl Databases {
-    pub async fn open(config: &Config, data: &Path, secrets: &Secrets) -> anyhow::Result<Self> {
+    pub async fn open(config: &Config, data: &Path, secrets: &Secrets, live: &Live) -> anyhow::Result<Self> {
         let (engine, admin) = match &config.database_url {
             Some(url) => (None, url.clone()),
             None => {
@@ -42,13 +43,13 @@ impl Databases {
                 (Some(engine), admin)
             }
         };
-        match Self::prepare(&admin, secrets).await {
+        match Self::prepare(&admin, secrets, live).await {
             Ok((vault, home, restore_points, files)) => {
                 let secrets = secrets.clone();
                 let accounts = AccountDatabases::new(admin, move |role| {
                     secrets.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
                 });
-                let private_homes = PrivateHomes::new(accounts.clone(), features());
+                let private_homes = PrivateHomes::new(accounts.clone(), features(), live.clone());
                 Ok(Self { engine, vault, home, restore_points, accounts, private_homes, files })
             }
             Err(error) => {
@@ -63,6 +64,7 @@ impl Databases {
     async fn prepare(
         admin: &PgConnectOptions,
         secrets: &Secrets,
+        live: &Live,
     ) -> anyhow::Result<(Vault, Home, RestorePoints, PgPool)> {
         let password = secrets.database_password("vault")?;
         let vault = Database { name: "vault", role: "hub_vault", password: &password, max_connections: 20 };
@@ -86,7 +88,7 @@ impl Databases {
         let restore_points = RestorePoints::new(admin.clone(), &home);
         restore_points.clean_up().await?;
         let vault = Vault::open(vault.pool(admin), &default_hub_name()).await?;
-        let home = Home::open(home.pool(admin), &restore_points).await?;
+        let home = Home::open(home.pool(admin), &restore_points, live, To::Everyone).await?;
         hub_calendar::furnish(home.clone(), Audience::Family).await?;
         Ok((vault, home, restore_points, files.pool(admin)))
     }

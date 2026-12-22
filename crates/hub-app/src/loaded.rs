@@ -1,11 +1,11 @@
-use std::future::Future;
+use std::{cell::Cell, future::Future, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, div, px};
-use hub_client::Error;
+use hub_client::{Error, Session};
 use hub_ui::{Notice, Tone, progress_ring};
 
-use crate::{failure, online};
+use crate::{Account, failure, on_change, online};
 
 /// Something that comes from the hub.
 #[derive(Default)]
@@ -16,18 +16,60 @@ pub enum Loaded<T> {
     Failed(SharedString),
 }
 
+/// Answers can overtake each other. One that is older than what is shown already is of no use.
+#[derive(Default)]
+struct Order {
+    asked: Cell<u64>,
+    answered: Cell<u64>,
+}
+
 impl<T: Send + 'static> Loaded<T> {
-    /// Fetches it and puts it in place. What was there stays in view in the meantime, and a failure only replaces
+    /// Fetches it and puts it in place, now and every time one of `topics` changes on the hub, see [`on_change`].
+    ///
+    /// ```ignore
+    /// Loaded::follow(cx, &["entities", "people"], |this: &mut Self| &mut this.people, |session| async move {
+    ///     session.people().await
+    /// });
+    /// ```
+    pub fn follow<V: 'static, F: Future<Output = Result<T, Error>> + Send + 'static>(
+        cx: &mut Context<V>,
+        topics: &'static [&'static str],
+        place: impl Fn(&mut V) -> &mut Self + Clone + 'static,
+        call: impl Fn(Session) -> F + 'static,
+    ) {
+        let order = Rc::new(Order::default());
+        let fetch = move |cx: &mut Context<V>| {
+            Self::fetch_in_order(cx, place.clone(), call(Account::session(cx)), order.clone());
+        };
+        fetch(cx);
+        on_change(cx, topics, move |_, cx| fetch(cx));
+    }
+
+    /// Fetches it once and puts it in place. What was there stays in view in the meantime, and a failure only replaces
     /// it when there was nothing.
     pub fn fetch<V: 'static>(
         cx: &mut Context<V>,
         place: impl Fn(&mut V) -> &mut Self + 'static,
         call: impl Future<Output = Result<T, Error>> + Send + 'static,
     ) {
+        Self::fetch_in_order(cx, place, call, Rc::default());
+    }
+
+    fn fetch_in_order<V: 'static>(
+        cx: &mut Context<V>,
+        place: impl Fn(&mut V) -> &mut Self + 'static,
+        call: impl Future<Output = Result<T, Error>> + Send + 'static,
+        order: Rc<Order>,
+    ) {
+        let number = order.asked.get() + 1;
+        order.asked.set(number);
         let answer = online(cx, call);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
-            this.update(cx, |this, cx| {
+            if order.answered.replace(number.max(order.answered.get())) > number {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
                 match answer {
                     Ok(value) => *place(this) = Self::Ready(value),
                     Err(error) => {
@@ -39,7 +81,7 @@ impl<T: Send + 'static> Loaded<T> {
                     }
                 }
                 cx.notify();
-            })
+            });
         })
         .detach();
     }

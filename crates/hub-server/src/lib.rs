@@ -5,6 +5,7 @@ mod app;
 mod auth;
 mod config;
 mod databases;
+mod live;
 mod manage;
 mod secrets;
 mod throttle;
@@ -20,6 +21,7 @@ use hub_blobs::{Folder, PlaceConfig, Store};
 use hub_calendar::Calendars;
 use hub_files::Files;
 use hub_home::{PrivateHomes, RestorePoints};
+use hub_live::Live;
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
 use hub_vault::VaultError;
 use hub_web::Gate;
@@ -52,6 +54,7 @@ pub struct Hub {
     agents: Agents,
     ai_work: JoinHandle<()>,
     backup_work: JoinHandle<()>,
+    live: Live,
     databases: Databases,
 }
 
@@ -67,7 +70,8 @@ impl Hub {
         let (apps_listener, apps_address) = listen(config.apps_listen)?;
         let door = Door::new(&config.apps_addresses, apps_address)?;
 
-        let databases = Databases::open(config, &data, &secrets).await?;
+        let live = Live::default();
+        let databases = Databases::open(config, &data, &secrets, &live).await?;
         let about = Arc::new(About {
             key: identity.key(),
             addresses: addresses::addresses(&config.addresses, address),
@@ -110,6 +114,7 @@ impl Hub {
             calendars: Calendars::new(databases.home.clone(), databases.private_homes.clone()),
             agents: agents.clone(),
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
+            live: live.clone(),
             passwords: Arc::new(passwords),
             logins: Arc::default(),
             about,
@@ -137,6 +142,7 @@ impl Hub {
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
             agents,
             backup_work: tokio::spawn(backups.work()),
+            live,
             databases,
         })
     }
@@ -151,7 +157,8 @@ impl Hub {
         self.schedule.abort();
         self.file_work.abort();
         self.ai_work.abort();
-        // First, because the apps keep a stream of events open for as long as it runs.
+        // First, because the apps keep streams of events open for as long as these run.
+        self.live.close();
         self.agents.stop().await;
         self.backup_work.abort();
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
@@ -231,7 +238,7 @@ impl Maintenance {
             addresses: addresses::addresses(&config.addresses, config.listen),
             setup_link_file: data.join(SETUP_LINK_FILE),
         };
-        Ok(Self { databases: Databases::open(config, &data, &secrets).await?, about })
+        Ok(Self { databases: Databases::open(config, &data, &secrets, &Live::default()).await?, about })
     }
 
     /// A link to choose a new password, for someone who forgot theirs.

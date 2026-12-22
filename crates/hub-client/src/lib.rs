@@ -11,6 +11,7 @@ mod apps;
 mod backups;
 mod calendar;
 mod error;
+mod events;
 mod files;
 mod hub;
 mod session;
