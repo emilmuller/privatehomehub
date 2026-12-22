@@ -6,6 +6,7 @@
 
 mod account;
 mod books;
+mod chat;
 mod clock;
 mod context;
 mod pages;
@@ -18,6 +19,7 @@ mod timer;
 mod tools;
 mod work;
 
+pub use chat::{Member, Room, Said, Spoken};
 pub use routes::router;
 
 use std::{
@@ -34,7 +36,7 @@ use hub_postgres::AccountDatabases;
 use tokio::sync::{OnceCell, broadcast};
 use uuid::Uuid;
 
-use account::{Account, Space, lock};
+use account::{Account, Space, WorksFor, lock};
 use books::Books;
 use settings::Settings;
 use tools::Web;
@@ -75,6 +77,8 @@ struct Inner {
     databases: AccountDatabases,
     private_homes: PrivateHomes,
     accounts: Mutex<HashMap<Uuid, Arc<OnceCell<Arc<Account>>>>>,
+    /// What the AI says in chats without being asked right then.
+    spoken: broadcast::Sender<Spoken>,
     /// Ends the streams of events, which would otherwise keep the web server from stopping.
     closing: broadcast::Sender<()>,
 }
@@ -93,6 +97,7 @@ impl Agents {
             databases: setup.databases,
             private_homes: setup.private_homes,
             accounts: Mutex::default(),
+            spoken: broadcast::channel(256).0,
             closing: broadcast::channel(1).0,
         })))
     }
@@ -121,7 +126,7 @@ impl Agents {
             .get_or_try_init(async || {
                 let books = Books::open(self.0.databases.open("chats", user).await?).await?;
                 let private = self.0.private_homes.open(user).await?;
-                let account = Account::new(person, self.0.shared.clone(), books, private.into());
+                let account = Account::new(WorksFor::Person(person), self.0.shared.clone(), books, private.into());
                 account.resume().await?;
                 anyhow::Ok(account)
             })

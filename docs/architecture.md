@@ -64,6 +64,7 @@ flowchart LR
 | `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls and the house |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
+| `hub-chat-ui` | The screens for talking to the AI and for choosing it |
 | `hub-apps-ui` | The screen for connected apps |
 | `hub-desktop` | The desktop app |
 
@@ -88,6 +89,7 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 
 - `Account::session(cx)` gives the page its `Session`.
 - `online(cx, call)` runs a call to the hub on tokio and returns a GPUI task with the answer. `Loaded::fetch` does the same and puts the answer in the page, and `Loaded::show` draws it, the wait for it, or what went wrong.
+- `keep(cx, make)` holds on to something for as long as the person is signed in, so that a page is still as they left it.
 - `failure(&error, cx)` turns an error into words and notices when the user was signed out. `words` also has dates and sizes.
 - `cx.style()` has the colours, sizes and fonts of the platform. Use them and the controls in `hub-ui` instead of your own, and add what is missing there, so that it exists once and suits Windows, macOS and GNOME.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
@@ -178,7 +180,13 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 **Web.** Only addresses on the public internet can be opened, checked after the name was looked up and at every redirect. Otherwise a web page could send the AI to the router.
 
-**In chats of the family** the AI will be a visible member that people switch on or off per chat. There it works for the chat and not for a person: it gets books of its own and `home`, and no private database at all. With end-to-end encryption (OpenMLS) it is a member of the group with its own keys while it is switched on, and it cannot read what was written before.
+**In chats between people** the AI is a visible member that can be let in and sent away (`chat.rs`). It hears everything there, and a small model decides whether there is something to add. Only then does the real work start, in one long conversation with the chat in the place of the person. A chat therefore has books and a private database of its own, like an account, and what belongs to one of its members is out of reach.
+
+- What the AI remembers belongs to exactly the people who were there. When somebody joins, the chat gets a new `Room::memory`, so the AI cannot tell them what was said before they came.
+- If somebody at home is not in the chat, writing to `home` needs a yes from the chat, which a model recognises and code enforces.
+- With a guest from another home in the chat, “home” leads to the chat's own database. There is no connection to the family's data that anything could talk the AI into using.
+
+**In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works.
 
 ## Backups
 

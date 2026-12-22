@@ -67,6 +67,11 @@ impl PrivateHomes {
         .cloned()
     }
 
+    /// Lets go of one that is about to be deleted.
+    pub fn close(&self, user: Uuid) {
+        self.lock().remove(&user);
+    }
+
     /// The ones that were used since the hub started. The others cannot have changed.
     pub fn opened(&self) -> Vec<PrivateHome> {
         self.lock().values().filter_map(|cell| cell.get().cloned()).collect()
