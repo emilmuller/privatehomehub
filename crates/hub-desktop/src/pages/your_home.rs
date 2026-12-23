@@ -1,6 +1,6 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Section, failure, online};
 use hub_client::{
     Error,
@@ -210,14 +210,23 @@ impl YourHome {
                 true,
                 cx,
             ))
-            .child(row(
-                Icon::Photos.size(px(24.)),
-                "The photo on your Home",
-                "Only you see this one. Right on the photo you can also say “Not this one”.",
-                PhotoOfTheDay::choices(&self.photo, cx),
-                false,
-                cx,
-            ))
+            .children(self.photo_on_home(cx))
+    }
+}
+
+impl YourHome {
+    fn photo_on_home(&self, cx: &App) -> Vec<AnyElement> {
+        const ROWS: [(Icon, &str, &str); 2] = [
+            (Icon::Photos, "The photo on Home", "Everybody has their own. Private ones only show up if you pick them."),
+            (Icon::Clock, "How long it stays", "Right on the photo you can always say “Not this one”."),
+        ];
+        PhotoOfTheDay::choices(&self.photo, cx)
+            .into_iter()
+            .zip(ROWS)
+            .map(|(choice, (icon, title, words))| {
+                row(icon.size(px(24.)), title, words, vec![choice], false, cx).into_any_element()
+            })
+            .collect()
     }
 }
 
