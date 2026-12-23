@@ -236,9 +236,9 @@ async fn start(mine: Mine, new: Sent<NewConversation>) -> Reply<Conversation> {
     Ok(Json(talk.shown))
 }
 
-/// An app can only offer the computer it runs on.
+/// An app can only offer the computer it runs on. An empty folder stops the work there, which any app can do.
 fn own_computer(mine: &Mine, computer: Computer) -> Result<Computer, ApiError> {
-    if computer.device_id == mine.device && !computer.folder.trim().is_empty() {
+    if computer.device_id == mine.device || computer.folder.is_empty() {
         Ok(computer)
     } else {
         Err(ApiError::bad_request("A computer can only be added by the app that runs on it"))
@@ -262,9 +262,10 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     let change = change?.0;
     mine.talk(id).await?;
     let computer = change.computer.map(|computer| own_computer(&mine, computer)).transpose()?;
+    let leaves = computer.as_ref().is_some_and(|computer| computer.folder.is_empty());
     sqlx::query(
         "update conversations set title = coalesce($2, title), title_by_person = title_by_person or $2 is not null,
-             model = case when $3 is null then model else nullif($3, '') end, computer = coalesce($4, computer),
+             model = case when $3 is null then model else nullif($3, '') end, computer = case when $6 then null else coalesce($4::json, computer) end,
              archived = coalesce($5, archived) where id = $1",
     )
     .bind(id)
@@ -272,6 +273,7 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     .bind(change.model)
     .bind(computer.map(Stored))
     .bind(change.archived)
+    .bind(leaves)
     .execute(&mine.account.books.pool)
     .await?;
     let talk = mine.talk(id).await?;

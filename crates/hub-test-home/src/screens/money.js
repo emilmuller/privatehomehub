@@ -15,7 +15,7 @@ function view(state) {
         tabs("look", ["Overview", "Over time"]),
         grid([
             stat("This month", `${last.toLocaleString("en")} kr`, { note: `${change > 0 ? "+" : ""}${change}% since last month`, icon: "wallet" }),
-            stat("Saved this year", "18,400 kr", { note: "Goal: 24,000 kr", icon: "piggy-bank", color: "green" }),
+            stat("Saved this year", `${(18400).toLocaleString("en")} kr`, { note: `Goal: ${(24000).toLocaleString("en")} kr`, icon: "piggy-bank", color: "green" }),
             stat("Biggest part", kinds[0].kind, { note: `${kinds[0].spent.toLocaleString("en")} kr`, icon: "chart-pie", color: "purple" }),
         ]),
         ...(state.look === "Over time"

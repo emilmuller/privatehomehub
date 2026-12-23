@@ -17,7 +17,9 @@ use gpui_kit::{
     percentage, px, svg,
 };
 use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
-use hub_client::protocol::ai::{AiEvent, Answer, Call, Conversation, ConversationKind, ConversationState, WaitsFor};
+use hub_client::protocol::ai::{
+    AiEvent, Answer, Call, Computer, Conversation, ConversationKind, ConversationState, WaitsFor,
+};
 use hub_client::protocol::ai::{Content, NewConversation, NewMessage};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, glass};
 use jiff::Timestamp;
@@ -66,7 +68,12 @@ impl Transcript {
     }
 
     /// Starts a new conversation with these words. They are in view at once, whatever the hub says later.
-    pub fn begin(content: Vec<Content>, model: Option<String>, cx: &mut Context<Self>) -> Self {
+    pub fn begin(
+        content: Vec<Content>,
+        model: Option<String>,
+        computer: Option<Computer>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let now = Timestamp::now();
         let conversation = Conversation {
             id: Uuid::nil(),
@@ -76,7 +83,7 @@ impl Transcript {
             state: ConversationState::Idle,
             problem: None,
             model: model.clone(),
-            computer: None,
+            computer: computer.clone(),
             archived: false,
             created_at: now,
             updated_at: now,
@@ -92,7 +99,7 @@ impl Transcript {
         this.show_sending(&content, cx);
         let ai = Account::session(cx).ai();
         let call = async move {
-            let conversation = ai.start(&NewConversation { model, ..Default::default() }).await?;
+            let conversation = ai.start(&NewConversation { model, computer, ..Default::default() }).await?;
             let queued = ai.send(conversation.id, &message(content)).await?;
             Ok((conversation, queued))
         };
@@ -130,6 +137,11 @@ impl Transcript {
             copied: None,
             trouble: None,
         }
+    }
+
+    pub fn show_trouble(&mut self, words: SharedString, cx: &mut Context<Self>) {
+        self.trouble = Some(words);
+        cx.notify();
     }
 
     pub fn conversation(&self) -> Option<&Conversation> {

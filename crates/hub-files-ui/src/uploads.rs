@@ -372,7 +372,6 @@ pub fn drop_zone(
     pictures: bool,
     cx: &App,
 ) -> Stateful<Div> {
-    const GROUP: &str = "drop-zone";
     let style = cx.style();
     let c = &style.colors;
     let half = |target: Target, icon: Icon, title: SharedString, text: &'static str| {
@@ -418,7 +417,7 @@ pub fn drop_zone(
             ),
         ],
     };
-    page.group(GROUP).child(
+    page.child(
         div()
             .absolute()
             .inset_0()
@@ -426,7 +425,8 @@ pub fn drop_zone(
             .flex()
             .gap(px(20.))
             .invisible()
-            .group_drag_over::<ExternalPaths>(GROUP, |this| this.visible())
+            // The style of a group would not do: an element without anything of its own to watch never gets it.
+            .drag_over::<ExternalPaths>(|this, _, _, _| this.visible())
             .children(halves),
     )
 }

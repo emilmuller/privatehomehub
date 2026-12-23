@@ -7,6 +7,38 @@ use gpui_kit::{
 
 use crate::{ActiveStyle, Platform, Style, StyledText};
 
+/// Takes away the shadow that Windows puts around the whole of a window, also where nothing is drawn. For small ones that
+/// float on the screen and draw a shadow of their own.
+pub fn remove_system_shadow(window: &Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows::Win32::{
+            Foundation::HWND,
+            Graphics::Dwm::{DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DwmSetWindowAttribute},
+        };
+
+        let handle = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw());
+        let Ok(RawWindowHandle::Win32(handle)) = handle else { return };
+        let policy = DWMNCRP_DISABLED;
+        // SAFETY: the window is open for as long as it is borrowed, and Windows only reads the policy during the call.
+        #[allow(unsafe_code)]
+        let done = unsafe {
+            DwmSetWindowAttribute(
+                HWND(handle.hwnd.get() as *mut _),
+                DWMWA_NCRENDERING_POLICY,
+                (&raw const policy).cast(),
+                size_of_val(&policy) as u32,
+            )
+        };
+        if let Err(error) = done {
+            tracing::warn!(%error, "a window keeps the shadow of the system");
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
+}
+
 /// How every window of the app opens: with room for our own title bar.
 pub fn app_window_options(title: &str, app_id: &str, wanted: Size<Pixels>, cx: &App) -> WindowOptions {
     WindowOptions {

@@ -39,7 +39,7 @@ function glance() {
 - `state` is an object that stays while somebody looks at the screen, for each person on their own. Keep choices there, not data.
 
 ## Data
-``sql`...${value}...` `` runs one statement and returns rows as objects. Values are made safe, whatever they contain. Never put `${}` between quotes: write `like '%' || ${text} || '%'`. Arrays work with `= any(${ids})`. Numeric columns come as numbers, dates as texts like "2026-12-24", arrays from array_agg as arrays. `n.toLocaleString()` writes 12 345. Tables are made before with change_data, not here. A shared screen works with the home database. A private one works with the private database, and can also read home with ``family_sql`...` ``.
+``sql`...${value}...` `` runs one statement and returns rows as objects. Values are made safe, whatever they contain. Never put `${}` between quotes: write `like '%' || ${text} || '%'`. Arrays work with `= any(${ids})`. Numeric columns come as numbers, dates as texts like "2026-12-24", arrays from array_agg as arrays. `n.toLocaleString()` writes 12 345. Use it for every number people read, so that all are written the same way. Tables are made before with change_data, not here. A shared screen works with the home database. A private one works with the private database, and can also read home with ``family_sql`...` ``.
 
 `me` is `{ id, name }` of whoever looks; id is their row in people. `today` is "2026-12-24", `now` an exact time in UTC. `day(date)` says it in words, such as "Tomorrow" or "24 Dec". `days_until(date)`, `add_days(date, n)`.
 

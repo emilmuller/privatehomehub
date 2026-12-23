@@ -10,7 +10,10 @@ use hub_client::protocol::{
     calendar::AgendaRequest,
     screens::{Act, Form, Item, Look, Part, Touch},
 };
-use jiff::{ToSpan, ZonedDateTime, civil::Weekday};
+use jiff::{
+    ToSpan, ZonedDateTime,
+    civil::{Date, Weekday},
+};
 use serde_json::Value;
 
 use crate::world::{TIME_ZONE, World, has};
@@ -174,7 +177,7 @@ async fn calendar_event(world: &mut World) -> anyhow::Result<()> {
 }
 
 /// Everything in the calendar on these days, as JSON.
-async fn agenda(world: &World, first: jiff::civil::Date, last: jiff::civil::Date) -> anyhow::Result<Vec<String>> {
+async fn agenda(world: &World, first: Date, last: Date) -> anyhow::Result<Vec<String>> {
     let to = last.tomorrow()?;
     let request = AgendaRequest { from: first, to, time_zone: TIME_ZONE.into(), calendars: vec![] };
     let agenda = world.emil.agenda(&request).await?;
@@ -231,9 +234,15 @@ async fn reminder(world: &mut World) -> anyhow::Result<()> {
     let answer = world.ask("remind me tomorrow at 8 to take out the bins").await?;
     let schedules = world.emil.ai().schedules().await?;
     world.check_saw("there is one reminder", schedules.len() == 1, schedules.len());
-    let wanted = today()?.date().tomorrow()?.at(8, 0, 0, 0).in_tz(TIME_ZONE)?.timestamp();
+    let now = today()?;
+    let at_eight = |date: Date| anyhow::Ok(When::Once(date.at(8, 0, 0, 0).in_tz(TIME_ZONE)?.timestamp()));
+    let mut fitting = vec![at_eight(now.date().tomorrow()?)?];
+    // Whoever is still awake may mean the morning that comes next.
+    if now.hour() < 5 {
+        fitting.push(at_eight(now.date())?);
+    }
     let when = schedules.first().map(|schedule| schedule.when.clone());
-    world.check_saw("tomorrow at eight", when == Some(When::Once(wanted)), format!("{when:?}"));
+    world.check_saw("tomorrow at eight", when.as_ref().is_some_and(|when| fitting.contains(when)), format!("{when:?}"));
     world.check_plain(&answer, 300);
     Ok(())
 }
@@ -520,7 +529,8 @@ async fn builds_a_screen(world: &mut World) -> anyhow::Result<()> {
     }
     let question = "This is what an app screen shows, as text. Would a busy parent understand at once what it is for \
                     and how to add a book, without a word that only programmers know?";
-    world.judge("is easy to understand", &hub_screens::outline(&look), question).await?;
+    let shown = format!("{}\n\n{}", screen.name, hub_screens::outline(&look));
+    world.judge("is easy to understand", &shown, question).await?;
 
     // And then somebody wants it to be a little different.
     world.ask("Nice! It should also say who borrowed each book.").await?;
@@ -609,7 +619,7 @@ async fn private_overview(world: &mut World) -> anyhow::Result<()> {
     world.check_saw("it has a chart", parts(&look).iter().any(|part| matches!(part, Part::Chart { .. })), &outline);
     let question = "This is what an app screen shows, as text. Does it make clear at a glance how much somebody ran in \
                     each month?";
-    world.judge("is easy to understand", &outline, question).await?;
+    world.judge("is easy to understand", &format!("{}\n\n{outline}", screen.name), question).await?;
     Ok(())
 }
 

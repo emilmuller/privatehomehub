@@ -144,6 +144,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("birthday") => "Planning a birthday",
             () if about("shopping") => "Shopping list for everyone",
             () if about("who does what") => "A board for the chores",
+            () if about("folder") => "Notes from the folder",
             () if about("money go") => "Where the money goes",
             () => "A little chat",
         };
@@ -157,6 +158,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("money go") {
         return money().turn(turn);
+    }
+    if about("folder") {
+        return folder(turn);
     }
     if about("weekend") {
         return weekend(turn);
@@ -324,6 +328,30 @@ fn birthday(turn: usize) -> Say {
                    invitations. Do you want me to write them?",
             ..Say::default()
         },
+    }
+}
+
+/// Only works when the person has picked a folder.
+fn folder(turn: usize) -> Say {
+    match turn {
+        0 => Say {
+            thinking: "I look at what is there first.",
+            calls: vec![("list_files", json!({ "depth": 2 }))],
+            ..Say::default()
+        },
+        1 => Say {
+            text: "I'll write down what I found.",
+            calls: vec![(
+                "write_file",
+                json!({ "path": "overview.md", "text": "# What is in here\n\nA few files about the garden.\n" }),
+            )],
+            ..Say::default()
+        },
+        2 => Say {
+            calls: vec![("run_command", json!({ "command": "ls -la", "purpose": "To see that the file is there." }))],
+            ..Say::default()
+        },
+        _ => Say { text: "There is an **overview.md** in your folder now.", ..Say::default() },
     }
 }
 

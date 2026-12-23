@@ -11,9 +11,12 @@ base64.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true
 hub-client.workspace = true
+hub-local.workspace = true
 hub-ui.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 uuid.workspace = true
 
 [lints]

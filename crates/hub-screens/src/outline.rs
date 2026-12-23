@@ -1,8 +1,9 @@
 //! What a screen looks like, in words. The AI cannot see what it made, so it reads this.
 
-use hub_protocol::screens::{Button, Form, Item, Look, Part};
+use hub_protocol::screens::{Button, Form, Item, Look, Part, Series};
 
 const MOST_ITEMS: usize = 8;
+const MOST_VALUES: usize = 31;
 
 pub fn outline(look: &Look) -> String {
     let mut text = String::new();
@@ -66,8 +67,12 @@ fn one(part: &Part, depth: usize, into: &mut String) {
             let percent = (value * 100.).round();
             line(&format!("progress{}: {percent}%{}", titled(label), titled(end)), depth, into);
         }
-        Part::Chart { kind, labels, series, .. } => {
-            line(&format!("{kind:?} chart with {} labels and {} series", labels.len(), series.len()), depth, into);
+        Part::Chart { kind, labels, series, unit } => {
+            let unit = unit.as_ref().map(|unit| format!(" in {unit}")).unwrap_or_default();
+            line(&format!("{} chart{unit}:", format!("{kind:?}").to_lowercase()), depth, into);
+            for one in series {
+                line(&values(one, labels.iter().map(|label| label.0.as_str())), depth + 1, into);
+            }
         }
         Part::Button(button) => line(&pressable(button), depth, into),
         Part::Form(form) => line(&fields(form), depth, into),
@@ -109,6 +114,20 @@ fn list(items: &[Item], depth: usize, into: &mut String) {
     if items.len() > MOST_ITEMS {
         line(&format!("… {} more", items.len() - MOST_ITEMS), depth, into);
     }
+}
+
+/// Such as `Spent: Jan 120, Feb 80`.
+fn values<'a>(series: &Series, labels: impl Iterator<Item = &'a str>) -> String {
+    let all = labels.zip(&series.values).map(|(label, value)| match value {
+        Some(value) => format!("{label} {value}"),
+        None => format!("{label} –"),
+    });
+    let mut shown: Vec<_> = all.take(MOST_VALUES).collect();
+    if series.values.len() > MOST_VALUES {
+        shown.push(format!("… {} more", series.values.len() - MOST_VALUES));
+    }
+    let name = if series.name.is_empty() { String::new() } else { format!("{}: ", series.name) };
+    format!("{name}{}", shown.join(", "))
 }
 
 fn pressable(button: &Button) -> String {
