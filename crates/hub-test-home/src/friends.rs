@@ -10,7 +10,7 @@ use std::{
 use anyhow::Context;
 use hub_client::{
     Hub as Known, Session, SignUp,
-    protocol::{FRIENDS_HOME_PORT, HubLink, NewAlbum, Space},
+    protocol::{FRIENDS_HOME_PORT, HubLink, NewAlbum, Space, TEST_HOME_PORT},
 };
 use hub_server::{Config, Hub};
 use uuid::Uuid;
@@ -24,7 +24,8 @@ use crate::{
 pub async fn start(first: &Config, address: SocketAddr, data: &Path) -> anyhow::Result<Hub> {
     let mut config = first.clone();
     config.data = Some(data.join("friends"));
-    config.listen.set_port(FRIENDS_HOME_PORT);
+    // Next to the first one, wherever that is, so that several pairs of homes can run at the same time.
+    config.listen.set_port(address.port() + FRIENDS_HOME_PORT - TEST_HOME_PORT);
     config.apps_listen.set_port(first.apps_listen.port() + 1);
     config.database_url = None;
     config.postgres_programs = config.postgres_programs.or_else(|| programs(&data.join("postgres/programs")));
