@@ -19,6 +19,7 @@ mod next;
 mod open;
 mod page;
 mod person;
+mod photos;
 mod provided;
 mod pull;
 mod quick;

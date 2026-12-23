@@ -74,10 +74,12 @@ pub struct Models {
     pub price: Price,
     pub judge: Model,
     pub judge_price: Price,
+    /// Folder for the models that run on the hub itself.
+    pub at_home: PathBuf,
 }
 
 impl ModelArgs {
-    pub fn read(&self) -> anyhow::Result<Models> {
+    pub fn read(&self, at_home: PathBuf) -> anyhow::Result<Models> {
         let key = match &self.key_file {
             Some(file) => {
                 let text = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
@@ -126,6 +128,7 @@ impl ModelArgs {
         let judge = self.judge.as_ref().unwrap_or(&self.model);
         Ok(Models {
             settings,
+            at_home,
             price: self.price(&self.model)?,
             judge_price: self.price(judge)?,
             judge: Model {

@@ -11,8 +11,10 @@ use hub_client::{
     protocol::{
         ChangeFile, Changed, Destination, Face, FileKind, HomeChanges, HomeChoice, HomeShows, InPhotos, NewAlbum,
         NewFolder, NewTag, Person, PreviewSize, ProblemCode, Space,
+        calendar::{AgendaRequest, Audience, CalendarContent, CalendarDetails, Look, NewCalendar},
     },
 };
+use jiff::civil::{Date, date};
 
 /// A photo that compresses badly, turned on its side the way phones store them.
 fn photo(seed: u8) -> Vec<u8> {
@@ -660,4 +662,76 @@ async fn photos_for_home() {
     emil.never_on_home(calm, true).await.unwrap();
     let home = emil.home_photos().await.unwrap();
     assert_eq!((home.choice.shows, home.photos.len()), (HomeShows::Mix, 1));
+}
+
+/// The best photos of each day in a calendar that everybody shares. Everybody sees only what they may see anyway.
+#[tokio::test]
+async fn photos_in_the_calendar() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let mut add = Vec::new();
+    for (name, seed, space, day, second) in [
+        ("one.png", 1, Space::Household, 10, 0),
+        ("Screenshot.png", 2, Space::Household, 10, 60),
+        ("secret.png", 3, Space::Private, 10, 120),
+        ("private.png", 4, Space::Private, 12, 0),
+        ("Scan.png", 5, Space::Household, 14, 0),
+        ("late.png", 6, Space::Household, 20, 0),
+    ] {
+        let path = write(device.path(), name, &landscape(seed, true));
+        // Half past eleven in the evening in London is the next day in Copenhagen.
+        let taken = format!("2026-03-{day}T{}:00Z", if name == "late.png" { "23:30" } else { "12:00" });
+        let taken = taken.parse::<jiff::Timestamp>().unwrap().as_second() as u64 + second;
+        let taken = std::time::UNIX_EPOCH + Duration::from_secs(taken);
+        std::fs::File::open(&path).unwrap().set_modified(taken).unwrap();
+        add.push(with_preview(&emil, emil.upload(&path, space, None, |_| ()).await.unwrap().id).await.id);
+    }
+    let [one, screenshot, secret, private, _, late] = add[..] else { panic!() };
+
+    // It is there without anybody adding it.
+    let photos = async |session: &Session| {
+        let all = session.calendars().await.unwrap();
+        all.into_iter().find(|calendar| calendar.details.name == "Photos").unwrap()
+    };
+    let shown = async |session: &Session, calendar: uuid::Uuid, from: Date, to: Date| {
+        let request = AgendaRequest { from, to, time_zone: "Europe/Copenhagen".into(), calendars: vec![calendar] };
+        let agenda = session.agenda(&request).await.unwrap();
+        assert_eq!(agenda.problems, []);
+        let shown = agenda.occurrences.into_iter().map(|day| match day.look {
+            Look::Photos { photos, count } => {
+                let photos: Vec<_> = photos.into_iter().map(|photo| photo.id).collect();
+                (day.when.start().date().day(), photos, count)
+            }
+            other => panic!("{other:?}"),
+        });
+        shown.collect::<Vec<_>>()
+    };
+    let (march, april) = (date(2026, 3, 1), date(2026, 4, 1));
+    let calendar = photos(&anna).await;
+    let hers = shown(&anna, calendar.id, march, april).await;
+    assert_eq!(hers, [(10, vec![one, screenshot], 2), (21, vec![late], 1)]);
+    let his = shown(&emil, calendar.id, march, april).await;
+    assert_eq!(his.iter().map(|(day, _, count)| (*day, *count)).collect::<Vec<_>>(), [(10, 3), (12, 1), (21, 1)]);
+    assert_eq!((his[0].1.last(), &his[1].1), (Some(&screenshot), &vec![private]));
+
+    // An album that only one of them has is empty for the others, also in a calendar for everybody.
+    let album = emil.create_album(&NewAlbum { space: Space::Private, name: "Mine".into() }).await.unwrap();
+    for photo in [secret, private] {
+        emil.add_to_album(album.id, photo).await.unwrap();
+    }
+    let content = CalendarContent::Provided {
+        by: "photos".into(),
+        options: serde_json::json!({ "album": album.id.to_string() }),
+    };
+    let details = CalendarDetails { name: "Album".into(), content, ..calendar.details };
+    let of_album = emil.add_calendar(&NewCalendar { audience: Audience::Family, details }).await.unwrap().id;
+    assert_eq!(shown(&emil, of_album, march, april).await, [(10, vec![secret], 1), (12, vec![private], 1)]);
+    assert_eq!(shown(&anna, of_album, march, april).await, []);
+
+    // Apps with the calendar open hear of new photos.
+    let mut news = anna.changes();
+    let path = write(device.path(), "new.png", &landscape(7, true));
+    emil.upload(&path, Space::Household, None, |_| ()).await.unwrap();
+    assert!(hears(&mut news, "calendars").await);
 }

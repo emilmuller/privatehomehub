@@ -422,7 +422,7 @@ impl Explorer {
                 self.go(Where::Folder(file.id), window, cx);
             }
             FileKind::Photo if file.has_preview => self.look_at(file.id, window, cx),
-            _ if open::is_program(&file.name) => self.save(vec![file.clone()], cx),
+            _ if open::is_program(&file.name) => self.save(vec![file.clone()], window, cx),
             _ => self.open(file, cx),
         }
     }

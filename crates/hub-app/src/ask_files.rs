@@ -30,6 +30,12 @@ pub fn ask_folders(title: &str, window: &Window) -> impl Future<Output = Vec<Pat
     paths(dialog(title, None, window).pick_folders())
 }
 
+/// Asks for one folder, such as where something goes.
+pub fn ask_folder(title: &str, window: &Window) -> impl Future<Output = Option<PathBuf>> + use<> {
+    let asked = dialog(title, None, window).pick_folder();
+    async move { asked.await.map(PathBuf::from) }
+}
+
 async fn paths(asked: impl Future<Output = Option<Vec<FileHandle>>>) -> Vec<PathBuf> {
     asked.await.unwrap_or_default().into_iter().map(PathBuf::from).collect()
 }

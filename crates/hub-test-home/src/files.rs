@@ -1,6 +1,10 @@
 //! The papers of a family.
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
 use anyhow::Context;
 use hub_client::{
@@ -34,7 +38,19 @@ pub async fn add(family: &Family, scratch: &Path) -> anyhow::Result<()> {
     }
     upload(&family.alice, scratch, LOOSE, Space::Household, None).await?;
     upload(&family.bob, scratch, BOBS, Space::Private, None).await?;
+    photograph_receipt(&family.bob, scratch).await?;
     collect_garden(&family.alice).await
+}
+
+/// What most people do with a receipt. Its name says nothing, but the hub can read it.
+async fn photograph_receipt(bob: &Session, scratch: &Path) -> anyhow::Result<()> {
+    let path = scratch.join("IMG_5021.jpg");
+    fs::write(&path, include_bytes!("../papers/dishwasher-receipt.jpg"))?;
+    // The evening of 14 March 2025.
+    let bought = SystemTime::UNIX_EPOCH + Duration::from_secs(1_741_974_300);
+    fs::File::options().write(true).open(&path)?.set_modified(bought)?;
+    bob.upload(&path, Space::Household, None, |_| {}).await?;
+    Ok(fs::remove_file(&path)?)
 }
 
 /// Photos can be in a folder, too.
@@ -68,7 +84,21 @@ async fn upload(
     Ok(())
 }
 
+/// Papers people may ask about. What they say is made up, and all the numbers in them are.
+fn written(name: &str) -> Option<&'static [u8]> {
+    Some(match name {
+        "Boiler manual.pdf" => include_bytes!("../papers/boiler-manual.pdf"),
+        "Insurance 2026.pdf" => include_bytes!("../papers/insurance.pdf"),
+        "Paint colours.md" => include_bytes!("../papers/paint-colours.md"),
+        "Wifi for guests.txt" => b"Network: Skogveien guests\nPassword: blueberry-pancakes-7\n",
+        _ => return None,
+    })
+}
+
 fn content(name: &str) -> Vec<u8> {
+    if let Some(written) = written(name) {
+        return written.into();
+    }
     let (title, ending) = name.rsplit_once('.').unwrap_or((name, ""));
     match ending {
         "pdf" => pdf(title),

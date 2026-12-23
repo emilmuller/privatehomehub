@@ -184,6 +184,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("boiler") => "The boiler that hums",
             () if about("loan") => "What the loan costs",
             () if about("holiday") => "Train or ferry",
+            () if about("warranty") => "The dishwasher's warranty",
             () if about("photos") => "Photos of us",
             () if about("dentist") => "Leo's dentist appointment",
             () if about("keep an eye") => "Things to keep an eye on",
@@ -204,6 +205,9 @@ fn decide(messages: &[Value]) -> Say {
     if about("holiday") {
         let done = messages.iter().map(text).map(|text| text.matches("” is done.").count()).sum::<usize>();
         return holiday(if done > 1 { 3 } else { turn });
+    }
+    if about("warranty") {
+        return warranty(messages.last().map(text).filter(|_| turn > 0));
     }
     if about("photos") {
         return piece("", "Here are the latest ones I found.", "Photos", "photos(\"photo\")");
@@ -339,6 +343,32 @@ fn weekend(turn: usize) -> Say {
             ..Say::default()
         },
         _ => piece("", WEEKEND, "The weekend", WEEKEND_CODE),
+    }
+}
+
+/// Finds the answer on a receipt that somebody photographed. `found` is what the search says.
+fn warranty(found: Option<String>) -> Say {
+    let Some(found) = found else {
+        let words = "dishwasher oppvaskmaskin warranty garanti receipt kvittering";
+        return Say {
+            thinking: "There may be a receipt for it, perhaps in Norwegian.",
+            calls: vec![("find_text", json!({ "what": "the dishwasher's warranty", "words": words }))],
+            ..Say::default()
+        };
+    };
+    let rest = found.split_once("IMG_5021.jpg").and_then(|(_, rest)| rest.split_once(", id "));
+    let id = rest.and_then(|(_, id)| id.get(..36));
+    match id {
+        Some(id) => piece(
+            "",
+            "Yes, until **14 March 2028**. You bought it on 14 March 2025, and the receipt gives it three years. Here it is:",
+            "The receipt",
+            &format!("photos([\"{id}\"])"),
+        ),
+        None => Say {
+            text: "I can't find a receipt for it. If you still have it, take a photo of it and I'll remember.",
+            ..Say::default()
+        },
     }
 }
 

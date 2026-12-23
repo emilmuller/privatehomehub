@@ -9,17 +9,20 @@ mod albums;
 mod drive;
 mod error;
 mod faces;
+mod fold;
 mod history;
 mod home_photos;
 mod homes;
 mod items;
 mod meanings;
 mod news;
+mod on_calendar;
 mod previews;
 mod routes;
 mod search;
 mod sweep;
 mod talk;
+mod texts;
 mod tree;
 mod upkeep;
 mod uploads;
@@ -39,6 +42,7 @@ pub use access::Viewer;
 pub use drive::{AREA, outside_router};
 pub use error::{FilesError, Result};
 pub use routes::router;
+pub use texts::{FileText, Passage, Passages, TextPage};
 
 /// Everything about files. Cheap to clone.
 #[derive(Clone)]
@@ -58,14 +62,23 @@ struct Inner {
     new_pictures: Notify,
     new_previews: Notify,
     new_faces: Notify,
+    new_texts: Notify,
     home_changed: Notify,
     drive: drive::Shared,
     /// Uploads that are receiving or finishing right now, because two requests must not write to one file.
     busy: std::sync::Mutex<HashSet<Uuid>>,
 }
 
+/// The models that look at pictures. Each is downloaded once there is something to look at.
+pub struct Models {
+    pub folder: PathBuf,
+    /// Find pictures by what they show, and people in them.
+    pub search: bool,
+    /// Read what is written in them.
+    pub read: bool,
+}
+
 impl Files {
-    /// `models` is where the model that looks at pictures is kept. Without it, files are only found by their names.
     #[allow(clippy::too_many_arguments)]
     pub async fn open(
         pool: PgPool,
@@ -75,7 +88,7 @@ impl Files {
         home: Home,
         private_homes: PrivateHomes,
         restore_points: RestorePoints,
-        models: Option<PathBuf>,
+        models: Models,
         live: Live,
     ) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
@@ -92,6 +105,7 @@ impl Files {
             new_pictures: Notify::new(),
             new_previews: Notify::new(),
             new_faces: Notify::new(),
+            new_texts: Notify::new(),
             home_changed: Notify::new(),
             drive: Default::default(),
             busy: Default::default(),
@@ -103,8 +117,16 @@ impl Files {
         const MINUTE: Duration = Duration::from_secs(60);
         let never = Notify::new();
         tokio::join!(
-            news::pass_on(&self.0.pool, &self.0.live),
+            async {
+                let (changed, changes) = tokio::sync::mpsc::unbounded_channel();
+                tokio::join!(
+                    news::pass_on(&self.0.pool, &self.0.live, &changed),
+                    on_calendar::pass_on(changes, &self.0.live),
+                );
+            },
             repeat("Making previews", 10 * MINUTE, &self.0.new_pictures, || async {
+                // Only pictures wait for a preview, and everything new comes past here.
+                self.0.new_texts.notify_one();
                 self.make_previews().await?;
                 self.measure_pictures().await
             }),
@@ -113,6 +135,7 @@ impl Files {
                 self.look_at_pictures()
             }),
             repeat("Recognising people", 10 * MINUTE, &self.0.new_faces, || self.recognise_people()),
+            repeat("Reading files", 10 * MINUTE, &self.0.new_texts, || self.read_texts()),
             repeat("Updating the home databases", MINUTE, &self.0.home_changed, || self.update_homes()),
             repeat("Emptying the trash", 60 * MINUTE, &never, || self.sweep()),
         );

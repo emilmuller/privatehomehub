@@ -5,10 +5,10 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, PathPromptOptions, SharedString,
-    WeakEntity, Window, div, px,
+    App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, WeakEntity, Window, div,
+    px,
 };
-use hub_app::{Account, DraggedFiles, can_undo, failure, gone, online, open};
+use hub_app::{Account, DraggedFiles, ask_folder, can_undo, failure, gone, online, open};
 use hub_client::{
     Error, Session,
     protocol::{ChangeFile, Destination, File, FileKind, HomeShows, NewFolder, Space},
@@ -248,7 +248,7 @@ impl Explorer {
                 self.paste(Target { space: file.space, folder: Some(file.id) }, cx);
             }
             (Deed::About, _) => self.habits.update(cx, |habits, cx| habits.set_aside(true, cx)),
-            (Deed::Save, _) => self.save(files.to_vec(), cx),
+            (Deed::Save, _) => self.save(files.to_vec(), window, cx),
             (Deed::Cut | Deed::Copy, _) => self.hold(files, deed == Deed::Cut, cx),
             (Deed::Share, _) => self.put(files, Target { space: Space::Household, folder: None }, false, cx),
             (Deed::Hide, _) => self.put(files, Target { space: Space::Private, folder: None }, false, cx),
@@ -474,7 +474,7 @@ impl Explorer {
     }
 
     /// Writes files to this computer, and folders with everything in them.
-    pub fn save(&mut self, files: Vec<File>, cx: &mut Context<Self>) {
+    pub fn save(&mut self, files: Vec<File>, window: &Window, cx: &mut Context<Self>) {
         let session = Account::session(cx);
         let one = match files.as_slice() {
             [] => return,
@@ -483,16 +483,11 @@ impl Explorer {
         };
         let home = std::env::home_dir().unwrap_or_default();
         let as_one = one.as_ref().map(|file| cx.prompt_for_new_path(&home, Some(&open::safe_name(&file.name))));
-        let as_many = one.is_none().then(|| {
-            let prompt = Some("Save here".into());
-            cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt })
-        });
+        let as_many = one.is_none().then(|| ask_folder(&format!("Where to save {}", named(&files)), window));
         cx.spawn(async move |this, cx| {
             let path = match (as_one, as_many) {
                 (Some(asked), _) => asked.await.ok().and_then(Result::ok).flatten(),
-                (_, Some(asked)) => {
-                    asked.await.ok().and_then(Result::ok).flatten().and_then(|paths| paths.into_iter().next())
-                }
+                (_, Some(asked)) => asked.await,
                 _ => None,
             };
             let Some(path) = path else { return };
