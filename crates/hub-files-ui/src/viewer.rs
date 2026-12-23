@@ -16,7 +16,9 @@ use gpui_kit::{
 use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change, online, show, words};
 use hub_client::{
     Error, Session,
-    protocol::{Album, Comment, Face, FileDetails, HomeShows, NewTag, Person, PreviewSize, Space, Tag, WallPhoto},
+    protocol::{
+        Album, Comment, Face, File, FileDetails, HomeShows, NewTag, Person, PreviewSize, Space, Tag, WallPhoto,
+    },
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Field, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row,
@@ -28,6 +30,7 @@ use uuid::Uuid;
 use crate::{
     PHOTOS,
     cover::{between, filling, follow, photo},
+    edit::{Editor, EditorEvent},
     files::{as_photo, habits::Habits},
     motion::{Glide, Rise, mix, spring},
     on_home::show_on_home,
@@ -110,6 +113,8 @@ pub struct Viewer {
     /// A face somebody clicked, and where.
     asked: Option<(Spot, Point<Pixels>)>,
     trouble: Option<SharedString>,
+    /// Lies over everything while somebody turns or crops the photo.
+    editor: Option<Entity<Editor>>,
     /// Where the page is in the window. All places here are counted from there.
     origin: Point<Pixels>,
     pictures: Entity<Pictures>,
@@ -161,6 +166,7 @@ impl Viewer {
             moved: Point::default(),
             grabbed: None,
             comment,
+            editor: None,
             busy: false,
             playing: false,
             faces: None,
@@ -236,7 +242,10 @@ impl Viewer {
                 if this.current() == id {
                     this.stale = false;
                     match answer {
-                        Ok(details) => this.details = Loaded::Ready(details),
+                        Ok(details) => {
+                            this.follow_edit(&details.file, cx);
+                            this.details = Loaded::Ready(details);
+                        }
                         Err(error) => this.trouble = Some(failure(&error, cx)),
                     }
                     cx.notify();
@@ -633,6 +642,48 @@ impl Viewer {
         cx.notify();
     }
 
+    /// Turns or crops the photo.
+    fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(details) = self.details.ready().filter(|_| !self.stale && !self.photos[self.index].video) else {
+            return;
+        };
+        let (photo, edited) = (self.current(), details.edited);
+        let editor = cx.new(|cx| Editor::new(photo, edited, window, cx));
+        cx.subscribe_in(&editor, window, move |this, _, event: &EditorEvent, window, cx| {
+            if let EditorEvent::Saved(file, previews) = event {
+                this.pictures.update(cx, |pictures, cx| {
+                    for (size, image) in previews {
+                        pictures.exchange(photo, *size, image.clone(), cx);
+                    }
+                });
+                this.follow_edit(file, cx);
+                this.zoom = Glide::still(1.);
+                this.faces = None;
+                this.load(cx);
+            }
+            this.editor = None;
+            window.focus(&this.focus, cx);
+            cx.notify();
+        })
+        .detach();
+        self.editor = Some(editor);
+        cx.notify();
+    }
+
+    /// Somebody may have turned or cropped the photo, here or somewhere else.
+    fn follow_edit(&mut self, file: &File, cx: &mut Context<Self>) {
+        let Some(new) = as_photo(file) else { return };
+        let Some(at) = self.photos.iter().position(|photo| photo.id == new.id) else { return };
+        let old = &self.photos[at];
+        if (old.width, old.height, &old.glimpse) == (new.width, new.height, &new.glimpse) || new.glimpse.is_none() {
+            return;
+        }
+        let changed = WallPhoto { alike: old.alike, ..new };
+        let id = changed.id;
+        Arc::make_mut(&mut self.photos)[at] = changed;
+        self.pictures.update(cx, |pictures, cx| pictures.renew(id, cx));
+    }
+
     fn say(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.comment.read(cx).value().trim().to_owned();
         if !text.is_empty() && !self.busy {
@@ -754,6 +805,11 @@ impl Viewer {
             let look: Does = |this, _, cx| this.show_alike(cx);
             all.push((Picked::from("Show what is nearly the same").icon(Icon::Named("copy")), look));
         }
+        if !self.photos[self.index].video {
+            all.push((Picked::from("Turn and crop").icon(Icon::Named("crop")), |this, window, cx| {
+                this.edit(window, cx)
+            }));
+        }
         all.push((Picked::from("Save a copy").icon(Icon::Download), |this, _, cx| this.save(cx)));
         if !self.alone {
             all.push((Picked::from("Open in its own window").icon(Icon::Apart), |this, _, cx| this.go_apart(cx)));
@@ -800,6 +856,7 @@ impl Viewer {
             "delete" => self.trash(cx),
             "i" if !window.is_fullscreen() => self.toggle_sheet(cx),
             "l" => self.love(cx),
+            "e" => self.edit(window, cx),
             "+" | "=" => self.zoom_by(1.5, None, cx),
             "-" => self.zoom_by(1. / 1.5, None, cx),
             _ => return,
@@ -989,6 +1046,13 @@ impl Viewer {
                             |this, _, cx| this.toggle_moving(cx),
                         );
                         this.child(div().rounded(px(7.)).when(moving, |this| this.bg(faint(0.16))).child(button))
+                    })
+                    .when(!photo.video, |this| {
+                        let edit =
+                            Self::glass_button("edit", Icon::Named("crop"), "Turn and crop", cx, |this, window, cx| {
+                                this.edit(window, cx)
+                            });
+                        this.child(edit)
                     })
                     .child(heart)
                     .child(Self::glass_button("save", Icon::Download, "Save a copy", cx, |this, _, cx| this.save(cx)))
@@ -1745,7 +1809,8 @@ impl Render for Viewer {
                                 .child(on_photo(self.sheet(covered, cx))),
                         )
                     })
-                    .children(face_menu),
+                    .children(face_menu)
+                    .children(self.editor.clone()),
             ),
         )
         .with_priority(1)

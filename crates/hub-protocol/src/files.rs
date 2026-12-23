@@ -2,7 +2,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Bytes, HubKey, Person};
+use crate::{Bytes, Edit, HubKey, Person};
 
 /// Who may see something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -324,6 +324,9 @@ pub struct Photos {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileDetails {
     pub file: File,
+    /// Set if somebody turned or cropped it here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited: Option<Edited>,
     #[serde(default)]
     pub parts: Vec<File>,
     pub tags: Vec<Tag>,
@@ -332,6 +335,13 @@ pub struct FileDetails {
     pub hearts: Vec<Person>,
     /// The oldest first.
     pub comments: Vec<Comment>,
+}
+
+/// What was done to a photo, and the file with the photo as it was before.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Edited {
+    pub from: Uuid,
+    pub edit: Edit,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

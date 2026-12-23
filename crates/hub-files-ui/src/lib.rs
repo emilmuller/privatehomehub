@@ -3,6 +3,7 @@
 mod backups;
 mod chosen;
 mod cover;
+mod edit;
 mod element;
 mod files;
 mod library;

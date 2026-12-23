@@ -1,13 +1,19 @@
 //! All photos somebody can see, kept while the app runs. The first ones are there at once, and later only what is new
 //! comes from the hub.
 
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Global};
 use hub_app::{Account, Loaded, failure, on_change, online};
 use hub_client::protocol::{Photos, WallPhoto};
 use uuid::Uuid;
+
+use crate::pictures::Pictures;
 
 /// Fills a few windows.
 const FIRST: u32 = 1000;
@@ -87,6 +93,20 @@ impl Library {
 
     fn take(&mut self, new: Photos, cx: &mut Context<Self>) {
         let begins = new.cursor.is_none();
+        if let Some(old) = self.photos.ready().filter(|_| !begins) {
+            let new: HashMap<Uuid, &WallPhoto> = new.photos.iter().map(|photo| (photo.id, photo)).collect();
+            let looks = |photo: &WallPhoto| (photo.width, photo.height, photo.glimpse.clone());
+            // Somebody turned or cropped them.
+            let different = |old: &&WallPhoto| {
+                new.get(&old.id)
+                    .is_some_and(|new| new.glimpse.is_some() && old.glimpse.is_some() && looks(new) != looks(old))
+            };
+            let different: Vec<Uuid> = old.iter().filter(different).map(|photo| photo.id).collect();
+            if !different.is_empty() {
+                let pictures = Pictures::of(cx);
+                pictures.update(cx, |pictures, cx| different.into_iter().for_each(|id| pictures.renew(id, cx)));
+            }
+        }
         let photos = match self.photos.ready() {
             Some(old) if !new.complete && !begins => merge(old, new.photos, &new.gone),
             _ => new.photos,

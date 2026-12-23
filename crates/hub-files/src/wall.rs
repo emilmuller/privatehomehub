@@ -31,7 +31,7 @@ macro_rules! rows {
     ($rest:literal) => {
         concat!(
             "select i.id, i.audience, i.kind = 'video' as video, i.seconds, i.width, i.height, i.taken_at, p.glimpse,
-                    i.motion is not null or i.motion_at is not null as moves,
+                    i.edit is null and (i.motion is not null or i.motion_at is not null) as moves,
                     case when i.stack = i.id then
                         (select count(*) - 1 from items s where s.stack = i.id and s.trashed_at is null)
                     else 0 end as alike

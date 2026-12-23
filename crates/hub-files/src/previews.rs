@@ -4,7 +4,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 
 use futures::{StreamExt, TryStreamExt};
 use hub_blobs::{BlobId, Key};
-use hub_media::MAX_PICTURE;
+use hub_media::{MAX_PICTURE, Previews};
 use hub_protocol::PreviewSize;
 use tokio::runtime::Handle;
 use uuid::Uuid;
@@ -58,17 +58,21 @@ impl Files {
                     continue;
                 }
             };
-            let mut stored = Vec::new();
-            for (size, jpeg) in made.sizes {
-                let put = self.0.store.put(&key, futures::stream::iter([Ok(jpeg.into())]).boxed()).await?;
-                stored.push((size, put.id));
-            }
-            let saved = self.save_previews(&blob, &stored, &made.glimpse).await;
-            for (_, id) in stored.iter().filter(|(_, id)| !saved.as_ref().is_ok_and(|saved| saved.contains(id))) {
-                self.0.store.delete(id).await?;
-            }
-            saved?;
+            self.keep_previews(&key, &blob, made).await?;
         }
+    }
+
+    pub(crate) async fn keep_previews(&self, key: &Key, source: &[u8], made: Previews) -> Result<()> {
+        let mut stored = Vec::new();
+        for (size, jpeg) in made.sizes {
+            let put = self.0.store.put(key, futures::stream::iter([Ok(jpeg.into())]).boxed()).await?;
+            stored.push((size, put.id));
+        }
+        let saved = self.save_previews(source, &stored, &made.glimpse).await;
+        for (_, id) in stored.iter().filter(|(_, id)| !saved.as_ref().is_ok_and(|saved| saved.contains(id))) {
+            self.0.store.delete(id).await?;
+        }
+        saved.map(drop)
     }
 
     /// Finishes a job. All sizes appear at the same moment, because apps ask for any of them once there is a preview.

@@ -9,8 +9,9 @@ use futures::StreamExt;
 use hub_client::{
     Session,
     protocol::{
-        ChangeFile, Changed, Deed, DeedKind, Destination, Face, FileKind, HomeChanges, HomeChoice, HomeShows, InPhotos,
-        KeepsOrder, NewAlbum, NewFolder, NewTag, Person, PhotoSort, PreviewSize, ProblemCode, Space,
+        ChangeFile, Changed, Crop, Deed, DeedKind, Destination, Edit, Face, FileKind, HomeChanges, HomeChoice,
+        HomeShows, InPhotos, KeepsOrder, NewAlbum, NewFolder, NewTag, Person, PhotoSort, PreviewSize, ProblemCode,
+        Space,
         calendar::{AgendaRequest, Audience, CalendarContent, CalendarDetails, Look, NewCalendar},
     },
 };
@@ -934,4 +935,56 @@ async fn photos_in_the_calendar() {
     let path = write(device.path(), "new.png", &landscape(7, true));
     emil.upload(&path, Space::Household, None, |_| ()).await.unwrap();
     assert!(hears(&mut news, "calendars").await);
+}
+
+#[tokio::test]
+async fn photos_that_are_turned_and_cropped() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    // 900 × 1200 the right way up.
+    let id =
+        emil.upload(&write(device.path(), "beach.jpg", &photo(3)), Space::Household, None, |_| ()).await.unwrap().id;
+    let before = with_preview(&emil, id).await;
+    let me = emil.me().await.unwrap().person;
+    let face = Some(Face { x: 0.6, y: 0.1, width: 0.2, height: 0.1 });
+    emil.add_tag(id, &NewTag { person: me.id, home: None, name: me.name, face }).await.unwrap();
+
+    // Everybody at home may do it. The upper half, turned to the right.
+    let crop = Crop { x: 0.5, y: 0., width: 0.5, height: 1. };
+    let edit = Edit { turns: 1, tilt: 0., crop };
+    let edited = anna.edit_photo(id, &edit).await.unwrap();
+    assert_eq!((edited.width, edited.height, edited.id), (Some(600), Some(900), id));
+    assert_eq!((edited.taken_at, edited.name.as_str()), (before.taken_at, "beach.jpg"));
+    // What others get is a whole photo that says when it was taken, with the pixels the right way up.
+    let copy = device.path().join("copy.jpg");
+    emil.download(id, &copy).await.unwrap();
+    let facts = hub_media::facts(&copy);
+    assert_eq!((facts.width, facts.height, facts.taken_at), (Some(600), Some(900), Some(before.taken_at)));
+    let preview = image::load_from_memory(&emil.preview(id, PreviewSize::Large).await.unwrap()).unwrap();
+    assert_eq!((preview.width(), preview.height()), (600, 900));
+    let details = emil.details(id).await.unwrap();
+    assert_eq!(details.edited.unwrap().edit, edit);
+    // The photo as it was taken can still be looked at, to decide differently.
+    let taken = image::load_from_memory(&emil.preview(details.edited.unwrap().from, PreviewSize::Large).await.unwrap());
+    assert_eq!(taken.unwrap().height(), 1200);
+    let face = details.tags[0].tag.face.unwrap();
+    assert!((face.x - 0.6).abs() < 0.01 && (face.y - 0.6).abs() < 0.01, "{face:?}");
+
+    // Again from the start, and not from what was left. Now the face is cut off, but Emil is still in the photo.
+    let crop = Crop { x: 0., y: 0.5, width: 1., height: 0.5 };
+    let edited = emil.edit_photo(id, &Edit { turns: 0, tilt: 0., crop }).await.unwrap();
+    assert_eq!((edited.width, edited.height), (Some(900), Some(600)));
+    assert_eq!(emil.details(id).await.unwrap().tags[0].tag.face, None);
+    // A copy can go back as well.
+    let to = Destination { space: Space::Private, parent: None };
+    let copied = emil.copy_file(id, to).await.unwrap().id;
+    for id in [id, copied] {
+        let back = emil.edit_photo(id, &Edit::default()).await.unwrap();
+        assert_eq!((back.width, back.height, back.size), (Some(900), Some(1200), before.size));
+        let details = emil.details(id).await.unwrap();
+        assert!(details.edited.is_none() && details.parts.is_empty());
+    }
+    let nonsense = Edit { turns: 9, ..Edit::default() };
+    assert!(emil.edit_photo(id, &nonsense).await.is_err());
 }
