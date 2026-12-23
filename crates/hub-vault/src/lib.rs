@@ -318,6 +318,23 @@ impl Vault {
     // Devices
 
     /// Finds the device a session token belongs to and notes that it was seen.
+    /// Somebody for whom the hub itself does something. There is no device.
+    pub async fn without_device(&self, user: Uuid) -> Result<Option<SignedInDevice>> {
+        let row: Option<(Uuid, String, String)> =
+            sqlx::query_as("select person_id, username, role from users where id = $1")
+                .bind(user)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(row.map(|(person_id, username, role)| SignedInDevice {
+            device_id: Uuid::nil(),
+            user_id: user,
+            person_id,
+            username,
+            role: role_from(&role),
+            key_thumbprint: [0; 32],
+        }))
+    }
+
     pub async fn device_for_token(&self, token: &str) -> Result<Option<SignedInDevice>> {
         #[derive(FromRow)]
         struct Row {

@@ -7,6 +7,7 @@ mod config;
 mod control;
 mod databases;
 mod diary;
+mod hands;
 mod live;
 mod manage;
 mod nearby;
@@ -20,6 +21,7 @@ use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
+use hands::Inside;
 use hub_accounts::Accounts;
 use hub_agent::{Agents, AskError};
 use hub_apps::{Apps, Door};
@@ -250,7 +252,9 @@ impl Hub {
             about,
         };
         let outside = app::outside(app.clone()).into_make_service();
-        let service = app::router(app).into_make_service_with_connect_info::<SocketAddr>();
+        let router = app::router(app);
+        agents.give_hands(Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() }));
+        let service = router.into_make_service_with_connect_info::<SocketAddr>();
         let handle = Handle::new();
         let tls = RustlsConfig::from_config(Arc::new(identity.server_config()?));
         let outside = axum_server::from_tcp(apps_listener)?.handle(handle.clone()).serve(outside);

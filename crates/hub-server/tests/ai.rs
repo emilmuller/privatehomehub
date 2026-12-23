@@ -1355,6 +1355,73 @@ async fn it_passes_things_on_and_reads_only_the_chats_it_shares_with_somebody() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn it_does_what_people_do_in_the_app_and_no_more() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() => say("Done."),
+        // The test writes what the model answers.
+        last => match last.split_once("DO ").and_then(|(_, rest)| {
+            let mut read = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+            read.next()?.ok()
+        }) {
+            Some(input) => call("use_hub", input),
+            None => say("All right."),
+        },
+    })
+    .await;
+    let start = async |session: &Session, action: &str, input: Value| {
+        let ai = session.ai();
+        let id = new_chat(&ai).await;
+        let deed = json!({ "what": "Doing it", "action": action, "input": input });
+        ai.say(id, &format!("DO {deed}")).await.unwrap();
+        (ai, id)
+    };
+    let does = async |session: &Session, action: &str, input: Value| {
+        let (ai, id) = start(session, action, input).await;
+        results(&until_idle(&ai, id).await).remove(0)
+    };
+
+    // Everything that only looks works without knowing more.
+    for deed in hub_agent::DEEDS.iter().filter(|deed| deed.effect == hub_agent::Effect::Looks) {
+        let (said, failed) = does(&emil, deed.name, json!({})).await;
+        assert!(!failed, "{}: {said}", deed.name);
+    }
+    assert!(does(&emil, "people.fly", json!({})).await.1);
+
+    // It is the same as if they did it, for everybody else too.
+    let (said, failed) = does(&anna, "people.add", json!({ "name": "Leo" })).await;
+    assert!(!failed, "{said}");
+    let leo = emil.people().await.unwrap().into_iter().find(|one| one.person.name == "Leo").unwrap().person.id;
+    let (said, failed) = does(&anna, "people.birthday", json!({ "id": leo, "body": "2019-05-17" })).await;
+    assert_eq!((said.as_str(), failed), ("Done.", false));
+    let football = json!({ "audience": "family", "name": "Football", "color": "#3F7AE0", "icon": "⚽" });
+    assert!(!does(&emil, "calendars.add", football).await.1);
+    let calendars = anna.calendars().await.unwrap();
+    let football = calendars.iter().find(|calendar| calendar.details.name == "Football").unwrap().id;
+
+    // The rules are the same as well: only Anna decides what she is called, and only the owner sees the backups.
+    let id = emil.people().await.unwrap().into_iter().find(|one| one.person.name == "Anna").unwrap().person.id;
+    let (said, failed) = does(&emil, "people.rename", json!({ "id": id, "name": "Mum" })).await;
+    assert!(failed && said.contains("Only Anna can decide this"), "{said}");
+    let (said, failed) = does(&anna, "backups.list", json!({})).await;
+    assert!(failed && said.contains("Only the owner"), "{said}");
+
+    // What cannot be taken back needs a yes, and what somebody reads there comes from the hub.
+    let (ai, id) = start(&emil, "calendars.delete", json!({ "id": football })).await;
+    let waits =
+        until(&ai, id, "that it asks", |details| details.conversation.state == ConversationState::Waiting).await;
+    let Some(WaitsFor::Approval { question, details, can_always, .. }) = &waits.calls[0].waits_for else {
+        panic!("{waits:?}")
+    };
+    assert!(question == "Doing it?" && details.contains("With all events in it") && !can_always, "{details}");
+    assert_eq!(anna.calendars().await.unwrap().len(), calendars.len());
+    ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
+    until_idle(&ai, id).await;
+    assert_eq!(anna.calendars().await.unwrap().len(), calendars.len() - 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
     let hub = TestHub::start().await;
     let folder = tempfile::tempdir().unwrap();

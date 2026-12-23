@@ -65,6 +65,10 @@ impl Gate {
     }
 
     async fn check(&self, parts: &Parts) -> Result<SignedInDevice, ApiError> {
+        // Nothing that comes over the network can carry this.
+        if let Some(FromWithin(who)) = parts.extensions.get() {
+            return Ok(who.clone());
+        }
         let signed_out = || ApiError::new(ProblemCode::SignedOut, "Please sign in");
         let token =
             header(parts, &AUTHORIZATION).and_then(|value| value.strip_prefix("DPoP ")).ok_or_else(signed_out)?;
@@ -109,6 +113,11 @@ fn url(parts: &Parts) -> Option<String> {
     let host = uri.authority().map(|host| host.as_str()).or_else(|| header(parts, &HOST))?;
     Some(format!("https://{host}{}", uri.path()))
 }
+
+/// Goes along with a request that the hub makes itself, for somebody who has an account. There is no device behind it, so
+/// only for what does not depend on one.
+#[derive(Clone)]
+pub struct FromWithin(pub SignedInDevice);
 
 /// The signed-in user and device behind a request.
 pub struct SignedIn(pub SignedInDevice);

@@ -10,6 +10,7 @@ mod calendar;
 mod computer;
 mod data;
 mod delegate;
+mod hub;
 mod memory;
 mod message;
 mod page;
@@ -236,6 +237,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<schedule::CreateSchedule>(),
         hidden::<schedule::ListSchedules>(),
         hidden::<schedule::ChangeSchedule>(),
+        hidden::<hub::UseHub>(),
         hidden::<message::ReadChat>(),
         hidden::<message::SendMessage>(),
         hidden::<ask::Notify>(),
@@ -271,7 +273,9 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_reading = [<reading::FindText as Job>::NAME, <reading::ReadDocument as Job>::NAME].contains(&tool.name());
     let is_notice = tool.name() == <ask::Notify as Job>::NAME;
     let is_piece = tool.name() == <piece::Show as Job>::NAME;
-    let is_message = [<message::ReadChat as Job>::NAME, <message::SendMessage as Job>::NAME].contains(&tool.name());
+    let is_for_one =
+        [<hub::UseHub as Job>::NAME, <message::ReadChat as Job>::NAME, <message::SendMessage as Job>::NAME]
+            .contains(&tool.name());
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
     tool.is_offered(talk)
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
@@ -280,7 +284,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         // What it says there is the notification.
         && (!is_notice || account.chat().is_none() || talk.shown.kind != ConversationKind::Chat)
         && (!is_piece || account.chat().is_none() || talk.shown.kind == ConversationKind::Chat)
-        && (!(is_question || is_message) || account.chat().is_none())
+        && (!(is_question || is_for_one) || account.chat().is_none())
 }
 
 pub fn title(name: &str, input: &Value) -> String {
@@ -296,6 +300,9 @@ fn is_helper(talk: &Talk) -> bool {
 pub fn about_permission(key: &str) -> String {
     if key == "home:write" {
         return "Change what the whole family sees, after reading something of yours".into();
+    }
+    if let Some(deed) = key.strip_prefix("hub:").and_then(crate::deeds::find) {
+        return format!("{} ({}), after reading something of yours", deed.about.trim_end_matches('.'), deed.name);
     }
     if let Some((_, name)) = key.strip_prefix("message:").and_then(|rest| rest.split_once(':')) {
         return format!("Write to {name}");

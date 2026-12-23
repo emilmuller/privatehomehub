@@ -10,6 +10,7 @@ mod books;
 mod chat;
 mod clock;
 mod context;
+mod deeds;
 mod hidden;
 mod mcp;
 mod pages;
@@ -27,6 +28,7 @@ mod whereabouts;
 mod work;
 
 pub use chat::{Member, Room, Said, Spoken, TouchError, calls};
+pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
 pub use mcp::AREA;
 pub use post::{Chats, Line, Neighbour, SharedChat};
 pub use routes::{outside_router, router};
@@ -96,6 +98,7 @@ pub struct Shared {
     atlas: Atlas,
     whereabouts: Whereabouts,
     post: Post,
+    hands: deeds::Held,
     stopping: AtomicBool,
 }
 
@@ -108,6 +111,11 @@ impl Shared {
         on_piece: impl FnMut(Piece) + Send,
     ) -> hub_ai::Result<Reply> {
         self.spending.reply(self.settings.monthly_limit(), model, request, on_piece).await
+    }
+
+    /// None until the hub has started.
+    fn hands(&self) -> Option<Arc<dyn Hands>> {
+        self.hands.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn is_stopping(&self) -> bool {
@@ -153,6 +161,7 @@ impl Agents {
             atlas: setup.atlas,
             whereabouts: Whereabouts::new(),
             post: Post::default(),
+            hands: Default::default(),
             stopping: AtomicBool::new(false),
         };
         Ok(Self(Arc::new(Inner {
@@ -181,6 +190,11 @@ impl Agents {
                 tracing::error!("The AI cannot go on with the work for an account: {error:#}");
             }
         }
+    }
+
+    /// Lets the AI do what people do in the app. For when the hub starts. They are let go when it stops.
+    pub fn give_hands(&self, hands: Arc<dyn Hands>) {
+        *self.0.shared.hands.write().unwrap_or_else(|e| e.into_inner()) = Some(hands);
     }
 
     /// Everybody who shares where they are and lets the AI know, whenever that changes.
@@ -231,6 +245,7 @@ impl Agents {
     pub async fn stop(&self) {
         self.0.shared.stopping.store(true, Ordering::SeqCst);
         let _ = self.0.closing.send(());
+        *self.0.shared.hands.write().unwrap_or_else(|e| e.into_inner()) = None;
         let accounts: Vec<_> = lock(&self.0.accounts).values().filter_map(|cell| cell.get().cloned()).collect();
         futures::future::join_all(accounts.iter().map(|account| account.stop())).await;
         self.0.shared.browsers.stop().await;
