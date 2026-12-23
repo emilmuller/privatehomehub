@@ -2,18 +2,25 @@
 
 use std::time::Duration;
 
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, ClickEvent, ClipboardItem, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, HomePeople, Loaded, Sign, Thing, failure, now_showing, online, words::until};
-use hub_calendar_ui::{Birthday, With, birthdays, next_with, set_birthday};
+use hub_app::{
+    Account, HomePeople, Loaded, Sign, Thing, failure, now_showing, online,
+    words::{capital, until},
+};
+use hub_calendar_ui::{Birthday, With, birthdays, next_with};
 use hub_client::protocol::{InviteCreated, PersonSummary, Role};
 use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
-use hub_ui::{ActiveStyle, Avatar, Button, Changeable, Field, Icon, Notice, StyledText, Tone, Toolbar, flyout, smooth};
+use hub_ui::{ActiveStyle, Avatar, Button, Changeable, Icon, Notice, StyledText, Tone, Toolbar, flyout, smooth};
 use uuid::Uuid;
 
-use super::{PEOPLE, TOPICS};
+use super::{
+    PEOPLE, TOPICS,
+    care::{self, Care, decides_for, looked_after_by},
+    first_name,
+    one_line::{OneLine, Saved},
+};
 
 /// The key, the title and the sign of a window about somebody.
 fn known(person: Uuid, cx: &App) -> (String, SharedString, Sign) {
@@ -26,11 +33,6 @@ pub fn thing(person: Uuid, cx: &mut App) -> Thing {
     Thing::new(key, name, sign, (620., 780.), move |window, cx| cx.new(|cx| Person::new(person, window, cx)))
 }
 
-pub fn capital(words: &str) -> String {
-    let mut letters = words.chars();
-    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
-}
-
 struct Person {
     id: Uuid,
     people: Loaded<Vec<PersonSummary>>,
@@ -39,9 +41,10 @@ struct Person {
     photos: Entity<Shown>,
     where_is: Entity<WhereIs>,
     share: Entity<ShareWith>,
-    /// The day they were born, while somebody writes it.
-    born: Entity<InputState>,
-    asks: bool,
+    care: Entity<Care>,
+    /// The day they were born, as long as nobody has said it.
+    birthday: Entity<OneLine>,
+    asks_birthday: bool,
     invite: Option<InviteCreated>,
     copied: bool,
     busy: bool,
@@ -59,11 +62,12 @@ impl Person {
         };
         window.defer(cx, say);
         cx.observe_global_in::<HomePeople>(window, move |_, window, cx| say(window, cx)).detach();
-        let born = cx.new(|cx| InputState::new(window, cx).placeholder("3 May 2014"));
-        cx.subscribe_in(&born, window, |this, _, event: &InputEvent, _, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.save_birthday(cx);
-            }
+        let care = cx.new(|cx| Care::new(id, window, cx));
+        cx.observe(&care, |_, _, cx| cx.notify()).detach();
+        let birthday = cx.new(|cx| care::birthday(id, window, cx));
+        cx.subscribe(&birthday, |this, _, _: &Saved, cx| {
+            this.asks_birthday = false;
+            cx.notify();
         })
         .detach();
         Self {
@@ -74,39 +78,14 @@ impl Person {
             photos: photos_of(id, cx),
             where_is: cx.new(|cx| WhereIs::new(id, cx)),
             share: cx.new(|cx| ShareWith::new(id, cx)),
-            born,
-            asks: false,
+            care,
+            birthday,
+            asks_birthday: false,
             invite: None,
             copied: false,
             busy: false,
             trouble: None,
         }
-    }
-
-    fn save_birthday(&mut self, cx: &mut Context<Self>) {
-        let text = self.born.read(cx).value().trim().to_owned();
-        if text.is_empty() || self.busy {
-            return;
-        }
-        self.busy = true;
-        self.trouble = None;
-        let call = online(cx, set_birthday(Account::session(cx), self.id, text));
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(Some(_)) => this.asks = false,
-                    Ok(None) => {
-                        this.trouble = Some("Write the whole date, with the year, such as 3 May 2014.".into());
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
-        })
-        .detach();
-        cx.notify();
     }
 
     fn invite(&mut self, cx: &mut Context<Self>) {
@@ -145,15 +124,20 @@ impl Person {
     }
 
     /// Their face and name, and what can be done.
-    fn top(&self, person: &PersonSummary, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn top(
+        &self,
+        person: &PersonSummary,
+        people: &[PersonSummary],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let style = cx.style();
         let me = &cx.global::<Account>().me;
         let (is_me, is_owner) = (me.person.id == self.id, me.role == Role::Owner);
         let has_account = person.account.is_some();
+        let decides = decides_for(person, cx);
         let name = person.person.name.clone();
         let avatar = Avatar::new(name.clone()).of(self.id).size(px(112.));
-        // Everybody chooses their own, and the owner chooses for those who cannot.
-        let avatar = if is_me || (is_owner && !has_account) {
+        let avatar = if decides {
             let label = if is_me { "Choose your picture".to_owned() } else { format!("Choose a picture of {name}") };
             let person = person.person.clone();
             let choose = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -167,18 +151,19 @@ impl Person {
         let words =
             birthday.map(|birthday| format!("{} on {}", capital(&birthday.words), birthday.day.strftime("%A %-d %B")));
         let role = match &person.account {
-            Some(_) if is_me => Some("This is you"),
-            Some(account) if account.role == Role::Owner => Some("Runs the hub"),
+            Some(_) if is_me => Some("This is you".to_owned()),
+            Some(account) if account.role == Role::Owner => Some("Runs the hub".to_owned()),
             Some(_) => None,
-            None => Some("Has no account"),
+            None => looked_after_by(person, people, cx).or_else(|| Some("Has no account".to_owned())),
         };
-        let words = words.into_iter().chain(role.map(Into::into)).collect::<Vec<_>>().join(" · ");
+        let words = words.into_iter().chain(role).collect::<Vec<_>>().join(" · ");
         let id = self.id;
         let write = (!is_me && can_write_to(id, cx)).then(|| {
             Button::new("write", "Write").primary().icon(Icon::Comment).on_click(move |_, _, cx| write_to(id, cx))
         });
         let ask = (self.birthdays.ready().is_some() && birthday.is_none()).then(|| self.ask_birthday(is_me, cx));
         let invite = (is_owner && !has_account).then(|| self.ask_invite(&person.person.name, cx));
+        let care = decides.then(|| Care::button(&self.care, person.clone(), people.to_vec(), birthday.is_some(), cx));
         div().flex().items_center().gap(px(24.)).child(avatar).child(
             div()
                 .flex_1()
@@ -198,8 +183,9 @@ impl Person {
                                 div().flex().flex_wrap().gap(px(8.)).child(write).child(self.share.clone())
                             }),
                         )
+                        .children(ask)
                         .children(invite)
-                        .children(ask),
+                        .children(care),
                 ),
         )
     }
@@ -209,33 +195,14 @@ impl Person {
         let this = cx.entity();
         let trigger = Button::new("birthday", if is_me { "Add your birthday" } else { "Add their birthday" })
             .icon(Icon::Named("birthday"));
-        let content = {
-            let this = this.clone();
-            move |_: &mut Window, cx: &mut App| {
-                let save = this.clone();
-                let Self { born, busy, trouble, .. } = this.read(cx);
-                let field = div().flex_1().child(Field::new(born, "Born on").disabled(*busy));
-                let button = Button::new("save", "Save")
-                    .primary()
-                    .large()
-                    .busy(*busy)
-                    .on_click(move |_, _, cx| save.update(cx, |this, cx| this.save_birthday(cx)));
-                let trouble = trouble.clone().map(|words| Notice::new(Tone::Critical, words));
-                div()
-                    .w(px(320.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .child(div().flex().items_end().gap(px(8.)).child(field).child(button))
-                    .child(smooth("trouble").in_gap(px(12.)).children(trouble))
-            }
-        };
-        flyout("ask-birthday", trigger, Anchor::TopLeft, content, cx).open(self.asks).on_open_change(
+        let sheet = self.birthday.clone();
+        let content = move |_: &mut Window, _: &mut App| div().w(px(320.)).child(sheet.clone());
+        flyout("ask-birthday", trigger, Anchor::TopLeft, content, cx).open(self.asks_birthday).on_open_change(
             move |open, window, cx| {
                 this.update(cx, |this, cx| {
-                    (this.asks, this.trouble) = (*open, None);
+                    this.asks_birthday = *open;
                     if *open {
-                        this.born.update(cx, |born, cx| born.focus(window, cx));
+                        this.birthday.update(cx, |birthday, cx| birthday.start("", window, cx));
                     }
                     cx.notify();
                 });
@@ -243,10 +210,11 @@ impl Person {
         )
     }
 
-    /// The button that makes a link for somebody to come in with, and shows it next to it.
+    /// The button that makes a link for somebody to come in with, and shows it next to it. The account is for the same
+    /// person, so everything that is about them stays.
     fn ask_invite(&self, name: &str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (this, name) = (cx.entity(), name.to_owned());
-        let trigger = Button::new("invite", "Invite").icon(Icon::Link);
+        let (this, name) = (cx.entity(), first_name(name).to_owned());
+        let trigger = Button::new("invite", format!("Give {name} an account")).icon(Icon::Link);
         let content = {
             let this = this.clone();
             move |_: &mut Window, cx: &mut App| {
@@ -274,6 +242,11 @@ impl Person {
                     .flex_col()
                     .gap(px(12.))
                     .child(div().min_h(px(40.)).text_body(&style).child(words))
+                    .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(format!(
+                        "{name} chooses a password and keeps everything that is here already. From then on {name} \
+                         decides alone, and what {name} writes and saves is private, also from whoever looked after \
+                         {name}."
+                    )))
                     .child(
                         div()
                             .flex()
@@ -306,8 +279,8 @@ impl Person {
 impl Render for Person {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let person =
-            self.people.ready().map(|people| people.iter().find(|person| person.person.id == self.id).cloned());
+        let people = self.people.ready().cloned();
+        let person = people.as_ref().map(|people| people.iter().find(|person| person.person.id == self.id).cloned());
         let part = |words: &'static str, body: gpui_kit::AnyElement| {
             div().flex().flex_col().gap(px(10.)).child(div().text_strong(&style).child(words)).child(body)
         };
@@ -318,7 +291,7 @@ impl Render for Person {
                 .flex()
                 .flex_col()
                 .gap(px(28.))
-                .child(self.top(&person, cx))
+                .child(self.top(&person, people.as_deref().unwrap_or_default(), cx))
                 .child(smooth("where").in_gap(px(28.)).child(self.where_is.clone()))
                 .child(part(
                     "Coming up",
