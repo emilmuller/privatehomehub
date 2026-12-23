@@ -43,8 +43,12 @@ impl Desktop {
         hub_app::set_window(window, cx);
         let mut subscriptions = Vec::from(Style::follow_system(window, cx));
         subscriptions.push(cx.observe_global_in::<SignedOut>(window, |this, window, cx| {
-            let signed_out = std::mem::take(&mut cx.global_mut::<SignedOut>().0);
-            if signed_out && matches!(this.stage, Stage::Inside(_)) {
+            // Taking it is a change too, which leads here once more.
+            if !cx.global::<SignedOut>().0 {
+                return;
+            }
+            cx.global_mut::<SignedOut>().0 = false;
+            if matches!(this.stage, Stage::Inside(_)) {
                 let ready = remember::lock(&Account::session(cx), cx);
                 this.leave(Arrival::SignedOut(Some("You were signed out on this device.".into())), ready, window, cx);
             }
