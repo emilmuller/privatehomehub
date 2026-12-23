@@ -480,7 +480,7 @@ impl Render for Composer {
         let picker = self.picker.clone();
         let emoji = flyout(
             "emoji",
-            Button::icon_only("emoji-button", Icon::Smile, "Emoji"),
+            Button::icon_only("emoji-button", Icon::Named("react"), "Emoji"),
             Anchor::BottomRight,
             move |_, _| picker.clone(),
             cx,

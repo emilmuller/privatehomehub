@@ -17,7 +17,11 @@ fn main() {
         let mut picture = Pixmap::new(size, size).expect("it has a size");
         resvg::render(&tree, Transform::identity(), &mut picture.as_mut());
         // Windows only expects PNG for the largest.
-        if size == 256 { picture.encode_png().expect("it can be a PNG") } else { bitmap(&picture) }
+        if size == 256 { picture.encode_png().expect("it can be a PNG") } else {
+            let pixels: Vec<_> = picture.pixels().iter().map(|pixel| pixel.demultiply()).collect();
+            let pixels: Vec<_> = pixels.iter().flat_map(|c| [c.red(), c.green(), c.blue(), c.alpha()]).collect();
+            hub_icons::windows_bitmap(size, &pixels)
+        }
     });
     let mut file = Vec::new();
     for number in [0, 1, SIZES.len() as u16] {
@@ -34,22 +38,4 @@ fn main() {
     file.extend(pictures.concat());
     std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../hub-desktop/windows/app.ico"), file)
         .expect("it can be saved");
-}
-
-/// A bitmap as icons have it: from the bottom to the top, and with an empty mask from the time before transparency.
-fn bitmap(picture: &Pixmap) -> Vec<u8> {
-    let size = picture.width();
-    let mask = (size.div_ceil(32) * 4 * size) as usize;
-    let mut file = Vec::new();
-    for number in [40, size, size * 2, 1 | 32 << 16, 0, size * size * 4 + mask as u32, 0, 0, 0, 0] {
-        file.extend(number.to_le_bytes());
-    }
-    for y in (0..size).rev() {
-        for x in 0..size {
-            let color = picture.pixel(x, y).expect("it is inside").demultiply();
-            file.extend([color.blue(), color.green(), color.red(), color.alpha()]);
-        }
-    }
-    file.resize(file.len() + mask, 0);
-    file
 }

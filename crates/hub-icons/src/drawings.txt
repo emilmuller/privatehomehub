@@ -589,7 +589,7 @@ candle: candles advent
   coal w1.5 line 12,9 12,12
   ^steel rect 8,11 16,21 1.2
   honey rect 5,19.5 19,22.5 1.4
-smile: face-slightly-smiling mood happy laugh emoji
+smile: face-slightly-smiling mood happy laugh
   amber circle 12,12 10
   -bark circle 8.5,9.5 1.5
   -bark circle 15.5,9.5 1.5
@@ -1350,3 +1350,8 @@ help: circle-question-mark circle-help question
   !accent circle 12,16.5 1.4
 heart-line: like
   *ink curve 12,20.5 7,17 3,13.5 3,9 3,6 5.2,4 7.6,4 9.5,4 11,5 12,6.8 13,5 14.5,4 16.4,4 18.8,4 21,6 21,9 21,13.5 17,17 12,20.5
+react: emoji
+  *ink circle 12,12 9
+  !accent circle 9,10 1.4
+  !accent circle 15,10 1.4
+  accent curve 8,14 9.7,17 14.3,17 16,14

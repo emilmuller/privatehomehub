@@ -76,6 +76,21 @@ pub fn svg(name: &str, pixels: u32, layer: Layer) -> Option<String> {
     Some(draw::svg(icon(name)?, &ICONS.colors, pixels.max(1), layer))
 }
 
+/// A square picture in the form that Windows wants for an icon: a bitmap from the bottom to the top, with an empty mask from
+/// the time before transparency. `rgba` has four bytes for each pixel.
+pub fn windows_bitmap(size: u32, rgba: &[u8]) -> Vec<u8> {
+    let mask = (size.div_ceil(32) * 4 * size) as usize;
+    let mut bitmap = Vec::new();
+    for number in [40, size, size * 2, 1 | 32 << 16, 0, size * size * 4 + mask as u32, 0, 0, 0, 0] {
+        bitmap.extend(number.to_le_bytes());
+    }
+    for line in rgba.chunks_exact(size as usize * 4).rev() {
+        bitmap.extend(line.chunks_exact(4).flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]]));
+    }
+    bitmap.resize(bitmap.len() + mask, 0);
+    bitmap
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -910,7 +910,7 @@ impl Conversation {
             .when(!is_open, |this| this.opacity(0.).group_hover(group, |this| this.opacity(1.)))
             // The menu has both of them, too.
             .when(!self.is_narrow, |this| {
-                this.child(Button::icon_only(("react", id), Icon::Smile, "React").on_click(popup(true)))
+                this.child(Button::icon_only(("react", id), Icon::Named("react"), "React").on_click(popup(true)))
                     .child(Button::icon_only(("answer", id), Icon::Reply, "Answer").on_click(answer))
             })
             .child(Button::icon_only(("more", id), Icon::More, "More").on_click(popup(false)))
