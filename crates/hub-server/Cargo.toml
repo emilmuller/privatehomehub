@@ -31,6 +31,7 @@ hub-accounts.workspace = true
 hub-agent.workspace = true
 hub-ai.workspace = true
 hub-apps.workspace = true
+hub-away.workspace = true
 hub-atlas.workspace = true
 hub-crypto.workspace = true
 hub-files.workspace = true
@@ -51,15 +52,19 @@ hub-tls.workspace = true
 hub-vault.workspace = true
 hub-weather.workspace = true
 hub-web.workspace = true
+hyper = { workspace = true, features = ["http2"] }
+hyper-util = { workspace = true, features = ["http2", "server-auto"] }
 if-addrs.workspace = true
 interprocess.workspace = true
 jiff.workspace = true
 mdns-sd.workspace = true
 reqwest.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
 tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true

@@ -23,13 +23,14 @@ pub struct Config {
     #[arg(long = "address", env = "HOMEHUB_ADDRESS", global = true, value_delimiter = ',', value_name = "HOST:PORT")]
     pub addresses: Vec<String>,
 
-    /// Relay that hubs of other homes find this one through, such as https://relay.example.com, instead of the public ones
-    /// of iroh. It only sees sealed packets. Can be given several times.
+    /// Relay that hubs of other homes, and your own devices when they are not at home, find this one through, such as
+    /// https://relay.example.com, instead of the public ones of iroh. It only sees sealed packets. Can be given several
+    /// times.
     #[arg(long = "relay", env = "HOMEHUB_RELAY", global = true, value_delimiter = ',', value_name = "URL")]
     pub relays: Vec<String>,
 
-    /// Connect only with homes whose hub runs on this very computer, to try things out. Nothing goes out into the
-    /// internet for it.
+    /// Connect only with homes and devices on this very computer, to try things out. Nothing goes out into the internet
+    /// for it.
     #[arg(long, env = "HOMEHUB_HOMES_ONLY_HERE", global = true)]
     pub homes_only_here: bool,
 
@@ -95,8 +96,8 @@ pub struct Config {
 }
 
 impl Config {
-    /// How far the hub goes to reach other homes, once somebody connects one. `port` is the one for apps, whose number
-    /// nothing of the hub uses for UDP.
+    /// How far the hub goes to be found by other homes, once somebody connects one, and by its own devices, once its
+    /// owner wants that. `port` is a UDP port.
     pub(crate) fn how_far(&self, port: u16) -> HowFar {
         if self.homes_only_here {
             return HowFar::ThisComputer { port };

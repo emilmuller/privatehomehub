@@ -11,6 +11,8 @@ futures.workspace = true
 hub-protocol.workspace = true
 hub-reach.workspace = true
 iroh.workspace = true
+n0-watcher = "1" # what netwatch and iroh speak
+netwatch = "0.20.3" # the one of iroh
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
 tracing.workspace = true

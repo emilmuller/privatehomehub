@@ -53,7 +53,7 @@ pub fn album(
     space: Space,
     on_pick: impl Fn(Uuid, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let albums: Vec<Album> = albums.into_iter().filter(|album| album.space == space).collect();
+    let albums: Vec<Album> = albums.into_iter().filter(|album| album.space == space && album.home.is_none()).collect();
     let mut options = vec![Picked::from("New album…").icon(Icon::Add)];
     options.extend(albums.iter().enumerate().map(|(index, album)| {
         let option = Picked::from(album.name.clone()).icon(Icon::Album);

@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 use crate::{
     app::{App, LOGIN_TIMEOUT},
+    away::endpoint,
     live::{ACCOUNTS, DEVICES},
     throttle::Throttle,
 };
@@ -91,17 +92,19 @@ struct CheckedDevice {
     name: String,
     platform: String,
     key: DevicePublicKey,
+    away: Option<[u8; 32]>,
 }
 
 impl CheckedDevice {
     fn new(device: NewDevice) -> Result<Self, ApiError> {
         let key = DevicePublicKey::from_bytes(&device.public_key.0)
             .map_err(|_| ApiError::bad_request("The device key is not valid"))?;
-        Ok(Self { name: clean_name(&device.name)?, platform: clean_name(&device.platform)?, key })
+        let away = device.away.as_ref().map(endpoint).transpose()?;
+        Ok(Self { name: clean_name(&device.name)?, platform: clean_name(&device.platform)?, key, away })
     }
 
     fn as_new(&self) -> hub_vault::NewDevice<'_> {
-        hub_vault::NewDevice { name: &self.name, platform: &self.platform, key: &self.key }
+        hub_vault::NewDevice { name: &self.name, platform: &self.platform, key: &self.key, away: self.away }
     }
 }
 
@@ -227,7 +230,7 @@ async fn me(State(app): State<App>, device: SignedIn) -> Result<Json<Me>, ApiErr
 }
 
 async fn sign_out(State(app): State<App>, device: SignedIn) -> Result<StatusCode, ApiError> {
-    app.vault.sign_out(device.user_id, device.device_id).await?;
+    app.vault.sign_out(&device, device.device_id).await?;
     app.live.tell(To::User(device.user_id), DEVICES);
     Ok(StatusCode::NO_CONTENT)
 }

@@ -56,6 +56,9 @@ pub struct NewDevice {
     pub platform: String,
     /// Uncompressed P-256 public key. Every later request is signed with its private half.
     pub public_key: Bytes,
+    /// What the network layer calls it when it is not at home, so that it finds its way back from the first moment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away: Option<Bytes>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

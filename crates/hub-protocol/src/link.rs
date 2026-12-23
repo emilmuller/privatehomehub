@@ -3,7 +3,7 @@ use std::{fmt, str::FromStr};
 use data_encoding::BASE64URL_NOPAD;
 use serde::{Deserialize, Serialize};
 
-use crate::HubKey;
+use crate::{HubKey, Place};
 
 const PREFIX: &str = "homehub://join/";
 
@@ -21,6 +21,9 @@ pub struct HubLink {
     /// The single use secret.
     #[serde(rename = "s")]
     pub secret: String,
+    /// Where the hub is found from elsewhere, if its owner wants that.
+    #[serde(rename = "p", default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -62,8 +65,12 @@ mod tests {
 
     #[test]
     fn a_link_survives_being_wrapped_by_a_chat_app() {
-        let link =
-            HubLink { addresses: vec!["192.168.1.20:7443".into()], hub_key: HubKey([7; 32]), secret: "s3cret".into() };
+        let link = HubLink {
+            addresses: vec!["192.168.1.20:7443".into()],
+            hub_key: HubKey([7; 32]),
+            secret: "s3cret".into(),
+            place: None,
+        };
         let text = link.to_string();
         let wrapped = format!("  {}\n  {}  ", &text[..40], &text[40..]);
         assert_eq!(wrapped.parse(), Ok(link));

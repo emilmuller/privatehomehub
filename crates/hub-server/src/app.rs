@@ -28,7 +28,9 @@ use hub_web::{ApiError, Area, Gate, add_nonce};
 use tower_http::trace::TraceLayer;
 
 use crate::{
-    addresses, auth, live, manage, place,
+    addresses, auth,
+    away::{self, Away},
+    live, manage, place,
     start_by_itself::{self, StartByItself},
 };
 
@@ -50,6 +52,7 @@ pub struct App {
     pub papers: Papers,
     pub sources: Sources,
     pub homes: Homes,
+    pub away: Away,
     pub apps: Apps,
     pub live: Live,
     pub map: place::Map,
@@ -74,7 +77,7 @@ pub struct About {
 
 impl About {
     pub fn link(&self, secret: String) -> HubLink {
-        HubLink { addresses: self.addresses(), hub_key: self.key, secret }
+        HubLink { addresses: self.addresses(), hub_key: self.key, secret, place: None }
     }
 
     /// Where apps can try to reach the hub now, best first. It changes with the network of this computer.
@@ -117,6 +120,7 @@ pub fn router(app: App) -> Router {
         .merge(hub_weather::router())
         .merge(hub_atlas::router())
         .merge(start_by_itself::router())
+        .merge(away::router())
         .merge(live::router())
         .merge(hub_papers::router())
         .merge(hub_sources::router())
@@ -157,7 +161,7 @@ pub fn outside(app: App) -> Router {
 /// The web interface for hubs of other homes. They come in over a connection of their own, and only those that are
 /// connected. Handlers take `FromHome` and ask `Homes::may` what that home may see.
 pub fn between_homes(app: App) -> Router {
-    let features = Router::new().merge(hub_messages::between_homes());
+    let features = Router::new().merge(hub_messages::between_homes()).merge(hub_files::between_homes());
     hub_homes::between_homes(features).layer(TraceLayer::new_for_http()).with_state(app)
 }
 

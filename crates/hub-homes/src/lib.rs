@@ -361,6 +361,14 @@ impl Homes {
         Ok(())
     }
 
+    /// For something that people call something else now.
+    pub async fn rename_share(&self, area: &str, item: &str, label: &str) -> Result<()> {
+        if self.0.store.rename_share(area, item, label).await? {
+            self.changed();
+        }
+        Ok(())
+    }
+
     pub async fn stop_sharing(&self, home: Uuid, area: &str, item: &str) -> Result<()> {
         if self.0.store.stop_sharing(home, area, item).await? {
             self.changed();

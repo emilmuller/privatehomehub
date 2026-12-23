@@ -190,6 +190,7 @@ tiny-skia = "0.12.0"
 thumbhash = "0.1.0"
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "process", "signal", "sync", "time", "fs"] }
 tokio-tungstenite = "0.30.0"
+tokio-rustls = { version = "0.26.6", default-features = false }
 tokio-stream = { version = "0.1.19", features = ["sync"] }
 tokio-util = { version = "0.7.17", features = ["io"] }
 tower = { version = "0.5.3", features = ["util"] }

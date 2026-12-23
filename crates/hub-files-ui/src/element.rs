@@ -277,6 +277,7 @@ mod tests {
             glimpse: None,
             moves: false,
             alike: 0,
+            away: false,
         };
         let of = |count| rows(&vec![photo.clone(); count]);
         assert!(of(0).is_empty());

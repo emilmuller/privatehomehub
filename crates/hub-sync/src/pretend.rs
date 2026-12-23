@@ -454,6 +454,7 @@ fn kind(name: &str) -> FileKind {
 
 fn as_file(item: &TreeItem) -> File {
     File {
+        home: None,
         id: item.id,
         space: item.space,
         parent: item.parent,

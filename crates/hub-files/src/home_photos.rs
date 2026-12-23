@@ -401,6 +401,7 @@ impl Candidate {
             glimpse: Some(row.glimpse.into()),
             moves: false,
             alike: 0,
+            away: false,
         };
         HomePhoto { photo, reason: self.reason }
     }

@@ -234,6 +234,17 @@ impl Store {
         Ok(shared.rows_affected() > 0)
     }
 
+    /// Whether this is new.
+    pub async fn rename_share(&self, area: &str, item: &str, label: &str) -> Result<bool> {
+        let renamed = sqlx::query("update shares set label = $3 where area = $1 and item = $2 and label <> $3")
+            .bind(area)
+            .bind(item)
+            .bind(label)
+            .execute(&self.0)
+            .await?;
+        Ok(renamed.rows_affected() > 0)
+    }
+
     pub async fn stop_sharing(&self, home: Uuid, area: &str, item: &str) -> Result<bool> {
         let stopped = sqlx::query("delete from shares where home = $1 and area = $2 and item = $3")
             .bind(home)

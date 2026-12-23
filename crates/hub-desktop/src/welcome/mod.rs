@@ -146,14 +146,14 @@ impl Welcome {
     }
 
     fn arrive_by(&mut self, arrival: Arrival, window: &mut Window, cx: &mut Context<Self>) {
-        let last = self.people.first().map(|known| known.person.hub.clone());
+        let last = self.people.first().cloned();
         if let (Arrival::Start, Some(TestAccount { username, password, hub })) = (&arrival, test_account()) {
             let known = self.people.iter().find(|known| known.person.username == username);
             let saved = known.and_then(|known| known.saved.clone());
             let start = async move {
                 let hub = match (Hub::find(&hub).await, last) {
                     (Ok(hub), _) => hub,
-                    (Err(error), Some(last)) => return Start::Unreachable(Again::Hub(last), error),
+                    (Err(error), Some(last)) => return Start::Unreachable(Again::Hub(last.into()), error),
                     (Err(_), None) => return Start::Find,
                 };
                 match sign_in(&hub, saved, &username, &password).await {
@@ -200,7 +200,7 @@ impl Welcome {
     fn let_in(&mut self, known: Known, window: &mut Window, cx: &mut Context<Self>) {
         let again = match &known.saved {
             Some(saved) if saved.is_open() => Again::Session(saved.clone()),
-            _ => Again::Hub(known.person.hub.clone()),
+            _ => Again::Hub(known.clone().into()),
         };
         self.who = Some(known);
         self.may_walk_in = matches!(again, Again::Session(_));
@@ -212,7 +212,7 @@ impl Welcome {
         self.who = None;
         match (&self.step, self.people.first()) {
             (Step::SignIn { hub, .. }, _) => self.begin(Start::SignIn(hub.clone()), window, cx),
-            (_, Some(known)) => self.look(try_again(Again::Hub(known.person.hub.clone())), window, cx),
+            (_, Some(known)) => self.look(try_again(Again::Hub(known.clone().into())), window, cx),
             (_, None) => self.go_to(Step::Find, window, cx),
         }
     }
@@ -393,7 +393,7 @@ impl Welcome {
         if self.people.is_empty() {
             self.before.clear();
             self.step = Step::Looking;
-            self.look(find_out(Some(person.hub)), window, cx);
+            self.look(find_out(Some(Known { person, saved: None })), window, cx);
         }
         cx.notify();
     }

@@ -3,9 +3,11 @@
 use std::time::Duration;
 
 use hub_client::{
-    Error, Hub, KnownHub, SavedSession, Session,
+    Error, Hub, SavedSession, Session,
     protocol::{HubLink, LinkDetails, LinkPurpose, Me},
 };
+
+use crate::remember::Known;
 
 pub enum Start {
     /// No password needed.
@@ -24,13 +26,14 @@ pub enum Start {
 #[derive(Clone)]
 pub enum Again {
     Session(SavedSession),
-    Hub(KnownHub),
+    /// The hub of somebody who used this computer before.
+    Hub(Box<Known>),
 }
 
-/// `last` is the hub that this computer used last.
-pub async fn find_out(last: Option<KnownHub>) -> Start {
+/// `last` is who used this computer last.
+pub async fn find_out(last: Option<Known>) -> Start {
     if let Some(last) = last {
-        return match try_again(Again::Hub(last)).await {
+        return match try_again(Again::Hub(last.into())).await {
             // Such as when somebody started over with a new hub on this computer.
             gone @ Start::Unreachable(..) => new_here().await.unwrap_or(gone),
             found => found,
@@ -67,7 +70,7 @@ pub async fn try_again(again: Again) -> Start {
                 Err(error) => Start::Unreachable(again, error),
             }
         }
-        Again::Hub(known) => match Hub::find_again(known).await {
+        Again::Hub(known) => match Hub::find_again(&known.person.hub, known.saved.as_ref()).await {
             Ok(hub) => Start::SignIn(hub),
             Err(error) => Start::Unreachable(again, error),
         },

@@ -10,9 +10,10 @@ use std::{
 use anyhow::Context;
 use hub_client::{
     Hub as Known, Session, SignUp,
-    protocol::{FRIENDS_HOME_PORT, HubLink},
+    protocol::{FRIENDS_HOME_PORT, HubLink, NewAlbum, Space},
 };
 use hub_server::{Config, Hub};
+use uuid::Uuid;
 
 use crate::{
     chats,
@@ -40,6 +41,36 @@ pub async fn start(first: &Config, address: SocketAddr, data: &Path) -> anyhow::
     Ok(hub)
 }
 
+/// Photos of the first home look good at a cabin too.
+const CABIN: [&str; 10] = [
+    "IMG_4324.jpg",
+    "IMG_4326.jpg",
+    "IMG_4329.jpg",
+    "IMG_4331.jpg",
+    "IMG_4334.jpg",
+    "IMG_4336.jpg",
+    "IMG_4347.jpg",
+    "IMG_4349.jpg",
+    "IMG_4350.jpg",
+    "VID_0109.mp4",
+];
+
+/// An album in each direction.
+async fn share_photos(kari: &Session, bob: &Session, bobs_home: Uuid, samples: &Path) -> anyhow::Result<()> {
+    let cabin = kari.create_album(&NewAlbum { space: Space::Household, name: "At the cabin".into() }).await?;
+    for name in CABIN.map(|name| samples.join(name)).iter().filter(|path| path.is_file()) {
+        let photo = kari.upload(name, Space::Household, None, |_| {}).await?;
+        kari.add_to_album(cabin.id, photo.id).await?;
+    }
+    kari.share_album(cabin.id, bobs_home, true).await?;
+    let trip = bob.albums().await?.into_iter().find(|album| album.name == "Road trip to the mountains");
+    let karis_home = bob.homes().await?.homes.first().map(|home| home.id);
+    if let (Some(trip), Some(home)) = (trip, karis_home) {
+        bob.share_album(trip.id, home, true).await?;
+    }
+    Ok(())
+}
+
 /// What the first home has downloaded already.
 fn programs(folder: &Path) -> Option<PathBuf> {
     let versions = fs::read_dir(folder).ok()?.flatten().map(|entry| entry.path());
@@ -63,6 +94,7 @@ async fn move_in(link: &HubLink, bob: &Session, data: &Path) -> anyhow::Result<(
     let home = kari.connect_home(invitation.link, vec![kari_is, ida.id]).await?;
     nils.let_find(home.id, nils_is, true).await.context("Nils cannot be found")?;
     chats::with_friends(bob, &kari, &nils, data).await?;
+    share_photos(&kari, bob, home.id, &data.join("samples")).await.context("the friends could not share photos")?;
     kari.sign_out().await?;
     nils.sign_out().await?;
     Ok(())

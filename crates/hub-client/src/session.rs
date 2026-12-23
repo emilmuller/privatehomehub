@@ -1,10 +1,11 @@
 use std::sync::{Arc, Mutex};
 
-use hub_crypto::{account::AccountKey, device::DeviceKey};
+use futures::Stream;
+use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey};
 use hub_protocol::{
-    AllowWeather, Bytes, Carers, Device, HubKey, InviteCreated, Location, Me, NewHubName, NewPerson, NewRestorePoint,
-    Outside, Person, PersonPicture, PersonSummary, ProblemCode, RestorePoint, SignedIn, StartByItself,
-    weather::Forecast,
+    AllowWeather, Bytes, Carers, Device, FromAnywhere, HubKey, InviteCreated, Location, Me, NewHubName, NewPerson,
+    NewRestorePoint, NewWay, Outside, Person, PersonPicture, PersonSummary, Place, ProblemCode, RestorePoint, SignedIn,
+    StartByItself, WayHome, weather::Forecast,
 };
 use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -13,6 +14,7 @@ use uuid::Uuid;
 use crate::{
     Error, Hub,
     hub::{problem, read, url},
+    road::Whereabouts,
 };
 
 /// A signed-in user on this device. Cheap to clone.
@@ -34,6 +36,9 @@ struct Inner {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SavedSession {
     addresses: Vec<String>,
+    /// Where the hub is found when this device is not at home, if its owner wants that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    place: Option<Place>,
     hub_key: HubKey,
     username: String,
     /// By this the hub recognises the device when the same user signs in again.
@@ -73,13 +78,29 @@ impl SavedSession {
         Self { open: None, ..self }
     }
 
+    pub(crate) fn hub_key(&self) -> HubKey {
+        self.hub_key
+    }
+
+    pub(crate) fn whereabouts(&self) -> Result<Whereabouts, Error> {
+        let name = AwayKey::of_device(&self.device_key()?);
+        Ok(Whereabouts { addresses: self.addresses.clone(), place: self.place.clone(), name: Some(name) })
+    }
+
     pub(crate) fn device_key(&self) -> Result<DeviceKey, Error> {
         DeviceKey::from_bytes(&self.device_key.0).map_err(|_| Error::Protocol)
     }
 }
 
+/// A credential store does not take much. The hub tells the rest once it is found.
+fn small(mut place: Place) -> Place {
+    place.addresses.truncate(6);
+    place
+}
+
 impl Session {
     pub(crate) fn new(hub: Hub, signed_in: SignedIn, device_key: DeviceKey, account_key: AccountKey) -> Self {
+        hub.road.follow();
         Self(Arc::new(Inner {
             hub,
             token: signed_in.token,
@@ -93,8 +114,9 @@ impl Session {
     pub fn save(&self) -> SavedSession {
         let inner = &self.0;
         SavedSession {
-            addresses: inner.hub.addresses(),
-            hub_key: inner.hub.key,
+            addresses: inner.hub.road.addresses(),
+            place: inner.hub.road.place().map(small),
+            hub_key: inner.hub.key(),
             username: inner.username.clone(),
             device_key: inner.device_key.as_bytes().to_vec().into(),
             open: Some(Open { token: inner.token.clone(), account_key: inner.account_key.as_bytes().to_vec().into() }),
@@ -105,10 +127,11 @@ impl Session {
     ///
     /// Only for what [is open](SavedSession::is_open). Otherwise see [`Hub::sign_in_again`].
     pub async fn restore(saved: SavedSession) -> Result<Self, Error> {
-        let device_key = saved.device_key()?;
+        let (device_key, whereabouts) = (saved.device_key()?, saved.whereabouts()?);
         let open = saved.open.ok_or(Error::Protocol)?;
         let account_key = AccountKey::from_bytes(&open.account_key.0).map_err(|_| Error::Protocol)?;
-        let hub = Hub::reach(saved.addresses, saved.hub_key).await?;
+        let hub = Hub::reach(whereabouts, saved.hub_key).await?;
+        hub.road.follow();
         Ok(Self(Arc::new(Inner {
             hub,
             token: open.token,
@@ -117,6 +140,32 @@ impl Session {
             username: saved.username,
             nonce: Mutex::default(),
         })))
+    }
+
+    /// Tells the hub what this device is called on the network, and hears how to find the hub when it is not at home.
+    pub(crate) async fn learn_way(&self) -> Result<(), Error> {
+        let road = &self.hub().road;
+        let Some(name) = road.name() else { return Ok(()) };
+        let home: WayHome = self.put("/hub/way", &NewWay { device: name.name().to_vec().into() }).await?;
+        road.learn_place(home.place);
+        Ok(())
+    }
+
+    /// Says whenever [`save`](Self::save) has something else to say than before.
+    pub fn worth_saving(&self) -> impl Stream<Item = ()> + Send + use<> {
+        futures::stream::unfold(self.hub().road.learned(), |mut learned| async move {
+            learned.changed().await.ok()?;
+            Some(((), learned))
+        })
+    }
+
+    /// Whether devices find the hub when they are not at home. Only for the owner.
+    pub async fn is_open_from_anywhere(&self) -> Result<bool, Error> {
+        self.get("/hub/away").await.map(|FromAnywhere { on }| on)
+    }
+
+    pub async fn open_from_anywhere(&self, on: bool) -> Result<(), Error> {
+        self.send(Method::PUT, "/hub/away", |request| request.json(&FromAnywhere { on })).await.map(drop)
     }
 
     pub fn hub(&self) -> &Hub {
@@ -134,7 +183,7 @@ impl Session {
 
     pub async fn me(&self) -> Result<Me, Error> {
         let me: Me = self.get("/me").await?;
-        self.hub().learn(&me.addresses);
+        self.hub().road.learn_addresses(&me.addresses);
         Ok(me)
     }
 
@@ -319,11 +368,12 @@ impl Session {
 
     fn signed(&self, method: Method, path: &str) -> RequestBuilder {
         let Inner { hub, token, device_key, .. } = &*self.0;
-        let url = url(&hub.address(), path);
+        let (http, address) = hub.road.now();
+        let url = url(&address, path);
         // The signature covers the address without the query.
         let signed_url = url.split_once('?').map_or(url.as_str(), |(address, _)| address);
         let proof = device_key.sign(method.as_str(), signed_url, token, &self.nonce());
-        hub.http.request(method, url).header(AUTHORIZATION, format!("DPoP {token}")).header("DPoP", proof)
+        http.request(method, url).header(AUTHORIZATION, format!("DPoP {token}")).header("DPoP", proof)
     }
 
     fn nonce(&self) -> std::sync::MutexGuard<'_, String> {

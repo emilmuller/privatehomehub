@@ -14,6 +14,7 @@ eventsource-stream.workspace = true
 futures.workspace = true
 gethostname.workspace = true
 jiff.workspace = true
+hub-away.workspace = true
 hub-crypto.workspace = true
 hub-map.workspace = true
 hub-media.workspace = true
@@ -26,7 +27,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 thumbhash.workspace = true
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["io-util", "sync"] }
 tracing.workspace = true
 uuid.workspace = true
 

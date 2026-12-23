@@ -159,6 +159,7 @@ mod tests {
             glimpse: None,
             moves: false,
             alike: 0,
+            away: false,
         }
     }
 

@@ -508,18 +508,7 @@ impl Explorer {
 }
 
 pub fn as_photo(file: &File) -> Option<WallPhoto> {
-    matches!(file.kind, FileKind::Photo | FileKind::Video).then(|| WallPhoto {
-        id: file.id,
-        space: file.space,
-        video: file.kind == FileKind::Video,
-        seconds: file.seconds,
-        width: file.width,
-        height: file.height,
-        taken_at: file.taken_at,
-        glimpse: file.glimpse.clone(),
-        moves: file.moves,
-        alike: 0,
-    })
+    WallPhoto::of(file)
 }
 
 /// For the search for everything: files, and photos by what is on them.

@@ -30,6 +30,9 @@ pub enum FileKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct File {
     pub id: Uuid,
+    /// Set for photos that another home shares with this one. They can be looked at and copied, nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<HomeOf>,
     pub space: Space,
     /// The folder it is in. `None` at the top.
     pub parent: Option<Uuid>,
@@ -256,6 +259,9 @@ pub struct WallPhoto {
     /// How many photos there are that show nearly the same. This is the best one, and the others are not on the wall.
     #[serde(default, skip_serializing_if = "is_none")]
     pub alike: u32,
+    /// It belongs to another home, see [`File::home`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub away: bool,
 }
 
 fn is_none(count: &u32) -> bool {
@@ -342,6 +348,40 @@ pub struct FileDetails {
     pub comments: Vec<Comment>,
 }
 
+impl FileDetails {
+    /// For a file that nobody here has said anything about.
+    pub fn only(file: File) -> Self {
+        let (tags, albums, hearts, comments) = Default::default();
+        Self { file, edited: None, parts: Vec::new(), tags, albums, hearts, comments }
+    }
+}
+
+impl WallPhoto {
+    /// `None` for what is neither a photo nor a video.
+    pub fn of(file: &File) -> Option<Self> {
+        matches!(file.kind, FileKind::Photo | FileKind::Video).then(|| Self {
+            id: file.id,
+            space: file.space,
+            video: file.kind == FileKind::Video,
+            seconds: file.seconds,
+            width: file.width,
+            height: file.height,
+            taken_at: file.taken_at,
+            glimpse: file.glimpse.clone(),
+            moves: file.moves,
+            alike: 0,
+            away: file.home.is_some(),
+        })
+    }
+}
+
+/// The home that something belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeOf {
+    pub id: Uuid,
+    pub name: String,
+}
+
 /// What was done to a photo, and the file with the photo as it was before.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Edited {
@@ -371,14 +411,20 @@ pub struct Found {
     pub unseen: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Album {
     pub id: Uuid,
+    /// Set if another home shares it with this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<HomeOf>,
     pub space: Space,
     pub name: String,
     pub count: u64,
     /// The newest photo.
     pub cover: Option<Uuid>,
+    /// The same with everything about it, if the photo is not on the wall of this home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front: Option<WallPhoto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

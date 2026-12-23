@@ -20,6 +20,8 @@ pub enum FilesError {
     #[error(transparent)]
     Storage(#[from] hub_blobs::Error),
     #[error(transparent)]
+    Homes(#[from] hub_homes::HomesError),
+    #[error(transparent)]
     Home(#[from] hub_home::HomeError),
     #[error(transparent)]
     Vision(#[from] hub_vision::VisionError),
@@ -47,6 +49,7 @@ impl From<FilesError> for ApiError {
             FilesError::NotAllowed(why) => Self::new(ProblemCode::NotAllowed, why),
             FilesError::Conflict => Self::new(ProblemCode::Conflict, "Somebody else changed it in the meantime"),
             FilesError::BadRequest(why) => Self::bad_request(why),
+            FilesError::Homes(error) => error.into(),
             FilesError::Storage(error @ (Storage::Mismatch { .. } | Storage::WrongOffset { .. })) => {
                 Self::bad_request(error.to_string())
             }

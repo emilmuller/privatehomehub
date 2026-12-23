@@ -217,6 +217,7 @@ pub fn come_in(cx: &mut App) {
 }
 
 fn start_sections(cx: &mut App) {
+    remember::keep_up(cx);
     for section in SECTIONS {
         if let Some(start) = section.start.filter(|_| section.is_for_me(cx)) {
             start(cx);

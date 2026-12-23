@@ -17,8 +17,8 @@ use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change
 use hub_client::{
     Error, Session,
     protocol::{
-        Album, Comment, Face, File, FileDetails, HomeShows, Location, NewTag, Person, PreviewSize, Space, Tag,
-        WallPhoto,
+        Album, Comment, Destination, Face, File, FileDetails, HomeShows, Location, NewTag, Person, PreviewSize, Space,
+        Tag, WallPhoto,
     },
 };
 use hub_ui::{
@@ -117,6 +117,8 @@ pub struct Viewer {
     leaving: bool,
     /// Where the hub sees faces, and in which photo.
     faces: Option<(Uuid, Vec<Face>)>,
+    /// Photos of another home that were copied from here, so that nobody does it twice.
+    kept: Vec<(Uuid, Space)>,
     /// The pointer is on the photo.
     over: bool,
     /// A face somebody clicked, and where.
@@ -189,6 +191,7 @@ impl Viewer {
             foreign: None,
             leaving: false,
             faces: None,
+            kept: Vec::new(),
             over: false,
             asked: None,
             trouble: None,
@@ -281,7 +284,7 @@ impl Viewer {
     /// Asks where faces are, once somebody stays with a photo.
     fn find_faces(&mut self, cx: &mut Context<Self>) {
         const STAY: Duration = Duration::from_millis(350);
-        if self.photos[self.index].video {
+        if self.photos[self.index].video || self.is_away() {
             return;
         }
         let (session, id) = (Account::session(cx), self.current());
@@ -954,7 +957,14 @@ impl Viewer {
     fn menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         type Does = fn(&mut Viewer, &mut Window, &mut Context<Viewer>);
         let mut all: Vec<(Picked, Does)> = Vec::new();
-        if !self.photos[self.index].video {
+        let away = self.is_away();
+        if away {
+            let keep = Picked::from("Keep a copy for everyone at home").icon(Icon::People);
+            all.push((keep, |this, _, cx| this.keep(Space::Household, cx)));
+            let mine = Picked::from("Keep a copy only for me").icon(Icon::Lock);
+            all.push((mine, |this, _, cx| this.keep(Space::Private, cx)));
+        }
+        if !self.photos[self.index].video && !away {
             let show: Does = |this, _, cx| show_on_home(HomeShows::Photo(this.current()), cx);
             all.push((Picked::from("Show on Home").icon(Icon::Home), show));
         }
@@ -962,7 +972,7 @@ impl Viewer {
             let look: Does = |this, _, cx| this.show_alike(cx);
             all.push((Picked::from("Show what is nearly the same").icon(Icon::Named("copy")), look));
         }
-        if !self.photos[self.index].video {
+        if !self.photos[self.index].video && !away {
             all.push((Picked::from("Turn and crop").icon(Icon::Named("crop")), |this, window, cx| {
                 this.edit(window, cx)
             }));
@@ -974,9 +984,11 @@ impl Viewer {
                 this.play_elsewhere(cx);
             }));
         }
-        all.push((Picked::from("When and where").icon(Icon::Calendar), |this, window, cx| {
-            this.ask_when_and_where(window, cx)
-        }));
+        if !away {
+            all.push((Picked::from("When and where").icon(Icon::Calendar), |this, window, cx| {
+                this.ask_when_and_where(window, cx)
+            }));
+        }
         if can_show(&self.photos) && self.slides.is_none() {
             let play = Picked::from("Slideshow").icon(Icon::Named("play")).keys("F5");
             all.push((play, |this, window, cx| this.show_slides(false, window, cx)));
@@ -987,13 +999,29 @@ impl Viewer {
         }
         let full = Icon::Named(if window.is_fullscreen() { "fullscreen-exit" } else { "fullscreen" });
         all.push((Picked::from("Full screen").icon(full).keys("F11"), |_, window, _| window.toggle_fullscreen()));
-        all.push((Picked::from("Move to the trash").icon(Icon::Delete).divided(), |this, _, cx| this.trash(cx)));
+        if !away {
+            all.push((Picked::from("Move to the trash").icon(Icon::Delete).divided(), |this, _, cx| this.trash(cx)));
+        }
         let (options, does): (Vec<Picked>, Vec<Does>) = all.into_iter().unzip();
         let this = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| does[index](this, window, cx));
         };
         open_menu(at, options, pick, window, cx);
+    }
+
+    /// Whether it belongs to another home.
+    fn is_away(&self) -> bool {
+        self.photos[self.index].away
+    }
+
+    /// Copies a photo of another home to this one, where it stays.
+    fn keep(&mut self, space: Space, cx: &mut Context<Self>) {
+        if !self.kept.contains(&(self.current(), space)) {
+            self.kept.push((self.current(), space));
+            let to = Destination { space, parent: None };
+            self.call(cx, async move |session: Session, id| session.copy_file(id, to).await.map(drop));
+        }
     }
 
     fn trash(&mut self, cx: &mut Context<Self>) {
@@ -1035,6 +1063,7 @@ impl Viewer {
             "right" | "space" => self.turn_to(self.index + 1, cx),
             "home" => self.turn_to(0, cx),
             "end" => self.turn_to(self.photos.len() - 1, cx),
+            "delete" | "l" | "e" if self.is_away() => return,
             "delete" => self.trash(cx),
             "i" if !window.is_fullscreen() => self.toggle_sheet(cx),
             "l" => self.love(cx),
@@ -1250,18 +1279,20 @@ impl Viewer {
                             this.toggle_slides(window, cx);
                         }))
                     })
-                    .when(!photo.video, |this| {
+                    .when(!photo.video && !photo.away, |this| {
                         let edit =
                             Self::glass_button("edit", Icon::Named("crop"), "Turn and crop", cx, |this, window, cx| {
                                 this.edit(window, cx)
                             });
                         this.child(edit)
                     })
-                    .child(heart)
+                    .when(!photo.away, |this| this.child(heart))
                     .child(Self::glass_button("save", Icon::Download, "Save a copy", cx, |this, _, cx| this.save(cx)))
-                    .child(Self::glass_button("trash", Icon::Delete, "Move to the trash", cx, |this, _, cx| {
-                        this.trash(cx);
-                    }))
+                    .when(!photo.away, |this| {
+                        this.child(Self::glass_button("trash", Icon::Delete, "Move to the trash", cx, |this, _, cx| {
+                            this.trash(cx);
+                        }))
+                    })
                     .child(Self::glass_button(
                         "full",
                         Icon::Named(if window.is_fullscreen() { "fullscreen-exit" } else { "fullscreen" }),
@@ -1323,6 +1354,45 @@ impl Viewer {
     }
 
     /// `covered` says how much of a zoomed photo may be behind it, from 0 to 1.
+    /// What there is to know about a photo of another home.
+    fn sheet_away(&self, file: &File, home: &str, style: &Style, cx: &Context<Self>) -> AnyElement {
+        let facts = [
+            ("From", home.to_owned()),
+            ("Name", file.name.clone()),
+            ("Size", size_of(file)),
+            ("Length", file.seconds.map(words::length).unwrap_or_default()),
+        ];
+        let keep = |id, words, space, icon| {
+            let is_kept = self.kept.contains(&(file.id, space));
+            let (words, icon) = if is_kept { ("You have a copy", Icon::Check) } else { (words, icon) };
+            let button = Button::new(id, words).icon(icon).kind(Kind::Subtle).disabled(is_kept);
+            div().flex().child(button.on_click(cx.listener(move |this, _, _, cx| this.keep(space, cx))))
+        };
+        let words = "It stays in the other home, and is gone here when they stop sharing it. A copy is yours.";
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(26.))
+            .child(
+                div().flex().flex_col().gap(px(8.)).children(
+                    facts
+                        .into_iter()
+                        .filter(|(_, value)| !value.is_empty())
+                        .map(|(name, value)| details_row(name, value, false, style)),
+                ),
+            )
+            .child(
+                div().child(div().text_body(style).text_color(style.colors.text_secondary).child(words)).child(
+                    div()
+                        .mt(px(10.))
+                        .ml(px(-10.))
+                        .child(keep("keep-home", "Keep a copy at home", Space::Household, Icon::People))
+                        .child(keep("keep-mine", "Keep a copy for me", Space::Private, Icon::Lock)),
+                ),
+            )
+            .into_any_element()
+    }
+
     fn sheet(&self, covered: f32, cx: &mut Context<Self>) -> AnyElement {
         // It lies in the dark room of the photo, also by day.
         let style = style_on_photo(cx);
@@ -1334,6 +1404,9 @@ impl Viewer {
             let part = |title: &'static str| {
                 div().text_caption(&style).font_weight(gpui_kit::FontWeight::MEDIUM).pb(px(10.)).child(title)
             };
+            if let Some(home) = &file.home {
+                return self.sheet_away(file, &home.name, &style, cx);
+            }
             let known: Vec<Person> = self
                 .people
                 .iter()
@@ -1381,15 +1454,7 @@ impl Viewer {
             let albums = self.albums.ready().into_iter().flatten().filter(|album| details.albums.contains(&album.id));
             let facts = [
                 ("Name", file.name.clone()),
-                (
-                    "Size",
-                    match (file.width, file.height) {
-                        (Some(width), Some(height)) => {
-                            format!("{width} × {height}, {}", words::size(file.size as i64))
-                        }
-                        _ => words::size(file.size as i64).to_string(),
-                    },
-                ),
+                ("Size", size_of(file)),
                 ("Length", file.seconds.map(words::length).unwrap_or_default()),
                 ("Where", file.location.clone()),
                 ("Who sees it", if private { "Only you".into() } else { "Everyone at home".to_owned() }),
@@ -1631,6 +1696,14 @@ impl Viewer {
 
 /// How large the window of a photo is the first time.
 const APART: (f32, f32) = (1000., 740.);
+
+fn size_of(file: &File) -> String {
+    let size = words::size(file.size as i64);
+    match (file.width, file.height) {
+        (Some(width), Some(height)) => format!("{width} × {height}, {size}"),
+        _ => size.to_string(),
+    }
+}
 
 fn key_of(photo: Uuid) -> SharedString {
     format!("{}:{photo}", PHOTOS.id).into()

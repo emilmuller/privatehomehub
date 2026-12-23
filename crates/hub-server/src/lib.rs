@@ -3,6 +3,7 @@
 mod addresses;
 mod app;
 mod auth;
+mod away;
 mod config;
 mod control;
 mod databases;
@@ -54,6 +55,7 @@ pub use run::run;
 pub use start_by_itself::StartByItself;
 
 use app::{About, App};
+use away::Away;
 use databases::Databases;
 use diary::HomeDiary;
 use nearby::Sign;
@@ -61,6 +63,10 @@ use secrets::Secrets;
 
 /// Where the link to set up a new hub waits for the app on the same computer.
 const SETUP_LINK_FILE: &str = "setup-link.txt";
+
+/// How far the UDP port for devices that are not at home is from the port for those that are. The one next to that
+/// belongs to other homes.
+const AWAY_PORT: u16 = 10;
 
 /// A running hub.
 pub struct Hub {
@@ -87,6 +93,7 @@ pub struct Hub {
     source_work: JoinHandle<()>,
     homes: Homes,
     home_work: JoinHandle<()>,
+    away: Away,
     chat_ai: ChatAi,
     chat_ai_work: JoinHandle<()>,
     live: Live,
@@ -124,12 +131,23 @@ impl Hub {
         let setup_link = prepare_setup(&databases, &about).await?;
 
         let store = hub_backup::open_store(&data).await?;
+        let homes = Homes::open(
+            databases.homes.clone(),
+            databases.vault.clone(),
+            databases.home.clone(),
+            live.clone(),
+            secrets.identity()?,
+            secrets.bridge()?,
+            config.how_far(address.port()),
+        )
+        .await?;
         let files = Files::open(
             databases.files.clone(),
             databases.vault.clone(),
             store,
             secrets.files_key()?,
             databases.home.clone(),
+            homes.clone(),
             databases.private_homes.clone(),
             databases.restore_points.clone(),
             hub_files::Models {
@@ -179,16 +197,6 @@ impl Hub {
             providers: calendar_providers.clone(),
             agents: agents.clone(),
         }));
-        let homes = Homes::open(
-            databases.homes.clone(),
-            databases.vault.clone(),
-            databases.home.clone(),
-            live.clone(),
-            secrets.identity()?,
-            secrets.bridge()?,
-            config.how_far(address.port()),
-        )
-        .await?;
         let messages = Messages::open(
             databases.messages.clone(),
             databases.vault.clone(),
@@ -237,6 +245,14 @@ impl Hub {
             letter_reader(agents.clone()),
         );
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
+        let tls = Arc::new(identity.server_config()?);
+        let away = Away::new(
+            secrets.away()?,
+            config.how_far(address.port().checked_add(AWAY_PORT).unwrap_or_default()),
+            tls.clone(),
+            databases.vault.clone(),
+            live.clone(),
+        );
         let readers = readers(&databases).await?;
         if let Err(error) = hub_screens::move_in(&databases.home).await {
             tracing::warn!(%error, "the home begins without its list of chores");
@@ -258,6 +274,7 @@ impl Hub {
             papers: papers.clone(),
             sources: sources.clone(),
             homes: homes.clone(),
+            away: away.clone(),
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
             live: live.clone(),
             map: place::Map::new()?,
@@ -272,9 +289,10 @@ impl Hub {
         let outside = app::outside(app.clone()).into_make_service();
         let router = app::router(app);
         agents.give_hands(Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() }));
+        away.start(router.clone()).await?;
         let service = router.into_make_service_with_connect_info::<SocketAddr>();
         let handle = Handle::new();
-        let tls = RustlsConfig::from_config(Arc::new(identity.server_config()?));
+        let tls = RustlsConfig::from_config(tls);
         let outside = axum_server::from_tcp(apps_listener)?.handle(handle.clone()).serve(outside);
         let mut server = axum_server::from_tcp_rustls(listener, tls)?.handle(handle.clone());
         // An app has one connection for everything, so something large that has to wait must not hold up the rest.
@@ -315,6 +333,7 @@ impl Hub {
             source_work: tokio::spawn(sources.work()),
             home_work: tokio::spawn(homes.clone().work()),
             homes,
+            away,
             chat_ai_work: tokio::spawn(chat_ai.clone().work()),
             chat_ai,
             live,
@@ -356,6 +375,7 @@ impl Hub {
         self.source_work.abort();
         self.home_work.abort();
         self.homes.stop().await;
+        self.away.stop().await;
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?.and(self.outside.await?);
         self.databases.close().await?;
