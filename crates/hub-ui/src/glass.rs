@@ -15,6 +15,19 @@ pub fn glass(radius: Pixels) -> impl IntoElement {
     glow_through(radius, 0.)
 }
 
+/// What holds things together on a page, where there is nothing to see through glass. Put it in like [`glass`].
+pub fn paper(radius: Pixels) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, cx| {
+            let c = &cx.style().colors;
+            window.paint_quad(quad(bounds, Corners::all(radius), c.side, px(1.), c.divider, BorderStyle::Solid));
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// How far the shadow of [`floating_glass`] reaches.
 pub const FLOATING_SHADOW: Pixels = px(14.);
 

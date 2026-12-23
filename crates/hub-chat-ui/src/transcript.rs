@@ -21,7 +21,7 @@ use hub_client::protocol::ai::{
     AiEvent, Answer, Call, Computer, Conversation, ConversationKind, ConversationState, WaitsFor,
 };
 use hub_client::protocol::ai::{Content, NewConversation, NewMessage};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, glass};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, paper};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -699,7 +699,7 @@ impl Transcript {
         };
         let radius = style.metrics.card_radius;
         let card =
-            div().relative().rounded(radius).child(glass(radius)).w_full().flex().flex_col().gap(px(14.)).p(px(18.));
+            div().relative().rounded(radius).child(paper(radius)).w_full().flex().flex_col().gap(px(14.)).p(px(18.));
         match call.waits_for {
             Some(WaitsFor::Approval { question, details, can_always }) => {
                 let button = |name: &'static str, label: &'static str, answer: Answer| {
@@ -882,7 +882,7 @@ fn screen_card(index: usize, built: Built, cx: &App) -> impl IntoElement + use<>
         .p(px(14.))
         .rounded(radius)
         .cursor_pointer()
-        .child(glass(radius))
+        .child(paper(radius))
         .hover(|this| this.bg(c.subtle_hover))
         .on_click(move |_, _, cx| go_to_screen_called(name.clone(), cx))
         .child(

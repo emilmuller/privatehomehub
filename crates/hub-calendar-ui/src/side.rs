@@ -54,21 +54,27 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
     }
     let add = Button::icon_only("add-calendar", Icon::Add, "Add a calendar")
         .on_click(cx.listener(|this, _, window, cx| CalendarEditor::open(None, this.known(cx), window, cx)));
-    let content = div().size_full().flex().flex_col().child(side_title("Calendar", add, window, cx)).child(
-        div()
-            .id("calendar-side")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px(px(8.))
-            .pt(px(2.))
-            .pb(px(12.))
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(small_month(page, cx))
-            .children(groups),
-    );
+    let content = div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(side_title("Calendar", add, window, cx))
+        .child(div().flex_none().px(px(10.)).pb(px(10.)).child(page.quick.clone()))
+        .child(
+            div()
+                .id("calendar-side")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px(px(8.))
+                .pt(px(2.))
+                .pb(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .child(small_month(page, cx))
+                .children(groups),
+        );
     side(NAME, Edge::Left, WIDTH, content, cx).into_any_element()
 }
 

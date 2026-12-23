@@ -626,7 +626,11 @@ impl FilesPage {
             |files: &mut dyn Iterator<Item = &File>| words::size(files.map(|file| file.size).sum::<u64>() as i64);
         let chosen = (!self.chosen.is_empty()).then(|| {
             let bytes = size(&mut files.iter().filter(|file| self.chosen.contains(&file.id)));
-            format!("{} chosen, {bytes}", self.chosen.len())
+            // Nobody knows how large folders are.
+            match files.iter().any(|file| file.kind == FileKind::Folder && self.chosen.contains(&file.id)) {
+                true => format!("{} chosen", self.chosen.len()),
+                false => format!("{} chosen, {bytes}", self.chosen.len()),
+            }
         });
         let words = match self.showing {
             Showing::Trash => Some("Things stay here for 30 days. Until then you can put them back."),
@@ -673,7 +677,7 @@ impl FilesPage {
                 .then(|| Icon::ChevronRight.size(px(14.)).text_color(style.colors.text_tertiary).into_any_element());
             [Some(step.into_any_element()), arrow].into_iter().flatten()
         });
-        let row = div().flex().items_center().gap(px(1.)).ml(px(-8.)).children(steps.collect::<Vec<_>>());
+        let row = div().flex().items_center().gap(px(1.)).ml(px(-21.)).children(steps.collect::<Vec<_>>());
         Some(row.into_any_element())
     }
 
@@ -687,6 +691,8 @@ impl FilesPage {
         let picture = as_photo(file)
             .filter(|_| file.has_preview)
             .map(|it| photo(&it, false, px(5.), 1., &self.pictures, window, cx));
+        // Next to the picture, so that it takes no room from the name.
+        let corner = div().absolute().top(px(2.)).right(px(2.));
         let (name, inside) = (file.name.clone(), file.inside.unwrap_or_default());
         let text = match file.kind {
             FileKind::Folder => things(inside),
@@ -768,18 +774,19 @@ impl FilesPage {
                     .flex()
                     .items_center()
                     .h(px(CARD_HEIGHT - PICTURE - 10.))
-                    .pl(px(5.))
+                    .px(px(5.))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
+                            .text_center()
                             .child(div().text_strong(&style).truncate().child(file.name.clone()))
                             .child(div().text_caption(&style).truncate().child(text)),
                     )
                     .child(if self.opening == Some(id) {
-                        div().p(px(8.)).child(progress_ring("opening", px(16.), cx)).into_any_element()
+                        corner.child(progress_ring("opening", px(16.), cx)).into_any_element()
                     } else {
-                        div()
+                        corner
                             .opacity(if is_hovered { 1. } else { 0. })
                             .child(Button::icon_only((ElementId::from(id), "more"), Icon::More, "More").on_click(
                                 cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -962,7 +969,7 @@ impl FilesPage {
                     .flex_col()
                     .justify_center()
                     .h(px(CARD_HEIGHT - PICTURE - 10.))
-                    .pl(px(5.))
+                    .text_center()
                     .child(div().text_strong(&style).child("Photos"))
                     .child(div().text_caption(&style).child(match photos.count {
                         1 => "1 photo".to_owned(),
@@ -1034,7 +1041,7 @@ impl FilesPage {
             let lines = cx.processor(|this: &mut Self, range: Range<usize>, window, cx| {
                 let Some(shown) = this.shown.ready().cloned() else { return Vec::new() };
                 let files = shown.files.iter().enumerate().skip(range.start).take(range.len());
-                files.map(|(index, file)| this.line(index, file, window, cx)).collect()
+                files.map(|(index, file)| div().w_full().child(this.line(index, file, window, cx))).collect()
             });
             let list = uniform_list("lines", shown.files.len(), lines).track_scroll(&self.scroll).size_full();
             return div()

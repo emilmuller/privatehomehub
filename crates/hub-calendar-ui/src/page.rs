@@ -116,7 +116,7 @@ pub struct CalendarPage {
     /// Whether the calendars are next to the days, once somebody has said so. Otherwise it depends on the room.
     panel: Option<bool>,
     wanted: Option<Wanted>,
-    quick: Entity<Quick>,
+    pub quick: Entity<Quick>,
     focus: FocusHandle,
     loaded: bool,
     trouble: Option<SharedString>,
@@ -166,7 +166,7 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
                 icon: Icon::Calendar,
                 color: None,
                 title: event.details.title.into(),
-                note: event.repeats.map_or(when.clone(), |repeats| format!("{when}, {repeats}")).into(),
+                note: event.repeats.unwrap_or(when).into(),
                 open: Rc::new(move |_, cx| show_wanted(day, Wanted::Event(id, day), cx)),
             }
         });
@@ -652,25 +652,25 @@ impl CalendarPage {
                     this.panel = Some(!shows_panel);
                     cx.notify();
                 }));
-        let new = cx.listener(|this, _, window, cx| this.new_event_now(window, cx));
-        let new = if room > px(980.) {
-            Button::new("new", "New event").icon(Icon::Add).primary().on_click(new)
-        } else {
-            Button::icon_only("new", Icon::Add, "New event").on_click(new)
-        };
         let mut toolbar = Toolbar::new(heading)
             .detail(detail.trim().to_owned())
             .lead(div().ml(px(-8.)).occlude().child(panel))
             .left(arrow("back", Icon::ChevronLeft, "Earlier", -1))
             .left(Button::new("today", "Today").on_click(cx.listener(|this, _, _, cx| this.go(this.today, cx))))
             .left(arrow("on", Icon::ChevronRight, "Later", 1));
-        if room > px(760.) {
-            let width = (room - px(700.)).clamp(px(180.), px(320.));
+        // Otherwise it is on the panel.
+        if !shows_panel && room > px(900.) {
+            let width = (room - px(760.)).clamp(px(170.), px(320.));
             toolbar = toolbar.right(div().w(width).pr(px(4.)).child(self.quick.clone()));
         }
-        toolbar = toolbar
-            .right(Segmented::new("view", VIEW_NAMES, view, move |index, window, cx| pick(&index, window, cx)))
-            .right(div().px(px(4.)).child(new));
+        let views = Segmented::new("view", VIEW_NAMES, view, move |index, window, cx| pick(&index, window, cx));
+        let new = cx.listener(|this, _, window, cx| this.new_event_now(window, cx));
+        let new = if room > px(800.) {
+            Button::new("new", "New event").icon(Icon::Add).primary().on_click(new)
+        } else {
+            Button::icon_only("new", Icon::Add, "New event").on_click(new)
+        };
+        toolbar = toolbar.right(div().pr(px(4.)).child(views)).right(div().pr(px(4.)).child(new));
         if shows_panel { toolbar.inner() } else { toolbar }
     }
 

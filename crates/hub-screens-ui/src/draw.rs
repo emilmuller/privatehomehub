@@ -13,8 +13,9 @@ use gpui_kit::{
 };
 use hub_client::protocol::screens::{Act, Button as ButtonPart, Color, Part, Size, TableColumn, TableRow};
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Segmented, Style, StyledText, Tile, glass,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Segmented, Style, StyledText, Tile,
     motion::{GLIDE, Rise},
+    paper,
 };
 use serde_json::Map;
 
@@ -335,7 +336,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
             .relative()
             .w_full()
             .rounded(radius)
-            .child(glass(radius))
+            .child(paper(radius))
             .child(div().relative().w_full().rounded(radius).overflow_hidden().child(inside))
             .rise(SharedString::from(format!("{path} rises")), 0)
             .into_any_element()

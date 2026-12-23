@@ -14,7 +14,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, glass, motion::Rise, open_dialog, page, progress_ring, row,
+    dialog_content, motion::Rise, open_dialog, page, paper, progress_ring, row,
 };
 use uuid::Uuid;
 
@@ -209,7 +209,7 @@ impl BackupsPage {
             .flex_1()
             .min_w_0()
             .rounded(radius)
-            .child(glass(radius))
+            .child(paper(radius))
             .when(place.lit, |this| {
                 this.child(div().absolute().inset_0().rounded(radius).bg(linear_gradient(
                     180.,

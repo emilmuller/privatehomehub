@@ -41,7 +41,7 @@ pub use frame::{
     Edge, KnownSides, Toolbar, drag_area, page_width, rail, screen, set_rail, side, side_heading, side_item,
     side_title, side_width, side_widths, status_bar,
 };
-pub use glass::{FLOATING_SHADOW, floating_glass, glass};
+pub use glass::{FLOATING_SHADOW, floating_glass, glass, paper};
 pub use house::{Backdrop, Place, Sky, Weather};
 pub use icon::{Assets, Icon, logo};
 pub use light::{Light, glow, shine};

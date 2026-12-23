@@ -55,6 +55,7 @@ pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
             div()
                 .flex()
                 .flex_none()
+                .items_center()
                 .h(px(NAMES))
                 .pl(px(WEEK_NUMBERS))
                 .text_caption(&style)

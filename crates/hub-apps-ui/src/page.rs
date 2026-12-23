@@ -12,7 +12,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, Toolbar, glass, screen,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, Toolbar, paper, screen,
 };
 use uuid::Uuid;
 
@@ -329,7 +329,7 @@ fn way(icon: Icon, title: &'static str, text: &'static str, cx: &Context<Page>) 
         .p(px(20.))
         .relative()
         .rounded(style.metrics.card_radius)
-        .child(glass(style.metrics.card_radius))
+        .child(paper(style.metrics.card_radius))
         .child(
             div()
                 .flex()

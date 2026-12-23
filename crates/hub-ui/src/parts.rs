@@ -11,7 +11,7 @@ use crate::{
     ActiveStyle, Icon, Style, StyledText,
     button::OnClick,
     focus::KeyboardFocus,
-    glass::{glass, glow_through},
+    glass::{glow_through, paper},
     motion::{GLIDE, Warm, blend, hovered},
 };
 
@@ -49,8 +49,8 @@ impl RenderOnce for Card {
             .flex_col()
             .w_full()
             .rounded(radius)
-            .child(glass(radius))
-            .when(!self.flush, |this| this.p(px(20.)).gap(px(12.)))
+            .child(paper(radius))
+            .when(!self.flush, |this| this.p(px(18.)).gap(px(12.)))
             .children(self.children)
     }
 }

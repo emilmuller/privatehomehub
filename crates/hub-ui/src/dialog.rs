@@ -85,10 +85,13 @@ fn open<A: Into<Asked>>(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let height = cx.default_global::<Heights>().0.get(&title).copied().unwrap_or(px(320.));
+    // The first time nobody knows how high it will be, so it leaves room to grow.
+    let known = cx.default_global::<Heights>().0.get(&title).copied();
+    let height = known.unwrap_or(px(320.));
     let whole = size(width, height);
     let around = window.bounds();
-    let mut origin = point(around.center().x - width / 2., around.center().y - height / 2.);
+    let up = known.map_or(around.size.height * 0.38, |height| height / 2.);
+    let mut origin = point(around.center().x - width / 2., around.center().y - up);
     let display = window.display(cx);
     if let Some(screen) = display.as_ref().map(|display| display.visible_bounds()) {
         origin.x = origin.x.min(screen.right() - width).max(screen.left());

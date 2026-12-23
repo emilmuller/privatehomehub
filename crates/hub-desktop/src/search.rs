@@ -2,7 +2,7 @@
 
 use std::{rc::Rc, time::Duration};
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, Global, KeyBinding,
@@ -12,7 +12,7 @@ use gpui_kit::{
 use hub_app::{Account, Hit, go_to_and};
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, FLOATING_SHADOW, Field, Icon, Style, StyledText, floating_glass,
+    ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_glass,
     motion::{PAGE, settle},
     remove_system_shadow,
 };
@@ -377,7 +377,17 @@ impl Render for Finder {
                     .px(px(12.))
                     .border_b_1()
                     .border_color(c.divider)
-                    .child(Field::new(&self.words, "Search everything").bare().icon(Icon::Search)),
+                    .gap(px(12.))
+                    .child(Icon::Search.size(px(18.)).flex_none().text_color(c.text_secondary))
+                    .child(
+                        Input::new(&self.words)
+                            .appearance(false)
+                            .bordered(false)
+                            .focus_bordered(false)
+                            .aria_label("Search everything")
+                            .px(px(0.))
+                            .text_size(px(17.)),
+                    ),
             )
             .child(
                 div()
