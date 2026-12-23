@@ -22,7 +22,8 @@ use uuid::Uuid;
 const HOME: &str = "Europe/Copenhagen";
 
 fn calendar(name: &str, audience: Audience, content: CalendarContent) -> NewCalendar {
-    let details = CalendarDetails { name: name.into(), description: String::new(), color: "#3F7AE0".into(), content };
+    let details =
+        CalendarDetails { name: name.into(), description: String::new(), color: "#3F7AE0".into(), icon: None, content };
     NewCalendar { audience, details }
 }
 
@@ -47,6 +48,7 @@ fn event(calendar: Uuid, title: &str, when: When, repeat: Option<Repeat>) -> Eve
         location: String::new(),
         notes: String::new(),
         color: None,
+        icon: None,
         busy: true,
         status: EventStatus::Confirmed,
         reminders: vec![],
@@ -471,4 +473,39 @@ async fn changes_can_be_taken_back() {
     let edit = EditEvent { version: game.version, scope: Scope::All, original: None, undo: None, details };
     anna.change_event(game.id, &edit).await.unwrap();
     assert_eq!(refusal(emil.undo_event_change(undo.unwrap()).await.unwrap_err()), ProblemCode::Conflict);
+}
+
+#[tokio::test]
+async fn icons_of_calendars_and_events() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let mut football = calendar("Football", Audience::Family, CalendarContent::Events);
+    football.details.icon = Some("a football".into());
+    assert_eq!(refusal(emil.add_calendar(&football).await.unwrap_err()), ProblemCode::BadRequest);
+    // Without the mark for a picture, as some programs write it.
+    football.details.icon = Some("❤".into());
+    let football = emil.add_calendar(&football).await.unwrap();
+    assert_eq!(football.details.icon.as_deref(), Some("❤️"));
+    let details = CalendarDetails { icon: Some("⚽".into()), ..football.details };
+    let football =
+        emil.change_calendar(football.id, &EditCalendar { version: football.version, details }).await.unwrap();
+    assert_eq!(named(&emil, "Football").await, football);
+
+    // An event only has one if it is another than that of its calendar.
+    let day = date(2027, 5, 4);
+    emil.add_event(&event(football.id, "Practice", times(day, 16, 17), None)).await.unwrap();
+    let cup = EventDetails { icon: Some("🏆".into()), ..event(football.id, "Cup", times(day, 18, 19), None) };
+    let cup = emil.add_event(&cup).await.unwrap();
+    let shown = agenda(&emil, day, date(2027, 5, 5), &[football.id]).await;
+    let icons: Vec<_> = shown.iter().map(|occurrence| occurrence.icon.as_deref()).collect();
+    assert_eq!(icons, [None, Some("🏆")]);
+    let details = EventDetails { icon: None, ..cup.details };
+    let edit = EditEvent { version: cup.version, scope: Scope::All, original: None, undo: None, details };
+    assert_eq!(emil.change_event(cup.id, &edit).await.unwrap().details.icon, None);
+
+    // Days that everybody knows bring their own.
+    let sky = CalendarContent::SpecialDays { days: vec!["christmas-eve".into()] };
+    let sky = emil.add_calendar(&calendar("Feasts", Audience::Family, sky)).await.unwrap();
+    let shown = agenda(&emil, date(2027, 12, 24), date(2027, 12, 25), &[sky.id]).await;
+    assert_eq!(shown[0].icon.as_deref(), Some("🎄"));
 }

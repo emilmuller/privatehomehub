@@ -8,12 +8,14 @@ mod dav;
 mod follow;
 mod ics;
 mod items;
+mod provide;
 mod routes;
 mod series;
 mod store;
 mod suggest;
 mod undo;
 
+pub use provide::{Answer, Asked, Provided, Provider, Providers};
 pub use routes::{AREA, outside_router, router};
 
 use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
@@ -21,7 +23,8 @@ use hub_home::{Home, HomeError, PrivateHomes};
 use hub_internet::Internet;
 use hub_protocol::calendar::{
     Agenda, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar, EditEvent,
-    Event, EventDetails, EventDraft, Imported, NewCalendar, PreviewRepeat, ReadText, RepeatPreview, SpecialDay,
+    Event, EventDetails, EventDraft, Imported, NewCalendar, PreviewRepeat, ProviderAbout, ReadText, RepeatPreview,
+    SpecialDay,
 };
 use jiff::{civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -66,6 +69,7 @@ pub struct Calendars {
     family: Home,
     private: PrivateHomes,
     internet: Internet,
+    providers: Providers,
     undos: undo::Undos,
 }
 
@@ -73,6 +77,7 @@ pub struct Calendars {
 struct Stores {
     family: Store,
     private: Store,
+    providers: Providers,
 }
 
 impl Stores {
@@ -125,14 +130,24 @@ pub struct Overview {
     pub people: Vec<KnownPerson>,
 }
 
-/// Looks through all calendars of the family, and `with_own` through the person's own ones too.
-pub async fn overview(family: Home, own: Home, with_own: bool, mut request: AgendaRequest) -> Result<Overview> {
+/// The private side of whoever asks for an [`Overview`].
+pub struct Own {
+    pub home: Home,
+    /// Whether to look at it. Otherwise there is only what the whole family can see.
+    pub is_shown: bool,
+    /// The account it belongs to, if it is one of a person.
+    pub user: Option<Uuid>,
+}
+
+/// Looks through all calendars of the family, and the private ones too if they are to be shown.
+pub async fn overview(family: Home, own: Own, providers: Providers, mut request: AgendaRequest) -> Result<Overview> {
     let stores = Stores {
         family: Store::open(family, Audience::Family).await?,
-        private: Store::open(own, Audience::OnlyMe).await?,
+        private: Store::open(own.home, Audience::OnlyMe).await?,
+        providers,
     };
     let mut calendars = stores.calendars().await?;
-    calendars.retain(|calendar| with_own || calendar.audience == Audience::Family);
+    calendars.retain(|calendar| own.is_shown || calendar.audience == Audience::Family);
     let is_there = |id: &Uuid| calendars.iter().any(|calendar| calendar.id == *id);
     if let Some(unknown) = request.calendars.iter().find(|id| !is_there(id)) {
         return invalid(format!("There is no calendar {unknown}"));
@@ -140,7 +155,11 @@ pub async fn overview(family: Home, own: Home, with_own: bool, mut request: Agen
     if request.calendars.is_empty() {
         request.calendars = calendars.iter().map(|calendar| calendar.id).collect();
     }
-    let agenda = if calendars.is_empty() { Agenda::default() } else { agenda::agenda(&stores, &request).await? };
+    let agenda = if calendars.is_empty() {
+        Agenda::default()
+    } else {
+        agenda::agenda(&stores, own.user.filter(|_| own.is_shown), &request).await?
+    };
     Ok(Overview { calendars, agenda, people: stores.family.known_people().await? })
 }
 
@@ -150,8 +169,8 @@ pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
 }
 
 impl Calendars {
-    pub fn new(family: Home, private: PrivateHomes, internet: Internet) -> Self {
-        Self { family, private, internet, undos: Default::default() }
+    pub fn new(family: Home, private: PrivateHomes, internet: Internet, providers: Providers) -> Self {
+        Self { family, private, internet, providers, undos: Default::default() }
     }
 
     async fn stores(&self, viewer: Viewer) -> Result<Stores> {
@@ -159,6 +178,7 @@ impl Calendars {
         Ok(Stores {
             family: Store::open(self.family.clone(), Audience::Family).await?,
             private: Store::open(private, Audience::OnlyMe).await?,
+            providers: self.providers.clone(),
         })
     }
 
@@ -170,6 +190,7 @@ impl Calendars {
         let stores = self.stores(viewer).await?;
         let store = stores.of(new.audience);
         let (details, found) = self.read_first(None, new.details).await?;
+        self.check_provider(&details.content)?;
         let calendar = store.add_calendar(check_calendar(details)?).await?;
         self.fill(store, &calendar, found).await?;
         Ok(calendar)
@@ -180,10 +201,23 @@ impl Calendars {
         let calendar = stores.calendar(id).await?;
         follow::may_become(&calendar.details.content, &edit.details.content)?;
         let (details, found) = self.read_first(Some(&calendar), edit.details).await?;
+        self.check_provider(&details.content)?;
         let store = stores.of(calendar.audience);
         let calendar = store.change_calendar(id, edit.version, check_calendar(details)?).await?;
         self.fill(store, &calendar, found).await?;
         Ok(calendar)
+    }
+
+    fn check_provider(&self, content: &CalendarContent) -> Result<()> {
+        match content {
+            CalendarContent::Provided { by, options } => self.providers.check(by, options),
+            _ => Ok(()),
+        }
+    }
+
+    /// The parts of the hub that can fill a calendar.
+    pub async fn providers(&self, viewer: Viewer) -> Vec<ProviderAbout> {
+        self.providers.about(viewer.user).await
     }
 
     /// Reads a calendar from the internet before it is saved, so that a wrong address is noticed right away. Without a
@@ -223,7 +257,7 @@ impl Calendars {
 
     /// Everything to show between two days.
     pub async fn agenda(&self, viewer: Viewer, request: &AgendaRequest) -> Result<Agenda> {
-        agenda::agenda(&self.stores(viewer).await?, request).await
+        agenda::agenda(&self.stores(viewer).await?, Some(viewer.user), request).await
     }
 
     pub async fn event(&self, viewer: Viewer, id: Uuid) -> Result<Event> {
@@ -440,6 +474,17 @@ fn check_color(color: &str) -> Result<()> {
     }
 }
 
+/// Written in the one way that all apps know, so that they can look it up.
+fn check_icon(icon: Option<String>) -> Result<Option<String>> {
+    match icon.filter(|icon| !icon.is_empty()) {
+        None => Ok(None),
+        Some(icon) => match hub_emoji::find(&icon) {
+            Some(emoji) => Ok(Some(emoji.as_str().into())),
+            None => invalid("An icon is one emoji, such as ⚽"),
+        },
+    }
+}
+
 fn check_calendar(details: CalendarDetails) -> Result<CalendarDetails> {
     check_color(&details.color)?;
     match &details.content {
@@ -464,7 +509,7 @@ fn check_calendar(details: CalendarDetails) -> Result<CalendarDetails> {
     }
     let name = hub_protocol::clean_name(&details.name);
     let name = name.map_err(|error| CalendarError::Invalid(format!("The name {error}")))?;
-    Ok(CalendarDetails { name, ..details })
+    Ok(CalendarDetails { name, icon: check_icon(details.icon)?, ..details })
 }
 
 fn check_event(details: EventDetails) -> Result<EventDetails> {
@@ -485,5 +530,5 @@ fn check_event(details: EventDetails) -> Result<EventDetails> {
     if let Some(repeat) = &details.repeat {
         hub_dates::check_repeat(&details.when, repeat)?;
     }
-    Ok(EventDetails { title: details.title.trim().into(), ..details })
+    Ok(EventDetails { title: details.title.trim().into(), icon: check_icon(details.icon)?, ..details })
 }

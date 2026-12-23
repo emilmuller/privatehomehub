@@ -53,16 +53,34 @@ const BOB_PERSONAL: Plans = &[
 const ALICE_PERSONAL: Plans =
     &[(-20, "Yoga every Wednesday 18:30-19:30"), (0, "Plan Bob's surprise party on Tuesday 20:00-21:00")];
 
+/// What somebody would choose for events that have one of these in their title.
+const ICONS: &[(&str, &str)] = &[
+    ("Pizza", "🍕"),
+    ("Movie", "🎬"),
+    ("Dinner", "🍽️"),
+    ("Ice skating", "⛸️"),
+    ("mountains", "🏔️"),
+    ("Swimming", "🏊"),
+    ("Football", "⚽"),
+    ("Piano", "🎹"),
+    ("Dentist", "🦷"),
+    ("Sleepover", "🛏️"),
+    ("Conference", "✈️"),
+    ("Yoga", "🧘"),
+    ("Run", "🏃"),
+    ("Guitar", "🎸"),
+];
+
 pub async fn fill(family: &Family) -> anyhow::Result<()> {
     let (bob, alice) = (&family.bob, &family.alice);
     let home = named(bob, "Family").await?;
-    let kids = add(bob, Audience::Family, "Kids", "#F0803C", CalendarContent::Events).await?;
-    let work = add(alice, Audience::Family, "Alice's work", "#12A383", CalendarContent::Events).await?;
+    let kids = add(bob, Audience::Family, "Kids", "#F0803C", None, CalendarContent::Events).await?;
+    let work = add(alice, Audience::Family, "Alice's work", "#12A383", Some("💼"), CalendarContent::Events).await?;
     let sky = ["full-moon", "new-moon", "hanukkah", "eid-al-fitr", "easter-sunday", "lunar-new-year", "diwali"];
     let sky = CalendarContent::SpecialDays { days: sky.map(Into::into).into() };
-    add(bob, Audience::Family, "Moon and feasts", "#6D66E3", sky).await?;
+    add(bob, Audience::Family, "Moon and feasts", "#6D66E3", Some("🌙"), sky).await?;
     let both = CalendarContent::Combined { calendars: vec![home, kids] };
-    add(bob, Audience::Family, "Family and kids", "#7A8794", both).await?;
+    add(bob, Audience::Family, "Family and kids", "#7A8794", None, both).await?;
 
     plan(bob, home, FAMILY).await?;
     plan(bob, kids, KIDS).await?;
@@ -82,9 +100,16 @@ async fn add(
     audience: Audience,
     name: &str,
     color: &str,
+    icon: Option<&str>,
     content: CalendarContent,
 ) -> anyhow::Result<Uuid> {
-    let details = CalendarDetails { name: name.into(), description: String::new(), color: color.into(), content };
+    let details = CalendarDetails {
+        name: name.into(),
+        description: String::new(),
+        color: color.into(),
+        icon: icon.map(Into::into),
+        content,
+    };
     Ok(session.add_calendar(&NewCalendar { audience, details }).await?.id)
 }
 
@@ -95,6 +120,7 @@ async fn plan(session: &Session, calendar: Uuid, plans: Plans) -> anyhow::Result
         let draft = read(session, monday + (7 * week).days(), text).await?;
         let reminders = if matches!(draft.when, When::Times { .. }) { vec![30] } else { vec![] };
         let people = draft.people.into_iter().map(|person| Participant { person, reply: Reply::Yes }).collect();
+        let icon = ICONS.iter().find(|(word, _)| draft.title.contains(word)).map(|(_, icon)| (*icon).into());
         let event = EventDetails {
             calendar,
             title: draft.title,
@@ -103,6 +129,7 @@ async fn plan(session: &Session, calendar: Uuid, plans: Plans) -> anyhow::Result
             location: draft.location,
             notes: String::new(),
             color: None,
+            icon,
             busy: true,
             status: EventStatus::Confirmed,
             reminders,

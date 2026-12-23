@@ -37,6 +37,7 @@ where
         .route("/calendar/read", post(read))
         .route("/calendar/preview", post(show_preview))
         .route("/calendar/special-days", get(list_special_days))
+        .route("/calendar/providers", get(providers))
         .route("/calendar/countries", get(countries))
         .route("/people/{id}/birthday", put(set_birthday))
 }
@@ -103,6 +104,10 @@ impl Place {
 
 async fn calendars(State(calendars): State<Calendars>, me: SignedIn) -> Result<Json<Vec<Calendar>>> {
     Ok(Json(calendars.calendars(viewer(&me)).await?))
+}
+
+async fn providers(State(calendars): State<Calendars>, me: SignedIn) -> Json<Vec<ProviderAbout>> {
+    Json(calendars.providers(viewer(&me)).await)
 }
 
 async fn add_calendar(

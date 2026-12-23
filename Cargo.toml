@@ -19,6 +19,7 @@ hub-tls = { path = "crates/hub-tls" }
 hub-postgres = { path = "crates/hub-postgres" }
 hub-vault = { path = "crates/hub-vault" }
 hub-icons = { path = "crates/hub-icons" }
+hub-emoji = { path = "crates/hub-emoji" }
 hub-home = { path = "crates/hub-home" }
 hub-blobs = { path = "crates/hub-blobs" }
 hub-live = { path = "crates/hub-live" }
@@ -67,6 +68,7 @@ data-encoding = "2.11.1"
 dirs = "7.0.0"
 flate2 = "1.1.11"
 embed-resource = "3"
+emojis = "0.9.1"
 file_icon_provider = "1.0.3"
 futures = "0.3.34"
 eventsource-stream = "0.2.3"
@@ -143,6 +145,7 @@ windows-collections = "0.3.2"
 zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
 zxcvbn = "3.1.2"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+zstd = "0.14.5"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

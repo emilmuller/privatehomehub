@@ -121,6 +121,7 @@ impl Hub {
         )
         .await?;
 
+        let calendar_providers = hub_calendar::Providers::new(vec![]);
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             safe: secrets.safe()?,
@@ -131,6 +132,7 @@ impl Hub {
             live: live.clone(),
             only_public_web: !config.allow_local_web,
             browser_folder: data.join("browser"),
+            calendar_providers: calendar_providers.clone(),
         })?;
         let messages = Messages::open(
             databases.messages.clone(),
@@ -161,7 +163,8 @@ impl Hub {
         )?;
 
         let internet = Internet::new(!config.allow_local_web)?;
-        let calendars = Calendars::new(databases.home.clone(), databases.private_homes.clone(), internet);
+        let calendars =
+            Calendars::new(databases.home.clone(), databases.private_homes.clone(), internet, calendar_providers);
 
         let app = App {
             gate: Gate::new(databases.vault.clone()),

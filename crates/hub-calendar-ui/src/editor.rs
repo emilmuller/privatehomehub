@@ -27,6 +27,7 @@ pub fn empty(calendar: Uuid, when: When) -> EventDetails {
         location: String::new(),
         notes: String::new(),
         color: None,
+        icon: None,
         busy: true,
         status: EventStatus::Confirmed,
         reminders,

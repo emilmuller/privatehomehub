@@ -33,6 +33,9 @@ pub struct CalendarDetails {
     pub description: String,
     /// Such as `#3F7AE0`. Apps adjust it to their light and dark looks.
     pub color: String,
+    /// One emoji, such as `⚽`, that stands for its events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(default)]
     pub content: CalendarContent,
 }
@@ -61,6 +64,13 @@ pub enum CalendarContent {
     /// A live view on other things the hub knows, such as birthdays. Named after the database view behind it, which
     /// the AI can create.
     Live { view: String },
+    /// Another part of the hub or a plugin fills it, such as `weather`. `options` are what somebody chose from
+    /// [`ProviderAbout::options`], by their ids.
+    Provided {
+        by: String,
+        #[serde(default)]
+        options: serde_json::Value,
+    },
 }
 
 impl CalendarContent {
@@ -296,6 +306,9 @@ pub struct EventDetails {
     /// Instead of the color of the calendar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// One emoji, instead of the icon of the calendar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// Whether it takes up the time of the people in it.
     #[serde(default = "yes")]
     pub busy: bool,
@@ -398,12 +411,81 @@ pub struct Occurrence {
     pub location: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// One emoji, instead of the icon of the calendar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Look::is_event")]
+    pub look: Look,
     pub busy: bool,
     pub status: EventStatus,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<Participant>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reminders: Vec<i32>,
+}
+
+/// How to draw something on the calendar.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Look {
+    /// A small mark next to the date, with its icon and its title, such as the weather.
+    Mark,
+    /// Photos, the best one first. `count` is how many there are in all.
+    Photos { photos: Vec<Uuid>, count: u32 },
+    /// With its name and time, like everything people add. Also for what an app does not know yet.
+    #[default]
+    #[serde(other)]
+    Event,
+}
+
+impl Look {
+    pub fn is_event(&self) -> bool {
+        *self == Self::Event
+    }
+}
+
+/// A part of the hub that can fill a calendar, and what there is to choose about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderAbout {
+    /// For [`CalendarContent::Provided`].
+    pub id: String,
+    /// Also the first name of a calendar with it.
+    pub name: String,
+    /// A few words, such as `The forecast for where you live`.
+    pub about: String,
+    /// One emoji, which a calendar with it begins with.
+    pub icon: String,
+    #[serde(default)]
+    pub options: Vec<ProviderOption>,
+}
+
+/// Something people can choose. Apps draw it by its kind, so that nobody has to write a form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub about: String,
+    #[serde(flatten)]
+    pub kind: OptionKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum OptionKind {
+    /// Stored as true or false.
+    Switch { default: bool },
+    /// One of some, stored as its id. Without a choice it is `any`, such as `Everybody`.
+    Choice { any: String, choices: Vec<OptionChoice> },
+    /// From a newer hub.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OptionChoice {
+    pub id: String,
+    pub name: String,
 }
 
 /// What to show between two days.
@@ -507,6 +589,9 @@ pub struct SpecialDay {
     pub tradition: String,
     /// One sentence for those who do not know it.
     pub about: String,
+    /// One emoji that people know it by, if there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     pub rule: DayRule,
     /// How many days it lasts.
     pub days: u8,

@@ -65,6 +65,8 @@ pub struct Setup {
     pub only_public_web: bool,
     /// Where the browser may leave its things while it runs. It is emptied.
     pub browser_folder: PathBuf,
+    /// The parts of the hub that fill calendars.
+    pub calendar_providers: hub_calendar::Providers,
 }
 
 /// What the work for all accounts has in common.
@@ -74,6 +76,7 @@ pub struct Shared {
     web: Web,
     browsers: Browsers,
     home: Space,
+    calendar_providers: hub_calendar::Providers,
     stopping: AtomicBool,
 }
 
@@ -117,6 +120,7 @@ impl Agents {
             web: Web::new(setup.only_public_web)?,
             browsers: Browsers::new(setup.browser_folder, setup.only_public_web),
             home: Space { home: setup.home, restore_points: setup.restore_points },
+            calendar_providers: setup.calendar_providers,
             stopping: AtomicBool::new(false),
         };
         Ok(Self(Arc::new(Inner {

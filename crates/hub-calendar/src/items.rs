@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use hub_dates::{Happening, expand};
 use hub_protocol::calendar::{
-    AgendaRequest, Audience, Calendar, CalendarContent, EditCalendar, EventDetails, Occurrence,
+    AgendaRequest, Audience, Calendar, CalendarContent, EditCalendar, EventDetails, Look, Occurrence,
 };
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use uuid::Uuid;
@@ -118,8 +118,12 @@ impl Shelf<'_> {
             time_zone: self.zone.iana_name().unwrap_or("UTC").to_owned(),
             calendars: vec![calendar.id],
         };
-        let found = agenda::agenda(&self.stores, &request).await?.occurrences;
-        Ok(found.into_iter().map(|day| Item::new(found_day(day))).collect())
+        // Without access to what is private, only what the whole family may see.
+        let user = self.private.then_some(self.viewer.user);
+        let found = agenda::agenda(&self.stores, user, &request).await?.occurrences;
+        // Programs can only show words.
+        let found = found.into_iter().filter(|day| !matches!(day.look, Look::Photos { .. }));
+        Ok(found.map(|day| Item::new(found_day(day))).collect())
     }
 
     pub async fn item(&self, calendar: &Calendar, name: &str) -> Result<Option<Item>> {
@@ -251,7 +255,13 @@ fn keep(row: &mut Row, stored: &Row) {
 }
 
 fn like(row: Row, other: &Row) -> Row {
-    Row { color: other.color.clone(), people: other.people.clone(), about: other.about.clone(), ..row }
+    Row {
+        color: other.color.clone(),
+        icon: other.icon.clone(),
+        people: other.people.clone(),
+        about: other.about.clone(),
+        ..row
+    }
 }
 
 /// Something out of a calendar that fills itself. It is the same event every time, so that programs do not see
@@ -267,6 +277,7 @@ fn found_day(day: Occurrence) -> Row {
             location: day.location,
             notes: String::new(),
             color: None,
+            icon: None,
             busy: false,
             status: day.status,
             reminders: vec![],

@@ -218,6 +218,7 @@ impl Reader<'_> {
             location: text_of(event, &ICalendarProperty::Location),
             notes: text_of(event, &ICalendarProperty::Description),
             color: None,
+            icon: None,
             busy: event.transparency() != Some(&ICalendarTransparency::Transparent),
             status,
             reminders: self.reminders(event),

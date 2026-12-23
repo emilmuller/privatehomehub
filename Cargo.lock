@@ -5506,6 +5506,7 @@ dependencies = [
  "calcard",
  "hub-dates",
  "hub-dav",
+ "hub-emoji",
  "hub-home",
  "hub-internet",
  "hub-postgres",
@@ -5670,6 +5671,14 @@ dependencies = [
  "tray-icon",
  "uuid",
  "zxcvbn",
+]
+
+[[package]]
+name = "hub-emoji"
+version = "0.1.0"
+dependencies = [
+ "emojis",
+ "zstd",
 ]
 
 [[package]]

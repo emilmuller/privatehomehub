@@ -75,6 +75,11 @@ impl Session {
         self.get(&here("/calendar/special-days")).await
     }
 
+    /// The parts of the hub that can fill a calendar, such as the weather.
+    pub async fn calendar_providers(&self) -> Result<Vec<ProviderAbout>, Error> {
+        self.get(&here("/calendar/providers")).await
+    }
+
     /// The countries whose public holidays the hub knows.
     pub async fn holiday_countries(&self) -> Result<Vec<Country>, Error> {
         self.get("/calendar/countries").await

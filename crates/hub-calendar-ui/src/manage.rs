@@ -40,6 +40,7 @@ pub struct CalendarEditor {
     /// The name was made up by the app and may change with what is picked.
     name_is_ours: bool,
     color: String,
+    icon: Option<String>,
     audience: Audience,
     content: CalendarContent,
     countries: Loaded<Vec<Country>>,
@@ -114,6 +115,7 @@ impl CalendarEditor {
             name_is_ours: existing.is_none(),
             audience: existing.as_ref().map_or(Audience::Family, |calendar| calendar.audience),
             color: details.as_ref().map_or(free.unwrap_or(&COLORS[0]).to_string(), |details| details.color.clone()),
+            icon: details.as_ref().and_then(|details| details.icon.clone()),
             content: details.map_or(CalendarContent::Events, |details| details.content),
             known,
             existing,
@@ -180,7 +182,13 @@ impl CalendarEditor {
             return;
         }
         let description = self.existing.as_ref().map(|c| c.details.description.clone()).unwrap_or_default();
-        let details = CalendarDetails { name, description, color: self.color.clone(), content: self.content.clone() };
+        let details = CalendarDetails {
+            name,
+            description,
+            color: self.color.clone(),
+            icon: self.icon.clone(),
+            content: self.content.clone(),
+        };
         let session = Account::session(cx);
         let (audience, existing) = (self.audience, self.existing.as_ref().map(|c| (c.id, c.version)));
         let call = async move {
@@ -302,6 +310,7 @@ impl CalendarEditor {
             CalendarContent::Combined { .. } => 2,
             CalendarContent::Holidays { .. } => 3,
             CalendarContent::SpecialDays { .. } => 4,
+            CalendarContent::Provided { .. } => 5,
         };
         let cards = KINDS.iter().enumerate().map(|(index, (name, about, icon))| {
             let picked = index == current;
@@ -391,7 +400,7 @@ impl CalendarEditor {
     fn content(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let search = self.search.read(cx).value().to_string();
         match &self.content {
-            CalendarContent::Events => None,
+            CalendarContent::Events | CalendarContent::Provided { .. } => None,
             CalendarContent::Followed { .. } => Some(self.followed(cx)),
             CalendarContent::Live { view } => (view == "calendar_birthdays").then(|| self.birthdays(cx)),
             CalendarContent::Combined { calendars } => {
