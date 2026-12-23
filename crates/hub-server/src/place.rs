@@ -124,6 +124,9 @@ struct Geometry {
 
 #[derive(Deserialize)]
 struct Properties {
+    /// Such as `house`, `street`, `city` or `state`.
+    #[serde(rename = "type")]
+    kind: Option<String>,
     name: Option<String>,
     street: Option<String>,
     housenumber: Option<String>,
@@ -136,7 +139,24 @@ struct Properties {
 }
 
 impl Found {
-    fn locations(self) -> Vec<Location> {
+    /// Puts regions behind a town of the same name. The point of a region is somewhere in the middle of it, which can be
+    /// a mountain, while people who write `Las Palmas` mean the town.
+    fn towns_first(&mut self) {
+        let is = |feature: &Feature, kinds: &[&str]| {
+            feature.properties.kind.as_deref().is_some_and(|kind| kinds.contains(&kind))
+        };
+        let name = |feature: &Feature| feature.properties.name.as_deref().unwrap_or_default().to_lowercase();
+        let country = |feature: &Feature| feature.properties.countrycode.clone();
+        let towns: Vec<_> =
+            self.features.iter().filter(|it| is(it, &["city"])).map(|town| (name(town), country(town))).collect();
+        self.features.sort_by_key(|region| {
+            is(region, &["county", "state"])
+                && towns.iter().any(|(town, there)| town.contains(&name(region)) && *there == country(region))
+        });
+    }
+
+    fn locations(mut self) -> Vec<Location> {
+        self.towns_first();
         let mut locations: Vec<Location> = Vec::new();
         for Feature { geometry: Geometry { coordinates: [longitude, latitude] }, properties } in self.features {
             let country = properties.countrycode.as_deref().and_then(country_code);
@@ -181,6 +201,24 @@ impl Properties {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_town_comes_before_the_region_around_it() {
+        let found = |places: &[(&str, &str, &str)]| {
+            let feature = |(name, kind, country): &(&str, &str, &str)| {
+                serde_json::json!({ "geometry": { "coordinates": [0.0, 0.0] },
+                    "properties": { "name": name, "type": kind, "countrycode": country } })
+            };
+            let features: Vec<_> = places.iter().map(feature).collect();
+            let found: Found = serde_json::from_value(serde_json::json!({ "features": features })).unwrap();
+            found.locations().into_iter().map(|place| place.address).collect::<Vec<_>>()
+        };
+        let places = [("Las Palmas", "county", "ES"), ("Las Palmas de Gran Canaria", "city", "ES")];
+        assert_eq!(found(&places), ["Las Palmas de Gran Canaria", "Las Palmas"]);
+        // Somewhere else, a town with the name changes nothing.
+        let places = [("Troms", "county", "NO"), ("Troms", "city", "US"), ("Tromsø", "city", "NO")];
+        assert_eq!(found(&places)[0], "Troms");
+    }
 
     #[test]
     fn addresses_look_the_way_people_write_them_there() {

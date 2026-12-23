@@ -206,7 +206,8 @@ fn read_symbol(code: &str) -> Option<(Conditions, bool)> {
         "snow" => Sky::Snow,
         _ => return None,
     };
-    Some((Conditions { kind, strength, showers, thunder }, light == "night"))
+    // The sun does not rise at all in the polar twilight, so none should be drawn.
+    Some((Conditions { kind, strength, showers, thunder }, light != "day"))
 }
 
 /// How long to wait when the service does not say, or says something odd.
@@ -234,7 +235,7 @@ mod tests {
         {
             for light in ["", "_day", "_night", "_polartwilight"] {
                 let (sky, night) = read_symbol(&format!("{name}{light}")).expect(name);
-                assert_eq!(night, light == "_night");
+                assert_eq!(night, matches!(light, "_night" | "_polartwilight"));
                 assert_eq!(sky.thunder, name.ends_with("thunder"), "{name}");
                 assert_eq!(sky.showers, name.contains("showers"), "{name}");
                 assert_eq!(sky.strength == Strength::Light, name.starts_with("light"), "{name}");
