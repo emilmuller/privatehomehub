@@ -66,6 +66,14 @@ pub struct HomePeople(Vec<Person>);
 impl Global for HomePeople {}
 
 impl HomePeople {
+    pub fn name(person: Uuid, cx: &App) -> Option<&str> {
+        cx.global::<Self>().0.iter().find(|other| other.id == person).map(|person| person.name.as_str())
+    }
+
+    pub fn all(cx: &App) -> &[Person] {
+        &cx.global::<Self>().0
+    }
+
     /// Whoever goes by this name at home, for what the AI writes about the family. Nobody when it can be several.
     ///
     /// Everything else knows people by their id, because somebody in another home may have the same name.

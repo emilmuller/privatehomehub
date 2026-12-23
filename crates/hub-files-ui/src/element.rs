@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, Context, Entity, FontWeight, Role, SharedString, Window, black, div, px, relative, white,
+    AnyElement, AnyView, App, Context, Entity, FontWeight, Role, SharedString, Window, black, div, px, relative, white,
 };
 use hub_app::{Loaded, show, words};
 use hub_client::{
@@ -41,7 +41,16 @@ pub fn element(part: &Part, _: &mut Window, cx: &mut Context<Live>) -> Option<An
     }))
 }
 
-struct Shown {
+/// The newest photos that somebody is in.
+pub fn photos_of(person: Uuid, cx: &mut App) -> Entity<Shown> {
+    cx.new(|cx| {
+        let fetch = move |session: Session| async move { session.photos_of(person, 0).await };
+        Loaded::follow(cx, &["files"], |this: &mut Shown| &mut this.files, fetch);
+        Shown { title: None, is_photos: true, files: Loaded::Loading, pictures: follow(cx) }
+    })
+}
+
+pub struct Shown {
     title: Option<SharedString>,
     is_photos: bool,
     files: Loaded<Vec<File>>,

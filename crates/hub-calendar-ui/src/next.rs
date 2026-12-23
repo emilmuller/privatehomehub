@@ -49,10 +49,10 @@ pub struct Next {
     _clock: Task<()>,
 }
 
-struct Known {
-    occurrences: Vec<Occurrence>,
-    calendars: Vec<Calendar>,
-    people: Vec<Person>,
+pub(crate) struct Known {
+    pub occurrences: Vec<Occurrence>,
+    pub calendars: Vec<Calendar>,
+    pub people: Vec<Person>,
 }
 
 impl Next {
@@ -108,8 +108,8 @@ impl Next {
     }
 }
 
-struct Found {
-    occurrence: Occurrence,
+pub(crate) struct Found {
+    pub occurrence: Occurrence,
     color: String,
     icon: Option<String>,
     people: Vec<Person>,
@@ -129,13 +129,46 @@ fn find(known: &Known, now: Timestamp) -> Vec<Found> {
     found.into_iter().map(|occurrence| details(known, occurrence.clone())).collect()
 }
 
-fn details(known: &Known, occurrence: Occurrence) -> Found {
+pub(crate) fn details(known: &Known, occurrence: Occurrence) -> Found {
     let calendar = known.calendars.iter().find(|calendar| calendar.id == occurrence.calendar);
     let color = occurrence.color.clone().or_else(|| Some(calendar?.details.color.clone()));
     let icon = occurrence.icon.clone().or_else(|| calendar?.details.icon.clone());
     let person = |who: &Participant| known.people.iter().find(|person| person.id == who.person).cloned();
     let people = occurrence.people.iter().filter_map(person).collect();
     Found { color: color.unwrap_or_default(), icon, people, occurrence }
+}
+
+/// One thing that is on. A click on it goes to the calendar.
+pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime, cx: &App) -> Tile {
+    let style = cx.style();
+    let c = &style.colors;
+    let go = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(CALENDAR.id, cx);
+    let Found { occurrence, color, icon, people } = found;
+    let when = words::capital(&when(&occurrence, now.timestamp(), now.time_zone()));
+    let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(px(22.));
+    let faces: Vec<_> = people.iter().take(4).map(face).collect();
+    Tile::new(("next", index), format!("{}. {when}", occurrence.title), go).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(div().flex_none().w(px(4.)).h(px(36.)).rounded_full().bg(Tint::of(&color, &style).solid))
+            .children(icon.map(|icon| Picture::new(&icon).size(px(24.))))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_body(&style)
+                            .when(strong, |this| this.font_weight(FontWeight::SEMIBOLD))
+                            .truncate()
+                            .child(occurrence.title.clone()),
+                    )
+                    .child(div().text_body(&style).text_color(c.text_secondary).truncate().child(when)),
+            )
+            .child(div().flex().flex_none().gap(px(3.)).children(faces)),
+    )
 }
 
 impl Render for Next {
@@ -150,33 +183,7 @@ impl Render for Next {
             .into_iter()
             .flatten()
             .enumerate()
-            .map(|(index, Found { occurrence, color, icon, people })| {
-                let when = words::capital(&when(&occurrence, now.timestamp(), now.time_zone()));
-                let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(px(22.));
-                let faces: Vec<_> = people.iter().take(4).map(face).collect();
-                Tile::new(("next", index), format!("{}. {when}", occurrence.title), go).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(div().flex_none().w(px(4.)).h(px(36.)).rounded_full().bg(Tint::of(&color, &style).solid))
-                        .children(icon.map(|icon| Picture::new(&icon).size(px(24.))))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .text_body(&style)
-                                        .when(index == 0, |this| this.font_weight(FontWeight::SEMIBOLD))
-                                        .truncate()
-                                        .child(occurrence.title.clone()),
-                                )
-                                .child(div().text_body(&style).text_color(c.text_secondary).truncate().child(when)),
-                        )
-                        .child(div().flex().flex_none().gap(px(3.)).children(faces)),
-                )
-            })
+            .map(|(index, found)| line(index, index == 0, found, &now, cx))
             .collect();
         glance("Next", cx).children(lines).when(is_free, |this| {
             this.child(

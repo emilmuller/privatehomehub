@@ -11,15 +11,13 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Field, Icon, IconChoice, Kind, Notice, Picture, StyledText, Tone, close_dialog,
     dialog_buttons, dialog_content, open_dialog, region,
 };
-use jiff::{
-    ToSpan,
-    civil::{Date, Time},
-};
+use jiff::civil::Date;
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
     page::Known,
+    person::set_birthday,
     provided::{Choices, Chosen},
     special,
     tint::{COLORS, Tint},
@@ -296,24 +294,7 @@ impl CalendarEditor {
             cx.notify();
             return;
         };
-        let today = self.known.today;
-        let typed = ReadText {
-            text,
-            now: today.to_datetime(Time::midnight()),
-            time_zone: hub_client::time_zone(),
-            clock_24: true,
-        };
-        let session = Account::session(cx);
-        let call = async move {
-            let draft = session.read_event(&typed).await?;
-            // Whatever was not understood is still in the title.
-            let day = Some(draft.when.start().date()).filter(|_| draft.title.is_empty());
-            let day = day.and_then(|day| born(day, today));
-            if day.is_some() {
-                session.set_birthday(person.id, day).await?;
-            }
-            Ok(day)
-        };
+        let call = set_birthday(Account::session(cx), person.id, text);
         let done = |this: &mut Self, day: Option<Date>, window: &mut Window, cx: &mut Context<Self>| {
             if day.is_none() {
                 this.trouble = Some("Write the whole date, with the year, such as 3 May 2014.".into());
@@ -825,12 +806,6 @@ impl Render for CalendarEditor {
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(self.buttons(cx))
     }
-}
-
-/// Somebody writes `85`, and it is understood as a year to come.
-fn born(day: Date, today: Date) -> Option<Date> {
-    let day = if day.year() > today.year() + 1 { day.checked_sub(100.years()).ok()? } else { day };
-    (day <= today).then_some(day)
 }
 
 /// The flag of a country with these two letters.
