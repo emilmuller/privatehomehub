@@ -13,7 +13,7 @@ use axum::{
     routing::{get, post, put},
 };
 use hub_protocol::{
-    Album, ChangeFile, Comment, Face, FaceChoice, File, FileDetails, Found, NewAlbum, NewComment, NewFolder, NewTag,
+    Album, ChangeFile, Comment, Face, File, FileDetails, Found, InPhotos, NewAlbum, NewComment, NewFolder, NewTag,
     NewUpload, PreviewSize, Role, Space, Tag, UploadState, WallPhoto,
 };
 use hub_web::{ApiError, Gate, SignedIn};
@@ -49,7 +49,7 @@ where
         .route("/files/{id}/tags", get(tags).post(add_tag))
         .route("/files/{id}/tags/{tag}", axum::routing::delete(remove_tag))
         .route("/files/{id}/faces", get(faces))
-        .route("/people/faces", get(face_choices))
+        .route("/photos/people", get(people_in_photos))
         .route("/people/{id}/face", put(recognise).delete(forget_face))
         .route("/folders", post(create_folder))
         .route("/photos", get(photos))
@@ -335,8 +335,8 @@ async fn faces(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Vec<Face>> {
     Ok(Json(files.faces(&me, id).await?))
 }
 
-async fn face_choices(As(files, me): As) -> Reply<Vec<FaceChoice>> {
-    Ok(Json(files.face_choices(&me).await?))
+async fn people_in_photos(As(files, me): As) -> Reply<Vec<InPhotos>> {
+    Ok(Json(files.people_in_photos(&me).await?))
 }
 
 async fn recognise(As(files, me): As, Path(person): Path<Uuid>) -> Result<StatusCode, ApiError> {

@@ -1,23 +1,30 @@
-use std::{collections::HashMap, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, Pixels, Role,
-    ScrollEvent, ScrollHandle, SharedString, Task, Window, div, point, px, size, white,
+    AnyElement, App, Bounds, ClickEvent, Context, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton,
+    Pixels, Role, ScrollEvent, ScrollHandle, SharedString, Task, Window, div, point, px, size, white,
 };
 use hub_app::{Account, Loaded, Section, failure, on_change, online};
 use hub_client::{
     Error, Session,
-    protocol::{Album, ChangeFile, Destination, NewTag, Person, PersonSummary, Space, WallPhoto},
+    protocol::{Album, ChangeFile, Destination, Guess, InPhotos, NewTag, Person, PersonSummary, Space, WallPhoto},
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, progress_ring};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, progress_ring, switch,
+};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
     chosen::{Chosen, bar, each},
-    cover::{follow, photo, shade},
+    cover::{follow, photo, portrait as portrait_of, shade},
     motion::{Rise, mix},
     pick,
     pictures::Pictures,
@@ -62,8 +69,8 @@ struct Card {
 #[derive(Default)]
 struct Everybody {
     people: Vec<PersonSummary>,
-    /// The newest photo of each, as their cover.
-    faces: HashMap<Uuid, Uuid>,
+    /// How they look in photos, and where.
+    known: HashMap<Uuid, InPhotos>,
 }
 
 pub struct Photos {
@@ -85,6 +92,8 @@ pub struct Photos {
     scroll: ScrollHandle,
     dragging_rail: bool,
     chosen: Chosen,
+    /// Guesses that somebody has just said something about.
+    answered: HashSet<Uuid>,
     viewer: Option<Entity<Viewer>>,
     search: Entity<InputState>,
     searching: Option<Task<()>>,
@@ -124,6 +133,7 @@ impl Photos {
             scroll: ScrollHandle::new(),
             dragging_rail: false,
             chosen: Chosen::default(),
+            answered: HashSet::new(),
             viewer: None,
             search,
             searching: None,
@@ -522,6 +532,7 @@ impl Photos {
                         .child(div().text_subtitle(&style).child(title))
                         .child(div().text_caption(&style).child(text)),
                 )
+                .children(self.recognition(cx).map(|it| div().flex_1().flex().justify_end().child(it)))
                 .when(unseen, |this| {
                     this.child(div().flex_1()).child(
                         div()
@@ -531,6 +542,23 @@ impl Photos {
                 })
                 .into_any_element(),
         )
+    }
+
+    /// Whether the person whose photos these are is recognised, and the switch for it if it is up to whoever is here.
+    fn recognition(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Showing::Person(id) = self.showing else { return None };
+        let known = self.known(id)?;
+        if !known.may_decide {
+            let words = known.recognised.then_some("Your hub finds them in new photos");
+            return words.map(|words| div().text_caption(&cx.style()).child(words).into_any_element());
+        }
+        let this = cx.entity().downgrade();
+        let me = cx.global::<Account>().me.person.id == id;
+        let label = if me { "Find me in new photos" } else { "Find them in new photos" };
+        let on_change = move |yes, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.recognise(id, yes, cx));
+        };
+        Some(switch("recognise", label, known.recognised, cx, on_change).into_any_element())
     }
 
     /// The days the shown photos are from.
@@ -878,35 +906,23 @@ impl Photos {
 
     fn everybody(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let wall = self.wall.ready().cloned().unwrap_or_default();
         let people: Vec<_> = self.people.ready().into_iter().flat_map(|all| &all.people).cloned().collect();
         let people: Vec<AnyElement> = people
             .into_iter()
             .map(|person| {
                 let id = person.person.id;
-                let cover = self
-                    .people
-                    .ready()
-                    .and_then(|all| all.faces.get(&id))
-                    .and_then(|face| wall.iter().find(|photo| photo.id == *face));
+                let portrait = self.known(id).and_then(|known| known.portrait);
                 let ring = px(148.);
-                let portrait = match cover {
-                    Some(cover) => div()
-                        .relative()
-                        .size(ring)
-                        .child(photo(cover, false, ring / 2., 1., &self.pictures, window, cx))
-                        .child(
-                            div()
-                                .absolute()
-                                .right_0()
-                                .bottom_0()
-                                .rounded_full()
-                                .border_4()
-                                .border_color(style.colors.flyout)
-                                .child(Avatar::new(person.person.name.clone()).size(px(44.))),
-                        ),
+                let portrait = match portrait.and_then(|it| Some((self.photo(it.file)?, it.face))) {
+                    Some((of, Some(face))) => {
+                        div().relative().size(ring).child(portrait_of(of, face, ring / 2., &self.pictures, window, cx))
+                    }
+                    Some((of, None)) => {
+                        div().relative().size(ring).child(photo(of, false, ring / 2., 1., &self.pictures, window, cx))
+                    }
                     None => div().child(Avatar::new(person.person.name.clone()).size(ring)),
                 };
+                let count = self.known(id).map_or(0, |known| known.count);
                 div()
                     .id(id)
                     .role(Role::Button)
@@ -922,11 +938,176 @@ impl Photos {
                     .active(|this| this.bg(style.colors.subtle_pressed))
                     .on_click(cx.listener(move |this, _, window, cx| this.go(Showing::Person(id), window, cx)))
                     .child(portrait)
-                    .child(div().text_strong(&style).child(person.person.name))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .child(div().text_strong(&style).child(person.person.name))
+                            .child(div().text_caption(&style).child(photos(count))),
+                    )
                     .into_any_element()
             })
             .collect();
-        div().flex().flex_wrap().gap(px(12.)).px(px(EDGE - 18.)).pb(px(48.)).children(people).into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(26.))
+            .pb(px(48.))
+            .children(self.questions(window, cx))
+            .children(self.invitation(cx))
+            .child(div().flex().flex_wrap().gap(px(12.)).px(px(EDGE - 18.)).children(people))
+            .into_any_element()
+    }
+
+    fn known(&self, person: Uuid) -> Option<&InPhotos> {
+        self.people.ready()?.known.get(&person)
+    }
+
+    fn photo(&self, id: Uuid) -> Option<&WallPhoto> {
+        self.wall.ready()?.iter().find(|photo| photo.id == id)
+    }
+
+    /// Faces that the hub thinks it knows, side by side, to say yes or no to.
+    fn questions(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        const SIDE: f32 = 148.;
+        let style = cx.style();
+        let c = style.colors.clone();
+        let everybody = self.people.ready()?;
+        let open = everybody.people.iter().flat_map(|person| {
+            let guesses = everybody.known.get(&person.person.id).into_iter().flat_map(|known| &known.guesses);
+            guesses.map(|guess| (person.person.clone(), *guess))
+        });
+        let open: Vec<(Person, Guess)> = open.filter(|(_, guess)| !self.answered.contains(&guess.tag)).collect();
+        if open.is_empty() {
+            return None;
+        }
+        let cards = open.iter().filter_map(|(person, guess)| {
+            let of = self.photo(guess.file)?;
+            let first = person.name.split_whitespace().next().unwrap_or(&person.name);
+            let (yes, no) = ((person.clone(), *guess), (person.clone(), *guess));
+            let answer = |id: &'static str, icon: Icon, name: String| {
+                div()
+                    .id((ElementId::from(guess.tag), id))
+                    .role(Role::Button)
+                    .aria_label(name)
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .h(px(36.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .child(icon.size(px(16.)))
+            };
+            let face = portrait_of(of, guess.face, px(15.), &self.pictures, window, cx);
+            let card = div()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .gap(px(10.))
+                .p(px(8.))
+                .rounded(px(22.))
+                .bg(c.control)
+                .border_1()
+                .border_color(c.card_border)
+                .child(div().relative().size(px(SIDE)).child(face))
+                .child(div().text_strong(&style).text_center().max_w(px(SIDE)).truncate().child(format!("{first}?")))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .child(
+                            answer("no", Icon::Close, format!("This is not {}", person.name))
+                                .bg(c.control)
+                                .hover(|this| this.bg(c.control_hover))
+                                .on_click(cx.listener(move |this, _, _, cx| this.answer(&no, false, cx))),
+                        )
+                        .child(
+                            answer("yes", Icon::Check, format!("This is {}", person.name))
+                                .bg(c.accent)
+                                .text_color(c.on_accent)
+                                .hover(|this| this.opacity(0.88))
+                                .on_click(cx.listener(move |this, _, _, cx| this.answer(&yes, true, cx))),
+                        ),
+                );
+            Some(card.into_any_element())
+        });
+        let cards: Vec<AnyElement> = cards.take(24).collect();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .child(
+                    div().px(px(EDGE)).child(div().text_subtitle(&style).child("Is it them?")).child(
+                        div().text_caption(&style).child("Every answer helps your hub to be right the next time."),
+                    ),
+                )
+                .child(div().id("questions").flex().gap(px(12.)).px(px(EDGE)).overflow_x_scroll().children(cards))
+                .into_any_element(),
+        )
+    }
+
+    fn answer(&mut self, (person, guess): &(Person, Guess), yes: bool, cx: &mut Context<Self>) {
+        // It leaves at once. The hub is told in the meantime.
+        self.answered.insert(guess.tag);
+        let (session, guess) = (Account::session(cx), *guess);
+        let tag = NewTag { person: person.id, home: None, name: person.name.clone(), face: Some(guess.face) };
+        let answer = online(cx, async move {
+            if yes {
+                session.add_tag(guess.file, &tag).await.map(drop)
+            } else {
+                session.remove_tag(guess.file, guess.tag).await
+            }
+        });
+        self.finish(answer, cx);
+    }
+
+    /// Asks whoever is here whether they want to be recognised, until they do.
+    fn invitation(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let style = cx.style();
+        let c = style.colors.clone();
+        let me = cx.global::<Account>().me.person.id;
+        self.known(me).filter(|known| !known.recognised)?;
+        let words = "It learns your face from photos in which somebody says that it is you. What it learns stays at \
+                     home, and is gone as soon as you change your mind.";
+        let yes = Button::new("recognise-me", "Yes, find me")
+            .primary()
+            .on_click(cx.listener(move |this, _, _, cx| this.recognise(me, true, cx)));
+        Some(
+            div()
+                .mx(px(EDGE))
+                .flex()
+                .items_center()
+                .gap(px(18.))
+                .p(px(20.))
+                .rounded(px(20.))
+                .bg(c.glow)
+                .border_1()
+                .border_color(c.glow_border)
+                .child(Icon::Person.size(px(26.)).text_color(c.accent_text))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_strong(&style).child("Shall your hub find you in new photos?"))
+                        .child(div().text_body(&style).text_color(c.text_secondary).child(words)),
+                )
+                .child(yes)
+                .into_any_element(),
+        )
+    }
+
+    fn recognise(&mut self, person: Uuid, yes: bool, cx: &mut Context<Self>) {
+        if let Loaded::Ready(all) = &mut self.people
+            && let Some(known) = all.known.get_mut(&person)
+        {
+            known.recognised = yes;
+        }
+        let session = Account::session(cx);
+        let answer = online(cx, async move { session.recognise(person, yes).await });
+        self.finish(answer, cx);
     }
 }
 
@@ -947,16 +1128,9 @@ async fn albums(session: Session) -> Result<Vec<Album>, Error> {
     session.albums().await
 }
 
-/// Everybody, with the newest photo of each.
 async fn everybody(session: Session) -> Result<Everybody, Error> {
-    let people = session.people().await?;
-    let mut faces = HashMap::new();
-    for person in &people {
-        if let Some(photo) = session.photos_of(person.person.id, 0).await?.first() {
-            faces.insert(person.person.id, photo.id);
-        }
-    }
-    Ok(Everybody { people, faces })
+    let (people, known) = tokio::try_join!(session.people(), session.people_in_photos())?;
+    Ok(Everybody { people, known: known.into_iter().map(|it| (it.person, it)).collect() })
 }
 
 /// What was there before stays when something goes wrong.

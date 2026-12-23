@@ -18,29 +18,34 @@ pub const FLOATING_SHADOW: Pixels = px(14.);
 /// Glass in a small window of its own. The shadow stays close to it, because the window has to be that much larger, and
 /// takes the clicks there.
 pub fn floating_glass(radius: Pixels) -> impl IntoElement {
-    let deep = |color| BoxShadow::new(px(0.), px(5.), color).blur_radius(px(12.)).spread_radius(px(-3.));
-    sheet(radius, 0., deep)
+    // A blur reaches three times as far as its radius.
+    sheet(radius, 0., |color| {
+        [
+            BoxShadow::new(px(0.), px(3.), color).blur_radius(px(4.5)).spread_radius(px(-2.5)),
+            BoxShadow::new(px(0.), px(1.), color.opacity(0.35)).blur_radius(px(3.)),
+        ]
+    })
 }
 
 /// Glass with lamplight behind it: none at 0, and as much as something selected has at 1.
 pub(crate) fn glow_through(radius: Pixels, light: f32) -> impl IntoElement {
     let lift = px(18. + 6. * light);
-    let deep = move |color| BoxShadow::new(px(0.), lift, color).blur_radius(px(20.)).spread_radius(px(-14.));
-    sheet(radius, light, deep)
+    sheet(radius, light, move |color| {
+        [
+            BoxShadow::new(px(0.), lift, color).blur_radius(px(20.)).spread_radius(px(-14.)),
+            BoxShadow::new(px(0.), px(2.), color.opacity(0.35)).blur_radius(px(5.)),
+        ]
+    })
 }
 
-fn sheet(radius: Pixels, light: f32, deep: impl Fn(Hsla) -> BoxShadow + 'static) -> impl IntoElement {
+fn sheet(radius: Pixels, light: f32, shadows: impl Fn(Hsla) -> [BoxShadow; 2] + 'static) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, (), window, cx| {
             let style = cx.style();
             let c = &style.colors;
             let radii = Corners::all(radius);
-            window.paint_drop_shadows(
-                bounds,
-                radii,
-                &[deep(c.card_shadow), BoxShadow::new(px(0.), px(2.), c.card_shadow.opacity(0.35)).blur_radius(px(5.))],
-            );
+            window.paint_drop_shadows(bounds, radii, &shadows(c.card_shadow));
             behind(bounds, radii, &style, window, cx);
             let border = crate::motion::blend(c.card_border, c.glow_border, light);
             window.paint_quad(quad(bounds, radii, c.card, px(1.), border, BorderStyle::Solid));

@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Corners, Entity, Hsla, ObjectFit, Pixels, RenderImage, Window, black, canvas,
-    div, linear_color_stop, linear_gradient, point, size, transparent_black,
+    AnyElement, App, Bounds, Context, Corners, DevicePixels, Entity, Hsla, ObjectFit, Pixels, RenderImage, Size,
+    Window, black, canvas, div, linear_color_stop, linear_gradient, point, px, size, transparent_black,
 };
-use hub_client::protocol::{PreviewSize, WallPhoto};
+use hub_client::protocol::{Face, PreviewSize, WallPhoto};
 
 use crate::{motion::mix, pictures::Pictures};
 
@@ -22,6 +22,32 @@ pub fn photo(
     pictures: &Entity<Pictures>,
     window: &mut Window,
     cx: &mut App,
+) -> AnyElement {
+    layers(photo, large, pictures, window, cx, |image| filling(image, radius, zoom))
+}
+
+/// The same, but close to a face in it.
+pub fn portrait(
+    photo: &WallPhoto,
+    face: Face,
+    radius: Pixels,
+    pictures: &Entity<Pictures>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    // In the small preview, a small face would be a handful of pixels.
+    layers(photo, face.width.max(face.height) < 0.4, pictures, window, cx, |image| {
+        framed(image, radius, move |frame, size| close_to(face, frame, size))
+    })
+}
+
+fn layers(
+    photo: &WallPhoto,
+    large: bool,
+    pictures: &Entity<Pictures>,
+    window: &mut Window,
+    cx: &mut App,
+    place: impl Fn(Arc<RenderImage>) -> gpui_kit::Div,
 ) -> AnyElement {
     let (id, glimpse) = (photo.id, photo.glimpse.as_ref());
     let sizes: &[PreviewSize] = match (glimpse, large) {
@@ -48,22 +74,45 @@ pub fn photo(
     div()
         .absolute()
         .inset_0()
-        .children(layers.into_iter().rev().map(|(image, share)| filling(image, radius, zoom).opacity(share)))
+        .children(layers.into_iter().rev().map(|(image, share)| place(image).opacity(share)))
         .into_any_element()
 }
 
 /// Covers its frame with an image, cutting off what sticks out.
 pub fn filling(image: Arc<RenderImage>, radius: Pixels, zoom: f32) -> gpui_kit::Div {
+    framed(image, radius, move |frame, size| grown(ObjectFit::Cover.get_bounds(frame, size), zoom))
+}
+
+/// `place` says where all of the image goes. Only what is inside of the frame is drawn.
+fn framed(
+    image: Arc<RenderImage>,
+    radius: Pixels,
+    place: impl Fn(Bounds<Pixels>, Size<DevicePixels>) -> Bounds<Pixels> + 'static,
+) -> gpui_kit::Div {
     div().absolute().inset_0().child(
         canvas(
             |_, _, _| {},
             move |frame, _, window, _| {
-                let all = ObjectFit::Cover.get_bounds(frame, image.size(0));
-                let _ = window.paint_image(frame, grown(all, zoom), Corners::all(radius), image, 0, false);
+                let all = place(frame, image.size(0));
+                let _ = window.paint_image(frame, all, Corners::all(radius), image, 0, false);
             },
         )
         .size_full(),
     )
+}
+
+/// Where an image goes so that a face in it is in the middle of the frame, with some room around it.
+fn close_to(face: Face, frame: Bounds<Pixels>, image: Size<DevicePixels>) -> Bounds<Pixels> {
+    let (width, height) = (image.width.0 as f32, image.height.0 as f32);
+    let side = (face.width * width).max(face.height * height) * 1.6;
+    let (across, down) = (frame.size.width.as_f32(), frame.size.height.as_f32());
+    let scale = (across.max(down) / side).max(across / width).max(down / height);
+    let all = size(px(width * scale), px(height * scale));
+    // Never so far to a side that the frame would be empty there.
+    let start = |middle: f32, all: Pixels, frame: Pixels| (frame / 2. - all * middle).clamp(frame - all, px(0.));
+    let left = start(face.x + face.width / 2., all.width, frame.size.width);
+    let top = start(face.y + face.height / 2., all.height, frame.size.height);
+    Bounds::new(frame.origin + point(left, top), all)
 }
 
 fn grown(bounds: Bounds<Pixels>, by: f32) -> Bounds<Pixels> {
@@ -93,7 +142,7 @@ pub fn follow<V: 'static>(cx: &mut Context<V>) -> Entity<Pictures> {
 
 /// Between two places on the window.
 pub fn between(from: Bounds<Pixels>, to: Bounds<Pixels>, share: f32) -> Bounds<Pixels> {
-    let mix = |from: Pixels, to: Pixels| gpui_kit::px(mix(from.as_f32(), to.as_f32(), share));
+    let mix = |from: Pixels, to: Pixels| px(mix(from.as_f32(), to.as_f32(), share));
     Bounds::new(
         point(mix(from.origin.x, to.origin.x), mix(from.origin.y, to.origin.y)),
         size(mix(from.size.width, to.size.width), mix(from.size.height, to.size.height)),

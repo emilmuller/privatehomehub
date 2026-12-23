@@ -9,7 +9,7 @@ use futures::StreamExt;
 use hub_client::{
     Session,
     protocol::{
-        ChangeFile, Changed, Destination, Face, FaceChoice, FileKind, NewAlbum, NewFolder, NewTag, Person, PreviewSize,
+        ChangeFile, Changed, Destination, Face, FileKind, InPhotos, NewAlbum, NewFolder, NewTag, Person, PreviewSize,
         ProblemCode, Space,
     },
 };
@@ -338,8 +338,8 @@ async fn recognising_those_who_want_it() {
     // Everybody decides for themselves, and the owner for a child.
     assert_eq!(refusal(emil.recognise(annas_person.id, true).await.unwrap_err()), ProblemCode::NotAllowed);
     assert_eq!(refusal(anna.recognise(child.id, true).await.unwrap_err()), ProblemCode::NotAllowed);
-    let choice = |all: Vec<FaceChoice>, id| all.into_iter().find(|it| it.person == id).unwrap();
-    let before = choice(anna.face_choices().await.unwrap(), annas_person.id);
+    let choice = |all: Vec<InPhotos>, id| all.into_iter().find(|it| it.person == id).unwrap();
+    let before = choice(anna.people_in_photos().await.unwrap(), annas_person.id);
     assert_eq!((before.recognised, before.may_decide), (false, true));
 
     let tag = |person: &Person, face| NewTag { person: person.id, home: None, name: person.name.clone(), face };
@@ -357,6 +357,8 @@ async fn recognising_those_who_want_it() {
     settled().await;
     assert_eq!(guesses(second).await, [annas_person.id]);
     assert!(guesses(group).await.is_empty() && guesses(secret).await.is_empty());
+    let known = choice(anna.people_in_photos().await.unwrap(), annas_person.id);
+    assert_eq!((known.count, known.portrait.unwrap().file, known.guesses[0].file), (2, first, second));
     // It found out where the face is that somebody only gave a name.
     assert!(anna.tags(first).await.unwrap()[0].tag.face.is_some());
 
