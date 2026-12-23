@@ -46,6 +46,12 @@ pub struct AllowWeather {
     pub allowed: bool,
 }
 
+/// Whether the hub starts whenever its user signs in to the computer it runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartByItself {
+    pub on: bool,
+}
+
 /// Another name for the whole hub.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewHubName {

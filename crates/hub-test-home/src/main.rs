@@ -18,7 +18,7 @@ use std::{fs, net::SocketAddr, path::Path};
 use anyhow::Context;
 use clap::Parser;
 use family::Family;
-use hub_client::protocol::{DEFAULT_PORT, Location};
+use hub_client::protocol::{APPS_PORT, DEFAULT_PORT, Location, TEST_HOME_PORT};
 use hub_server::{Config, Hub};
 use tracing_subscriber::EnvFilter;
 
@@ -54,9 +54,12 @@ async fn main() -> anyhow::Result<()> {
         config.data =
             Some(dirs::data_local_dir().context("please set --data")?.join("PrivateHomeHub").join("test-home"));
     }
-    if config.listen.port() == DEFAULT_PORT && config.listen.ip().is_unspecified() {
-        // With such a password, nobody else on the network should be able to try.
-        config.listen = SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT));
+    // A real hub can run next to this one. And with such a password, nobody else on the network should be able to try.
+    if config.listen.port() == DEFAULT_PORT {
+        config.listen = SocketAddr::from(([127, 0, 0, 1], TEST_HOME_PORT));
+    }
+    if config.apps_listen.port() == APPS_PORT {
+        config.apps_listen.set_port(APPS_PORT + 1);
     }
     let data = config.data()?;
     prepare(&data, fresh)?;

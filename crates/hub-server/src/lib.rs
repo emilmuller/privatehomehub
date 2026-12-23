@@ -12,6 +12,7 @@ mod nearby;
 mod place;
 mod run;
 mod secrets;
+mod start_by_itself;
 mod throttle;
 mod weather;
 
@@ -41,6 +42,7 @@ use uuid::Uuid;
 pub use config::Config;
 pub use control::stop;
 pub use run::run;
+pub use start_by_itself::StartByItself;
 
 use app::{About, App};
 use databases::Databases;
@@ -176,6 +178,7 @@ impl Hub {
             live: live.clone(),
             map: place::Map::new()?,
             forecast: weather::Forecast::new()?,
+            start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(passwords),
             logins: Arc::default(),
             about,

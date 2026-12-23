@@ -21,7 +21,11 @@ use hub_vault::{SignedInDevice, Vault};
 use hub_web::{ApiError, Area, Gate, add_nonce};
 use tower_http::trace::TraceLayer;
 
-use crate::{addresses, auth, live, manage, place, weather};
+use crate::{
+    addresses, auth, live, manage, place,
+    start_by_itself::{self, StartByItself},
+    weather,
+};
 
 /// Everything a request handler can ask for.
 #[derive(Clone, FromRef)]
@@ -40,6 +44,8 @@ pub struct App {
     pub live: Live,
     pub map: place::Map,
     pub forecast: weather::Forecast,
+    /// Only for a hub that can.
+    pub start_by_itself: Option<Arc<StartByItself>>,
     pub passwords: Arc<PasswordServer>,
     pub logins: Arc<auth::Logins>,
     pub about: Arc<About>,
@@ -98,6 +104,7 @@ pub fn router(app: App) -> Router {
         .merge(manage::router())
         .merge(place::router())
         .merge(weather::router())
+        .merge(start_by_itself::router())
         .merge(live::router())
         .merge(hub_backup::router())
         .merge(hub_apps::router())

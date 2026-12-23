@@ -1,8 +1,11 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, HomeLocation, HomeWeather, Section, failure, online};
-use hub_client::protocol::{Role, clean_name};
+use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Section, failure, online};
+use hub_client::{
+    Error,
+    protocol::{Role, StartByItself, clean_name},
+};
 use hub_ui::{
     ActiveStyle, Appearance, Button, Card, Field, Icon, Notice, PAGE_WIDTH, Segmented, StyledText, Tone, page, row,
     switch,
@@ -18,6 +21,8 @@ pub const YOUR_HOME: Section =
 pub struct YourHome {
     name: Entity<InputState>,
     saving: bool,
+    /// Whether the hub starts with its computer. The owner knows, if the hub can do that at all.
+    starts: Loaded<Option<StartByItself>>,
     trouble: Option<SharedString>,
 }
 
@@ -34,7 +39,15 @@ impl YourHome {
         cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeWeather>(|_, cx| cx.notify()).detach();
-        Self { name, saving: false, trouble: None }
+        if cx.global::<Account>().me.role == Role::Owner {
+            Loaded::follow(
+                cx,
+                &["start-by-itself"],
+                |this: &mut Self| &mut this.starts,
+                |session| async move { session.starts_by_itself().await },
+            );
+        }
+        Self { name, saving: false, starts: Loaded::Loading, trouble: None }
     }
 
     /// The new name, if there is one.
@@ -106,6 +119,36 @@ impl YourHome {
                 cx,
             ))
             .when(owner && known, |this| this.child(self.weather(cx)))
+            .children(self.starts.ready().copied().flatten().map(|starts| self.starts_by_itself(starts.on, cx)))
+    }
+
+    fn starts_by_itself(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let turn = cx.listener(|this, on: &bool, _, cx| {
+            let (session, on) = (Account::session(cx), *on);
+            this.change(async move { session.start_by_itself(on).await }, cx);
+        });
+        let pick = switch("starts", if on { "On" } else { "Off" }, on, cx, move |on, window, cx| turn(&on, window, cx));
+        row(
+            Icon::Power.size(px(24.)).text_color(cx.style().colors.text_secondary),
+            "Start with the computer",
+            "Your hub is there as soon as you sign in to the computer it runs on.",
+            vec![pick.into_any_element()],
+            false,
+            cx,
+        )
+    }
+
+    /// Shows what went wrong, if something does.
+    fn change(&mut self, call: impl Future<Output = Result<(), Error>> + Send + 'static, cx: &mut Context<Self>) {
+        let call = online(cx, call);
+        cx.spawn(async move |this, cx| {
+            let answer = call.await;
+            this.update(cx, |this, cx| {
+                this.trouble = answer.err().map(|error| failure(&error, cx));
+                cx.notify();
+            })
+        })
+        .detach();
     }
 
     /// The hub asks somebody else for it, so it is up to the owner.
@@ -117,7 +160,10 @@ impl YourHome {
         } else {
             "Rain, snow and clouds as they are outside. Your hub asks Open-Meteo.com about the area, never the address."
         };
-        let allow = cx.listener(|this, allowed: &bool, _, cx| this.allow_weather(*allowed, cx));
+        let allow = cx.listener(|this, allowed: &bool, _, cx| {
+            let (session, allowed) = (Account::session(cx), *allowed);
+            this.change(async move { session.allow_weather(allowed).await }, cx);
+        });
         let pick = switch(
             "weather",
             if outside.allowed { "On" } else { "Off" },
@@ -133,19 +179,6 @@ impl YourHome {
             false,
             cx,
         )
-    }
-
-    fn allow_weather(&mut self, allowed: bool, cx: &mut Context<Self>) {
-        let session = Account::session(cx);
-        let call = online(cx, async move { session.allow_weather(allowed).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
-        })
-        .detach();
     }
 
     fn look(&self, cx: &mut Context<Self>) -> Card {
