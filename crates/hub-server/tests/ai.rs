@@ -1273,6 +1273,88 @@ async fn open_chats(session: &Session, folder: &std::path::Path) -> Chats {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn it_passes_things_on_and_reads_only_the_chats_it_shares_with_somebody() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("Should the AI speak?") => say("quiet"),
+        _ if seen.last_is_result() => say("Done."),
+        last if last.contains("tell Anna") => {
+            call("send_message", json!({ "to": "anna", "text": "Emil will be home at six." }))
+        }
+        last if last.contains("which chats") => call("read_chat", json!({})),
+        last if last.contains("say about pizza") => call("read_chat", json!({ "words": ["pizza"] })),
+        _ => say("All right."),
+    })
+    .await;
+    let ask = async |session: &Session, words: &str| {
+        let ai = session.ai();
+        let id = new_chat(&ai).await;
+        ai.say(id, words).await.unwrap();
+        results(&until_idle(&ai, id).await).remove(0).0
+    };
+
+    // Without a chat that all three are in, Anna hears it in her own conversation with the AI.
+    assert!(ask(&emil, "Please tell Anna I am home at six").await.contains("Anna gets it"));
+    let ai = anna.ai();
+    let passed = ai.conversations().await.unwrap().remove(0);
+    assert_eq!(passed.title, "From Emil Müller");
+    assert_eq!(answers(&ai.conversation(passed.id).await.unwrap()), ["Emil will be home at six."]);
+    let told = ai.notifications().await.unwrap().remove(0);
+    assert_eq!((told.title.as_str(), told.conversation, told.urgent), ("From Emil Müller", Some(passed.id), true));
+    ai.say(passed.id, "Good to know").await.unwrap();
+    assert_eq!(answers(&until_idle(&ai, passed.id).await), ["Emil will be home at six.", "All right."]);
+    assert!(model.seen.lock().unwrap().iter().any(|seen| {
+        let seen = seen.to_string();
+        seen.contains("Good to know") && seen.contains("Emil will be home at six")
+    }));
+
+    // It reads the chats that it and the person are both in, and no others.
+    let (emils, annas) = (open_chats(&emil, folder.path()).await, open_chats(&anna, folder.path()).await);
+    let mut known = annas.view();
+    let is_known = |view: &hub_client::messenger::View| {
+        view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= 3 && view.online
+    };
+    tokio::time::timeout(Duration::from_secs(20), known.wait_for(is_known)).await.unwrap().unwrap();
+    let sealed = annas.start(ChatKind::Group, "A surprise", "", &[emils.me().account], false).unwrap();
+    annas.say(sealed, "Pizza for the surprise").unwrap();
+    let alone = annas.start(ChatKind::Group, "Without Emil", "", &[], true).unwrap();
+    annas.say(alone, "Pizza without Emil").unwrap();
+    let chat = annas.start(ChatKind::Direct, "", "", &[emils.me().account], true).unwrap();
+    annas.say(chat, "Pizza on Saturday?").unwrap();
+    let mut said = String::new();
+    for _ in 0..40 {
+        said = ask(&emil, "What did Anna say about pizza?").await;
+        if said.contains("Saturday") {
+            break;
+        }
+    }
+    assert!(
+        said.contains("Anna: Pizza on Saturday?") && !said.contains("urprise") && !said.contains("without"),
+        "{said}"
+    );
+    let chats = ask(&emil, "In which chats are we?").await;
+    assert!(chats.contains("“Anna” (just the two)") && chats.lines().count() == 1, "{chats}");
+
+    // After reading something private it asks before it writes, and shows what. This time there is a chat for it.
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    ai.say(id, "What did Anna say about pizza?").await.unwrap();
+    until_idle(&ai, id).await;
+    ai.say(id, "Good, tell Anna I am home at six").await.unwrap();
+    let waits =
+        until(&ai, id, "that it asks", |details| details.calls.iter().any(|call| call.waits_for.is_some())).await;
+    let Some(WaitsFor::Approval { question, details, .. }) = &waits.calls[0].waits_for else { panic!("{waits:?}") };
+    assert_eq!((question.as_str(), details.as_str()), ("Send this to Anna?", "Emil will be home at six."));
+    ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
+    until_idle(&ai, id).await;
+    let mut view = emils.view();
+    let arrived = view.wait_for(|view| format!("{:?}", view.chat(chat)).contains("Emil will be home at six."));
+    tokio::time::timeout(Duration::from_secs(20), arrived).await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
     let hub = TestHub::start().await;
     let folder = tempfile::tempdir().unwrap();

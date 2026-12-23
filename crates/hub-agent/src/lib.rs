@@ -13,6 +13,7 @@ mod context;
 mod hidden;
 mod mcp;
 mod pages;
+mod post;
 mod routes;
 mod search;
 mod settings;
@@ -27,6 +28,7 @@ mod work;
 
 pub use chat::{Member, Room, Said, Spoken, TouchError, calls};
 pub use mcp::AREA;
+pub use post::{Chats, Line, Neighbour, SharedChat};
 pub use routes::{outside_router, router};
 pub use whereabouts::Located;
 
@@ -52,6 +54,7 @@ use uuid::Uuid;
 
 use account::{Account, Space, WorksFor, lock};
 use books::Books;
+use post::Post;
 use settings::Settings;
 use spending::Spending;
 use tools::Web;
@@ -92,6 +95,7 @@ pub struct Shared {
     files: Files,
     atlas: Atlas,
     whereabouts: Whereabouts,
+    post: Post,
     stopping: AtomicBool,
 }
 
@@ -148,6 +152,7 @@ impl Agents {
             files: setup.files,
             atlas: setup.atlas,
             whereabouts: Whereabouts::new(),
+            post: Post::default(),
             stopping: AtomicBool::new(false),
         };
         Ok(Self(Arc::new(Inner {

@@ -408,6 +408,8 @@ The originals are ordinary files in a private folder, and the paper and its prop
 
 Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to use, with the same shape while they grow and when they are done. A piece carries what it showed when it was made, for guests whose hub cannot reach it. Members who live here can open the steps and use the pieces live (`hub-chat-ai`), until somebody joins who was not there from the start. As nothing private is within reach of the AI of a chat, there is nothing in its steps that members may not see.
 
+**Writing to people** (`post.rs`, `tools/message.rs`): from somebody's own conversation the AI can write into chats that both are in, and read them from when that person came in. Whoever shares no such chat gets the message in their own conversation with the AI, where the answer has its context. To other homes, and once the conversation knows something private, the hub shows the text and asks first. `hub-chat-ai` implements the trait `Chats` for this, because it is the part that can open letters.
+
 - What the AI remembers belongs to exactly the people who were there. When somebody joins, the chat gets a new `Room::memory`, so the AI cannot tell them what was said before they came.
 - If somebody at home is not in the chat, writing to `home` needs a yes from the chat, which a model recognises and code enforces.
 - With a guest from another home in the chat, “home” leads to the chat's own database. There is no connection to the family's data that anything could talk the AI into using.

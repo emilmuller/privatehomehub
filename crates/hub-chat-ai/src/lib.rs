@@ -9,6 +9,7 @@
 
 mod post;
 mod routes;
+mod shared;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -86,7 +87,9 @@ impl ChatAi {
             .context("the AI's chats cannot be opened")?;
         let rooms = messages.ai_rooms().await?.into_iter().map(|room| (room.chat, room)).collect();
         let (busy, turns, rooms) = (Mutex::default(), Mutex::default(), Slow::new(rooms));
-        Ok(Self(Arc::new(Inner { messenger, messages, agents, vault, live, busy, turns, rooms })))
+        let this = Self(Arc::new(Inner { messenger, messages, agents, vault, live, busy, turns, rooms }));
+        this.0.agents.join(Arc::new(shared::SharedChats::new(&this)));
+        Ok(this)
     }
 
     /// Takes part in chats, for as long as the hub runs.

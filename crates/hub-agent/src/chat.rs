@@ -271,6 +271,14 @@ impl Agents {
         Ok(tools::touch(&account, &input, touch, Some(by)).await?)
     }
 
+    /// What the AI wrote in this chat while it worked elsewhere. Otherwise it would not know its own words there.
+    pub async fn wrote_in_room(&self, memory: Uuid, text: &str) -> anyhow::Result<()> {
+        if let Some((account, _)) = self.open_room(memory).await? {
+            write_down(&account, None, text, Timestamp::now()).await?;
+        }
+        Ok(())
+    }
+
     /// Only chats that the AI follows since the hub was started. It does so from the start in all that it knows.
     async fn open_room(&self, memory: Uuid) -> anyhow::Result<Option<(Arc<Account>, Uuid)>> {
         let cell = lock(&self.0.accounts).get(&memory).cloned();
