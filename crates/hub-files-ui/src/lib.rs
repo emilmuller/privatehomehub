@@ -17,6 +17,7 @@ mod pictures;
 mod portrait;
 mod services;
 mod shelf;
+mod slides;
 mod tile;
 mod today;
 mod uploads;
