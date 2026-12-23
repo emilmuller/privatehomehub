@@ -47,7 +47,7 @@ mod window_icon;
 
 pub use button::{Button, Kind, Link};
 pub use choose::{
-    Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, switch,
+    Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, options, switch,
 };
 pub use colors::{Colors, contrast, legible};
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
