@@ -422,8 +422,8 @@ impl CallWindow {
     /// Somebody in a group. The last one is the person themselves, as long as their camera is on.
     fn tile(&self, turn: usize, space: Size<Pixels>, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let seen = self.seen.as_ref()?;
-        // A small window is for seeing faces, and it says below them who does not say anything.
-        let has_name = !self.is_small;
+        // A small window or tile is for seeing the face. There is no room for words that do not cover it.
+        let has_name = !self.is_small && space.width >= px(110.);
         let Some((person, other)) = self.people.get(turn) else {
             let picture = seen.mine.read(cx).view(Fit::Fill, radius(space)).map(IntoElement::into_any_element);
             let me = Other { name: "You".into(), ..Other::default() };

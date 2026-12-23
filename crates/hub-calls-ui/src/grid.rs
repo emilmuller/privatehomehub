@@ -6,7 +6,7 @@ use gpui_kit::{Bounds, Pixels, Size, point, px, size};
 const WIDEST: f32 = 16. / 9.;
 const HIGHEST: f32 = 1.;
 /// The least width of a face beside a screen.
-const LEAST: Pixels = px(96.);
+const LEAST: Pixels = px(72.);
 
 /// Places for `count` people, all of one size and as large as possible. The last row is in the middle.
 pub fn grid(count: usize, space: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels>> {
@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn nobody_covers_a_screen() {
-        for (wide, high) in [(1100., 700.), (560., 620.), (3700., 700.), (900., 500.)] {
+        for (wide, high) in [(1100., 700.), (560., 620.), (373., 413.), (3700., 700.), (900., 500.)] {
             for count in 0..=16 {
                 let view = size(px(wide), px(high));
                 let (screen, faces) = beside_screen(count, view, (px(50.), px(98.)), (px(16.), px(10.)));

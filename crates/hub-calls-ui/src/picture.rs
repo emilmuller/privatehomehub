@@ -1,6 +1,6 @@
 //! Moving pictures. Each goes straight to the graphics card, and drawing it again costs next to nothing.
 
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -23,9 +23,7 @@ pub enum Fit {
 pub struct Moving {
     caller: Caller,
     place: Place,
-    texture: Option<(DynamicTexture, Size<DevicePixels>)>,
-    /// How it was drawn last, if its corners are round.
-    frame: Rc<Cell<Option<Frame>>>,
+    shown: Rc<RefCell<Shown>>,
 }
 
 impl Fit {
@@ -54,6 +52,68 @@ impl Frame {
         let zoom = self.fit.zoom(self.space, image.width as f32, image.height as f32);
         let [width, height, radius] = [self.space.width, self.space.height, self.radius].map(|it| it.as_f32() / zoom);
         Cut { width, height, radius }
+    }
+}
+
+/// The picture that can be seen, on the graphics card.
+#[derive(Default)]
+struct Shown {
+    texture: Option<(DynamicTexture, Size<DevicePixels>)>,
+    /// As it came, with all its corners, to cut them once more in another space.
+    whole: Option<Arc<Image>>,
+    /// Where it was drawn last, if its corners are round.
+    frame: Option<Frame>,
+}
+
+impl Shown {
+    fn forget(&mut self) {
+        self.whole = None;
+        if let Some((texture, _)) = self.texture.take() {
+            texture.remove();
+        }
+    }
+
+    /// Takes the next picture. Returns whether it has a texture of its own now.
+    fn show(&mut self, picture: Arc<Image>, window: &mut Window) -> gpui_kit::Result<bool> {
+        let cut = self.frame.map(|frame| {
+            let mut image = Image::clone(&picture);
+            frame.cut(&image).apply(&mut image);
+            image
+        });
+        let data = cut.as_ref().map_or(&picture.data, |image| &image.data);
+        let size = Size { width: DevicePixels(picture.width as i32), height: DevicePixels(picture.height as i32) };
+        let row = picture.width * 4;
+        let is_new = match self.texture {
+            Some((texture, before)) if before == size => {
+                window.update_dynamic_texture(texture, Bounds { origin: Point::default(), size }, data, row)?;
+                false
+            }
+            _ => {
+                let texture = window.create_dynamic_texture(size, data, row)?;
+                self.forget();
+                self.texture = Some((texture, size));
+                true
+            }
+        };
+        self.whole = Some(picture);
+        Ok(is_new)
+    }
+
+    /// Gets ready to be drawn here. A tile can change its size between two pictures, and then the corners of the one
+    /// that is there have to be cut again. That takes a new texture, because a change of the old one comes a frame late.
+    fn fit(&mut self, frame: Option<Frame>, window: &mut Window) {
+        if self.frame == frame {
+            return;
+        }
+        self.frame = frame;
+        let Some(whole) = self.whole.clone() else { return };
+        let before = self.texture.take();
+        if let Err(error) = self.show(whole, window) {
+            tracing::debug!(%error, "the corners could not be cut again");
+            self.texture = before;
+        } else if let Some((texture, _)) = before {
+            texture.remove();
+        }
     }
 }
 
@@ -104,48 +164,23 @@ impl Moving {
             })
             .detach();
             cx.on_release(|this: &mut Self, _| this.forget()).detach();
-            Self { caller, place, texture: None, frame: Rc::default() }
+            Self { caller, place, shown: Rc::default() }
         })
     }
 
     fn forget(&mut self) {
-        if let Some((texture, _)) = self.texture.take() {
-            texture.remove();
-        }
+        self.shown.borrow_mut().forget();
     }
 
     fn show(&mut self, picture: Option<Arc<Image>>, window: &mut Window, cx: &mut Context<Self>) {
-        let was_there = self.is_there();
         let Some(picture) = picture else {
             self.forget();
             return cx.notify();
         };
-        let picture = match self.frame.get() {
-            None => picture,
-            Some(frame) => {
-                let mut image = Arc::unwrap_or_clone(picture);
-                frame.cut(&image).apply(&mut image);
-                Arc::new(image)
-            }
-        };
-        let size = Size { width: DevicePixels(picture.width as i32), height: DevicePixels(picture.height as i32) };
-        let row = picture.width * 4;
-        let shown = match self.texture {
-            Some((texture, before)) if before == size => {
-                let whole = Bounds { origin: Point::default(), size };
-                window.update_dynamic_texture(texture, whole, &picture.data, row)
-            }
-            _ => window.create_dynamic_texture(size, &picture.data, row).map(|texture| {
-                self.forget();
-                self.texture = Some((texture, size));
-                cx.notify();
-            }),
-        };
-        if let Err(error) = shown {
-            tracing::debug!(%error, "a picture could not be shown");
-        }
-        if was_there != self.is_there() {
-            cx.notify();
+        match self.shown.borrow_mut().show(picture, window) {
+            Ok(true) => cx.notify(),
+            Ok(false) => {}
+            Err(error) => tracing::debug!(%error, "a picture could not be shown"),
         }
     }
 
@@ -171,19 +206,23 @@ impl Moving {
     }
 
     pub fn is_there(&self) -> bool {
-        self.texture.is_some()
+        self.shown.borrow().texture.is_some()
     }
 
     /// Fills its parent. The corners can be round.
     pub fn view(&self, fit: Fit, radius: Pixels) -> Option<impl IntoElement + use<>> {
-        let (texture, whole) = self.texture?;
-        let (caller, place, frame) = (self.caller.clone(), self.place, self.frame.clone());
+        if !self.is_there() {
+            return None;
+        }
+        let (caller, place, shown) = (self.caller.clone(), self.place, self.shown.clone());
         let view = canvas(
             |_, _, _| {},
             move |bounds: Bounds<Pixels>, (), window, _| {
+                let mut shown = shown.borrow_mut();
+                shown.fit((radius > px(0.)).then_some(Frame { fit, space: bounds.size, radius }), window);
+                let Some((texture, whole)) = shown.texture else { return };
                 let (wide, high) = (whole.width.0 as f32, whole.height.0 as f32);
                 let zoom = fit.zoom(bounds.size, wide, high);
-                frame.set((radius > px(0.)).then_some(Frame { fit, space: bounds.size, radius }));
                 let drawn = size(px(wide * zoom), px(high * zoom));
                 // The next pictures come in the size in which they are drawn.
                 let pixels = |length: Pixels| (length.as_f32() * window.scale_factor()).ceil() as u32;
