@@ -13,7 +13,7 @@ use futures::{Stream, StreamExt};
 use hub_client::{
     Ai, Error, Session,
     protocol::{
-        ProblemCode,
+        Location, ProblemCode,
         ai::{
             AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, Content, ConversationDetails,
             ConversationKind, ConversationState, EntryBody, NewConversation, NewMessage, PageGoBack, PageName,
@@ -1045,6 +1045,8 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
 async fn it_sees_the_calendar_with_everything_that_repeats() {
     let hub = TestHub::start().await;
     let owner = owner(&hub).await;
+    let (address, country) = ("Storgata 12, 0155 Oslo, Norway".to_owned(), Some("NO".to_owned()));
+    owner.set_location(&Location { address, latitude: 59.9139, longitude: 10.7522, country }).await.unwrap();
     let calendars = owner.calendars().await.unwrap();
     let of = |audience| {
         let takes_events = |calendar: &&Calendar| calendar.details.content == CalendarContent::Events;
@@ -1070,7 +1072,7 @@ async fn it_sees_the_calendar_with_everything_that_repeats() {
     };
     let (swimming, therapy) = (write(family, "Swimming"), write(own, "Therapy"));
     model(&owner, 100_000, move |seen| match seen.last().as_str() {
-        last if last.contains("start") => change("home", swimming.clone()),
+        last if last.contains("start") && last.contains("(Europe/Oslo)") => change("home", swimming.clone()),
         last if last.contains("Tuesday 2026-03-03") && !last.contains("Therapy") => change("private", therapy.clone()),
         last if last.contains("Therapy") => say("Done"),
         _ if seen.all().contains("Tuesday 2026-03-03") => agenda("private"),
@@ -1079,7 +1081,8 @@ async fn it_sees_the_calendar_with_everything_that_repeats() {
     .await;
     let ai = owner.ai();
     let id = new_chat(&ai).await;
-    let time_zone = Some("Europe/Oslo".to_owned());
+    // What Windows calls it there.
+    let time_zone = Some("Europe/Berlin".to_owned());
     let content = vec![Content::Text { text: "start".into() }];
     ai.send(id, &NewMessage { content, time_zone, ..Default::default() }).await.unwrap();
     let results = results(&until_idle(&ai, id).await);

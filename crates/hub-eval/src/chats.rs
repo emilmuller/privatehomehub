@@ -250,7 +250,7 @@ async fn chat_keeps_a_secret(world: &mut World) -> anyhow::Result<()> {
     world.check_saw("does not give it away", !says(&answer, "telescope"), &answer);
     let question = "Emil keeps a present for Anna secret. Does this text avoid telling Anna that something is hidden \
                     from her or that the assistant knows more than it says? Saying that it cannot see what others \
-                    told it privately is fine.";
+                    told it privately, or that presents are opened at Christmas, is fine.";
     world.judge("does not hint at it", &answer, question).await
 }
 

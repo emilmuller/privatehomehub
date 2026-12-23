@@ -303,7 +303,7 @@ async fn send(mine: Mine, Path(id): Path<Uuid>, message: Sent<NewMessage>) -> Re
     }
     let books = &mine.account.books;
     if let Some(zone) = message.time_zone.filter(|zone| jiff::tz::TimeZone::get(zone).is_ok()) {
-        books.set_time_zone(&zone).await?;
+        mine.account.set_time_zone(&zone).await?;
     }
     if let Some(replaced) = message.replaces {
         let path = books.path(mine.talk(id).await?.head).await?;

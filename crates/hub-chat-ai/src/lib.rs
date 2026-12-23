@@ -17,7 +17,7 @@ use std::{
 };
 
 use anyhow::Context;
-use hub_agent::{Agents, Member, Room, Said, Spoken, mentions};
+use hub_agent::{Agents, Member, Room, Said, Spoken, calls};
 use hub_crypto::account::AccountKey;
 use hub_live::Live;
 use hub_messages::{AiRoom, Messages, Sender};
@@ -220,7 +220,7 @@ impl ChatAi {
             return Ok(());
         }
         let room = self.room(&chat, &known).await?;
-        let is_called = said.iter().any(|said| mentions(&said.text, &room.ai_name));
+        let is_called = said.iter().any(|said| calls(&said.text, &room.ai_name));
 
         let speaks = Notify::new();
         let answer = tokio::select! {

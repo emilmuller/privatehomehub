@@ -247,11 +247,14 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     // In a chat, a question is simply something to say.
     let is_screen = tool.name().ends_with("_screen");
     let is_calendar = tool.name() == <calendar::LookAtAgenda as Job>::NAME;
+    let is_notice = tool.name() == <ask::Notify as Job>::NAME;
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
     tool.is_offered(talk)
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_screen || screen::can_build(account, talk.shown.kind))
         && (!is_calendar || account.chat().is_none_or(|chat| !chat.has_guests()))
+        // What it says there is the notification.
+        && (!is_notice || account.chat().is_none() || talk.shown.kind != ConversationKind::Chat)
         && (!is_question || account.chat().is_none())
 }
 

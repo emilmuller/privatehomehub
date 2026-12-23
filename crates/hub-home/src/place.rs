@@ -1,5 +1,7 @@
 use hub_protocol::Location;
 use sqlx::Connection;
+use tokio::sync::Mutex;
+use tzf_rs::DefaultFinder;
 use uuid::Uuid;
 
 use crate::{Home, Part, Result};
@@ -23,6 +25,21 @@ impl Home {
         .fetch_optional(&mut *self.connection().await?)
         .await?;
         Ok(row.map(|(address, latitude, longitude, country)| Location { address, latitude, longitude, country }))
+    }
+
+    /// The time zone the home is in, once its location is known.
+    pub async fn time_zone(&self) -> Result<Option<String>> {
+        /// Reading the map takes a moment and much memory, and homes rarely move.
+        static LAST: Mutex<Option<([f64; 2], String)>> = Mutex::const_new(None);
+        let Some(Location { latitude, longitude, .. }) = self.location().await? else { return Ok(None) };
+        let mut last = LAST.lock().await;
+        if let Some((_, zone)) = last.as_ref().filter(|(place, _)| *place == [latitude, longitude]) {
+            return Ok(Some(zone.clone()));
+        }
+        let look = move || DefaultFinder::new().get_tz_name(longitude, latitude).to_owned();
+        let Ok(zone) = tokio::task::spawn_blocking(look).await else { return Ok(None) };
+        *last = Some(([latitude, longitude], zone.clone()));
+        Ok((!zone.is_empty()).then_some(zone))
     }
 
     pub async fn set_location(&self, location: &Location) -> Result<()> {

@@ -86,7 +86,8 @@ struct Outcome {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let log = EnvFilter::try_from_env("HOMEHUB_LOG").unwrap_or_else(|_| EnvFilter::new("error"));
+    let log = EnvFilter::try_from_env("HOMEHUB_LOG")
+        .unwrap_or_else(|_| EnvFilter::new("error,hub_agent::chat=info,hub_chat_ai=warn"));
     tracing_subscriber::fmt().with_env_filter(log).with_writer(std::io::stderr).init();
     let args = Args::parse();
     let models = Arc::new(args.model.read()?);

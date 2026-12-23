@@ -17,7 +17,7 @@ use crate::{
     Shared,
     books::{Books, Letter},
     chat::Chat,
-    search, tidy, timer, work,
+    clock, search, tidy, timer, work,
 };
 
 /// A database the AI may work in, and the way back when something goes wrong in it.
@@ -221,6 +221,14 @@ impl Account {
         let notification = self.books.notify(conversation, title, text, urgent).await?;
         self.emit(AiEvent::Notification { notification });
         Ok(())
+    }
+
+    /// Takes the time zone a device says it is in. Windows only knows one for each group of countries, so somebody in Oslo
+    /// is in Berlin for it. The name matters, because the AI concludes from it where people are.
+    pub async fn set_time_zone(&self, reported: &str) -> anyhow::Result<()> {
+        let home = self.home.home.time_zone().await?;
+        let zone = home.filter(|home| clock::shows_the_same(home, reported)).unwrap_or_else(|| reported.into());
+        Ok(self.books.set_time_zone(&zone).await?)
     }
 
     pub fn schedules_changed(&self) {

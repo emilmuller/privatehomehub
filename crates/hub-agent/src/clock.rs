@@ -8,6 +8,16 @@ pub fn zone(name: &str) -> TimeZone {
     TimeZone::get(name).unwrap_or(TimeZone::UTC)
 }
 
+/// Whether clocks in both time zones agree all through this year.
+pub fn shows_the_same(one: &str, other: &str) -> bool {
+    let (Ok(one), Ok(other)) = (TimeZone::get(one), TimeZone::get(other)) else { return false };
+    let now = Timestamp::now();
+    (0..53).all(|week| {
+        let at = now + SignedDuration::from_hours(week * 7 * 24);
+        one.to_offset(at) == other.to_offset(at)
+    })
+}
+
 /// Such as `Tuesday, 2026-12-22 21:30 (Europe/Oslo)`.
 pub fn written(at: Timestamp, zone: &TimeZone) -> String {
     let name = zone.iana_name().unwrap_or("UTC");
@@ -61,6 +71,15 @@ pub fn shortest_gap(when: &When, zone: &TimeZone, from: Timestamp) -> Result<Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_when_clocks_agree() {
+        assert!(shows_the_same("Europe/Oslo", "Europe/Berlin"));
+        assert!(!shows_the_same("Europe/London", "Europe/Berlin"));
+        // The same in winter only.
+        assert!(!shows_the_same("Africa/Lagos", "Europe/Berlin"));
+        assert!(!shows_the_same("Europe/Oslo", "nowhere"));
+    }
 
     #[test]
     fn rules_follow_the_clock_on_the_wall() {

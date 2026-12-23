@@ -13,7 +13,7 @@ use hub_ai::{Message, Reply, Request, Usage};
 use hub_client::{
     Hub as FoundHub, Session, SignUp,
     protocol::{
-        HubLink,
+        HubLink, Location,
         ai::{
             AiPart, Answer, Content, ConversationDetails, ConversationState, EntryBody, NewConversation, NewMessage,
             WaitsFor,
@@ -90,6 +90,9 @@ impl World {
         let link = hub.setup_link.clone().context("the hub has no setup link")?;
         let owner = SignUp { hub_name: Some("The Müllers".into()), ..sign_up("emil", "Emil Müller") };
         let emil = FoundHub::from_link(&link).await?.sign_up(&link, owner).await?;
+        // Computers do not always know the time zone by its right name, so the hub goes by where the home is.
+        let (address, country) = ("Karl Johans gate 1, 0154 Oslo, Norway".to_owned(), Some("NO".to_owned()));
+        emil.set_location(&Location { address, latitude: 59.9111, longitude: 10.7503, country }).await?;
         let anna = invite(&emil, "anna", "Anna Müller").await?;
         emil.ai().change_settings(&models.settings).await?;
 

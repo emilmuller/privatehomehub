@@ -19,6 +19,7 @@ sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+tzf-rs.workspace = true
 uuid.workspace = true
 
 [lints]
