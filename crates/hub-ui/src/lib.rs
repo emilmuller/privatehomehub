@@ -15,16 +15,16 @@ mod button;
 mod choose;
 mod colors;
 mod dialog;
-mod faces;
 mod emoji;
+mod faces;
 mod field;
 mod file_icon;
 mod focus;
 mod frame;
 mod glass;
 mod icon;
-mod lasso;
 mod icon_choice;
+mod lasso;
 mod light;
 pub mod motion;
 mod name;
@@ -48,8 +48,8 @@ pub use choose::{
 };
 pub use colors::Colors;
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
-pub use faces::{Face, Faces, face_icon};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
+pub use faces::{Face, Faces, face_icon};
 pub use field::Field;
 pub use file_icon::FileIcon;
 pub use frame::{
@@ -59,8 +59,8 @@ pub use frame::{
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, paper, well};
 pub use icon::{Assets, Icon, logo};
-pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
+pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
 pub use on_photo::{OnPhoto, on_photo};

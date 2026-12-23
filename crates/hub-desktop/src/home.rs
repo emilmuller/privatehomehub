@@ -25,7 +25,7 @@ use crate::{
     pages::{PEOPLE, TOPICS},
     remember::{self, Person},
     search,
-    sections::places,
+    sections::{self, places},
     share,
 };
 
@@ -54,6 +54,9 @@ pub struct Home {
 }
 
 impl EventEmitter<Going> for Home {}
+
+/// The section with the forecast.
+const WEATHER: &str = "weather";
 
 impl Home {
     pub fn new(backdrop: Entity<Backdrop>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -104,7 +107,21 @@ impl Home {
             .flex()
             .flex_col()
             .child(
-                div().text_body(&style).text_size(px(15.)).text_color(gpui_kit::white()).child(words).rise("today", 0),
+                div()
+                    .id("today")
+                    .self_start()
+                    .text_body(&style)
+                    .text_size(px(15.))
+                    .text_color(gpui_kit::white())
+                    .child(words)
+                    // It says how the day will be, and there is more of that where the forecast is.
+                    .when(sections::section(WEATHER).is_some(), |this| {
+                        this.role(gpui_kit::Role::Link)
+                            .cursor_pointer()
+                            .hover(|this| this.underline())
+                            .on_click(|_, _, cx| go_to(WEATHER, cx))
+                    })
+                    .rise("today", 0),
             )
             .child(
                 div()

@@ -378,12 +378,7 @@ impl Messages {
             .map(|(turn, contact)| {
                 let account = contact.account;
                 let start = cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, window, cx| {
-                    let known = this.chats.read(cx).view().chats.iter().find_map(|chat| {
-                        let is_theirs = chat.kind == hub_client::messenger::ChatKind::Direct
-                            && others(chat).any(|member| member.address.account == account);
-                        (is_theirs && !chat.gone).then_some(chat.id)
-                    });
-                    match known {
+                    match direct(this.chats.read(cx), account) {
                         Some(chat) => this.show(chat, window, cx),
                         None => this.start(vec![account], window, cx),
                     }
@@ -457,6 +452,42 @@ fn find(chat: &ChatView, words: &str) -> Option<String> {
 /// The key of the window that shows only this chat.
 pub fn window_of(chat: Uuid) -> SharedString {
     format!("{}:{chat}", MESSAGES.id).into()
+}
+
+/// Whether somebody can get messages from whoever is signed in.
+pub fn can_write_to(person: Uuid, cx: &mut App) -> bool {
+    account_of(person, cx).is_some()
+}
+
+fn account_of(person: Uuid, cx: &mut App) -> Option<Uuid> {
+    let chats = Chats::of(cx);
+    let chats = chats.read(cx);
+    let me = chats.me().map(|me| me.account);
+    let mut contacts = chats.view().contacts.iter();
+    let contact = contacts.find(|contact| contact.person == Some(person) && contact.identity.is_some())?;
+    (Some(contact.account) != me).then_some(contact.account)
+}
+
+/// Opens the chat with somebody, or begins one.
+pub fn write_to(person: Uuid, cx: &mut App) {
+    let Some(account) = account_of(person, cx) else { return };
+    match direct(Chats::of(cx).read(cx), account) {
+        Some(chat) => open_apart(chat, cx),
+        None => go_to_and(
+            MESSAGES.id,
+            move |window, cx| Messages::of(window, cx).update(cx, |page, cx| page.start(vec![account], window, cx)),
+            cx,
+        ),
+    }
+}
+
+/// The chat with nobody but this account.
+fn direct(chats: &Chats, account: Uuid) -> Option<Uuid> {
+    chats.view().chats.iter().find_map(|chat| {
+        let is_theirs = chat.kind == hub_client::messenger::ChatKind::Direct
+            && others(chat).any(|member| member.address.account == account);
+        (is_theirs && !chat.gone).then_some(chat.id)
+    })
 }
 
 /// Gives a chat a window of its own.
