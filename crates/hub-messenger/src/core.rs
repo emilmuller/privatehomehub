@@ -21,6 +21,7 @@ use crate::{
     content::{Content, Event, Item, What},
     envelope::{self, Purpose},
     group::{Changed, Device, Opened, Secret, is_signed_by, new_device_keys},
+    growing,
     identity::{Address, Certificate},
     signals::{Heard, Signals},
     state::{ChatKind, ChatState, Member, MemberRole},
@@ -119,6 +120,7 @@ pub struct Core {
     shares: HashMap<Uuid, Shares>,
     positions: Positions,
     signals: Signals,
+    growing: growing::Heard,
     /// Chats whose view has to be made anew.
     stale: HashSet<Uuid>,
 }
@@ -153,6 +155,7 @@ impl Core {
             shares: HashMap::new(),
             positions: Positions::default(),
             signals: Signals::default(),
+            growing: growing::Heard::default(),
             store,
         };
         for item in core.store.items()? {
@@ -195,6 +198,7 @@ impl Core {
     }
 
     fn remember(&mut self, item: Item) {
+        self.growing.forget(item.chat, item.letter);
         if let Some(number) = self.known.insert(item.letter, item.number) {
             self.items.entry(item.chat).or_default().remove(&(number, item.letter));
         }
@@ -222,7 +226,15 @@ impl Core {
                 self.views.insert(chat, view.into());
             }
         }
-        let mut chats: Vec<_> = self.views.values().cloned().collect();
+        let now = Timestamp::now();
+        let with_growing = |chat: &Arc<ChatView>| {
+            let growing = self.growing.of(chat.id, now);
+            match growing.is_empty() {
+                true => chat.clone(),
+                false => Arc::new(view::with_growing(chat, growing)),
+            }
+        };
+        let mut chats: Vec<_> = self.views.values().map(with_growing).collect();
         chats.sort_by_key(|chat| (std::cmp::Reverse(chat.at), chat.id));
         View { contacts: self.contacts.clone(), chats, online }
     }
@@ -390,15 +402,32 @@ impl Core {
             && self.rows.get(&chat).is_some_and(|row| !row.gone && row.start.is_none() && row.joining.is_none())
     }
 
-    pub fn seal_signal(&mut self, chat: Uuid, data: &[u8]) -> Result<NewSignal, Error> {
+    pub fn seal_signal(&mut self, chat: Uuid, data: &[u8], about: Option<Uuid>) -> Result<NewSignal, Error> {
         if !self.is_settled(chat) {
             return Err(Error::NotInChat);
         }
-        self.signals.seal(&mut self.device, chat, data)
+        self.signals.seal(&mut self.device, chat, data, about)
     }
 
     pub fn open_signal(&mut self, sealed: &SealedSignal) -> Result<Heard, Error> {
         self.signals.open(&mut self.device, sealed)
+    }
+
+    /// Somebody writes something that everybody sees grow. Only the AI does that.
+    pub fn hear_growing(&mut self, heard: &Heard) -> Result<(), Error> {
+        let is_ai =
+            self.rows.get(&heard.chat).and_then(|row| row.state.ai()).is_some_and(|ai| ai.address == heard.from);
+        let known = &self.known;
+        let is_here = |letter: Uuid| known.contains_key(&letter);
+        if is_ai && self.growing.hear(heard.chat, heard.from, &heard.data, is_here) {
+            return Ok(());
+        }
+        Err(Error::Forged("an answer that makes no sense"))
+    }
+
+    /// When the first of the things that somebody writes is gone without any news.
+    pub fn next_growing_end(&self, now: Timestamp) -> Option<Timestamp> {
+        self.growing.next_end(now)
     }
 
     /// Whether this device has yet to hear of the change after which the signal was sent.
@@ -593,8 +622,13 @@ impl Core {
         }
 
         if self.has(chat, letter.id) {
-            // From the archive, where another device of this person was faster. The keys still have to move on.
-            let _ = self.device.open(chat, letter.data.as_ref(), &[]);
+            // From the archive, where another device of this person was faster. The keys still have to move on,
+            // and whoever wants to go still has to be let go.
+            if let Ok(Opened::Message { from, data, .. }) = self.device.open(chat, letter.data.as_ref(), &[])
+                && serde_json::from_slice(&data).is_ok_and(|content: Content| content == Content::Leave)
+            {
+                self.row_mut(chat)?.leaving.push(from);
+            }
             return Ok(None);
         }
         match self.device.open(chat, letter.data.as_ref(), &[]) {
@@ -815,7 +849,7 @@ impl Core {
         self.add_job_as(Uuid::now_v7(), chat, task)
     }
 
-    fn add_job_as(&mut self, id: Uuid, chat: Uuid, task: Task) -> Result<Uuid, Error> {
+    pub fn add_job_as(&mut self, id: Uuid, chat: Uuid, task: Task) -> Result<Uuid, Error> {
         if self.rows.get(&chat).is_none_or(|row| row.gone) {
             return Err(Error::NotInChat);
         }

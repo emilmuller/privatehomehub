@@ -13,9 +13,9 @@ use axum::{
     routing::{get, post, put},
 };
 use hub_protocol::{
-    Album, Bytes, ChangeFile, Comment, Destination, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
-    HomePhotos, InPhotos, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, Photos, PreviewSize, Role, Seen, Space,
-    Tag, Tree, UploadState,
+    Album, Bytes, ChangeFile, Comment, Deed, Destination, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
+    HomePhotos, InPhotos, KeepsOrder, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PhotoSort, Photos,
+    PreviewSize, Rename, Role, Seen, Space, Tag, Tree, UploadState, WallPhoto,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -45,6 +45,7 @@ where
         .route("/files/tree", get(tree))
         .route("/files/{id}/copy", post(copy))
         .route("/files/{id}/content", get(content))
+        .route("/files/{id}/motion", get(motion))
         .route("/files/{id}/preview/{size}", get(preview))
         .route("/files/{id}/details", get(details))
         .route("/files/{id}/comments", post(add_comment))
@@ -58,6 +59,12 @@ where
         .route("/folders", get(folders).post(create_folder))
         .route("/photos", get(photos))
         .route("/photos/wall", get(wall))
+        .route("/photos/apart/{sort}", get(set_apart))
+        .route("/photos/order", get(deeds))
+        .route("/photos/order/spaces", get(orders).put(set_orders))
+        .route("/photos/order/{id}", put(do_again).delete(undo))
+        .route("/files/{id}/sort", put(sort_by_hand))
+        .route("/files/{id}/alike", get(alike).put(choose_best).delete(stand_alone))
         .route("/photos/home", get(home_photos).put(choose_for_home))
         .route("/photos/home/never/{id}", put(never_on_home).delete(allow_on_home))
         .route("/search", get(search))
@@ -68,7 +75,7 @@ where
         .route("/uploads", post(begin_upload))
         .route("/uploads/{id}/finish", post(finish_upload))
         .route("/albums", get(albums).post(create_album))
-        .route("/albums/{id}", get(album).delete(delete_album))
+        .route("/albums/{id}", get(album).patch(rename_album).delete(delete_album))
         .route("/albums/{id}/files/{file}", put(add_to_album).delete(remove_from_album))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .merge(sending)
@@ -160,6 +167,9 @@ async fn change(As(files, me): As, Path(id): Path<Uuid>, body: Sent<ChangeFile>)
 struct TrashQuery {
     things: Option<u64>,
     latest: Option<u64>,
+    /// See [`hub_protocol::ChangeFile::whole`].
+    #[serde(default)]
+    whole: bool,
 }
 
 async fn move_to_trash(
@@ -168,7 +178,7 @@ async fn move_to_trash(
     Query(q): Query<TrashQuery>,
 ) -> Result<StatusCode, ApiError> {
     let seen = q.things.zip(q.latest).map(|(things, latest)| Seen { things, latest });
-    files.move_to_trash(&me, id, seen).await?;
+    files.move_to_trash(&me, id, seen, q.whole).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -305,26 +315,45 @@ async fn content(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let file = files.file(&me, id).await?;
+    send(&files, &me, id, 0..file.size, &file.mime, q.of.as_ref().map(AsRef::as_ref), &headers).await
+}
+
+async fn motion(As(files, me): As, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Response, ApiError> {
+    let motion = files.motion(&me, id).await?;
+    send(&files, &me, motion.item, motion.within, &motion.mime, None, &headers).await
+}
+
+/// Sends what is `within` the content of a file, or the range of it that was asked for.
+async fn send(
+    files: &Files,
+    me: &Viewer,
+    id: Uuid,
+    within: Range<u64>,
+    kind: &str,
+    of: Option<&[u8]>,
+    headers: &HeaderMap,
+) -> Result<Response, ApiError> {
+    let size = within.end - within.start;
     let asked = headers.get(RANGE).and_then(|range| range.to_str().ok());
-    let range = match asked.map(|range| parse_range(range, file.size)) {
+    let range = match asked.map(|range| parse_range(range, size)) {
         Some(Asked::Part(range)) => Some(range),
         Some(Asked::Outside) => {
-            let all = HeaderValue::from_str(&format!("bytes */{}", file.size)).map_err(ApiError::internal)?;
+            let all = HeaderValue::from_str(&format!("bytes */{size}")).map_err(ApiError::internal)?;
             return Ok((StatusCode::RANGE_NOT_SATISFIABLE, [(CONTENT_RANGE, all)]).into_response());
         }
         Some(Asked::Everything) | None => None,
     };
-    let sent = range.clone().unwrap_or(0..file.size);
-    let body = files.content(&me, id, sent.clone(), q.of.as_ref().map(AsRef::as_ref)).await?;
+    let sent = range.clone().unwrap_or(0..size);
+    let body = files.content(me, id, within.start + sent.start..within.start + sent.end, of).await?;
 
     let mut response = Body::from_stream(body).into_response();
     let headers = response.headers_mut();
-    headers.insert(CONTENT_TYPE, mime(&file.mime));
+    headers.insert(CONTENT_TYPE, mime(kind));
     headers.insert(CONTENT_LENGTH, (sent.end - sent.start).into());
     headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
     if range.is_some() {
-        let part = format!("bytes {}-{}/{}", sent.start, sent.end - 1, file.size);
+        let part = format!("bytes {}-{}/{size}", sent.start, sent.end - 1);
         headers.insert(CONTENT_RANGE, HeaderValue::from_str(&part).map_err(ApiError::internal)?);
         *response.status_mut() = StatusCode::PARTIAL_CONTENT;
     }
@@ -380,6 +409,62 @@ async fn create_album(As(files, me): As, body: Sent<NewAlbum>) -> Reply<Album> {
 
 async fn album(As(files, me): As, Path(id): Path<Uuid>, Query(q): Query<AfterQuery>) -> Reply<Vec<File>> {
     Ok(Json(files.album(&me, id, q.after).await?))
+}
+
+async fn rename_album(As(files, me): As, Path(id): Path<Uuid>, body: Sent<Rename>) -> Result<StatusCode, ApiError> {
+    files.rename_album(&me, id, &body?.name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_apart(As(files, me): As, Path(sort): Path<PhotoSort>) -> Reply<Vec<WallPhoto>> {
+    Ok(Json(files.set_apart(&me, sort).await?))
+}
+
+async fn alike(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Vec<WallPhoto>> {
+    Ok(Json(files.alike(&me, id).await?))
+}
+
+async fn choose_best(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.choose_best(&me, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn stand_alone(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.stand_alone(&me, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn sort_by_hand(
+    As(files, me): As,
+    Path(id): Path<Uuid>,
+    body: Sent<Option<PhotoSort>>,
+) -> Result<StatusCode, ApiError> {
+    files.sort_by_hand(&me, id, body?.0).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn deeds(As(files, me): As) -> Reply<Vec<Deed>> {
+    Ok(Json(files.deeds(&me).await?))
+}
+
+async fn undo(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.undo_deed(&me, id, true).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn do_again(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.undo_deed(&me, id, false).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn orders(As(files, me): As) -> Reply<Vec<KeepsOrder>> {
+    Ok(Json(files.orders(&me).await?))
+}
+
+async fn set_orders(As(files, me): As, body: Sent<KeepsOrder>) -> Result<StatusCode, ApiError> {
+    let KeepsOrder { space, on } = body?.0;
+    files.set_orders(&me, space, on).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete_album(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {

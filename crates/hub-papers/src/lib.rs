@@ -531,7 +531,7 @@ impl Papers {
         for id in &row.files {
             match self.0.files.file(&me, *id).await {
                 Ok(file) if file.space == place.space && file.parent == place.parent => {
-                    self.0.files.move_to_trash(&me, *id, None).await?;
+                    self.0.files.move_to_trash(&me, *id, None, false).await?;
                 }
                 Ok(_) | Err(FilesError::NotFound) => {}
                 Err(error) => return Err(error.into()),

@@ -13,6 +13,13 @@ use crate::{Files, FilesError, Result, Viewer};
 /// How many files one reply holds at most.
 pub(crate) const PAGE: i64 = 500;
 
+pub(crate) struct Motion {
+    pub item: Uuid,
+    pub mime: String,
+    /// Where it is in the content of the item.
+    pub within: Range<u64>,
+}
+
 #[derive(sqlx::FromRow)]
 pub(crate) struct Item {
     pub id: Uuid,
@@ -33,6 +40,12 @@ pub(crate) struct Item {
     pub glimpse: Option<Vec<u8>>,
     pub inside: Option<i64>,
     pub out_of_photos: bool,
+    /// Where the video is that shows how the photo moves: in the photo itself, or in another item.
+    pub motion_at: Option<i64>,
+    pub motion_len: Option<i64>,
+    pub motion: Option<Uuid>,
+    /// The best one of those that are nearly equal to it.
+    pub stack: Option<Uuid>,
     pub uploaded_by: Uuid,
     pub added_at: SqlTimestamp,
     pub trashed_at: Option<SqlTimestamp>,
@@ -44,7 +57,7 @@ macro_rules! items {
         concat!(
             "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, i.width, i.height, i.seconds,
                     i.taken_at, i.latitude, i.longitude, i.uploaded_by, i.added_at, i.trashed_at,
-                    i.out_of_photos,
+                    i.out_of_photos, i.motion_at, i.motion_len, i.motion, i.stack,
                     p.source is not null as has_preview, p.glimpse,
                     case when i.kind = 'folder' then
                         (select count(*) from items c where c.parent = i.id and c.trashed_at is not distinct from i.trashed_at)
@@ -102,6 +115,8 @@ impl Item {
             glimpse: self.glimpse.map(Into::into),
             inside: self.inside.map(|n| n as u64),
             keep_out_of_photos: self.out_of_photos,
+            moves: self.motion.is_some() || self.motion_at.is_some(),
+            motion: self.motion,
             uploaded_by: self.uploaded_by,
             added_at: self.added_at.to_jiff(),
             trashed_at: self.trashed_at.map(SqlTimestamp::to_jiff),
@@ -198,6 +213,7 @@ impl Files {
         let items: Vec<Item> = sqlx::query_as(items!(
             "where i.audience = any($1) and i.trashed_at is not null
                and not exists (select from items p where p.id = i.parent and p.trashed_at = i.trashed_at)
+               and not exists (select from items p where p.motion = i.id and p.trashed_at = i.trashed_at)
              order by i.trashed_at desc, i.id limit $2"
         ))
         .bind(viewer.audiences())
@@ -261,10 +277,21 @@ impl Files {
             self.0.new_faces.notify_one();
         }
         if let Some(destination) = change.move_to {
+            // Before anything moves, because the two only belong together as long as they are in one place.
+            let video = if change.whole { self.video_of(viewer, &item).await? } else { None };
             self.move_item(viewer, &item, destination).await?;
+            if let Some(video) = video {
+                self.move_item(viewer, &video, destination).await?;
+            }
         }
         self.home_changed();
         self.file(viewer, id).await
+    }
+
+    /// The video of a photo that moves, unless it is inside the photo or already goes everywhere with it.
+    async fn video_of(&self, viewer: &Viewer, photo: &Item) -> Result<Option<Item>> {
+        let Some(video) = photo.motion else { return Ok(None) };
+        Ok(Some(self.item(viewer, video).await?).filter(|video| video.kind != "part"))
     }
 
     async fn move_item(&self, viewer: &Viewer, item: &Item, to: Destination) -> Result<()> {
@@ -333,12 +360,13 @@ impl Files {
         sqlx::query(
             "with copies as (select * from unnest($1::uuid[], $2::uuid[]) as c (old, new))
              insert into items (id, audience, parent, kind, name, mime, blob, width, height, seconds, taken_at,
-                                latitude, longitude, uploaded_by, out_of_photos)
+                                latitude, longitude, uploaded_by, out_of_photos, live_name, motion_at, motion_len)
              select c.new, $3, case when i.id = $4 then $5 else p.new end, i.kind,
                     case when i.id = $4 then $6 else i.name end, i.mime,
                     (select there.id from blobs here join blobs there on there.content = here.content
                      where here.id = i.blob and there.audience = $3),
-                    i.width, i.height, i.seconds, i.taken_at, i.latitude, i.longitude, $7, i.out_of_photos
+                    i.width, i.height, i.seconds, i.taken_at, i.latitude, i.longitude, $7, i.out_of_photos,
+                    i.live_name, i.motion_at, i.motion_len
              from copies c join items i on i.id = c.old left join copies p on p.old = i.parent",
         )
         .bind(&old)
@@ -418,17 +446,21 @@ impl Files {
     }
 
     /// `seen` is what the person thinks they delete. If there is anything else, nothing happens.
-    pub async fn move_to_trash(&self, viewer: &Viewer, id: Uuid, seen: Option<Seen>) -> Result<()> {
-        self.item(viewer, id).await?;
+    ///
+    /// With `whole`, a photo that moves takes its video along.
+    pub async fn move_to_trash(&self, viewer: &Viewer, id: Uuid, seen: Option<Seen>, whole: bool) -> Result<()> {
+        let item = self.item(viewer, id).await?;
+        let video = if whole { self.video_of(viewer, &item).await? } else { None };
+        let all: Vec<Uuid> = [id].into_iter().chain(video.map(|video| video.id)).collect();
         // Everything gets the same time, so that bringing it back does not bring back what was trashed earlier.
         let mut tx = self.0.pool.begin().await?;
         let trashed: Vec<(String, i64)> = sqlx::query_as(
             "with recursive tree as (
-                 select $1::uuid as id union select c.id from items c join tree on c.parent = tree.id
+                 select unnest($1::uuid[]) as id union select c.id from items c join tree on c.parent = tree.id
              ) update items set trashed_at = now() where id in (select id from tree) and trashed_at is null
                returning kind, old.changed::text::bigint",
         )
-        .bind(id)
+        .bind(all)
         .fetch_all(&mut *tx)
         .await?;
         // The same as the tree shows.
@@ -441,6 +473,14 @@ impl Files {
         Ok(())
     }
 
+    /// The video that went into the trash together with a photo.
+    async fn video_in_trash(&self, viewer: &Viewer, photo: &Item) -> Result<Option<Uuid>> {
+        let video = self.video_of(viewer, photo).await?;
+        let together =
+            |video: &Item| video.trashed_at.map(SqlTimestamp::to_jiff) == photo.trashed_at.map(SqlTimestamp::to_jiff);
+        Ok(video.filter(together).map(|video| video.id))
+    }
+
     pub async fn bring_back(&self, viewer: &Viewer, id: Uuid) -> Result<File> {
         let item = self.item(viewer, id).await?;
         let Some(trashed_at) = item.trashed_at else { return Ok(item.show(viewer)) };
@@ -450,13 +490,14 @@ impl Files {
             Err(FilesError::NotFound) => None,
             Err(error) => return Err(error),
         };
+        let all: Vec<Uuid> = [id].into_iter().chain(self.video_in_trash(viewer, &item).await?).collect();
         sqlx::query(
             "with recursive tree as (
-                 select $1::uuid as id union select c.id from items c join tree on c.parent = tree.id
-             ) update items set trashed_at = null, parent = case when id = $1 then $3 else parent end
+                 select unnest($1::uuid[]) as id union select c.id from items c join tree on c.parent = tree.id
+             ) update items set trashed_at = null, parent = case when id = any($1) then $3 else parent end
                where id in (select id from tree) and trashed_at = $2",
         )
-        .bind(id)
+        .bind(all)
         .bind(trashed_at)
         .bind(parent)
         .execute(&self.0.pool)
@@ -474,7 +515,8 @@ impl Files {
         if !viewer.is_owner && inside.iter().any(|i| i.uploaded_by != viewer.user) {
             return Err(FilesError::NotAllowed("Only the person who added something can delete it for good"));
         }
-        sqlx::query("delete from items where id = $1").bind(id).execute(&self.0.pool).await?;
+        let all: Vec<Uuid> = [id].into_iter().chain(self.video_in_trash(viewer, &item).await?).collect();
+        sqlx::query("delete from items where id = any($1)").bind(all).execute(&self.0.pool).await?;
         self.home_changed();
         self.remove_unused_blobs().await
     }
@@ -495,6 +537,18 @@ impl Files {
             }
         }
         Ok(self.0.store.read(&blob, &self.key(item.audience).await?, range).await?)
+    }
+
+    /// The video that shows how a photo moves: what kind it is, how long, and part of it.
+    pub(crate) async fn motion(&self, viewer: &Viewer, id: Uuid) -> Result<Motion> {
+        let item = self.item(viewer, id).await?;
+        if let Some(video) = item.motion {
+            let video = self.item(viewer, video).await?;
+            let len = video.len.unwrap_or_default() as u64;
+            return Ok(Motion { item: video.id, mime: video.mime, within: 0..len });
+        }
+        let (at, len) = item.motion_at.zip(item.motion_len).ok_or(FilesError::NotFound)?;
+        Ok(Motion { item: id, mime: "video/mp4".into(), within: at as u64..(at + len) as u64 })
     }
 
     pub async fn preview(&self, viewer: &Viewer, id: Uuid, size: PreviewSize) -> Result<ByteStream> {

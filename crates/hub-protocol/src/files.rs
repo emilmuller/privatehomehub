@@ -57,6 +57,12 @@ pub struct File {
     /// See [`NewFolder::keep_out_of_photos`]. Only says something about this folder, not about those around it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_out_of_photos: bool,
+    /// A photo that also has a short video of how it moves, see `GET /files/{id}/motion`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moves: bool,
+    /// The file with that video, if it is not inside the photo. Whoever wants the whole photo takes it along.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<Uuid>,
     pub uploaded_by: Uuid,
     pub added_at: Timestamp,
     pub trashed_at: Option<Timestamp>,
@@ -195,6 +201,9 @@ pub struct ChangeFile {
     /// Only for folders.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_out_of_photos: Option<bool>,
+    /// Whether a photo that moves takes its video along. In Photos the two are one, among the files they are not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,6 +247,61 @@ pub struct WallPhoto {
     /// A ThumbHash: the picture as a blur, in about 25 bytes. Missing as long as there is no preview.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glimpse: Option<Bytes>,
+    /// See [`File::moves`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moves: bool,
+    /// How many photos there are that show nearly the same. This is the best one, and the others are not on the wall.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub alike: u32,
+}
+
+fn is_none(count: &u32) -> bool {
+    *count == 0
+}
+
+/// What is kept apart from the photos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhotoSort {
+    Screenshot,
+    Paper,
+}
+
+/// Something the hub did on its own to keep photos in order. Anybody who sees it can take it back.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Deed {
+    pub id: Uuid,
+    pub space: Space,
+    pub at: Timestamp,
+    pub what: DeedKind,
+    /// Of the album.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<Uuid>,
+    /// Some of them.
+    pub photos: Vec<WallPhoto>,
+    pub count: u64,
+    pub undone: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeedKind {
+    /// Made an album of a trip or a party.
+    Album,
+    /// Set them apart.
+    Screenshots,
+    Papers,
+    /// Put nearly equal ones behind the best.
+    Alike,
+}
+
+/// Whether the hub keeps photos in order by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeepsOrder {
+    pub space: Space,
+    pub on: bool,
 }
 
 /// All photos, or what has changed since an app last asked.
@@ -297,6 +361,11 @@ pub struct Album {
     pub count: u64,
     /// The newest photo.
     pub cover: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Rename {
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,6 +1,6 @@
 //! One photo, as large as the window. It grows out of its place on the wall and goes back there.
 
-use std::{sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -34,11 +34,15 @@ use crate::{
     tile,
 };
 
+/// How long the longer side of a photo that moves is here. More than most phones record.
+const LARGE: u32 = 1920;
 const SHEET: f32 = 320.;
 /// The row of small photos at the bottom.
 const STRIP: f32 = 68.;
 const SMALL: f32 = 42.;
 const NEAREST: f32 = 6.;
+/// The words and buttons for photos that show nearly the same.
+const ALIKE: f32 = 50.;
 /// How long the pointer rests on a full screen before nothing but the photo is there.
 const PATIENCE: Duration = Duration::from_millis(2200);
 
@@ -64,6 +68,8 @@ pub struct Viewer {
     alone: bool,
     photos: Arc<Vec<WallPhoto>>,
     index: usize,
+    /// Where it was before it went into photos that show nearly the same.
+    outside: Option<(Arc<Vec<WallPhoto>>, usize)>,
     people: Vec<Person>,
     albums: Loaded<Vec<Album>>,
     details: Loaded<FileDetails>,
@@ -129,6 +135,7 @@ impl Viewer {
             alone: false,
             photos,
             index,
+            outside: None,
             people,
             albums: Loaded::Loading,
             details: Loaded::Loading,
@@ -160,6 +167,7 @@ impl Viewer {
         };
         this.load(cx);
         this.find_faces(cx);
+        this.greet(cx);
         on_change(cx, &["files", "albums", "tags", "talk"], |this, cx| this.load(cx));
         Loaded::follow(cx, &["albums"], |this: &mut Self| &mut this.albums, async |session| session.albums().await);
         this
@@ -411,11 +419,182 @@ impl Viewer {
         self.asked = None;
         self.load(cx);
         self.find_faces(cx);
-        cx.emit(ViewerEvent::Turned(self.current()));
+        self.greet(cx);
+        if self.outside.is_none() {
+            cx.emit(ViewerEvent::Turned(self.current()));
+        }
         cx.notify();
     }
 
+    /// Has other photos in view, without anything moving.
+    fn change_to(&mut self, photos: Arc<Vec<WallPhoto>>, index: usize, cx: &mut Context<Self>) {
+        let before = self.current();
+        (self.photos, self.index) = (photos, index);
+        self.along = Glide::still(index as f32);
+        self.turning = None;
+        if self.current() != before {
+            self.zoom = Glide::still(1.);
+            self.moved = Point::default();
+            self.stale = true;
+            self.asked = None;
+            self.load(cx);
+            self.find_faces(cx);
+        }
+        cx.notify();
+    }
+
+    /// Goes into the photos that show nearly the same as this one.
+    fn show_alike(&mut self, cx: &mut Context<Self>) {
+        let (session, id) = (Account::session(cx), self.current());
+        let answer = online(cx, async move { session.photos_alike(id).await });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| match answer {
+                Ok(alike) if this.current() == id && this.outside.is_none() => {
+                    let Some(index) = alike.iter().position(|photo| photo.id == id) else { return };
+                    this.outside = Some((this.photos.clone(), this.index));
+                    this.change_to(Arc::new(alike), index, cx);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    this.trouble = Some(failure(&error, cx));
+                    cx.notify();
+                }
+            })
+        })
+        .detach();
+    }
+
+    fn leave_alike(&mut self, cx: &mut Context<Self>) {
+        if let Some((photos, index)) = self.outside.take() {
+            self.change_to(photos, index, cx);
+        }
+    }
+
+    /// Does something with the photos that show nearly the same, and then goes on with those that are left of them. The
+    /// first is the best. `apart` are those that stand on their own from now on.
+    fn arrange<F>(
+        &mut self,
+        left: Vec<WallPhoto>,
+        apart: Option<WallPhoto>,
+        cx: &mut Context<Self>,
+        call: impl FnOnce(Session) -> F,
+    ) where
+        F: Future<Output = Result<(), Error>> + Send + 'static,
+    {
+        let answer = online(cx, call(Account::session(cx)));
+        self.busy = true;
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                this.trouble = answer.as_ref().err().map(|error| failure(error, cx));
+                cx.notify();
+                if answer.is_err() {
+                    return;
+                }
+                let Some((photos, index)) = &mut this.outside else { return };
+                let Some(best) = left.first() else { return };
+                let photos = Arc::make_mut(photos);
+                photos[*index] = WallPhoto { alike: left.len() as u32 - 1, ..best.clone() };
+                if let Some(apart) = apart {
+                    photos.insert(*index + 1, WallPhoto { alike: 0, ..apart });
+                }
+                if left.len() > 1 {
+                    this.change_to(Arc::new(left), 0, cx);
+                } else {
+                    this.leave_alike(cx);
+                }
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The photo in view, and the others that show nearly the same.
+    fn this_and_others(&self) -> (WallPhoto, Vec<WallPhoto>) {
+        let mut others = Vec::clone(&self.photos);
+        let this = others.remove(self.index);
+        (this, others)
+    }
+
+    fn choose_best(&mut self, cx: &mut Context<Self>) {
+        let (best, others) = self.this_and_others();
+        let id = best.id;
+        let left = std::iter::once(best).chain(others).collect();
+        self.arrange(left, None, cx, async move |session| session.choose_best(id).await);
+    }
+
+    fn show_alone(&mut self, cx: &mut Context<Self>) {
+        let (alone, others) = self.this_and_others();
+        let id = alone.id;
+        self.arrange(others, Some(alone), cx, async move |session| session.show_alone(id).await);
+    }
+
+    fn keep_only_this(&mut self, cx: &mut Context<Self>) {
+        let (best, others) = self.this_and_others();
+        let (id, others): (Uuid, Vec<Uuid>) = (best.id, others.iter().map(|photo| photo.id).collect());
+        out_of_the_trash(others.clone(), cx);
+        self.arrange(vec![best], None, cx, async move |session| {
+            session.choose_best(id).await?;
+            for other in others {
+                session.move_photo_to_trash(other).await?;
+            }
+            Ok(())
+        });
+    }
+
+    /// What can be done with photos that show nearly the same.
+    fn alike_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let style = style_on_photo(cx);
+        let is_best = self.index == 0;
+        let words = if is_best { "The best of them, shown in Photos" } else { "Nearly the same as the best one" };
+        let button = |id: &'static str, words: &'static str, does: fn(&mut Self, &mut Context<Self>)| {
+            Button::new(id, words).disabled(self.busy).on_click(cx.listener(move |this, _, _, cx| does(this, cx)))
+        };
+        let bar = div()
+            .occlude()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(44.))
+            .pl(px(16.))
+            .pr(px(6.))
+            .rounded(px(12.))
+            .bg(Hsla { a: 0.62, ..black() })
+            .border_1()
+            .border_color(faint(0.1))
+            .child(div().pr(px(8.)).text_body(&style).whitespace_nowrap().child(words))
+            .when(!is_best, |this| this.child(button("best", "Make it the best", Self::choose_best)))
+            .child(button("alone", "Show on its own", Self::show_alone))
+            .child(button("only", "Keep only this one", Self::keep_only_this))
+            .child(button("done", "Done", Self::leave_alike).kind(Kind::Subtle));
+        on_photo(bar).into_any_element()
+    }
+
+    /// A photo that moves does so once when it comes into view, without a sound.
+    fn greet(&mut self, cx: &mut Context<Self>) {
+        let photo = &self.photos[self.index];
+        if photo.moves && !cx.reduce_motion() {
+            let id = photo.id;
+            self.pictures.update(cx, |pictures, cx| pictures.play(id, LARGE, false, cx));
+        }
+    }
+
+    /// With its sound, because somebody asked for it.
+    fn toggle_moving(&mut self, cx: &mut Context<Self>) {
+        let id = self.current();
+        self.pictures.update(cx, |pictures, cx| {
+            if pictures.is_aloud(id) { pictures.rest(id, cx) } else { pictures.play(id, LARGE, true, cx) }
+        });
+    }
+
     fn close(&mut self, cx: &mut Context<Self>) {
+        if self.outside.is_some() {
+            return self.leave_alike(cx);
+        }
+        let id = self.current();
+        self.pictures.update(cx, |pictures, cx| pictures.rest(id, cx));
         if self.alone {
             cx.emit(ViewerEvent::Closed);
         } else if self.closing.is_none() {
@@ -478,10 +657,17 @@ impl Viewer {
         let asked = cx.prompt_for_new_path(&folder, Some(&details.file.name));
         let session = Account::session(cx);
         let id = self.current();
+        // An iPhone photo that moves is only whole with its video beside it, by the same name.
+        let video = details.file.motion;
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = asked.await else { return };
-            let Ok(saved) = this.update(cx, |_, cx| online(cx, async move { session.download(id, &path).await }))
-            else {
+            let save = async move {
+                if let Some(video) = video {
+                    save_beside(&session, video, &path).await?;
+                }
+                session.download(id, &path).await
+            };
+            let Ok(saved) = this.update(cx, |_, cx| online(cx, save)) else {
                 return;
             };
             let saved = saved.await;
@@ -558,6 +744,10 @@ impl Viewer {
             let show: Does = |this, _, cx| show_on_home(HomeShows::Photo(this.current()), cx);
             all.push((Picked::from("Show on Home").icon(Icon::Home), show));
         }
+        if self.outside.is_none() && self.photos[self.index].alike > 0 {
+            let look: Does = |this, _, cx| this.show_alike(cx);
+            all.push((Picked::from("Show what is nearly the same").icon(Icon::Named("copy")), look));
+        }
         all.push((Picked::from("Save a copy").icon(Icon::Download), |this, _, cx| this.save(cx)));
         if !self.alone {
             all.push((Picked::from("Open in its own window").icon(Icon::Apart), |this, _, cx| this.go_apart(cx)));
@@ -574,7 +764,12 @@ impl Viewer {
     }
 
     fn trash(&mut self, cx: &mut Context<Self>) {
-        self.call(cx, async move |session: Session, id| session.move_to_trash(id).await);
+        if self.outside.is_some() {
+            let (this, others) = self.this_and_others();
+            out_of_the_trash(vec![this.id], cx);
+            return self.arrange(others, None, cx, async move |session| session.move_photo_to_trash(this.id).await);
+        }
+        self.call(cx, async move |session: Session, id| session.move_photo_to_trash(id).await);
         out_of_the_trash(vec![self.current()], cx);
         self.from = None;
         self.close(cx);
@@ -592,6 +787,7 @@ impl Viewer {
             "f" => window.toggle_fullscreen(),
             "left" => self.turn_to(self.index.wrapping_sub(1), cx),
             "space" if self.photos[self.index].video => self.play(cx),
+            "space" if self.photos[self.index].moves => self.toggle_moving(cx),
             "right" | "space" => self.turn_to(self.index + 1, cx),
             "home" => self.turn_to(0, cx),
             "end" => self.turn_to(self.photos.len() - 1, cx),
@@ -768,6 +964,26 @@ impl Viewer {
             )
             .child(
                 tools(div())
+                    .when(photo.alike > 0 && self.outside.is_none(), |this| {
+                        let count = div().pr(px(9.)).text_body(&style).text_color(white());
+                        let count = count.child((photo.alike + 1).to_string());
+                        let button =
+                            Self::glass_button("alike", Icon::Named("copy"), "Nearly the same", cx, |this, _, cx| {
+                                this.show_alike(cx);
+                            });
+                        this.child(div().flex().items_center().child(button).child(count))
+                    })
+                    .when(photo.moves, |this| {
+                        let moving = self.pictures.read(cx).is_moving(photo.id);
+                        let button = Self::glass_button(
+                            "live",
+                            Icon::Named("live-photo"),
+                            "Play with sound",
+                            cx,
+                            |this, _, cx| this.toggle_moving(cx),
+                        );
+                        this.child(div().rounded(px(7.)).when(moving, |this| this.bg(faint(0.16))).child(button))
+                    })
                     .child(heart)
                     .child(Self::glass_button("save", Icon::Download, "Save a copy", cx, |this, _, cx| this.save(cx)))
                     .child(Self::glass_button("trash", Icon::Delete, "Move to the trash", cx, |this, _, cx| {
@@ -1248,9 +1464,10 @@ impl Render for Viewer {
         let sheet = self.sheet.at(window, cx) * (1. - full);
         let top = style.metrics.title_bar_height;
         let side = px(SHEET * sheet);
+        let alike = spring("alike", f32::from(self.outside.is_some()), window, cx).clamp(0., 1.);
         let room = Bounds::new(
             point(px(12.), top + px(6.)),
-            size(whole.width - px(24.) - side, whole.height - top - px(STRIP + 12.)),
+            size(whole.width - px(24.) - side, whole.height - top - px(STRIP + 12. + ALIKE * alike)),
         );
         let room = between(room, Bounds::new(Point::default(), whole), full);
         let zoom = self.zoom.at(window, cx);
@@ -1477,6 +1694,19 @@ impl Render for Viewer {
                                 .opacity(loose)
                                 .child(self.strip(width, window, cx)),
                         )
+                        .when(alike > 0.01 && self.outside.is_some(), |this| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .bottom(px(STRIP + 2.))
+                                    .w(px(width))
+                                    .flex()
+                                    .justify_center()
+                                    .opacity(loose * alike)
+                                    .child(self.alike_bar(cx)),
+                            )
+                        })
                     })
                     .children(self.trouble.clone().filter(|_| sheet < 0.5).map(|words| {
                         // Otherwise it stands in the sheet.
@@ -1500,4 +1730,20 @@ impl Render for Viewer {
         )
         .with_priority(1)
     }
+}
+
+/// Saves the video of a photo that moves next to it, without replacing another video that is there.
+async fn save_beside(session: &Session, video: Uuid, photo: &Path) -> Result<(), Error> {
+    let video = session.file(video).await?;
+    let ending = Path::new(&video.name).extension().unwrap_or("mov".as_ref()).to_owned();
+    let mut to = photo.with_extension(&ending);
+    match tokio::fs::metadata(&to).await {
+        Ok(there) if there.len() == video.size => return Ok(()),
+        Ok(_) => {
+            let name = photo.file_stem().unwrap_or_default().to_string_lossy();
+            to = photo.with_file_name(format!("{name} (movement)")).with_extension(&ending);
+        }
+        Err(_) => {}
+    }
+    session.download(video.id, &to).await
 }

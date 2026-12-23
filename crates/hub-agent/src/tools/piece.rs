@@ -12,6 +12,7 @@ use jiff::tz::TimeZone;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use super::{Failure, Job, Output, Place, Request, Work, screen, sharing};
 use crate::{
@@ -35,11 +36,14 @@ pub struct ShowInput {
     last: bool,
 }
 
+/// The name of the tool.
+pub const SHOW: &str = "show";
+
 pub struct Show;
 
 impl Job for Show {
     type Input = ShowInput;
-    const NAME: &'static str = "show";
+    const NAME: &'static str = SHOW;
     const ABOUT: &'static str = include_str!("piece.md");
 
     fn about() -> String {
@@ -90,12 +94,22 @@ impl Job for Show {
     }
 }
 
-/// Runs a piece for whoever looks at the conversation it is in.
-pub async fn touch(account: &Account, input: &Value, touch: Touch) -> Result<Option<Look>, hub_screens::ScreenError> {
+/// Runs a piece for whoever looks at the conversation it is in. In a chat, `by` is the person.
+pub async fn touch(
+    account: &Account,
+    input: &Value,
+    touch: Touch,
+    by: Option<Uuid>,
+) -> Result<Option<Look>, hub_screens::ScreenError> {
     let Ok(input) = ShowInput::deserialize(input) else { return Ok(None) };
     let reach: Reach<'_> = screen::reach(account, input.place);
     let mut viewer: Viewer =
         screen::viewer(account).await.map_err(|failure| hub_screens::ScreenError::Broken(failure.0))?;
+    if let Some(by) = by
+        && let Some(person) = account.home.home.person(by).await?
+    {
+        (viewer.id, viewer.name) = (person.id, person.name);
+    }
     if let Some(zone) = touch.time_zone.and_then(|zone| TimeZone::get(&zone).ok()) {
         viewer.zone = zone;
     }

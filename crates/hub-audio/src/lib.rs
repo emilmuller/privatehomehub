@@ -16,6 +16,7 @@ use cpal::{
 };
 
 pub use microphone::Microphone;
+pub use pieces::Pieces;
 pub use punctual::Punctual;
 pub use speakers::{Player, Speakers};
 

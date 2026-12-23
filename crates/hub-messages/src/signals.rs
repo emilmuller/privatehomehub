@@ -14,7 +14,8 @@ use uuid::Uuid;
 use crate::{Messages, MessagesError, Result, Sender};
 
 const KEEP: Duration = Duration::from_secs(60);
-const LARGEST: usize = 64 * 1024;
+/// An answer of the AI with everything it shows has to fit in.
+const LARGEST: usize = 512 * 1024;
 /// How many one person can send in a minute. A call needs about five.
 const MOST: usize = 300;
 
@@ -47,17 +48,22 @@ impl Messages {
         }
         {
             let mut kept = self.0.signals.lock().unwrap_or_else(PoisonError::into_inner);
+            let last = kept.back().map_or(0, |(_, signal)| signal.number);
             while kept.front().is_some_and(|(at, _)| at.elapsed() >= KEEP) {
                 kept.pop_front();
+            }
+            if new.about.is_some() {
+                let is_old = |old: &SealedSignal| (old.device, old.chat, old.about) == (me.device, chat, new.about);
+                kept.retain(|(_, signal)| !is_old(signal));
             }
             if kept.iter().filter(|(_, signal)| signal.account == me.account).count() >= MOST {
                 return Err(MessagesError::BadRequest("Too many signals"));
             }
             // Goes on counting up when the hub starts again.
-            let last = kept.back().map_or(0, |(_, signal)| signal.number);
             let number = Timestamp::now().as_microsecond().max(last + 1);
             let Sender { account, device } = me;
-            let signal = SealedSignal { number, chat, account, device, epoch: new.epoch, data: new.data.clone() };
+            let NewSignal { epoch, about, data } = new.clone();
+            let signal = SealedSignal { number, chat, account, device, epoch, about, data };
             kept.push_back((Instant::now(), signal));
         }
         self.tell_chat(chat, SIGNALS).await

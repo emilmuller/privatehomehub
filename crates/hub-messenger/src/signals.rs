@@ -54,7 +54,13 @@ pub(crate) struct Signals {
 }
 
 impl Signals {
-    pub fn seal(&mut self, device: &mut Device, chat: Uuid, data: &[u8]) -> Result<NewSignal, Error> {
+    pub fn seal(
+        &mut self,
+        device: &mut Device,
+        chat: Uuid,
+        data: &[u8],
+        about: Option<Uuid>,
+    ) -> Result<NewSignal, Error> {
         let (epoch, key) = device.signal_key(chat)?;
         let me = device.certificate.device;
         let last = self.numbers.get(&(chat, me)).copied().unwrap_or(0);
@@ -65,7 +71,7 @@ impl Signals {
         let signature = device.sign(&to_sign(chat, epoch, me, &signed))?;
         let data = Locker::new(&key).seal(&place(chat, epoch), &[signature, signed].concat());
         self.numbers.insert((chat, me), number);
-        Ok(NewSignal { epoch, data: data.into() })
+        Ok(NewSignal { epoch, about, data: data.into() })
     }
 
     pub fn open(&mut self, device: &mut Device, sealed: &SealedSignal) -> Result<Heard, Error> {

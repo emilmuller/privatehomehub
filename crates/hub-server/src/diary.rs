@@ -1,0 +1,99 @@
+//! What the rest of the hub knows about a day, for the albums that photos get by themselves.
+
+use futures::future::BoxFuture;
+use hub_agent::Agents;
+use hub_calendar::{Own, Providers, Viewer};
+use hub_files::{Diary, DiaryDay};
+use hub_home::{Home, PrivateHomes};
+use hub_protocol::calendar::{AgendaRequest, Audience, Calendar, CalendarContent, Occurrence, When};
+use hub_vault::Vault;
+use jiff::{ToSpan, civil::Date, tz::TimeZone};
+use uuid::Uuid;
+
+const NAMING: &str = "You name photo albums of a family. You get what is known about one. Answer with nothing but its \
+    name: two to five words, in the language of the entries in the calendar, or else of the name so far. Say what it was \
+    and not when, but keep the year if the name so far has one. Only use what you are told. If the name so far is good, \
+    answer with it.";
+
+/// The weight of a birthday.
+const BIRTHDAY: u8 = 0;
+
+pub struct HomeDiary {
+    pub home: Home,
+    pub private_homes: PrivateHomes,
+    pub vault: Vault,
+    pub providers: Providers,
+    pub agents: Agents,
+}
+
+impl HomeDiary {
+    async fn days(&self, user: Option<Uuid>, first: Date, last: Date) -> anyhow::Result<Vec<DiaryDay>> {
+        let owners = self.vault.owners().await?;
+        // Somebody has to look, but without `is_shown` they only see what everybody sees.
+        let whose = owners.into_iter().find(|(id, _)| user.is_none_or(|user| user == *id));
+        let Some((id, person)) = whose else { return Ok(Vec::new()) };
+        let own = Own {
+            home: self.private_homes.open(id).await?.home,
+            is_shown: user.is_some(),
+            viewer: user.map(|user| Viewer { user, person }),
+        };
+        let zone = TimeZone::system();
+        let request = AgendaRequest {
+            from: first,
+            to: last.checked_add(1.day())?,
+            time_zone: zone.iana_name().unwrap_or("UTC").into(),
+            calendars: Vec::new(),
+        };
+        let found = hub_calendar::overview(self.home.clone(), own, self.providers.clone(), request).await?;
+        let mut days: Vec<(u8, DiaryDay)> = Vec::new();
+        for occurrence in found.agenda.occurrences {
+            let calendar = found.calendars.iter().find(|calendar| calendar.id == occurrence.calendar);
+            let Some(rank) = calendar.and_then(|calendar| weight(calendar, &occurrence)) else { continue };
+            let (first, last, time) = match occurrence.when {
+                When::Days { first, last } => (first, last, None),
+                _ => {
+                    let day = |at: jiff::Timestamp| at.to_zoned_datetime(zone.clone()).date();
+                    let (from, to) = (occurrence.starts_at, occurrence.ends_at);
+                    (day(from), day(to), Some((from, to)))
+                }
+            };
+            // "Emma turns 8" is what the day says, but not what the photos show.
+            let person = found.people.iter().find(|person| rank == BIRTHDAY && Some(person.id) == occurrence.event);
+            let name = match person.and_then(|person| person.name.split_whitespace().next()) {
+                Some(name) => format!("{name}’s birthday"),
+                None => occurrence.title,
+            };
+            days.push((rank, DiaryDay { name, first, last, time }));
+        }
+        days.sort_by_key(|(rank, _)| *rank);
+        Ok(days.into_iter().map(|(_, day)| day).collect())
+    }
+}
+
+/// How much an entry says about the photos of its day, the lowest number the most. `None` for what is there every week,
+/// and for the moon and the weather.
+fn weight(calendar: &Calendar, occurrence: &Occurrence) -> Option<u8> {
+    let is_whole_day = matches!(occurrence.when, When::Days { .. });
+    let own = u8::from(calendar.audience != Audience::OnlyMe);
+    match &calendar.details.content {
+        CalendarContent::Live { view } if view == "calendar_birthdays" => Some(BIRTHDAY),
+        content if content.has_events() => (occurrence.original.is_none() || is_whole_day).then_some(1 + own),
+        CalendarContent::SpecialDays { .. } if occurrence.moment.is_none() => Some(3),
+        CalendarContent::Holidays { .. } => Some(4),
+        _ => None,
+    }
+}
+
+impl Diary for HomeDiary {
+    fn between(&self, user: Option<Uuid>, first: Date, last: Date) -> BoxFuture<'_, Vec<DiaryDay>> {
+        Box::pin(async move {
+            let days = self.days(user, first, last).await;
+            days.inspect_err(|error| tracing::warn!("Albums get no names from the calendar: {error:#}"))
+                .unwrap_or_default()
+        })
+    }
+
+    fn name(&self, _: Option<Uuid>, facts: String) -> BoxFuture<'_, Option<String>> {
+        Box::pin(self.agents.ask_briefly(NAMING, facts))
+    }
+}

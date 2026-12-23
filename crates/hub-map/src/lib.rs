@@ -32,6 +32,6 @@ pub use {
 };
 #[cfg(feature = "read")]
 pub use {
-    nearby::describe,
+    nearby::{SURE, describe},
     read::{Map, Shapes},
 };

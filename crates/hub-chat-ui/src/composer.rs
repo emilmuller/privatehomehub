@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use hub_app::{Account, DraggedFiles, Offer, ask_files, ask_folder};
 use hub_client::protocol::ai::{Computer, Content};
-use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, menu, well};
+use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, menu, smooth, well};
 
 use crate::{hands::Hands, look, motion::quick, transcript::WIDTH};
 
@@ -376,10 +376,17 @@ impl Render for Composer {
                 })
                 .detach();
             }))
-            .children(place.map(|place| div().flex().pt(px(6.)).px(px(8.)).child(place)))
-            .when(!pictures.is_empty(), |this| {
-                this.child(div().flex().flex_wrap().gap(px(8.)).pt(px(7.)).px(px(7.)).children(pictures))
-            })
+            .child(
+                smooth("place")
+                    .in_gap(px(10.))
+                    .children(place.map(|place| div().flex().pt(px(6.)).px(px(8.)).child(place))),
+            )
+            .child(
+                smooth("pictures").in_gap(px(10.)).children(
+                    (!pictures.is_empty())
+                        .then(|| div().flex().flex_wrap().gap(px(8.)).pt(px(7.)).px(px(7.)).children(pictures)),
+                ),
+            )
             .child(
                 div()
                     .flex()

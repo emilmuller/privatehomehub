@@ -30,11 +30,9 @@ use crate::{
     MESSAGES,
     faces::others,
     page,
+    places::Places,
     rows::{Writer, first_name, in_short},
 };
-
-/// How often it says how long somebody still shares where they are.
-const TICK: Duration = Duration::from_secs(10);
 
 /// After this it asks the system again where it is, when it did not say.
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
@@ -49,11 +47,6 @@ pub struct Chats {
     _calls: Option<Entity<Calls>>,
     view: View,
     writing: HashMap<Writing, Instant>,
-    /// Where everybody is who shares it, by the id of the share.
-    positions: HashMap<Uuid, Position>,
-    /// Why this device does not know where it is, although somebody shares that from here.
-    lost: Option<Problem>,
-    is_ticking: bool,
     /// Since when the hub answers.
     online_since: Option<Instant>,
     /// The newest message in each chat that somebody was told about in the corner of the screen.
@@ -113,9 +106,6 @@ impl Chats {
             _calls: None,
             view: View::default(),
             writing: HashMap::new(),
-            positions: HashMap::new(),
-            lost: None,
-            is_ticking: false,
             online_since: None,
             told: HashMap::new(),
             knows: false,
@@ -134,11 +124,16 @@ impl Chats {
                 view.chats.iter().for_each(|chat| self.tell_about(chat, cx));
                 self.view = view;
                 self.knows = true;
-                self.tick(cx);
+                if self.view.sharing(Timestamp::now()).next().is_some() {
+                    Places::of(cx).update(cx, |places, cx| places.tick(cx));
+                }
                 self.count(cx);
             }
-            News::Positions(positions) => self.positions = positions,
-            News::Lost(problem) => self.lost = problem,
+            // Whoever shows them hears of it there.
+            News::Positions(positions) => {
+                return Places::of(cx).update(cx, |places, cx| places.hear(positions, cx));
+            }
+            News::Lost(problem) => return Places::of(cx).update(cx, |places, cx| places.set_lost(problem, cx)),
             News::Writing(writing) => {
                 self.writing = writing;
                 if let Some(last) = self.writing.values().max() {
@@ -153,23 +148,6 @@ impl Chats {
             }
         }
         cx.notify();
-    }
-
-    /// Time goes on while somebody shares where they are, also when nothing else happens.
-    fn tick(&mut self, cx: &mut Context<Self>) {
-        if self.is_ticking || self.view.sharing(Timestamp::now()).next().is_none() {
-            return;
-        }
-        self.is_ticking = true;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TICK).await;
-            this.update(cx, |this, cx| {
-                this.is_ticking = false;
-                this.tick(cx);
-                cx.notify();
-            })
-        })
-        .detach();
     }
 
     /// The assistant is one of the chats, also in how much is new.
@@ -257,16 +235,6 @@ impl Chats {
             is_ai: member.role == MemberRole::Ai,
         };
         members.map(writer).collect()
-    }
-
-    /// Where whoever shares this is, or was last.
-    pub fn position(&self, share: Uuid) -> Option<Position> {
-        self.positions.get(&share).copied()
-    }
-
-    /// Why this device cannot say where it is.
-    pub fn lost(&self) -> Option<Problem> {
-        self.lost
     }
 
     /// What this person shares at the moment, from any device.

@@ -407,14 +407,20 @@ impl CalendarPage {
         self.occurrences.iter().filter(is_visible).cloned().collect()
     }
 
-    /// What belongs next to a date and not among the events, such as the weather.
+    /// What belongs next to a date and not among the events, such as the weather. There is not
+    /// always room for all of them, so flag days come first, and then what is there on every day.
     pub fn marks(&self, day: Date) -> Vec<Occurrence> {
         let shown = self.shown();
         let is_there = |o: &&Occurrence| {
             let (first, last) = layout::days(o, &self.zone);
             o.look == Look::Mark && first <= day && day <= last && shown.contains(&o.calendar)
         };
-        self.occurrences.iter().filter(is_there).cloned().collect()
+        let mut marks: Vec<_> = self.occurrences.iter().filter(is_there).cloned().collect();
+        let place = |id| self.calendars.iter().position(|calendar| calendar.id == id);
+        let goes_on =
+            |id| self.calendar(id).is_some_and(|it| matches!(it.details.content, CalendarContent::Provided { .. }));
+        marks.sort_by_key(|mark| (goes_on(mark.calendar), place(mark.calendar)));
+        marks
     }
 
     /// The colour of every calendar.

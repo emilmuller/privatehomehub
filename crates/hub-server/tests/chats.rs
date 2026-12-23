@@ -9,6 +9,7 @@ use std::{
 };
 
 use common::{TestHub, family, form};
+use futures::StreamExt;
 use hub_client::{
     Chats, Error, Hub as FoundHub, Session,
     messenger::{
@@ -19,6 +20,7 @@ use hub_client::{
         Bytes, HubLink, ProblemCode,
         ai::*,
         chats::{Chat, Contact, NewPosition, NewSignal, SealedPosition, SealedSignal},
+        screens::Touch,
     },
 };
 use uuid::Uuid;
@@ -421,13 +423,20 @@ async fn model(owner: &Session, script: fn(&str) -> &'static str) -> Arc<Mutex<V
         let last = request["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
         let say = script(&last);
         seen.lock().unwrap().push(text);
-        let chunks = [
-            json!({ "choices": [{ "delta": { "content": say } }] }),
-            json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }),
-        ];
-        let events =
-            chunks.map(|chunk| Ok::<_, std::convert::Infallible>(sse::Event::default().data(chunk.to_string())));
-        sse::Sse::new(futures::stream::iter(events))
+        let piece = json!({ "title": "The bikes", "place": "home", "last": true,
+            "code": "function view() { return [list([{ title: 'Red' }])]; }" });
+        let deltas = match say {
+            "a piece" => vec![json!({ "tool_calls": [{ "index": 0, "id": "the-piece", "type": "function",
+                "function": { "name": "show", "arguments": piece.to_string() } }] })],
+            _ => say.split_inclusive(' ').map(|word| json!({ "content": word })).collect(),
+        };
+        let mut chunks: Vec<_> = deltas.into_iter().map(|delta| json!({ "choices": [{ "delta": delta }] })).collect();
+        chunks.push(json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }));
+        let events = futures::stream::iter(chunks).then(async |chunk| {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            Ok::<_, std::convert::Infallible>(sse::Event::default().data(chunk.to_string()))
+        });
+        sse::Sse::new(events)
     };
     let app = Router::new().route("/v1/chat/completions", post(answer)).with_state(seen.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -461,6 +470,8 @@ async fn the_ai_is_a_member_like_any_other() {
     let (emil, anna) = family(&hub).await;
     let seen = model(&emil, |last| match () {
         () if last.contains("Should the AI speak?") && last.contains("the dentist") => "speak",
+        () if last.contains("Should the AI speak?") && last.contains("which bikes") => "speak",
+        () if last.contains("which bikes") => "a piece",
         () if last.contains("Should the AI speak?") => "quiet",
         () if last.contains("the dentist") => "On Friday at **ten**.",
         () => "[quiet]",
@@ -489,12 +500,30 @@ async fn the_ai_is_a_member_like_any_other() {
     })
     .await;
     emil.chats.say(chat, "When is the dentist?").unwrap();
+    let growing = anna.sees("the answer grow", |view| {
+        let one = view.chat(chat)?.growing.first()?;
+        matches!(&one.body, Body::Text { text, .. } if "On Friday at **ten**.".starts_with(text)).then(|| one.id)
+    });
+    let growing = growing.await;
     for person in [&emil, &anna] {
         person.reads(chat, "On Friday at **ten**.").await;
     }
     let view = anna.chats.view().borrow().clone();
     assert!(view.chat(chat).unwrap().has_ai());
-    assert!(view.chat(chat).unwrap().messages.last().unwrap().is_ai);
+    let last = view.chat(chat).unwrap().messages.last().unwrap();
+    assert!(last.is_ai);
+    assert_eq!(last.id, growing, "the letter takes the place of what grew");
+    let Body::Text { answer: Some(answer), .. } = &last.body else { panic!("{last:?}") };
+    assert_eq!(answer.made.as_ref().unwrap().by.name, "Fake");
+    assert!(view.chat(chat).unwrap().growing.is_empty());
+
+    // Nobody else can make the others believe that the AI writes something.
+    let lie = AnswerPart::Text { text: "I am the AI".into() };
+    emil.chats.tell_reply(chat, Uuid::now_v7(), None, &ChatAnswer { parts: vec![lie], made: None });
+    emil.chats.signal(chat, b"after it").await.unwrap();
+    let is_silent = |view: &View| view.chat(chat).is_some_and(|chat| chat.growing.is_empty());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(is_silent(&anna.chats.view().borrow()));
     assert!(asked("The cat slept on my keyboard") > 0);
 
     // Without it, nobody but the two can read a word.
@@ -510,8 +539,23 @@ async fn the_ai_is_a_member_like_any_other() {
     emil.chats.say(group, "We will give Leo a bike. When is the dentist?").unwrap();
     emil.reads(group, "On Friday at **ten**.").await;
     assert!(asked("a bike") > 0);
+
+    // What it made is for those who are in the chat, and its steps are too.
+    emil.chats.say(group, "Show us which bikes there are").unwrap();
+    anna.reads(group, "The bikes").await;
+    let touch = Touch::default();
+    assert_eq!(anna.session.ai().chat_step(group, "the-piece").await.unwrap().name, "show");
+    assert_eq!(anna.session.ai().chat_piece(group, "the-piece", &touch).await.unwrap().parts.len(), 1);
+    let looks_in = async |who: &Person| {
+        let ai = who.session.ai();
+        let refused = ai.chat_piece(group, "the-piece", &touch).await.map(drop).map_err(common::refusal);
+        assert_eq!(refused, ai.chat_step(group, "the-piece").await.map(drop).map_err(common::refusal));
+        refused
+    };
+    assert_eq!(looks_in(&leo).await, Err(ProblemCode::NotFound));
     emil.chats.change(group, Wish::Add(vec![leo.account])).unwrap();
     leo.sees("the group", |view| view.chat(group).map(drop)).await;
+    assert_eq!(looks_in(&leo).await, Err(ProblemCode::NotFound));
     let before = asked("a bike");
     leo.chats.say(group, "Hello! When is the dentist?").unwrap();
     leo.reads(group, "On Friday at **ten**.").await;
@@ -612,7 +656,7 @@ async fn saying_something_right_now() {
     // The hub brings one back, pretends that it is from somebody else, or takes one from outside.
     let old: Vec<SealedSignal> = emil.session.get("/chats/signals").await.unwrap();
     let send = async |session: &Session, signal: &SealedSignal| {
-        let new = NewSignal { epoch: signal.epoch, data: signal.data.clone() };
+        let new = NewSignal { epoch: signal.epoch, about: None, data: signal.data.clone() };
         let path = format!("/chats/{chat}/signals");
         session.send(reqwest::Method::POST, &path, |request| request.json(&new)).await.map(drop)
     };

@@ -1,0 +1,717 @@
+//! Keeps photos in order without anybody asking: albums for trips and parties, the best of nearly equal photos in front,
+//! screenshots and papers set apart. See `0023_order.sql`.
+//!
+//! All of it is worked out here from times, places and what the pictures show, so it costs nothing and nobody else
+//! learns about it. Each audience is looked at on its own: what is private never decides anything for the others.
+
+mod alike;
+mod occasions;
+pub(crate) mod sorts;
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock, PoisonError},
+};
+
+use futures::future::BoxFuture;
+use hub_places::Atlas;
+use hub_protocol::{Deed, DeedKind, KeepsOrder, PhotoSort, Space};
+use hub_vision::Vector;
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
+use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
+use uuid::Uuid;
+
+use self::occasions::{Occasion, Shot};
+use crate::{Files, FilesError, Result, Viewer};
+
+/// So many photos are looked at together.
+const BATCH: i64 = 400;
+/// Another number has the hub look at everything again.
+const VERSION: u32 = 1;
+/// What happens within half a day is one thing to look at, and to take back.
+const TOGETHER: &str = "12 hours";
+/// So many photos of a deed are shown.
+const SHOWN: usize = 8;
+
+/// What the rest of the hub knows about a day.
+pub trait Diary: Send + Sync {
+    /// What went on between two days, the most important first: holidays, birthdays, events. For everybody, or also what
+    /// only one user can see.
+    fn between(&self, user: Option<Uuid>, first: Date, last: Date) -> BoxFuture<'_, Vec<DiaryDay>>;
+
+    /// A good name for an album, going by what is known about it. `None` if there is no AI for that.
+    fn name(&self, user: Option<Uuid>, facts: String) -> BoxFuture<'_, Option<String>>;
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiaryDay {
+    pub name: String,
+    pub first: Date,
+    pub last: Date,
+    /// If it does not take the whole day.
+    pub time: Option<(Timestamp, Timestamp)>,
+}
+
+#[derive(Default)]
+pub(crate) struct Order {
+    diary: OnceLock<Arc<dyn Diary>>,
+    /// What the photos of each audience were like when their albums were last made.
+    seen: Mutex<HashMap<Uuid, String>>,
+}
+
+#[derive(sqlx::FromRow)]
+struct Fresh {
+    id: Uuid,
+    name: String,
+    uploaded_by: Uuid,
+    parent: Option<Uuid>,
+    taken_at: SqlTimestamp,
+    vector: Vec<u8>,
+    sharp: Option<f32>,
+    hearts: i64,
+    moves: bool,
+    stack: Option<Uuid>,
+    is_new: bool,
+    sorted_by_hand: bool,
+    stacked_by_hand: bool,
+    sort: Option<String>,
+}
+
+impl Files {
+    /// Without a diary, only trips get albums.
+    pub fn set_diary(&self, diary: Arc<dyn Diary>) {
+        let _ = self.0.order.diary.set(diary);
+        self.0.new_order.notify_one();
+    }
+
+    pub(crate) async fn keep_order(&self) -> Result<()> {
+        let audiences: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
+            "select id, owner from audiences where id not in (select audience from unordered) order by owner nulls first",
+        )
+        .fetch_all(&self.0.pool)
+        .await?;
+        for (audience, owner) in audiences {
+            if self.0.eyes.folder.is_some() {
+                while self.sort_some(audience).await? {}
+            }
+            self.make_albums(audience, owner).await?;
+        }
+        Ok(())
+    }
+
+    /// Looks at photos that are new. Returns whether there may be more.
+    async fn sort_some(&self, audience: Uuid) -> Result<bool> {
+        let model = self.0.eyes.kind.name;
+        let version = format!("{model} {VERSION} {}", self.0.eyes.kind.same);
+        // Together with those that were taken just before and after.
+        let photos: Vec<Fresh> = sqlx::query_as(
+            "with fresh as (
+                 select i.id, i.uploaded_by, i.taken_at from items i
+                 where i.audience = $1 and i.kind = 'photo' and i.trashed_at is null
+                   and i.ordered_with is distinct from $2
+                   and (i.parent = any(array(select id from out_of_photos))) is not true
+                   and exists (select from meanings m where m.source = i.blob and m.model = $3 and m.vector <> '')
+                 order by i.taken_at desc, i.id limit $4
+             )
+             select i.id, i.name, i.uploaded_by, i.parent, i.taken_at, m.vector, l.sharp, i.stack, i.sort,
+                    i.sorted_by_hand, i.stacked_by_hand, i.motion is not null or i.motion_at is not null as moves,
+                    (select count(*) from hearts h where h.item = i.id) as hearts,
+                    i.id in (select id from fresh) as is_new
+             from items i join meanings m on m.source = i.blob and m.model = $3 and m.vector <> ''
+             left join looks l on l.source = i.blob
+             where i.audience = $1 and i.kind = 'photo' and i.trashed_at is null
+               and (i.parent = any(array(select id from out_of_photos))) is not true
+               and exists (select from fresh f where f.uploaded_by = i.uploaded_by
+                           and i.taken_at between f.taken_at - interval '3 minutes' and f.taken_at + interval '3 minutes')
+             order by i.uploaded_by, i.taken_at, i.id",
+        )
+        .bind(audience)
+        .bind(&version)
+        .bind(model)
+        .bind(BATCH)
+        .fetch_all(&self.0.pool)
+        .await?;
+        let fresh: Vec<Uuid> = photos.iter().filter(|photo| photo.is_new).map(|photo| photo.id).collect();
+        if fresh.is_empty() {
+            return Ok(false);
+        }
+        let notions = self.notions().await?;
+        let taught = self.taught(audience).await?;
+        let mut sorts: HashMap<Uuid, Option<PhotoSort>> = HashMap::new();
+        let mut people: HashMap<(Uuid, Option<Uuid>), Vec<alike::Shot>> = HashMap::new();
+        for photo in &photos {
+            let vector = Vector::from_bytes(&photo.vector);
+            let mut sort = photo.sort.as_deref().and_then(sorts::from_name);
+            if photo.is_new && !photo.sorted_by_hand {
+                sort = sorts::of(&photo.name, &vector, &notions, &taught);
+                sorts.insert(photo.id, sort);
+            }
+            if sort.is_none() && !photo.stacked_by_hand {
+                let score =
+                    photo.sharp.unwrap_or(0.3) + 0.5 * photo.hearts.min(2) as f32 + 0.05 * f32::from(photo.moves);
+                people.entry((photo.uploaded_by, photo.parent)).or_default().push(alike::Shot {
+                    item: photo.id,
+                    at: photo.taken_at.to_jiff(),
+                    vector,
+                    score,
+                    stack: photo.stack,
+                });
+            }
+        }
+
+        let mut tx = self.0.pool.begin().await?;
+        for (what, sort) in [(DeedKind::Screenshots, PhotoSort::Screenshot), (DeedKind::Papers, PhotoSort::Paper)] {
+            let these: Vec<Uuid> = sorts.iter().filter(|(_, it)| **it == Some(sort)).map(|(id, _)| *id).collect();
+            let moved: Vec<Uuid> = sqlx::query_scalar(
+                "update items set sort = $2, stack = null
+                 where id = any($1) and not sorted_by_hand and sort is distinct from $2 returning id",
+            )
+            .bind(these)
+            .bind(sorts::name(sort))
+            .fetch_all(&mut *tx)
+            .await?;
+            note(&mut tx, audience, what, &moved, &[]).await?;
+        }
+        let (mut stacked, mut bests) = (Vec::new(), Vec::new());
+        for shots in people.values() {
+            for group in alike::groups(shots, self.0.eyes.kind.same) {
+                let best = group[0].item;
+                let ids: Vec<Uuid> = group.iter().map(|shot| shot.item).collect();
+                let changed: Vec<Uuid> = sqlx::query_scalar(
+                    "update items set stack = $2 where id = any($1) and not stacked_by_hand and trashed_at is null
+                       and stack is distinct from $2 returning id",
+                )
+                .bind(&ids)
+                .bind(best)
+                .fetch_all(&mut *tx)
+                .await?;
+                if !changed.is_empty() {
+                    sqlx::query("update items set changed = pg_current_xact_id() where id = $1")
+                        .bind(best)
+                        .execute(&mut *tx)
+                        .await?;
+                    bests.extend(ids.iter().map(|_| best));
+                    stacked.extend(ids);
+                }
+            }
+        }
+        note(&mut tx, audience, DeedKind::Alike, &stacked, &bests).await?;
+        sqlx::query("update items set ordered_with = $2 where id = any($1)")
+            .bind(&fresh)
+            .bind(&version)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(fresh.len() as i64 == BATCH)
+    }
+
+    /// What people of this audience sorted by hand, for photos like that.
+    async fn taught(&self, audience: Uuid) -> Result<Vec<(Option<PhotoSort>, Vector)>> {
+        let rows: Vec<(Option<String>, Vec<u8>)> = sqlx::query_as(
+            "select i.sort, m.vector from items i join meanings m on m.source = i.blob and m.model = $2 and m.vector <> ''
+             where i.audience = $1 and i.sorted_by_hand order by i.taken_at desc limit 500",
+        )
+        .bind(audience)
+        .bind(self.0.eyes.kind.name)
+        .fetch_all(&self.0.pool)
+        .await?;
+        let read = |(sort, vector): (Option<String>, Vec<u8>)| {
+            (sort.as_deref().and_then(sorts::from_name), Vector::from_bytes(&vector))
+        };
+        Ok(rows.into_iter().map(read).collect())
+    }
+
+    async fn make_albums(&self, audience: Uuid, owner: Option<Uuid>) -> Result<()> {
+        // Nothing to think about if no photo came or went.
+        let state: String = sqlx::query_scalar(
+            "select concat_ws(' ', count(*), max(changed::text::bigint)) from items
+             where audience = $1 and kind in ('photo', 'video')",
+        )
+        .bind(audience)
+        .fetch_one(&self.0.pool)
+        .await?;
+        let seen = || self.0.order.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if seen().get(&audience) == Some(&state) {
+            return Ok(());
+        }
+        let zone = TimeZone::system();
+        let rows: Vec<(Uuid, Uuid, SqlTimestamp, Option<f64>, Option<f64>)> = sqlx::query_as(
+            "select i.id, i.uploaded_by, i.taken_at, i.latitude, i.longitude from items i
+             where i.audience = $1 and i.kind in ('photo', 'video') and i.trashed_at is null and i.sort is null
+               and i.id not in (select id from motions)
+               and (i.parent = any(array(select id from out_of_photos))) is not true
+             order by i.taken_at, i.id",
+        )
+        .bind(audience)
+        .fetch_all(&self.0.pool)
+        .await?;
+        let shots: Vec<Shot> = rows
+            .into_iter()
+            .map(|(item, by, at, latitude, longitude)| {
+                let at = at.to_jiff();
+                Shot { item, by, at, day: at.to_zoned_datetime(zone.clone()).date(), place: latitude.zip(longitude) }
+            })
+            .collect();
+        let home = self.0.home.location().await?.map(|at| (at.latitude, at.longitude));
+        let found = tokio::task::spawn_blocking(move || {
+            let mut found = occasions::find(&shots, home);
+            found.retain(|one| one.is_trip || one.shots.len() > 2);
+            let atlas = found.iter().any(|one| one.is_trip).then(Atlas::open);
+            let named = found.into_iter().map(|one| {
+                let to = atlas.as_ref().filter(|_| one.is_trip).and_then(|atlas| one.destination(atlas));
+                (one, to)
+            });
+            named.collect::<Vec<_>>()
+        });
+        let found = found.await.expect("looking at times and places does not panic");
+        for (name, occasion) in self.named(owner, found).await {
+            self.make_album(audience, owner, &name, &occasion).await?;
+        }
+        seen().insert(audience, state);
+        Ok(())
+    }
+
+    /// Trips are called after where they went, everything else after what the calendar says about that day. Without a good
+    /// name there is no album: nobody misses one that is called "Tuesday".
+    async fn named(&self, owner: Option<Uuid>, found: Vec<(Occasion, Option<String>)>) -> Vec<(String, Occasion)> {
+        let mut named: Vec<(String, Occasion)> = Vec::new();
+        for (mut occasion, to) in found {
+            let name = match to {
+                Some(to) => Some(occasions::with_year(&to, occasion.last().day)),
+                None if occasion.is_trip => None,
+                None => match self.0.order.diary.get() {
+                    Some(diary) => {
+                        let (first, last) = (occasion.first().day, occasion.last().day);
+                        let days = diary.between(owner, first, last).await;
+                        occasion_day(&days, &occasion).map(|day| occasions::with_year(&day.name, day.last))
+                    }
+                    None => None,
+                },
+            };
+            let Some(name) = name else { continue };
+            // Christmas goes on for days.
+            let is_same = |(other, before): &&mut (String, Occasion)| {
+                let days = before.last().day.until(occasion.first().day).map_or(99, |span| span.get_days());
+                *other == name && days.abs() <= 4
+            };
+            match named.iter_mut().rev().take(3).find(is_same) {
+                Some((_, before)) => before.shots.append(&mut occasion.shots),
+                None => named.push((name, occasion)),
+            }
+        }
+        named.retain(|(_, occasion)| occasions::is_large(occasion.shots.len()));
+        named
+    }
+
+    async fn make_album(&self, audience: Uuid, owner: Option<Uuid>, name: &str, occasion: &Occasion) -> Result<()> {
+        let (began, ended) = (occasion.first().at.to_sqlx(), occasion.last().at.to_sqlx());
+        let items: Vec<Uuid> = occasion.shots.iter().map(|shot| shot.item).collect();
+        let known: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+            "select id, album from occasions where audience = $1 and began <= $3 and ended >= $2
+             order by album is null, began limit 1",
+        )
+        .bind(audience)
+        .bind(began)
+        .bind(ended)
+        .fetch_optional(&self.0.pool)
+        .await?;
+        if let Some((occasion, album)) = known {
+            // Somebody did not want it.
+            let Some(album) = album else { return Ok(()) };
+            let mut tx = self.0.pool.begin().await?;
+            let added = put_into(&mut tx, album, &items).await?;
+            if added > 0 {
+                sqlx::query("update occasions set began = least(began, $2), ended = greatest(ended, $3) where id = $1")
+                    .bind(occasion)
+                    .bind(began)
+                    .bind(ended)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            tx.commit().await?;
+            return Ok(());
+        }
+        // Somebody made one already.
+        let in_albums: i64 = sqlx::query_scalar("select count(distinct item) from album_items where item = any($1)")
+            .bind(&items)
+            .fetch_one(&self.0.pool)
+            .await?;
+        if in_albums as usize * 2 >= items.len() {
+            return Ok(());
+        }
+        let is_taken: bool =
+            sqlx::query_scalar("select exists (select from albums where audience = $1 and lower(name) = lower($2))")
+                .bind(audience)
+                .bind(name)
+                .fetch_one(&self.0.pool)
+                .await?;
+        let name = match is_taken {
+            true => &occasions::with_months(name, occasion.first().day, occasion.last().day),
+            false => name,
+        };
+        let better = self.better_name(owner, name, occasion).await?;
+        let name = better.as_deref().unwrap_or(name);
+        let mut tx = self.0.pool.begin().await?;
+        let album: Uuid = sqlx::query_scalar(
+            "insert into albums (audience, name, created_by, named_by_hub) values ($1, $2, $3, true) returning id",
+        )
+        .bind(audience)
+        .bind(name)
+        .bind(occasion.first().by)
+        .fetch_one(&mut *tx)
+        .await?;
+        put_into(&mut tx, album, &items).await?;
+        sqlx::query("insert into occasions (audience, began, ended, album) values ($1, $2, $3, $4)")
+            .bind(audience)
+            .bind(began)
+            .bind(ended)
+            .bind(album)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("insert into deeds (audience, what, items, album, name) values ($1, 'album', $2, $3, $4)")
+            .bind(audience)
+            .bind(&items)
+            .bind(album)
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        self.home_changed();
+        Ok(())
+    }
+
+    /// Asks the AI of the home once for each album, with words only.
+    async fn better_name(&self, owner: Option<Uuid>, name: &str, occasion: &Occasion) -> Result<Option<String>> {
+        let Some(diary) = self.0.order.diary.get() else { return Ok(None) };
+        let items: Vec<Uuid> = occasion.shots.iter().map(|shot| shot.item).collect();
+        let people: Vec<String> = sqlx::query_scalar(
+            "select name from tags where item = any($1) and confirmed group by name order by count(*) desc limit 8",
+        )
+        .bind(&items)
+        .fetch_all(&self.0.pool)
+        .await?;
+        let (first, last) = (occasion.first().day, occasion.last().day);
+        let days = diary.between(owner, first, last).await;
+        let mut facts = format!("Name so far: {name}\nFrom {first} to {last}, {} photos", items.len());
+        if !people.is_empty() {
+            facts += &format!("\nIn the photos: {}", people.join(", "));
+        }
+        if !days.is_empty() {
+            let days: Vec<String> = days.iter().take(12).map(|day| format!("{} ({})", day.name, day.first)).collect();
+            facts += &format!("\nIn the calendar: {}", days.join("; "));
+        }
+        let better = diary.name(owner, facts).await.unwrap_or_default();
+        let better = better.trim().trim_matches(['"', '“', '”', '.']).trim();
+        let known =
+            [name].into_iter().chain(people.iter().map(String::as_str)).chain(days.iter().map(|day| &*day.name));
+        Ok(is_a_name(better, known).then(|| better.to_owned()))
+    }
+
+    /// What the hub has done lately, the last first.
+    pub async fn deeds(&self, viewer: &Viewer) -> Result<Vec<Deed>> {
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            id: Uuid,
+            audience: Uuid,
+            what: String,
+            name: Option<String>,
+            album: Option<Uuid>,
+            at: SqlTimestamp,
+            undone: bool,
+            shown: Vec<Uuid>,
+            count: i64,
+        }
+        let rows: Vec<Row> = sqlx::query_as(
+            "select d.id, d.audience, d.what, coalesce(a.name, d.name) as name, d.album, d.at,
+                    d.undone_at is not null as undone, there.shown[1:$2] as shown, there.count
+             from deeds d left join albums a on a.id = d.album
+             cross join lateral (
+                 select coalesce(array_agg(i.id order by i.id = any(d.bests) desc, i.taken_at desc), '{}') as shown,
+                        count(*) as count
+                 from items i where i.id = any(d.items) and i.trashed_at is null and i.audience = d.audience
+                   and (i.parent = any(array(select id from out_of_photos))) is not true
+             ) there
+             where d.audience = any($1) and there.count > 0 and (d.what <> 'album' or d.album is not null or d.undone_at is not null)
+             order by d.at desc limit 100",
+        )
+        .bind(viewer.audiences())
+        .bind(SHOWN as i32)
+        .fetch_all(&self.0.pool)
+        .await?;
+        let shown =
+            self.these(viewer, &rows.iter().flat_map(|row| row.shown.iter().copied()).collect::<Vec<_>>()).await?;
+        let show = |row: Row| {
+            Some(Deed {
+                id: row.id,
+                space: viewer.space(row.audience),
+                at: row.at.to_jiff(),
+                what: kind_from(&row.what)?,
+                name: row.name,
+                album: row.album,
+                photos: row.shown.iter().filter_map(|id| shown.get(id).cloned()).collect(),
+                count: row.count as u64,
+                undone: row.undone,
+            })
+        };
+        Ok(rows.into_iter().filter_map(show).collect())
+    }
+
+    /// Takes back something the hub did, or does it after all.
+    pub async fn undo_deed(&self, viewer: &Viewer, id: Uuid, undone: bool) -> Result<()> {
+        type Row = (String, Vec<Uuid>, Vec<Uuid>, Option<Uuid>, Option<String>, Uuid, bool);
+        let mut tx = self.0.pool.begin().await?;
+        let deed: Option<Row> = sqlx::query_as(
+            "select what, items, bests, album, name, audience, undone_at is not null from deeds
+             where id = $1 and audience = any($2) for update",
+        )
+        .bind(id)
+        .bind(viewer.audiences())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (what, items, bests, album, name, audience, was) = deed.ok_or(FilesError::NotFound)?;
+        if was == undone {
+            return Ok(());
+        }
+        let what = kind_from(&what).ok_or(FilesError::NotFound)?;
+        let mut new_album = None;
+        match what {
+            DeedKind::Album if undone => {
+                // The occasion stays, without an album, so that it is not made again.
+                sqlx::query("delete from albums where id = $1").bind(album).execute(&mut *tx).await?;
+            }
+            DeedKind::Album => {
+                let made: Uuid = sqlx::query_scalar(
+                    "insert into albums (audience, name, created_by) values ($1, $2, $3) returning id",
+                )
+                .bind(audience)
+                .bind(name.unwrap_or_else(|| "Album".into()))
+                .bind(viewer.user)
+                .fetch_one(&mut *tx)
+                .await?;
+                put_into(&mut tx, made, &items).await?;
+                sqlx::query(
+                    "update occasions set album = $2 where album is null and audience = $1
+                       and began <= (select max(taken_at) from items where id = any($3))
+                       and ended >= (select min(taken_at) from items where id = any($3))",
+                )
+                .bind(audience)
+                .bind(made)
+                .bind(&items)
+                .execute(&mut *tx)
+                .await?;
+                new_album = Some(made);
+            }
+            DeedKind::Screenshots | DeedKind::Papers => {
+                let sort = if what == DeedKind::Papers { PhotoSort::Paper } else { PhotoSort::Screenshot };
+                sqlx::query("update items set sort = $2, sorted_by_hand = true where id = any($1) and audience = $3")
+                    .bind(&items)
+                    .bind((!undone).then(|| sorts::name(sort)))
+                    .bind(audience)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            DeedKind::Alike => {
+                sqlx::query(
+                    "update items i set stacked_by_hand = true, stack = case when $4 then null else s.best end
+                     from unnest($1::uuid[], $2::uuid[]) s (item, best) where i.id = s.item and i.audience = $3",
+                )
+                .bind(&items)
+                .bind(&bests)
+                .bind(audience)
+                .bind(undone)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+        sqlx::query(
+            "update deeds set undone_at = case when $2 then now() end, album = coalesce($3, album) where id = $1",
+        )
+        .bind(id)
+        .bind(undone)
+        .bind(new_album)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.home_changed();
+        Ok(())
+    }
+
+    /// Which photos the hub keeps in order.
+    pub async fn orders(&self, viewer: &Viewer) -> Result<Vec<KeepsOrder>> {
+        let not: Vec<Uuid> = sqlx::query_scalar("select audience from unordered where audience = any($1)")
+            .bind(viewer.audiences())
+            .fetch_all(&self.0.pool)
+            .await?;
+        let spaces = [Space::Household, Space::Private];
+        Ok(spaces.map(|space| KeepsOrder { space, on: !not.contains(&viewer.audience(space)) }).into())
+    }
+
+    pub async fn set_orders(&self, viewer: &Viewer, space: Space, orders: bool) -> Result<()> {
+        let query = match orders {
+            true => "delete from unordered where audience = $1",
+            false => "insert into unordered (audience) values ($1) on conflict do nothing",
+        };
+        sqlx::query(query).bind(viewer.audience(space)).execute(&self.0.pool).await?;
+        self.0.new_order.notify_one();
+        Ok(())
+    }
+
+    /// Somebody says what a photo is. The hub follows that, also with photos that look like it.
+    pub async fn sort_by_hand(&self, viewer: &Viewer, id: Uuid, sort: Option<PhotoSort>) -> Result<()> {
+        self.item(viewer, id).await?;
+        sqlx::query("update items set sort = $2, sorted_by_hand = true where id = $1 and kind in ('photo', 'video')")
+            .bind(id)
+            .bind(sort.map(sorts::name))
+            .execute(&self.0.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Somebody likes another one of nearly equal photos better.
+    pub async fn choose_best(&self, viewer: &Viewer, id: Uuid) -> Result<()> {
+        let Some(stack) = self.item(viewer, id).await?.stack else { return Ok(()) };
+        // Photos that come later still find their place here, so nobody has to do it all again.
+        sqlx::query("update items set stack = $2 where stack = $1").bind(stack).bind(id).execute(&self.0.pool).await?;
+        Ok(())
+    }
+
+    /// Somebody wants to see one of nearly equal photos on its own.
+    pub async fn stand_alone(&self, viewer: &Viewer, id: Uuid) -> Result<()> {
+        let Some(stack) = self.item(viewer, id).await?.stack else { return Ok(()) };
+        let mut tx = self.0.pool.begin().await?;
+        sqlx::query("update items set stack = null, stacked_by_hand = true where id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        let left: Vec<Uuid> = sqlx::query_scalar(
+            "select id from items where stack = $1 and trashed_at is null order by id = $1 desc, taken_at",
+        )
+        .bind(stack)
+        .fetch_all(&mut *tx)
+        .await?;
+        // One alone is no stack.
+        let best = left.first().filter(|_| left.len() > 1);
+        sqlx::query("update items set stack = $2, changed = pg_current_xact_id() where stack = $1")
+            .bind(stack)
+            .bind(best)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+/// Whether this is a name for something of which so much is known. Small models like to answer with a whole sentence, or
+/// with something else entirely.
+fn is_a_name<'a>(text: &str, known: impl IntoIterator<Item = &'a str>) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        let words = text.split(|c: char| !c.is_alphanumeric()).filter(|word| word.chars().count() > 2);
+        // Languages change how words end.
+        words.map(|word| word.to_lowercase().chars().take(4).collect()).collect()
+    };
+    let known: Vec<String> = known.into_iter().flat_map(words).collect();
+    let is_year = |word: &String| word.parse::<u32>().is_ok();
+    let is_short = text.chars().count() <= 50 && text.split_whitespace().count() <= 7 && !text.contains(['\n', ':']);
+    is_short && words(text).iter().any(|word| !is_year(word) && known.contains(word))
+}
+
+/// The entry of the calendar that photos of one day belong to.
+fn occasion_day<'a>(days: &'a [DiaryDay], occasion: &Occasion) -> Option<&'a DiaryDay> {
+    let (first, last) = (occasion.first(), occasion.last());
+    days.iter().find(|day| match day.time {
+        // Most photos were taken while it was going on.
+        Some((begins, ends)) => {
+            let (from, to) = (begins - 1.hour(), ends + 2.hours());
+            let during = occasion.shots.iter().filter(|shot| (from..to).contains(&shot.at)).count();
+            during * 10 >= occasion.shots.len() * 7
+        }
+        None => day.first <= last.day && first.day <= day.last,
+    })
+}
+
+/// Returns how many were not in it yet. What somebody took out stays out.
+async fn put_into(tx: &mut sqlx::PgConnection, album: Uuid, items: &[Uuid]) -> Result<u64> {
+    let added = sqlx::query(
+        "insert into album_items (album, item)
+         select $1, i.id from items i join albums a on a.id = $1 and a.audience = i.audience
+         where i.id = any($2) and not exists (select from not_in_albums n where n.album = $1 and n.item = i.id)
+         on conflict do nothing",
+    )
+    .bind(album)
+    .bind(items)
+    .execute(tx)
+    .await?;
+    Ok(added.rows_affected())
+}
+
+/// Writes down what the hub did, together with what it did just before.
+async fn note(
+    tx: &mut sqlx::PgConnection,
+    audience: Uuid,
+    what: DeedKind,
+    items: &[Uuid],
+    bests: &[Uuid],
+) -> Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let what = kind_name(what);
+    let added = sqlx::query(
+        "update deeds set items = items || $3, bests = bests || $4, at = now()
+         where id = (select id from deeds where audience = $1 and what = $2 and undone_at is null
+                       and at > now() - $5::interval order by at desc limit 1)",
+    )
+    .bind(audience)
+    .bind(what)
+    .bind(items)
+    .bind(bests)
+    .bind(TOGETHER)
+    .execute(&mut *tx)
+    .await?;
+    if added.rows_affected() == 0 {
+        sqlx::query("insert into deeds (audience, what, items, bests) values ($1, $2, $3, $4)")
+            .bind(audience)
+            .bind(what)
+            .bind(items)
+            .bind(bests)
+            .execute(tx)
+            .await?;
+    }
+    Ok(())
+}
+
+fn kind_name(what: DeedKind) -> &'static str {
+    match what {
+        DeedKind::Album => "album",
+        DeedKind::Screenshots => "screenshots",
+        DeedKind::Papers => "papers",
+        DeedKind::Alike => "alike",
+    }
+}
+
+fn kind_from(name: &str) -> Option<DeedKind> {
+    let all = [DeedKind::Album, DeedKind::Screenshots, DeedKind::Papers, DeedKind::Alike];
+    all.into_iter().find(|kind| kind_name(*kind) == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_and_other_answers() {
+        let known = ["Rome 2026", "Emma", "Wedding of Ida and Per"];
+        for name in ["Rome 2026", "Emma in Rome", "Ida og Pers bryllup", "Ida’s wedding"] {
+            assert!(is_a_name(name, known), "{name}");
+        }
+        for other in [
+            "",
+            "Here are the latest ones I found",
+            "Summer 2026",
+            "Name: Rome",
+            "I think that Rome is the best name for it",
+        ] {
+            assert!(!is_a_name(other, known), "{other}");
+        }
+    }
+}
