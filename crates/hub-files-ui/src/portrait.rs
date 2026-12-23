@@ -189,10 +189,11 @@ impl Choosing {
             &["files"],
             |this: &mut Self| &mut this.photos,
             move |session| async move {
-                let (of_them, wall) = tokio::join!(session.photos_of(id, 0), session.wall());
+                let (of_them, wall) =
+                    tokio::join!(session.photos_of(id, 0), session.photos_since(None, Some(OFFERED as u32 * 3)));
                 let mut photos: Vec<WallPhoto> = of_them?.iter().filter_map(as_photo).collect();
                 let first: Vec<Uuid> = photos.iter().map(|photo| photo.id).collect();
-                photos.extend(wall?.into_iter().filter(|photo| !first.contains(&photo.id)));
+                photos.extend(wall?.photos.into_iter().filter(|photo| !first.contains(&photo.id)));
                 photos.retain(|photo| !photo.video && photo.glimpse.is_some());
                 photos.truncate(OFFERED);
                 Ok(photos)

@@ -4,8 +4,8 @@ use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
 use hub_protocol::{
     Album, ChangeFile, Comment, Destination, Face, File, FileDetails, FolderPlace, Found, HomeChoice, HomePhotos,
-    InPhotos, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PreviewSize, Seen, Space, Tag, Tree, UploadState,
-    WallPhoto,
+    InPhotos, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, Photos, PreviewSize, Seen, Space, Tag, Tree,
+    UploadState, WallPhoto,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use reqwest::{Method, header::RANGE};
@@ -49,7 +49,14 @@ impl Session {
 
     /// All photos and videos at once, newest first, with just enough to lay them out.
     pub async fn wall(&self) -> Result<Vec<WallPhoto>, Error> {
-        self.get("/photos/wall").await
+        Ok(self.photos_since(None, None).await?.photos)
+    }
+
+    /// What has changed on the wall since the reply with the cursor `since`, or everything. `newest` asks for no more than
+    /// that many of the newest ones, to have something to show at once.
+    pub async fn photos_since(&self, since: Option<&str>, newest: Option<u32>) -> Result<Photos, Error> {
+        let query = [("since", since.map(str::to_owned)), ("newest", newest.map(|count| count.to_string()))];
+        read(self.send(Method::GET, "/photos/wall", |request| request.query(&query)).await?).await
     }
 
     /// What somebody wants to see on Home, and the photos for today, the best one first. Changes are heard as
