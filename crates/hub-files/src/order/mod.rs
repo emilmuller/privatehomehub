@@ -109,6 +109,7 @@ impl Files {
                  select i.id, i.uploaded_by, i.taken_at from items i
                  where i.audience = $1 and i.kind = 'photo' and i.trashed_at is null
                    and i.ordered_with is distinct from $2
+                   and (i.parent = any(array(select id from out_of_photos))) is not true
                    and exists (select from meanings m where m.source = i.blob and m.model = $3 and m.vector <> '')
                  order by i.taken_at desc, i.id limit $4
              )
@@ -119,6 +120,7 @@ impl Files {
              from items i join meanings m on m.source = i.blob and m.model = $3 and m.vector <> ''
              left join looks l on l.source = i.blob
              where i.audience = $1 and i.kind = 'photo' and i.trashed_at is null
+               and (i.parent = any(array(select id from out_of_photos))) is not true
                and exists (select from fresh f where f.uploaded_by = i.uploaded_by
                            and i.taken_at between f.taken_at - interval '3 minutes' and f.taken_at + interval '3 minutes')
              order by i.uploaded_by, i.taken_at, i.id",
@@ -427,6 +429,7 @@ impl Files {
                  select coalesce(array_agg(i.id order by i.id = any(d.bests) desc, i.taken_at desc), '{}') as shown,
                         count(*) as count
                  from items i where i.id = any(d.items) and i.trashed_at is null and i.audience = d.audience
+                   and (i.parent = any(array(select id from out_of_photos))) is not true
              ) there
              where d.audience = any($1) and there.count > 0 and (d.what <> 'album' or d.album is not null or d.undone_at is not null)
              order by d.at desc limit 100",
