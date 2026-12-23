@@ -28,7 +28,7 @@ impl Source for Far {
 
     fn read(&self, range: Range<u64>) -> io::Result<Vec<u8>> {
         thread::sleep(self.delay);
-        if self.fails.fetch_update(Relaxed, Relaxed, |left| left.checked_sub(1)).is_ok() {
+        if self.fails.try_update(Relaxed, Relaxed, |left| left.checked_sub(1)).is_ok() {
             return Err(io::Error::other("the hub is away"));
         }
         self.read.fetch_add(range.end - range.start, Relaxed);

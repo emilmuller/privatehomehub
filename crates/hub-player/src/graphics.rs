@@ -70,3 +70,53 @@ impl Decodes for Graphics<'_> {
         Ok(shots)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, io::Cursor};
+
+    use super::*;
+
+    /// Every picture has to look the same, whoever decoded it. `FILMS` can name more of them, separated by `;`. Graphics
+    /// cards may refuse very small ones.
+    #[test]
+    fn the_same_pictures_as_from_the_processor() {
+        let samples = ["h264.mp4", "hevc.mov", "turned.mov", "hlg.mov"];
+        let mut names = samples.map(|name| format!("../hub-media/tests/samples/{name}")).to_vec();
+        names.extend(std::env::var("FILMS").iter().flat_map(|films| films.split(';').map(str::to_owned)));
+        for name in names {
+            let data = fs::read(&name).unwrap();
+            let film = Film::open(Cursor::new(&data)).unwrap();
+            let mut graphics = match Graphics::open(&film, 1280) {
+                Ok(graphics) => graphics,
+                Err(error) => {
+                    println!("{name}: {error}");
+                    continue;
+                }
+            };
+            let mut processor = film.decoder(1280).unwrap();
+            for part in film.parts().iter().take(2) {
+                graphics.begin(part.from);
+                processor.begin(part.from);
+                let (mut some, mut others) = (Vec::new(), Vec::new());
+                for sample in &part.samples {
+                    let data = &data[sample.from as usize..][..sample.size];
+                    some.extend(graphics.put(data, sample, false).unwrap().0);
+                    others.extend(processor.put(data, sample.at, false));
+                }
+                some.extend(graphics.end().unwrap());
+                others.sort_by(|one, other| one.at.total_cmp(&other.at));
+                println!("{name}: {} and {} pictures", some.len(), others.len());
+                assert_eq!(some.len(), others.len(), "{name}");
+                for (one, other) in some.iter().zip(&others) {
+                    assert!((one.at - other.at).abs() < 0.001, "{name}: {} and {}", one.at, other.at);
+                    let (one, other) = (film.paint(one), film.paint(other));
+                    assert_eq!((one.0, one.1), (other.0, other.1), "{name}");
+                    let sum: u64 = one.2.iter().zip(&other.2).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+                    let away = sum as f64 / one.2.len() as f64;
+                    assert!(away < 1.5, "{name}: {away}");
+                }
+            }
+        }
+    }
+}

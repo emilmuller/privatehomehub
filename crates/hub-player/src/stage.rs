@@ -32,6 +32,7 @@ pub struct Stage {
 pub struct State {
     pub stopped: bool,
     pub refused: bool,
+    pub graphics: bool,
     pub playing: bool,
     pub ended: bool,
     pub loudness: f32,
@@ -80,6 +81,7 @@ impl Default for State {
         Self {
             stopped: false,
             refused: false,
+            graphics: false,
             playing: false,
             ended: false,
             loudness: 1.,
@@ -244,6 +246,7 @@ impl Stage {
             playing: state.playing,
             waiting: !state.refused && (film.is_none() || state.playing && !state.runs()),
             ended: state.ended,
+            graphics: state.graphics,
             refused: state.refused,
             trouble: lines.trouble(),
         }
