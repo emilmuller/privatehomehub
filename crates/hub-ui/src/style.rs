@@ -213,7 +213,7 @@ impl Style {
         ]
     }
 
-    fn new(platform: Platform, dark: bool, accent: Accent, fonts: &[String]) -> Self {
+    pub(crate) fn new(platform: Platform, dark: bool, accent: Accent, fonts: &[String]) -> Self {
         let installed = |names: &[&'static str]| names.iter().copied().find(|name| fonts.iter().any(|f| f == name));
         // What the rest of the desktop is written in. An app in another font looks like a page from somewhere else.
         let text = match platform {

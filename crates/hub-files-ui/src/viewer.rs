@@ -499,7 +499,7 @@ impl Viewer {
             div().child(progress_ring_on("coming", px(34.), ink))
         } else {
             // A triangle looks centred when it is a little to the right.
-            div().pl(px(5.)).child(Icon::Play.size(px(32.)).text_color(ink))
+            div().pl(px(5.)).child(Icon::Play.size(px(32.)).plain().text_color(ink))
         };
         div()
             .id("play")
@@ -616,7 +616,7 @@ impl Viewer {
                 cx.stop_propagation();
                 on_click(this, window, cx);
             }))
-            .child(icon.size(px(16.)).text_color(white()))
+            .child(icon.size(px(16.)).plain().text_color(white()))
             .into_any_element()
     }
 
@@ -646,7 +646,7 @@ impl Viewer {
             .child(if loved {
                 Icon::Loved.size(px(16.)).text_color(hsla(0.98, 0.9, 0.68, 1.))
             } else {
-                Icon::Heart.size(px(16.)).text_color(white())
+                Icon::Heart.size(px(16.)).plain().text_color(white())
             })
             .when(hearts > 0, |this| this.child(div().text_body(&style).text_color(white()).child(hearts.to_string())));
         let mac = style.platform == Platform::MacOs;
