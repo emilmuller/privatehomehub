@@ -23,6 +23,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 hub-relay.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 tracing-subscriber.workspace = true
 
 [lints]

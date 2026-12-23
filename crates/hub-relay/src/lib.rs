@@ -3,10 +3,15 @@
 //! `hub-line` decides what to pass on to whom. This gives it a thread and sockets, for as long as there is a call.
 //! Nothing here can be opened: sound and pictures are sealed with a key that only the members of the chat have.
 
+mod far;
+
 use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicU16, Ordering::Relaxed},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -18,6 +23,8 @@ use hub_line::{
 use hub_sockets::{Punctual, Sockets};
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 use uuid::Uuid;
+
+pub use far::{Passing, Way};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RelayError {
@@ -75,9 +82,22 @@ pub struct Joining {
 type Answer<T> = oneshot::Sender<T>;
 
 enum Input {
-    Arrived { from: SocketAddr, to: SocketAddr, data: Box<[u8]> },
-    Join(Box<Joining>, Answer<Result<Joined, RelayError>>),
-    Leave { chat: Uuid, device: Uuid, answer: Answer<Option<Left>> },
+    Arrived {
+        from: SocketAddr,
+        to: SocketAddr,
+        data: Box<[u8]>,
+    },
+    Join(Box<Joining>, Option<(u16, Way)>, Answer<Result<Joined, RelayError>>),
+    /// From a device in another home.
+    ArrivedFromAfar {
+        device: u16,
+        packet: Box<[u8]>,
+    },
+    Leave {
+        chat: Uuid,
+        device: Uuid,
+        answer: Answer<Option<Left>>,
+    },
     Going(Answer<Vec<Going>>),
 }
 
@@ -104,7 +124,16 @@ impl Calls {
 
     /// Lets a device into the call of a chat, and begins one if there is none. Whether it may is decided before.
     pub async fn join(&self, joining: Joining) -> Result<Joined, RelayError> {
-        self.ask(|answer| Input::Join(Box::new(joining), answer)).await.unwrap_or(Err(RelayError::Closed))
+        self.ask(|answer| Input::Join(Box::new(joining), None, answer)).await.unwrap_or(Err(RelayError::Closed))
+    }
+
+    /// The same for a device in another home, whose hub is at the end of `way` with a [`Passing`]. What comes from there
+    /// goes to [`Afar::arrived`].
+    pub async fn join_from_afar(&self, joining: Joining, way: Way) -> Result<(Joined, Afar), RelayError> {
+        static NEXT: AtomicU16 = AtomicU16::new(0);
+        let device = NEXT.fetch_add(1, Relaxed);
+        let joined = self.ask(|answer| Input::Join(Box::new(joining), Some((device, way)), answer)).await;
+        Ok((joined.unwrap_or(Err(RelayError::Closed))?, Afar { calls: self.0.clone(), device }))
     }
 
     pub async fn leave(&self, chat: Uuid, device: Uuid) -> Option<Left> {
@@ -116,9 +145,23 @@ impl Calls {
     }
 }
 
+/// A device in another home that is in a call here.
+pub struct Afar {
+    calls: mpsc::Sender<Input>,
+    device: u16,
+}
+
+impl Afar {
+    pub fn arrived(&self, packet: &[u8]) {
+        _ = self.calls.send(Input::ArrivedFromAfar { device: self.device, packet: packet.into() });
+    }
+}
+
 struct Sitting {
     account: Uuid,
     device: Uuid,
+    /// The number and the way of a device in another home.
+    afar: Option<(u16, Way)>,
 }
 
 struct Call {
@@ -168,16 +211,15 @@ impl Work {
     fn take(&mut self, input: Input) {
         let now = Instant::now();
         match input {
-            Input::Arrived { from, to, data } => {
-                let call =
-                    self.calls.values_mut().find_map(|call| call.relay.arrived(now, from, to, &data).then_some(call));
-                if let Some(call) = call {
-                    call.until = now;
+            Input::Arrived { from, to, data } => self.arrived(now, from, to, &data),
+            Input::ArrivedFromAfar { device, packet } => {
+                if let Some((pair, data)) = packet.split_first() {
+                    self.arrived(now, far::address(device, *pair), far::HERE, data);
                 }
             }
-            Input::Join(joining, answer) => {
+            Input::Join(joining, afar, answer) => {
                 let chat = joining.chat;
-                let joined = self.join(now, *joining);
+                let joined = self.join(now, *joining, afar);
                 let is_in = joined.is_ok();
                 _ = answer.send(joined);
                 if is_in {
@@ -198,9 +240,20 @@ impl Work {
         }
     }
 
-    fn join(&mut self, now: Instant, joining: Joining) -> Result<Joined, RelayError> {
+    fn arrived(&mut self, now: Instant, from: SocketAddr, to: SocketAddr, data: &[u8]) {
+        let call = self.calls.values_mut().find_map(|call| call.relay.arrived(now, from, to, data).then_some(call));
+        if let Some(call) = call {
+            call.until = now;
+        }
+    }
+
+    fn join(&mut self, now: Instant, joining: Joining, afar: Option<(u16, Way)>) -> Result<Joined, RelayError> {
         let Joining { chat, call, video, account, device, part, terms } = joining;
-        let terms: Terms = serde_json::from_value(terms).map_err(|error| RelayError::Terms(error.to_string()))?;
+        let mut terms: Terms = serde_json::from_value(terms).map_err(|error| RelayError::Terms(error.to_string()))?;
+        if afar.is_some() {
+            // Its addresses mean nothing here, or something else.
+            terms = terms.through(&[]);
+        }
         let sockets = self.sockets.get_or_insert_with(|| {
             let own = self.own.clone();
             Sockets::open(self.places.as_deref(), move |from, to, data| {
@@ -213,10 +266,11 @@ impl Work {
         let call = self.calls.entry(chat).or_insert_with(new);
         // A device that lost its way and comes back does not sit there twice.
         call.stand_up(now, device);
-        let joined = call.relay.join(now, part, &terms, &sockets.places());
+        let places = if afar.is_some() { vec![far::HERE] } else { sockets.places() };
+        let joined = call.relay.join(now, part, &terms, &places);
         let (seat, terms) = joined.map_err(|error| RelayError::Terms(error.to_string()))?.ok_or(RelayError::Full)?;
         let others = call.seats.values().map(|sits| sits.account).collect();
-        call.seats.insert(seat, Sitting { account, device });
+        call.seats.insert(seat, Sitting { account, device, afar });
         if call.seats.len() > 1 {
             call.together.get_or_insert(now);
         }
@@ -244,7 +298,12 @@ impl Work {
                 match call.relay.step(now) {
                     Task::Wait(until) => break call.until = until,
                     Task::Transmit { from, to, data } => {
-                        if let Some(sockets) = &self.sockets {
+                        if let Some((device, pair)) = far::device_at(to) {
+                            let mut afar = call.seats.values().filter_map(|sits| sits.afar.as_ref());
+                            if let Some((_, way)) = afar.find(|(number, _)| *number == device) {
+                                way(&[&[pair], &*data].concat());
+                            }
+                        } else if let Some(sockets) = &self.sockets {
                             sockets.send(from, to, &data);
                         }
                     }
