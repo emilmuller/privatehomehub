@@ -331,7 +331,7 @@ impl Store {
                 let birthdays = CalendarContent::Live { view: "calendar_birthdays".into() };
                 self.add_calendar(calendar("Family", "#3F7AE0", None, CalendarContent::Events)).await?;
                 self.add_calendar(calendar("Birthdays", "#D9578C", Some("🎂"), birthdays)).await?;
-                let holidays = CalendarContent::Holidays { country: None, region: None };
+                let holidays = CalendarContent::Holidays { country: None, region: None, kind: None };
                 self.add_calendar(calendar("Holidays", "#E5534B", Some("🎉"), holidays)).await?;
             }
             Audience::OnlyMe => {

@@ -9,6 +9,7 @@ mod drag;
 mod editor;
 mod element;
 mod elsewhere;
+mod holidays;
 pub mod layout;
 mod manage;
 mod marks;

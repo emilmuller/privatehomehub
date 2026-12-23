@@ -445,7 +445,7 @@ fn message(body: &Body) -> Option<Message> {
             Some(Message::User { content: std::iter::once(note).chain(content).collect() })
         }
         Body::Notice { text, note } => Some(Message::user(format!("{note}\n[Message from the hub]\n{text}"))),
-        Body::Ai { reply } => Some(Message::Assistant(reply.clone())),
+        Body::Ai { reply, .. } => Some(Message::Assistant(reply.clone())),
         Body::Result { call, name, output, failed } => {
             Some(Message::Tool { call_id: call.clone(), name: name.clone(), output: output.clone(), is_error: *failed })
         }
@@ -455,7 +455,7 @@ fn message(body: &Body) -> Option<Message> {
 /// What the AI said last. A piece speaks with its title.
 pub fn answer(path: &[Entry]) -> String {
     let said = path.iter().rev().find_map(|entry| match &entry.body {
-        Body::Ai { reply } => Some(reply),
+        Body::Ai { reply, .. } => Some(reply),
         _ => None,
     });
     said.map(|reply| books::said(reply)).unwrap_or_default()
@@ -552,7 +552,7 @@ fn told(body: &Body) -> Option<String> {
     Some(match body {
         Body::Person { content, note } => format!("{note} Person: {}", text_of(content)),
         Body::Notice { text, note } => format!("{note} Hub: {}", tools::cut(text, 4000)),
-        Body::Ai { reply } => {
+        Body::Ai { reply, .. } => {
             let calls = reply
                 .calls()
                 .map(|call| format!("\n[calls {} with {}]", call.name, tools::cut(&call.input.to_string(), 2000)));

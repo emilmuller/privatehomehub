@@ -269,7 +269,8 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
     let private = seen.all();
     let private = private.split("like home: ").nth(1).and_then(|rest| rest.lines().next()).unwrap_or_default();
     assert!(["entities", "events", "people"].iter().all(|table| private.contains(table)), "{private}");
-    assert!(private.ends_with("It has no others."), "{private}");
+    // Such as the ones for their letters.
+    assert!(private.contains("It also has others."), "{private}");
     assert!(seen.all().contains("The AI") || seen.all().contains("Emil Müller"));
     hub.running.stop().await.unwrap();
 }
@@ -508,7 +509,7 @@ async fn it_works_on_its_own_and_with_helpers() {
     let hub = hub.restart().await;
     let details = until(&ai, schedule.conversation, "the second plant", |details| answers(details).len() == 2).await;
     assert!(
-        matches!(&details.entries[before].body, EntryBody::Notice { text } if text.contains("the hub was off then"))
+        matches!(&details.entries[before].body, EntryBody::Notice { text, .. } if text.contains("the hub was off then"))
     );
     let news = ai.notifications().await.unwrap();
     assert!(

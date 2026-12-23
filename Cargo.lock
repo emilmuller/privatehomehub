@@ -5886,6 +5886,7 @@ dependencies = [
  "hub-web",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "regex-lite",
  "reqwest",
  "rmcp",
  "rquickjs",
@@ -6924,6 +6925,7 @@ dependencies = [
  "serde",
  "sys-locale",
  "tracing",
+ "unicode-normalization",
  "uuid",
  "windows 0.62.2",
 ]

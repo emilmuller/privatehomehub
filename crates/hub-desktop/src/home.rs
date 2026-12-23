@@ -10,6 +10,7 @@ use hub_app::{
 use hub_chat_ui::AtHand;
 use hub_client::protocol::{PersonSummary, Role};
 use hub_files_ui::{PhotoOfTheDay, choose_picture};
+use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, Backdrop, Button, Icon, Launcher, Light, Picked, Profile, StyledText, Tile, Toolbar, glance, glass,
@@ -48,6 +49,8 @@ pub struct Home {
     at_hand: Entity<AtHand>,
     glances: Vec<AnyView>,
     screens: Entity<Screens>,
+    /// That others see where this person is right now, which should never be a surprise.
+    sharing: Entity<SharingPill>,
     people: Loaded<Vec<PersonSummary>>,
     /// Everybody who uses this computer.
     known: Vec<Person>,
@@ -83,7 +86,16 @@ impl Home {
         })
         .detach();
         let at_hand = cx.new(AtHand::new);
-        Self { backdrop, photo, at_hand, glances, screens, people: Loaded::Loading, known: remember::people() }
+        Self {
+            backdrop,
+            photo,
+            at_hand,
+            glances,
+            screens,
+            sharing: cx.new(SharingPill::new),
+            people: Loaded::Loading,
+            known: remember::people(),
+        }
     }
 
     /// Words right on the photo: a welcome, the one field for everything, and what the AI is doing.
@@ -365,7 +377,7 @@ impl Render for Home {
         let whole = window.viewport_size();
         let is_narrow = whole.width < NARROW;
         let edge = if is_narrow { CLOSE } else { EDGE };
-        let bar = on_photo(Toolbar::new("").bare().right(self.profile(cx)));
+        let bar = on_photo(Toolbar::new("").bare().right(self.sharing.clone()).right(self.profile(cx)));
         let glances = self.glances.iter().cloned().map(IntoElement::into_any_element);
         let parts: Vec<_> = glances.chain(self.at_home(cx).map(IntoElement::into_any_element)).collect();
         // In a low window the photo and what there is to open come first.

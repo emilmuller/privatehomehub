@@ -35,6 +35,7 @@ mod parts;
 mod passing;
 mod people;
 mod region;
+mod search;
 mod sign;
 mod smooth;
 mod style;
@@ -74,6 +75,7 @@ pub use parts::{
 pub use passing::passing;
 pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
 pub use region::{Region, region};
+pub use search::search_key;
 pub use sign::Sign;
 pub use smooth::{Smooth, smooth};
 pub use style::{

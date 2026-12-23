@@ -2,10 +2,10 @@ use futures::Stream;
 use hub_protocol::{
     RestorePoint,
     ai::{
-        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, Answer, ComputerCall, ComputerReady,
-        ComputerResult, Content, Conversation, ConversationChange, ConversationDetails, Found, Memory, NewConversation,
-        NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission, Placed, Queued,
-        Schedule, ScheduleChange,
+        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, Answer, ChooseModel, ComputerCall,
+        ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails, Found, Memory,
+        NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission,
+        Placed, Queued, Schedule, ScheduleChange,
     },
     screens::{Look, Touch},
 };
@@ -28,6 +28,11 @@ impl Session {
 }
 
 impl Ai {
+    /// Chooses the model for everything the AI does for this person. The default one when there is no name.
+    pub async fn choose_model(&self, model: Option<String>) -> Result<(), Error> {
+        self.with(Method::PUT, "/model", &ChooseModel { model }).await
+    }
+
     pub async fn status(&self) -> Result<AiStatus, Error> {
         self.get("/status").await
     }

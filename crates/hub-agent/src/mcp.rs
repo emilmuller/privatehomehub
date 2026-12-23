@@ -177,6 +177,7 @@ impl Server {
             problem: None,
             model: None,
             computer: None,
+            call: None,
             archived: false,
             created_at: now,
             updated_at: now,

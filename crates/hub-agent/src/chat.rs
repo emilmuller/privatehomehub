@@ -473,7 +473,7 @@ pub async fn finished(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Outcom
             anyhow::bail!("{problem}");
         }
         return Ok(Outcome::Done(match context::last_said(&look.path) {
-            Some(Body::Ai { reply }) => reply.text(),
+            Some(Body::Ai { reply, .. }) => reply.text(),
             _ => String::new(),
         }));
     }

@@ -5,6 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
     ops::Range,
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -20,19 +21,20 @@ use gpui_kit::{
 };
 use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
 use hub_client::protocol::ai::{
-    AiEvent, Answer, Call, Computer, Conversation, ConversationKind, ConversationState, WaitsFor,
+    AiEvent, Answer, Call, Computer, Conversation, ConversationKind, ConversationState, Made, WaitsFor,
 };
 use hub_client::protocol::ai::{Content, NewConversation, NewMessage, Queued};
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, paper};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, dialog_content, open_beside, paper};
 use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
     bubble::{self, Side},
-    look,
+    exactly, look,
     motion::{FOLDING, appear, quick},
-    talk::{Built, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk},
+    page::Assistant,
+    talk::{Built, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn},
 };
 
 /// As wide as lines can be and still be easy to read.
@@ -72,6 +74,9 @@ pub struct Transcript {
 enum Fold {
     Work(usize),
     Step(usize, usize),
+    /// How an answer came about, and one step of it.
+    Turn(usize),
+    TurnStep(usize, usize),
 }
 
 /// Where a row stands among what was said by the same one.
@@ -105,21 +110,17 @@ impl Transcript {
     }
 
     /// Starts a new conversation with these words. They are in view at once, whatever the hub says later.
-    pub fn begin(
-        content: Vec<Content>,
-        model: Option<String>,
-        computer: Option<Computer>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn begin(content: Vec<Content>, computer: Option<Computer>, cx: &mut Context<Self>) -> Self {
         let now = Timestamp::now();
         let conversation = Conversation {
             id: Uuid::nil(),
             title: String::new(),
             kind: ConversationKind::Chat,
             parent: None,
+            call: None,
             state: ConversationState::Idle,
             problem: None,
-            model: model.clone(),
+            model: None,
             computer: computer.clone(),
             archived: false,
             created_at: now,
@@ -136,7 +137,7 @@ impl Transcript {
         this.show_sending(&content, cx);
         let ai = Account::session(cx).ai();
         let call = async move {
-            let conversation = ai.start(&NewConversation { model, computer, ..Default::default() }).await?;
+            let conversation = ai.start(&NewConversation { computer, ..Default::default() }).await?;
             let queued = ai.send(conversation.id, &message(content)).await?;
             Ok((conversation, queued))
         };
@@ -422,12 +423,13 @@ impl Transcript {
         let time = self.dates.get(index).filter(|at| **at < Timestamp::MAX).map(|at| clock(*at));
         let content = match row {
             Row::Person(said) => self.person(index, said, shape, time, cx),
-            Row::Answer { number, text, is_writing } => self.answer_text(number, text, is_writing, shape, time, cx),
+            Row::Answer { number, text, is_writing } => self.answer_text(number, text, is_writing, shape, cx),
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),
             Row::Piece(shown) => match self.piece(&shown, cx) {
                 Some(piece) => div().w_full().max_w(px(WIDTH)).py(px(4.)).child(piece).into_any_element(),
                 None => div().into_any_element(),
             },
+            Row::Foot { number, turn } => self.foot(index, number, &turn, time, window, cx),
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
             Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(call, cx)).into_any_element(),
             Row::Beginning => status("Thinking", cx).into_any_element(),
@@ -524,7 +526,6 @@ impl Transcript {
         text: SharedString,
         is_writing: bool,
         shape: Shape,
-        time: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let style = cx.style();
@@ -585,7 +586,72 @@ impl Transcript {
                         )
                     }),
             )
-            .children(time.filter(|_| shape.ends && !is_writing).map(|time| under(time, cx)))
+            .into_any_element()
+    }
+
+    /// Under an answer: when it was, and quietly which model gave it. A press shows how it came about.
+    fn foot(
+        &mut self,
+        index: usize,
+        number: usize,
+        turn: &Arc<Turn>,
+        time: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let fold = Fold::Turn(number);
+        let is_open = self.opened.contains(&fold);
+        let openness = transition(
+            SharedString::from(format!("turn-{number}")),
+            if is_open { 1.0_f32 } else { 0. },
+            quick(),
+            window,
+            cx,
+        );
+        let words: Vec<SharedString> = time.into_iter().chain(in_short(&turn.made)).collect();
+        let words = (!words.is_empty()).then(|| {
+            div()
+                .id(("how", number))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .h(px(24.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_caption(&style)
+                .text_color(c.text_tertiary)
+                .hover(|this| this.bg(c.subtle_hover).text_color(c.text_secondary))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle(fold, index, cx)))
+                .child(words.join(" · "))
+        });
+        let more = (openness > 0.).then(|| {
+            let steps: Vec<AnyElement> = turn
+                .steps
+                .iter()
+                .enumerate()
+                .map(|(place, step)| self.step(index, Fold::TurnStep(number, place), false, step, cx))
+                .collect();
+            let made = in_full(&turn.made).into_iter().map(|words| {
+                div()
+                    .flex()
+                    .gap(px(12.))
+                    .child(Icon::Chip.size(px(14.)).mt(px(3.)).mx(px(1.)).text_color(c.text_tertiary))
+                    .child(div().flex_1().min_w_0().text_body(&style).text_color(c.text_secondary).child(words))
+            });
+            let all = div().w_full().flex().flex_col().pt(px(8.)).pb(px(4.)).children(steps);
+            let all = all.child(div().flex().flex_col().gap(px(8.)).children(made)).opacity(openness);
+            MotionReveal::new(("turn-steps", number), openness, all.into_any_element())
+        });
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(div().ml(px(8.)).children(words))
+            .children(more)
             .into_any_element()
     }
 
@@ -658,7 +724,7 @@ impl Transcript {
             let all: Vec<AnyElement> = steps
                 .iter()
                 .enumerate()
-                .map(|(place, step)| self.step(index, (number, place), place + 1 == steps.len(), step, cx))
+                .map(|(place, step)| self.step(index, Fold::Step(number, place), place + 1 == steps.len(), step, cx))
                 .collect();
             let list = div().w_full().flex().flex_col().pt(px(6.)).pb(px(4.)).children(all).opacity(openness);
             MotionReveal::new(("work-steps", number), openness, list.into_any_element())
@@ -666,19 +732,36 @@ impl Transcript {
         div().flex().flex_col().items_start().w_full().child(line).children(list).into_any_element()
     }
 
+    /// The work of a helper, in a window beside this one.
+    fn show_helper(&self, call: SharedString, title: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(parent) = self.id else { return };
+        let ai = Account::session(cx).ai();
+        let answer = online(cx, async move { ai.conversations().await });
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            this.update_in(cx, |this, window, cx| {
+                let found = answer.map(|all| {
+                    let is_it = |one: &Conversation| one.parent == Some(parent) && one.call.as_deref() == Some(&*call);
+                    all.into_iter().find(is_it)
+                });
+                match found {
+                    Ok(Some(helper)) => Beside::open(helper.id, title, window, cx),
+                    Ok(None) => this.show_trouble("The helper's work is not there any more.".into(), cx),
+                    Err(error) => this.show_trouble(failure(&error, cx), cx),
+                }
+            })
+        })
+        .detach();
+    }
+
     /// One step, as a point on a line from the first to the last one.
-    fn step(
-        &self,
-        index: usize,
-        (work, place): (usize, usize),
-        is_last: bool,
-        step: &Step,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn step(&self, index: usize, fold: Fold, is_last: bool, step: &Step, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let is_thought = step.kind == StepKind::Thinking;
-        let fold = Fold::Step(work, place);
+        let place = match fold {
+            Fold::Work(place) | Fold::Step(_, place) | Fold::Turn(place) | Fold::TurnStep(_, place) => place,
+        };
         let is_open = self.opened.contains(&fold);
         let has_more = !is_thought && !(step.input.is_empty() && step.output.is_empty());
         let icon = match step.state {
@@ -715,6 +798,18 @@ impl Transcript {
                     )
             })
         };
+        let exactly = {
+            let step = step.clone();
+            Button::new(("exactly", place), "Show everything")
+                .kind(Kind::Subtle)
+                .on_click(move |_, window, cx| exactly::open(&step, window, cx))
+        };
+        let helper = (step.kind == StepKind::Helper && !step.call.is_empty()).then(|| {
+            let (call, title) = (step.call.clone(), step.title.clone());
+            Button::new(("helper", place), "What the helper did").kind(Kind::Subtle).on_click(
+                cx.listener(move |this, _, window, cx| this.show_helper(call.clone(), title.clone(), window, cx)),
+            )
+        });
         div()
             .relative()
             .flex()
@@ -748,7 +843,9 @@ impl Transcript {
                         }
                     })
                     .when(is_open, |this| {
-                        this.children(exact("What it did", &step.input)).children(exact("What came back", &step.output))
+                        this.children(exact("What it did", &step.input))
+                            .children(exact("What came back", &step.output))
+                            .child(div().flex().ml(px(-8.)).child(exactly).children(helper))
                     }),
             )
             .into_any_element()
@@ -1025,5 +1122,98 @@ fn shortened_text(text: &SharedString) -> SharedString {
     match text.char_indices().nth(MOST) {
         Some((end, _)) => format!("{}\n…", &text[..end]).into(),
         None => text.clone(),
+    }
+}
+
+/// Which model it was, how long it took and what it cost, in a few words.
+fn in_short(made: &[Made]) -> Option<SharedString> {
+    let mut names: Vec<&str> = Vec::new();
+    for one in made {
+        if !names.contains(&one.by.name.as_str()) {
+            names.push(&one.by.name);
+        }
+    }
+    if names.is_empty() {
+        return None;
+    }
+    let place = if made.iter().all(|one| one.by.at_home) { " at home" } else { "" };
+    let seconds = made.iter().map(|one| one.milliseconds).sum::<u64>().div_ceil(1000);
+    let time = if seconds < 90 { format!("{seconds} s") } else { format!("{} min", (seconds + 30) / 60) };
+    let mut words = format!("{}{place} · {time}", names.join(" and "));
+    let dollars = made.iter().map(|one| one.dollars).sum::<f64>();
+    if dollars > 0. {
+        words.push_str(&format!(" · {}", price(dollars)));
+    }
+    Some(words.into())
+}
+
+fn price(dollars: f64) -> String {
+    if dollars < 0.01 { "under 1 cent".into() } else { format!("${dollars:.2}") }
+}
+
+/// The same for each model, with everything there is to know.
+fn in_full(made: &[Made]) -> Vec<SharedString> {
+    let mut all: Vec<(Made, usize)> = Vec::new();
+    for one in made {
+        match all.iter_mut().find(|(sum, _)| sum.by == one.by) {
+            Some((sum, times)) => {
+                sum.dollars += one.dollars;
+                sum.read += one.read;
+                sum.remembered += one.remembered;
+                sum.written += one.written;
+                sum.milliseconds += one.milliseconds;
+                *times += 1;
+            }
+            None => all.push((one.clone(), 1)),
+        }
+    }
+    let words = |(sum, times): (Made, usize)| {
+        let place = if sum.by.at_home { "at home" } else { "outside your home" };
+        let times = if times == 1 { "once".to_owned() } else { format!("{times} times") };
+        let cost = if sum.dollars > 0. { format!("${:.4}", sum.dollars) } else { "nothing".into() };
+        let thousands = |count: u64| {
+            let digits = count.to_string();
+            let parts: Vec<&str> =
+                digits.as_bytes().rchunks(3).rev().filter_map(|part| str::from_utf8(part).ok()).collect();
+            parts.join("\u{202f}")
+        };
+        format!(
+            "{} ({}) from {}, {place}. Asked {times}. It read {} tokens, {} of them remembered, and wrote {}. Cost: {cost}.",
+            sum.by.name, sum.by.model, sum.by.provider, thousands(sum.read), thousands(sum.remembered), thousands(sum.written),
+        )
+        .into()
+    };
+    all.into_iter().map(words).collect()
+}
+
+/// A conversation to look at in a window of its own.
+struct Beside {
+    transcript: Entity<Transcript>,
+}
+
+impl Beside {
+    fn open(id: Uuid, title: SharedString, window: &mut Window, cx: &mut App) {
+        let make = move |_: &mut Window, cx: &mut App| {
+            let transcript = Assistant::listening(cx).update(cx, |all, cx| all.beside(id, cx));
+            cx.new(|cx| {
+                cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
+                Beside { transcript }
+            })
+        };
+        open_beside(title, px(720.), make, window, cx);
+    }
+}
+
+impl Render for Beside {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let count = self.transcript.read(cx).rows().len();
+        let rows: Vec<_> = (0..count)
+            .map(|index| {
+                self.transcript
+                    .update(cx, |this, cx| this.row(index, Shape { opens: true, closes: true, ends: true }, window, cx))
+            })
+            .collect();
+        let rows = div().flex().flex_col().gap(px(14.)).pb(px(8.)).children(rows);
+        dialog_content(rows, window, cx)
     }
 }
