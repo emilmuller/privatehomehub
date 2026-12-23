@@ -2,14 +2,13 @@
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use gpui_kit::{App, Context, SharedString, Task};
-use hub_app::{Account, Nudge, keep, nudge, nudges, on_change, online, take_back};
+use gpui_kit::{App, Context, Task};
+use hub_app::{About, Account, Nudge, keep, nudge, nudges, on_change, online, take_back};
 use hub_client::protocol::calendar::*;
-use hub_ui::{ActiveStyle, Icon};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{TOPICS, layout, next, page, tint::Tint, words};
+use crate::{TOPICS, layout, next, page, words};
 
 /// How far ahead to look. The longest reminder people can choose is a week.
 const DAYS: i32 = 30;
@@ -58,7 +57,8 @@ fn due(occurrences: &[Occurrence], person: Uuid, after: Timestamp, until: Timest
 /// Keeps an eye on the clock for as long as somebody is signed in.
 pub struct Reminders {
     occurrences: Vec<Occurrence>,
-    colors: HashMap<Uuid, String>,
+    /// The icons of the calendars that have one. None until the hub has answered.
+    icons: Option<HashMap<Uuid, String>>,
     /// Everything until here has been said.
     said: Timestamp,
     /// What somebody wants to hear again.
@@ -85,7 +85,7 @@ impl Reminders {
         let now = Timestamp::now();
         let mut reminders = Self {
             occurrences: vec![],
-            colors: HashMap::new(),
+            icons: None,
             said: now.checked_sub(MISSED).unwrap_or(now),
             again: vec![],
             today: Date::default(),
@@ -117,7 +117,8 @@ impl Reminders {
                     return;
                 }
                 this.occurrences = agenda.occurrences;
-                this.colors = calendars.into_iter().map(|calendar| (calendar.id, calendar.details.color)).collect();
+                let icon = |calendar: Calendar| Some((calendar.id, calendar.details.icon?));
+                this.icons = Some(calendars.into_iter().filter_map(icon).collect());
                 this.forget_what_is_gone(cx);
                 this.look(cx);
             });
@@ -147,7 +148,7 @@ impl Reminders {
         }
         let now = now.timestamp();
         // An answer that comes later may know of reminders before this moment.
-        if self.colors.is_empty() {
+        if self.icons.is_none() {
             return;
         }
         let person = cx.global::<Account>().me.person.id;
@@ -163,12 +164,6 @@ impl Reminders {
 
     fn remind(&self, due: Due, cx: &mut Context<Self>) {
         let occurrence = &due.occurrence;
-        let color = occurrence.color.as_ref().or_else(|| self.colors.get(&occurrence.calendar));
-        let color = color.map(|color| Tint::of(color, &cx.style()).solid);
-        let words = {
-            let occurrence = occurrence.clone();
-            Rc::new(move || SharedString::from(say(&occurrence, Timestamp::now(), &TimeZone::system())))
-        };
         let open = {
             let occurrence = occurrence.clone();
             Rc::new(move |cx: &mut App| {
@@ -182,17 +177,15 @@ impl Reminders {
                 let _ = this.update(cx, |this, _| this.again.push(Due { at, ..due.clone() }));
             })
         };
-        // It is of no use any more once the thing is over, and nobody needs it for longer than an hour after that began.
-        let left = occurrence.ends_at.min(occurrence.starts_at.saturating_add(MISSED).unwrap_or(occurrence.ends_at));
-        let left = Duration::try_from(left.duration_since(Timestamp::now())).unwrap_or_default();
+        let title = if occurrence.title.is_empty() { "Untitled" } else { &occurrence.title };
+        let icon = occurrence.icon.as_ref().or_else(|| self.icons.as_ref()?.get(&occurrence.calendar));
+        let title = icon.map_or_else(|| title.to_owned(), |icon| format!("{icon} {title}"));
         nudge(
             Nudge {
                 id: due.id().into(),
-                icon: Icon::Bell,
-                color,
-                title: if occurrence.title.is_empty() { "Untitled".into() } else { occurrence.title.clone().into() },
-                words,
-                stays: left.max(Duration::from_secs(60)),
+                about: About::Reminders,
+                title: title.into(),
+                words: say(occurrence, Timestamp::now(), &TimeZone::system()).into(),
                 open,
                 or: Some(("Again in 10 minutes".into(), again)),
             },

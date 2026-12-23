@@ -50,16 +50,17 @@ impl RestorePoints {
         let label = self.label.read(cx).value().trim().to_owned();
         let label = if label.is_empty() { "Made by hand".to_owned() } else { label };
         self.label.update(cx, |state, cx| state.set_value("", window, cx));
-        self.run(cx, "The restore point is ready.", async move |session| session.create_restore_point(&label).await);
+        // It shows up in the list.
+        self.run(cx, None, async move |session| session.create_restore_point(&label).await);
     }
 
     fn go_back(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.asking = None;
         let done = "Done. How things were a moment ago is now a restore point too, so you can undo this.";
-        self.run(cx, done, async move |session| session.go_back_to(id).await);
+        self.run(cx, Some(done), async move |session| session.go_back_to(id).await);
     }
 
-    fn run<F>(&mut self, cx: &mut Context<Self>, done: &'static str, call: impl FnOnce(Session) -> F)
+    fn run<F>(&mut self, cx: &mut Context<Self>, done: Option<&'static str>, call: impl FnOnce(Session) -> F)
     where
         F: Future<Output = Result<RestorePoint, Error>> + Send + 'static,
     {
@@ -73,10 +74,10 @@ impl RestorePoints {
             let answer = call.await;
             this.update(cx, |this, cx| {
                 this.busy = false;
-                this.outcome = Some(match answer {
-                    Ok(_) => (Tone::Success, done.into()),
-                    Err(error) => (Tone::Critical, failure(&error, cx)),
-                });
+                this.outcome = match answer {
+                    Ok(_) => done.map(|done| (Tone::Success, done.into())),
+                    Err(error) => Some((Tone::Critical, failure(&error, cx))),
+                };
                 cx.notify();
             })
         })

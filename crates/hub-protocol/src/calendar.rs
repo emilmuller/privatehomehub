@@ -621,7 +621,12 @@ pub struct Country {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Imported {
+    /// Where they are now. `None` if there was nothing to import.
+    pub calendar: Option<Uuid>,
+    /// How many the file has.
     pub events: usize,
+    /// How many of them were never here before.
+    pub new: usize,
     /// Entries that could not be read, and why.
     pub skipped: Vec<String>,
 }

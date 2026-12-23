@@ -1,11 +1,11 @@
 //! What the AI wants somebody to know: a card that appears wherever they are, and a list in the assistant for whoever
 //! was away.
 
-use std::{rc::Rc, time::Duration};
+use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
-use hub_app::{Account, Nudge, failure, go_to_and, nudge, online, set_badge, take_back, words::ago};
+use hub_app::{About, Account, Nudge, failure, go_to_and, nudge, online, set_badge, take_back, words::ago};
 use hub_client::protocol::ai::Notification;
 use hub_ui::{ActiveStyle, Button, Icon, StyledText};
 use uuid::Uuid;
@@ -74,14 +74,9 @@ impl Assistant {
         let id = news.id;
         let shown = Nudge {
             id: card(id),
-            icon: Icon::Sparkle,
-            color: None,
+            about: About::Assistant,
             title: news.title.clone().into(),
-            words: {
-                let text = beginning(&news.text);
-                Rc::new(move || text.clone())
-            },
-            stays: Duration::from_secs(if news.urgent { 600 } else { 20 }),
+            words: beginning(&news.text),
             open: Rc::new(move |cx| {
                 let open = move |window: &mut Window, cx: &mut App| {
                     Self::of(window, cx).update(cx, |this, cx| this.open_news(id, cx));

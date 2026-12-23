@@ -12,6 +12,7 @@ use jiff::civil::Date;
 use crate::{
     drag::{Dragged, Ghost, grab_in_days},
     layout::{self, Bar},
+    marks::{GAP, marks},
     page::{CalendarPage, Tints},
     tint::Tint,
     words,
@@ -136,8 +137,14 @@ fn week(
         let day = words::days_after(start, column as i32);
         // Without room for a single name, the colors still say how full a day is and of what.
         let dots = hidden.iter().take(MOST_DOTS).map(|index| {
-            let tint = tints.of(&items[*index].occurrence, cx);
-            div().flex_none().size(px(7.)).rounded_full().bg(tint.solid)
+            let occurrence = &items[*index].occurrence;
+            match page.icon(occurrence, 12.) {
+                Some(icon) => icon.into_any_element(),
+                None => {
+                    let dot = div().flex_none().size(px(7.)).rounded_full();
+                    dot.bg(tints.of(occurrence, cx).solid).into_any_element()
+                }
+            }
         });
         let dots: Vec<_> = if lanes == 1 { dots.collect() } else { vec![] };
         over = over.child(
@@ -204,6 +211,9 @@ fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> g
         _ => c.text,
     };
     let highlight = c.selected;
+    // Beside the number and the moon.
+    let room = (page.room.get().0 - WEEK_NUMBERS) / 7. - if day.day() == 1 { 60. } else { 44. } - 21.;
+    let marks = marks(page, day, 16., room, cx);
     let moon = page.sky.on(day, &page.zone, cx).moon;
     let (lit, unlit) = crate::tint::moon(&style);
     div()
@@ -231,15 +241,23 @@ fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> g
         .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
             this.move_to(&dragged.occurrence, dragged.start_on(day, &this.zone), window, cx);
         }))
-        .children(moon.notable.then(|| {
+        .child(
             div()
-                .id("moon")
                 .absolute()
-                .top(px(9.))
+                .top(px(5.))
                 .right(px(8.))
-                .tooltip(move |window, cx| Tooltip::new(moon.name()).build(window, cx))
-                .child(moon.draw(px(14.), lit, unlit))
-        }))
+                .h(px(22.))
+                .flex()
+                .items_center()
+                .gap(px(GAP))
+                .children(marks)
+                .children(moon.notable.then(|| {
+                    div()
+                        .id("moon")
+                        .tooltip(move |window, cx| Tooltip::new(moon.name()).build(window, cx))
+                        .child(moon.draw(px(14.), lit, unlit))
+                })),
+        )
         .child(
             div()
                 .id("number")
@@ -293,7 +311,7 @@ fn chip(
         .id(SharedString::from(format!("event-{week}-{}", bar.index)))
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(px(5.))
         .size_full()
         .pl(px(7.))
         .pr(px(3.))
@@ -301,8 +319,10 @@ fn chip(
         .text_caption(&style)
         .when(!bar.continues_before, |this| this.rounded_l(radius))
         .when(!bar.continues_after, |this| this.rounded_r(radius));
+    let icon = page.icon(occurrence, 14.).map(|icon| icon.when(over, |this| this.opacity(0.6)));
     if is_bar {
         return element
+            .children(icon)
             .bg(tint.solid)
             .text_color(tint.on_solid)
             .font_weight(gpui_kit::FontWeight::MEDIUM)
@@ -319,6 +339,7 @@ fn chip(
         .hover(|this| this.bg(tint.soft_hover))
         .text_color(tint.text)
         .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(tint.solid))
+        .children(icon)
         .child(
             crate::tint::name(&occurrence.title, tint.soft, tint.soft_hover).font_weight(gpui_kit::FontWeight::MEDIUM),
         )
@@ -340,6 +361,7 @@ pub fn event(
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let (opened, with_menu) = (occurrence.clone(), occurrence.clone());
     let title = SharedString::from(occurrence.title.clone());
+    let icon = occurrence.icon.clone().or_else(|| page.calendar(occurrence.calendar)?.details.icon.clone());
     div()
         .id(id)
         .group(crate::tint::EVENT)
@@ -365,8 +387,8 @@ pub fn event(
                 move |dragged, at, window, cx: &mut App| {
                     // The pointer has already moved a bit by now.
                     dragged.grabbed(grab(at - (window.mouse_position() - moved.get())));
-                    let title = title.clone();
-                    cx.new(|_| Ghost { title, tint, page: page.clone() })
+                    let (title, icon) = (title.clone(), icon.clone().map(Into::into));
+                    cx.new(|_| Ghost { title, icon, tint, page: page.clone() })
                 },
             )
         })

@@ -4,7 +4,10 @@ use hub_protocol::{Comment, FileDetails, Person};
 use jiff_sqlx::Timestamp;
 use uuid::Uuid;
 
-use crate::{Files, FilesError, Result, Viewer};
+use crate::{
+    Files, FilesError, Result, Viewer,
+    items::{Item, items},
+};
 
 /// Characters in a comment.
 const LONGEST: usize = 2000;
@@ -22,10 +25,14 @@ impl Files {
         )
         .bind(id)
         .fetch_all(pool);
-        let (albums, hearts, comments) = tokio::try_join!(albums, hearts, comments)?;
+        let parts = sqlx::query_as::<_, Item>(items!("where i.parent = $1 and i.kind = 'part' order by i.id"))
+            .bind(id)
+            .fetch_all(pool);
+        let (albums, hearts, comments, parts) = tokio::try_join!(albums, hearts, comments, parts)?;
         Ok(FileDetails {
             tags: self.tags(viewer, id).await?,
             file,
+            parts: parts.into_iter().map(|part| part.show(viewer)).collect(),
             albums,
             hearts: hearts.into_iter().map(|(id, name)| Person { id, name }).collect(),
             comments: comments
@@ -92,7 +99,7 @@ impl Files {
         Ok(())
     }
 
-    async fn person(&self, viewer: &Viewer) -> Result<Person> {
+    pub(crate) async fn person(&self, viewer: &Viewer) -> Result<Person> {
         self.0.home.person(viewer.person).await?.ok_or(FilesError::NotFound)
     }
 }

@@ -24,8 +24,8 @@ use hub_client::{
     messenger::{Attachment, Body, ChatKind, ChatView, Content, Delivery, Message, Quote},
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Link, StyledText, colors_of, glass, motion::Rise, progress_ring,
-    progress_ring_on,
+    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, colors_of, glass, motion::Rise,
+    progress_ring, progress_ring_on,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -34,11 +34,10 @@ use crate::{
     bubble::{self, Side},
     chats::Chats,
     composer::{About, Composer, Sent},
-    emoji::{EmojiPicker, PickedEmoji, QUICK},
     faces::{ai_face, face, others},
     photo,
     pictures::Pictures,
-    rows::{self, Row, Said, Writer, first_name, in_short, is_only_emoji, links, rows},
+    rows::{self, QUICK, Row, Said, Writer, first_name, in_short, is_only_emoji, links, rows},
 };
 
 /// As wide as a conversation gets, however wide the window is.

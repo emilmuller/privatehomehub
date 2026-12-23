@@ -122,7 +122,7 @@ impl Explorer {
         }
         match file.kind {
             FileKind::Photo | FileKind::Video => facts.push(("Taken", moment(file.taken_at))),
-            FileKind::File => facts.push(("Changed", moment(file.taken_at))),
+            FileKind::File | FileKind::Part => facts.push(("Changed", moment(file.taken_at))),
             FileKind::Folder => {}
         }
         facts.push(("Added", moment(file.added_at)));

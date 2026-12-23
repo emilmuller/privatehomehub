@@ -11,6 +11,7 @@ flowchart LR
     app --> ui[hub-ui]
     ui --> icons[hub-icons]
     app --> client[hub-client]
+    import[hub-import] --> client
     client --> tls[hub-tls]
     client --> crypto[hub-crypto]
     client --> messenger[hub-messenger]
@@ -88,6 +89,7 @@ flowchart LR
 | `hub-internet` | Opens addresses on the public internet and never a device at home |
 | `hub-server` | Puts the server together |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
+| `hub-import` | Reads what other services hand out and brings it to the hub, on the person's own device |
 | `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls and the house |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
@@ -227,6 +229,17 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 - Pictures are understood by SigLIP 2, which runs on the hub's processor. It is downloaded once there is a picture (checked against a known SHA-256). Computers with 24 GB of memory and 8 cores get the large size (4.5 GB), others the base size (1.5 GB). Among 800 photos, the right one is one of the first five for 92% of Norwegian descriptions with the large one and 80% with the base one; for English there is no difference. It uses half of the processor's cores, and leaves memory when idle. Vectors carry the name of their model, so a better one can take over by looking at everything again. They are compared one by one, which is fast enough for a home and needs no extension in PostgreSQL.
 - **Faces** (`faces.rs` in `hub-vision` and `hub-files`) are found by YuNet and compared by SFace, on the hub. Nobody is recognised until they say so: everybody with an account decides for themselves, the owner for people without one. The hub keeps what a face looks like only for those who said yes, and learns it only from photos in which somebody named them. A face that matches nobody is forgotten at once. What it learns from private photos is used for the same person's private photos and nowhere else. A match is a guess (`confirmed` is false on the tag) until somebody agrees, and a wrong one is not made again. Changing one's mind deletes what was learned and all guesses.
 - `hub-media` makes the previews, in safe Rust, because files come from anywhere: HEIC and AVIF photos as well as all common ones, and the first frame of a video that shows something (H.264, HEVC, AV1). A frame of an HEVC or AV1 video is wrapped as a HEIC or AVIF photo, so one decoder does both. Previews always have ordinary colours (sRGB), also those of HDR videos. Of a video only the parts that are needed are read, still sealed on the disk. A preview that cannot be made is not tried again; WebM and MKV have none yet.
+
+## Bringing an old life along
+
+`hub-import` reads what other services hand out when people leave them: Google Photos, Google Calendar and WhatsApp to begin with, and folders full of photos. Another service is another `Reader`. Everything after reading is the same for all of them.
+
+- It runs on the person's own device, because old chats have to be sealed before the hub sees them, and because a huge export does not have to be stored twice.
+- **Doing it again is harmless**, and that is up to the hub. It remembers what each person brought (`brought` in `files`, by a keyed fingerprint of the content, and `imported_events` beside every calendar). What is here is not added again. What was deleted, moved or changed here stays that way. What a newer export says about something nobody touched here is taken over.
+- **An interruption is harmless** too. The device notes in a folder of its own what it chose, read and sent, so that it goes on quickly. Without those notes it would only take longer. If the hub is out of reach, the import waits.
+- Everything is private until the person shares it.
+- What belongs to a photo is a `part` below it: the original of an edited one, or the clip of a live photo. It moves, is copied and is deleted with the photo.
+- **Old chats** are not chats of ours, because nobody can prove who wrote what. They can be read and do not go on. The device seals them in pages with a key made from the account key, so only the person's own devices can open them, and neither the hub nor the AI can. Messages are recognised by their minute and text, so exports from different phones, with and without pictures, become one chat.
 
 ## Calendar
 

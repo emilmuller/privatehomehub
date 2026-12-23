@@ -27,6 +27,9 @@ where
         .route("/chats/contacts", get(contacts))
         .route("/chats/identity", put(set_identity))
         .route("/chats/archive", get(archive).post(put_away))
+        .route("/old-chats", get(old_chats))
+        .route("/old-chats/{id}", post(begin_old_chat).put(cover_old_chat).delete(delete_old_chat))
+        .route("/old-chats/{id}/pages/{page}", get(old_page).put(put_old_page))
         .route("/chats/{id}/letters", get(letters).post(post_letter))
         .route("/chats/{id}/door", get(door))
         .route("/chats/{id}/read", post(read))
@@ -125,6 +128,48 @@ async fn put_away(
 ) -> Result<StatusCode> {
     messages.put_away(sender(&me), &items).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn old_chats(State(messages): State<Messages>, me: SignedIn) -> Result<Json<Vec<OldChatCover>>> {
+    Ok(Json(messages.old_chats(sender(&me)).await?))
+}
+
+async fn begin_old_chat(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<StatusCode> {
+    messages.begin_old_chat(sender(&me), chat).await?;
+    Ok(StatusCode::CREATED)
+}
+
+async fn cover_old_chat(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path(chat): Path<Uuid>,
+    Body(cover): Body<NewOldChatCover>,
+) -> Result<StatusCode> {
+    messages.cover_old_chat(sender(&me), chat, &cover).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_old_chat(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<StatusCode> {
+    messages.delete_old_chat(sender(&me), chat).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn old_page(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path((chat, page)): Path<(Uuid, Uuid)>,
+) -> Result<Json<hub_protocol::Bytes>> {
+    Ok(Json(messages.old_page(sender(&me), chat, page).await?))
+}
+
+async fn put_old_page(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path((chat, page)): Path<(Uuid, Uuid)>,
+    Body(data): Body<hub_protocol::Bytes>,
+) -> Result<StatusCode> {
+    messages.put_old_page(sender(&me), chat, page, data.as_ref()).await?;
+    Ok(StatusCode::CREATED)
 }
 
 async fn keep_file(

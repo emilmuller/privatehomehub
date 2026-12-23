@@ -5,8 +5,8 @@ use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window
 use hub_app::{Account, Loaded, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
-    ActiveStyle, Asked, Avatar, Button, Choice, DateField, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog,
-    date_state, dialog_buttons, dialog_content, open_beside, region, switch,
+    ActiveStyle, Asked, Avatar, Button, Choice, DateField, Field, Icon, IconChoice, Kind, Notice, StyledText, Tone,
+    close_dialog, date_state, dialog_buttons, dialog_content, open_beside, region, switch,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -76,6 +76,7 @@ pub struct Editor {
     existing: Option<(Event, Option<DateTime>)>,
     details: EventDetails,
     title: Entity<InputState>,
+    icon: Entity<IconChoice>,
     location: Entity<InputState>,
     notes: Entity<TextareaState>,
     whole_days: bool,
@@ -202,10 +203,19 @@ impl Editor {
         .detach();
         cx.subscribe_in(&title, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => this.save(window, cx),
-            _ => cx.notify(),
+            _ => {
+                this.name_icon(cx);
+                cx.notify();
+            }
         })
         .detach();
 
+        let is_new = existing.is_none();
+        let icon = cx.new(|cx| {
+            let choice = IconChoice::new(details.icon.as_deref(), window, cx);
+            // One that came from a sentence was already chosen there.
+            if is_new && details.title.is_empty() { choice.takes_guess() } else { choice }
+        });
         let session = Account::session(cx);
         Loaded::fetch(cx, |this: &mut Self| &mut this.special, async move { session.special_days().await });
 
@@ -215,6 +225,7 @@ impl Editor {
             existing,
             details,
             title,
+            icon,
             location,
             notes,
             whole_days,
@@ -236,7 +247,20 @@ impl Editor {
             trouble: None,
         };
         editor.look_ahead(cx);
+        editor.name_icon(cx);
         editor
+    }
+
+    /// The icon follows the name and the calendar.
+    fn name_icon(&self, cx: &mut Context<Self>) {
+        let name = self.title.read(cx).value();
+        let people: Vec<&str> = self.known.people.iter().map(|person| person.name.as_str()).collect();
+        let calendar = self.known.calendars.iter().find(|calendar| calendar.id == self.details.calendar);
+        let inherited = calendar.and_then(|calendar| calendar.details.icon.as_deref());
+        self.icon.update(cx, |icon, cx| {
+            icon.set_inherited(inherited, cx);
+            icon.set_name(&name, &people, cx);
+        });
     }
 
     /// Moving the start moves the end along. An end before the start is not possible.
@@ -405,12 +429,13 @@ impl Editor {
         self.trouble = None;
         let mut details = self.details.clone();
         details.title = self.title.read(cx).value().trim().to_owned();
+        details.icon = self.icon.read(cx).icon();
         details.location = self.location.read(cx).value().trim().to_owned();
         details.notes = self.notes.read(cx).value().to_string();
         details.when = self.when(cx);
         details.repeat = self.repeat(cx);
         let undo = Uuid::now_v7();
-        let changed = self.existing.is_some().then(|| format!("Changed {}", details.title));
+        let changed = self.existing.is_some();
         let existing = self.existing.as_ref().map(|(event, original)| (event.id, event.version, *original));
         let session = Account::session(cx);
         let call = online(cx, async move {
@@ -427,8 +452,8 @@ impl Editor {
                 this.saving = false;
                 match answer {
                     Ok(_) => {
-                        if let Some(words) = changed {
-                            undoable(undo, words, cx);
+                        if changed {
+                            undoable(undo, cx);
                         }
                         close_dialog(window, cx);
                     }
@@ -628,6 +653,7 @@ impl Editor {
         let selected = ids.iter().position(|id| *id == self.details.calendar);
         let pick_calendar = cx.listener(move |this, index: &usize, _, cx| {
             this.details.calendar = ids[*index];
+            this.name_icon(cx);
             cx.notify();
         });
         let reminders: &'static [(&str, Option<i32>)] = if self.whole_days { &DAY_REMINDERS } else { &REMINDERS };
@@ -641,7 +667,14 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(Field::new(&self.title, "Name"))
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(8.))
+                    .child(self.icon.clone())
+                    .child(div().flex_1().min_w_0().child(Field::new(&self.title, "Name"))),
+            )
             .child(self.time_fields(cx))
             .child(self.repeat_fields(cx))
             .child(
