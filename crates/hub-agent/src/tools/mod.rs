@@ -23,7 +23,7 @@ mod whereabouts;
 
 pub use data::{look, shape};
 pub use page::known_things;
-pub use piece::{is_end, title as shown_title, touch};
+pub use piece::{SHOW, is_end, title as shown_title, touch};
 pub use web::Web;
 
 use std::{
@@ -275,7 +275,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!(is_calendar || is_reading) || account.chat().is_none_or(|chat| !chat.has_guests()))
         // What it says there is the notification.
         && (!is_notice || account.chat().is_none() || talk.shown.kind != ConversationKind::Chat)
-        && (!is_piece || account.chat().is_none())
+        && (!is_piece || account.chat().is_none() || talk.shown.kind == ConversationKind::Chat)
         && (!is_question || account.chat().is_none())
 }
 

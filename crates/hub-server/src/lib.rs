@@ -236,6 +236,7 @@ impl Hub {
             screens: screens.clone(),
             agents: agents.clone(),
             messages: messages.clone(),
+            chat_ai: chat_ai.clone(),
             papers: papers.clone(),
             sources: sources.clone(),
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,

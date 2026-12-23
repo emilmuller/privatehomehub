@@ -406,6 +406,8 @@ The originals are ordinary files in a private folder, and the paper and its prop
 
 **In chats between people** the AI is a visible member that can be let in and sent away (`chat.rs`). It hears everything there, and a small model decides whether there is something to add. Only then does the real work start, in one long conversation with the chat in the place of the person. A chat therefore has books and a private database of its own, like an account, and what belongs to one of its members is out of reach.
 
+Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to use, with the same shape while they grow and when they are done. A piece carries what it showed when it was made, for guests whose hub cannot reach it. Members who live here can open the steps and use the pieces live (`hub-chat-ai`), until somebody joins who was not there from the start. As nothing private is within reach of the AI of a chat, there is nothing in its steps that members may not see.
+
 - What the AI remembers belongs to exactly the people who were there. When somebody joins, the chat gets a new `Room::memory`, so the AI cannot tell them what was said before they came.
 - If somebody at home is not in the chat, writing to `home` needs a yes from the chat, which a model recognises and code enforces.
 - With a guest from another home in the chat, “home” leads to the chat's own database. There is no connection to the family's data that anything could talk the AI into using.

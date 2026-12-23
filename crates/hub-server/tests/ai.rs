@@ -16,9 +16,9 @@ use hub_client::{
     protocol::{
         Location, ProblemCode, Space,
         ai::{
-            AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, Content, ConversationDetails,
-            ConversationKind, ConversationState, EntryBody, NewConversation, NewMessage, PageGoBack, PageName,
-            WaitsFor,
+            AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Content,
+            ConversationDetails, ConversationKind, ConversationState, EntryBody, NewConversation, NewMessage,
+            PageGoBack, PageName, WaitsFor,
         },
         apps::{Access, Allowed},
         calendar::{Audience, Calendar, CalendarContent},
@@ -674,6 +674,14 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
             () if seen.last_is_result() => say(&format!("Result: {last}")),
             () if last.contains("note the party") => call("change_data", write()),
             () if last.contains("When is the dentist") => say("On Friday at ten."),
+            () if last.contains("what to pack") => Say {
+                text: "Here is all of it.".into(),
+                slowly: Some(Duration::from_millis(300)),
+                ..call("show", json!({
+                    "title": "What to pack", "place": "home", "last": true,
+                    "code": "function view(who) { return [list([{ title: 'Boots' }, { title: 'Tent' }])]; }",
+                }))
+            },
             () if last.contains("remind us") => call("create_schedule", json!({
                 "title": "Bins", "instructions": "Say it is time for the bins", "time": { "at": soon() }, "here": true,
             })),
@@ -691,11 +699,16 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
         people: vec![member("Emil", false), member("Anna", false)],
         is_whole_home: true,
     };
-    let hear = async |room: &Room, text: &str| {
+    let grow = async |room: &Room, text: &str| {
         let said = vec![Said { name: "Emil".into(), at: jiff::Timestamp::now(), text: text.into() }];
-        let mut speaks = false;
-        let answer = agents.hear(room.clone(), said, || speaks = true).await.unwrap();
-        (answer, speaks)
+        let mut grown = Vec::new();
+        let answer = agents.hear(room.clone(), said, |answer| grown.push(answer)).await.unwrap();
+        (answer, grown)
+    };
+    let hear = async |room: &Room, text: &str| {
+        let (answer, grown) = grow(room, text).await;
+        assert!(grown.iter().all(|answer| !answer.text().contains('[')), "{grown:?}");
+        (answer.map(|answer| answer.text()), !grown.is_empty())
     };
     let asked = |text: &str| model.seen.lock().unwrap().iter().filter(|seen| seen.to_string().contains(text)).count();
 
@@ -714,11 +727,27 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
     let answer = hear(&room, "Hubert, note the party").await.0.unwrap();
     assert!(answer.contains("Done, 1 rows"), "{answer}");
 
+    // Everybody sees the answer grow, with the steps on the way and something to use at the end.
+    let (answer, grown) = grow(&room, "Hubert, show us what to pack").await;
+    let answer = answer.unwrap();
+    let [AnswerPart::Text { text }, AnswerPart::Piece { call, title, look }] = &answer.parts[..] else {
+        panic!("{answer:?}")
+    };
+    assert_eq!((text.as_str(), title.as_str(), titles(look).len()), ("Here is all of it.", "What to pack", 2));
+    assert_eq!(answer.made.as_ref().unwrap().by.name, "Fake");
+    let lengths: Vec<_> = grown.iter().map(|answer| answer.text().len()).collect();
+    assert!(lengths.is_sorted() && lengths[0] == 0 && lengths.iter().any(|length| (1..text.len()).contains(length)));
+    let step = agents.step_in_room(room.memory, call).await.unwrap().unwrap();
+    assert!(step.name == "show" && step.output.is_some() && !step.failed, "{step:?}");
+    let used = agents.touch_in_room(room.memory, call, Touch::default(), Uuid::now_v7()).await.unwrap().unwrap();
+    assert_eq!(&used, look);
+    assert!(agents.step_in_room(Uuid::now_v7(), call).await.unwrap().is_none());
+
     // Reminders come by themselves.
     let mut spoken = agents.spoken();
     hear(&room, "Hubert, remind us").await;
     let reminder = tokio::time::timeout(Duration::from_secs(30), spoken.recv()).await.unwrap().unwrap();
-    assert_eq!((reminder.memory, reminder.text.as_str()), (room.memory, "Time for the bins!"));
+    assert_eq!((reminder.memory, reminder.answer.text().as_str()), (room.memory, "Time for the bins!"));
 
     // Two of three: what they say is not for the third one without a yes.
     room.memory = Uuid::now_v7();

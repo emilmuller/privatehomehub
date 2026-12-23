@@ -8,6 +8,7 @@
 //! decides whether there is something to say.
 
 mod post;
+mod routes;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -25,19 +26,22 @@ use hub_messages::{AiRoom, Messages, PositionForAi, Sender};
 use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, MemberView, Message, Messenger, Text};
 use hub_protocol::{
     Changed, HubKey,
+    ai::ChatAnswer,
     chats::{CHATS, CONTACTS, POSITIONS, Writing},
 };
 use hub_vault::Vault;
 use tokio::{
     sync::{
-        Mutex as Slow, Notify,
+        Mutex as Slow,
         broadcast::{Receiver, error::RecvError},
+        watch,
     },
     task::JoinSet,
 };
 use uuid::Uuid;
 
 use post::InHouse;
+pub use routes::router;
 
 /// People often send a thought in several pieces. The AI lets them finish.
 const PAUSE: Duration = Duration::from_millis(900);
@@ -264,38 +268,41 @@ impl ChatAi {
         let room = self.room(&chat, &known).await?;
         let is_called = said.iter().any(|said| calls(&said.text, &room.ai_name));
 
-        let speaks = Notify::new();
+        let (tell, so_far) = watch::channel(None);
         let answer = tokio::select! {
-            answer = self.0.agents.hear(room, said, || speaks.notify_one()) => answer,
-            () = self.write(id, &speaks) => return Ok(()),
+            answer = self.0.agents.hear(room, said, |answer| drop(tell.send(Some(answer)))) => answer,
+            () = self.write(id, so_far) => return Ok(()),
         };
         let answer = match answer {
             Ok(answer) => answer,
             Err(error) => {
                 tracing::warn!("The AI has no answer: {error:#}");
-                is_called.then(|| NO_ANSWER.to_owned())
+                is_called.then(|| NO_ANSWER.to_owned().into())
             }
         };
-        if let Some(text) = answer {
+        if let Some(answer) = answer {
             // By now people may be talking about something else.
             let answers = self.chat(id).filter(|now| said_since(now, last)).and_then(|_| last_said(&chat));
-            self.say(&known, text, answers)?;
+            self.say(&known, answer, answers)?;
         }
         Ok(())
     }
 
-    /// Shows that the AI is writing, from the moment it `speaks`. Never comes to an end by itself.
-    async fn write(&self, chat: Uuid, speaks: &Notify) {
-        speaks.notified().await;
+    /// Shows that the AI is writing, from the moment there is an answer, however empty. Never comes to an end by itself.
+    async fn write(&self, chat: Uuid, mut so_far: watch::Receiver<Option<ChatAnswer>>) {
+        if so_far.wait_for(Option::is_some).await.is_err() {
+            return std::future::pending().await;
+        }
         loop {
             self.0.messenger.tell_writing(chat).await;
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
 
-    fn say(&self, known: &AiRoom, text: String, answers: Option<Uuid>) -> anyhow::Result<()> {
+    fn say(&self, known: &AiRoom, answer: ChatAnswer, answers: Option<Uuid>) -> anyhow::Result<()> {
         // What it says may rest on what was said before somebody came in.
         if let Some(chat) = self.chat(known.chat).filter(|chat| may_know(known, chat)) {
+            let text = answer.text();
             self.0.messenger.say(chat.id, Content::Text(Text { text, answers, files: Vec::new() }))?;
         }
         Ok(())
@@ -304,16 +311,26 @@ impl ChatAi {
     /// What it says by itself, such as reminders.
     async fn pass_on(&self, mut spoken: Receiver<Spoken>) {
         loop {
-            let Spoken { memory, text } = match spoken.recv().await {
+            let Spoken { memory, answer } = match spoken.recv().await {
                 Ok(spoken) => spoken,
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => return,
             };
             let known = self.0.rooms.lock().await.values().find(|room| room.memory == memory).cloned();
-            if let Some(Err(error)) = known.map(|known| self.say(&known, text, None)) {
+            if let Some(Err(error)) = known.map(|known| self.say(&known, answer, None)) {
                 tracing::warn!("The AI could not say something: {error:#}");
             }
         }
+    }
+
+    /// What the AI remembers of a chat, for somebody with an account here who is in it. Nobody gets it while somebody is
+    /// in the chat who was not there for all of it.
+    async fn memory_for(&self, chat: Uuid, account: Uuid) -> Option<Uuid> {
+        let chat = self.chat(chat)?;
+        let address = Address { account, ..self.0.messenger.me() };
+        people(&chat).find(|member| member.address == address)?;
+        let rooms = self.0.rooms.lock().await;
+        rooms.get(&chat.id).filter(|known| may_know(known, &chat)).map(|known| known.memory)
     }
 
     // What it knows about each chat

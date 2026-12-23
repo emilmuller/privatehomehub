@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::{
     account::Account,
+    answer::Composer,
     books::{Body, Books, CallState, Entry, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk, text_of},
     context::{self, Seen},
     show,
@@ -459,7 +460,11 @@ impl Thread {
         if let Some(chat) = account.chat() {
             // Whoever waits for an answer gets it from there.
             if is_chat && !chat.is_awaited() {
-                chat.say(answer);
+                let composer = Composer::of_the_last_turn(account.clone(), talk.shown.id, self.path());
+                match composer.finish(None).await {
+                    Ok(answer) => answer.into_iter().for_each(|answer| chat.say(answer)),
+                    Err(error) => tracing::error!("Something the AI said in a chat is lost: {error:#}"),
+                }
             }
             return Ok(Next::Again);
         }

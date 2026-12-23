@@ -6246,6 +6246,7 @@ name = "hub-chat-ai"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "hub-agent",
  "hub-crypto",
  "hub-live",
@@ -6254,6 +6255,7 @@ dependencies = [
  "hub-messenger",
  "hub-protocol",
  "hub-vault",
+ "hub-web",
  "tokio",
  "tracing",
  "uuid",

@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::screens::Look;
+
 /// Whether the AI can be used, and what this person may choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiStatus {
@@ -365,6 +367,67 @@ pub enum AiPart {
         title: String,
         input: Value,
     },
+}
+
+/// What the AI says in a chat between people, finished or while it is still working on it. Everybody in the chat gets
+/// it as it is, also in other homes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChatAnswer {
+    pub parts: Vec<AnswerPart>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<Made>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AnswerPart {
+    /// Markdown.
+    Text { text: String },
+    /// Something it did on the way. Members who live where the AI does can look into it, see [`ChatStep`].
+    Step { call: String, title: String, state: StepState },
+    /// Something to look at and use. `look` is what it showed when the AI made it, for whoever cannot reach the hub that
+    /// it belongs to.
+    Piece { call: String, title: String, look: Look },
+    /// From a newer hub.
+    #[serde(untagged)]
+    Unknown(Value),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    Working,
+    Done,
+    Failed,
+}
+
+impl ChatAnswer {
+    /// All of it in words, for notifications and for finding it again.
+    pub fn text(&self) -> String {
+        let parts = self.parts.iter().filter_map(|part| match part {
+            AnswerPart::Text { text } => Some(text.trim()),
+            AnswerPart::Piece { title, .. } => Some(title.as_str()),
+            AnswerPart::Step { .. } | AnswerPart::Unknown(_) => None,
+        });
+        parts.filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n")
+    }
+}
+
+impl From<String> for ChatAnswer {
+    fn from(text: String) -> Self {
+        Self { parts: vec![AnswerPart::Text { text }], made: None }
+    }
+}
+
+/// What went into a step of a [`ChatAnswer`] and what came out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatStep {
+    pub name: String,
+    pub title: String,
+    pub input: Value,
+    /// Nothing while it is still going on.
+    pub output: Option<String>,
+    pub failed: bool,
 }
 
 /// A tool call that is not finished.
