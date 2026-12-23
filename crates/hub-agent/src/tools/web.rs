@@ -91,7 +91,7 @@ fn mentions(body: &Body, address: &str) -> bool {
         Body::Person { content, .. } => {
             content.iter().any(|content| matches!(content, Content::Text { text } if is_in(text)))
         }
-        Body::Ai { reply } => reply
+        Body::Ai { reply, .. } => reply
             .original
             .iter()
             .flat_map(|original| &original.content)

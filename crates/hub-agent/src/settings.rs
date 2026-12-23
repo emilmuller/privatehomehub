@@ -1,13 +1,15 @@
 use std::{
     collections::HashSet,
     io::Write,
+    net::IpAddr,
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
 };
 
 use hub_ai::{Effort, Endpoint, Model, Protocol};
-use hub_protocol::ai::{AiEffort, AiModel, AiProtocol, AiProvider, AiSettings};
+use hub_protocol::ai::{AiChoice, AiEffort, AiModel, AiProtocol, AiProvider, AiSettings};
 use hub_safe::Safe;
+use reqwest::Url;
 
 /// Enough for a lively day of schedules with small jobs, and too little for an expensive surprise.
 const DAILY_TOKENS: u64 = 2_000_000;
@@ -115,6 +117,27 @@ impl Settings {
         resolve(&settings, named.or(settings.models.first())?)
     }
 
+    /// What people may know about the model with this name, or about the default one.
+    pub fn choice(&self, name: Option<&str>) -> Option<AiChoice> {
+        let choices = self.choices();
+        let named = name.and_then(|name| choices.iter().find(|choice| choice.name == name));
+        named.or(choices.first()).cloned()
+    }
+
+    pub fn choices(&self) -> Vec<AiChoice> {
+        let settings = self.get();
+        let choice = |model: &AiModel| {
+            let provider = settings.providers.iter().find(|provider| provider.name == model.provider);
+            AiChoice {
+                name: model.name.clone(),
+                model: model.model.clone(),
+                provider: model.provider.clone(),
+                at_home: provider.and_then(|provider| provider.address.as_deref()).is_some_and(is_at_home),
+            }
+        };
+        settings.models.iter().map(choice).collect()
+    }
+
     pub fn small_model(&self) -> Option<Model> {
         self.model(self.get().small_model.as_deref()).map(|model| Model { effort: Effort::Low, ..model })
     }
@@ -134,6 +157,28 @@ impl Settings {
 
     pub fn daily_tokens(&self) -> u64 {
         self.get().daily_tokens.unwrap_or(DAILY_TOKENS)
+    }
+}
+
+/// Whether this address belongs to a computer at home. Names that only a home network knows count, and so do the
+/// addresses that Tailscale gives to somebody's own devices.
+fn is_at_home(address: &str) -> bool {
+    let Ok(url) = Url::parse(address) else { return false };
+    let is_own = |ip: IpAddr| match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    };
+    let Some(host) = url.host_str() else { return false };
+    let host = host.trim_matches(['[', ']']).trim_end_matches('.').to_lowercase();
+    match host.parse() {
+        Ok(ip) => is_own(ip),
+        Err(_) => {
+            !host.contains('.')
+                || [".local", ".lan", ".home", ".home.arpa", ".internal"].iter().any(|end| host.ends_with(end))
+        }
     }
 }
 
@@ -267,5 +312,27 @@ mod tests {
         settings.change(elsewhere).unwrap();
         assert_eq!(key(&open()), None);
         assert!(open().safe.names(IN_SAFE).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod at_home {
+    use super::is_at_home;
+
+    #[test]
+    fn addresses_at_home() {
+        for address in [
+            "http://localhost:11434/v1",
+            "http://192.168.1.20:8080",
+            "http://[::1]:1234/v1",
+            "http://basement:11434/v1",
+            "http://basement.local/v1",
+            "http://100.101.2.3:11434/v1",
+        ] {
+            assert!(is_at_home(address), "{address}");
+        }
+        for address in ["https://api.example.com/v1", "http://8.8.8.8/v1", "http://100.200.1.1", "nonsense"] {
+            assert!(!is_at_home(address), "{address}");
+        }
     }
 }

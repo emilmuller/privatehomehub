@@ -5,14 +5,14 @@ use axum::{
     extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, State, rejection::JsonRejection},
     http::request::Parts,
     response::sse::{Event as Sse, KeepAlive, Sse as Stream},
-    routing::{any, delete, get, patch, post},
+    routing::{any, delete, get, patch, post, put},
 };
 use futures::StreamExt;
 use hub_protocol::{
     RestorePoint,
     ai::{
-        AiEvent, AiOffer, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, Answer, Computer, ComputerCall,
-        ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
+        AiEvent, AiOffer, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, Answer, ChooseModel, Computer,
+        ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
         ConversationKind, Found, Memory, NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack,
         PageName, PageVersion, Permission, Placed, Queued, Schedule, ScheduleChange, WaitsFor,
     },
@@ -58,6 +58,7 @@ where
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
+        .route("/model", put(choose_model))
         .route("/queued/{id}", delete(take_back))
         .route("/calls/{id}/answer", post(answer))
         .route("/calls/{id}/result", post(computer_result))
@@ -126,13 +127,27 @@ impl Mine {
 
 // The choice of models
 
-async fn status(State(agents): State<Agents>, _: SignedIn) -> Json<AiStatus> {
-    let settings = agents.0.shared.settings.get();
-    Json(AiStatus {
-        ready: !settings.models.is_empty(),
-        models: settings.models.iter().map(|model| model.name.clone()).collect(),
-        finds_by_meaning: settings.embeddings.is_some(),
-    })
+async fn status(State(agents): State<Agents>, mine: Mine) -> Reply<AiStatus> {
+    let settings = &agents.0.shared.settings;
+    let models = settings.choices();
+    Ok(Json(AiStatus {
+        ready: !models.is_empty(),
+        model: settings.choice(mine.account.books.model().await?.as_deref()).map(|choice| choice.name),
+        models,
+        finds_by_meaning: settings.get().embeddings.is_some(),
+    }))
+}
+
+async fn choose_model(State(agents): State<Agents>, mine: Mine, choice: Sent<ChooseModel>) -> Reply<()> {
+    let model = choice?.0.model.filter(|model| !model.is_empty());
+    if let Some(model) = &model
+        && !agents.0.shared.settings.choices().iter().any(|choice| choice.name == *model)
+    {
+        return Err(ApiError::bad_request("There is no such model"));
+    }
+    mine.account.books.set_model(model.as_deref()).await?;
+    mine.account.emit(AiEvent::ModelChosen { model });
+    Ok(Json(()))
 }
 
 async fn settings(State(agents): State<Agents>, _: Owner) -> Json<AiSettings> {

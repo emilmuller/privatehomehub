@@ -84,16 +84,15 @@ struct Air {
     through: vec3f,
 }
 
-fn through_air(eye: vec3f, ray: vec3f, near: f32, far: f32) -> Air {
-    const STEPS = 14;
-    let part = (far - near) / f32(STEPS);
+fn through_air(eye: vec3f, ray: vec3f, near: f32, far: f32, steps: i32) -> Air {
+    let part = (far - near) / f32(steps);
     let mu = dot(ray, view.sun);
     let phase_r = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
     let g = 0.76;
     let phase_m = 3.0 / (8.0 * PI) * ((1.0 - g * g) * (1.0 + mu * mu)) / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
     var depth = vec2f(0.0);
     var light = vec3f(0.0);
-    for (var i = 0; i < STEPS; i++) {
+    for (var i = 0; i < steps; i++) {
         let p = eye + ray * (near + part * (f32(i) + 0.5));
         let height = max(length(p) - 1.0, 0.0);
         let here = exp(-height / HIGH) * part;
@@ -127,11 +126,18 @@ fn aurora(eye: vec3f, ray: vec3f, far: f32, chance: f32) -> vec3f {
     let above = (length(eye - ray * dot(eye, ray)) - 1.0) * 6371.0 / THICKER;
     let behind = smoothstep(10.0, 150.0, above);
     var light = vec3f(0.0);
-    for (var i = 0; i < 9; i++) {
-        let up = (f32(i) + chance) / 9.0;
-        let shell = meets(eye, ray, 1.0 + mix(95.0, 230.0, up) / 6371.0 * THICKER);
-        if shell.x > shell.y { continue; }
-        for (var side = 0; side < 2; side++) {
+    for (var side = 0; side < 2; side++) {
+        // Most of the picture is far from all of it, which one look at the middle of the curtains says, and the ground hides
+        // the ones on the other side.
+        let middle = meets(eye, ray, 1.0 + 162.0 / 6371.0 * THICKER);
+        let there = eye + ray * select(middle.x, middle.y, side == 1);
+        let is_near = abs(abs(dot(normalize(there), POLE)) - sin(1.17)) < 0.16 && dot(there, view.sun) < 0.08;
+        let is_open = side == 0 || far > 1e8;
+        let steps = select(0, 9, is_open && (middle.x > middle.y || is_near));
+        for (var i = 0; i < steps; i++) {
+            let up = (f32(i) + chance) / 9.0;
+            let shell = meets(eye, ray, 1.0 + mix(95.0, 230.0, up) / 6371.0 * THICKER);
+            if shell.x > shell.y { continue; }
             let t = select(shell.x, shell.y, side == 1);
             if t < 0.0 || t > far { continue; }
             let p = normalize(eye + ray * t);
@@ -238,7 +244,9 @@ fn picture(in: Corner) -> @location(0) vec4f {
     }
 
     if sky.x < sky.y && sky.y > 0.0 {
-        let air = through_air(eye, ray, max(sky.x, 0.0), min(far, sky.y));
+        // Straight down there is little air, and it changes evenly. Along the edge there is a lot.
+        let steps = select(14, i32(mix(10.0, 5.0, smoothstep(0.2, 0.7, -dot(n, ray)))), hits);
+        let air = through_air(eye, ray, max(sky.x, 0.0), min(far, sky.y), steps);
         // From straight above, the eye looks through the blue of the air more than this can.
         let clear = select(1.0, mix(1.0, 0.62, smoothstep(0.05, 0.45, -dot(n, ray))), hits);
         light = light * air.through + air.light * clear;

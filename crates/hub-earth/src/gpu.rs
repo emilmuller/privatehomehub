@@ -10,22 +10,34 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 pub(crate) struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    /// Whether it is one, and not the processor that pretends to be.
+    pub is_real: bool,
 }
 
 impl Gpu {
-    pub fn find() -> Result<Self> {
+    /// The one with this name, if there is one.
+    pub fn find(name: Option<&str>) -> Result<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        // The one that uses little power is more than fast enough.
-        let options =
-            wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::LowPower, ..Default::default() };
-        let adapter = pollster::block_on(instance.request_adapter(&options)).context("no graphics card")?;
+        let named = name.and_then(|name| {
+            let all = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
+            all.into_iter().find(|adapter| adapter.get_info().name == name)
+        });
+        let adapter = match named {
+            Some(adapter) => adapter,
+            None => {
+                let power_preference = wgpu::PowerPreference::LowPower;
+                let options = wgpu::RequestAdapterOptions { power_preference, ..Default::default() };
+                pollster::block_on(instance.request_adapter(&options)).context("no graphics card")?
+            }
+        };
+        let is_real = adapter.get_info().device_type != wgpu::DeviceType::Cpu;
         let limits = wgpu::Limits { max_texture_dimension_2d: 8192, ..wgpu::Limits::default() };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_limits: limits.using_resolution(adapter.limits()),
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         }))?;
-        Ok(Self { device, queue })
+        Ok(Self { device, queue, is_real })
     }
 
     /// Hands a picture to the graphics card, with smaller copies for where it is far away.

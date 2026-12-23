@@ -151,7 +151,7 @@ async fn what_was_said(account: &Account) -> anyhow::Result<(Vec<Said>, Option<U
     for (entry, conversation, title, private, at, body) in rows {
         let (who, text) = match &body.0 {
             Body::Person { content, .. } => ("Person", text_of(content)),
-            Body::Ai { reply } => ("You", reply.text()),
+            Body::Ai { reply, .. } => ("You", reply.text()),
             _ => continue,
         };
         // What the person says is what counts. Long answers are there to be read, not to be learned.

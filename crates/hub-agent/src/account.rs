@@ -5,9 +5,10 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
+use hub_ai::Model;
 use hub_home::{Home, PrivateHome, RestorePoints};
 use hub_live::Listening;
-use hub_protocol::ai::{AiEvent, Conversation, ConversationKind, Draft, Queued};
+use hub_protocol::ai::{AiChoice, AiEvent, Conversation, ConversationKind, Draft, Queued};
 use tokio::{
     sync::{Notify, broadcast, watch},
     task::JoinHandle,
@@ -250,6 +251,16 @@ impl Account {
 
     /// Takes the time zone a device says it is in. Windows only knows one for each group of countries, so somebody in Oslo
     /// is in Berlin for it. The name matters, because the AI concludes from it where people are.
+    /// The model that works on this conversation, and what people may know about it.
+    pub async fn model(&self, talk: &Conversation) -> sqlx::Result<Option<(Model, AiChoice)>> {
+        let name = match &talk.model {
+            Some(name) => Some(name.clone()),
+            None => self.books.model().await?,
+        };
+        let settings = &self.hub.settings;
+        Ok(settings.model(name.as_deref()).zip(settings.choice(name.as_deref())))
+    }
+
     pub async fn set_time_zone(&self, reported: &str) -> anyhow::Result<()> {
         let home = self.home.home.time_zone().await?;
         let zone = home.filter(|home| clock::shows_the_same(home, reported)).unwrap_or_else(|| reported.into());

@@ -5,21 +5,36 @@ use hub_protocol::ai::{AiPart, Call, Entry as Shown, EntryBody, WaitsFor};
 
 use crate::{
     books::{Body, Entry, StoredCall},
-    tools,
+    hidden, tools,
 };
+
+const HELPER: &str = "The helper “";
+const IS_DONE: &str = "” is done.\n\n";
+
+/// How the AI hears from a helper that is done.
+pub fn report(title: &str, answer: &str) -> String {
+    format!("{HELPER}{title}{IS_DONE}{answer}")
+}
 
 /// None for what is only between the hub and the AI.
 pub fn entry(entry: &Entry) -> Option<Shown> {
     let body = match &entry.body {
         Body::Setup { .. } | Body::Background { .. } => return None,
         Body::Person { content, .. } => EntryBody::Person { content: content.clone() },
-        Body::Notice { text, .. } => EntryBody::Notice { text: text.clone() },
-        Body::Ai { reply } => EntryBody::Ai {
+        Body::Notice { text, .. } => match text.split_once(IS_DONE) {
+            Some((helper, report)) if helper.starts_with(HELPER) => EntryBody::Notice {
+                text: format!("{helper}{}", IS_DONE.trim_end_matches(['.', '\n'])),
+                report: Some(hidden::text(report)),
+            },
+            _ => EntryBody::Notice { text: text.clone(), report: None },
+        },
+        Body::Ai { reply, made } => EntryBody::Ai {
             parts: reply.parts.iter().map(part).collect(),
             interrupted: reply.stop == Stop::Interrupted,
+            made: made.clone(),
         },
         Body::Result { call, output, failed, .. } => {
-            EntryBody::Result { call: call.clone(), output: output.clone(), failed: *failed }
+            EntryBody::Result { call: call.clone(), output: hidden::text(output), failed: *failed }
         }
         Body::Summary { text, .. } => EntryBody::Summary { text: text.clone() },
     };
@@ -32,10 +47,10 @@ fn part(part: &Part) -> AiPart {
         Part::Text { text } => AiPart::Text { text },
         Part::Provider { title } => AiPart::Provider { title },
         Part::Call(call) => AiPart::Call {
-            title: tools::title(&call.name, &call.input),
+            title: hidden::text(&tools::title(&call.name, &call.input)),
             id: call.id,
             name: call.name,
-            input: call.input,
+            input: hidden::value(&call.input),
         },
     }
 }
@@ -46,7 +61,7 @@ pub fn call(call: &StoredCall, waits_for: Option<WaitsFor>) -> Call {
         conversation: call.conversation,
         call: call.call.id.clone(),
         name: call.call.name.clone(),
-        title: tools::title(&call.call.name, &call.call.input),
+        title: hidden::text(&tools::title(&call.call.name, &call.call.input)),
         waits_for,
     }
 }

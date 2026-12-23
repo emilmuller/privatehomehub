@@ -54,6 +54,22 @@ pub struct Found {
 /// How often a model may try to fill in the form. Small ones sometimes get it wrong the first time.
 const TRIES: usize = 3;
 
+const NO_DAY_TO_COUNT_FROM: &str = "\
+Something is due a number of days after the letter, but `written` does not say when the letter is from, or it is a day \
+that has not come yet. Look for the date of the letter or invoice once more. Then call sort_letter again with all of \
+it, and with `written` if there is such a date.";
+
+/// When the letter is from. One from the future has a date that was read wrong.
+fn written(form: &Form, known: &Known) -> Option<Date> {
+    let day = settle(form.written.as_ref()?, known.today)?.date;
+    (day <= known.today.saturating_add(2.days())).then_some(day)
+}
+
+/// Whether something is due "within 14 days".
+fn counts_from_letter(form: &Form) -> bool {
+    form.things.iter().any(|thing| thing.day.as_ref().is_some_and(|day| day.days_after_letter.is_some()))
+}
+
 pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Result<Understood> {
     let (is_text, is_cut, text) = (letter.is_text(), letter.is_cut, letter.text());
     let mut content = vec![Content::Text { text: format!("{}\n\nThe letter:", about_home(known)) }];
@@ -71,8 +87,14 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
         let wrong = match &call {
             Some(call) => match serde_json::from_value::<Form>(call.input.clone()) {
                 Ok(read) => {
+                    let has_day_to_count_from = written(&read, known).is_some() || !counts_from_letter(&read);
+                    // Whoever is asked for the second time has looked, and there is none.
+                    let is_done = has_day_to_count_from || form.is_some();
                     form = Some(read);
-                    break;
+                    if is_done {
+                        break;
+                    }
+                    NO_DAY_TO_COUNT_FROM.into()
                 }
                 Err(error) => format!("The form is not right: {error}. Call sort_letter again with all of it."),
             },
@@ -87,9 +109,7 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
     }
     let form = form.ok_or_else(|| anyhow::anyhow!(last).context("The AI could not make sense of this"))?;
 
-    let written = form.written.as_ref().and_then(|day| settle(day, known.today)).map(|settled| settled.date);
-    // A letter from the future has a date that was read wrong.
-    let written = written.filter(|date| *date <= known.today.saturating_add(2.days()));
+    let written = written(&form, known);
     let mut summary = form.summary.trim().to_owned();
     if is_cut {
         summary += &format!(" (Only the first {MOST_PAGES} pages were read.)");
@@ -279,6 +299,12 @@ fn line(text: &str, longest: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use hub_ai::{Part, ToolCall};
     use hub_protocol::calendar::CalendarDetails;
     use jiff::civil::date;
     use serde_json::json;
@@ -370,5 +396,45 @@ mod tests {
         let names = json!({ "kind": "chore", "title": "Merke klær", "people": ["Leo"], "quote": "" });
         let Suggested::Chore(chore) = found_in(names, &known).unwrap().what else { panic!() };
         assert_eq!((chore.who, chore.due), (Some(Uuid::from_u128(2)), None));
+    }
+
+    /// Reads an invoice with a model that fills in these forms, one after the other. Also says how often it was asked.
+    async fn read(forms: Vec<serde_json::Value>) -> (Understood, usize) {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        let ask: Box<Ask> = Box::new(move |_, _, _| {
+            let input = forms[count.fetch_add(1, Ordering::Relaxed)].clone();
+            let call = ToolCall { id: "1".into(), name: TOOL.into(), input };
+            let reply =
+                Reply { parts: vec![Part::Call(call)], stop: Stop::Calls, usage: Default::default(), original: None };
+            Box::pin(async move { Ok(reply) })
+        });
+        let sheet = crate::letter::Sheet {
+            name: "invoice.txt".into(),
+            mime: "text/plain".into(),
+            bytes: b"Please pay within 14 days".to_vec().into(),
+        };
+        let understood = understand(&*ask, Letter::open(vec![sheet]).unwrap(), &known()).await.unwrap();
+        (understood, asked.load(Ordering::Relaxed))
+    }
+
+    #[tokio::test]
+    async fn asks_again_for_the_day_that_others_are_counted_from() {
+        let form = |written| {
+            let pay = json!({ "kind": "reminder", "title": "Pay", "day": { "days_after_letter": 14 }, "quote": "" });
+            json!({ "title": "Invoice", "summary": "", "written": written, "things": [pay] })
+        };
+        let day = json!({ "year": 2027, "month": 1, "day": 2 });
+
+        let (understood, asked) = read(vec![form(json!(null)), form(day.clone())]).await;
+        assert_eq!((understood.written, asked), (Some(date(2027, 1, 2)), 2));
+        assert!(understood.found[0].doubt.is_none());
+
+        assert_eq!(read(vec![form(day)]).await.1, 1);
+
+        // There is none. Somebody should have a look at it.
+        let (understood, asked) = read(vec![form(json!(null)), form(json!(null))]).await;
+        assert_eq!(asked, 2);
+        assert!(understood.found[0].doubt.is_some());
     }
 }

@@ -3,10 +3,15 @@
 //! Every step looks at the books to find out what comes next and writes down what it did. Nothing that matters is only
 //! in memory, so after a restart the loop simply starts again and continues.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use hub_ai::{Error, Model, Part, Piece, Reply, Stop, Usage};
-use hub_protocol::ai::{AiEvent, Answer, ComputerCall, ComputerResult, ConversationKind, ConversationState, WaitsFor};
+use hub_protocol::ai::{
+    AiEvent, Answer, ComputerCall, ComputerResult, ConversationKind, ConversationState, Made, WaitsFor,
+};
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -99,7 +104,7 @@ impl Thread {
         }
 
         let is_my_turn = match context::last_said(self.path()) {
-            Some(Body::Ai { reply }) => reply.stop == Stop::Pause,
+            Some(Body::Ai { reply, .. }) => reply.stop == Stop::Pause,
             Some(Body::Result { .. }) => !tools::is_end(self.path()),
             Some(_) => true,
             None => false,
@@ -219,7 +224,7 @@ impl Thread {
     async fn think(&mut self, talk: &Talk, run: &Run, news: &mut watch::Receiver<()>) -> Result<Next> {
         let account = self.account.clone();
         let (hub, books, id) = (&account.hub, &account.books, talk.shown.id);
-        let Some(model) = hub.settings.model(talk.shown.model.as_deref()) else {
+        let Some((model, choice)) = account.model(&talk.shown).await? else {
             return self.fail(talk, run, "The owner of the hub has not chosen an AI model yet").await;
         };
         if run.steps >= MOST_STEPS {
@@ -264,6 +269,15 @@ impl Thread {
             }
             Piece::Call(_) => is_calling.store(true, std::sync::atomic::Ordering::Relaxed),
         };
+        let began = Instant::now();
+        let made = |usage: Usage| Made {
+            by: choice.clone(),
+            dollars: hub_ai::cost(&model, usage),
+            read: usage.input,
+            remembered: usage.cached,
+            written: usage.output,
+            milliseconds: began.elapsed().as_millis() as u64,
+        };
         let answer = {
             let answer = hub.reply(&model, &request, on_piece);
             tokio::pin!(answer);
@@ -287,7 +301,10 @@ impl Thread {
         };
         let written = std::mem::take(&mut *crate::account::lock(&draft));
         match answer {
-            Some(Ok(reply)) => self.take_answer(talk, run, reply).await?,
+            Some(Ok(reply)) => {
+                let made = made(reply.usage);
+                self.take_answer(talk, run, reply, made).await?;
+            }
             Some(Err(error)) => {
                 account.drop_draft(id);
                 return self.handle_error(talk, run, &model, error).await;
@@ -301,18 +318,19 @@ impl Thread {
                 account.drop_draft(id);
                 if !parts.is_empty() {
                     let reply = Reply { parts, stop: Stop::Interrupted, usage, original: None };
-                    self.append(talk, vec![Body::Ai { reply }], async |_| Ok(())).await?;
+                    let made = Some(made(usage));
+                    self.append(talk, vec![Body::Ai { reply, made }], async |_| Ok(())).await?;
                 }
             }
         }
         Ok(Next::Again)
     }
 
-    async fn take_answer(&mut self, talk: &Talk, run: &Run, reply: Reply) -> Result<()> {
+    async fn take_answer(&mut self, talk: &Talk, run: &Run, reply: Reply, made: Made) -> Result<()> {
         let calls: Vec<_> = reply.calls().cloned().collect();
         let (stop, spent) = (reply.stop, spent(reply.usage));
         let is_empty = reply.text().trim().is_empty() && calls.is_empty();
-        let mut bodies = vec![Body::Ai { reply }];
+        let mut bodies = vec![Body::Ai { reply, made: Some(made) }];
         // Once is enough. If it happens again, going on would not help.
         let told = |text: &str| matches!(context::last_said(self.path()), Some(Body::Notice { text: last, .. }) if last == text);
         let remark = match stop {
@@ -490,7 +508,7 @@ impl Thread {
         let Some(parent) = talk.shown.parent.filter(|_| talk.shown.kind == ConversationKind::Helper) else {
             return Ok(());
         };
-        let text = format!("The helper “{}” is done.\n\n{}", talk.shown.title, tools::cut(answer, LONGEST_RESULT));
+        let text = show::report(&talk.shown.title, &tools::cut(answer, LONGEST_RESULT));
         let private = self.account.books.talk(talk.shown.id).await?.is_none_or(|talk| talk.private);
         let letter = NewLetter::notice(run.origin(), text, private);
         Books::post(&mut *self.account.books.pool.acquire().await?, parent, &letter).await?;
@@ -705,8 +723,8 @@ impl Thread {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),
         };
-        let longest = match self.account.hub.settings.model(work.talk.shown.model.as_deref()) {
-            Some(model) => LONGEST_RESULT.min(context::room(&model) * 3 / 4),
+        let longest = match self.account.model(&work.talk.shown).await? {
+            Some((model, _)) => LONGEST_RESULT.min(context::room(&model) * 3 / 4),
             None => LONGEST_RESULT,
         };
         books.call_done(call.id, &tools::cut(&output, longest), failed).await?;
@@ -767,7 +785,8 @@ impl Thread {
         self.account.books.call_started(call.id).await?;
         self.account.emit(AiEvent::Call { call: show::call(call, None) });
         const LONGEST: Duration = Duration::from_secs(15 * 60);
-        let result = tokio::time::timeout(LONGEST, tools::run(tool, work, input)).await;
+        let result =
+            tokio::time::timeout(LONGEST, tools::CALL.scope(call.call.id.clone(), tools::run(tool, work, input))).await;
         Ok(Some(result.unwrap_or_else(|_| Err(Failure("This took too long and was stopped".into())))))
     }
 
@@ -813,7 +832,7 @@ impl Thread {
                 Body::Result { call, output, .. } => {
                     results.insert(call, output);
                 }
-                Body::Ai { reply } => {
+                Body::Ai { reply, .. } => {
                     for earlier in reply.calls().filter(|earlier| earlier.id != call.call.id) {
                         // Having been told so is no other result.
                         let result = results.get(earlier.id.as_str()).copied().filter(|result| *result != STUCK);
@@ -836,7 +855,7 @@ impl Thread {
     fn first_words(&self) -> String {
         let said = self.path().iter().filter_map(|entry| match &entry.body {
             Body::Person { content, .. } => Some(format!("Person: {}", tools::first_words(&text_of(content), 1500))),
-            Body::Ai { reply } if !reply.text().is_empty() => {
+            Body::Ai { reply, .. } if !reply.text().is_empty() => {
                 Some(format!("Assistant: {}", tools::first_words(&reply.text(), 1500)))
             }
             _ => None,
