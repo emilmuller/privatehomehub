@@ -318,6 +318,11 @@ pub trait StyledText: Styled + Sized {
         self.text_size(style.metrics.body).line_height(px(20.)).text_color(style.colors.text)
     }
 
+    /// What a field is called, above it.
+    fn text_label(self, style: &Style) -> Self {
+        self.text_body(style).font_weight(FontWeight::MEDIUM)
+    }
+
     /// For emoji that stand alone. Other fonts have some of them too, but only in black.
     fn text_emoji(self) -> Self {
         self.font_family(if cfg!(windows) {

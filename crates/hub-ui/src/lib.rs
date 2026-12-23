@@ -47,11 +47,11 @@ pub use button::{Button, Kind, Link};
 pub use choose::{
     Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, switch,
 };
-pub use colors::Colors;
+pub use colors::{Colors, contrast, legible};
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
-pub use field::Field;
+pub use field::{Field, LongField};
 pub use file_icon::FileIcon;
 pub use frame::{
     Edge, KnownSides, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,

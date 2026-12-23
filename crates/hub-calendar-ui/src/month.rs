@@ -27,6 +27,8 @@ const NAMES: f32 = 26.;
 /// A day has to be this wide to show times next to the names.
 const ROOM_FOR_TIMES: f32 = 128.;
 const ROOM_FOR_NAMES: f32 = 104.;
+/// And from here on also who does something.
+pub const ROOM_FOR_FACES: f32 = 132.;
 /// In a day that has no room for names at all.
 const MOST_DOTS: usize = 6;
 
@@ -338,7 +340,7 @@ fn chip(
                     .when(done, |this| this.line_through())
                     .child(occurrence.title.clone()),
             )
-            .when(page.room.get().0 / 7. > ROOM_FOR_NAMES, |this| this.children(faces(page, occurrence, 16.)))
+            .when(page.room.get().0 / 7. > ROOM_FOR_FACES, |this| this.children(faces(page, occurrence, 16.)))
             .into_any_element();
     }
     let icon = page.icon(occurrence, 14.).map(|icon| icon.when(over, |this| this.opacity(0.6)));

@@ -423,7 +423,7 @@ impl CalendarEditor {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(div().text_body(&style).child("Colour"))
+            .child(div().text_label(&style).child("Colour"))
             .child(div().flex().gap(px(6.)).children(dots.collect::<Vec<_>>()))
             .into_any_element()
     }
@@ -823,13 +823,13 @@ fn home_country(cx: &App) -> Option<String> {
 mod tests {
     use jiff::civil::date;
 
-    use super::*;
+    use crate::person::born;
 
     #[test]
     fn nobody_was_born_in_the_future() {
         let today = date(2026, 12, 23);
-        assert_eq!(crate::person::born(date(2085, 3, 12), today), Some(date(1985, 3, 12)));
-        assert_eq!(crate::person::born(date(2014, 5, 3), today), Some(date(2014, 5, 3)));
-        assert_eq!(crate::person::born(date(2027, 5, 3), today), None);
+        assert_eq!(born(date(2085, 3, 12), today), Some(date(1985, 3, 12)));
+        assert_eq!(born(date(2014, 5, 3), today), Some(date(2014, 5, 3)));
+        assert_eq!(born(date(2027, 5, 3), today), None);
     }
 }

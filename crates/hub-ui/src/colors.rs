@@ -219,13 +219,13 @@ fn luminance(color: Hsla) -> f32 {
 }
 
 /// How well one reads on the other, from 1 to 21. The way the accessibility guidelines count it.
-pub(crate) fn contrast(a: Hsla, b: Hsla) -> f32 {
+pub fn contrast(a: Hsla, b: Hsla) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// The colour, as much darker or lighter as it takes to go with the other one. People choose the wildest accents.
-pub(crate) fn legible(color: Hsla, with: Hsla, least: f32) -> Hsla {
+pub fn legible(color: Hsla, with: Hsla, least: f32) -> Hsla {
     let step = if luminance(with) > 0.18 { -0.01 } else { 0.01 };
     let mut color = color;
     while contrast(color, with) < least && (0.0..=1.0).contains(&(color.l + step)) {
