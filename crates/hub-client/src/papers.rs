@@ -1,6 +1,6 @@
 use hub_protocol::{
-    Destination, File,
-    papers::{Accept, NewPaper, Paper},
+    Destination,
+    papers::{Accept, NewPaper, Page, Paper},
 };
 use reqwest::Method;
 use uuid::Uuid;
@@ -17,14 +17,19 @@ impl Session {
         self.get(&format!("/papers/{id}")).await
     }
 
+    /// What a paper looks like, whatever kind of file it is.
+    pub async fn paper_pages(&self, id: Uuid) -> Result<Vec<Page>, Error> {
+        self.get(&format!("/papers/{id}/pages")).await
+    }
+
     /// Where to upload the originals to before [`hand_in`](Self::hand_in).
     pub async fn papers_place(&self) -> Result<Destination, Error> {
         self.post("/papers/place", &()).await
     }
 
     /// Has the hub read files that belong together, such as photos of the pages of one letter.
-    pub async fn hand_in(&self, files: &[File]) -> Result<Paper, Error> {
-        self.post("/papers", &NewPaper { files: files.iter().map(|file| file.id).collect() }).await
+    pub async fn hand_in(&self, files: &[Uuid]) -> Result<Paper, Error> {
+        self.post("/papers", &NewPaper { files: files.to_vec() }).await
     }
 
     pub async fn read_paper_again(&self, id: Uuid) -> Result<Paper, Error> {

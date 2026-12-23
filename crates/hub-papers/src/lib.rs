@@ -30,7 +30,7 @@ use hub_home::{Home, HomeError, PrivateHomes};
 use hub_protocol::{
     ChangeFile, Destination, FileKind, NewFolder, Space,
     calendar::{Audience, DeleteEvent, EditEvent, EventDetails, Scope},
-    papers::{Accept, NewChore, Original, Paper, Proposal, ProposalState, Suggested},
+    papers::{Accept, NewChore, Original, Page, Paper, Proposal, ProposalState, Suggested},
 };
 use jiff::{Timestamp, tz::TimeZone};
 use sqlx::Connection;
@@ -220,17 +220,7 @@ impl Papers {
     }
 
     async fn understand(&self, reader: Reader, paper: &PaperRow) -> anyhow::Result<Understood> {
-        let me = self.0.files.viewer(reader.user, reader.person, false).await?;
-        let mut sheets = Vec::new();
-        for id in &paper.files {
-            let file = self.0.files.file(&me, *id).await?;
-            let bytes = self.0.files.content(&me, *id, 0..u64::MAX, None).await?;
-            let bytes = bytes.try_fold(Vec::new(), async |mut all, piece| {
-                all.extend_from_slice(&piece);
-                Ok(all)
-            });
-            sheets.push(Sheet { name: file.name, mime: file.mime, bytes: bytes.await? });
-        }
+        let sheets = self.sheets(reader, paper).await?;
         let zone = self.zone().await;
         let calendars = self.0.calendars.calendars(reader.viewer()).await?;
         let known = Known {
@@ -257,6 +247,35 @@ impl Papers {
                 other => return other,
             }
         }
+    }
+
+    /// The originals as they are.
+    async fn sheets(&self, reader: Reader, paper: &PaperRow) -> anyhow::Result<Vec<Sheet>> {
+        let me = self.0.files.viewer(reader.user, reader.person, false).await?;
+        let mut sheets = Vec::new();
+        for id in &paper.files {
+            let file = self.0.files.file(&me, *id).await?;
+            let bytes = self.0.files.content(&me, *id, 0..u64::MAX, None).await?;
+            let bytes = bytes.try_fold(Vec::new(), async |mut all, piece| {
+                all.extend_from_slice(&piece);
+                Ok(all)
+            });
+            sheets.push(Sheet { name: file.name, mime: file.mime, bytes: bytes.await? });
+        }
+        Ok(sheets)
+    }
+
+    /// What a paper looks like, page by page. Nothing if it cannot be opened any more.
+    pub async fn pages(&self, reader: Reader, id: Uuid) -> Result<Vec<Page>> {
+        let paper = self.store(reader).await?.paper(id).await?.ok_or(PapersError::NotFound)?;
+        let pages = async {
+            let sheets = self.sheets(reader, &paper).await?;
+            anyhow::Ok(tokio::task::spawn_blocking(move || Letter::open(sheets).map(Letter::pages)).await??)
+        };
+        Ok(pages.await.unwrap_or_else(|error| {
+            tracing::warn!("A letter could not be shown: {error:#}");
+            vec![]
+        }))
     }
 
     pub async fn papers(&self, reader: Reader) -> Result<Vec<Paper>> {

@@ -47,6 +47,7 @@ hub-screens-ui = { path = "crates/hub-screens-ui" }
 hub-server = { path = "crates/hub-server" }
 hub-client = { path = "crates/hub-client" }
 hub-ui = { path = "crates/hub-ui" }
+hub-papers-ui = { path = "crates/hub-papers-ui" }
 hub-papers = { path = "crates/hub-papers" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }

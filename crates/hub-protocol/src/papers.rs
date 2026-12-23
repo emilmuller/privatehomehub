@@ -4,7 +4,7 @@ use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Space, calendar::EventDetails};
+use crate::{Bytes, Space, calendar::EventDetails};
 
 /// Something that somebody handed to the hub to sort. It belongs to that person alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +64,16 @@ pub struct Original {
     pub name: String,
     pub mime: String,
     pub space: Space,
+}
+
+/// What the hub looks at when it reads a paper, whatever kind of file it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Page {
+    /// A JPEG, such as a photo or a page of a PDF.
+    Picture { picture: Bytes },
+    /// Something that was text to begin with, such as an email.
+    Text { text: String },
 }
 
 /// Something the hub would add because of a paper. Nothing happens until somebody says yes.

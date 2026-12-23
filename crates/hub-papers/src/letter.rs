@@ -11,6 +11,7 @@ use hayro::{
     vello_cpu::color::palette::css::WHITE,
 };
 use hub_ai::Content;
+use hub_protocol::papers::Page;
 use image::{DynamicImage, GenericImageView, RgbaImage, codecs::jpeg::JpegEncoder};
 use mail_parser::MessageParser;
 
@@ -74,6 +75,17 @@ impl Letter {
             Content::Image { .. } => None,
         });
         texts.collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// The same for people.
+    pub fn pages(self) -> Vec<Page> {
+        let page = |content| match content {
+            Content::Text { text } => Page::Text { text },
+            Content::Image { data, .. } => {
+                Page::Picture { picture: BASE64_STANDARD.decode(data).unwrap_or_default().into() }
+            }
+        };
+        self.content.into_iter().map(page).collect()
     }
 
     fn add(&mut self, sheet: &Sheet, depth: usize) -> Result<(), LetterError> {

@@ -88,7 +88,6 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
     let written = form.written.as_ref().and_then(|day| settle(day, known.today)).map(|settled| settled.date);
     // A letter from the future has a date that was read wrong.
     let written = written.filter(|date| *date <= known.today.saturating_add(2.days()));
-    let anchor = written.unwrap_or(known.today);
     let mut summary = form.summary.trim().to_owned();
     if is_cut {
         summary += &format!(" (Only the first {MOST_PAGES} pages were read.)");
@@ -99,7 +98,7 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
         summary,
         text: if is_text { text } else { [text, form.text].join("\n\n").trim().to_owned() },
         written,
-        found: form.things.iter().filter_map(|thing| found(thing, anchor, known)).collect(),
+        found: form.things.iter().filter_map(|thing| found(thing, written, known)).collect(),
     })
 }
 
@@ -121,13 +120,18 @@ fn about_home(known: &Known) -> String {
     text
 }
 
-fn found(thing: &Thing, anchor: Date, known: &Known) -> Option<Found> {
+fn found(thing: &Thing, written: Option<Date>, known: &Known) -> Option<Found> {
+    let anchor = written.unwrap_or(known.today);
     let title = line(&thing.title, 200);
     if title.is_empty() {
         return None;
     }
     let settled = thing.day.as_ref().and_then(|day| settle(day, anchor));
     let mut doubt = settled.as_ref().and_then(|settled| settled.doubt.clone());
+    // Counted from today, although it was probably written earlier.
+    if written.is_none() && thing.day.as_ref().is_some_and(|day| day.days_after_letter.is_some()) {
+        doubt = Some("Please check the day, because the letter seems to have no date to count from".into());
+    }
     let people = people(&thing.people, known);
     let quote = line(&thing.quote, 400);
     if thing.kind == Kind::Chore {
@@ -302,7 +306,7 @@ mod tests {
     }
 
     fn found_in(thing: serde_json::Value, known: &Known) -> Option<Found> {
-        found(&serde_json::from_value(thing).unwrap(), date(2027, 1, 5), known)
+        found(&serde_json::from_value(thing).unwrap(), Some(date(2027, 1, 5)), known)
     }
 
     #[test]
@@ -355,6 +359,12 @@ mod tests {
         assert!(found_in(json!({ "kind": "event", "title": "Later", "quote": "" }), &known).is_none());
         let answer = found_in(json!({ "kind": "reminder", "title": "Answer", "quote": "" }), &known).unwrap();
         assert!(answer.doubt.is_some());
+        let soon = serde_json::from_value(json!({
+            "kind": "reminder", "title": "Pay", "day": { "days_after_letter": 14 }, "quote": "within 14 days",
+        }));
+        let soon = soon.unwrap();
+        assert!(found(&soon, Some(date(2027, 1, 5)), &known).unwrap().doubt.is_none());
+        assert!(found(&soon, None, &known).unwrap().doubt.is_some());
         let names = json!({ "kind": "chore", "title": "Merke klær", "people": ["Leo"], "quote": "" });
         let Suggested::Chore(chore) = found_in(names, &known).unwrap().what else { panic!() };
         assert_eq!((chore.who, chore.due), (Some(Uuid::from_u128(2)), None));
