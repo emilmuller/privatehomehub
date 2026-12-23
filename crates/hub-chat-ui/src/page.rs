@@ -74,6 +74,8 @@ pub struct Assistant {
     /// The folder the next words are about.
     computer: Option<Computer>,
     shows_about: bool,
+    /// Whether they are over the chat, and so in the way once one was chosen.
+    is_about_over: bool,
     pub(crate) finder: Finder,
     /// Whether it is what its window shows, and not one of the other chats.
     is_in_front: bool,
@@ -166,6 +168,7 @@ impl Assistant {
             model: None,
             computer: None,
             shows_about: false,
+            is_about_over: false,
             finder: Finder::default(),
             is_in_front: only.is_some(),
             is_inner: false,
@@ -343,6 +346,7 @@ impl Assistant {
     pub fn show(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.know(cx);
         self.shows_jobs = false;
+        self.shows_about &= !self.is_about_over;
         self.read_about(id, cx);
         let transcript = self.transcript(id, cx);
         self.timeline = Some(cx.new(|cx| Timeline::of(transcript.clone(), cx)));
@@ -516,7 +520,11 @@ impl Assistant {
     }
 
     /// Gives a conversation a window of its own.
-    pub(crate) fn open_apart(&self, id: Uuid, cx: &mut Context<Self>) {
+    pub(crate) fn open_apart(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        // The same twice, side by side, would be of no use.
+        if self.open.as_ref().is_some_and(|open| open.read(cx).id == Some(id)) {
+            self.show_all(cx);
+        }
         show(thing_of(id, self.title_of(id).unwrap_or_default()), cx);
     }
 
@@ -846,6 +854,7 @@ impl Render for Assistant {
         let strength = transition("about-strength", if shows_about { 1.0_f32 } else { 0. }, quick(), window, cx);
         // Beside the chat when both have room, and otherwise over it.
         let is_over = self.room(window, cx) < px(ROOM_FOR_BOTH);
+        self.is_about_over = is_over;
         let about = (width > 0.).then(|| {
             div()
                 .flex_none()
