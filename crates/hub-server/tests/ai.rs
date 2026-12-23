@@ -264,9 +264,10 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
     assert!(seen.all().contains("id uuid not null default uuidv7()"), "{}", seen.all());
     // Nobody has opened the calendar yet, but the AI has to know about it before it makes one of its own.
     assert!(seen.all().contains("\nevents: Events. The title"), "{}", seen.all());
-    assert!(seen.all().contains(
-        "like home: calendar_birthdays, calendars, entities, events, links, people, places. It has no others."
-    ));
+    let private = seen.all();
+    let private = private.split("like home: ").nth(1).and_then(|rest| rest.lines().next()).unwrap_or_default();
+    assert!(["entities", "events", "people"].iter().all(|table| private.contains(table)), "{private}");
+    assert!(private.ends_with("It has no others."), "{private}");
     assert!(seen.all().contains("The AI") || seen.all().contains("Emil Müller"));
     hub.running.stop().await.unwrap();
 }

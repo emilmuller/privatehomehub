@@ -33,7 +33,7 @@ pub use button::{Button, Kind, Link};
 pub use choose::{Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, switch};
 pub use dialog::{close_dialog, dialog_buttons, dialog_content, open_dialog};
 pub use field::Field;
-pub use glass::glass;
+pub use glass::{FLOATING_SHADOW, floating_glass, glass};
 pub use house::{Backdrop, Place, Sky, Weather};
 pub use icon::{Assets, Icon, logo};
 pub use light::{Light, glow, shine};

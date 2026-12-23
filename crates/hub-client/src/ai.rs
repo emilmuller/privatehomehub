@@ -133,9 +133,8 @@ impl Ai {
         self.get("/notifications").await
     }
 
-    /// Marks everything up to this one as read.
-    pub async fn read_notifications(&self, last: Uuid) -> Result<(), Error> {
-        self.post("/notifications/read", &json!({ "last": last })).await
+    pub async fn read_notifications(&self, ids: &[Uuid]) -> Result<(), Error> {
+        self.post("/notifications/read", &json!({ "ids": ids })).await
     }
 
     pub async fn memories(&self) -> Result<Vec<Memory>, Error> {

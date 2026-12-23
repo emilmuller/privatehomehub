@@ -10,7 +10,7 @@ use gpui_kit::{
     size,
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, StyledText, glass,
+    ActiveStyle, Button, FLOATING_SHADOW, Icon, StyledText, floating_glass,
     motion::{PAGE, settle},
     remove_system_shadow,
 };
@@ -38,8 +38,8 @@ pub struct Nudge {
 
 const WIDTH: Pixels = px(372.);
 const HEIGHT: Pixels = px(112.);
-/// Room for the shadow.
-const AROUND: Pixels = px(18.);
+/// Room for the shadow. Cards on top of each other share it, so that none covers another.
+const AROUND: Pixels = FLOATING_SHADOW;
 /// More than this at once is noise. The others wait for a free place.
 const MOST: usize = 4;
 
@@ -126,7 +126,7 @@ fn options(place: usize, cx: &App) -> WindowOptions {
     let display = cx.primary_display();
     let screen = display.as_ref().map_or_else(Bounds::default, |display| display.visible_bounds());
     let whole = size(WIDTH + AROUND * 2., HEIGHT + AROUND * 2.);
-    let up = (HEIGHT + px(10.)) * place as f32;
+    let up = (HEIGHT + AROUND) * place as f32;
     let origin = point(screen.right() - whole.width, screen.bottom() - whole.height - up);
     let display_id: Option<DisplayId> = display.map(|display| display.id());
     WindowOptions {
@@ -232,7 +232,7 @@ impl Render for Card {
                 show_app(cx);
                 open(cx);
             })
-            .child(glass(radius))
+            .child(floating_glass(radius))
             .child(
                 div().relative().flex().items_center().gap(px(14.)).child(sign).child(
                     div()

@@ -451,15 +451,19 @@ async fn notifications(mine: Mine) -> Reply<Vec<Notification>> {
 
 #[derive(Deserialize)]
 struct Read {
-    /// Everything up to and including this one.
-    last: Uuid,
+    ids: Vec<Uuid>,
 }
 
 async fn read_notifications(mine: Mine, read: Sent<Read>) -> Reply<()> {
-    sqlx::query("update notifications set read_at = now() where id <= $1 and read_at is null")
-        .bind(read?.last)
-        .execute(&mine.account.books.pool)
-        .await?;
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "update notifications set read_at = now() where id = any($1) and read_at is null returning id",
+    )
+    .bind(&read?.ids)
+    .fetch_all(&mine.account.books.pool)
+    .await?;
+    if !ids.is_empty() {
+        mine.account.emit(AiEvent::NotificationsRead { ids });
+    }
     Ok(Json(()))
 }
 
@@ -522,7 +526,12 @@ async fn permissions(mine: Mine) -> Reply<Vec<Permission>> {
         sqlx::query_as("select key, created_at from permissions where conversation_id is null order by key")
             .fetch_all(&mine.account.books.pool)
             .await?;
-    Ok(Json(rows.into_iter().map(|(key, at)| Permission { key, created_at: at.to_jiff() }).collect()))
+    let shown = |(key, at): (String, SqlTimestamp)| Permission {
+        about: crate::tools::about_permission(&key),
+        key,
+        created_at: at.to_jiff(),
+    };
+    Ok(Json(rows.into_iter().map(shown).collect()))
 }
 
 #[derive(Deserialize)]

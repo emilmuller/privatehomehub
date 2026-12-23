@@ -515,6 +515,8 @@ pub struct Found {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Permission {
     pub key: String,
+    /// What it allows, in words for people.
+    pub about: String,
     pub created_at: Timestamp,
 }
 
@@ -565,6 +567,10 @@ pub enum AiEvent {
     },
     Notification {
         notification: Notification,
+    },
+    /// Somebody has seen these, maybe in another app.
+    NotificationsRead {
+        ids: Vec<Uuid>,
     },
     SchedulesChanged,
     MemoriesChanged,
