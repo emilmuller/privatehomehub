@@ -205,11 +205,13 @@ pub struct Rings {
     calls: Vec<Call>,
     /// Calls that ended a short time ago, so that a signal that comes late does not make them ring again.
     over: HashMap<Uuid, Instant>,
+    /// How this device rang at the others the last time.
+    ringing: Option<Signal>,
 }
 
 impl Rings {
     pub fn new(account: Uuid, device: Uuid) -> Self {
-        Self { account, device, calls: Vec::new(), over: HashMap::new() }
+        Self { account, device, calls: Vec::new(), over: HashMap::new(), ringing: None }
     }
 
     /// The calls of this moment. Only one of them can be past ringing here.
@@ -240,7 +242,7 @@ impl Rings {
     /// Calls the other person in a chat. Whatever this device was doing ends.
     pub fn call(&mut self, now: Instant, id: Uuid, chat: Uuid, video: bool, joining: Joining) -> Vec<Act> {
         let mut acts = self.begin(now, id, chat, video, false);
-        acts.push(Act::Send { chat, signal: Signal { call: id, says: Says::Ring { video, joining: Some(joining) } } });
+        acts.push(self.ring(chat, id, Says::Ring { video, joining: Some(joining) }));
         acts
     }
 
@@ -262,14 +264,27 @@ impl Rings {
         let (chat, video) = (call.chat, call.video);
         let mut acts = Vec::new();
         if is_first {
-            let ring = Says::Ring { video, joining: None };
-            acts.push(Act::Send { chat, signal: Signal { call: really, says: ring } });
+            acts.push(self.ring(chat, really, Says::Ring { video, joining: None }));
         } else if call.stage == Stage::Calling {
             // Somebody was faster, or the others talk already.
             (call.stage, call.since, call.mine) = (Stage::Connecting, now, false);
         }
         acts.push(Act::Introduce { call: really, answers: false });
         acts
+    }
+
+    fn ring(&mut self, chat: Uuid, call: Uuid, says: Says) -> Act {
+        let signal = Signal { call, says };
+        self.ringing = Some(signal.clone());
+        Act::Send { chat, signal }
+    }
+
+    /// A device came into the chat. It cannot open what was said before, so it rings there only when it is said again.
+    /// All others have heard it already and take no notice.
+    pub fn somebody_came(&self, id: Uuid) -> Option<Act> {
+        let signal = self.ringing.as_ref().filter(|signal| signal.call == id)?;
+        let call = self.calls.iter().find(|call| call.id == id && call.mine && call.stage == Stage::Calling)?;
+        Some(Act::Send { chat: call.chat, signal: signal.clone() })
     }
 
     /// The hub says that a device is not in the call of a group any more, although it said nothing.
@@ -620,6 +635,23 @@ mod tests {
         }
         devices[0].rings.gone(id, [2; 16]);
         assert_eq!(known(&devices[0]), 1);
+    }
+
+    #[test]
+    fn rings_at_a_device_that_came_into_the_chat_a_moment_later() {
+        let (chat, now, id) = (Uuid::new_v4(), Instant::now(), Uuid::new_v4());
+        let [mut anna, mut bert, mut late] = std::array::from_fn(|_| device(chat, Uuid::new_v4()));
+        let acts = anna.rings.call(now, id, chat, true, joining());
+        bert.rings.hear(now, anna.from, signals(&acts).remove(0));
+        let again = signals(&[anna.rings.somebody_came(id).unwrap()]).remove(0);
+        for device in [&mut bert, &mut late] {
+            assert_eq!(device.rings.hear(now, anna.from, again.clone()), []);
+            assert_eq!(device.rings.calls().len(), 1);
+            assert_eq!(device.rings.calls()[0].stage, Stage::Ringing);
+        }
+        let answer = signals(&bert.rings.answer(now, id, joining())).remove(0);
+        anna.rings.hear(now, bert.from, answer);
+        assert_eq!(anna.rings.somebody_came(id), None);
     }
 
     #[test]

@@ -306,7 +306,8 @@ impl<P: Post> Messenger<P> {
         self.0.wake.notify_one();
     }
 
-    /// Says something to all devices in the chat that are there right now. Nobody hears it later.
+    /// Says something to all devices in the chat that are there right now. Nobody hears it later, not even a device that
+    /// comes into the chat a moment after.
     pub async fn signal(&self, chat: Uuid, data: &[u8]) -> Result<(), PostError> {
         self.signal_about(None, chat, data).await
     }

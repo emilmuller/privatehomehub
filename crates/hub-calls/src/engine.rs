@@ -501,6 +501,8 @@ impl Engine {
             Some((epoch, secret)) if epoch != going.epoch => {
                 going.epoch = epoch;
                 going.talk.renew(now, CallKey::new(epoch, *secret));
+                let again = self.rings.somebody_came(going.call);
+                self.act(now, again.into_iter().collect());
             }
             _ => {}
         }

@@ -639,6 +639,14 @@ async fn saying_something_right_now() {
     let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.account], false).unwrap();
     emil.chats.say(chat, "Can I call?").unwrap();
     anna.reads(chat, "Can I call?").await;
+    // What was said before may be there earlier than she is, and nobody hears what is said before they came.
+    let has_key = |person: &Person| person.chats.call_key(chat, chat).ok();
+    let both_in = async {
+        while has_key(&anna).is_none() || has_key(&anna) != has_key(&emil) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), both_in).await.expect("Anna never came in");
     emil.chats.signal(chat, b"ring").await.unwrap();
     assert_eq!(hears(&mut at_anna, b"ring").await.from, emil.chats.me());
     let start = std::time::Instant::now();
