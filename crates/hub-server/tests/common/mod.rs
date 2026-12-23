@@ -71,6 +71,7 @@ pub fn config(data: &Path, listen: &str) -> Config {
         no_photo_search: std::env::var_os("HUB_TEST_VISION").is_none(),
         allow_local_web: true,
         weather_service: None,
+        sign_in_service: None,
     }
 }
 

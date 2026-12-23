@@ -86,6 +86,7 @@ impl World {
             no_photo_search: true,
             allow_local_web: true,
             weather_service: None,
+            sign_in_service: None,
         })
         .await?;
         let link = hub.setup_link.clone().context("the hub has no setup link")?;

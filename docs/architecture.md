@@ -284,6 +284,7 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 - When most events of a calendar disappear here at once, they come back instead of being deleted there. What the other service refuses stays here and is reported as a problem of that calendar. A wrong password is not tried again and again.
 - Events that came in through an import and turn out to live in a connected calendar are there only once.
 - Logins only go to the service they belong to, over an encrypted connection. Neither links nor accounts can lead the hub to devices at home, which `hub-internet` sees to.
+- Google only lets people sign in on its own page (`hub-accounts/src/web.rs`). The app opens it in a browser and waits on the device for the answer (`hub_client::PageSignIn`), and the hub swaps that for a key of its own. For that Google has to know the hub, and every home gets a name of its own there instead of one that we give out and could lose for everybody.
 - Another service is a line in `hub-accounts/src/services.rs` if it speaks CalDAV.
 
 **Taking something back.** An app makes up a name for a change it sends (`undo`), and can take the change back with it for ten minutes. The hub keeps what was there before in memory only, for the account that made the change, and refuses if somebody changed the same events since.

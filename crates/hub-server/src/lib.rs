@@ -185,9 +185,9 @@ impl Hub {
         let calendars = Calendars::new(
             databases.home.clone(),
             databases.private_homes.clone(),
-            internet,
+            internet.clone(),
             calendar_providers,
-            Accounts::new(safe.clone()),
+            Accounts::new(safe.clone(), internet, config.sign_in_service.clone()),
             live.clone(),
         );
 
