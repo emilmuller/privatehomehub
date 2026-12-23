@@ -26,8 +26,10 @@ where
     Router::new()
         .route("/calendars", get(calendars).post(add_calendar))
         .route("/calendars/{id}", put(change_calendar).delete(delete_calendar))
+        .route("/calendars/{id}/touch", post(touch))
         .route("/calendars/{id}/export", get(export))
         .route("/calendars/{id}/import", post(import).layer(DefaultBodyLimit::max(LARGEST_FILE)))
+        .route("/calendar/bring", post(bring).layer(DefaultBodyLimit::max(LARGEST_FILE)))
         .route("/calendar/agenda", post(agenda))
         .route("/calendar/search", get(search))
         .route("/calendar/events", post(add_event))
@@ -110,6 +112,16 @@ async fn providers(State(calendars): State<Calendars>, me: SignedIn) -> Json<Vec
     Json(calendars.providers(viewer(&me)).await)
 }
 
+async fn touch(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(touch): Body<TouchProvided>,
+) -> Result<StatusCode> {
+    calendars.touch(viewer(&me), id, touch).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn add_calendar(
     State(calendars): State<Calendars>,
     me: SignedIn,
@@ -151,6 +163,21 @@ async fn import(
     file: String,
 ) -> Result<Json<Imported>> {
     Ok(Json(calendars.import(viewer(&me), id, &file, &place.time_zone).await?))
+}
+
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+    time_zone: String,
+}
+
+async fn bring(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Query(named): Query<Named>,
+    file: String,
+) -> Result<Json<Imported>> {
+    Ok(Json(calendars.bring(viewer(&me), &named.name, &file, &named.time_zone).await?))
 }
 
 async fn agenda(

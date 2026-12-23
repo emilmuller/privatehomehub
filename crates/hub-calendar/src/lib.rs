@@ -7,6 +7,7 @@ mod agenda;
 mod dav;
 mod follow;
 mod ics;
+mod import;
 mod items;
 mod provide;
 mod routes;
@@ -15,7 +16,7 @@ mod store;
 mod suggest;
 mod undo;
 
-pub use provide::{Answer, Asked, Provided, Provider, Providers};
+pub use provide::{Answer, Asked, Provided, Provider, Providers, Touched};
 pub use routes::{AREA, outside_router, router};
 
 use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
@@ -23,10 +24,11 @@ use hub_home::{Home, HomeError, PrivateHomes};
 use hub_internet::Internet;
 use hub_protocol::calendar::{
     Agenda, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar, EditEvent,
-    Event, EventDetails, EventDraft, Imported, NewCalendar, PreviewRepeat, ProviderAbout, ReadText, RepeatPreview,
-    SpecialDay,
+    Event, EventDetails, EventDraft, NewCalendar, PreviewRepeat, ProviderAbout, ReadText, RepeatPreview, SpecialDay,
+    TouchProvided,
 };
 use jiff::{civil::Date, tz::TimeZone};
+use serde_json::Value;
 use uuid::Uuid;
 
 use series::{Edit, Series};
@@ -72,6 +74,9 @@ pub struct Calendars {
     providers: Providers,
     undos: undo::Undos,
 }
+
+/// Quiet, because nobody chose it.
+const OFFERED_COLOR: &str = "#7A8794";
 
 /// The two databases one person can see.
 struct Stores {
@@ -135,8 +140,8 @@ pub struct Own {
     pub home: Home,
     /// Whether to look at it. Otherwise there is only what the whole family can see.
     pub is_shown: bool,
-    /// The account it belongs to, if it is one of a person.
-    pub user: Option<Uuid>,
+    /// Whom it belongs to, if it is one of a person.
+    pub viewer: Option<Viewer>,
 }
 
 /// Looks through all calendars of the family, and the private ones too if they are to be shown.
@@ -158,7 +163,7 @@ pub async fn overview(family: Home, own: Own, providers: Providers, mut request:
     let agenda = if calendars.is_empty() {
         Agenda::default()
     } else {
-        agenda::agenda(&stores, own.user.filter(|_| own.is_shown), &request).await?
+        agenda::agenda(&stores, own.viewer.filter(|_| own.is_shown), &request).await?
     };
     Ok(Overview { calendars, agenda, people: stores.family.known_people().await? })
 }
@@ -183,7 +188,40 @@ impl Calendars {
     }
 
     pub async fn calendars(&self, viewer: Viewer) -> Result<Vec<Calendar>> {
-        self.stores(viewer).await?.calendars().await
+        let stores = self.stores(viewer).await?;
+        let (offers, silent) = self.providers.about(viewer.user).await;
+        for (offer, audience) in offers.iter().filter_map(|about| Some((about, about.offer?))) {
+            let store = stores.of(audience);
+            if store.is_first_offer(&offer.id).await? {
+                let details = CalendarDetails {
+                    name: offer.name.clone(),
+                    description: String::new(),
+                    color: OFFERED_COLOR.into(),
+                    icon: Some(offer.icon.clone()).filter(|icon| !icon.is_empty()),
+                    content: CalendarContent::Provided { by: offer.id.clone(), options: Value::Null },
+                };
+                store.add_calendar(check_calendar(details)?).await?;
+            }
+        }
+        let mut calendars = stores.calendars().await?;
+        // What filled it is gone, such as a screen that somebody deleted. It comes back together with that.
+        calendars.retain(|calendar| match &calendar.details.content {
+            CalendarContent::Provided { by, .. } if by.contains(':') => {
+                offers.iter().any(|about| about.id == *by) || silent.iter().any(|part| by.starts_with(part))
+            }
+            _ => true,
+        });
+        Ok(calendars)
+    }
+
+    /// Ticks off or moves something that another part of the hub put into this calendar.
+    pub async fn touch(&self, viewer: Viewer, calendar: Uuid, touch: TouchProvided) -> Result<()> {
+        let calendar = self.stores(viewer).await?.calendar(calendar).await?;
+        let CalendarContent::Provided { by, .. } = calendar.details.content else {
+            return invalid("Only events can be changed in this calendar");
+        };
+        let zone = hub_dates::time_zone(&touch.time_zone)?;
+        self.providers.touch(&Touched { viewer, by, with: touch.with, when: touch.when, zone }).await
     }
 
     pub async fn add_calendar(&self, viewer: Viewer, new: NewCalendar) -> Result<Calendar> {
@@ -217,7 +255,7 @@ impl Calendars {
 
     /// The parts of the hub that can fill a calendar.
     pub async fn providers(&self, viewer: Viewer) -> Vec<ProviderAbout> {
-        self.providers.about(viewer.user).await
+        self.providers.about(viewer.user).await.0
     }
 
     /// Reads a calendar from the internet before it is saved, so that a wrong address is noticed right away. Without a
@@ -257,7 +295,7 @@ impl Calendars {
 
     /// Everything to show between two days.
     pub async fn agenda(&self, viewer: Viewer, request: &AgendaRequest) -> Result<Agenda> {
-        agenda::agenda(&self.stores(viewer).await?, Some(viewer.user), request).await
+        agenda::agenda(&self.stores(viewer).await?, Some(viewer), request).await
     }
 
     pub async fn event(&self, viewer: Viewer, id: Uuid) -> Result<Event> {
@@ -362,22 +400,6 @@ impl Calendars {
     /// Gives a person a birthday, which then shows up in the live calendar for birthdays, or takes it away.
     pub async fn set_birthday(&self, viewer: Viewer, person: Uuid, birthday: Option<Date>) -> Result<()> {
         self.stores(viewer).await?.family.set_birthday(person, birthday).await
-    }
-
-    pub async fn import(&self, viewer: Viewer, calendar: Uuid, file: &str, zone: &str) -> Result<Imported> {
-        let stores = self.stores(viewer).await?;
-        let calendar = stores.writable(calendar).await?;
-        let store = stores.of(calendar.audience);
-        let ics::File { rows, skipped, .. } = ics::read(file, calendar.id, viewer.person, zone)?;
-        let events = rows.len();
-
-        // Importing a file again brings its events up to date instead of adding them twice.
-        let known = store.imported(calendar.id).await?;
-        let again = known.into_iter().filter(|(uid, _)| rows.iter().any(|row| row.uid.as_ref() == Some(uid)));
-        let mut changes: Vec<Change> = again.map(|(_, id)| Change::Delete(id)).collect();
-        changes.extend(rows.into_iter().map(Change::Add));
-        store.apply(changes).await?;
-        Ok(Imported { events, skipped })
     }
 
     /// The calendar as a file that other calendar programs understand.

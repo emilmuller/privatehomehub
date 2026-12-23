@@ -15,6 +15,7 @@ mod button;
 mod choose;
 mod colors;
 mod dialog;
+mod emoji;
 mod faces;
 mod field;
 mod file_icon;
@@ -22,6 +23,7 @@ mod focus;
 mod frame;
 mod glass;
 mod icon;
+mod icon_choice;
 mod lasso;
 mod light;
 pub mod motion;
@@ -33,6 +35,7 @@ mod parts;
 mod passing;
 mod people;
 mod region;
+mod sign;
 mod style;
 mod system;
 mod taskbar;
@@ -46,16 +49,18 @@ pub use choose::{
 };
 pub use colors::Colors;
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
+pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
 pub use field::Field;
 pub use file_icon::FileIcon;
 pub use frame::{
-    Edge, KnownSides, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_rail,
-    set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width, side_widths,
-    status_bar, window_menu_button,
+    Edge, KnownSides, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
+    set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
+    side_widths, status_bar, window_menu_button,
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, paper, well};
 pub use icon::{Assets, Icon, logo};
+pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
@@ -68,6 +73,7 @@ pub use parts::{
 pub use passing::passing;
 pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
 pub use region::{Region, region};
+pub use sign::Sign;
 pub use style::{
     ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, home_place, outlook, set_place, set_weather,
 };
@@ -78,7 +84,7 @@ pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, remove_system_shadow,
     see_through, window_buttons,
 };
-pub use window_icon::{icon_file, set_window_face, set_window_icon};
+pub use window_icon::{icon_file, icon_png, set_window_face, set_window_icon};
 
 use gpui_kit::App;
 

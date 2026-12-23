@@ -31,15 +31,21 @@ impl Files {
 
     pub async fn begin_upload(&self, viewer: &Viewer, mut new: NewUpload) -> Result<UploadState> {
         new.name = clean_file_name(&new.name)?;
-        let audience = viewer.audience(new.space);
-        match &new.replaces {
-            Some(replaces) => {
-                let mut tx = self.0.pool.begin().await?;
-                unchanged(&mut tx, audience, replaces).await?;
-            }
-            None => self.check_folder(audience, new.parent).await?,
+        if new.history.is_some() && new.replaces.is_some() {
+            return Err(FilesError::BadRequest("What comes along does not replace anything".into()));
+        }
+        if let Some(replaces) = &new.replaces {
+            let mut tx = self.0.pool.begin().await?;
+            unchanged(&mut tx, viewer.audience(new.space), replaces).await?;
         }
         let content = blob_id(&new.content.0).map_err(|_| FilesError::BadRequest("The fingerprint is wrong".into()))?;
+        if let Some(answer) = self.brought_before(viewer, &mut new, content).await? {
+            return Ok(answer);
+        }
+        let audience = viewer.audience(new.space);
+        if new.history.is_none() && new.replaces.is_none() {
+            self.check_folder(audience, new.parent).await?;
+        }
 
         let known: Option<Vec<u8>> = sqlx::query_scalar("select id from blobs where audience = $1 and content = $2")
             .bind(audience)
@@ -75,19 +81,41 @@ impl Files {
         if let Some(replaces) = &new.replaces {
             return self.replace_again(viewer, new, replaces, blob).await;
         }
+        let is_part = new.history.as_ref().is_some_and(|history| history.part_of.is_some());
+        let mut tx = self.0.pool.begin().await?;
+        if self.came_already(&mut tx, viewer, new).await? {
+            tx.rollback().await?;
+            return self.one_that_came(viewer, new).await.map(Some);
+        }
         let id: Option<Uuid> = sqlx::query_scalar(
             "insert into items (audience, parent, kind, name, mime, blob, width, height, seconds, taken_at, latitude,
                                 longitude, uploaded_by)
-             select audience, $2, kind, $3, mime, blob, width, height, seconds, taken_at, latitude, longitude, $4
+             select audience, $2, case when $5 then 'part' when kind = 'part' then $6 else kind end, $3, mime, blob, width, height, seconds, taken_at, latitude, longitude, $4
              from items where blob = $1 order by added_at limit 1 returning id",
         )
         .bind(blob)
         .bind(new.parent)
         .bind(&new.name)
         .bind(viewer.user)
-        .fetch_optional(&self.0.pool)
+        .bind(is_part)
+        // Only parts were there until now, and what they are on their own was not written down.
+        .bind(kind_name(hub_media::kind(&new.mime, &new.name).0))
+        .fetch_optional(&mut *tx)
         .await?;
         let Some(id) = id else { return Ok(None) };
+        if !is_part {
+            // Parts have no previews.
+            sqlx::query(
+                "insert into preview_jobs (blob) select blob from items where id = $1 and kind in ('photo', 'video')
+                     and not exists (select from previews where source = blob) on conflict do nothing",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        self.remember(&mut tx, viewer, new, id).await?;
+        tx.commit().await?;
+        self.0.new_pictures.notify_one();
         self.home_changed();
         self.file(viewer, id).await.map(Some)
     }
@@ -124,6 +152,14 @@ impl Files {
         tx.commit().await?;
         self.home_changed();
         self.file(viewer, replaces.file).await.map(Some)
+    }
+
+    /// What another request added while this one was on its way.
+    async fn one_that_came(&self, viewer: &Viewer, new: &NewUpload) -> Result<File> {
+        match self.brought_before(viewer, &mut new.clone(), blob_id(&new.content.0)?).await? {
+            Some(UploadState::Done(file)) => Ok(*file),
+            _ => Err(FilesError::NotFound),
+        }
     }
 
     async fn upload(&self, viewer: &Viewer, id: Uuid) -> Result<(String, NewUpload)> {
@@ -185,15 +221,24 @@ impl Files {
             (request.name, request.parent) = (now.name, now.parent);
         }
         // The folder may have been deleted while a long video was on its way.
-        let parent = match self.check_folder(audience, request.parent).await {
+        let part_of = request.history.as_ref().and_then(|history| history.part_of);
+        let there = match part_of {
+            // Without its photo, a part is nothing.
+            Some(photo) => self.item(viewer, photo).await.map(drop),
+            None => self.check_folder(audience, request.parent).await,
+        };
+        let parent = match there {
             Ok(()) => request.parent,
-            Err(FilesError::NotFound) => None,
+            Err(FilesError::NotFound) if part_of.is_none() => None,
             Err(error) => return Err(error),
         };
 
         let path = self.0.store.upload_file(&name).await?;
         let facts = tokio::task::spawn_blocking(move || hub_media::facts(&path)).await.unwrap_or_default();
-        let (kind, mime) = hub_media::kind(&request.mime, &request.name);
+        let (mut kind, mime) = hub_media::kind(&request.mime, &request.name);
+        if part_of.is_some() {
+            kind = FileKind::Part;
+        }
         let key = self.key(audience).await?;
         // Our own apps say in advance what they send. Others do not.
         let expected: Option<BlobId> = match request.content.0.as_slice() {
@@ -216,6 +261,14 @@ impl Files {
             }
         }
         let blob = add_blob(&mut tx, audience, &stored).await?;
+        if self.came_already(&mut tx, viewer, &request).await? {
+            sqlx::query("delete from uploads where id = $1").bind(id).execute(&mut *tx).await?;
+            tx.commit().await?;
+            if blob != stored.id {
+                self.0.store.delete(&stored.id).await?;
+            }
+            return Ok(self.one_that_came(viewer, &request).await?.id);
+        }
         let taken_at = facts.taken_at.or(request.modified_at);
         const ADD: &str =
             "insert into items (audience, parent, kind, name, mime, blob, width, height, seconds, taken_at, latitude,
@@ -253,6 +306,7 @@ impl Files {
                 .execute(&mut *tx)
                 .await?;
         }
+        self.remember(&mut tx, viewer, &request, item).await?;
         sqlx::query("delete from uploads where id = $1").bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
 

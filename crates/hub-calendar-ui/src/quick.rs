@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Window, deferred, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Window, anchored, deferred, div, px};
 use hub_app::{Account, failure, online};
 use hub_client::protocol::{Person, calendar::*};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, progress_ring, region};
-use jiff::{ZonedDateTime, tz::TimeZone};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, Picture, StyledText, fitting_icon, progress_ring, region};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{motion::drop_in, tint::Tint, words};
@@ -21,6 +21,7 @@ pub enum QuickEvent {
 pub struct Quick {
     text: Entity<InputState>,
     calendars: Arc<Vec<Calendar>>,
+    people: Arc<Vec<Person>>,
     /// Where events go, if somebody picked one.
     calendar: Option<Uuid>,
     draft: Option<EventDraft>,
@@ -33,18 +34,27 @@ impl EventEmitter<QuickEvent> for Quick {}
 
 impl Quick {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let text = cx.new(|cx| InputState::new(window, cx).placeholder("Add: Swimming every Tuesday at 5"));
+        let text = cx.new(|cx| InputState::new(window, cx).placeholder("Dinner on Friday at 7"));
         cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.read(cx),
             InputEvent::PressEnter { .. } => this.add(window, cx),
             _ => {}
         })
         .detach();
-        Self { text, calendars: Arc::default(), calendar: None, draft: None, asked: 0, saving: false, trouble: None }
+        Self {
+            text,
+            calendars: Arc::default(),
+            people: Arc::default(),
+            calendar: None,
+            draft: None,
+            asked: 0,
+            saving: false,
+            trouble: None,
+        }
     }
 
-    pub fn set_calendars(&mut self, calendars: Arc<Vec<Calendar>>, _: TimeZone, cx: &mut Context<Self>) {
-        self.calendars = calendars;
+    pub fn set_known(&mut self, calendars: Arc<Vec<Calendar>>, people: Arc<Vec<Person>>, cx: &mut Context<Self>) {
+        (self.calendars, self.people) = (calendars, people);
         cx.notify();
     }
 
@@ -91,7 +101,10 @@ impl Quick {
 
     fn details(&self) -> Option<EventDetails> {
         let draft = self.draft.clone()?;
-        let mut details = crate::editor::empty(self.target()?.id, draft.when);
+        let calendar = self.target()?;
+        let people: Vec<&str> = self.people.iter().map(|person| person.name.as_str()).collect();
+        let mut details = crate::editor::empty(calendar.id, draft.when);
+        details.icon = fitting_icon(&draft.title, &people, calendar.details.icon.as_deref());
         details.title = draft.title;
         details.repeat = draft.repeat;
         details.location = draft.location;
@@ -197,6 +210,8 @@ impl Quick {
                 .into_any_element()
         });
         let calendars: Vec<_> = calendars.collect();
+        let icon = self.details().and_then(|details| details.icon);
+        let icon = icon.or_else(|| self.target()?.details.icon.clone());
         let title = if draft.title.is_empty() { "What is it called?".to_owned() } else { draft.title.clone() };
 
         div()
@@ -213,10 +228,19 @@ impl Quick {
             .shadow_lg()
             .child(
                 div()
-                    .text_subtitle(&style)
-                    .truncate()
-                    .when(draft.title.is_empty(), |this| this.text_color(c.text_tertiary))
-                    .child(title),
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .children(icon.map(|icon| Picture::new(&icon).size(px(24.))))
+                    .child(
+                        div()
+                            .text_subtitle(&style)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .when(draft.title.is_empty(), |this| this.text_color(c.text_tertiary))
+                            .child(title),
+                    ),
             )
             .child(div().flex().flex_wrap().gap(px(8.)).children(parts))
             .child(div().flex().flex_wrap().gap(px(6.)).children(calendars))
@@ -300,11 +324,10 @@ impl Render for Quick {
                     }),
             )
             .children(understood.map(|panel| {
-                deferred(
-                    div().absolute().top(height + px(6.)).right_0().w(px(440.)).child(drop_in("understood-in", panel)),
-                )
-                .with_priority(1)
-                .beyond_window()
+                // Wherever the field is, all of it stays inside the window.
+                let panel = div().w(px(440.)).child(drop_in("understood-in", panel));
+                let panel = anchored().snap_to_window_with_margin(px(10.)).child(panel);
+                deferred(div().absolute().top(height + px(6.)).left_0().child(panel)).with_priority(1).beyond_window()
             }))
     }
 }

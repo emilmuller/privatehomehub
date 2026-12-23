@@ -8,6 +8,7 @@ use crate::{
     layout,
     month::event,
     page::{CalendarPage, Tints},
+    tasks::{circle, done, faces},
 };
 
 /// What is coming, day by day.
@@ -24,7 +25,7 @@ pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
             (last >= from && first < to).then(|| (first.max(from), occurrence))
         })
         .collect();
-    coming.sort_by_key(|(day, occurrence)| (*day, !layout::is_bar(occurrence), occurrence.starts_at));
+    coming.sort_by_key(|(day, occurrence)| (*day, done(occurrence), !layout::is_bar(occurrence), occurrence.starts_at));
     for (day, occurrence) in coming {
         match days.last_mut() {
             Some((last, list)) if *last == day => list.push(occurrence),
@@ -130,7 +131,13 @@ fn row(
     let time = |moment| region().time(page.zone.to_datetime(moment).time());
     let when = if layout::is_bar(occurrence) {
         let (_, last) = layout::days(occurrence, &page.zone);
-        if last > day { format!("until {}", last.strftime("%-d %b")) } else { "All day".into() }
+        if last > day {
+            format!("until {}", last.strftime("%-d %b"))
+        } else if done(occurrence).is_some() {
+            "To do".into()
+        } else {
+            "All day".into()
+        }
     } else {
         format!("{} to {}", time(occurrence.starts_at), time(occurrence.ends_at))
     };
@@ -145,7 +152,26 @@ fn row(
         .hover(|this| this.bg(c.subtle_hover))
         .child(div().flex_none().w(px(4.)).h(px(22.)).rounded_full().bg(tint.solid))
         .child(div().flex_none().w(px(116.)).text_caption(&style).child(when))
-        .child(div().min_w_0().truncate().text_body(&style).child(occurrence.title.clone()))
+        .child(
+            div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(8.))
+                .children(match done(occurrence) {
+                    Some(_) => circle(occurrence, 18., tint, cx),
+                    None => page.icon(occurrence, 20.).map(IntoElement::into_any_element),
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_body(&style)
+                        .when(done(occurrence) == Some(true), |this| this.line_through().text_color(c.text_tertiary))
+                        .child(occurrence.title.clone()),
+                )
+                .when(done(occurrence).is_some(), |this| this.children(faces(page, occurrence, 20.))),
+        )
         .when(!occurrence.location.is_empty(), |this| {
             this.child(
                 div()

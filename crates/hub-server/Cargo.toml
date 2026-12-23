@@ -42,6 +42,7 @@ hub-postgres.workspace = true
 hub-protocol.workspace = true
 hub-safe.workspace = true
 hub-screens.workspace = true
+hub-sources.workspace = true
 hub-tls.workspace = true
 hub-vault.workspace = true
 hub-weather.workspace = true
@@ -70,10 +71,13 @@ aws-lc-rs.workspace = true
 data-encoding.workspace = true
 hub-browser.workspace = true
 hub-client.workspace = true
+hub-import.workspace = true
 hub-local.workspace = true
+hub-sync = { workspace = true, features = ["pretend"] }
 image.workspace = true
 reqwest = { workspace = true, features = ["form"] }
 tempfile.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true

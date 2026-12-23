@@ -13,10 +13,12 @@ use jiff::{
 use crate::{
     drag::{self, Dragged, grab_in_days},
     layout::{self, Block},
+    marks::marks,
     month::event,
     page::{CalendarPage, Tints, View},
     pull::{self, Pull},
     sky::Daylight,
+    tasks::{circle, done, faces},
     words,
 };
 
@@ -48,7 +50,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
             (index, first, last)
         })
         .collect();
-    long.sort_by_key(|(_, first, last)| (*first, std::cmp::Reverse(*last)));
+    long.sort_by_key(|(index, first, last)| (done(&visible[*index]), *first, std::cmp::Reverse(*last)));
     let bars = layout::bars(long, from, count);
     let lanes = bars.iter().map(|bar| bar.lane + 1).max().unwrap_or(0).min(6);
 
@@ -73,7 +75,23 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
                 .w(relative((bar.to - bar.from + 1) as f32 / count as f32))
                 .pl(px(if bar.continues_before { 0. } else { 3. }))
                 .pr(px(if bar.continues_after { 0. } else { 3. }))
-                .child(
+                .child(if let Some(done) = done(occurrence) {
+                    let tint = if done { tint.faded(&style) } else { tint };
+                    let title = div().flex_1().min_w_0().truncate().when(done, |this| this.line_through());
+                    event(("whole", bar.index), page, occurrence, tint, grab, cx)
+                        .flex()
+                        .items_center()
+                        .size_full()
+                        .px(px(6.))
+                        .gap(px(6.))
+                        .rounded(radius)
+                        .hover(|this| this.bg(c.subtle_hover))
+                        .text_caption(&style)
+                        .text_color(if done { c.text_tertiary } else { c.text })
+                        .children(circle(occurrence, 14., tint, cx))
+                        .child(title.child(occurrence.title.clone()))
+                        .children(faces(page, occurrence, 17.))
+                } else {
                     event(("whole", bar.index), page, occurrence, tint, grab, cx)
                         .flex()
                         .items_center()
@@ -86,8 +104,10 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
                         .text_caption(&style)
                         .text_color(tint.on_solid)
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .child(crate::tint::name(&occurrence.title, tint.solid, tint.solid)),
-                ),
+                        .gap(px(5.))
+                        .children(page.icon(occurrence, 14.))
+                        .child(crate::tint::name(&occurrence.title, tint.solid, tint.solid))
+                }),
         );
     }
 
@@ -165,6 +185,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
             .px(px(10.))
             .child(number)
             .child(name)
+            .children(marks(page, day, 20., f32::MAX, cx))
             .child(div().flex_1())
             .child(div().text_caption(&style).child(facts.join("  \u{b7}  ")))
             .child(moon)
@@ -176,7 +197,13 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx)))
         .child(div().flex().items_center().gap(px(5.)).child(name).child(moon))
-        .child(number)
+        .child(div().flex().items_center().gap(px(9.)).child(number).children(marks(
+            page,
+            day,
+            18.,
+            page.room.get().0 / 7. - 56.,
+            cx,
+        )))
         .into_any_element()
 }
 
@@ -356,7 +383,15 @@ fn draw_block(
     let tint = if over { tint.faded(&style) } else { tint };
     let height = block.height * 24. * HOUR;
     let days = if page.view == View::Day { 1. } else { 7. };
-    let width = page.room.get().0 / days * block.width;
+    let whole_width = page.room.get().0 / days * block.width;
+    let icon = page.icon(occurrence, 14.).map(|icon| icon.when(over, |this| this.opacity(0.6)));
+    // Where there is hardly any room, the icon says more than the first letters of the name.
+    let icon = match done(occurrence) {
+        Some(_) => circle(occurrence, 14., tint, cx),
+        None => icon.map(|icon| icon.mt(px(1.)).into_any_element()),
+    };
+    let only_icon = icon.is_some() && whole_width < 64.;
+    let width = whole_width - if icon.is_some() && !only_icon { 19. } else { 0. };
     let wide = width > ROOM_FOR_ENDS;
     // Words are never broken into pieces. In a narrow block the end of the line is cut off instead.
     let longest = occurrence.title.split_whitespace().map(|word| word.chars().count()).max().unwrap_or(0);
@@ -364,7 +399,7 @@ fn draw_block(
     let one_line = height <= 62. || !words_fit;
     let name_fits_alone = occurrence.title.chars().count() as f32 * 7. < width - 30.;
     // Where it stands already says when it starts, so the name goes first when there is no room for both.
-    let name_fits = occurrence.title.chars().count() as f32 * 7. < width - 70.;
+    let name_fits = occurrence.title.chars().count() as f32 * 7. < width - 84.;
     // An hour has room for two lines: a long name gets both.
     let name_only = height > 40. && height <= 62. && words_fit && !name_fits_alone;
     let one_line = one_line && !name_only;
@@ -398,7 +433,9 @@ fn draw_block(
         // In a column it would grow downwards instead.
         crate::tint::name(&occurrence.title, tint.soft, tint.soft_hover).when(height > 40., |this| this.flex_none())
     } else {
-        div().min_w_0().child(occurrence.title.clone())
+        // The last line that has room ends in dots, instead of being cut in half.
+        let lines = ((height - if name_only { 6. } else { 22. }) / 16.) as usize;
+        div().min_w_0().text_ellipsis().line_clamp(lines.max(1)).child(occurrence.title.clone())
     };
     let title = title.text_size(px(12.5)).line_height(px(16.)).font_weight(gpui_kit::FontWeight::SEMIBOLD);
     let start = page.zone.to_datetime(occurrence.starts_at);
@@ -423,7 +460,18 @@ fn draw_block(
                 .pr(px(6.))
                 .when(height > 40., |this| this.flex_col().pt(px(5.)))
                 .when(height <= 40., |this| this.items_center().gap(px(6.)))
-                .child(title)
+                .child(match icon {
+                    Some(icon) if only_icon => icon,
+                    Some(icon) => div()
+                        .flex()
+                        .min_w_0()
+                        .gap(px(5.))
+                        // In the middle of the first line.
+                        .child(icon)
+                        .child(title.flex_1())
+                        .into_any_element(),
+                    None => title.into_any_element(),
+                })
                 .when(width > 44. && !name_only && (height > 40. || name_fits), |this| this.child(time))
                 .when(height > 78. && !occurrence.location.is_empty(), |this| {
                     this.child(div().truncate().text_size(px(11.)).opacity(0.8).child(occurrence.location.clone()))

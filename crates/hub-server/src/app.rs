@@ -18,6 +18,7 @@ use hub_messages::Messages;
 use hub_papers::Papers;
 use hub_protocol::{HubInfo, HubKey, HubLink, Me};
 use hub_screens::Screens;
+use hub_sources::Sources;
 use hub_vault::{SignedInDevice, Vault};
 use hub_weather::WeatherService;
 use hub_web::{ApiError, Area, Gate, add_nonce};
@@ -42,6 +43,7 @@ pub struct App {
     pub agents: Agents,
     pub messages: Messages,
     pub papers: Papers,
+    pub sources: Sources,
     pub apps: Apps,
     pub live: Live,
     pub map: place::Map,
@@ -109,6 +111,7 @@ pub fn router(app: App) -> Router {
         .merge(start_by_itself::router())
         .merge(live::router())
         .merge(hub_papers::router())
+        .merge(hub_sources::router())
         .merge(hub_backup::router())
         .merge(hub_apps::router())
         .layer(DefaultBodyLimit::max(64 * 1024));

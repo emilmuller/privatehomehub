@@ -1,5 +1,7 @@
 //! Calendars and events in one database: the one of the family or the private one of a person.
 
+use std::collections::HashMap;
+
 use hub_dates::read::KnownPerson;
 use hub_home::{Home, HomeConnection, Part};
 use hub_postgres::quote_name;
@@ -53,6 +55,9 @@ const NEEDED: &[Part] = &[
     ("followed_calendars", "checked_at", "timestamp with time zone"),
     ("followed_calendars", "worked_at", "timestamp with time zone"),
     ("followed_calendars", "problem", "text"),
+    ("imported_events", "calendar_id", "uuid"),
+    ("imported_events", "uid", "text"),
+    ("imported_events", "mark", "text"),
     ("people", "birthday", "date"),
     ("links", "from_id", "uuid"),
     ("links", "relation", "text"),
@@ -354,6 +359,13 @@ impl Store {
         Ok(readable(row.into_iter().collect()).into_iter().next().map(|row| self.calendar_from(row)))
     }
 
+    /// Whether a calendar that fills itself has not been offered here before.
+    pub async fn is_first_offer(&self, by: &str) -> Result<bool> {
+        let query = "insert into offered_calendars (provider) values ($1) on conflict do nothing";
+        let done = sqlx::query(query).bind(by).execute(&mut *self.connection().await?).await?;
+        Ok(done.rows_affected() == 1)
+    }
+
     pub async fn add_calendar(&self, details: CalendarDetails) -> Result<Calendar> {
         let id = Uuid::now_v7();
         let mut connection = self.connection().await?;
@@ -476,12 +488,50 @@ impl Store {
         Ok(rows.fetch_all(&mut *self.connection().await?).await?)
     }
 
-    /// Finds an event by its name in the file it was imported from.
-    pub async fn imported(&self, calendar: Uuid) -> Result<Vec<(String, Uuid)>> {
-        let rows = sqlx::query_as(
-            "select uid, id from events where calendar_id = $1 and uid is not null and series_id is null",
+    /// What the files said that were imported into a calendar, by the names of the events.
+    pub async fn marks(&self, calendar: Uuid) -> Result<HashMap<String, String>> {
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("select uid, mark from imported_events where calendar_id = $1")
+                .bind(calendar)
+                .fetch_all(&mut *self.connection().await?)
+                .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// The calendar that got a file with these events before. An event can be in several calendars, so one or two that
+    /// are the same are no proof.
+    pub async fn imported_into(&self, names: &[String]) -> Result<Option<Uuid>> {
+        let found = sqlx::query_scalar(
+            r#"with counted as (
+                 select calendar_id, count(*) as "all", count(*) filter (where uid = any($1)) as same
+                 from imported_events group by calendar_id)
+             select calendar_id from counted where same > 0 and same * 2 >= least("all", cardinality($1))
+             order by same desc, calendar_id limit 1"#,
         );
-        Ok(rows.bind(calendar).fetch_all(&mut *self.connection().await?).await?)
+        Ok(found.bind(names).fetch_optional(&mut *self.connection().await?).await?)
+    }
+
+    /// Makes the changes a file brings, and remembers what it said.
+    pub async fn take_in(&self, calendar: Uuid, changes: Vec<Change>, marks: &[(String, String)]) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        for change in changes {
+            make(&mut tx, &change).await?;
+        }
+        let (names, marks): (Vec<&str>, Vec<&str>) =
+            marks.iter().map(|(name, mark)| (name.as_str(), mark.as_str())).unzip();
+        sqlx::query(
+            "insert into imported_events (calendar_id, uid, mark)
+             select $1, * from unnest($2::text[], $3::text[])
+             on conflict (calendar_id, uid) do update set mark = excluded.mark",
+        )
+        .bind(calendar)
+        .bind(names)
+        .bind(marks)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Followed calendars nobody looked at for an hour, with their address and what was seen there.

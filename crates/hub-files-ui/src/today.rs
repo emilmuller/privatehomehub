@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, Point, RenderImage, SharedString, Task, Window, px};
-use hub_app::{Account, Loaded, can_undo, failure, online, show};
+use hub_app::{Account, Loaded, failure, gone, online, show};
 use hub_client::protocol::{Album, HomeChanges, HomeChoice, HomePhoto, HomePhotos, HomeReason, HomeShows, PreviewSize};
 use hub_ui::{Button, Choice, Icon, Picked, menu, open_menu};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
@@ -158,7 +158,7 @@ impl PhotoOfTheDay {
                 Ok(()) => {
                     let back =
                         move |session: hub_client::Session| async move { session.never_on_home(id, false).await };
-                    can_undo("That photo stays away from your Home", back, cx);
+                    gone("That photo stays away from your Home", back, cx);
                 }
                 Err(error) => drop(failure(&error, cx)),
             });
@@ -274,7 +274,7 @@ impl PhotoOfTheDay {
         let photo = this.clone();
         let mut choices = vec![
             Choice::new("home-shows", options, selected)
-                .width(px(220.))
+                .width(px(250.))
                 .on_pick(move |index, _, cx| {
                     let shows = shows[index];
                     photo.update(cx, |photo, cx| photo.set(HomeChoice { shows, ..photo.choice() }, cx));

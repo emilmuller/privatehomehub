@@ -19,6 +19,7 @@ pub static SECTIONS: &[Section] = &[
     // In the window with the settings.
     pages::YOUR_HOME,
     pages::DEVICES,
+    pages::NOTIFICATIONS,
     hub_apps_ui::CONNECTED_APPS,
     hub_files_ui::BACKUPS,
     pages::RESTORE_POINTS,

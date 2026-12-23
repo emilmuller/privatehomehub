@@ -11,11 +11,11 @@ use gpui_kit::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, Point, ScrollHandle,
     SharedString, Task, Window, actions, canvas, div, px,
 };
-use hub_app::{Account, Hit, can_undo, failure, go_to_and, keep_in, on_change, online};
+use hub_app::{Account, Hit, can_undo, failure, go_to_and, gone, keep_in, on_any_change, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Notice, Picked, Segmented, Tone, Toolbar, open_menu, page_width, region, screen,
-    side_width, status_bar,
+    ActiveStyle, Button, Icon, Notice, Picked, Picture, Segmented, Tone, Toolbar, open_menu, page_width, region,
+    screen, side_width, status_bar,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -35,12 +35,15 @@ use crate::{
     pull::Pull,
     quick::{Quick, QuickEvent},
     sky::Days,
+    tasks::{self, done},
     tint::Tint,
     words,
 };
 
 actions!(calendar, [GoToday, GoBack, GoOn, ShowDay, ShowWeek, ShowMonth, ShowAgenda, NewEvent]);
 
+/// News that come together are one reason to look again.
+const SOON: Duration = Duration::from_millis(250);
 const KEYS: &str = "Calendar";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -127,11 +130,13 @@ pub struct CalendarPage {
     loaded: bool,
     trouble: Option<SharedString>,
     /// Why an event did not go where it was dragged.
-    not_moved: Option<SharedString>,
+    pub not_moved: Option<SharedString>,
     /// Goes up with every request, so that a late answer never replaces a newer one.
-    asked: u64,
+    pub asked: u64,
     /// Where the view came from last, and how many times it moved.
     moved: (f32, usize),
+    /// Waits a moment, because news come in groups.
+    reloads: Option<Task<()>>,
     _clock: Task<()>,
 }
 
@@ -143,9 +148,9 @@ enum Wanted {
     New,
 }
 
-/// Offers to take a change back that was just made.
-pub fn undoable(undo: Uuid, words: impl Into<SharedString>, cx: &mut App) {
-    can_undo(words, move |session| async move { session.undo_event_change(undo).await }, cx);
+/// Lets people take a change back that they just made.
+pub fn undoable(undo: Uuid, cx: &mut App) {
+    can_undo(move |session| async move { session.undo_event_change(undo).await }, cx);
 }
 
 /// Shows an occurrence, from anywhere in the app.
@@ -246,6 +251,7 @@ impl CalendarPage {
             not_moved: None,
             asked: 0,
             moved: (0., 0),
+            reloads: None,
             _clock: clock,
         };
         page.load_calendars(cx);
@@ -254,6 +260,15 @@ impl CalendarPage {
             this.load(cx);
             this.load_calendars(cx);
         });
+        // What the AI made can show anything, so nobody knows which news matter to it.
+        on_any_change(cx, |this, cx| {
+            if this.shows_what_ai_made() {
+                this.reloads = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(SOON).await;
+                    let _ = this.update(cx, |this, cx| this.load(cx));
+                }));
+            }
+        });
         page
     }
 
@@ -261,12 +276,17 @@ impl CalendarPage {
         let now = ZonedDateTime::now();
         self.now = now.datetime();
         self.today = now.date();
-        // Nothing says when a view that the AI made shows something else.
-        let is_made = |calendar: &Calendar| matches!(&calendar.details.content, CalendarContent::Live { view } if view != "calendar_birthdays");
-        if self.calendars.iter().any(is_made) {
+        if self.shows_what_ai_made() {
             self.load(cx);
         }
         cx.notify();
+    }
+
+    fn shows_what_ai_made(&self) -> bool {
+        self.calendars.iter().any(|calendar| match &calendar.details.content {
+            CalendarContent::Live { view } => view != "calendar_birthdays",
+            _ => tasks::screen_of(calendar).is_some(),
+        })
     }
 
     /// The first day that is shown, and the first one that is not.
@@ -298,8 +318,8 @@ impl CalendarPage {
                         if this.only.is_some_and(|only| this.calendar(only).is_none()) {
                             this.only = None;
                         }
-                        let (calendars, zone) = (this.calendars.clone(), this.zone.clone());
-                        this.quick.update(cx, |quick, cx| quick.set_calendars(calendars, zone, cx));
+                        let (calendars, people) = (this.calendars.clone(), this.people.clone());
+                        this.quick.update(cx, |quick, cx| quick.set_known(calendars, people, cx));
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
@@ -366,10 +386,21 @@ impl CalendarPage {
         found
     }
 
-    /// What is on and not switched off.
+    /// Every event and everything to do that is on and not switched off.
     pub fn visible(&self) -> Vec<Occurrence> {
         let shown = self.shown();
-        self.occurrences.iter().filter(|occurrence| shown.contains(&occurrence.calendar)).cloned().collect()
+        let is_visible = |o: &&Occurrence| (o.look.is_event() || done(o).is_some()) && shown.contains(&o.calendar);
+        self.occurrences.iter().filter(is_visible).cloned().collect()
+    }
+
+    /// What belongs next to a date and not among the events, such as the weather.
+    pub fn marks(&self, day: Date) -> Vec<Occurrence> {
+        let shown = self.shown();
+        let is_there = |o: &&Occurrence| {
+            let (first, last) = layout::days(o, &self.zone);
+            o.look == Look::Mark && first <= day && day <= last && shown.contains(&o.calendar)
+        };
+        self.occurrences.iter().filter(is_there).cloned().collect()
     }
 
     /// The colour of every calendar.
@@ -379,8 +410,23 @@ impl CalendarPage {
         Tints { calendars: self.calendars.iter().map(of).collect(), other: Tint::of("#7A8794", &style) }
     }
 
+    /// The icon of an event or of its calendar, in this size, if one of them has any.
+    pub fn icon(&self, occurrence: &Occurrence, size: f32) -> Option<Picture> {
+        let of_calendar = || self.calendar(occurrence.calendar)?.details.icon.as_ref();
+        occurrence.icon.as_ref().or_else(of_calendar).map(|icon| Picture::new(icon).size(px(size)))
+    }
+
     pub fn is_editable(&self, occurrence: &Occurrence) -> bool {
         self.known().is_editable(occurrence)
+    }
+
+    /// Changes what is drawn before the hub has answered.
+    pub fn change_shown(&mut self, occurrence: &Occurrence, change: impl FnOnce(&mut Occurrence)) {
+        let mut occurrences = (*self.occurrences).clone();
+        if let Some(found) = occurrences.iter_mut().find(|known| *known == occurrence) {
+            change(found);
+        }
+        self.occurrences = Arc::new(occurrences);
     }
 
     pub fn keep(&self, cx: &mut Context<Self>) {
@@ -474,20 +520,33 @@ impl CalendarPage {
 
     /// What can be done with an event without opening it.
     pub fn event_menu(&self, occurrence: &Occurrence, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let mut options =
-            vec![Picked::from("Open").icon(Icon::Calendar), Picked::from("Show this day").icon(Icon::Clock)];
-        if self.is_editable(occurrence) {
-            options.push(Picked::from("Delete").icon(Icon::Delete).divided());
+        enum Do {
+            Tick,
+            Open,
+            ShowDay,
+            Delete,
         }
+        let mut options = vec![];
+        if let Some(done) = done(occurrence).filter(|_| occurrence.check.is_some()) {
+            let words = if done { "Not done after all" } else { "Done" };
+            options.push((Do::Tick, Picked::from(words).icon(Icon::Check)));
+        }
+        options.push((Do::Open, Picked::from("Open").icon(Icon::Calendar)));
+        options.push((Do::ShowDay, Picked::from("Show this day").icon(Icon::Clock)));
+        if self.is_editable(occurrence) {
+            options.push((Do::Delete, Picked::from("Delete").icon(Icon::Delete).divided()));
+        }
+        let (does, options): (Vec<_>, Vec<_>) = options.into_iter().unzip();
         let (this, occurrence) = (cx.weak_entity(), occurrence.clone());
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| match index {
-                0 => this.open(&occurrence, window, cx),
-                1 => this.open_day(this.zone.to_datetime(occurrence.starts_at).date(), cx),
-                _ if occurrence.original.is_some() => {
+            let _ = this.update(cx, |this, cx| match does[index] {
+                Do::Tick => this.tick_off(&occurrence, cx),
+                Do::Open => this.open(&occurrence, window, cx),
+                Do::ShowDay => this.open_day(this.zone.to_datetime(occurrence.starts_at).date(), cx),
+                Do::Delete if occurrence.original.is_some() => {
                     Details::open_to_delete(occurrence.clone(), this.known(), window, cx);
                 }
-                _ => this.delete(&occurrence, cx),
+                Do::Delete => this.delete(&occurrence, cx),
             });
         };
         open_menu(at, options, pick, window, cx);
@@ -524,7 +583,7 @@ impl CalendarPage {
             let answer = call.await;
             this.update(cx, |this, cx| {
                 match answer {
-                    Ok(()) => undoable(undo, words, cx),
+                    Ok(()) => gone(words, move |session| async move { session.undo_event_change(undo).await }, cx),
                     Err(error) => this.not_moved = Some(failure(&error, cx)),
                 }
                 cx.notify();
@@ -543,7 +602,9 @@ impl CalendarPage {
         if when == moved.when {
             return;
         }
-        if moved.original.is_some() {
+        if moved.to_move.is_some() {
+            self.move_task(moved, when, cx);
+        } else if moved.original.is_some() {
             details::ask_which_to_move(moved.clone(), when, cx.weak_entity(), window, cx);
         } else {
             self.save_move(moved.clone(), when, Scope::All, cx);
@@ -562,7 +623,6 @@ impl CalendarPage {
         self.asked += 1;
 
         let undo = Uuid::now_v7();
-        let words = format!("{}: {}", moved.title, words::when(&when, self.today));
         let session = Account::session(cx);
         let call = online(cx, async move {
             let event = session.event(id).await?;
@@ -574,7 +634,7 @@ impl CalendarPage {
             let answer = call.await;
             this.update(cx, |this, cx| {
                 match answer {
-                    Ok(_) => undoable(undo, words, cx),
+                    Ok(_) => undoable(undo, cx),
                     Err(error) => {
                         this.not_moved = Some(failure(&error, cx));
                         // Back to where it was.
@@ -640,7 +700,7 @@ impl CalendarPage {
         }
         let views = Segmented::new("view", VIEW_NAMES, view, move |index, window, cx| pick(&index, window, cx));
         let new = cx.listener(|this, _, window, cx| this.new_event_now(window, cx));
-        let new = if room > px(800.) {
+        let new = if room > px(960.) {
             Button::new("new", "New event").icon(Icon::Add).primary().on_click(new)
         } else {
             Button::icon_only("new", Icon::Add, "New event").on_click(new)
@@ -665,7 +725,7 @@ impl CalendarPage {
             let (first, last) = layout::days(occurrence, &self.zone);
             last >= from && first < to
         };
-        let count = match self.visible().iter().filter(|occurrence| is_in(occurrence)).count() {
+        let count = match self.visible().iter().filter(|o| o.look.is_event() && is_in(o)).count() {
             0 => "Nothing planned".to_owned(),
             1 => "1 event".to_owned(),
             count => format!("{count} events"),
@@ -676,7 +736,8 @@ impl CalendarPage {
     /// What is on now or comes next, in a few words, and the colour that goes with it.
     fn next_up(&self, cx: &App) -> Option<(gpui_kit::Hsla, String)> {
         let now = self.zone.to_timestamp(self.now).ok()?;
-        let visible = self.visible();
+        let mut visible = self.visible();
+        visible.retain(|occurrence| occurrence.look.is_event());
         let next = next::next(&visible, now)?;
         // The agenda of another month may be here instead of what is really next.
         if self.range().0 > self.today
@@ -828,7 +889,7 @@ fn moved_when(moved: &Occurrence, start: DateTime, zone: &TimeZone) -> When {
     }
 }
 
-fn place(occurrence: &mut Occurrence, when: &When, zone: &TimeZone) {
+pub fn place(occurrence: &mut Occurrence, when: &When, zone: &TimeZone) {
     let moment = |clock: DateTime, there: &TimeZone, otherwise| there.to_timestamp(clock).unwrap_or(otherwise);
     let (starts_at, ends_at) = (occurrence.starts_at, occurrence.ends_at);
     (occurrence.starts_at, occurrence.ends_at) = match when {

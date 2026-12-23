@@ -11,7 +11,6 @@ mod chats;
 mod composer;
 mod conversation;
 mod details;
-mod emoji;
 mod faces;
 mod glance;
 mod page;
@@ -19,6 +18,8 @@ mod photo;
 mod pictures;
 pub mod rows;
 mod start;
+
+pub use page::{can_write_to, write_to};
 
 use gpui_kit::prelude::*;
 use hub_app::Section;

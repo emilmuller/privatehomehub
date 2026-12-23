@@ -1,21 +1,25 @@
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use crate::{
     ActiveStyle, Avatar, Icon, Style, StyledText,
     focus::KeyboardFocus,
     motion::{GLIDE, blend},
-    on_photo::{OnPhoto, off_photo},
+    on_photo::off_photo,
     region,
 };
 use gpui_kit::component::Selectable;
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
-use gpui_kit::component::popover::{Popover, PopoverState};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::time_field::{HourCycle, TimePrecision};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnimationExt, AnyElement, App, ClickEvent, Context, ElementId, Entity, Font, FontWeight, Global, Hsla,
-    Pixels, Point, Role, SharedString, SpringAnimation, StyleRefinement, TextRun, Toggled, Window, WindowId, anchored,
-    deferred, div, px, transparent_black,
+    Anchor, AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, Entity, EntityId, Font, FontWeight, Global,
+    Hsla, Pixels, Point, Role, SharedString, SpringAnimation, TextRun, Toggled, Window, WindowId, anchored, canvas,
+    deferred, div, point, px, transparent_black,
 };
 use uuid::Uuid;
 
@@ -168,16 +172,24 @@ impl RenderOnce for Choice {
             color: picked.and_then(|picked| picked.color),
             open: false,
         };
-        let list = Popover::new(self.id)
-            .trigger(shown)
-            .trigger_style(StyleRefinement::default().w_full())
-            .rounded(MENU_RADIUS)
-            .p(px(5.))
-            .content(options_list(self.options, self.selected, self.on_pick));
+        let on_pick = self.on_pick;
+        let list = Menu {
+            id: self.id,
+            trigger: Box::new(|open| shown.selected(open).into_any_element()),
+            anchor: Anchor::TopLeft,
+            options: self.options,
+            selected: self.selected,
+            on_pick: Rc::new(move |index, window, cx| {
+                if let Some(on_pick) = &on_pick {
+                    on_pick(index, window, cx);
+                }
+            }),
+            wide: true,
+        };
         div()
             .flex()
             .flex_col()
-            .gap(px(7.))
+            .gap(px(5.))
             .map(|this| match self.width {
                 Some(width) => this.w(width).flex_none(),
                 None => this.w_full(),
@@ -194,20 +206,117 @@ pub fn menu(
     anchor: Anchor,
     options: Vec<Picked>,
     on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> Popover {
-    Popover::new(id).trigger(trigger).anchor(anchor).rounded(MENU_RADIUS).p(px(5.)).content(options_list(
+) -> Menu {
+    Menu {
+        id: id.into(),
+        trigger: Box::new(|open| trigger.selected(open).into_any_element()),
+        anchor,
         options,
-        None,
-        Some(Rc::new(on_pick)),
-    ))
+        selected: None,
+        on_pick: Rc::new(on_pick),
+        wide: false,
+    }
 }
+
+/// Opens a list with a click or from the keyboard, in the same layer as the menus of a right click.
+#[derive(IntoElement)]
+pub struct Menu {
+    id: ElementId,
+    trigger: Box<dyn FnOnce(bool) -> AnyElement>,
+    /// The corner of the list that lies at the trigger: under it, or above it for the ones at the bottom.
+    anchor: Anchor,
+    options: Vec<Picked>,
+    selected: Option<usize>,
+    on_pick: OnPick,
+    /// Takes all the room there is, and the list is at least as wide.
+    wide: bool,
+}
+
+/// The very press that closes a menu is also a click on what opened it.
+const SAME_PRESS: Duration = Duration::from_millis(400);
+
+impl RenderOnce for Menu {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let spot = window.use_keyed_state((self.id.clone(), "spot"), cx, |_, _| Bounds::<Pixels>::default());
+        let (from, id) = (spot.entity_id(), window.window_handle().window_id());
+        let is_open = cx.try_global::<OpenMenus>().and_then(|menus| menus.open.get(&id)?.from) == Some(from);
+        let Self { anchor, options, selected, on_pick, wide, .. } = self;
+        let open = {
+            let spot = spot.clone();
+            Rc::new(move |by_key: bool, window: &mut Window, cx: &mut App| {
+                let menus = cx.default_global::<OpenMenus>();
+                let is_same_press =
+                    |(closed, when): &(EntityId, Instant)| *closed == from && when.elapsed() < SAME_PRESS;
+                if menus.closed.take().is_some_and(|closed| is_same_press(&closed)) {
+                    return;
+                }
+                let place = Place::By { target: *spot.read(cx), anchor, wide };
+                let at = by_key.then(|| selected.unwrap_or(0));
+                let menu = OpenMenu {
+                    place,
+                    options: options.clone(),
+                    on_pick: on_pick.clone(),
+                    at,
+                    selected,
+                    from: Some(from),
+                };
+                put_up(menu, window, cx);
+            })
+        };
+        let by_key = open.clone();
+        div()
+            .id(self.id)
+            .relative()
+            .when(wide, |this| this.w_full())
+            .child((self.trigger)(is_open))
+            .child(
+                canvas(move |bounds, _, cx| spot.update(cx, |spot, _| *spot = bounds), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .on_click(move |_, window, cx| open(false, window, cx))
+            .on_key_down(move |event, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space" | "down") {
+                    cx.stop_propagation();
+                    by_key(true, window, cx);
+                }
+            })
+    }
+}
+
+/// A list at a point, for whoever keeps track of it themselves.
 
 /// The same list at some place on the window, for a right click. `on_close` is called when it should go away, also after
 /// something was picked.
 pub fn menu_at(
     place: Point<Pixels>,
     options: &[Picked],
+    on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    list_at(&Place::At(place), options, None, None, on_pick, on_close, cx)
+}
+
+#[derive(Clone, Copy)]
+enum Place {
+    /// Where somebody clicked.
+    At(Point<Pixels>),
+    By {
+        target: Bounds<Pixels>,
+        anchor: Anchor,
+        wide: bool,
+    },
+}
+
+/// Longer lists scroll.
+const LONGEST: Pixels = px(420.);
+
+fn list_at(
+    place: &Place,
+    options: &[Picked],
     at: Option<usize>,
+    selected: Option<usize>,
     on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
@@ -217,45 +326,76 @@ pub fn menu_at(
     let (on_pick, on_close) = (Rc::new(on_pick), Rc::new(on_close));
     let rows = options.iter().enumerate().map(|(index, option)| {
         let (on_pick, on_close) = (on_pick.clone(), on_close.clone());
-        menu_row(("option", index), option, false, &style)
+        // There is nothing above the first one to part it from.
+        menu_row(("option", index), option, selected == Some(index), index > 0, &style)
             .when(at == Some(index), |this| this.bg(style.colors.subtle_hover))
             .on_click(move |_, window, cx| {
                 on_close(window, cx);
                 on_pick(index, window, cx);
             })
     });
+    let width = match place {
+        Place::By { target, wide: true, .. } => target.size.width.max(px(200.)),
+        _ => px(210.),
+    };
     let list = div()
         .id("menu-at")
         .role(Role::Menu)
         .occlude()
-        .flex()
-        .flex_col()
-        .min_w(px(210.))
-        .p(px(5.))
         .rounded(MENU_RADIUS)
         .bg(c.flyout)
         .border_1()
         .border_color(c.flyout_border)
         .shadow_lg()
-        .children(rows.collect::<Vec<_>>())
+        .child(
+            div()
+                .id("options")
+                .flex()
+                .flex_col()
+                .min_w(width)
+                .max_h(LONGEST)
+                .overflow_y_scroll()
+                .p(px(5.))
+                .children(rows.collect::<Vec<_>>()),
+        )
         .on_mouse_down_out(move |_, window, cx| on_close(window, cx));
-    deferred(anchored().position(place).snap_to_window_with_margin(px(8.)).child(list))
-        .beyond_window()
-        .with_priority(2)
-        .into_any_element()
+    let at = match *place {
+        Place::At(place) => anchored().position(place),
+        Place::By { target, anchor, .. } => {
+            let (corner, down) = match anchor {
+                Anchor::TopLeft => (Anchor::BottomLeft, 1.),
+                Anchor::TopRight => (Anchor::BottomRight, 1.),
+                Anchor::TopCenter => (Anchor::BottomCenter, 1.),
+                Anchor::BottomLeft => (Anchor::TopLeft, -1.),
+                Anchor::BottomRight => (Anchor::TopRight, -1.),
+                Anchor::BottomCenter => (Anchor::TopCenter, -1.),
+                side => (side, 0.),
+            };
+            anchored().attach(target, corner).anchor(anchor).offset(point(px(0.), px(4. * down)))
+        }
+    };
+    deferred(at.snap_to_window_with_margin(px(8.)).child(list)).beyond_window().with_priority(2).into_any_element()
 }
 
-/// The menu that is open in a window after a right click.
+/// The menu that is open in a window.
 struct OpenMenu {
-    place: Point<Pixels>,
+    place: Place,
     options: Vec<Picked>,
     on_pick: OnPick,
     /// The one that somebody went to with the keyboard.
     at: Option<usize>,
+    /// The one that is chosen now, in a list of which one is.
+    selected: Option<usize>,
+    /// The [`Menu`] that opened it.
+    from: Option<EntityId>,
 }
 
 #[derive(Default)]
-struct OpenMenus(HashMap<WindowId, OpenMenu>);
+struct OpenMenus {
+    open: HashMap<WindowId, OpenMenu>,
+    /// Which one a click elsewhere closed last.
+    closed: Option<(EntityId, Instant)>,
+}
 
 impl Global for OpenMenus {}
 
@@ -267,25 +407,26 @@ pub fn open_menu(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let id = window.window_handle().window_id();
-    let mut options = options;
-    // There is nothing above the first one to part it from.
-    if let Some(first) = options.first_mut() {
-        first.divided = false;
+    let place = Place::At(place);
+    put_up(OpenMenu { place, options, on_pick: Rc::new(on_pick), at: None, selected: None, from: None }, window, cx);
+}
+
+fn put_up(menu: OpenMenu, window: &mut Window, cx: &mut App) {
+    if !menu.options.is_empty() {
+        cx.default_global::<OpenMenus>().open.insert(window.window_handle().window_id(), menu);
+        window.refresh();
     }
-    cx.default_global::<OpenMenus>().0.insert(id, OpenMenu { place, options, on_pick: Rc::new(on_pick), at: None });
-    window.refresh();
 }
 
 /// Lets people use an open menu from the keyboard. Nothing else gets the keys until then.
 pub(crate) fn init(cx: &mut App) {
     cx.intercept_keystrokes(|event, window, cx| {
         let id = window.window_handle().window_id();
-        let Some(menus) = cx.try_global::<OpenMenus>().filter(|menus| menus.0.contains_key(&id)) else { return };
-        let menu = &menus.0[&id];
+        let Some(menus) = cx.try_global::<OpenMenus>().filter(|menus| menus.open.contains_key(&id)) else { return };
+        let menu = &menus.open[&id];
         let (at, count) = (menu.at, menu.options.len());
         let go = |to: usize, cx: &mut App| {
-            if let Some(menu) = cx.global_mut::<OpenMenus>().0.get_mut(&id) {
+            if let Some(menu) = cx.global_mut::<OpenMenus>().open.get_mut(&id) {
                 menu.at = Some(to);
             }
         };
@@ -294,10 +435,10 @@ pub(crate) fn init(cx: &mut App) {
             "up" => go(at.map_or(count - 1, |at| (at + count - 1) % count), cx),
             "home" => go(0, cx),
             "end" => go(count - 1, cx),
-            "escape" => drop(cx.global_mut::<OpenMenus>().0.remove(&id)),
+            "escape" => drop(cx.global_mut::<OpenMenus>().open.remove(&id)),
             "enter" | "space" => {
                 if let Some(at) = at
-                    && let Some(menu) = cx.global_mut::<OpenMenus>().0.remove(&id)
+                    && let Some(menu) = cx.global_mut::<OpenMenus>().open.remove(&id)
                 {
                     (menu.on_pick)(at, window, cx);
                 }
@@ -314,62 +455,27 @@ pub(crate) fn init(cx: &mut App) {
 /// The menu that is open in this window. Every window of the app has this on top.
 pub fn menu_layer(window: &Window, cx: &App) -> Option<AnyElement> {
     let id = window.window_handle().window_id();
-    let open = cx.try_global::<OpenMenus>()?.0.get(&id)?;
-    let on_pick = open.on_pick.clone();
+    let open = cx.try_global::<OpenMenus>()?.open.get(&id)?;
+    let (on_pick, from) = (open.on_pick.clone(), open.from);
     let close = move |window: &mut Window, cx: &mut App| {
-        cx.default_global::<OpenMenus>().0.remove(&id);
+        let menus = cx.default_global::<OpenMenus>();
+        menus.open.remove(&id);
+        menus.closed = from.map(|from| (from, Instant::now()));
         window.refresh();
     };
-    Some(menu_at(open.place, &open.options, open.at, move |index, window, cx| on_pick(index, window, cx), close, cx))
-}
-
-fn options_list(
-    options: Vec<Picked>,
-    selected: Option<usize>,
-    on_pick: Option<OnPick>,
-) -> impl Fn(&mut PopoverState, &mut Window, &mut Context<PopoverState>) -> OnPhoto {
-    move |_, _, cx| {
-        let popover = cx.entity();
-        off_photo(cx, |cx| list_in(popover, &options, selected, on_pick.as_ref(), &cx.style()))
-    }
-}
-
-fn list_in(
-    popover: Entity<PopoverState>,
-    options: &[Picked],
-    selected: Option<usize>,
-    on_pick: Option<&OnPick>,
-    style: &Style,
-) -> AnyElement {
-    let rows = options.iter().enumerate().map(|(index, option)| {
-        let (popover, on_pick) = (popover.clone(), on_pick.cloned());
-        menu_row(("option", index), option, selected == Some(index), style)
-            .on_click(move |_, window, cx| {
-                popover.update(cx, |popover, cx| popover.dismiss(window, cx));
-                if let Some(on_pick) = &on_pick {
-                    on_pick(index, window, cx);
-                }
-            })
-            .into_any_element()
-    });
-    div()
-        .id("options")
-        .flex()
-        .flex_col()
-        .min_w(px(200.))
-        .max_h(px(360.))
-        .overflow_y_scroll()
-        .children(rows.collect::<Vec<_>>())
-        .into_any_element()
+    let pick = move |index, window: &mut Window, cx: &mut App| on_pick(index, window, cx);
+    Some(list_at(&open.place, &open.options, open.at, open.selected, pick, close, cx))
 }
 
 fn menu_row(
     id: impl Into<ElementId>,
     option: &Picked,
     selected: bool,
+    parted: bool,
     style: &Style,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let c = &style.colors;
+    let parted = parted && option.divided;
     div()
         .id(id.into())
         .role(Role::MenuItem)
@@ -384,13 +490,11 @@ fn menu_row(
         .rounded(style.metrics.control_radius)
         .text_body(style)
         .when(option.note.is_some(), |this| this.py(px(6.)))
-        .when(option.divided, |this| this.mt(px(9.)))
+        .when(parted, |this| this.mt(px(9.)))
         .bg(if selected { c.selected } else { transparent_black() })
         .when(!selected, |this| this.hover(|this| this.bg(c.subtle_hover)))
         .active(|this| this.bg(c.subtle_pressed))
-        .when(option.divided, |this| {
-            this.child(div().absolute().top(px(-5.)).left_0().right_0().h(px(1.)).bg(c.divider))
-        })
+        .when(parted, |this| this.child(div().absolute().top(px(-5.)).left_0().right_0().h(px(1.)).bg(c.divider)))
         .children(option.color.map(dot))
         .children(option.icon.map(|icon| icon.size(px(16.)).text_color(c.text_secondary)))
         .children(option.avatar.clone())
@@ -662,11 +766,18 @@ pub fn date_state(with_time: bool, window: &mut Window, cx: &mut App) -> Entity<
 pub struct DateField {
     state: Entity<DatePickerState>,
     label: SharedString,
+    without: Option<SharedString>,
 }
 
 impl DateField {
     pub fn new(state: &Entity<DatePickerState>, label: impl Into<SharedString>) -> Self {
-        Self { state: state.clone(), label: label.into() }
+        Self { state: state.clone(), label: label.into(), without: None }
+    }
+
+    /// There does not have to be a day. `without` says what that means, such as `Always`.
+    pub fn optional(mut self, without: impl Into<SharedString>) -> Self {
+        self.without = Some(without.into());
+        self
     }
 }
 
@@ -679,7 +790,7 @@ impl RenderOnce for DateField {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .gap(px(7.))
+            .gap(px(5.))
             .child(div().text_body(&style).font_weight(FontWeight::MEDIUM).child(self.label.clone()))
             .child(
                 div()
@@ -692,7 +803,12 @@ impl RenderOnce for DateField {
                     .border_color(c.field_edge)
                     .bg(c.field)
                     .hover(|this| this.bg(c.control_hover))
-                    .child(DatePicker::new(&self.state).appearance(false).accessibility_label(self.label)),
+                    .child(
+                        DatePicker::new(&self.state)
+                            .appearance(false)
+                            .accessibility_label(self.label)
+                            .when_some(self.without, |this, words| this.placeholder(words).cleanable(true)),
+                    ),
             )
     }
 }

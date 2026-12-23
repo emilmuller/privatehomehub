@@ -1,8 +1,10 @@
 //! What the system shows for a window: in its title bar, with Alt+Tab and on the taskbar.
 
+use std::io::Cursor;
+
 use gpui_kit::{App, Hsla, RenderImage, Rgba, Window};
 use hub_icons::Layer;
-use image::RgbaImage;
+use image::{ImageFormat, RgbaImage};
 
 use crate::{Icon, people};
 
@@ -48,6 +50,14 @@ pub fn icon_file(icon: Icon, cx: &App) -> Option<Vec<u8>> {
     }
     file.extend(bitmaps.into_iter().flatten());
     Some(file)
+}
+
+/// The icon with this name as a `.png` file.
+pub fn icon_png(name: &str, pixels: u32, cx: &App) -> Option<Vec<u8>> {
+    let picture = paint(&hub_icons::svg(name, pixels, Layer::Colors)?, pixels, cx)?;
+    let mut file = Cursor::new(Vec::new());
+    picture.write_to(&mut file, ImageFormat::Png).ok()?;
+    Some(file.into_inner())
 }
 
 fn initials(name: &str, pixels: u32) -> String {

@@ -149,6 +149,7 @@ impl Session {
             content: fingerprint(&mut file).await?.as_bytes().to_vec().into(),
             modified_at: meta.modified().ok().and_then(|time| Timestamp::try_from(time).ok()),
             replaces: None,
+            history: None,
         };
         self.send_file(&mut file, &new, progress).await
     }
@@ -158,14 +159,34 @@ impl Session {
         &self,
         file: &mut tokio::fs::File,
         new: &NewUpload,
+        progress: impl FnMut(Progress),
+    ) -> Result<File, Error> {
+        match self.begin_upload(new).await? {
+            UploadState::Done(file) => Ok(*file),
+            UploadState::Send { upload, offset } => self.continue_upload(file, upload, offset, progress).await,
+            UploadState::Deleted => Err(Error::Protocol),
+        }
+    }
+
+    /// Announces a file. The hub says what it still needs of it, which may be nothing.
+    pub async fn begin_upload(&self, new: &NewUpload) -> Result<UploadState, Error> {
+        self.post("/uploads", new).await
+    }
+
+    /// How much of a file has arrived.
+    pub async fn upload_state(&self, upload: Uuid) -> Result<UploadState, Error> {
+        self.get(&format!("/uploads/{upload}")).await
+    }
+
+    /// Sends the rest of a file that was announced with [`begin_upload`](Self::begin_upload).
+    pub async fn continue_upload(
+        &self,
+        file: &mut tokio::fs::File,
+        upload: Uuid,
+        mut offset: u64,
         mut progress: impl FnMut(Progress),
     ) -> Result<File, Error> {
-        let total = new.size;
-        let (upload, mut offset) = match self.post("/uploads", new).await? {
-            UploadState::Done(file) => return Ok(*file),
-            UploadState::Send { upload, offset } => (upload, offset),
-        };
-
+        let total = file.metadata().await?.len();
         let mut failures = 0;
         while offset < total {
             progress(Progress { sent: offset, total });
@@ -184,7 +205,7 @@ impl Session {
                     failures += 1;
                     tokio::time::sleep(Duration::from_secs(1 << failures)).await;
                     // Part of the piece may have arrived.
-                    match self.get(&format!("/uploads/{upload}")).await {
+                    match self.upload_state(upload).await {
                         Err(Error::Unreachable) => continue,
                         state => state,
                     }
@@ -199,6 +220,7 @@ impl Session {
                     offset = now;
                 }
                 UploadState::Done(file) => return Ok(*file),
+                UploadState::Deleted => return Err(Error::Protocol),
             }
         }
         progress(Progress { sent: total, total });

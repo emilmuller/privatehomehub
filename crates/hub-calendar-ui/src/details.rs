@@ -1,18 +1,19 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, WeakEntity, Window, div, px};
-use hub_app::{Account, Loaded, failure, online};
+use hub_app::{Account, Loaded, failure, go_to_screen, gone, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_beside, open_dialog,
-    region,
+    ActiveStyle, Button, Icon, Kind, Notice, Picture, StyledText, Tone, close_dialog, dialog_buttons, open_beside,
+    open_dialog, region,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
     editor::{Editor, reminder},
-    page::{CalendarPage, Known, undoable},
+    page::{CalendarPage, Known},
     quick::faces,
+    tasks,
     tint::Tint,
     words,
 };
@@ -79,9 +80,27 @@ impl Details {
                 match answer {
                     Ok(()) => {
                         let words = format!("Deleted {}", this.occurrence.title);
-                        undoable(undo, words, cx);
+                        gone(words, move |session| async move { session.undo_event_change(undo).await }, cx);
                         close_dialog(window, cx);
                     }
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.busy = true;
+        let call = online(cx, tasks::tick(&Account::session(cx), &self.occurrence));
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = call.await;
+            this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match answer {
+                    Ok(()) => close_dialog(window, cx),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
@@ -149,6 +168,9 @@ impl Details {
 impl Render for Details {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let facts = self.facts(cx);
+        let calendar = self.known.calendars.iter().find(|calendar| calendar.id == self.occurrence.calendar);
+        let icon = self.occurrence.icon.as_ref().or_else(|| calendar?.details.icon.as_ref());
+        let icon = icon.map(|icon| Picture::new(icon).size(px(52.)));
         let buttons = if self.deleting {
             let labels = ["Only this one", "This and later ones", "All of them"];
             which("Which ones should go?", labels, Kind::Danger, self.busy, cx, |this, scope, window, cx| {
@@ -176,12 +198,34 @@ impl Render for Details {
             dialog_buttons(edit, close, Some(delete.into_any_element()), cx).into_any_element()
         } else {
             let close = Button::new("close", "Close").on_click(|_, window, cx| close_dialog(window, cx));
-            dialog_buttons(close, div(), None, cx).into_any_element()
+            let screen =
+                calendar.and_then(|calendar| Some((calendar.details.name.clone(), tasks::screen_of(calendar)?)));
+            let screen = screen.map(|(name, screen)| {
+                let open = Button::new("screen", format!("Open {name}")).icon(Icon::Window);
+                let open = open.on_click(move |_, window, cx| {
+                    close_dialog(window, cx);
+                    go_to_screen(screen, cx);
+                });
+                open.into_any_element()
+            });
+            match tasks::done(&self.occurrence).filter(|_| self.occurrence.check.is_some()) {
+                Some(done) => {
+                    let words = if done { "Not done after all" } else { "Done" };
+                    let tick = Button::new("tick", words)
+                        .primary()
+                        .icon(Icon::Check)
+                        .busy(self.busy)
+                        .on_click(cx.listener(|this, _, window, cx| this.tick(window, cx)));
+                    dialog_buttons(tick, close, screen, cx).into_any_element()
+                }
+                None => dialog_buttons(close, div(), screen, cx).into_any_element(),
+            }
         };
         div()
             .flex()
             .flex_col()
             .gap(px(14.))
+            .children(icon)
             .children(facts)
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(buttons)

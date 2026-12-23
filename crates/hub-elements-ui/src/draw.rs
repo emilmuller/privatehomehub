@@ -22,6 +22,7 @@ use serde_json::Map;
 use crate::{
     chart,
     drawing::Drawing,
+    figures::{ready, with_figures},
     form::FormView,
     icon,
     live::{Live, Room},
@@ -80,7 +81,8 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                     is_dark: style.dark,
                     ..TextViewStyle::default()
                 };
-                let text = TextView::markdown(SharedString::from(path.to_owned()), text.clone())
+                let text = SharedString::from(ready(text).into_owned());
+                let text = with_figures(TextView::markdown(SharedString::from(path.to_owned()), text))
                     .selectable(true)
                     .style(look)
                     .text_size(style.metrics.body)

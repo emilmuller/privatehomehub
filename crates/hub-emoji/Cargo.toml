@@ -7,7 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
-# Pictures and words, for apps. The hub only has to know what an emoji is.
+# Pictures, and the words to guess with.
 pictures = ["dep:zstd"]
 
 [dependencies]

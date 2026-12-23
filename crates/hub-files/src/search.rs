@@ -150,7 +150,7 @@ impl Files {
                      (select count(distinct g.n) from tags t join unnest($4::uuid[], $5::integer[]) g (person, n)
                          on g.person = t.person where t.item = i.id) as people
                  from items i left join meanings m on m.source = i.blob and m.model = $3
-                 where i.audience = any($1) and i.trashed_at is null
+                 where i.audience = any($1) and i.trashed_at is null and i.kind <> 'part'
              ) found where named or people = $6 and ($6 > 0 or vector is not null) order by taken_at desc",
         )
         .bind(&audiences)

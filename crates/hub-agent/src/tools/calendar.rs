@@ -1,7 +1,7 @@
 //! Looking at the calendar the way people see it. Changing it is work for `change_data`, but the database only knows the
 //! rules of what repeats, not the days that come out of them.
 
-use hub_calendar::{Overview, Own, overview, special_days};
+use hub_calendar::{Overview, Own, Viewer, overview, special_days};
 use hub_protocol::calendar::{AgendaRequest, Audience, CalendarContent, EventStatus, Occurrence, When};
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
@@ -65,12 +65,12 @@ impl Job for LookAtAgenda {
         };
         let with_own = input.database == Place::Private;
         // The private space of a chat belongs to everybody in it, and not to one account.
-        let user = match account.works_for {
-            WorksFor::Person(user) => Some(user),
+        let viewer = match account.works_for {
+            WorksFor::Person { user, person } => Some(Viewer { user, person }),
             WorksFor::Chat(_) => None,
         };
         let providers = account.hub.calendar_providers.clone();
-        let own = Own { home: account.private.home.clone(), is_shown: with_own, user };
+        let own = Own { home: account.private.home.clone(), is_shown: with_own, viewer };
         let found = overview(account.home.home.clone(), own, providers, request).await?;
         let wanted = input.text.as_ref().map(|text| text.to_lowercase());
         let shown = |occurrence: &&Occurrence| {

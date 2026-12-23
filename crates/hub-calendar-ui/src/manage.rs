@@ -8,17 +8,17 @@ use gpui_kit::{
 use hub_app::{Account, HomeLocation, Loaded, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
-    ActiveStyle, Asked, Button, Choice, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, open_dialog, region,
+    ActiveStyle, Asked, Button, Choice, Field, Icon, IconChoice, Kind, Notice, Picture, StyledText, Tone, close_dialog,
+    dialog_buttons, dialog_content, open_dialog, region,
 };
-use jiff::{
-    ToSpan,
-    civil::{Date, Time},
-};
+use jiff::civil::Date;
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
     page::Known,
+    person::set_birthday,
+    provided::{Choices, Chosen},
     special,
     tint::{COLORS, Tint},
 };
@@ -40,11 +40,14 @@ pub struct CalendarEditor {
     /// The name was made up by the app and may change with what is picked.
     name_is_ours: bool,
     color: String,
-    icon: Option<String>,
+    icon: Entity<IconChoice>,
     audience: Audience,
     content: CalendarContent,
     countries: Loaded<Vec<Country>>,
     special: Loaded<Vec<SpecialDay>>,
+    /// The parts of the hub that can fill a calendar.
+    providers: Loaded<Vec<ProviderAbout>>,
+    choices: Option<Entity<Choices>>,
     search: Entity<InputState>,
     /// Where a followed calendar is.
     address: Entity<InputState>,
@@ -95,7 +98,9 @@ impl CalendarEditor {
         .detach();
         cx.subscribe_in(&name, window, |this, name, event: &InputEvent, window, cx| match event {
             InputEvent::Change => {
-                this.name_is_ours = name.read(cx).value().is_empty();
+                let name = name.read(cx).value();
+                this.name_is_ours = name.is_empty();
+                this.icon.update(cx, |icon, cx| icon.set_name(&name, &[], cx));
                 cx.notify();
             }
             InputEvent::PressEnter { .. } => this.save(window, cx),
@@ -107,6 +112,17 @@ impl CalendarEditor {
         let session = Account::session(cx);
         Loaded::fetch(cx, |this: &mut Self| &mut this.special, async move { session.special_days().await });
 
+        let session = Account::session(cx);
+        Loaded::fetch(cx, |this: &mut Self| &mut this.providers, async move { session.calendar_providers().await });
+        let icon = cx.new(|cx| {
+            let icon = details.as_ref().and_then(|details| details.icon.as_deref());
+            let mut choice = IconChoice::new(icon, window, cx);
+            if let Some(details) = &details {
+                choice.set_name(&details.name, &[], cx);
+            }
+            if existing.is_none() { choice.takes_guess() } else { choice }
+        });
+
         // A colour nobody has yet.
         let used: Vec<&String> = known.calendars.iter().map(|calendar| &calendar.details.color).collect();
         let free = COLORS.iter().find(|color| !used.iter().any(|used| used.eq_ignore_ascii_case(color)));
@@ -115,13 +131,15 @@ impl CalendarEditor {
             name_is_ours: existing.is_none(),
             audience: existing.as_ref().map_or(Audience::Family, |calendar| calendar.audience),
             color: details.as_ref().map_or(free.unwrap_or(&COLORS[0]).to_string(), |details| details.color.clone()),
-            icon: details.as_ref().and_then(|details| details.icon.clone()),
+            icon,
             content: details.map_or(CalendarContent::Events, |details| details.content),
             known,
             existing,
             name,
             countries: Loaded::Loading,
             special: Loaded::Loading,
+            providers: Loaded::Loading,
+            choices: None,
             search,
             address,
             person: None,
@@ -186,7 +204,7 @@ impl CalendarEditor {
             name,
             description,
             color: self.color.clone(),
-            icon: self.icon.clone(),
+            icon: self.icon.read(cx).icon(),
             content: self.content.clone(),
         };
         let session = Account::session(cx);
@@ -207,9 +225,15 @@ impl CalendarEditor {
         self.run(call, |_, (), window, cx| close_dialog(window, cx), window, cx);
     }
 
+    /// What was picked has an icon of its own, such as the moon.
+    fn suggest_icon(&mut self, emoji: &str, cx: &mut Context<Self>) {
+        self.icon.update(cx, |icon, cx| icon.set_guess(emoji, cx));
+    }
+
     /// Fills in a name that fits what was picked, unless somebody already typed one.
     fn suggest_name(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.name_is_ours {
+            self.icon.update(cx, |icon, cx| icon.set_name(&name, &[], cx));
             self.name.update(cx, |field, cx| field.set_value(name, window, cx));
             self.name_is_ours = true;
         }
@@ -256,7 +280,7 @@ impl CalendarEditor {
                     let file = session.export_events(calendar.id).await?;
                     Ok(tokio::fs::write(path, file).await?)
                 };
-                this.run(call, |this, (), _, _| this.good = Some("Saved.".into()), window, cx);
+                this.run(call, |_, (), _, _| {}, window, cx);
             });
         })
         .detach();
@@ -270,34 +294,15 @@ impl CalendarEditor {
             cx.notify();
             return;
         };
-        let today = self.known.today;
-        let typed = ReadText {
-            text,
-            now: today.to_datetime(Time::midnight()),
-            time_zone: hub_client::time_zone(),
-            clock_24: true,
-        };
-        let session = Account::session(cx);
-        let call = async move {
-            let draft = session.read_event(&typed).await?;
-            // Whatever was not understood is still in the title.
-            let day = Some(draft.when.start().date()).filter(|_| draft.title.is_empty());
-            let day = day.and_then(|day| born(day, today));
-            if day.is_some() {
-                session.set_birthday(person.id, day).await?;
+        let call = set_birthday(Account::session(cx), person.id, text);
+        let done = |this: &mut Self, day: Option<Date>, window: &mut Window, cx: &mut Context<Self>| {
+            if day.is_none() {
+                this.trouble = Some("Write the whole date, with the year, such as 3 May 2014.".into());
+                return;
             }
-            Ok((person.name, day))
+            this.person = None;
+            this.birthday.update(cx, |birthday, cx| birthday.set_value("", window, cx));
         };
-        let done =
-            |this: &mut Self, (name, day): (String, Option<Date>), window: &mut Window, cx: &mut Context<Self>| {
-                let Some(day) = day else {
-                    this.trouble = Some("Write the whole date, with the year, such as 3 May 2014.".into());
-                    return;
-                };
-                this.good = Some(format!("{name}, born on {}, is on the calendar.", day.strftime("%-d %B %Y")).into());
-                this.person = None;
-                this.birthday.update(cx, |birthday, cx| birthday.set_value("", window, cx));
-            };
         self.run(call, done, window, cx);
     }
 
@@ -310,13 +315,11 @@ impl CalendarEditor {
             CalendarContent::Combined { .. } => 2,
             CalendarContent::Holidays { .. } => 3,
             CalendarContent::SpecialDays { .. } => 4,
-            CalendarContent::Provided { .. } => 5,
+            CalendarContent::Provided { .. } => usize::MAX,
         };
-        let cards = KINDS.iter().enumerate().map(|(index, (name, about, icon))| {
-            let picked = index == current;
+        let card = |name: SharedString, about: SharedString, picked: bool, sign: AnyElement| {
             div()
-                .id(*name)
-                .flex_1()
+                .id(name.clone())
                 .min_w_0()
                 .flex()
                 .flex_col()
@@ -328,6 +331,14 @@ impl CalendarEditor {
                 .bg(if picked { c.selected } else { c.control })
                 .hover(|this| this.bg(if picked { c.selected } else { c.control_hover }))
                 .cursor_pointer()
+                .child(sign)
+                .child(div().text_strong(&style).child(name))
+                .child(div().text_caption(&style).child(about))
+        };
+        let own = KINDS.iter().enumerate().map(|(index, (name, about, icon))| {
+            let picked = index == current;
+            let sign = icon.size(px(16.)).text_color(if picked { c.accent_text } else { c.text_secondary });
+            card((*name).into(), (*about).into(), picked, sign.into_any_element())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.content = match index {
                         0 => CalendarContent::Events,
@@ -342,6 +353,7 @@ impl CalendarEditor {
                     };
                     let names = ["", "", "Everything", "Holidays", "Special days"];
                     this.suggest_name(names[index].into(), window, cx);
+                    this.suggest_icon(["", "", "", "🎉", "🌙"][index], cx);
                     this.search.update(cx, |search, cx| search.set_value("", window, cx));
                     this.trouble = None;
                     if index == 1 {
@@ -349,12 +361,31 @@ impl CalendarEditor {
                     }
                     cx.notify();
                 }))
-                .child(icon.size(px(16.)).text_color(if picked { c.accent_text } else { c.text_secondary }))
-                .child(div().text_strong(&style).child(*name))
-                .child(div().text_caption(&style).child(*about))
                 .into_any_element()
         });
-        div().flex().gap(px(8.)).children(cards.collect::<Vec<_>>()).into_any_element()
+        let provided = self.providers.ready().into_iter().flatten().map(|provider| {
+            let picked = matches!(&self.content, CalendarContent::Provided { by, .. } if *by == provider.id);
+            let sign = Picture::new(&provider.icon).size(px(16.)).into_any_element();
+            let chosen = provider.clone();
+            card(provider.name.clone().into(), provider.about.clone().into(), picked, sign)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.content = CalendarContent::Provided { by: chosen.id.clone(), options: Value::Null };
+                    this.choices = None;
+                    this.suggest_name(chosen.name.clone(), window, cx);
+                    this.suggest_icon(&chosen.icon, cx);
+                    this.trouble = None;
+                    cx.notify();
+                }))
+                .into_any_element()
+        });
+        let cards: Vec<_> = own.chain(provided).collect();
+        // So that no row is left nearly empty.
+        let columns = match cards.len() {
+            5 => 5,
+            6 | 9 => 3,
+            _ => 4,
+        };
+        div().grid().grid_cols(columns).gap(px(8.)).children(cards).into_any_element()
     }
 
     fn colors(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -400,7 +431,11 @@ impl CalendarEditor {
     fn content(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let search = self.search.read(cx).value().to_string();
         match &self.content {
-            CalendarContent::Events | CalendarContent::Provided { .. } => None,
+            CalendarContent::Events => None,
+            CalendarContent::Provided { .. } => {
+                let choices = self.choices.as_ref()?;
+                (!choices.read(cx).about.options.is_empty()).then(|| choices.clone().into_any_element())
+            }
             CalendarContent::Followed { .. } => Some(self.followed(cx)),
             CalendarContent::Live { view } => (view == "calendar_birthdays").then(|| self.birthdays(cx)),
             CalendarContent::Combined { calendars } => {
@@ -517,6 +552,7 @@ impl CalendarEditor {
                     let _ = editor.update(cx, |this, cx| {
                         this.content = CalendarContent::Holidays { country: code.clone(), region: None };
                         this.suggest_name(calendar.clone(), window, cx);
+                        this.suggest_icon(&code.as_deref().map_or("🎉".into(), flag), cx);
                         cx.notify();
                     });
                 })
@@ -628,6 +664,31 @@ impl CalendarEditor {
             .into_any_element()
     }
 
+    /// Makes the fields for what can be chosen, as soon as it is known what fills this calendar.
+    fn prepare_choices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let CalendarContent::Provided { by, options } = &self.content else { return };
+        if self.choices.as_ref().is_some_and(|choices| choices.read(cx).about.id == *by) {
+            return;
+        }
+        let about = self.providers.ready().and_then(|all| all.iter().find(|provider| provider.id == *by));
+        let Some(about) = about.cloned() else { return };
+        let options = options.clone();
+        let choices = cx.new(|cx| Choices::new(about, &options, window, cx));
+        cx.subscribe_in(&choices, window, |this, choices, _: &Chosen, window, cx| {
+            let choices = choices.read(cx);
+            let (id, chosen, name) = (choices.about.id.clone(), choices.options(), choices.name());
+            if let CalendarContent::Provided { by, options } = &mut this.content
+                && *by == id
+            {
+                *options = chosen;
+                this.suggest_name(name, window, cx);
+                cx.notify();
+            }
+        })
+        .detach();
+        self.choices = Some(choices);
+    }
+
     fn toggle(&mut self, calendar: Uuid) {
         if let CalendarContent::Combined { calendars } = &mut self.content {
             match calendars.iter().position(|id| *id == calendar) {
@@ -682,6 +743,7 @@ impl CalendarEditor {
 
 impl Render for CalendarEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.prepare_choices(window, cx);
         let is_new = self.existing.is_none();
         let pick = cx.listener(|this, index: &usize, _, cx| {
             this.audience = [Audience::Family, Audience::OnlyMe][*index];
@@ -696,21 +758,26 @@ impl Render for CalendarEditor {
             .flex_col()
             .gap(px(16.))
             .when(is_new, |this| this.child(self.kinds(cx)))
-            .child(div().flex().gap(px(12.)).child(div().flex_1().min_w_0().child(Field::new(&self.name, name))).when(
-                is_new,
-                |this| {
-                    this.child(
-                        Choice::new(
-                            "audience",
-                            vec!["The whole family".into(), "Only you".into()],
-                            Some(usize::from(self.audience == Audience::OnlyMe)),
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(8.))
+                    .child(self.icon.clone())
+                    .child(div().flex_1().min_w_0().child(Field::new(&self.name, name)))
+                    .when(is_new, |this| {
+                        this.child(
+                            Choice::new(
+                                "audience",
+                                vec!["The whole family".into(), "Only you".into()],
+                                Some(usize::from(self.audience == Audience::OnlyMe)),
+                            )
+                            .label("Who sees it")
+                            .width(px(190.))
+                            .on_pick(move |index, window, cx| pick(&index, window, cx)),
                         )
-                        .label("Who sees it")
-                        .width(px(190.))
-                        .on_pick(move |index, window, cx| pick(&index, window, cx)),
-                    )
-                },
-            ))
+                    }),
+            )
             .child(self.colors(cx))
             .children(content)
             .when(files, |this| {
@@ -741,10 +808,10 @@ impl Render for CalendarEditor {
     }
 }
 
-/// Somebody writes `85`, and it is understood as a year to come.
-fn born(day: Date, today: Date) -> Option<Date> {
-    let day = if day.year() > today.year() + 1 { day.checked_sub(100.years()).ok()? } else { day };
-    (day <= today).then_some(day)
+/// The flag of a country with these two letters.
+fn flag(country: &str) -> String {
+    let letters = country.bytes().map(|letter| 0x1f1e6 + u32::from(letter.to_ascii_uppercase().saturating_sub(b'A')));
+    letters.filter_map(char::from_u32).collect()
 }
 
 /// The country the family lives in, as two letters.
@@ -761,8 +828,8 @@ mod tests {
     #[test]
     fn nobody_was_born_in_the_future() {
         let today = date(2026, 12, 23);
-        assert_eq!(born(date(2085, 3, 12), today), Some(date(1985, 3, 12)));
-        assert_eq!(born(date(2014, 5, 3), today), Some(date(2014, 5, 3)));
-        assert_eq!(born(date(2027, 5, 3), today), None);
+        assert_eq!(crate::person::born(date(2085, 3, 12), today), Some(date(1985, 3, 12)));
+        assert_eq!(crate::person::born(date(2014, 5, 3), today), Some(date(2014, 5, 3)));
+        assert_eq!(crate::person::born(date(2027, 5, 3), today), None);
     }
 }

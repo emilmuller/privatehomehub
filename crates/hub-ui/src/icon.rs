@@ -337,9 +337,10 @@ impl RenderOnce for SizedIcon {
         };
         let parts: Vec<AnyElement> = match look {
             _ if pixels == 0 => Vec::new(),
-            Look::Own => {
-                painted(name, pixels, cx).map(|image| img(image).size(exact).into_any_element()).into_iter().collect()
-            }
+            Look::Own => painted(name, pixels, || hub_icons::svg(name, pixels, Layer::Colors), cx)
+                .map(|image| img(image).size(exact).into_any_element())
+                .into_iter()
+                .collect(),
             Look::Two(accent) => vec![part(Layer::Ink, ink), part(Layer::Accent, accent)],
             Look::One => vec![part(Layer::Shape, ink)],
         };
@@ -356,11 +357,16 @@ struct Painted(HashMap<(&'static str, u32), Arc<RenderImage>>);
 impl Global for Painted {}
 
 /// A thing in its own colors. It is painted at once, so that it never appears later than what is around it.
-fn painted(name: &'static str, pixels: u32, cx: &mut App) -> Option<Arc<RenderImage>> {
+pub(crate) fn painted(
+    name: &'static str,
+    pixels: u32,
+    draw: impl FnOnce() -> Option<String>,
+    cx: &mut App,
+) -> Option<Arc<RenderImage>> {
     if let Some(image) = cx.default_global::<Painted>().0.get(&(name, pixels)) {
         return Some(image.clone());
     }
-    let svg = hub_icons::svg(name, pixels, Layer::Colors)?;
+    let svg = draw()?;
     let image = match cx.svg_renderer().render_single_frame(svg.as_bytes(), 1.) {
         Ok(image) => image,
         Err(error) => {
@@ -388,6 +394,10 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        // Words in drawings are written with these. gpui asks for the two that Zed has, and gets ours.
+        if path.starts_with("fonts/") {
+            return Ok(Some(Cow::Borrowed(crate::style::drawn_font(path.contains("Lilex")))));
+        }
         let Some(path) = path.strip_prefix("icons/").and_then(|path| path.strip_suffix(".svg")) else {
             return Ok(None);
         };
@@ -420,7 +430,8 @@ impl RenderOnce for Logo {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let scale = window.scale_factor();
         let pixels = (f32::from(self.0) * scale).round().max(1.) as u32;
-        let image = painted("homehub", pixels, cx).map(|image| img(image).size(px(pixels as f32 / scale)));
+        let image = painted("homehub", pixels, || hub_icons::svg("homehub", pixels, Layer::Colors), cx)
+            .map(|image| img(image).size(px(pixels as f32 / scale)));
         div().flex_none().size(self.0).children(image)
     }
 }

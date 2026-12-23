@@ -2,8 +2,7 @@
 //! other program and the AI knows what it is. How it looks comes from here, so that it is the same everywhere and sharp
 //! at small sizes: Fluent Emoji by Microsoft, and round flags.
 
-use emojis::Emoji;
-pub use emojis::Group;
+pub use emojis::{Emoji, Group};
 
 #[cfg(feature = "pictures")]
 mod pictures;
