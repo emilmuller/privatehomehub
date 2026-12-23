@@ -1,0 +1,365 @@
+use hub_bridge::Place;
+use hub_protocol::{HubKey, homes::PersonElsewhere};
+use jiff::Timestamp;
+use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
+use sqlx::{FromRow, PgPool, types::Json};
+use uuid::Uuid;
+
+use crate::Result;
+
+pub(crate) struct Store(pub PgPool);
+
+#[derive(Debug, Clone, FromRow)]
+pub(crate) struct HomeRow {
+    pub id: Uuid,
+    #[sqlx(try_from = "Vec<u8>")]
+    pub key: Key,
+    pub name: String,
+    pub place: Json<Place>,
+    pub since: SqlTimestamp,
+    pub seen_at: Option<SqlTimestamp>,
+    pub ended_at: Option<SqlTimestamp>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Key(pub HubKey);
+
+impl TryFrom<Vec<u8>> for Key {
+    type Error = &'static str;
+
+    fn try_from(bytes: Vec<u8>) -> Result<Self, &'static str> {
+        bytes.try_into().map(|bytes| Self(HubKey(bytes))).map_err(|_| "the key of a hub has 32 bytes")
+    }
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub(crate) struct ShareRow {
+    pub id: Uuid,
+    pub home: Uuid,
+    pub area: String,
+    pub item: String,
+    pub label: String,
+    pub by: Uuid,
+    pub is_open: bool,
+    pub since: SqlTimestamp,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub(crate) struct PersonRow {
+    pub home: Uuid,
+    pub id: Uuid,
+    pub account: Option<Uuid>,
+    pub name: String,
+    pub version: Option<String>,
+}
+
+impl PersonRow {
+    pub fn person(self) -> PersonElsewhere {
+        PersonElsewhere { id: self.id, account: self.account, name: self.name, picture: self.version }
+    }
+}
+
+#[derive(Debug, FromRow)]
+pub(crate) struct WaitingRow {
+    pub number: i64,
+    pub id: Uuid,
+    pub path: String,
+    pub body: Vec<u8>,
+}
+
+#[derive(Debug, FromRow)]
+pub(crate) struct InvitationRow {
+    pub id: Uuid,
+    pub made_at: SqlTimestamp,
+    pub expires_at: SqlTimestamp,
+}
+
+/// What an invitation is good for.
+#[derive(Debug, FromRow)]
+pub(crate) struct Accepted {
+    pub by: Uuid,
+    pub find: Vec<Uuid>,
+}
+
+/// The link that connected a home must not bring it back once it is over.
+const FORGET_INVITATION: &str = "delete from invitations where used_by = (select key from homes where id = $1)";
+
+impl Store {
+    pub async fn homes(&self) -> Result<Vec<HomeRow>> {
+        Ok(sqlx::query_as("select id, key, name, place, since, seen_at, ended_at from homes order by since")
+            .fetch_all(&self.0)
+            .await?)
+    }
+
+    /// Notes that a home is connected. One that was before keeps its id, but nothing that was shared.
+    pub async fn connect(&self, key: HubKey, name: &str, place: &Place, by: Uuid) -> Result<Uuid> {
+        let mut tx = self.0.begin().await?;
+        sqlx::query("delete from shares where home in (select id from homes where key = $1 and ended_at is not null)")
+            .bind(&key.0[..])
+            .execute(&mut *tx)
+            .await?;
+        let id = sqlx::query_scalar(
+            "insert into homes (id, key, name, place, by, seen_at) values ($1, $2, $3, $4, $5, now())
+             on conflict (key) do update set name = $3, place = $4, seen_at = now(), ended_at = null,
+                 since = case when homes.ended_at is null then homes.since else now() end
+             returning id",
+        )
+        .bind(Uuid::now_v7())
+        .bind(&key.0[..])
+        .bind(name)
+        .bind(Json(place))
+        .bind(by)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// Whether anything about it is new.
+    pub async fn moved(&self, home: Uuid, name: &str, place: &Place) -> Result<bool> {
+        let changed = sqlx::query(
+            "update homes set name = $2, place = $3 where id = $1 and (name, place) is distinct from ($2, $3)",
+        )
+        .bind(home)
+        .bind(name)
+        .bind(Json(place))
+        .execute(&self.0)
+        .await?;
+        Ok(changed.rows_affected() > 0)
+    }
+
+    pub async fn seen(&self, home: Uuid) -> Result<()> {
+        sqlx::query("update homes set seen_at = now() where id = $1").bind(home).execute(&self.0).await?;
+        Ok(())
+    }
+
+    /// They ended it. What was shared with them is over, and what waits for them will not go anywhere.
+    pub async fn ended(&self, home: Uuid) -> Result<()> {
+        let mut tx = self.0.begin().await?;
+        for change in [
+            "update homes set ended_at = now() where id = $1 and ended_at is null",
+            "delete from shares where home = $1",
+            "delete from waiting where home = $1",
+            "delete from people where home = $1",
+            FORGET_INVITATION,
+        ] {
+            sqlx::query(change).bind(home).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn remove(&self, home: Uuid) -> Result<()> {
+        let mut tx = self.0.begin().await?;
+        for change in [FORGET_INVITATION, "delete from homes where id = $1"] {
+            sqlx::query(change).bind(home).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    // Invitations
+
+    pub async fn invite(&self, id: Uuid, secret: &[u8], by: Uuid, find: &[Uuid], until: Timestamp) -> Result<()> {
+        sqlx::query("insert into invitations (id, secret, by, find, expires_at) values ($1, $2, $3, $4, $5)")
+            .bind(id)
+            .bind(secret)
+            .bind(by)
+            .bind(find)
+            .bind(until.to_sqlx())
+            .execute(&self.0)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn open_invitations(&self) -> Result<Vec<InvitationRow>> {
+        Ok(sqlx::query_as(
+            "select id, made_at, expires_at from invitations where used_by is null and expires_at > now()
+             order by made_at",
+        )
+        .fetch_all(&self.0)
+        .await?)
+    }
+
+    pub async fn take_back(&self, invitation: Uuid) -> Result<()> {
+        sqlx::query("delete from invitations where id = $1 and used_by is null")
+            .bind(invitation)
+            .execute(&self.0)
+            .await?;
+        Ok(())
+    }
+
+    /// Only the first hub can use an invitation. It may do so again for an hour, because the answer can get lost.
+    pub async fn accept(&self, secret: &[u8], key: HubKey) -> Result<Option<Accepted>> {
+        Ok(sqlx::query_as(
+            "update invitations set used_by = $2 where secret = $1 and expires_at > now()
+                 and (used_by is null or used_by = $2 and made_at > now() - interval '1 hour')
+             returning by, find",
+        )
+        .bind(secret)
+        .bind(&key.0[..])
+        .fetch_optional(&self.0)
+        .await?)
+    }
+
+    pub async fn forget_old_invitations(&self) -> Result<()> {
+        sqlx::query("delete from invitations where expires_at < now()").execute(&self.0).await?;
+        Ok(())
+    }
+
+    // What others may see
+
+    pub async fn shares(&self) -> Result<Vec<ShareRow>> {
+        Ok(sqlx::query_as("select id, home, area, item, label, by, is_open, since from shares order by since")
+            .fetch_all(&self.0)
+            .await?)
+    }
+
+    /// Whether this is new.
+    pub async fn share(&self, home: Uuid, share: &crate::Share<'_>) -> Result<bool> {
+        let shared = sqlx::query(
+            "insert into shares (id, home, area, item, label, by, is_open)
+             select $1, id, $3, $4, $5, $6, $7 from homes where id = $2 and ended_at is null
+             on conflict (home, area, item) do update set label = $5 where shares.label <> $5",
+        )
+        .bind(Uuid::now_v7())
+        .bind(home)
+        .bind(share.area)
+        .bind(share.item)
+        .bind(share.label)
+        .bind(share.by)
+        .bind(share.is_open)
+        .execute(&self.0)
+        .await?;
+        Ok(shared.rows_affected() > 0)
+    }
+
+    pub async fn stop_sharing(&self, home: Uuid, area: &str, item: &str) -> Result<bool> {
+        let stopped = sqlx::query("delete from shares where home = $1 and area = $2 and item = $3")
+            .bind(home)
+            .bind(area)
+            .bind(item)
+            .execute(&self.0)
+            .await?;
+        Ok(stopped.rows_affected() > 0)
+    }
+
+    /// The homes that something was shared with until now.
+    pub async fn stop_sharing_everywhere(&self, area: &str, item: &str) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar("delete from shares where area = $1 and item = $2 returning home")
+            .bind(area)
+            .bind(item)
+            .fetch_all(&self.0)
+            .await?)
+    }
+
+    pub async fn shared(&self, home: Uuid, area: &str) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar("select item from shares where home = $1 and area = $2")
+            .bind(home)
+            .bind(area)
+            .fetch_all(&self.0)
+            .await?)
+    }
+
+    pub async fn may(&self, home: Uuid, area: &str, item: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar("select exists (select from shares where home = $1 and area = $2 and item = $3)")
+            .bind(home)
+            .bind(area)
+            .bind(item)
+            .fetch_one(&self.0)
+            .await?)
+    }
+
+    // People who live there
+
+    pub async fn people(&self) -> Result<Vec<PersonRow>> {
+        Ok(sqlx::query_as("select home, id, account, name, version from people order by lower(name), id")
+            .fetch_all(&self.0)
+            .await?)
+    }
+
+    /// Takes over who can be found there now. Answers whether anything is different, and whose pictures are missing.
+    pub async fn learn_people(&self, home: Uuid, people: &[crate::door::Resident]) -> Result<(bool, Vec<Uuid>)> {
+        let mut tx = self.0.begin().await?;
+        let theirs: Vec<Uuid> = people.iter().map(|person| person.id).collect();
+        let gone = sqlx::query("delete from people where home = $1 and theirs <> all($2)")
+            .bind(home)
+            .bind(&theirs)
+            .execute(&mut *tx)
+            .await?;
+        let mut is_different = gone.rows_affected() > 0;
+        for person in people {
+            let changed = sqlx::query(
+                "insert into people (id, home, theirs, account, name) values ($1, $2, $3, $4, $5)
+                 on conflict (home, theirs) do update set account = $4, name = $5
+                 where (people.account, people.name) is distinct from ($4, $5)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(home)
+            .bind(person.id)
+            .bind(person.account)
+            .bind(&person.name)
+            .execute(&mut *tx)
+            .await?;
+            let without = sqlx::query(
+                "update people set version = null, picture = null
+                 where home = $1 and theirs = $2 and version is not null and $3::text is null",
+            )
+            .bind(home)
+            .bind(person.id)
+            .bind(&person.picture)
+            .execute(&mut *tx)
+            .await?;
+            is_different |= changed.rows_affected() + without.rows_affected() > 0;
+        }
+        let have: Vec<(Uuid, Option<String>)> =
+            sqlx::query_as("select theirs, version from people where home = $1").bind(home).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        let is_missing = |person: &&crate::door::Resident| {
+            person.picture.is_some() && !have.contains(&(person.id, person.picture.clone()))
+        };
+        Ok((is_different, people.iter().filter(is_missing).map(|person| person.id).collect()))
+    }
+
+    pub async fn set_picture(&self, home: Uuid, theirs: Uuid, version: &str, picture: &[u8]) -> Result<()> {
+        sqlx::query("update people set version = $3, picture = $4 where home = $1 and theirs = $2")
+            .bind(home)
+            .bind(theirs)
+            .bind(version)
+            .bind(picture)
+            .execute(&self.0)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn picture(&self, person: Uuid) -> Result<Option<Vec<u8>>> {
+        let picture = sqlx::query_scalar("select picture from people where id = $1 and picture is not null");
+        Ok(picture.bind(person).fetch_optional(&self.0).await?)
+    }
+
+    // What waits to be sent
+
+    pub async fn wait(&self, home: Uuid, path: &str, body: &[u8]) -> Result<()> {
+        sqlx::query(
+            "insert into waiting (id, home, path, body)
+             select $1, id, $3, $4 from homes where id = $2 and ended_at is null",
+        )
+        .bind(Uuid::now_v7())
+        .bind(home)
+        .bind(path)
+        .bind(body)
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn first_waiting(&self, home: Uuid) -> Result<Option<WaitingRow>> {
+        let first = "select number, id, path, body from waiting where home = $1 order by number limit 1";
+        Ok(sqlx::query_as(first).bind(home).fetch_optional(&self.0).await?)
+    }
+
+    pub async fn arrived(&self, number: i64) -> Result<()> {
+        sqlx::query("delete from waiting where number = $1").bind(number).execute(&self.0).await?;
+        Ok(())
+    }
+}

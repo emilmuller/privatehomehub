@@ -27,6 +27,8 @@ pub struct Databases {
     pub messages: PgPool,
     /// For `hub-sources`, the same.
     pub sources: PgPool,
+    /// For `hub-homes`, the same.
+    pub homes: PgPool,
 }
 
 /// What every private database starts with. A feature that keeps private things adds itself here, and to
@@ -58,13 +60,13 @@ impl Databases {
             }
         };
         match Self::prepare(&admin, secrets, live).await {
-            Ok((vault, home, restore_points, files, messages, sources)) => {
+            Ok((vault, home, restore_points, [files, messages, sources, homes])) => {
                 let secrets = secrets.clone();
                 let accounts = AccountDatabases::new(admin, move |role| {
                     secrets.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
                 });
                 let private_homes = PrivateHomes::new(accounts.clone(), features(&home), live.clone());
-                Ok(Self { engine, vault, home, restore_points, accounts, private_homes, files, messages, sources })
+                Ok(Self { engine, vault, home, restore_points, accounts, private_homes, files, messages, sources, homes })
             }
             Err(error) => {
                 if let Some(engine) = engine {
@@ -79,7 +81,7 @@ impl Databases {
         admin: &PgConnectOptions,
         secrets: &Secrets,
         live: &Live,
-    ) -> anyhow::Result<(Vault, Home, RestorePoints, PgPool, PgPool, PgPool)> {
+    ) -> anyhow::Result<(Vault, Home, RestorePoints, [PgPool; 4])> {
         let password = secrets.database_password("vault")?;
         let vault = Database { name: "vault", role: "hub_vault", password: &password, max_connections: 20 };
         let password = secrets.database_password("home")?;
@@ -90,6 +92,8 @@ impl Databases {
         let messages = Database { name: "messages", role: "hub_messages", password: &password, max_connections: 20 };
         let password = secrets.database_password("sources")?;
         let sources = Database { name: "sources", role: "hub_sources", password: &password, max_connections: 5 };
+        let password = secrets.database_password("homes")?;
+        let homes = Database { name: "homes", role: "hub_homes", password: &password, max_connections: 5 };
 
         // Not the settings for the pools below: this role is only for creating databases and copying them.
         let administrator = PgPoolOptions::new()
@@ -103,6 +107,7 @@ impl Databases {
         files.ensure(&administrator).await?;
         messages.ensure(&administrator).await?;
         sources.ensure(&administrator).await?;
+        homes.ensure(&administrator).await?;
         administrator.close().await;
 
         let restore_points = RestorePoints::new(admin.clone(), &home);
@@ -112,7 +117,8 @@ impl Databases {
         home.ensure_assistant().await?;
         hub_calendar::furnish(home.clone(), Audience::Family).await?;
         hub_screens::furnish(&home).await?;
-        Ok((vault, home, restore_points, files.pool(admin), messages.pool(admin), sources.pool(admin)))
+        let pools = [files, messages, sources, homes].map(|database| database.pool(admin));
+        Ok((vault, home, restore_points, pools))
     }
 
     /// `None` if they are in a PostgreSQL that is not the hub's own.

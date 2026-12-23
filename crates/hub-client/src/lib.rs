@@ -17,6 +17,7 @@ mod chats;
 mod error;
 mod events;
 mod files;
+mod homes;
 mod hub;
 mod nearby;
 mod old_chats;

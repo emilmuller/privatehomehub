@@ -1,0 +1,31 @@
+[package]
+name = "hub-bridge"
+description = "Connects the hubs of different homes, wherever they are"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+bytes.workspace = true
+futures.workspace = true
+hub-protocol.workspace = true
+hub-tls.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+iroh.workspace = true
+noq-proto.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tower.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

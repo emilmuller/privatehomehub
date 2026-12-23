@@ -13,7 +13,7 @@ use hub_crypto::{
     device::DevicePublicKey,
     secret::{hash_secret, new_secret},
 };
-use hub_live::Live;
+use hub_live::{Live, To};
 use hub_protocol::{Account, Device, LinkPurpose, Role};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -111,6 +111,7 @@ impl Vault {
 
     pub async fn rename_hub(&self, name: &str) -> Result<()> {
         sqlx::query("update hub set name = $1").bind(name).execute(&self.pool).await?;
+        self.live.tell(To::Everyone, "hub");
         Ok(())
     }
 

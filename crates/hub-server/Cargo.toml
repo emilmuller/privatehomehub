@@ -34,6 +34,7 @@ hub-atlas.workspace = true
 hub-crypto.workspace = true
 hub-files.workspace = true
 hub-home.workspace = true
+hub-homes.workspace = true
 hub-internet.workspace = true
 hub-live.workspace = true
 hub-media.workspace = true

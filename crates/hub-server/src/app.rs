@@ -15,6 +15,7 @@ use hub_chat_ai::ChatAi;
 use hub_crypto::password::PasswordServer;
 use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
+use hub_homes::Homes;
 use hub_live::Live;
 use hub_messages::Messages;
 use hub_papers::Papers;
@@ -48,6 +49,7 @@ pub struct App {
     pub chat_ai: ChatAi,
     pub papers: Papers,
     pub sources: Sources,
+    pub homes: Homes,
     pub apps: Apps,
     pub live: Live,
     pub map: place::Map,
@@ -118,6 +120,7 @@ pub fn router(app: App) -> Router {
         .merge(live::router())
         .merge(hub_papers::router())
         .merge(hub_sources::router())
+        .merge(hub_homes::router())
         .merge(hub_backup::router())
         .merge(hub_apps::router())
         .layer(DefaultBodyLimit::max(64 * 1024));
@@ -149,6 +152,13 @@ pub fn outside(app: App) -> Router {
         .merge(hub_files::outside_router())
         .merge(hub_agent::outside_router());
     hub_apps::outside(&app.apps, features).layer(TraceLayer::new_for_http()).with_state(app)
+}
+
+/// The web interface for hubs of other homes. They come in over a connection of their own, and only those that are
+/// connected. Handlers take `FromHome` and ask `Homes::may` what that home may see.
+pub fn between_homes(app: App) -> Router {
+    let features = Router::new();
+    hub_homes::between_homes(features).layer(TraceLayer::new_for_http()).with_state(app)
 }
 
 async fn hub_info(State(app): State<App>) -> Result<Json<HubInfo>, ApiError> {

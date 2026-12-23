@@ -1,0 +1,33 @@
+[package]
+name = "hub-homes"
+description = "Homes that are connected with this one: invitations, who may see what, and talking to each other"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+aws-lc-rs.workspace = true
+axum.workspace = true
+futures.workspace = true
+hub-bridge.workspace = true
+hub-crypto.workspace = true
+hub-home.workspace = true
+hub-live.workspace = true
+hub-protocol.workspace = true
+hub-tls.workspace = true
+hub-vault.workspace = true
+hub-web.workspace = true
+jiff.workspace = true
+jiff-sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

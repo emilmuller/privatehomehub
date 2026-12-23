@@ -10,6 +10,7 @@ pub mod calendar;
 pub mod chats;
 mod files;
 mod home_photos;
+pub mod homes;
 mod key;
 mod link;
 mod live;

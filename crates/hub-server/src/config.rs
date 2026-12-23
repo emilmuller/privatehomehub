@@ -4,6 +4,7 @@ use std::{
 };
 
 use anyhow::Context;
+use hub_homes::{HowFar, Relays};
 use hub_protocol::{APPS_PORT, DEFAULT_PORT};
 use sqlx::postgres::PgConnectOptions;
 
@@ -21,6 +22,16 @@ pub struct Config {
     /// An address the hub can be reached at from elsewhere, such as hub.example.com:443. Can be given several times.
     #[arg(long = "address", env = "HOMEHUB_ADDRESS", global = true, value_delimiter = ',', value_name = "HOST:PORT")]
     pub addresses: Vec<String>,
+
+    /// Relay that hubs of other homes find this one through, such as https://relay.example.com, instead of the public ones
+    /// of iroh. It only sees sealed packets. Can be given several times.
+    #[arg(long = "relay", env = "HOMEHUB_RELAY", global = true, value_delimiter = ',', value_name = "URL")]
+    pub relays: Vec<String>,
+
+    /// Connect only with homes whose hub runs on this very computer, to try things out. Nothing goes out into the
+    /// internet for it.
+    #[arg(long, env = "HOMEHUB_HOMES_ONLY_HERE", global = true)]
+    pub homes_only_here: bool,
 
     /// Do not tell other devices on the same network that there is a hub here. They have to know its address then.
     #[arg(long, env = "HOMEHUB_UNLISTED", global = true)]
@@ -84,6 +95,16 @@ pub struct Config {
 }
 
 impl Config {
+    /// How far the hub goes to reach other homes, once somebody connects one. `port` is the one for apps, whose number
+    /// nothing of the hub uses for UDP.
+    pub(crate) fn how_far(&self, port: u16) -> HowFar {
+        if self.homes_only_here {
+            return HowFar::ThisComputer { port };
+        }
+        let relays = if self.relays.is_empty() { Relays::Public } else { Relays::Own(self.relays.clone()) };
+        HowFar::Internet { relays, port }
+    }
+
     pub fn data(&self) -> anyhow::Result<PathBuf> {
         match &self.data {
             Some(folder) => std::path::absolute(folder).context("the data folder is not valid"),
@@ -98,6 +119,8 @@ impl Config {
             data,
             listen,
             addresses,
+            relays,
+            homes_only_here,
             unlisted,
             apps_listen,
             apps_addresses,
@@ -121,12 +144,14 @@ impl Config {
             }
         }
         arguments.extend(addresses.iter().map(|address| format!("--address={address}")));
+        arguments.extend(relays.iter().map(|address| format!("--relay={address}")));
         arguments.extend(apps_addresses.iter().map(|address| format!("--apps-address={address}")));
         arguments.extend(weather_service.iter().map(|address| format!("--weather-service={address}")));
         arguments.extend(sign_in_service.iter().map(|address| format!("--sign-in-service={address}")));
         arguments.extend(map.iter().map(|address| format!("--map={address}")));
         let switches = [
             ("unlisted", unlisted),
+            ("homes-only-here", homes_only_here),
             ("no-photo-search", no_photo_search),
             ("no-photo-reading", no_photo_reading),
             ("allow-local-web", allow_local_web),

@@ -1,0 +1,112 @@
+//! What apps can ask about other homes.
+
+use axum::{
+    Json, Router,
+    extract::{FromRef, Path, State},
+    http::{
+        StatusCode,
+        header::{CACHE_CONTROL, CONTENT_TYPE},
+    },
+    response::{IntoResponse, Response},
+    routing::{delete, get, post, put},
+};
+use hub_protocol::{
+    ProblemCode, Role,
+    homes::{ConnectHome, HomeInvitation, InviteHome, LetFind, OtherHome},
+};
+use hub_web::{ApiError, Body, Gate, Owner, SignedIn};
+use uuid::Uuid;
+
+use crate::{Homes, HomesError, Viewer};
+
+pub fn router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    Gate: FromRef<S>,
+    Homes: FromRef<S>,
+{
+    Router::new()
+        .route("/homes", get(list).post(connect))
+        .route("/homes/invitations", post(invite))
+        .route("/homes/invitations/{id}", delete(take_back))
+        .route("/homes/people/{id}/picture", get(picture))
+        .route("/homes/{id}", delete(end))
+        .route("/homes/{id}/found", put(let_find))
+        .route("/homes/{id}/shares/{share}", delete(stop_sharing))
+}
+
+impl From<HomesError> for ApiError {
+    fn from(error: HomesError) -> Self {
+        match error {
+            HomesError::NotFound => Self::not_found(),
+            HomesError::NotAllowed => Self::new(ProblemCode::NotAllowed, "Only they can decide that"),
+            HomesError::LinkNotValid => Self::new(ProblemCode::LinkNotValid, "This invitation cannot be used any more"),
+            HomesError::Refused(why) => Self::refused(why),
+            HomesError::Bridge(error) => {
+                tracing::debug!(%error, "another home could not be asked");
+                Self::refused("The other home does not answer at the moment")
+            }
+            other => Self::internal(other),
+        }
+    }
+}
+
+type Reply<T> = Result<T, ApiError>;
+
+fn viewer(me: &SignedIn) -> Viewer {
+    Viewer { account: me.user_id, is_owner: me.role == Role::Owner }
+}
+
+async fn list(State(homes): State<Homes>, me: SignedIn) -> Reply<Json<hub_protocol::homes::Homes>> {
+    Ok(Json(homes.overview(viewer(&me)).await?))
+}
+
+async fn invite(State(homes): State<Homes>, me: Owner, Body(invite): Body<InviteHome>) -> Reply<Json<HomeInvitation>> {
+    Ok(Json(homes.invite(me.user_id, &invite.find).await?))
+}
+
+async fn take_back(State(homes): State<Homes>, _: Owner, Path(id): Path<Uuid>) -> Reply<StatusCode> {
+    homes.take_back(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn connect(State(homes): State<Homes>, me: Owner, Body(new): Body<ConnectHome>) -> Reply<Json<OtherHome>> {
+    Ok(Json(homes.connect(me.user_id, new).await?))
+}
+
+async fn end(State(homes): State<Homes>, _: Owner, Path(id): Path<Uuid>) -> Reply<StatusCode> {
+    homes.end(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn let_find(
+    State(homes): State<Homes>,
+    me: SignedIn,
+    Path(home): Path<Uuid>,
+    Body(find): Body<LetFind>,
+) -> Reply<StatusCode> {
+    homes.let_find(me.user_id, home, find).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn stop_sharing(
+    State(homes): State<Homes>,
+    me: SignedIn,
+    Path((home, share)): Path<(Uuid, Uuid)>,
+) -> Reply<StatusCode> {
+    let overview = homes.overview(viewer(&me)).await?;
+    let shares = overview.homes.into_iter().find(|other| other.id == home).map(|other| other.shares);
+    let share = shares.and_then(|shares| shares.into_iter().find(|other| other.id == share));
+    let share = share.ok_or(HomesError::NotFound)?;
+    if !share.is_mine {
+        return Err(HomesError::NotAllowed.into());
+    }
+    homes.stop_sharing(home, &share.area, &share.item).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn picture(State(homes): State<Homes>, _: SignedIn, Path(person): Path<Uuid>) -> Reply<Response> {
+    let picture = homes.picture(person).await?.ok_or(HomesError::NotFound)?;
+    Ok(([(CONTENT_TYPE, "image/jpeg"), (CACHE_CONTROL, "no-store")], picture).into_response())
+}
+

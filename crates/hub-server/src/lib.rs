@@ -32,6 +32,7 @@ use hub_calendar::Calendars;
 use hub_chat_ai::ChatAi;
 use hub_files::Files;
 use hub_home::{PrivateHomes, RestorePoints};
+use hub_homes::Homes;
 use hub_internet::Internet;
 use hub_live::Live;
 use hub_messages::Messages;
@@ -83,6 +84,8 @@ pub struct Hub {
     message_work: JoinHandle<()>,
     paper_work: JoinHandle<()>,
     source_work: JoinHandle<()>,
+    homes: Homes,
+    home_work: JoinHandle<()>,
     chat_ai: ChatAi,
     chat_ai_work: JoinHandle<()>,
     live: Live,
@@ -221,6 +224,16 @@ impl Hub {
             letter_reader(agents.clone()),
         );
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
+        let homes = Homes::open(
+            databases.homes.clone(),
+            databases.vault.clone(),
+            databases.home.clone(),
+            live.clone(),
+            secrets.identity()?,
+            secrets.bridge()?,
+            config.how_far(address.port()),
+        )
+        .await?;
         let readers = readers(&databases).await?;
         if let Err(error) = hub_screens::move_in(&databases.home).await {
             tracing::warn!(%error, "the home begins without its list of chores");
@@ -241,6 +254,7 @@ impl Hub {
             chat_ai: chat_ai.clone(),
             papers: papers.clone(),
             sources: sources.clone(),
+            homes: homes.clone(),
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
             live: live.clone(),
             map: place::Map::new()?,
@@ -251,6 +265,7 @@ impl Hub {
             logins: Arc::default(),
             about,
         };
+        homes.opens(app::between_homes(app.clone()));
         let outside = app::outside(app.clone()).into_make_service();
         let router = app::router(app);
         agents.give_hands(Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() }));
@@ -295,6 +310,8 @@ impl Hub {
             message_work: tokio::spawn(messages.work()),
             paper_work: tokio::spawn(papers.work(readers)),
             source_work: tokio::spawn(sources.work()),
+            home_work: tokio::spawn(homes.clone().work()),
+            homes,
             chat_ai_work: tokio::spawn(chat_ai.clone().work()),
             chat_ai,
             live,
@@ -305,6 +322,11 @@ impl Hub {
     /// The private databases of the people on this hub.
     pub fn private_homes(&self) -> &PrivateHomes {
         &self.databases.private_homes
+    }
+
+    /// Homes that are connected with this one.
+    pub fn homes(&self) -> &Homes {
+        &self.homes
     }
 
     pub fn calendars(&self) -> &Calendars {
@@ -329,6 +351,8 @@ impl Hub {
         self.message_work.abort();
         self.paper_work.abort();
         self.source_work.abort();
+        self.home_work.abort();
+        self.homes.stop().await;
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?.and(self.outside.await?);
         self.databases.close().await?;

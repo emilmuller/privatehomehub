@@ -32,7 +32,7 @@ impl TestHub {
 
     pub async fn start_with(change: impl FnOnce(&mut Config)) -> Self {
         let _ = tracing_subscriber::fmt()
-            .with_env_filter("warn,hub_server=info,hub_messenger=debug")
+            .with_env_filter("warn,hub_server=info,hub_messenger=debug,hub_homes=debug,hub_bridge=debug")
             .with_test_writer()
             .try_init();
         let folder = tempfile::tempdir().unwrap();
@@ -65,6 +65,8 @@ pub fn config(data: &Path, listen: &str) -> Config {
         data: Some(data.into()),
         listen: listen.parse().unwrap(),
         addresses: vec![],
+        relays: vec![],
+        homes_only_here: true,
         unlisted: false,
         apps_listen: "127.0.0.1:0".parse().unwrap(),
         apps_addresses: vec![],
