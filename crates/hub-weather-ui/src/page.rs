@@ -20,8 +20,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Icon, Link, Notice, PAGE_WIDTH, Picked, Place, StyledText, Tone, Toolbar, Vista, menu,
-    motion::Rise, page_width, progress_ring, region, screen, side, side_heading, side_item, side_item_with, side_title,
+    ActiveStyle, Button, Edge, Icon, Kind, Link, Notice, PAGE_WIDTH, Picked, Place, StyledText, Tone, Toolbar, Vista,
+    menu, motion::Rise, page_width, progress_ring, region, screen, side, side_heading, side_item, side_item_with,
+    side_title,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::json;
@@ -202,7 +203,7 @@ impl WeatherPage {
         let name = if spot.place.is_some() { format!("Weather in {}", spot.name) } else { "Weather".into() };
         let options = spot.place.as_ref().map_or_else(|| json!({}), |place| json!({ "place": place }));
         let details = CalendarDetails {
-            name: name.clone(),
+            name,
             description: String::new(),
             color: "#2F7FE0".into(),
             icon: Some("🌤".into()),
@@ -217,7 +218,7 @@ impl WeatherPage {
                 match answer {
                     Ok(made) => {
                         let back = move |session: Session| async move { session.delete_calendar(made.id).await };
-                        can_undo(format!("“{name}” is in the calendar now"), back, cx);
+                        can_undo(back, cx);
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
@@ -285,7 +286,8 @@ impl WeatherPage {
 
     fn toolbar(&self, spot: &Spot, all: &[Spot], has_list: bool, cx: &mut Context<Self>) -> Toolbar {
         let detail = spot.place.as_ref().or(HomeLocation::get(cx)).map(|place| place.address.clone());
-        let mut bar = Toolbar::new(spot.name.clone()).detail(detail.unwrap_or_default());
+        let detail = detail.filter(|detail| has_list && *detail != spot.name.as_ref()).unwrap_or_default();
+        let mut bar = Toolbar::new(spot.name.clone()).detail(detail);
         if has_list {
             bar = bar.inner();
         } else if all.len() > 1 {
@@ -297,7 +299,14 @@ impl WeatherPage {
                 let _ = this.update(cx, |this, cx| this.go(places.get(at).cloned().flatten(), cx));
             }));
         }
-        if spot.has_calendar || spot.forecast.is_none() {
+        if spot.has_calendar {
+            if !has_list {
+                return bar;
+            }
+            let button = Button::new("in-calendar", "In the calendar").kind(Kind::Subtle).icon(Icon::Calendar);
+            return bar.right(button.on_click(|_, _, cx| go_to("calendar", cx)));
+        }
+        if spot.forecast.is_none() {
             return bar;
         }
         let (this, spot) = (cx.entity().downgrade(), spot.clone());
