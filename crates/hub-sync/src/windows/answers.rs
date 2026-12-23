@@ -111,7 +111,7 @@ impl SyncFilter for Answers {
         let range = needed.start..needed.end.max(ahead).min(size);
         tracing::debug!(
             path = %request.path().display(),
-            by = ?request.process().map(|process| process.name()),
+            by = ?request.process().map(|process| process.path()),
             is_wished = info.explicit_hydration(),
             ?needed,
             ?more,

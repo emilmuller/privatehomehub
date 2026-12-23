@@ -38,7 +38,8 @@ use windows::{
             FILE_ATTRIBUTE_UNPINNED, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
             FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS,
             FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-            FILE_SHARE_READ, FileDispositionInfoEx, MOVE_FILE_FLAGS, MoveFileExW, SetFileInformationByHandle,
+            FILE_SHARE_READ, FILE_WRITE_DATA, FileDispositionInfoEx, MOVE_FILE_FLAGS, MoveFileExW,
+            SetFileInformationByHandle,
         },
     },
     core::HSTRING,
@@ -96,7 +97,7 @@ struct Label {
 
 impl Label {
     fn read(bytes: &[u8]) -> Option<Self> {
-        let (tag, size) = str::from_utf8(bytes).ok()?.split_once(' ')?;
+        let (tag, size) = str::from_utf8(bytes).ok()?.rsplit_once(' ')?;
         Some(Self { tag: tag.parse().ok()?, size: size.parse().ok()? })
     }
 
@@ -161,9 +162,16 @@ impl WindowsDisk {
 
     /// To change what Windows knows about it. Nobody else can write to a file in the meantime.
     fn hold(&self, path: &Path, is_dir: bool) -> io::Result<Placeholder> {
-        let options = Placeholder::options().write_access();
-        let options = if is_dir { options } else { options.exclusive() };
-        let held = options.open(path).map_err(plain)?;
+        let held = if is_dir {
+            Placeholder::options().write_access().open(path).map_err(plain)?
+        } else {
+            // Whoever may read a file makes Windows fetch all of it, even without reading anything.
+            let mut options = OpenOptions::new();
+            options.access_mode(FILE_READ_ATTRIBUTES.0 | FILE_WRITE_DATA.0);
+            options.share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0);
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
+            options.open(path)?.into()
+        };
         let key = as_file(&held, |file| Ok(scan::facts(file)?.key))?;
         lock(&self.known).remove(&key);
         Ok(held)
@@ -453,5 +461,19 @@ impl Disk for WindowsDisk {
             Err(error) => tracing::debug!(path, ?wish, %error, "a wish has to wait"),
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_come_back() {
+        for tag in ["files household", "item 0191f3b0-0000-7000-8000-000000000001"] {
+            let tag: Tag = tag.parse().unwrap();
+            let label = Label::read(&Label { tag, size: 12 }.write()).unwrap();
+            assert_eq!((label.tag, label.size), (tag, 12));
+        }
     }
 }
