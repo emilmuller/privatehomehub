@@ -159,6 +159,8 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **Where home is.** The owner says it once. It is kept in `home`, where the AI can read it, and `HomeLocation` has it for the app. To find an address, the hub asks Photon, which searches OpenStreetMap, and only while the owner is looking for it. If Photon doesn't answer, coordinates alone are enough.
 
+**The weather** in the picture is made up from the season, until the owner allows the hub to ask Open-Meteo. The hub then asks at most every 15 minutes, once for all apps, and only names the area in tenths of a degree, which are up to 11 km wide. Whether it may ask is kept in the vault, because the AI could change it in `home`. `HUB_WEATHER=rain cargo desktop` shows any weather without asking, see `hub-ui/src/house/weather.rs`.
+
 ## Finding the hub
 
 Apps find the hub on the network by themselves. It says that it is there with DNS-SD over multicast DNS (`_privatehomehub._tcp`), the way printers do, and mentions only its key, not the name of the family. `--unlisted` keeps it quiet, and a hub that only listens on its own computer says nothing.
@@ -281,7 +283,7 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 
 **What a device remembers** is one file, sealed as well. Letters and the keys that opened them are written together, because a key moves on with every letter. Everything a person does is written down first and sent by one loop (`Messenger::run`), so it works offline too.
 
-**Files** of a chat are sealed by the app in pieces of 1 MiB, with a key that travels inside the message. Each piece knows its number and whether it is the last, so none can be swapped or left out. The hub keeps them in `chat-files`, apart from everybody's own files, and only gives them to members. A message brings the shape of a picture and a tiny blur of it along, so that nothing jumps when the picture arrives.
+**Files** of a chat are sealed by the app in pieces of 1 MiB, with a key that travels inside the message. Each piece knows its number and whether it is the last, so none can be swapped or left out. The hub keeps them in the same store as everybody's own files, so they get the same backups and move along when the store does, but sealed with a key of their own (`chat-files`), and only gives them to members. A message brings the shape of a picture and a tiny blur of it along, so that nothing jumps when the picture arrives.
 
 **The AI in a chat** (`hub-chat-ai`) is a member with an account key and a device of its own, which run on the hub. Everybody sees it among the members and can send it away. Chats without it stay closed to the hub.
 

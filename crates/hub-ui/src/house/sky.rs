@@ -5,8 +5,8 @@ use std::f64::consts::{PI, TAU};
 use jiff::{Span, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 
-use super::climate::Climate;
-use crate::region;
+use super::{climate::Climate, weather::Weather};
+use crate::{region, style::Outside};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sky {
@@ -22,14 +22,22 @@ pub struct Sky {
     /// Whether the sun goes from right to left, as it does for whoever looks north to see it.
     pub leftward: bool,
     pub climate: Climate,
+    /// The real one, if the family wants to see it.
+    pub weather: Option<Weather>,
 }
 
 impl Sky {
-    /// The sky over a place. Without one, the time zone names a city, and that is close enough.
-    pub fn now(place: Option<Place>) -> Self {
-        Self::at(&ZonedDateTime::now(), place)
+    /// The sky over the home at this moment, with its weather.
+    pub(crate) fn now(outside: Outside) -> Self {
+        let Outside { place, weather } = outside;
+        let mut sky = Self::at(&ZonedDateTime::now(), place);
+        if let Some(snow) = weather.and_then(|weather| weather.snow_on_ground) {
+            sky.climate.snow = snow;
+        }
+        Self { weather, ..sky }
     }
 
+    /// The sky over a place on a fine day. Without a place, the time zone names a city, and that is close enough.
     pub fn at(moment: &ZonedDateTime, place: Option<Place>) -> Self {
         let place = place.unwrap_or_else(|| Place::of_time_zone(moment));
         let Sun { declination, solar } = Sun::over(place, moment);
@@ -56,6 +64,7 @@ impl Sky {
             moon_tilt: moon_angle.sin().atan2(latitude.tan()).to_degrees(),
             leftward: place.latitude < 0.0,
             climate: Climate::at(place, moment.month()),
+            weather: None,
         }
     }
 
@@ -112,13 +121,17 @@ impl Sky {
         }
     }
 
+    /// How much of the light the clouds keep away. 0 with a few of them, 1 when they are everywhere.
+    pub fn overcast(&self) -> f64 {
+        self.weather.map_or(0.0, |weather| smooth((weather.clouds - 0.35) / 0.6))
+    }
+
     /// 1 while the sun is close to the horizon.
     pub fn glow(&self) -> f64 {
         (1.0 - ((self.sun_altitude + 1.0) / 9.0).abs()).clamp(0.0, 1.0)
     }
 }
 
-/// A spot on earth, in degrees north and east.
 /// Where the sun is on its way across the year and the day.
 struct Sun {
     declination: f64,
@@ -143,6 +156,7 @@ impl Sun {
     }
 }
 
+/// A spot on earth, in degrees north and east.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Place {
     pub latitude: f64,

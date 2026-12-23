@@ -1,15 +1,10 @@
-use std::{
-    collections::{HashMap, HashSet},
-    rc::Rc,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, Context, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, Pixels, Role, ScrollEvent,
-    ScrollHandle, SharedString, Task, Window, div, point, px, size, white,
+    AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, Pixels, Role,
+    ScrollEvent, ScrollHandle, SharedString, Task, Window, div, point, px, size, white,
 };
 use hub_app::{Account, Loaded, Section, failure, on_change, online};
 use hub_client::{
@@ -21,6 +16,7 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
+    chosen::{Chosen, bar, each},
     cover::{follow, photo, shade},
     motion::{Rise, mix},
     pick,
@@ -88,9 +84,7 @@ pub struct Photos {
     row: usize,
     scroll: ScrollHandle,
     dragging_rail: bool,
-    chosen: HashSet<Uuid>,
-    /// Shift and a click choose everything from here.
-    anchor: Option<usize>,
+    chosen: Chosen,
     viewer: Option<Entity<Viewer>>,
     search: Entity<InputState>,
     searching: Option<Task<()>>,
@@ -129,8 +123,7 @@ impl Photos {
             row: 3,
             scroll: ScrollHandle::new(),
             dragging_rail: false,
-            chosen: HashSet::new(),
-            anchor: None,
+            chosen: Chosen::default(),
             viewer: None,
             search,
             searching: None,
@@ -198,7 +191,6 @@ impl Photos {
         self.showing = to;
         self.shown = None;
         self.chosen.clear();
-        self.anchor = None;
         self.arrived = Rise::now(260);
         self.scroll.set_offset(point(px(0.), px(0.)));
         self.refill(cx);
@@ -316,19 +308,7 @@ impl Photos {
 
     fn choose(&mut self, index: usize, range: bool, cx: &mut Context<Self>) {
         let Some(shown) = &self.shown else { return };
-        match self.anchor.filter(|_| range) {
-            Some(anchor) => {
-                let range = anchor.min(index)..=anchor.max(index).min(shown.len() - 1);
-                self.chosen.extend(shown[range].iter().map(|photo| photo.id));
-            }
-            None => {
-                let id = shown[index].id;
-                if !self.chosen.remove(&id) {
-                    self.chosen.insert(id);
-                }
-                self.anchor = Some(index);
-            }
-        }
+        self.chosen.choose(index, range, shown.iter().map(|photo| photo.id));
         cx.notify();
     }
 
@@ -418,7 +398,7 @@ impl Photos {
             "escape" if !self.chosen.is_empty() => self.chosen.clear(),
             "escape" if self.showing != Showing::Timeline => self.go(self.back(), window, cx),
             "a" if keys.modifiers.secondary(cx) && self.is_wall() => {
-                self.chosen = self.shown.iter().flat_map(|shown| shown.iter().map(|photo| photo.id)).collect();
+                self.chosen.choose_all(self.shown.iter().flat_map(|shown| shown.iter().map(|photo| photo.id)));
             }
             "delete" if !self.chosen.is_empty() => self.trash(cx),
             "+" | "=" if keys.modifiers.secondary(cx) => self.resize_rows(1, cx),
@@ -440,16 +420,10 @@ impl Photos {
     /// Does something with all chosen photos, then shows how things are now.
     fn with_chosen<F>(&mut self, cx: &mut Context<Self>, call: impl Fn(Session, Uuid) -> F + Send + 'static)
     where
-        F: Future<Output = Result<(), Error>> + Send,
+        F: Future<Output = Result<(), Error>> + Send + 'static,
     {
         let session = Account::session(cx);
-        let chosen: Vec<Uuid> = self.chosen.drain().collect();
-        let answer = online(cx, async move {
-            for id in chosen {
-                call(session.clone(), id).await?;
-            }
-            Ok(())
-        });
+        let answer = online(cx, each(session, self.chosen.take(), call));
         self.finish(answer, cx);
     }
 
@@ -777,12 +751,7 @@ impl Photos {
     }
 
     /// What can be done with the chosen photos.
-    fn actions(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let style = cx.style();
-        let up = crate::motion::spring("actions", f32::from(!self.chosen.is_empty()), window, cx);
-        if up < 0.01 {
-            return None;
-        }
+    fn actions(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let all_mine = self.shown.iter().flat_map(|shown| shown.iter()).filter(|p| self.chosen.contains(&p.id));
         let (private, shared): (Vec<_>, Vec<_>) = all_mine.partition(|photo| photo.space == Space::Private);
         let (to, words, icon) = if shared.is_empty() && !private.is_empty() {
@@ -820,43 +789,25 @@ impl Photos {
                 });
             },
         );
-        Some(
-            div().absolute().left_0().right_0().bottom(px(24. - 80. * (1. - up))).flex().justify_center().child(
-                div()
-                    .id("actions")
-                    .occlude()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .h(px(56.))
-                    .pl(px(20.))
-                    .pr(px(10.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(style.colors.card_border)
-                    .bg(style.colors.flyout)
-                    .shadow_xl()
-                    .child(div().text_strong(&style).pr(px(10.)).child(format!("{} chosen", self.chosen.len())))
-                    .child(into_album)
-                    .child(person)
-                    .child(
-                        Button::new("chosen-space", words)
-                            .icon(icon)
-                            .kind(Kind::Subtle)
-                            .on_click(cx.listener(move |this, _, _, cx| this.move_chosen(to, cx))),
-                    )
-                    .child(
-                        Button::icon_only("chosen-trash", Icon::Delete, "Move to the trash")
-                            .on_click(cx.listener(|this, _, _, cx| this.trash(cx))),
-                    )
-                    .child(Button::icon_only("chosen-none", Icon::Close, "Choose nothing").on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.chosen.clear();
-                            cx.notify();
-                        },
-                    ))),
-            ),
-        )
+        let space = Button::new("chosen-space", words)
+            .icon(icon)
+            .kind(Kind::Subtle)
+            .on_click(cx.listener(move |this, _, _, cx| this.move_chosen(to, cx)));
+        let trash = Button::icon_only("chosen-trash", Icon::Delete, "Move to the trash")
+            .on_click(cx.listener(|this, _, _, cx| this.trash(cx)));
+        let none = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.chosen.clear();
+            cx.notify();
+        });
+        let actions = |_: &mut Window, _: &mut App| {
+            vec![
+                into_album.into_any_element(),
+                person.into_any_element(),
+                space.into_any_element(),
+                trash.into_any_element(),
+            ]
+        };
+        bar(self.chosen.len(), actions, none, window, cx)
     }
 
     fn nothing(&self, cx: &mut Context<Self>) -> AnyElement {

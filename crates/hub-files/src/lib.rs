@@ -32,7 +32,6 @@ pub use access::Viewer;
 pub use drive::{AREA, outside_router};
 pub use error::{FilesError, Result};
 pub use routes::router;
-pub use upkeep::Inventory;
 
 /// Everything about files. Cheap to clone.
 #[derive(Clone)]

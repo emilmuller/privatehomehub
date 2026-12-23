@@ -8,7 +8,7 @@ use gpui_kit::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::house::{Place, Sky};
+use crate::house::{Place, Sky, Weather};
 
 /// Decides about the window buttons, the order of buttons in a dialog and the like. The look is the same everywhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,25 +44,50 @@ pub enum Appearance {
 
 impl Global for Appearance {}
 
-/// Where the home is, as soon as the app knows.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct HomePlace(pub Option<Place>);
+/// What is outside the home, as soon as the app knows.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Outside {
+    pub place: Option<Place>,
+    pub weather: Option<Weather>,
+}
 
-impl Global for HomePlace {}
+impl Global for Outside {}
+
+impl Outside {
+    pub fn get(cx: &App) -> Self {
+        *cx.global()
+    }
+}
 
 /// Something nice to know about the sky over the home, when there is anything to say.
 pub fn outlook(cx: &App) -> Option<String> {
-    Sky::outlook(&jiff::ZonedDateTime::now(), cx.global::<HomePlace>().0)
+    let Outside { place, weather } = Outside::get(cx);
+    let weather = weather.map(Weather::words);
+    let sun = Sky::outlook(&jiff::ZonedDateTime::now(), place);
+    let words: Vec<String> = weather.into_iter().chain(sun).collect();
+    (!words.is_empty()).then(|| words.join(" "))
 }
 
 /// Where the home is, if the app knows.
 pub fn home_place(cx: &App) -> Option<Place> {
-    cx.global::<HomePlace>().0
+    Outside::get(cx).place
 }
 
 /// Tells the sky where to be. Without this it goes by the time zone.
 pub fn set_place(place: Option<Place>, cx: &mut App) {
-    cx.set_global(HomePlace(place));
+    set_outside(Outside { place, ..Outside::get(cx) }, cx);
+}
+
+/// Tells the sky what the weather is. Without this it is fine, and in a cold winter it snows a little.
+pub fn set_weather(weather: Option<Weather>, cx: &mut App) {
+    set_outside(Outside { weather: Weather::pretended().or(weather), ..Outside::get(cx) }, cx);
+}
+
+/// Everything that is painted again costs something, so only when there is a difference.
+fn set_outside(outside: Outside, cx: &mut App) {
+    if outside != Outside::get(cx) {
+        cx.set_global(outside);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -194,7 +219,7 @@ pub(crate) fn init(cx: &mut App) {
         tracing::error!(%error, "the fonts of the app could not be loaded");
     }
     cx.set_global(Appearance::default());
-    cx.set_global(HomePlace::default());
+    cx.set_global(Outside { place: None, weather: Weather::pretended() });
     apply(cx.window_appearance(), cx);
 }
 
@@ -212,7 +237,7 @@ impl Style {
                 }
             }),
             cx.observe_global_in::<Appearance>(window, again),
-            cx.observe_global_in::<HomePlace>(window, again),
+            cx.observe_global_in::<Outside>(window, again),
         ]
     }
 
@@ -262,7 +287,7 @@ pub(crate) fn apply(system: WindowAppearance, cx: &mut App) {
         Appearance::Light => false,
         Appearance::Sky => {
             matches!(system, WindowAppearance::Dark | WindowAppearance::VibrantDark)
-                || Sky::now(cx.global::<HomePlace>().0).is_dark()
+                || Sky::now(Outside::get(cx)).is_dark()
         }
     };
     let style = Style::new(Platform::current(), dark, &cx.text_system().all_font_names());
@@ -457,7 +482,8 @@ pub trait StyledText: Styled + Sized {
     fn heading(self, style: &Style, size: Pixels) -> Self {
         self.font_family(style.display_font.clone())
             .text_size(size)
-            .line_height(size * 1.16)
+            // As high as the font is, or the lower part of a g goes missing where something is cut to fit.
+            .line_height(size * 1.24)
             .font_weight(if size < px(30.) { FontWeight::MEDIUM } else { FontWeight::NORMAL })
             .text_color(style.colors.text)
     }

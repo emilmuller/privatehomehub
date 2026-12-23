@@ -21,7 +21,7 @@ use hub_vault::{SignedInDevice, Vault};
 use hub_web::{ApiError, Area, Gate, add_nonce};
 use tower_http::trace::TraceLayer;
 
-use crate::{addresses, auth, live, manage, place};
+use crate::{addresses, auth, live, manage, place, weather};
 
 /// Everything a request handler can ask for.
 #[derive(Clone, FromRef)]
@@ -39,6 +39,7 @@ pub struct App {
     pub apps: Apps,
     pub live: Live,
     pub map: place::Map,
+    pub forecast: weather::Forecast,
     pub passwords: Arc<PasswordServer>,
     pub logins: Arc<auth::Logins>,
     pub about: Arc<About>,
@@ -96,6 +97,7 @@ pub fn router(app: App) -> Router {
         .merge(auth::router())
         .merge(manage::router())
         .merge(place::router())
+        .merge(weather::router())
         .merge(live::router())
         .merge(hub_backup::router())
         .merge(hub_apps::router())

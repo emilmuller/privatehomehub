@@ -2,6 +2,7 @@
 
 mod art;
 mod backups;
+mod chosen;
 mod cover;
 mod files;
 mod glance;

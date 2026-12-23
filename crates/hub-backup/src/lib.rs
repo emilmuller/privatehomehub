@@ -23,7 +23,7 @@ use std::{
 };
 
 use anyhow::{Context, ensure};
-use hub_blobs::{Catalogue, Error, Key, Store, cost};
+use hub_blobs::{Catalogue, Error, Inventory, Key, Ledger, Store, cost};
 use hub_files::Files;
 use hub_live::{Live, To};
 use hub_postgres::Snapshots;
@@ -40,7 +40,10 @@ use settings::{Settings, Target};
 pub struct Backups(Arc<Inner>);
 
 struct Inner {
+    /// Has the store with all files, and knows what is behind most of them.
     files: Files,
+    /// Who else keeps something there.
+    others: Vec<Box<dyn Ledger>>,
     /// `None` if the databases are in a PostgreSQL that somebody else takes care of.
     snapshots: Option<Snapshots>,
     /// Seals the snapshots and says what is in the bundles. On paper it is the recovery key.
@@ -59,13 +62,14 @@ impl Backups {
     pub fn open(
         data: PathBuf,
         files: Files,
+        others: Vec<Box<dyn Ledger>>,
         snapshots: Option<Snapshots>,
         key: Key,
         live: Live,
     ) -> anyhow::Result<Self> {
         let settings = Mutex::new(Settings::load(&data)?);
         let (wake, running) = Default::default();
-        Ok(Self(Arc::new(Inner { files, snapshots, key, data, settings, wake, running, live })))
+        Ok(Self(Arc::new(Inner { files, others, snapshots, key, data, settings, wake, running, live })))
     }
 
     fn settings(&self) -> MutexGuard<'_, Settings> {
@@ -96,8 +100,17 @@ impl Backups {
         self.0.wake.notify_one();
     }
 
+    /// Everything that somebody keeps in the store.
+    async fn inventory(&self) -> anyhow::Result<Inventory> {
+        let mut all = Ledger::inventory(&self.0.files).await.map_err(anyhow::Error::from_boxed)?;
+        for other in &self.0.others {
+            all = all.join(other.inventory().await.map_err(anyhow::Error::from_boxed)?);
+        }
+        Ok(all)
+    }
+
     pub async fn overview(&self) -> anyhow::Result<BackupOverview> {
-        let inventory = self.0.files.inventory().await?;
+        let inventory = self.inventory().await?;
         let settings = self.settings();
         Ok(BackupOverview {
             running: self.0.running.load(Relaxed),
@@ -164,7 +177,7 @@ impl Backups {
         let (bytes, files) = match bytes {
             Some(bytes) => (bytes, bytes / USUAL),
             None => {
-                let inventory = self.0.files.inventory().await?;
+                let inventory = self.inventory().await?;
                 (inventory.bytes, inventory.blobs.len() as u64)
             }
         };

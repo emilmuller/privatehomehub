@@ -17,6 +17,35 @@ impl Location {
     }
 }
 
+/// What the hub knows about the weather where the home is.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Outside {
+    /// Whether the owner lets the hub ask a weather service.
+    pub allowed: bool,
+    pub weather: Option<Weather>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Weather {
+    /// In degrees Celsius.
+    pub temperature: f64,
+    /// How much of the sky is covered, from 0 to 1.
+    pub clouds: f64,
+    /// From 0 to 1, where 1 is as heavy as it gets.
+    pub rain: f64,
+    /// From 0 to 1, where 1 is as heavy as it gets.
+    pub snow: f64,
+    pub fog: bool,
+    pub thunder: bool,
+    /// When the weather service knows.
+    pub snow_on_ground: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AllowWeather {
+    pub allowed: bool,
+}
+
 /// Another name for the whole hub.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewHubName {

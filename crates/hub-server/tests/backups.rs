@@ -7,9 +7,11 @@ use std::{path::Path, time::Duration};
 use common::{TestHub, family, refusal};
 use hub_client::{
     Session,
+    messenger::{ChatKind, View},
     protocol::{BackupOverview, Folder, NewBackup, NewFolder, PlaceConfig, ProblemCode, Space},
 };
 use hub_server::{Config, Hub};
+use uuid::Uuid;
 
 async fn finished(owner: &Session) -> BackupOverview {
     for _ in 0..300 {
@@ -32,7 +34,27 @@ fn blobs(folder: &Path) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
-#[tokio::test]
+/// A chat of these two, which the hub knows about.
+async fn chat(one: &Session, other: &Session, folder: &Path) -> Uuid {
+    let mut opened = Vec::new();
+    for session in [one, other] {
+        let chats = session.chats(folder).await.unwrap();
+        let (session, open) = (session.clone(), chats.clone());
+        tokio::spawn(async move { session.keep_up(&open).await });
+        opened.push(chats);
+    }
+    let other = opened[1].me().account;
+    let mut view = opened[0].view();
+    let known = |view: &View| view.contacts.iter().any(|it| it.account == other && it.identity.is_some());
+    view.wait_for(known).await.unwrap();
+    let chat = opened[0].start(ChatKind::Direct, "", "", &[other], false).unwrap();
+    opened[0].say(chat, "Look").unwrap();
+    let arrived = |view: &View| view.chat(chat).is_some_and(|it| it.messages.iter().any(|it| it.number.is_some()));
+    view.wait_for(arrived).await.unwrap();
+    chat
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_hub_survives_the_loss_of_its_computer() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
@@ -44,6 +66,10 @@ async fn a_hub_survives_the_loss_of_its_computer() {
         files.push(anna.upload(&path, space, None, |_| ()).await.unwrap());
     }
 
+    let chat = chat(&anna, &emil, device.path()).await;
+    let sent = anna.send_chat_bytes(chat, "a photo for you".into()).await.unwrap();
+    let regretted = anna.send_chat_bytes(chat, "a silly photo".into()).await.unwrap();
+
     let disk = tempfile::tempdir().unwrap();
     let place = |path: &Path| PlaceConfig::Folder(Folder { path: path.into() });
     let new = |path: &Path| NewBackup { name: "Second disk".into(), place: place(path) };
@@ -52,7 +78,7 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     assert!(emil.add_backup(&new(&hub.folder.path().join("files"))).await.is_err());
     let backup = emil.add_backup(&new(disk.path())).await.unwrap();
     let overview = finished(&emil).await;
-    assert_eq!((overview.files, overview.lost, overview.backups[0].state.files), (3, 0, 3));
+    assert_eq!((overview.files, overview.lost, overview.backups[0].state.files), (5, 0, 5));
     assert_eq!(overview.backups[0].state.problem, None);
     assert!(overview.backups[0].state.databases_at.is_some());
     let names = emil.backup_offers(None).await.unwrap();
@@ -63,15 +89,16 @@ async fn a_hub_survives_the_loss_of_its_computer() {
 
     // A file that vanishes at home comes back. One that was deleted on purpose also leaves the backup.
     let here = blobs(&hub.folder.path().join("files/blobs"));
-    assert_eq!(here.len(), 3);
+    assert_eq!(here.len(), 5);
     std::fs::remove_file(&here[0]).unwrap();
     anna.move_to_trash(files[2].id).await.unwrap();
     anna.erase(files[2].id).await.unwrap();
+    anna.take_back_chat_file(chat, regretted.id).await.unwrap();
     emil.run_backups().await.unwrap();
     let overview = finished(&emil).await;
-    assert_eq!((overview.files, overview.lost, overview.backups[0].state.files), (2, 0, 2));
-    assert_eq!(blobs(&hub.folder.path().join("files/blobs")).len(), 2);
-    assert_eq!(blobs(&disk.path().join("blobs")).len(), 2);
+    assert_eq!((overview.files, overview.lost, overview.backups[0].state.files), (3, 0, 3));
+    assert_eq!(blobs(&hub.folder.path().join("files/blobs")).len(), 3);
+    assert_eq!(blobs(&disk.path().join("blobs")).len(), 3);
 
     // An empty folder in place of the disk is not a disk that has lost everything.
     let away = tempfile::tempdir().unwrap();
@@ -107,11 +134,12 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     assert_eq!(running.key, hub_key);
     let anna = Session::restore(saved).await.unwrap();
     let overview = finished(&emil).await;
-    assert_eq!((overview.files, overview.lost), (2, 0));
+    assert_eq!((overview.files, overview.lost), (3, 0));
     assert_eq!(overview.backups[0].id, backup.id);
     assert_eq!(overview.backups[0].state.problem, None);
     let content = anna.content(files[1].id, 0..u64::MAX).await.unwrap();
     assert_eq!(content, "content 1 ".repeat(50_000).as_bytes());
+    assert_eq!(anna.chat_file(chat, &sent).await.unwrap(), b"a photo for you");
     let folder = NewFolder { space: Space::Private, parent: None, name: "New".into() };
     anna.create_folder(&folder).await.unwrap();
     running.stop().await.unwrap();

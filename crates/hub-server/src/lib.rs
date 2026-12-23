@@ -13,6 +13,7 @@ mod place;
 mod run;
 mod secrets;
 mod throttle;
+mod weather;
 
 use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
@@ -133,14 +134,7 @@ impl Hub {
             databases.vault.clone(),
             databases.home.clone(),
             live.clone(),
-            hub_messages::Files {
-                store: Store::open(
-                    &PlaceConfig::Folder(Folder { path: data.join("chat-files") }),
-                    data.join("uploads"),
-                )
-                .await?,
-                key: secrets.chat_files_key()?,
-            },
+            hub_messages::Files { store: files.store().clone(), key: secrets.chat_files_key()? },
         )
         .await?;
         let chat_ai = ChatAi::open(
@@ -154,7 +148,14 @@ impl Hub {
         )
         .await?;
         let accounts = databases.vault.owners().await?;
-        let backups = Backups::open(data, files.clone(), databases.snapshots(), secrets.backup_key()?, live.clone())?;
+        let backups = Backups::open(
+            data,
+            files.clone(),
+            vec![Box::new(messages.clone())],
+            databases.snapshots(),
+            secrets.backup_key()?,
+            live.clone(),
+        )?;
 
         let internet = Internet::new(!config.allow_local_web)?;
         let calendars = Calendars::new(databases.home.clone(), databases.private_homes.clone(), internet);
@@ -173,6 +174,7 @@ impl Hub {
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
             live: live.clone(),
             map: place::Map::new()?,
+            forecast: weather::Forecast::new()?,
             passwords: Arc::new(passwords),
             logins: Arc::default(),
             about,

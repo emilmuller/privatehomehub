@@ -107,13 +107,22 @@ impl Painter {
             None => (SKIES[SKIES.len() - 1], SKIES[SKIES.len() - 1]),
         };
         let t = if from.0 == to.0 { 0.0 } else { (sky.sun_altitude - from.0) / (to.0 - from.0) };
-        let air = std::array::from_fn(|i| from.1[i].mix(to.1[i], t));
+        let light = from.2.mix(to.2, t);
+        // Under clouds the colours go, and at night there is little to lose.
+        let overcast = sky.overcast();
+        let dull = overcast * (0.8 - 0.35 * sky.darkness());
+        // Clouds full of snow are bright.
+        let snowing = sky.weather.map_or(0.0, |weather| weather.snow);
+        let clouds =
+            [0x8a9bb2, 0xa9b7c8, 0xd3dce5].map(|color| hex(color).mix(hex(0xf1f5fb), 0.45 * snowing).under(light));
+        let air = std::array::from_fn(|i| from.1[i].mix(to.1[i], t).mix(clouds[i], dull));
+        let light = light.mix(light.under(hex(0xd3dbe6).mix(hex(0xf4f7fc), snowing)), overcast);
         let svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">"#,
             w = frame.width,
             h = frame.height
         );
-        Self { sky: *sky, frame: *frame, air, light: from.2.mix(to.2, t), svg }
+        Self { sky: *sky, frame: *frame, air, light, svg }
     }
 
     fn ground(&self) -> f64 {
@@ -146,7 +155,9 @@ impl Painter {
         self.definitions();
         self.heavens();
         self.landscape();
+        self.fog(0.9);
         self.house();
+        self.fog(0.3);
         self.foreground();
         self.svg.push_str("</svg>");
         self.svg
@@ -194,7 +205,8 @@ impl Painter {
         let shore = self.shore();
         self.add(format_args!(r#"<rect width="{width}" height="{height}" fill="url(#sky)"/>"#));
 
-        let dark = smooth((self.sky.darkness() - 0.35) / 0.65);
+        let bright = 1.0 - self.sky.overcast();
+        let dark = smooth((self.sky.darkness() - 0.35) / 0.65) * bright;
         if dark > 0.0 {
             let stars = (width * height / 3600.0) as u32;
             for i in 0..stars {
@@ -227,7 +239,8 @@ impl Painter {
             };
             let reach = size * (9.0 + 7.0 * self.sky.glow());
             self.add(format_args!(
-                r##"<circle cx="{x:.1}" cy="{y:.1}" r="{reach:.1}" fill="url(#glow)"/><circle cx="{x:.1}" cy="{y:.1}" r="{size:.1}" fill="#fff6dc"/>"##
+                r##"<circle cx="{x:.1}" cy="{y:.1}" r="{reach:.1}" fill="url(#glow)" opacity="{through:.2}"/><circle cx="{x:.1}" cy="{y:.1}" r="{size:.1}" fill="#fff6dc" opacity="{bright:.2}"/>"##,
+                through = 0.25 + 0.75 * bright,
             ));
         }
         if self.sky.sun_altitude < -5.0 {
@@ -237,13 +250,53 @@ impl Painter {
             let whole = self.air[0].mix(hex(0xb9c8ee), 0.16);
             let (tilt, lit) = (self.sky.moon_tilt, moon_path(self.sky.moon_phase, r));
             self.add(format_args!(
-                r##"<g transform="translate({across:.1} {y:.1}) rotate({tilt:.0})"><circle r="{halo:.1}" fill="url(#moonlight)" opacity="{glow:.2}"/><circle r="{r:.1}" fill="{whole}"/><path d="{lit}" fill="#f5f3e6"/></g>"##,
+                r##"<g transform="translate({across:.1} {y:.1}) rotate({tilt:.0})"><circle r="{halo:.1}" fill="url(#moonlight)" opacity="{glow:.2}"/><g opacity="{bright:.2}"><circle r="{r:.1}" fill="{whole}"/><path d="{lit}" fill="#f5f3e6"/></g></g>"##,
                 halo = r * 7.0,
                 glow = 0.25 + 0.75 * brightness,
             ));
         }
 
-        // Thin bands of cloud that catch the light of a low sun.
+        match self.sky.weather {
+            Some(weather) => self.clouds(weather.clouds),
+            None => self.wisps(),
+        }
+    }
+
+    /// Clouds the way they are drawn in a picture book: round on top, and melting away below.
+    fn clouds(&mut self, share: f64) {
+        let Frame { width, .. } = self.frame;
+        let (shore, scale) = (self.shore(), self.scale());
+        let high = self.air[1].mix(self.lit(0xffffff), 0.62 - 0.3 * self.sky.overcast());
+        let low = self.air[1].mix(self.air[2], 0.6);
+        self.add(format_args!(
+            r#"<defs><linearGradient id="cloud" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{high}"/><stop offset=".45" stop-color="{high}" stop-opacity=".75"/><stop offset="1" stop-color="{low}" stop-opacity="0"/></linearGradient></defs>"#
+        ));
+        // The first ones are far away: small, low and pale.
+        let count = (share * 15.0).round() as u32;
+        for i in 0..count {
+            let near = f64::from(i) / 14.0;
+            let long = (150.0 + 210.0 * near) * (0.8 + 0.5 * random(i, 61)) * scale;
+            // Spread evenly, with a little disorder.
+            let x = (f64::from(i) * 0.382 + 0.55 + 0.08 * random(i, 62)).fract() * (width + long) - long * 0.5;
+            let y = shore * (0.66 - 0.56 * near + 0.1 * random(i, 63));
+            let puffs = 5 + i % 3;
+            let shape: String = (0..puffs)
+                .map(|puff| {
+                    let along = (f64::from(puff) + 0.5) / f64::from(puffs) - 0.5;
+                    let middle = 1.0 - (along * 2.0).powi(2);
+                    let r = long * (0.07 + 0.1 * middle + 0.035 * random(i * 8 + puff, 64));
+                    blob(x + along * long, y - r * 0.55, r * 1.25, r)
+                })
+                .collect();
+            let opacity = 0.5 + 0.35 * near;
+            self.add(format_args!(r#"<path d="{shape}" fill="url(#cloud)" opacity="{opacity:.2}"/>"#));
+        }
+    }
+
+    /// Thin bands of cloud that catch the light of a low sun.
+    fn wisps(&mut self) {
+        let Frame { width, .. } = self.frame;
+        let shore = self.shore();
         let cloud = self.air[2].mix(hex(0xffffff), 0.35 * (1.0 - self.sky.darkness()));
         for i in 0..5 {
             let x = random(i, 11) * width;
@@ -258,6 +311,21 @@ impl Painter {
                 short = length * 0.5,
             ));
         }
+    }
+
+    /// Hides what is far away, and lies on the ground.
+    fn fog(&mut self, thick: f64) {
+        if !self.sky.weather.is_some_and(|weather| weather.fog) {
+            return;
+        }
+        let Frame { width, height, .. } = self.frame;
+        let color = self.air[2].mix(self.air[1], 0.3);
+        let (id, top) = ((thick * 10.0) as u32, self.shore() - 190.0 * self.scale());
+        self.add(format_args!(
+            r#"<defs><linearGradient id="fog{id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{color}" stop-opacity="0"/><stop offset=".4" stop-color="{color}" stop-opacity="{thick}"/><stop offset=".62" stop-color="{color}" stop-opacity="{less:.2}"/><stop offset="1" stop-color="{color}" stop-opacity="0"/></linearGradient></defs><rect x="0" y="{top:.1}" width="{width}" height="{deep:.1}" fill="url(#fog{id})"/>"#,
+            less = thick * 0.6,
+            deep = height - top,
+        ));
     }
 
     fn landscape(&mut self) {

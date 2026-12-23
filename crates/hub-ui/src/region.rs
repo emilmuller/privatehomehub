@@ -29,6 +29,14 @@ pub fn region() -> &'static Region {
 }
 
 impl Region {
+    /// Such as `−3°`. Some countries count in Fahrenheit.
+    pub fn temperature(&self, celsius: f64) -> String {
+        const FAHRENHEIT: [&str; 11] = ["AS", "BS", "BZ", "FM", "GU", "KY", "LR", "MH", "PR", "PW", "US"];
+        let in_fahrenheit = self.country.as_deref().is_some_and(|country| FAHRENHEIT.contains(&country));
+        let degrees = if in_fahrenheit { celsius * 1.8 + 32.0 } else { celsius }.round() as i32;
+        format!("{}{}°", if degrees < 0 { "−" } else { "" }, degrees.abs())
+    }
+
     /// Such as `17:00`, or `5 pm`.
     pub fn time(&self, time: Time) -> String {
         let format = match (self.clock_24, time.minute()) {
