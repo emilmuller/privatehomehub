@@ -15,6 +15,7 @@ mod routes;
 mod search;
 mod settings;
 mod show;
+mod spending;
 mod tidy;
 mod timer;
 mod tools;
@@ -33,6 +34,7 @@ use std::{
     },
 };
 
+use hub_ai::{Model, Piece, Reply, Request};
 use hub_browser::Browsers;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_postgres::AccountDatabases;
@@ -42,6 +44,7 @@ use uuid::Uuid;
 use account::{Account, Space, WorksFor, lock};
 use books::Books;
 use settings::Settings;
+use spending::Spending;
 use tools::Web;
 
 /// What the harness needs from the hub.
@@ -61,7 +64,7 @@ pub struct Setup {
 /// What the work for all accounts has in common.
 pub struct Shared {
     settings: Settings,
-    ai: hub_ai::Client,
+    spending: Spending,
     web: Web,
     browsers: Browsers,
     home: Space,
@@ -69,6 +72,16 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// Asks a model, within the limit of the owner.
+    async fn reply(
+        &self,
+        model: &Model,
+        request: &Request<'_>,
+        on_piece: impl FnMut(Piece) + Send,
+    ) -> hub_ai::Result<Reply> {
+        self.spending.reply(self.settings.monthly_limit(), model, request, on_piece).await
+    }
+
     fn is_stopping(&self) -> bool {
         self.stopping.load(Ordering::SeqCst)
     }
@@ -92,8 +105,8 @@ struct Inner {
 impl Agents {
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
         let shared = Shared {
+            spending: Spending::open(setup.settings_file.with_file_name("ai-spending.json")),
             settings: Settings::open(setup.settings_file)?,
-            ai: hub_ai::Client::default(),
             web: Web::new(setup.only_public_web)?,
             browsers: Browsers::new(setup.browser_folder, setup.only_public_web),
             home: Space { home: setup.home, restore_points: setup.restore_points },

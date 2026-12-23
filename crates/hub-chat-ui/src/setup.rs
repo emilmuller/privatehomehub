@@ -8,7 +8,7 @@ use hub_client::{
     Error,
     protocol::{
         ProblemCode, Role,
-        ai::{AiOffer, AiProtocol, AiProvider, AiSettings},
+        ai::{AiOffer, AiProtocol, AiProvider, AiSettings, AiSpending},
     },
 };
 use hub_ui::{
@@ -78,8 +78,12 @@ const ROOMS: [u32; 5] = [16_000, 32_000, 64_000, 128_000, 256_000];
 const ALLOWANCES: [(u64, &str); 4] =
     [(0, "Nothing"), (500_000, "A little"), (2_000_000, "A fair amount"), (10_000_000, "A lot")];
 
+/// How many dollars the AI may cost in a month.
+const LIMITS: [Option<u32>; 7] = [Some(5), Some(10), Some(20), Some(50), Some(100), Some(200), None];
+
 pub struct Setup {
     settings: Loaded<AiSettings>,
+    spending: Loaded<AiSpending>,
     /// Programs on the hub that run a model.
     at_home: Vec<AiProvider>,
     adding: Option<Adding>,
@@ -128,7 +132,8 @@ impl Setup {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         if cx.global::<Account>().me.role == Role::Owner {
             let ai = Account::session(cx).ai();
-            let look = ai.clone();
+            let (look, costs) = (ai.clone(), ai.clone());
+            Loaded::fetch(cx, |this: &mut Self| &mut this.spending, async move { costs.spending().await });
             Loaded::fetch(cx, |this: &mut Self| &mut this.settings, async move { ai.settings().await });
             let found = online(cx, async move { look.at_home().await });
             cx.spawn(async move |this, cx| {
@@ -141,7 +146,14 @@ impl Setup {
             })
             .detach();
         }
-        Self { settings: Loaded::Loading, at_home: Vec::new(), adding: None, is_saving: false, problem: None }
+        Self {
+            settings: Loaded::Loading,
+            spending: Loaded::Loading,
+            at_home: Vec::new(),
+            adding: None,
+            is_saving: false,
+            problem: None,
+        }
     }
 
     fn add(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
@@ -514,6 +526,70 @@ impl Setup {
         Card::new().flush().children(rows)
     }
 
+    /// What it has cost, and how much it may. Nothing to see when all models run at home.
+    fn limit(&self, settings: &AiSettings, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let costs = |provider: &AiProvider| provider.address.is_none() || provider.has_key;
+        if !settings.providers.iter().any(costs) {
+            return None;
+        }
+        let style = cx.style();
+        let c = &style.colors;
+        let spent = self.spending.ready().map_or(0., |spending| spending.dollars);
+        let limit = settings.monthly_dollars;
+        let part = limit.filter(|limit| *limit > 0).map(|limit| (spent / f64::from(limit)).clamp(0., 1.) as f32);
+        let is_low = part.is_some_and(|part| part > 0.8);
+        let words = match limit {
+            _ if spent >= limit.map_or(f64::MAX, f64::from) => {
+                "The limit is reached. The AI rests until next month, or until you raise it."
+            }
+            Some(_) => "For everybody at home together. When the limit is reached, the AI rests until next month.",
+            None => "For everybody at home together. Without a limit, only your account with the provider stops it.",
+        };
+        // A limit from elsewhere, such as a file, that is not one of the usual ones.
+        let mut limits = LIMITS.to_vec();
+        if !limits.contains(&limit) {
+            limits.insert(0, limit);
+        }
+        let selected = limits.iter().position(|other| *other == limit);
+        let names = limits.iter().map(|limit| match limit {
+            Some(dollars) => format!("${dollars} a month").into(),
+            None => "No limit".into(),
+        });
+        let this = cx.weak_entity();
+        let choice = Choice::new("limit", names.collect(), selected).width(px(190.)).on_pick(move |index, _, cx| {
+            let limit = limits[index];
+            let _ = this.update(cx, |this, cx| this.change(|settings| settings.monthly_dollars = limit, cx));
+        });
+        let bar = part.map(|part| {
+            div().h(px(6.)).w_full().rounded_full().bg(c.control).child(
+                div().h_full().w(gpui_kit::relative(part.max(0.02))).rounded_full().bg(if is_low {
+                    c.caution
+                } else {
+                    c.accent
+                }),
+            )
+        });
+        let card = Card::new().child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(24.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(6.))
+                        .child(div().text_strong(&style).child(format!("About ${spent:.2} this month")))
+                        .children(bar)
+                        .child(div().text_caption(&style).child(words)),
+                )
+                .child(choice),
+        );
+        Some(card)
+    }
+
     fn allowance(&self, settings: &AiSettings, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let now = settings.daily_tokens.unwrap_or_default();
@@ -533,8 +609,8 @@ impl Setup {
                         .gap(px(2.))
                         .child(div().text_strong(&style).child("How much it may do on its own"))
                         .child(div().text_caption(&style).child(
-                            "For each person and day, such as watching something for you. Talking to it is never cut \
-                             off.",
+                            "For each person and day, such as watching something for you. Talking to it does not \
+                             count.",
                         )),
                 )
                 .child(
@@ -612,6 +688,7 @@ impl Render for Setup {
                     )
                     .children(self.problem.clone().map(|problem| Notice::new(Tone::Critical, problem)))
                     .child(self.models(settings, cx))
+                    .children(self.limit(settings, cx))
                     .child(self.allowance(settings, cx))
                     .child(div().pt(px(16.)).text_subtitle(&style).child("Add another one"))
                     .child(self.sources(0, cx)),

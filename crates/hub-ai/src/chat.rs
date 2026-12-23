@@ -34,6 +34,7 @@ pub async fn reply(
                 input: numbers["prompt_tokens"].as_u64().unwrap_or_default(),
                 cached: numbers["prompt_tokens_details"]["cached_tokens"].as_u64().unwrap_or_default(),
                 output: numbers["completion_tokens"].as_u64().unwrap_or_default(),
+                ..Usage::default()
             };
         }
         let choice = &event["choices"][0];

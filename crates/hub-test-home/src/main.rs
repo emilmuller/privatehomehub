@@ -11,6 +11,7 @@ mod family;
 mod files;
 mod photos;
 mod pretend_ai;
+mod real_ai;
 
 use std::{fs, net::SocketAddr, path::Path};
 
@@ -30,6 +31,8 @@ struct Arguments {
     /// Start again with a new home. The hub stays the same one for the apps that know it.
     #[arg(long)]
     fresh: bool,
+    #[command(flatten)]
+    ai: real_ai::RealAi,
 }
 
 /// Marks a folder as one that may be emptied.
@@ -46,7 +49,7 @@ async fn main() -> anyhow::Result<()> {
         .with_target(false)
         .with_writer(std::io::stderr)
         .init();
-    let Arguments { mut config, fresh } = Arguments::parse();
+    let Arguments { mut config, fresh, ai } = Arguments::parse();
     if config.data.is_none() {
         config.data =
             Some(dirs::data_local_dir().context("please set --data")?.join("PrivateHomeHub").join("test-home"));
@@ -65,7 +68,10 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("A family moves in");
         let family = Family::move_in(link).await?;
         fill(&family, &data).await?;
+        ai.take_over(&family.bob).await?;
         family.leave().await?;
+    } else if ai.is_wanted() {
+        tracing::warn!("The family lives here already, so the key is not read. Use --fresh for that");
     }
     chats::stay(hub.address, &data).await?;
     tracing::info!(

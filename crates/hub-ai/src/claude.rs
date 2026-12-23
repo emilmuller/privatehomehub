@@ -138,6 +138,7 @@ fn finished(model: &Model, mut message: Value) -> Reply {
             input: number("input_tokens") + cached + number("cache_creation_input_tokens"),
             cached,
             output: number("output_tokens"),
+            searches: message["usage"]["server_tool_use"]["web_search_requests"].as_u64().unwrap_or_default(),
         },
         original: Some(Original { protocol: Protocol::Claude, model: model.name.clone(), content }),
     }

@@ -1,0 +1,125 @@
+//! What the AI costs, for everybody at home together, and the limit that the owner sets.
+//!
+//! Every request to a model goes through [`Spending::reply`], so that nothing can be spent that is not counted. The
+//! amounts are worked out from the tokens, because providers do not say what an answer cost.
+
+use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
+
+use hub_ai::{Client, Error, Model, Piece, Reply, Request, Usage, cost};
+use hub_protocol::ai::AiSpending;
+use jiff::ZonedDateTime;
+
+use crate::{account::lock, context, settings::write_file};
+
+pub struct Spending {
+    client: Client,
+    /// Next to the settings, so that it is there as long as the keys are.
+    file: PathBuf,
+    now: Mutex<AiSpending>,
+}
+
+impl Spending {
+    pub fn open(file: PathBuf) -> Self {
+        // Without the file, which is the case in the first month, everything begins at zero.
+        let now = std::fs::read(&file).ok().and_then(|json| serde_json::from_slice(&json).ok()).unwrap_or_default();
+        Self { client: Client::default(), file, now: Mutex::new(now) }
+    }
+
+    /// For everything that costs nothing or next to nothing.
+    pub fn client(&self) -> &Client {
+        &self.client
+    }
+
+    pub fn this_month(&self) -> AiSpending {
+        let mut now = lock(&self.now);
+        begin_month(&mut now);
+        now.clone()
+    }
+
+    /// Whether there is anything left of the limit. An answer that has begun is finished, so a little more than the
+    /// limit can be spent.
+    pub fn has_room(&self, model: &Model, limit: Option<u32>) -> bool {
+        // What costs nothing goes on.
+        let is_free = hub_ai::Price::of(model).is_none();
+        is_free || limit.is_none_or(|limit| self.this_month().dollars < f64::from(limit))
+    }
+
+    /// Asks a model, and counts what it costs, also when nobody waits for the end of the answer.
+    pub async fn reply(
+        &self,
+        limit: Option<u32>,
+        model: &Model,
+        request: &Request<'_>,
+        mut on_piece: impl FnMut(Piece) + Send,
+    ) -> hub_ai::Result<Reply> {
+        if !self.has_room(model, limit) {
+            return Err(Error::LimitReached);
+        }
+        let mut open = Open { spending: self, model, usage: Usage::default() };
+        let mut has_begun = false;
+        let reply = self
+            .client
+            .reply(model, request, |piece| {
+                if !has_begun {
+                    has_begun = true;
+                    open.usage = asked(request);
+                }
+                if let Piece::Thinking(text) | Piece::Text(text) = &piece {
+                    open.usage.output += context::tokens(text) as u64;
+                }
+                on_piece(piece);
+            })
+            .await;
+        if let Ok(reply) = &reply
+            && reply.usage != Usage::default()
+        {
+            open.usage = reply.usage;
+        }
+        reply
+    }
+
+    fn add(&self, model: &Model, usage: Usage) {
+        let dollars = cost(model, usage);
+        if dollars <= 0. {
+            return;
+        }
+        let mut now = lock(&self.now);
+        begin_month(&mut now);
+        now.dollars += dollars;
+        *now.models.entry(model.name.clone()).or_default() += dollars;
+        let written =
+            serde_json::to_vec_pretty(&*now).map_err(Into::into).and_then(|json| write_file(&self.file, &json));
+        if let Err(error) = written {
+            tracing::error!("What the AI costs could not be written down: {error}");
+        }
+    }
+}
+
+/// An answer that is being written. Counts when it ends, however that happens.
+struct Open<'a> {
+    spending: &'a Spending,
+    model: &'a Model,
+    usage: Usage,
+}
+
+impl Drop for Open<'_> {
+    fn drop(&mut self) {
+        self.spending.add(self.model, self.usage);
+    }
+}
+
+/// What the model reads for this request, as far as it can be known before the end. The provider remembers everything
+/// but the last message.
+fn asked(request: &Request<'_>) -> Usage {
+    let messages: Vec<u64> = request.messages.iter().map(|message| context::message_tokens(message) as u64).collect();
+    let tools = request.tools.iter().map(|tool| context::tokens(&tool.description) + tool.input.to_string().len() / 4);
+    let input = (context::tokens(request.system) + tools.sum::<usize>()) as u64 + messages.iter().sum::<u64>();
+    Usage { input, cached: input - messages.last().copied().unwrap_or(input), ..Usage::default() }
+}
+
+fn begin_month(now: &mut AiSpending) {
+    let month = ZonedDateTime::now().strftime("%Y-%m").to_string();
+    if now.month != month {
+        *now = AiSpending { month, dollars: 0., models: BTreeMap::new() };
+    }
+}

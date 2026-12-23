@@ -42,7 +42,7 @@ impl Job for LookAtAgenda {
     type Input = AgendaInput;
     const NAME: &'static str = "agenda";
     const ABOUT: &'static str = "Shows what is on in the calendar between two days: every occurrence of what repeats, \
-        birthdays, public holidays, moon phases and what comes from calendars on the internet. Use it for every \
+        birthdays, public holidays, moon phases and what comes from calendars on the internet. Use it instead of SQL for every \
         question about what happens when or who has time, and to check events you wrote. The table events alone only \
         has the first day of what repeats.";
 

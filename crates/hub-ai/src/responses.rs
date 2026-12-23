@@ -90,6 +90,7 @@ fn finished(model: &Model, response: &Value, items: Vec<Value>) -> Result<Reply>
             input: usage["input_tokens"].as_u64().unwrap_or_default(),
             cached: usage["input_tokens_details"]["cached_tokens"].as_u64().unwrap_or_default(),
             output: usage["output_tokens"].as_u64().unwrap_or_default(),
+            ..Usage::default()
         },
         original: Some(Original { protocol: Protocol::OpenAi, model: model.name.clone(), content: items }),
     })

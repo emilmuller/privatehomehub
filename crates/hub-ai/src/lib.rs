@@ -10,10 +10,12 @@ mod claude;
 mod embed;
 mod error;
 mod http;
+mod price;
 mod responses;
 mod types;
 
 pub use error::Error;
+pub use price::{Price, cost};
 pub use types::*;
 
 pub type Result<T> = std::result::Result<T, Error>;

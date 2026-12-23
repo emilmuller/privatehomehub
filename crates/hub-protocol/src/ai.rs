@@ -4,6 +4,8 @@
 
 pub mod computer;
 
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -34,6 +36,19 @@ pub struct AiSettings {
     /// How many tokens the AI may use per person and day for work it does on its own. Conversations with a person are
     /// never cut off.
     pub daily_tokens: Option<u64>,
+    /// How many dollars the AI may cost in a month, for everybody together. No limit when empty.
+    pub monthly_dollars: Option<u32>,
+}
+
+/// What the AI has cost since the beginning of the month.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiSpending {
+    /// Such as `2026-12`.
+    pub month: String,
+    pub dollars: f64,
+    /// By the provider's name for the model.
+    pub models: BTreeMap<String, f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

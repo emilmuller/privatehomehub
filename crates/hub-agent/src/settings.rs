@@ -1,7 +1,7 @@
 use std::{
     collections::HashSet,
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, RwLock},
 };
 
@@ -70,18 +70,7 @@ impl Settings {
     }
 
     fn write(&self, settings: &AiSettings) -> std::io::Result<()> {
-        // Written under another name first, so a power cut cannot leave half a file behind.
-        let new = self.file.with_extension("new");
-        let _ = std::fs::remove_file(&new);
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(&new)?;
-        file.write_all(&serde_json::to_vec_pretty(settings)?)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&new, &self.file)
+        write_file(&self.file, &serde_json::to_vec_pretty(settings)?)
     }
 
     /// The model with this name, or the default one.
@@ -103,9 +92,30 @@ impl Settings {
         Some((endpoint(provider), embeddings.model.clone()))
     }
 
+    /// In dollars.
+    pub fn monthly_limit(&self) -> Option<u32> {
+        self.get().monthly_dollars
+    }
+
     pub fn daily_tokens(&self) -> u64 {
         self.get().daily_tokens.unwrap_or(DAILY_TOKENS)
     }
+}
+
+/// Replaces a file that only the hub may read.
+pub fn write_file(file: &Path, content: &[u8]) -> std::io::Result<()> {
+    // Written under another name first, so a power cut cannot leave half a file behind.
+    let new = file.with_extension("new");
+    let _ = std::fs::remove_file(&new);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut open = options.open(&new)?;
+    open.write_all(content)?;
+    open.sync_all()?;
+    drop(open);
+    std::fs::rename(&new, file)
 }
 
 fn resolve(settings: &AiSettings, model: &AiModel) -> Option<Model> {

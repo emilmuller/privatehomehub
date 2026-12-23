@@ -11,6 +11,7 @@ use hub_protocol::{
 use jiff::Timestamp;
 
 use crate::{
+    Shared,
     account::{Account, Space, WorksFor},
     books::{Body, Entry, Talk, text_of},
     clock,
@@ -68,7 +69,7 @@ want to keep track of something new, create what it needs. Describe tables and c
 
 # Privacy
 You know nothing that somebody told their own AI, and you cannot look it up. If you miss something for that reason, \
-say so in a few words. If a step needs permission, the hub asks the chat by itself when you make the call.";
+say so in a few words and leave it at that: no guess about what there might be, and no joke about it. If a step needs permission, the hub asks the chat by itself when you make the call.";
 
 const HOME_WITH_GUESTS: &str = "\
 the same as private, because somebody in this chat does not live here. The data of the family is not available.";
@@ -400,7 +401,7 @@ impl Seen {
     }
 }
 
-fn message_tokens(message: &Message) -> usize {
+pub fn message_tokens(message: &Message) -> usize {
     8 + match message {
         Message::User { content } => content
             .iter()
@@ -465,11 +466,7 @@ pub fn room(model: &Model) -> usize {
 }
 
 /// Replaces the older part of a conversation by notes. None when there is nothing to leave out.
-pub async fn summarise(
-    client: &hub_ai::Client,
-    model: &Model,
-    path: &[Entry],
-) -> hub_ai::Result<Option<(Body, Reply)>> {
+pub async fn summarise(hub: &Shared, model: &Model, path: &[Entry]) -> hub_ai::Result<Option<(Body, Reply)>> {
     const KEEP: usize = 20_000;
     let keep = KEEP.min(room(model) / 4);
     let start = path.iter().rposition(|entry| matches!(entry.body, Body::Summary { .. }));
@@ -523,7 +520,7 @@ pub async fn summarise(
             conversation: None,
             max_output: Some(model.max_output.min(8000)),
         };
-        let reply = client.reply(model, &request, |_| {}).await?;
+        let reply = hub.reply(model, &request, |_| {}).await?;
         spent.usage += reply.usage;
         if reply.text().trim().is_empty() {
             return Err(hub_ai::Error::Rejected("the model wrote no summary".into()));

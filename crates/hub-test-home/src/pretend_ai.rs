@@ -18,6 +18,9 @@ use serde_json::{Value, json};
 /// Always the same, because the hub remembers where its AI is.
 const ADDRESS: &str = "127.0.0.1:47640";
 
+/// Of the model and of its provider.
+pub const NAME: &str = "Pretend";
+
 /// One answer of the model.
 #[derive(Default)]
 struct Say {
@@ -40,22 +43,29 @@ pub async fn start() -> anyhow::Result<()> {
 pub async fn connect(owner: &Session) -> anyhow::Result<()> {
     let ai = owner.ai();
     let provider = AiProvider {
-        name: "Pretend".into(),
+        name: NAME.into(),
         protocol: AiProtocol::OpenAiChat,
         address: Some(format!("http://{ADDRESS}/v1")),
         key: None,
         has_key: false,
     };
     let model = AiModel {
-        name: "Pretend".into(),
-        provider: "Pretend".into(),
+        name: NAME.into(),
+        provider: NAME.into(),
         model: "pretend".into(),
         context_window: 200_000,
         max_output: 8_000,
         effort: Default::default(),
         web_search: false,
     };
-    ai.change_settings(&AiSettings { providers: vec![provider], models: vec![model], ..Default::default() }).await?;
+    // A real one from last time stays, because only the hub still knows its key.
+    let mut settings = ai.settings().await?;
+    settings.providers.retain(|other| other.name != NAME);
+    settings.models.retain(|other| other.name != NAME);
+    settings.providers.push(provider);
+    settings.models.insert(0, model);
+    let small_model = Some(NAME.into());
+    ai.change_settings(&AiSettings { small_model, ..settings }).await?;
     Ok(())
 }
 

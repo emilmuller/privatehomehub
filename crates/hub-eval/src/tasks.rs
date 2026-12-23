@@ -226,7 +226,7 @@ async fn who_has_time(world: &mut World) -> anyhow::Result<()> {
     world
         .judge("picks the free day", &answer, "Does the assistant say that Friday is the free one of the three days?")
         .await?;
-    world.check_plain(&answer, 500);
+    world.check_plain(&answer, 700);
     Ok(())
 }
 

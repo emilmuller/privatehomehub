@@ -225,6 +225,8 @@ pub struct Usage {
     /// The part of `input` the provider remembered from before.
     pub cached: u64,
     pub output: u64,
+    /// Searches on the web that the provider did for the model, which it charges for.
+    pub searches: u64,
 }
 
 impl std::ops::AddAssign for Usage {
@@ -232,6 +234,7 @@ impl std::ops::AddAssign for Usage {
         self.input += other.input;
         self.cached += other.cached;
         self.output += other.output;
+        self.searches += other.searches;
     }
 }
 

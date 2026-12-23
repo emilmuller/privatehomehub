@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use axum::{Router, extract::State, http::Uri, response::Html};
-use hub_ai::{Message, Reply, Request, Usage};
+use hub_ai::{Message, Price, Reply, Request, Usage};
 use hub_client::{
     Hub as FoundHub, Session, SignUp,
     protocol::{
@@ -27,7 +27,7 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use crate::model::{Models, Price};
+use crate::model::Models;
 
 pub const TIME_ZONE: &str = "Europe/Oslo";
 
@@ -298,7 +298,7 @@ impl World {
     // Afterwards
 
     pub fn judging(&self) -> f64 {
-        self.judge_price.of(self.judged)
+        crate::dollars(&self.judge_price, self.judged)
     }
 
     /// All conversations as text, and what they cost.
@@ -334,7 +334,7 @@ impl World {
                 }
             }
         }
-        let dollars = price.of(steps.usage);
+        let dollars = crate::dollars(price, steps.usage);
         Ok((text, steps, dollars))
     }
 

@@ -1091,3 +1091,37 @@ async fn it_sees_the_calendar_with_everything_that_repeats() {
     assert!(home.contains("full-moon") && home.contains("easter-sunday") && !home.contains(&own.to_string()), "{home}");
     assert!(private.contains("Swimming") && private.contains("Therapy") && private.contains(&own.to_string()));
 }
+
+#[tokio::test]
+async fn it_stops_at_the_limit_of_the_owner() {
+    let hub = TestHub::start().await;
+    let owner = owner(&hub).await;
+    model(&owner, 100_000, |_| say("Hello there")).await;
+    let ai = owner.ai();
+    // A provider that wants a key wants money. This model is not in the list of prices, so it counts as an expensive one.
+    let mut settings = ai.settings().await.unwrap();
+    settings.monthly_dollars = Some(1);
+    ai.change_settings(&settings).await.unwrap();
+    let id = new_chat(&ai).await;
+    ai.say(id, "Hi").await.unwrap();
+    assert_eq!(until_idle(&ai, id).await.conversation.problem, None);
+    // The title is made after the answer.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let spent = ai.spending().await.unwrap();
+    assert!(spent.dollars > 0. && spent.dollars < 1. && spent.models.len() == 1, "{spent:?}");
+
+    settings.monthly_dollars = Some(0);
+    ai.change_settings(&settings).await.unwrap();
+    ai.say(id, "Hi again").await.unwrap();
+    let failed = until(&ai, id, "failed", |now| now.conversation.state == ConversationState::Failed).await;
+    let problem = failed.conversation.problem.unwrap();
+    assert!(problem.contains("limit"), "{problem}");
+    assert_eq!(ai.spending().await.unwrap().dollars, spent.dollars);
+
+    // What runs at home costs nothing and goes on.
+    settings.providers[0].key = None;
+    settings.providers[0].has_key = false;
+    ai.change_settings(&settings).await.unwrap();
+    ai.say(id, "And now?").await.unwrap();
+    assert_eq!(until_idle(&ai, id).await.conversation.problem, None);
+}

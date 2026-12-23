@@ -12,6 +12,9 @@ pub enum Error {
     /// Repeating the request would fail again.
     #[error("the AI provider did not accept the request: {0}")]
     Rejected(String),
+    /// Nothing here says this. It is for whoever counts what the answers cost.
+    #[error("this month's limit for the AI is used up")]
+    LimitReached,
 }
 
 impl Error {

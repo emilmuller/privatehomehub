@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
-use hub_ai::{Effort, Endpoint, Model, Protocol};
+use hub_ai::{Effort, Endpoint, Model, Price, Protocol};
 use hub_client::protocol::ai::{AiEffort, AiEmbeddings, AiModel, AiProtocol, AiProvider, AiSettings};
 
 #[derive(clap::Args)]
@@ -62,14 +62,6 @@ enum HowMuch {
     Medium,
     High,
     Highest,
-}
-
-/// Dollars per million tokens.
-#[derive(Debug, Clone, Copy)]
-pub struct Price {
-    pub input: f64,
-    pub cached: f64,
-    pub output: f64,
 }
 
 pub struct Models {
@@ -150,12 +142,8 @@ impl ModelArgs {
         if self.address.is_some() {
             return Ok(Price { input: 0.0, cached: 0.0, output: 0.0 });
         }
-        let (input, cached, output) = match model {
-            "claude-opus-5-6" => (4.0, 0.2, 20.0),
-            "claude-sonnet-5-6" => (2.0, 0.1, 10.0),
-            "claude-haiku-5-5" => (0.1, 0.01, 0.5),
-            _ => anyhow::bail!("the price of {model} is not known, so give it with --price to keep to the budget"),
-        };
-        Ok(Price { input, cached, output })
+        Price::known(model).with_context(|| {
+            format!("the price of {model} is not known, so give it with --price to keep to the budget")
+        })
     }
 }

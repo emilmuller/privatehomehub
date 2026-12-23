@@ -222,8 +222,14 @@ impl Thread {
         if run.steps >= MOST_STEPS {
             return self.fail(talk, run, "This took more steps than expected, so I stopped to be safe").await;
         }
+        if !hub.spending.has_room(&model, hub.settings.monthly_limit()) {
+            return match run.origin() {
+                Origin::Person => self.fail(talk, run, MONTH_IS_USED_UP).await,
+                Origin::Schedule => self.wait_for_room(talk, run, &MONTH).await,
+            };
+        }
         if run.origin() != Origin::Person && books.tokens_today().await? >= hub.settings.daily_tokens() {
-            return self.wait_for_tokens(talk, run).await;
+            return self.wait_for_room(talk, run, &DAY).await;
         }
         if talk.private
             && !context::knows_private_background(self.path())
@@ -253,7 +259,7 @@ impl Thread {
             Piece::Call(_) => is_calling.store(true, std::sync::atomic::Ordering::Relaxed),
         };
         let answer = {
-            let answer = hub.ai.reply(&model, &request, on_piece);
+            let answer = hub.reply(&model, &request, on_piece);
             tokio::pin!(answer);
             loop {
                 tokio::select! {
@@ -375,10 +381,10 @@ impl Thread {
         Ok(Next::Again)
     }
 
-    async fn wait_for_tokens(&mut self, talk: &Talk, run: &Run) -> Result<Next> {
+    async fn wait_for_room(&mut self, talk: &Talk, run: &Run, limit: &Limit) -> Result<Next> {
         let books = &self.account.books;
         books.try_again_at(run.id, Timestamp::now() + SignedDuration::from_mins(30), false).await?;
-        let problem = "Waits until tomorrow, because today's limit for work on my own is used up";
+        let problem = limit.problem;
         self.account.show(books.set_state(talk.shown.id, ConversationState::Working, Some(problem)).await?.shown);
         let first_time = sqlx::query(
             "update settings set limit_told_at = now() where limit_told_at is null or limit_told_at < now() - interval '1 day'",
@@ -386,16 +392,14 @@ impl Thread {
         .execute(&books.pool)
         .await?;
         if first_time.rows_affected() > 0 {
-            let text = "Planned work goes on when there is room again. The owner of the hub can raise the limit in the \
-                        settings for the AI. Chatting works as always.";
-            self.account.notify(None, "I have used up today's limit for work on my own", text, false).await?;
+            self.account.notify(None, limit.title, limit.text, false).await?;
         }
         Ok(Next::Again)
     }
 
     /// Makes room in a long conversation. Returns whether that was possible.
     async fn shorten(&mut self, talk: &Talk, run: &Run, model: &Model) -> Result<bool> {
-        let summary = context::summarise(&self.account.hub.ai, model, self.path()).await;
+        let summary = context::summarise(&self.account.hub, model, self.path()).await;
         let (body, reply) = match summary {
             Ok(Some(summary)) => summary,
             Ok(None) => return Ok(false),
@@ -834,6 +838,29 @@ pub fn computer_call(call: &StoredCall, folder: &str) -> ComputerCall {
     }
 }
 
+/// How people hear that something the owner allows is used up.
+struct Limit {
+    problem: &'static str,
+    title: &'static str,
+    text: &'static str,
+}
+
+const DAY: Limit = Limit {
+    problem: "Waits until tomorrow, because today's limit for work on my own is used up",
+    title: "I have used up today's limit for work on my own",
+    text: "Planned work goes on when there is room again. The owner of the hub can raise the limit in the settings for \
+           the AI. Chatting works as always.",
+};
+
+const MONTH: Limit = Limit {
+    problem: "Waits, because this month's limit for the AI is used up",
+    title: "This month's limit for the AI is used up",
+    text: "I go on next month, or as soon as the owner of the hub raises the limit in the settings for the AI.",
+};
+
+const MONTH_IS_USED_UP: &str =
+    "This month's limit for the AI is used up. The owner of the hub can raise it in the settings for the AI";
+
 /// What a day's limit counts. Providers charge about a tenth for what they remembered.
 fn spent(usage: Usage) -> i64 {
     let read = usage.input.saturating_sub(usage.cached) + usage.cached / 10;
@@ -855,7 +882,7 @@ async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
         conversation: None,
         max_output: Some(2000),
     };
-    let title = match account.hub.ai.reply(&model, &request, |_| {}).await {
+    let title = match account.hub.reply(&model, &request, |_| {}).await {
         Ok(reply) => reply.text(),
         Err(error) => return tracing::debug!("No title for a conversation: {error}"),
     };

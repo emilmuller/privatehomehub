@@ -22,11 +22,12 @@ use std::{
 use anyhow::Context;
 use clap::Parser;
 use futures::{FutureExt, StreamExt};
+use hub_ai::Price;
 use serde::Serialize;
 use tracing_subscriber::EnvFilter;
 
 use crate::{
-    model::{ModelArgs, Price},
+    model::ModelArgs,
     tasks::{Place, Set, Task},
     world::{Check, World},
 };
@@ -218,10 +219,8 @@ fn summarize(outcomes: &[Outcome], skipped: usize) {
     }
 }
 
-impl Price {
-    /// Dollars for this many tokens. A provider charges a bit more for what it remembers for the next request.
-    pub fn of(&self, usage: hub_ai::Usage) -> f64 {
-        let new = usage.input.saturating_sub(usage.cached) as f64 * self.input * 1.25;
-        (new + usage.cached as f64 * self.cached + usage.output as f64 * self.output) / 1e6
-    }
+/// Dollars for this many tokens. A provider charges a bit more for what it remembers for the next request.
+pub fn dollars(price: &Price, usage: hub_ai::Usage) -> f64 {
+    let new = usage.input.saturating_sub(usage.cached) as f64 * price.input * 1.25;
+    (new + usage.cached as f64 * price.cached + usage.output as f64 * price.output) / 1e6
 }

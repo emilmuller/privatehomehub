@@ -2,9 +2,9 @@ use futures::Stream;
 use hub_protocol::{
     RestorePoint,
     ai::{
-        AiEvent, AiOffer, AiProvider, AiSettings, AiStatus, Answer, ComputerCall, ComputerReady, ComputerResult,
-        Content, Conversation, ConversationChange, ConversationDetails, Found, Memory, NewConversation, NewMemory,
-        NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission, Queued, Schedule,
+        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, Answer, ComputerCall, ComputerReady,
+        ComputerResult, Content, Conversation, ConversationChange, ConversationDetails, Found, Memory, NewConversation,
+        NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission, Queued, Schedule,
         ScheduleChange,
     },
 };
@@ -38,6 +38,11 @@ impl Ai {
 
     pub async fn change_settings(&self, settings: &AiSettings) -> Result<AiSettings, Error> {
         self.with(Method::PUT, "/settings", settings).await
+    }
+
+    /// What the AI has cost this month. Only for the owner.
+    pub async fn spending(&self) -> Result<AiSpending, Error> {
+        self.get("/spending").await
     }
 
     /// What a provider offers. An error means that the address or the key is wrong.

@@ -11,10 +11,10 @@ use futures::StreamExt;
 use hub_protocol::{
     RestorePoint,
     ai::{
-        AiEvent, AiOffer, AiProtocol, AiProvider, AiSettings, AiStatus, Answer, Computer, ComputerCall, ComputerReady,
-        ComputerResult, Content, Conversation, ConversationChange, ConversationDetails, ConversationKind, Found,
-        Memory, NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion,
-        Permission, Queued, Schedule, ScheduleChange, WaitsFor,
+        AiEvent, AiOffer, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, Answer, Computer, ComputerCall,
+        ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
+        ConversationKind, Found, Memory, NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack,
+        PageName, PageVersion, Permission, Queued, Schedule, ScheduleChange, WaitsFor,
     },
 };
 use hub_web::{ApiError, Gate, Owner, SignedIn};
@@ -45,6 +45,7 @@ where
 {
     let routes = Router::new()
         .route("/status", get(status))
+        .route("/spending", get(spending))
         .route("/settings", get(settings).put(change_settings))
         .route("/models", post(models))
         .route("/at-home", get(at_home))
@@ -132,6 +133,10 @@ async fn settings(State(agents): State<Agents>, _: Owner) -> Json<AiSettings> {
     Json(agents.0.shared.settings.shown())
 }
 
+async fn spending(State(agents): State<Agents>, _: Owner) -> Json<AiSpending> {
+    Json(agents.0.shared.spending.this_month())
+}
+
 async fn change_settings(State(agents): State<Agents>, _: Owner, new: Sent<AiSettings>) -> Reply<AiSettings> {
     agents.0.shared.settings.change(new?.0).map_err(ApiError::bad_request)?;
     let accounts: Vec<_> =
@@ -148,7 +153,7 @@ async fn change_settings(State(agents): State<Agents>, _: Owner, new: Sent<AiSet
 async fn models(State(agents): State<Agents>, _: Owner, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer>> {
     let shared = &agents.0.shared;
     let provider = shared.settings.with_known_key(provider?.0);
-    let models = shared.ai.models(&settings::endpoint(&provider)).await;
+    let models = shared.spending.client().models(&settings::endpoint(&provider)).await;
     let models = models.map_err(|error| ApiError::bad_request(error.to_string()))?;
     Ok(Json(
         models
@@ -176,7 +181,7 @@ async fn at_home(State(agents): State<Agents>, _: Owner) -> Json<Vec<AiProvider>
             key: None,
             has_key: false,
         };
-        let ai = &agents.0.shared.ai;
+        let ai = agents.0.shared.spending.client();
         async move {
             let endpoint = settings::endpoint(&provider);
             let models = tokio::time::timeout(Duration::from_secs(2), ai.models(&endpoint)).await;

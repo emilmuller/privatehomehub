@@ -252,6 +252,8 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 - Changes and commands need permission, each kind on its own. Commands are not confined to the folder, so they can never be allowed for good. Nothing is written into `.git`, because git runs what is in there.
 - When somebody stops the AI or signs out, a running command ends together with everything it has started.
 
+**What it costs.** Every request goes through `spending.rs`, which works out the price from the tokens and stops when the owner's limit for the month is reached. A model whose price it does not know counts as an expensive one, and models at home are free. The list of prices is in `hub-ai/src/price.rs`.
+
 **The calendar.** The AI writes events like any other rows, but a row only says how something repeats. The tool `agenda` shows the days that come out of it, worked out by the same code as in the app, with holidays, moon phases and followed calendars. What comes from somebody's own calendars makes the conversation private.
 
 **Browser.** Many pages have to be used and not only read. `hub-browser` starts a browser that is installed on the hub's computer, such as Chrome or Edge, and speaks its DevTools protocol. The AI gets a page as text in which everything that can be used has a number, which takes far fewer tokens than pictures and works with every model. Clicks and keys are real ones, so pages behave as they do for people.

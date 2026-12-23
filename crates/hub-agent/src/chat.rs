@@ -391,7 +391,7 @@ async fn ask_small(account: &Account, instructions: &str, question: String) -> a
         // Some models think before they say that one word.
         max_output: Some(model.max_output.min(2000)),
     };
-    let reply = account.hub.ai.reply(&model, &request, |_| {}).await?;
+    let reply = account.hub.reply(&model, &request, |_| {}).await?;
     Ok(reply.text().trim().to_lowercase())
 }
 

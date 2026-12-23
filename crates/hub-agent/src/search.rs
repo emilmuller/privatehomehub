@@ -131,7 +131,7 @@ fn fits(page: &Row, words: &[&str]) -> usize {
 /// Entries, memories or pages whose meaning is close, best first, each with the piece of text that fits best.
 async fn by_meaning(account: &Account, query: &str, owner: &'static str) -> sqlx::Result<Vec<(Uuid, String)>> {
     let Some((endpoint, model)) = account.hub.settings.embeddings() else { return Ok(vec![]) };
-    let query = match account.hub.ai.embed(&endpoint, &model, &[query.to_owned()]).await {
+    let query = match account.hub.spending.client().embed(&endpoint, &model, &[query.to_owned()]).await {
         Ok(vectors) => vectors.into_iter().next().unwrap_or_default(),
         // Finding only the words is better than finding nothing.
         Err(error) => {
@@ -199,7 +199,7 @@ pub async fn index_some(account: &Account) -> anyhow::Result<bool> {
         let pieces: Vec<String> = pieces(text).into_iter().take(40).collect();
         let mut vectors = Vec::new();
         for some in pieces.chunks(8) {
-            vectors.extend(account.hub.ai.embed(&endpoint, &model, some).await?);
+            vectors.extend(account.hub.spending.client().embed(&endpoint, &model, some).await?);
         }
         let mut tx = pool.begin().await?;
         for (position, (piece, vector)) in pieces.iter().zip(&vectors).enumerate() {
