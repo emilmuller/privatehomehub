@@ -64,6 +64,7 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
     let ai = owner.ai();
     for question in [
         "What can you do for us?",
+        "Can you keep an eye on a few things for me?",
         "Where does our money go?",
         "Can we see who does what at home?",
         "What should we do this weekend?",
@@ -144,6 +145,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("birthday") => "Planning a birthday",
             () if about("shopping") => "Shopping list for everyone",
             () if about("who does what") => "A board for the chores",
+            () if about("keep an eye") => "Things to keep an eye on",
             () if about("folder") => "Notes from the folder",
             () if about("money go") => "Where the money goes",
             () => "A little chat",
@@ -158,6 +160,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("money go") {
         return money().turn(turn);
+    }
+    if about("keep an eye") {
+        return keep_an_eye(turn);
     }
     if about("folder") {
         return folder(turn);
@@ -326,6 +331,89 @@ fn birthday(turn: usize) -> Say {
         _ => Say {
             text: "Lovely, that's what it will be. I'll remind you **three weeks before**, so that there is time for \
                    invitations. Do you want me to write them?",
+            ..Say::default()
+        },
+    }
+}
+
+/// Plans work, learns and says something later, so that there is something behind the scenes.
+fn keep_an_eye(turn: usize) -> Say {
+    let plan = |title: &str, instructions: &str, time: Value| {
+        ("create_schedule", json!({ "title": title, "instructions": instructions, "time": time }))
+    };
+    let page = |name: &str, about: &str, kind: &str, shared: bool, text: &str| {
+        let page = json!({
+            "name": name, "about": about, "kind": kind, "shared": shared, "text": text, "why": "Learned while planning"
+        });
+        ("save_page", page)
+    };
+    match turn {
+        0 => Say {
+            thinking: "They want me to look after things without being asked. I plan that and write down what I need.",
+            calls: vec![
+                ("remember", json!({ "text": "Bob drinks his coffee black and is not to be disturbed before 7." })),
+                ("remember", json!({ "text": "Emma is allergic to nuts." })),
+                page(
+                    "garden",
+                    "What grows in the garden and what it needs",
+                    "knowledge",
+                    true,
+                    "The garden faces south. Alice looks after the beds, [[Bob Berg|Bob]] mows.\n\n\
+                     | Plant | Water | Good to know |\n| --- | --- | --- |\n\
+                     | Tomatoes | Every morning | In the greenhouse until June |\n\
+                     | Roses | Twice a week | Cut back in March |\n| Mint | When dry | Stays in its pot |\n\n\
+                     What to do each week is in [[weekly plan]].",
+                ),
+                page(
+                    "weekly plan",
+                    "How to put together the plan for the week",
+                    "skill",
+                    false,
+                    "1. Read the calendar of the coming week and look for days with little time.\n\
+                     2. Look at the weather before planning anything in the [[garden]].\n\
+                     3. Three lines are enough. Bob reads it with his first coffee.",
+                ),
+            ],
+            ..Say::default()
+        },
+        1 => Say {
+            calls: vec![
+                plan(
+                    "Plan for the day",
+                    "Look at the calendar, the weather and the open chores, and send Bob three lines about the day.",
+                    json!({ "cron": "0 7 * * MON-FRI" }),
+                ),
+                plan(
+                    "Water the plants",
+                    "Remind everybody who is at home, unless it rained during the night.",
+                    json!({ "cron": "30 18 * * TUE,SAT" }),
+                ),
+                (
+                    "create_schedule",
+                    json!({
+                        "title": "Something runs out",
+                        "instructions": "Tell Bob when something that he usually buys was added to the shopping list.",
+                        "time": { "every_minutes": 5 },
+                        "only_when_changed": { "home_query": "select count(*) from entities where kind = 'wish'" }
+                    }),
+                ),
+            ],
+            ..Say::default()
+        },
+        2 => Say {
+            calls: vec![(
+                "notify",
+                json!({
+                    "title": "Frost tonight",
+                    "text": "It will be 4 degrees below zero. The lemon tree is still outside, so better take it in \
+                             before dinner."
+                }),
+            )],
+            ..Say::default()
+        },
+        _ => Say {
+            text: "I'll look after it from now on. You get a short **plan for the day** every weekday at seven, and I \
+                   remind you of the plants on Tuesdays and Saturdays.",
             ..Say::default()
         },
     }

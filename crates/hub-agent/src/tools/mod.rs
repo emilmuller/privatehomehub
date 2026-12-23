@@ -260,6 +260,22 @@ fn is_helper(talk: &Talk) -> bool {
     talk.shown.kind == ConversationKind::Helper
 }
 
+/// What somebody allowed for good, in their words. The keys are made where the permission is asked for.
+pub fn about_permission(key: &str) -> String {
+    if key == "home:write" {
+        return "Change what the whole family sees, after reading something of yours".into();
+    }
+    if let Some(host) = key.strip_prefix("web:") {
+        return format!("Use {host}, after reading something of yours");
+    }
+    let folder = key.strip_prefix("computer:").and_then(|rest| rest.split_once(':')).map(|(_, rest)| rest);
+    match folder.and_then(|rest| rest.rsplit_once(':')) {
+        Some((folder, "write")) => format!("Change files in {folder}"),
+        Some((folder, _)) => format!("Run commands in {folder}"),
+        None => key.into(),
+    }
+}
+
 /// The permission still needed for this call, if any.
 pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
     let Some(request) = tool.permission(work, input).await? else { return Ok(None) };

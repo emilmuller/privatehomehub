@@ -13,7 +13,7 @@ use hub_client::protocol::{
     Role,
     ai::{
         AiEvent, AiStatus, Answer, Computer, Content, Conversation, ConversationChange, ConversationKind,
-        ConversationState,
+        ConversationState, Notification,
     },
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, glass, glow, menu, shine};
@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::{
     composer::{Composer, Said},
     hands, look,
+    mind::{Mind, Wish},
     motion::{quick, smooth},
     setup::{Chosen, Setup},
     transcript::Transcript,
@@ -38,6 +39,10 @@ pub struct Assistant {
     /// Those that were opened since the app started, so that going back to one is instant.
     known: HashMap<Uuid, Entity<Transcript>>,
     composer: Option<Entity<Composer>>,
+    /// In view instead of a conversation.
+    mind: Option<Entity<Mind>>,
+    /// What the AI wanted to say and nobody has seen yet, newest first.
+    pub(crate) news: Vec<Notification>,
     /// Open while the owner chooses the AI, or as long as there is none.
     setup: Option<Entity<Setup>>,
     /// For the next new conversation, when it is not the usual one.
@@ -65,6 +70,8 @@ impl Assistant {
             open: None,
             known: HashMap::new(),
             composer: None,
+            mind: None,
+            news: Vec::new(),
             setup: None,
             model: None,
             computer: None,
@@ -76,6 +83,7 @@ impl Assistant {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
+        self.load_news(cx);
         let ai = Account::session(cx).ai();
         let status = ai.clone();
         Loaded::fetch(cx, |this: &mut Self| &mut this.status, async move { status.status().await });
@@ -86,8 +94,29 @@ impl Assistant {
         let about = match &event {
             AiEvent::Reload => {
                 self.load(cx);
+                if let Some(mind) = &self.mind {
+                    mind.update(cx, Mind::load);
+                }
                 for transcript in self.known.values() {
                     transcript.update(cx, Transcript::load);
+                }
+                return;
+            }
+            AiEvent::Notification { notification } => {
+                self.hear(notification.clone(), cx);
+                return;
+            }
+            AiEvent::NotificationsRead { ids } => {
+                self.news_read(ids, cx);
+                return;
+            }
+            AiEvent::SchedulesChanged | AiEvent::MemoriesChanged | AiEvent::PagesChanged => {
+                if let Some(mind) = &self.mind {
+                    mind.update(cx, |mind, cx| match event {
+                        AiEvent::SchedulesChanged => mind.load_schedules(cx),
+                        AiEvent::MemoriesChanged => mind.load_memories(cx),
+                        _ => mind.load_pages(cx),
+                    });
                 }
                 return;
             }
@@ -135,8 +164,10 @@ impl Assistant {
         }
     }
 
-    fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.know(cx);
+        self.mind = None;
+        self.read_about(id, cx);
         let transcript = match self.known.get(&id) {
             Some(transcript) => transcript.clone(),
             None => {
@@ -147,11 +178,12 @@ impl Assistant {
             }
         };
         self.open = Some(transcript);
-        self.write(window, cx);
+        cx.notify();
     }
 
     fn start_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.know(cx);
+        self.mind = None;
         self.open = None;
         self.write(window, cx);
     }
@@ -168,6 +200,9 @@ impl Assistant {
     }
 
     fn say(&mut self, content: Vec<Content>, cx: &mut Context<Self>) {
+        if let Some(id) = self.open.as_ref().and_then(|open| open.read(cx).id) {
+            self.read_about(id, cx);
+        }
         let words = content.iter().find_map(|c| if let Content::Text { text } = c { Some(text.clone()) } else { None });
         match &self.open {
             Some(open) => open.update(cx, |open, cx| match (open.question(), words) {
@@ -277,6 +312,7 @@ impl Assistant {
     /// Starts a conversation with these words, from somewhere else in the app.
     pub fn ask(&mut self, words: String, cx: &mut Context<Self>) {
         self.know(cx);
+        self.mind = None;
         self.open = None;
         self.say(vec![Content::Text { text: words }], cx);
     }
@@ -321,7 +357,7 @@ impl Assistant {
 
     fn list(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let selected = self.open.as_ref().and_then(|open| open.read(cx).id);
+        let selected = self.open.as_ref().filter(|_| self.mind.is_none()).and_then(|open| open.read(cx).id);
         let lines = self.conversations.show(cx, |all| {
             let visible = |conversation: &&Conversation| !conversation.archived;
             let of = |kind| move |conversation: &&Conversation| conversation.kind == kind;
@@ -382,10 +418,49 @@ impl Assistant {
                             .overflow_y_scroll()
                             .px(px(8.))
                             .pb(px(12.))
+                            .children(self.news_list(cx))
                             .child(lines),
-                    ),
+                    )
+                    .child(self.behind(cx)),
             )
             .into_any_element()
+    }
+
+    /// The way to everything about the AI itself.
+    fn behind(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let style = cx.style();
+        let c = &style.colors;
+        div().flex_none().p(px(8.)).border_t_1().border_color(c.divider).child(
+            div()
+                .id("behind")
+                .role(gpui_kit::Role::Button)
+                .aria_label("Behind the scenes")
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .h(px(40.))
+                .px(px(12.))
+                .rounded(style.metrics.control_radius + px(2.))
+                .cursor_pointer()
+                .text_body(&style)
+                .map(|this| match self.mind.is_some() {
+                    true => this.bg(c.glow_along()).text_color(c.text),
+                    false => this.text_color(c.text_secondary).hover(|this| this.bg(c.subtle_hover)),
+                })
+                .on_click(cx.listener(|this, _, window, cx| this.look_behind(window, cx)))
+                .child(Icon::Idea.size(px(16.)).text_color(c.accent_text))
+                .child("Behind the scenes"),
+        )
+    }
+
+    fn look_behind(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mind = cx.new(|cx| Mind::new(window, cx));
+        cx.subscribe(&mind, |this, _, wish, cx| match wish {
+            Wish::Conversation(id) => this.show(*id, cx),
+        })
+        .detach();
+        self.mind = Some(mind);
+        cx.notify();
     }
 
     fn heading(&self, words: &'static str, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -414,6 +489,9 @@ impl Assistant {
             }
             ConversationState::Waiting => Some(div().size(px(8.)).rounded_full().bg(c.accent_text).into_any_element()),
             ConversationState::Failed => Some(Icon::Warning.size(px(12.)).text_color(c.caution).into_any_element()),
+            ConversationState::Idle if self.has_news(id) => {
+                Some(div().size(px(8.)).rounded_full().bg(c.accent_text).into_any_element())
+            }
             ConversationState::Idle => None,
         };
         let group = SharedString::from(format!("line-{id}"));
@@ -433,7 +511,10 @@ impl Assistant {
                 true => this.bg(c.glow_along()),
                 false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.show(id, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.show(id, cx);
+                this.write(window, cx);
+            }))
             .child(
                 div()
                     .flex_1()
@@ -662,6 +743,8 @@ impl Render for Assistant {
                     .overflow_hidden()
                     .when(calm > 0., |this| this.child(div().opacity(calm).child(self.ideas(cx)))),
             );
-        page.child(self.list(window, cx)).child(talk)
+        let Some(mind) = &self.mind else { return page.child(self.list(window, cx)).child(talk) };
+        let mind = div().flex_1().min_w_0().h_full().pt(px(20.)).child(mind.clone());
+        page.child(self.list(window, cx)).child(mind)
     }
 }
