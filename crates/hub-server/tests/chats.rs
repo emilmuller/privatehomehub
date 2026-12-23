@@ -612,7 +612,7 @@ async fn saying_something_right_now() {
     // The hub brings one back, pretends that it is from somebody else, or takes one from outside.
     let old: Vec<SealedSignal> = emil.session.get("/chats/signals").await.unwrap();
     let send = async |session: &Session, signal: &SealedSignal| {
-        let new = NewSignal { epoch: signal.epoch, data: signal.data.clone() };
+        let new = NewSignal { epoch: signal.epoch, about: None, data: signal.data.clone() };
         let path = format!("/chats/{chat}/signals");
         session.send(reqwest::Method::POST, &path, |request| request.json(&new)).await.map(drop)
     };

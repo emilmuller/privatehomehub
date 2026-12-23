@@ -1,6 +1,6 @@
 //! What people send each other. Only the devices in a chat ever see it in this form.
 
-use hub_protocol::Bytes;
+use hub_protocol::{Bytes, ai::ChatAnswer};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -8,10 +8,17 @@ use uuid::Uuid;
 
 use crate::{identity::Address, whereabouts::Share};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Content {
     Text(Text),
+    /// What the AI answered, with everything it showed on the way.
+    Reply {
+        /// The message this one answers.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answers: Option<Uuid>,
+        reply: ChatAnswer,
+    },
     /// Replaces the text of one's own earlier message.
     Edit {
         message: Uuid,
@@ -163,7 +170,7 @@ pub enum Event {
     Unknown(Value),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum What {
     Said(Content),
@@ -176,7 +183,7 @@ pub enum What {
 }
 
 /// One letter after it was opened, as a device remembers it and as it lies in the archive.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub chat: Uuid,
     pub letter: Uuid,
