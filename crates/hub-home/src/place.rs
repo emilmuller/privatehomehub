@@ -15,6 +15,12 @@ pub(crate) const NEEDED: &[Part] = &[
     ("places", "is_home", "boolean"),
 ];
 
+/// The time zone of a place in degrees north and east. Reads a map, which takes a moment and much memory.
+pub async fn time_zone_at(latitude: f64, longitude: f64) -> Option<String> {
+    let look = move || DefaultFinder::new().get_tz_name(longitude, latitude).to_owned();
+    tokio::task::spawn_blocking(look).await.ok().filter(|zone| !zone.is_empty())
+}
+
 impl Home {
     /// Where the family lives, once somebody has said so.
     pub async fn location(&self) -> Result<Option<Location>> {
@@ -29,17 +35,16 @@ impl Home {
 
     /// The time zone the home is in, once its location is known.
     pub async fn time_zone(&self) -> Result<Option<String>> {
-        /// Reading the map takes a moment and much memory, and homes rarely move.
+        /// Homes rarely move.
         static LAST: Mutex<Option<([f64; 2], String)>> = Mutex::const_new(None);
         let Some(Location { latitude, longitude, .. }) = self.location().await? else { return Ok(None) };
         let mut last = LAST.lock().await;
         if let Some((_, zone)) = last.as_ref().filter(|(place, _)| *place == [latitude, longitude]) {
             return Ok(Some(zone.clone()));
         }
-        let look = move || DefaultFinder::new().get_tz_name(longitude, latitude).to_owned();
-        let Ok(zone) = tokio::task::spawn_blocking(look).await else { return Ok(None) };
+        let Some(zone) = time_zone_at(latitude, longitude).await else { return Ok(None) };
         *last = Some(([latitude, longitude], zone.clone()));
-        Ok((!zone.is_empty()).then_some(zone))
+        Ok(Some(zone))
     }
 
     pub async fn set_location(&self, location: &Location) -> Result<()> {

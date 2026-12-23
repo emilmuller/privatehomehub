@@ -11,6 +11,7 @@ mod family;
 mod files;
 mod photos;
 mod pretend_ai;
+mod pretend_yr;
 mod real_ai;
 
 use std::{fs, net::SocketAddr, path::Path};
@@ -31,6 +32,9 @@ struct Arguments {
     /// Start again with a new home. The hub stays the same one for the apps that know it.
     #[arg(long)]
     fresh: bool,
+    /// Make the weather up instead of asking Yr.
+    #[arg(long)]
+    pretend_weather: bool,
     #[command(flatten)]
     ai: real_ai::RealAi,
 }
@@ -49,7 +53,7 @@ async fn main() -> anyhow::Result<()> {
         .with_target(false)
         .with_writer(std::io::stderr)
         .init();
-    let Arguments { mut config, fresh, ai } = Arguments::parse();
+    let Arguments { mut config, fresh, pretend_weather, ai } = Arguments::parse();
     if config.data.is_none() {
         config.data =
             Some(dirs::data_local_dir().context("please set --data")?.join("PrivateHomeHub").join("test-home"));
@@ -66,6 +70,9 @@ async fn main() -> anyhow::Result<()> {
     empty(&data.join("phones"), &[])?;
 
     pretend_ai::start().await?;
+    if pretend_weather {
+        config.weather_service = Some(pretend_yr::start().await?);
+    }
     let hub = Hub::start(&config).await?;
     if let Some(link) = &hub.setup_link {
         tracing::info!("A family moves in");
@@ -95,6 +102,7 @@ async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
         country: Some("NO".into()),
     };
     family.bob.set_location(&home).await?;
+    family.bob.allow_weather(true).await?;
     apps::connect(family).await?;
     calendar::fill(family).await?;
     if let Err(error) = photos::add(family, &data.join("samples")).await {

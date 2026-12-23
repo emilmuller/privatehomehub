@@ -14,7 +14,6 @@ mod run;
 mod secrets;
 mod start_by_itself;
 mod throttle;
-mod weather;
 
 use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
@@ -34,6 +33,7 @@ use hub_messages::Messages;
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
 use hub_screens::Screens;
 use hub_vault::VaultError;
+use hub_weather::WeatherService;
 use hub_web::Gate;
 use jiff::SignedDuration;
 use tokio::task::JoinHandle;
@@ -66,6 +66,7 @@ pub struct Hub {
     schedule: JoinHandle<()>,
     calendars: Calendars,
     calendar_work: JoinHandle<()>,
+    weather_work: JoinHandle<()>,
     file_work: JoinHandle<()>,
     agents: Agents,
     ai_work: JoinHandle<()>,
@@ -152,7 +153,7 @@ impl Hub {
         .await?;
         let accounts = databases.vault.owners().await?;
         let backups = Backups::open(
-            data,
+            data.clone(),
             files.clone(),
             vec![Box::new(messages.clone())],
             databases.snapshots(),
@@ -161,6 +162,9 @@ impl Hub {
         )?;
 
         let internet = Internet::new(!config.allow_local_web)?;
+        let service = config.weather_service.clone().unwrap_or_else(|| hub_weather::YR.into());
+        let weather =
+            WeatherService::open(data.join("weather"), service, databases.vault.clone(), live.clone())?;
         let calendars = Calendars::new(databases.home.clone(), databases.private_homes.clone(), internet);
 
         let app = App {
@@ -177,7 +181,7 @@ impl Hub {
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
             live: live.clone(),
             map: place::Map::new()?,
-            forecast: weather::Forecast::new()?,
+            weather: weather.clone(),
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(passwords),
             logins: Arc::default(),
@@ -212,6 +216,7 @@ impl Hub {
                 databases.private_homes.clone(),
             )),
             calendar_work: tokio::spawn(calendars.clone().keep_up()),
+            weather_work: tokio::spawn(weather.keep_up()),
             calendars,
             file_work: tokio::spawn(files.work()),
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
@@ -238,6 +243,7 @@ impl Hub {
     pub async fn stop(self) -> anyhow::Result<()> {
         self.schedule.abort();
         self.calendar_work.abort();
+        self.weather_work.abort();
         self.file_work.abort();
         self.ai_work.abort();
         self.chat_ai_work.abort();

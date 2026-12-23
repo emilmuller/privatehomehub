@@ -18,13 +18,13 @@ use hub_messages::Messages;
 use hub_protocol::{HubInfo, HubKey, HubLink, Me};
 use hub_screens::Screens;
 use hub_vault::{SignedInDevice, Vault};
+use hub_weather::WeatherService;
 use hub_web::{ApiError, Area, Gate, add_nonce};
 use tower_http::trace::TraceLayer;
 
 use crate::{
     addresses, auth, live, manage, place,
     start_by_itself::{self, StartByItself},
-    weather,
 };
 
 /// Everything a request handler can ask for.
@@ -43,7 +43,7 @@ pub struct App {
     pub apps: Apps,
     pub live: Live,
     pub map: place::Map,
-    pub forecast: weather::Forecast,
+    pub weather: WeatherService,
     /// Only for a hub that can.
     pub start_by_itself: Option<Arc<StartByItself>>,
     pub passwords: Arc<PasswordServer>,
@@ -103,7 +103,7 @@ pub fn router(app: App) -> Router {
         .merge(auth::router())
         .merge(manage::router())
         .merge(place::router())
-        .merge(weather::router())
+        .merge(hub_weather::router())
         .merge(start_by_itself::router())
         .merge(live::router())
         .merge(hub_backup::router())

@@ -5990,6 +5990,7 @@ dependencies = [
  "hub-screens",
  "hub-tls",
  "hub-vault",
+ "hub-weather",
  "hub-web",
  "if-addrs 0.16.0",
  "image",
@@ -6095,6 +6096,27 @@ dependencies = [
  "tokio",
  "tracing",
  "zip",
+]
+
+[[package]]
+name = "hub-weather"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "hub-dates",
+ "hub-home",
+ "hub-live",
+ "hub-protocol",
+ "hub-vault",
+ "hub-web",
+ "jiff 1.1.1",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -17,6 +17,7 @@ hub-dav = { path = "crates/hub-dav" }
 hub-crypto = { path = "crates/hub-crypto" }
 hub-tls = { path = "crates/hub-tls" }
 hub-postgres = { path = "crates/hub-postgres" }
+hub-weather = { path = "crates/hub-weather" }
 hub-vault = { path = "crates/hub-vault" }
 hub-icons = { path = "crates/hub-icons" }
 hub-home = { path = "crates/hub-home" }
