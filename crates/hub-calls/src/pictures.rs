@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_call::{budget::pace, keys::Kind, relay::SMALL, talk::Picture};
+use hub_call::{keys::Kind, relay::SMALL, talk::Picture};
 use hub_video::{Camera, Coding, Compressed, Compressor, Gpu, Opener, Screen, Shape, Texture, VideoError, pretend};
 use uuid::Uuid;
 
@@ -337,11 +337,10 @@ impl Making {
         if bits == 0 || !wish.room.load(Relaxed) || at < self.next {
             return Ok(());
         }
-        let kind = self.kind;
-        let pace = |bits| match kind {
-            Kind::Screen => pace(bits).clamp(5, 30),
-            Kind::Small => 20,
-            _ => pace(bits),
+        let (slowest, fastest) = match self.kind {
+            Kind::Screen => (0, 30),
+            Kind::Small => (20, 20),
+            _ => (0, 60),
         };
         let highest = match (self.kind, wishes.height.load(Relaxed)) {
             (Kind::Small, _) => SMALL * 2,
@@ -349,8 +348,8 @@ impl Making {
             (Kind::Camera, height @ 1..) => height.next_multiple_of(90).max(360),
             _ => SCREEN.height,
         };
-        let shape = |bits| Shape { width: picture.width, height: picture.height, pace: pace(bits).min(most) };
-        let shape = self.sizing.choose(Instant::now(), |bits| shape(bits).within(highest), coding, bits);
+        let all = Shape { width: picture.width, height: picture.height, pace: fastest.min(most) };
+        let shape = self.sizing.choose(Instant::now(), all.within(highest), slowest, coding, bits);
         if self.compressor.as_ref().is_none_or(|now| now.shape != shape) {
             self.compressor = Some(Compressor::new(gpu, coding, shape, bits)?);
         }

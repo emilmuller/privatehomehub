@@ -23,14 +23,11 @@ pub struct Split {
     pub small: u32,
 }
 
-/// How many pictures a second make sense for so many bits. Few clear ones are better than many blurred ones.
-pub const fn pace(bits: u32) -> u32 {
-    match bits {
-        ..150_000 => 10,
-        150_000..500_000 => 20,
-        500_000..1_500_000 => 30,
-        _ => 60,
-    }
+/// How many pictures a second make sense from so many bits a second on. Few clear ones are better than many blurred ones.
+pub const PACES: [(u32, u32); 4] = [(0, 10), (150_000, 20), (500_000, 30), (1_500_000, 60)];
+
+pub fn pace(bits: u32) -> u32 {
+    PACES.iter().rfind(|(from, _)| *from <= bits).map_or(PACES[0].1, |(_, pace)| *pace)
 }
 
 /// Less than this makes a picture nobody wants to look at.
