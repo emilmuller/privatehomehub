@@ -1,0 +1,126 @@
+//! The pictures people chose for themselves.
+
+use std::{collections::HashMap, sync::Arc};
+
+use gpui_kit::{App, BorrowAppContext, Global, RenderImage};
+use image::{Frame, ImageError, RgbaImage, imageops::FilterType};
+use uuid::Uuid;
+
+/// The picture of a person, ready to be drawn at any size.
+#[derive(Clone)]
+pub struct Face {
+    whole: Arc<RgbaImage>,
+    /// Each half as wide as the one before it. A graphics card only looks at a few pixels of a picture that it makes
+    /// much smaller, which leaves sharp and restless edges.
+    sizes: Arc<[Arc<RenderImage>]>,
+}
+
+/// Smaller ones are not worth keeping, because no face is ever drawn that small.
+const SMALLEST: u32 = 32;
+
+impl Face {
+    /// `picture` is square, as the hub makes them. This takes a few milliseconds, so not while something is drawn.
+    pub fn new(picture: &[u8]) -> Result<Self, ImageError> {
+        let whole = image::load_from_memory(picture)?.into_rgba8();
+        let mut sizes = vec![for_screen(whole.clone())];
+        let mut smaller = whole.clone();
+        while smaller.width() / 2 >= SMALLEST {
+            let side = smaller.width() / 2;
+            smaller = image::imageops::resize(&smaller, side, side, FilterType::Triangle);
+            sizes.push(for_screen(smaller.clone()));
+        }
+        Ok(Self { whole: Arc::new(whole), sizes: sizes.into() })
+    }
+
+    /// The smallest picture that is still sharp when it covers `side` pixels of the screen.
+    fn at(&self, side: f32) -> Arc<RenderImage> {
+        let large_enough = |image: &&Arc<RenderImage>| image.size(0).width.0 as f32 >= side;
+        self.sizes.iter().rev().find(large_enough).unwrap_or(&self.sizes[0]).clone()
+    }
+
+    fn icon(&self, side: u32) -> RgbaImage {
+        let mut icon = image::imageops::resize(&*self.whole, side, side, FilterType::Lanczos3);
+        let radius = side as f32 / 2.;
+        for (x, y, pixel) in icon.enumerate_pixels_mut() {
+            let from_middle = (x as f32 + 0.5 - radius).hypot(y as f32 + 0.5 - radius);
+            // How much of the pixel is inside of the circle.
+            pixel[3] = (f32::from(pixel[3]) * (radius - from_middle + 0.5).clamp(0., 1.)) as u8;
+        }
+        icon
+    }
+}
+
+/// Everybody whose picture is known. Observe it to draw again when somebody chooses another one, although pages do not
+/// have to: every window is drawn again when it changes.
+///
+/// People are found by their id and never by their name, because somebody in another home may have the same name.
+#[derive(Default)]
+pub struct Faces(HashMap<Uuid, Face>);
+
+impl Global for Faces {}
+
+impl Faces {
+    /// Shows this person as `face` from now on, or with their initials when there is none.
+    pub fn set(person: Uuid, face: Option<Face>, cx: &mut App) {
+        let before = cx.update_global::<Self, _>(|faces, _| match face {
+            Some(face) => faces.0.insert(person, face),
+            None => faces.0.remove(&person),
+        });
+        cx.refresh_windows();
+        // The graphics card may still have it.
+        for image in before.iter().flat_map(|face| face.sizes.iter()) {
+            cx.drop_image(image.clone(), None);
+        }
+    }
+
+    pub fn knows(person: Uuid, cx: &App) -> bool {
+        cx.global::<Self>().0.contains_key(&person)
+    }
+
+    /// Everybody with a picture.
+    pub fn people(cx: &App) -> Vec<Uuid> {
+        cx.global::<Self>().0.keys().copied().collect()
+    }
+}
+
+/// The picture of a person that is sharp at `side` pixels of the screen.
+pub(crate) fn face(person: Uuid, side: f32, cx: &App) -> Option<Arc<RenderImage>> {
+    Some(cx.global::<Faces>().0.get(&person)?.at(side))
+}
+
+/// The picture of a person as an icon for a window: round, exactly `side` pixels wide, and clear in the corners.
+pub fn face_icon(person: Uuid, side: u32, cx: &App) -> Option<RgbaImage> {
+    Some(cx.global::<Faces>().0.get(&person)?.icon(side))
+}
+
+/// The graphics card wants blue first.
+fn for_screen(mut pixels: RgbaImage) -> Arc<RenderImage> {
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Arc::new(RenderImage::new(vec![Frame::new(pixels)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use image::{DynamicImage, ImageFormat, Rgba};
+
+    use super::*;
+
+    #[test]
+    fn faces_are_sharp_and_icons_are_round() {
+        let red = DynamicImage::from(RgbaImage::from_pixel(512, 512, Rgba([200, 20, 10, 255])));
+        let mut png = Vec::new();
+        red.write_to(&mut Cursor::new(&mut png), ImageFormat::Png).unwrap();
+        let face = Face::new(&png).unwrap();
+        let width = |side| face.at(side).size(0).width.0;
+        assert_eq!([width(20.), width(33.), width(64.), width(110.), width(900.)], [32, 64, 64, 128, 512]);
+
+        let icon = face.icon(48);
+        assert_eq!(icon.dimensions(), (48, 48));
+        assert_eq!((icon.get_pixel(0, 0)[3], *icon.get_pixel(24, 24)), (0, Rgba([200, 20, 10, 255])));
+        assert!(icon.get_pixel(24, 0)[3] > 240);
+    }
+}

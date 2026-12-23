@@ -77,8 +77,8 @@ pub struct Known {
 }
 
 impl Known {
-    pub fn name(&self, person: Uuid) -> Option<String> {
-        self.people.iter().find(|known| known.id == person).map(|known| known.name.clone())
+    pub fn person(&self, person: Uuid) -> Option<Person> {
+        self.people.iter().find(|known| known.id == person).cloned()
     }
 }
 

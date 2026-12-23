@@ -11,13 +11,13 @@ use gpui_kit::{
 use hub_app::{Account, DraggedFiles, can_undo, failure, online, open};
 use hub_client::{
     Error, Session,
-    protocol::{ChangeFile, Destination, File, FileKind, NewFolder, Space},
+    protocol::{ChangeFile, Destination, File, FileKind, HomeShows, NewFolder, Space},
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, dialog_buttons, open_dialog};
 use uuid::Uuid;
 
 use super::{Explorer, Renaming, keys::keys, places::Where, things};
-use crate::uploads::Target;
+use crate::{on_home::show_on_home, uploads::Target};
 
 /// What can be done with something that is chosen.
 #[derive(Clone, Copy, PartialEq)]
@@ -37,6 +37,10 @@ pub enum Deed {
     Rename,
     Share,
     Hide,
+    OnHome,
+    /// Photos in a folder are not among the photos, or are again.
+    OutOfPhotos,
+    IntoPhotos,
     About,
     Trash,
     BringBack,
@@ -64,6 +68,9 @@ impl Deed {
             Self::Rename => (Icon::Named("rename"), "Rename", "F2"),
             Self::Share => (Icon::People, "Share with everyone at home", ""),
             Self::Hide => (Icon::Lock, "Only for me", ""),
+            Self::OnHome => (Icon::Home, "Show on Home", ""),
+            Self::OutOfPhotos => (Icon::Named("eye-off"), "Keep out of Photos", ""),
+            Self::IntoPhotos => (Icon::Photos, "Show in Photos", ""),
             Self::About => (Icon::Named("properties"), "Details", "Alt+Enter"),
             Self::Trash => (Icon::Delete, "Move to the trash", "Delete"),
             Self::BringBack => (Icon::Named("restore"), "Put it back", ""),
@@ -84,6 +91,8 @@ impl Deed {
 pub enum Undo {
     Move(Vec<(Uuid, Destination)>),
     Rename(Uuid, String),
+    /// Whether photos in a folder stay out of Photos.
+    KeepOut(Uuid, bool),
     /// Out of the trash again.
     BringBack(Vec<Uuid>),
     /// What was made goes to the trash.
@@ -102,6 +111,10 @@ impl Undo {
             }
             Self::Rename(id, name) => {
                 let change = ChangeFile { name: Some(name), ..Default::default() };
+                all = session.change_file(id, &change).await.map(drop);
+            }
+            Self::KeepOut(id, keep_out) => {
+                let change = ChangeFile { keep_out_of_photos: Some(keep_out), ..Default::default() };
                 all = session.change_file(id, &change).await.map(drop);
             }
             Self::BringBack(ids) => {
@@ -197,7 +210,13 @@ impl Explorer {
         if file.kind == FileKind::Folder && self.can_paste(cx) {
             deeds.push(Deed::Paste);
         }
-        deeds.extend([Deed::Rename, share, Deed::Trash, Deed::About]);
+        deeds.extend([Deed::Rename, share]);
+        match file.kind {
+            FileKind::Photo => deeds.push(Deed::OnHome),
+            FileKind::Folder => deeds.push(if file.keep_out_of_photos { Deed::IntoPhotos } else { Deed::OutOfPhotos }),
+            _ => {}
+        }
+        deeds.extend([Deed::Trash, Deed::About]);
         deeds
     }
 
@@ -233,10 +252,27 @@ impl Explorer {
             (Deed::Cut | Deed::Copy, _) => self.hold(files, deed == Deed::Cut, cx),
             (Deed::Share, _) => self.put(files, Target { space: Space::Household, folder: None }, false, cx),
             (Deed::Hide, _) => self.put(files, Target { space: Space::Private, folder: None }, false, cx),
+            (Deed::OnHome, [file, ..]) => show_on_home(HomeShows::Photo(file.id), cx),
+            (Deed::OutOfPhotos | Deed::IntoPhotos, [file, ..]) => self.keep_out(file, deed == Deed::OutOfPhotos, cx),
             (Deed::Trash, _) => self.trash(files, cx),
             (Deed::BringBack, _) => self.bring_back(files, cx),
             (Deed::Erase, _) => self.ask_to_erase(files, window, cx),
         }
+    }
+
+    fn keep_out(&mut self, folder: &File, keep_out: bool, cx: &mut Context<Self>) {
+        let (id, session) = (folder.id, Account::session(cx));
+        let said = match keep_out {
+            true => format!("What is in “{}” stays out of Photos", folder.name),
+            false => format!("Photos shows what is in “{}”", folder.name),
+        };
+        self.run(cx, async move {
+            let change = ChangeFile { keep_out_of_photos: Some(keep_out), ..Default::default() };
+            match session.change_file(id, &change).await {
+                Ok(_) => Done { said, undo: Some(Undo::KeepOut(id, !keep_out)), ..Default::default() },
+                Err(error) => Done { error: Some(error), ..Default::default() },
+            }
+        });
     }
 
     /// Asks the hub to do something. What changes is heard from it, too.
@@ -578,7 +614,7 @@ impl Explorer {
         let name = names.into_iter().find(|name| !is_taken(name)).expect("there is always another number");
         let session = Account::session(cx);
         self.run(cx, async move {
-            let folder = NewFolder { space: target.space, parent: target.folder, name };
+            let folder = NewFolder { space: target.space, parent: target.folder, name, keep_out_of_photos: false };
             match session.create_folder(&folder).await {
                 Ok(new) => Done {
                     said: "Made a folder".into(),

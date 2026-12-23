@@ -105,9 +105,11 @@ async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
     family.bob.allow_weather(true).await?;
     apps::connect(family).await?;
     calendar::fill(family).await?;
-    if let Err(error) = photos::add(family, &data.join("samples")).await {
+    let samples = data.join("samples");
+    match photos::add(family, &samples).await {
+        Ok(()) => family.choose_pictures(&samples).await?,
         // Most likely there is no internet. Everything else works without them.
-        tracing::warn!("{error:#}");
+        Err(error) => tracing::warn!("{error:#}"),
     }
     pretend_ai::connect(&family.bob).await?;
     chats::fill(family, data).await?;

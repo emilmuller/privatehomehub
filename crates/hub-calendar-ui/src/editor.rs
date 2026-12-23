@@ -588,7 +588,7 @@ impl Editor {
                     }
                     cx.notify();
                 }))
-                .child(Avatar::new(person.name.clone()).size(px(24.)))
+                .child(Avatar::new(person.name.clone()).of(id).size(px(24.)))
                 .child(person.name.split_whitespace().next().unwrap_or_default().to_owned())
                 .into_any_element()
         });

@@ -3,28 +3,38 @@ use std::rc::Rc;
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, ElementId, Hsla, Pixels, Role, SharedString, Window, div, linear_color_stop, linear_gradient, px,
-    rgb, transparent_black,
+    App, ClickEvent, ElementId, Hsla, ObjectFit, Pixels, Role, SharedString, Window, div, img, linear_color_stop,
+    linear_gradient, px, rgb, transparent_black,
 };
+use uuid::Uuid;
 
 use crate::{
     ActiveStyle, Icon, StyledText,
     button::OnClick,
+    faces::face,
     focus::KeyboardFocus,
     motion::{Warm, blend, hovered},
     progress_ring_on,
 };
 
-/// A person as a coloured circle with initials. The same name always gets the same colour.
-#[derive(IntoElement)]
+/// A person as a circle: the picture they chose, or else a colour with their initials. The same name always gets the
+/// same colour.
+#[derive(Clone, IntoElement)]
 pub struct Avatar {
     name: SharedString,
+    person: Option<Uuid>,
     size: Pixels,
 }
 
 impl Avatar {
     pub fn new(name: impl Into<SharedString>) -> Self {
-        Self { name: name.into(), size: px(32.) }
+        Self { name: name.into(), person: None, size: px(32.) }
+    }
+
+    /// Whose picture it is. Without this it shows initials, which is also right for people from other homes.
+    pub fn of(mut self, person: impl Into<Option<Uuid>>) -> Self {
+        self.person = person.into();
+        self
     }
 
     pub fn size(mut self, size: Pixels) -> Self {
@@ -34,8 +44,16 @@ impl Avatar {
 }
 
 impl RenderOnce for Avatar {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
+        let pixels = self.size.as_f32() * window.scale_factor();
+        if let Some(face) = self.person.and_then(|person| face(person, pixels, cx)) {
+            // A picture can be as light or as dark as what is behind it.
+            let edge =
+                div().absolute().inset_0().rounded_full().border_1().border_color(style.colors.text.opacity(0.1));
+            let face = img(face).size_full().rounded_full().object_fit(ObjectFit::Cover);
+            return div().relative().flex_none().size(self.size).child(face).child(edge);
+        }
         let (light, deep) = colors_of(&self.name);
         div()
             .flex()
@@ -51,6 +69,66 @@ impl RenderOnce for Avatar {
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(gpui_kit::white())
             .child(initials(&self.name))
+    }
+}
+
+/// The picture of somebody that can be changed. A pencil appears on it when the pointer comes near.
+#[derive(IntoElement)]
+pub struct Changeable {
+    id: ElementId,
+    label: SharedString,
+    avatar: Avatar,
+    on_click: OnClick,
+}
+
+impl Changeable {
+    /// `label` says what a click does, for those who cannot see it.
+    pub fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        avatar: Avatar,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self { id: id.into(), label: label.into(), avatar, on_click: Rc::new(on_click) }
+    }
+}
+
+impl RenderOnce for Changeable {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let style = cx.style();
+        let focus = KeyboardFocus::of(&self.id, window, cx);
+        let hovered = hovered(&self.id, window, cx);
+        let is_hovered = *hovered.read(cx);
+        let (size, on_click) = (self.avatar.size, self.on_click);
+        let pencil = div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .child(Icon::Edit.size(size * 0.42).text_color(gpui_kit::white()))
+            .warm(&self.id, is_hovered, |this, light| this.bg(gpui_kit::black().opacity(0.5 * light)).opacity(light));
+        div()
+            .id(self.id)
+            .role(Role::Button)
+            .aria_label(self.label)
+            .relative()
+            .flex_none()
+            .size(size)
+            .rounded_full()
+            .cursor_pointer()
+            .track_focus(&focus.handle)
+            .on_hover(move |over, _, cx| {
+                hovered.update(cx, |hovered, cx| {
+                    *hovered = *over;
+                    cx.notify();
+                });
+            })
+            .on_click(move |event, window, cx| on_click(event, window, cx))
+            .child(self.avatar)
+            .child(pencil)
+            .children(focus.ring(size / 2., &style))
     }
 }
 
@@ -94,6 +172,7 @@ pub(crate) fn initials(name: &str) -> String {
 pub struct Portrait {
     id: ElementId,
     who: Who,
+    person: Option<Uuid>,
     note: Option<SharedString>,
     locked: bool,
     busy: bool,
@@ -132,7 +211,13 @@ impl Portrait {
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         let on_click = Rc::new(on_click);
-        Self { id: id.into(), who, note: None, locked: false, busy: false, on_click, on_remove: None }
+        Self { id: id.into(), who, person: None, note: None, locked: false, busy: false, on_click, on_remove: None }
+    }
+
+    /// Whose picture it is, see [`Avatar::of`].
+    pub fn of(mut self, person: impl Into<Option<Uuid>>) -> Self {
+        self.person = person.into();
+        self
     }
 
     /// Small words under the name.
@@ -175,7 +260,7 @@ impl RenderOnce for Portrait {
         let (name, spoken, face) = match self.who {
             Who::Person(name, call) => {
                 let spoken = if removes { format!("Remove {name}").into() } else { name.clone() };
-                (call, spoken, Avatar::new(name).size(FACE).into_any_element())
+                (call, spoken, Avatar::new(name).of(self.person).size(FACE).into_any_element())
             }
             Who::Somebody(label) => {
                 let place = div()
@@ -268,12 +353,13 @@ impl RenderOnce for Portrait {
 pub struct Profile {
     id: ElementId,
     name: SharedString,
+    person: Uuid,
     open: bool,
 }
 
 impl Profile {
-    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), name: name.into(), open: false }
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, person: Uuid) -> Self {
+        Self { id: id.into(), name: name.into(), person, open: false }
     }
 }
 
@@ -313,7 +399,7 @@ impl RenderOnce for Profile {
                     cx.notify();
                 });
             })
-            .child(Avatar::new(self.name.clone()).size(px(26.)))
+            .child(Avatar::new(self.name.clone()).of(self.person).size(px(26.)))
             .children(focus.ring(radius, &style))
             .warm(&self.id, lit, move |this, light| this.bg(blend(transparent_black(), over, light)))
     }

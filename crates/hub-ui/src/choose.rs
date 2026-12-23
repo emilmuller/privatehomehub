@@ -4,6 +4,7 @@ use crate::{
     ActiveStyle, Avatar, Icon, Style, StyledText,
     focus::KeyboardFocus,
     motion::{GLIDE, blend},
+    on_photo::{OnPhoto, off_photo},
     region,
 };
 use gpui_kit::component::Selectable;
@@ -16,6 +17,7 @@ use gpui_kit::{
     Pixels, Point, Role, SharedString, SpringAnimation, StyleRefinement, TextRun, Toggled, Window, WindowId, anchored,
     deferred, div, px, transparent_black,
 };
+use uuid::Uuid;
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -37,7 +39,7 @@ pub fn flyout<E: IntoElement>(
         .anchor(anchor)
         .rounded(MENU_RADIUS)
         .p(px(14.))
-        .content(move |_, window, cx| content(window, cx))
+        .content(move |_, window, cx| off_photo(cx, |cx| content(window, cx)))
 }
 
 /// One of several things, from a list that opens under it.
@@ -58,7 +60,7 @@ pub struct Picked {
     text: SharedString,
     color: Option<Hsla>,
     icon: Option<Icon>,
-    person: bool,
+    avatar: Option<Avatar>,
     note: Option<SharedString>,
     divided: bool,
     keys: Option<SharedString>,
@@ -66,7 +68,7 @@ pub struct Picked {
 
 impl<T: Into<SharedString>> From<T> for Picked {
     fn from(text: T) -> Self {
-        Self { text: text.into(), color: None, icon: None, person: false, note: None, divided: false, keys: None }
+        Self { text: text.into(), color: None, icon: None, avatar: None, note: None, divided: false, keys: None }
     }
 }
 
@@ -82,9 +84,9 @@ impl Picked {
         self
     }
 
-    /// With the portrait of the person whose name it is.
-    pub fn person(mut self) -> Self {
-        self.person = true;
+    /// With the picture of the person whose name it is.
+    pub fn person(mut self, person: impl Into<Option<Uuid>>) -> Self {
+        self.avatar = Some(Avatar::new(self.text.clone()).of(person).size(px(26.)));
         self
     }
 
@@ -309,31 +311,40 @@ fn options_list(
     options: Vec<Picked>,
     selected: Option<usize>,
     on_pick: Option<OnPick>,
-) -> impl Fn(&mut PopoverState, &mut Window, &mut Context<PopoverState>) -> AnyElement {
+) -> impl Fn(&mut PopoverState, &mut Window, &mut Context<PopoverState>) -> OnPhoto {
     move |_, _, cx| {
-        let style = cx.style();
         let popover = cx.entity();
-        let rows = options.iter().enumerate().map(|(index, option)| {
-            let (popover, on_pick) = (popover.clone(), on_pick.clone());
-            menu_row(("option", index), option, selected == Some(index), &style)
-                .on_click(move |_, window, cx| {
-                    popover.update(cx, |popover, cx| popover.dismiss(window, cx));
-                    if let Some(on_pick) = &on_pick {
-                        on_pick(index, window, cx);
-                    }
-                })
-                .into_any_element()
-        });
-        div()
-            .id("options")
-            .flex()
-            .flex_col()
-            .min_w(px(200.))
-            .max_h(px(360.))
-            .overflow_y_scroll()
-            .children(rows.collect::<Vec<_>>())
-            .into_any_element()
+        off_photo(cx, |cx| list_in(popover, &options, selected, on_pick.as_ref(), &cx.style()))
     }
+}
+
+fn list_in(
+    popover: Entity<PopoverState>,
+    options: &[Picked],
+    selected: Option<usize>,
+    on_pick: Option<&OnPick>,
+    style: &Style,
+) -> AnyElement {
+    let rows = options.iter().enumerate().map(|(index, option)| {
+        let (popover, on_pick) = (popover.clone(), on_pick.cloned());
+        menu_row(("option", index), option, selected == Some(index), style)
+            .on_click(move |_, window, cx| {
+                popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+                if let Some(on_pick) = &on_pick {
+                    on_pick(index, window, cx);
+                }
+            })
+            .into_any_element()
+    });
+    div()
+        .id("options")
+        .flex()
+        .flex_col()
+        .min_w(px(200.))
+        .max_h(px(360.))
+        .overflow_y_scroll()
+        .children(rows.collect::<Vec<_>>())
+        .into_any_element()
 }
 
 fn menu_row(
@@ -366,7 +377,7 @@ fn menu_row(
         })
         .children(option.color.map(dot))
         .children(option.icon.map(|icon| icon.size(px(16.)).text_color(c.text_secondary)))
-        .when(option.person, |this| this.child(Avatar::new(option.text.clone()).size(px(26.))))
+        .children(option.avatar.clone())
         .child(
             div()
                 .flex()

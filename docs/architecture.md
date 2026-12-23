@@ -58,7 +58,7 @@ flowchart LR
 | `hub-safe` | Keys and passwords that people gave the hub for other services, sealed |
 | `hub-tls` | The hub's identity and encrypted connections pinned to it |
 | `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
-| `hub-vault` | Accounts, devices, links to set up, join or recover |
+| `hub-vault` | Accounts, devices, links to set up, join or recover, and the pictures people chose for themselves |
 | `hub-home` | People, entities, links between them, restore points |
 | `hub-blobs` | Where files are kept: main storage, second copies, archives, and what they cost |
 | `hub-files` | Folders, photos, albums, tags, uploads and previews, and who may see them |
@@ -174,6 +174,8 @@ The same line of news tells the app whether the hub is there. The hub says somet
 **Several people on one computer** each have their own place in the app (`hub-desktop/src/remember.rs`), with their own device key and session, kept in the credential store of the system. Whoever changes to another person decides whether the first one stays signed in.
 
 **Where home is.** The owner says it once. It is kept in `home`, where the AI can read it, and `HomeLocation` has it for the app. To find an address, the hub asks Photon, which searches OpenStreetMap, and only while the owner is looking for it. If Photon doesn't answer, coordinates alone are enough.
+
+**What people look like.** Everybody chooses their own picture, and the owner chooses for those without an account. The hub cuts it to a square of 512 pixels without anything else that was in the file, and keeps it in the vault: the AI cannot change it, and going back to a restore point does not bring back an old one. `hub-app/src/faces.rs` holds the pictures of everybody in memory and hears at once when one changes. Only those of the people who use this computer are also in a folder, for the page to sign in. A page writes `Avatar::new(name).of(person)` and gets the picture, or the initials when there is none. It asks by id and never by name, because somebody in another home may have the same name. `hub_files_ui::choose_picture` is the window to choose one.
 
 **The weather** comes from Yr, the service of the Norwegian Meteorological Institute, once the owner allows the hub to ask (`hub-weather`). It names a place in hundredths of a degree, about a kilometre, because less is wrong in the mountains and by the sea, and says nothing about the family. All apps and calendars share one answer. It is kept in files, asked for again when Yr says that there is something new, and only while somebody looks at that place. Days that are over stay for a year. Whether it may ask is kept in the vault, because the AI could change it in `home`. A weather calendar is a `Provider` with a place, and there can be any number of them. The sun is worked out in `hub_dates::sun_on` and needs nobody. `cargo test-home --pretend-weather` makes weather up, and `HUB_WEATHER=rain cargo desktop` shows any weather in the picture, see `hub-ui/src/outside/weather.rs`.
 

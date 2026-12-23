@@ -164,7 +164,7 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     let content = anna.content(files[1].id, 0..u64::MAX).await.unwrap();
     assert_eq!(content, "content 1 ".repeat(50_000).as_bytes());
     assert_eq!(anna.chat_file(chat, &sent).await.unwrap(), b"a photo for you");
-    let folder = NewFolder { space: Space::Private, parent: None, name: "New".into() };
+    let folder = NewFolder { space: Space::Private, parent: None, name: "New".into(), keep_out_of_photos: false };
     anna.create_folder(&folder).await.unwrap();
     running.stop().await.unwrap();
 }

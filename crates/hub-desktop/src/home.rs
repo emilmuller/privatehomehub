@@ -9,7 +9,7 @@ use hub_app::{
 };
 use hub_chat_ui::AtHand;
 use hub_client::protocol::{PersonSummary, Role};
-use hub_files_ui::PhotoOfTheDay;
+use hub_files_ui::{PhotoOfTheDay, choose_picture};
 use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, Backdrop, Button, Icon, Launcher, Light, Picked, Profile, StyledText, Tile, Toolbar, glance, glass,
@@ -270,16 +270,20 @@ impl Home {
         let Account { session, me } = cx.global::<Account>().clone();
         let others: Vec<Person> =
             self.known.iter().filter(|person| !person.is(session.hub(), &me.username)).cloned().collect();
-        let mut options: Vec<Picked> = Vec::new();
-        for person in &others {
+        let mut options = vec![Picked::from("Your picture").icon(Icon::Smile)];
+        for (index, person) in others.iter().enumerate() {
             let elsewhere = person.hub.key != session.hub().key();
-            let option = Picked::from(person.name.clone()).person();
-            options.push(if elsewhere { option.note(person.hub.name.clone()) } else { option });
+            let option = Picked::from(person.name.clone()).person(person.id);
+            let option = if elsewhere { option.note(person.hub.name.clone()) } else { option };
+            options.push(if index == 0 { option.divided() } else { option });
         }
-        options.push(Picked::from("Somebody else").icon(Icon::PersonAdd));
+        let somebody = Picked::from("Somebody else").icon(Icon::PersonAdd);
+        options.push(if others.is_empty() { somebody.divided() } else { somebody });
         options.push(Picked::from("Sign out").icon(Icon::SignOut).divided());
         let home = cx.entity().downgrade();
+        let myself = me.person.clone();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+            let Some(index) = index.checked_sub(1) else { return choose_picture(myself.clone(), None, window, cx) };
             let home = home.clone();
             let go = move |going, cx: &mut App| drop(home.update(cx, |_, cx| cx.emit(going)));
             if let Some(person) = others.get(index) {
@@ -292,7 +296,7 @@ impl Home {
                 go(Going::ToSomebody, cx);
             }
         };
-        menu("profile", Profile::new("me", me.person.name), Anchor::TopRight, options, pick)
+        menu("profile", Profile::new("me", me.person.name, me.person.id), Anchor::TopRight, options, pick)
     }
 }
 

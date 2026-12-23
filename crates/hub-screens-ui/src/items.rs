@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Stateful, Window, div, px};
+use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Column, Item, Tag};
 use hub_ui::{ActiveStyle, Avatar, Button, Style, StyledText, Tick, motion::Rise};
 use serde_json::{Map, Value};
@@ -143,7 +144,7 @@ impl Draw<'_, '_, '_> {
             .rounded(px(12.))
             .py(px(8.))
             .children(self.tick(item, checked, key))
-            .children(front(item, done, &style).or_else(|| has_people.then(|| nobody(&style))))
+            .children(front(item, done, &style, self.cx).or_else(|| has_people.then(|| nobody(&style))))
             .child(
                 div()
                     .flex()
@@ -327,7 +328,7 @@ impl Draw<'_, '_, '_> {
                     .items_center()
                     .gap(px(11.))
                     .children(self.tick(item, checked, key))
-                    .children(front(item, done, &style))
+                    .children(front(item, done, &style, self.cx))
                     .child(
                         div()
                             .flex()
@@ -370,11 +371,11 @@ fn nobody(style: &Style) -> AnyElement {
 }
 
 /// What an item is recognised by: a person, an icon, or a colour.
-fn front(item: &Item, done: bool, style: &Style) -> Option<AnyElement> {
+fn front(item: &Item, done: bool, style: &Style, cx: &App) -> Option<AnyElement> {
     let c = &style.colors;
     let tint = item.color.map_or(c.accent_text, |color| ink(color, style));
     let drawn = if let Some(person) = &item.person {
-        Avatar::new(person.clone()).size(px(30.)).into_any_element()
+        Avatar::new(person.clone()).of(HomePeople::called(person, cx)).size(px(30.)).into_any_element()
     } else if let Some(name) = &item.icon {
         div()
             .flex()

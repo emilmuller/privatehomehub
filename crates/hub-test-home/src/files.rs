@@ -27,7 +27,8 @@ pub async fn add(family: &Family, scratch: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(scratch)?;
     for (n, (name, papers)) in PAPERS.iter().enumerate() {
         let who = if n % 2 == 0 { &family.alice } else { &family.bob };
-        let folder = NewFolder { space: Space::Household, parent: None, name: (*name).into() };
+        let folder =
+            NewFolder { space: Space::Household, parent: None, name: (*name).into(), keep_out_of_photos: false };
         let folder = who.create_folder(&folder).await?.id;
         upload(who, scratch, papers, Space::Household, Some(folder)).await?;
     }
@@ -41,7 +42,8 @@ async fn collect_garden(alice: &Session) -> anyhow::Result<()> {
     let albums = alice.albums().await?;
     // Without the internet there are no photos.
     let Some(garden) = albums.iter().find(|album| album.name == "Our garden") else { return Ok(()) };
-    let folder = NewFolder { space: Space::Household, parent: None, name: "Garden plans".into() };
+    let folder =
+        NewFolder { space: Space::Household, parent: None, name: "Garden plans".into(), keep_out_of_photos: false };
     let parent = Some(alice.create_folder(&folder).await?.id);
     let move_to = Some(Destination { space: Space::Household, parent });
     for photo in alice.album(garden.id, 0).await?.iter().filter(|file| file.kind == FileKind::Photo).take(6) {

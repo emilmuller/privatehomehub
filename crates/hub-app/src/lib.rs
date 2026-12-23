@@ -11,6 +11,7 @@
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
+//! - [`HomePeople`] finds somebody by their name, and `hub_ui::Avatar` shows their picture.
 //! - [`Section`] is a place to go in the app. Every feature exports one, and [`set_badge`] says that something new is
 //!   there.
 //! - [`nudge`] gets somebody's attention, also when they are busy with something else.
@@ -18,6 +19,7 @@
 //! - [`words`] says things the way the whole app says them.
 
 mod dragged;
+mod faces;
 mod facts;
 mod kept;
 mod loaded;
@@ -31,7 +33,8 @@ mod windows;
 pub mod words;
 
 pub use dragged::DraggedFiles;
-pub use facts::{HomeLocation, HomeWeather};
+pub use faces::forget_face;
+pub use facts::{HomeLocation, HomePeople, HomeWeather};
 pub use kept::{keep, keep_in, let_go};
 pub use loaded::Loaded;
 pub use news::{HubIs, on_any_change, on_change};
@@ -91,9 +94,11 @@ pub fn init(cx: &mut App) {
     cx.set_global(Destination::default());
     cx.set_global(HomeLocation::default());
     cx.set_global(HomeWeather::default());
+    cx.set_global(HomePeople::default());
     news::init(cx);
     windows::init(cx);
     dragged::clean();
+    faces::init(cx);
 }
 
 /// Who to sign in at the start, to try things out: `HOMEHUB_SIGN_IN=bob:123` is Bob in the test home on this computer,

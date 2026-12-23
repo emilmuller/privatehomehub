@@ -231,7 +231,7 @@ fn person(contact: &Contact, is_chosen: bool, cx: &App) -> gpui_kit::Stateful<gp
         .when(!is_chosen && can_read, |this| this.hover(|this| this.bg(c.subtle_hover)))
         .when(can_read, |this| this.cursor_pointer())
         .when(!can_read, |this| this.opacity(0.5))
-        .child(Avatar::new(contact.name.clone()).size(px(40.)))
+        .child(Avatar::new(contact.name.clone()).of(contact.person).size(px(40.)))
         .child(
             div()
                 .flex_1()

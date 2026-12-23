@@ -115,8 +115,9 @@ impl Details {
             lines.push(line(Icon::Place, text(o.location.clone())));
         }
         if !o.people.is_empty() {
-            let names: Vec<String> = o.people.iter().filter_map(|person| self.known.name(person.person)).collect();
-            let content = div().flex().items_center().gap(px(10.)).child(faces(names.clone())).child(names.join(", "));
+            let people: Vec<_> = o.people.iter().filter_map(|person| self.known.person(person.person)).collect();
+            let names: Vec<_> = people.iter().map(|person| person.name.as_str()).collect();
+            let content = div().flex().items_center().gap(px(10.)).child(faces(&people)).child(names.join(", "));
             lines.push(line(Icon::People, content.into_any_element()));
         }
         if !o.reminders.is_empty() {

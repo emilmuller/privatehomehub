@@ -81,7 +81,12 @@ async fn photos_from_upload_to_trash() {
     assert_eq!((sent, again.taken_at, again.has_preview), (0, beach.taken_at, true));
 
     // Folders, moving and renaming.
-    let folder = |name: &str, parent| NewFolder { space: Space::Household, parent, name: name.into() };
+    let folder = |name: &str, parent| NewFolder {
+        space: Space::Household,
+        parent,
+        name: name.into(),
+        keep_out_of_photos: false,
+    };
     let trips = emil.create_folder(&folder("Trips", None)).await.unwrap();
     let italy = emil.create_folder(&folder("Italy", Some(trips.id))).await.unwrap();
     let to = |space, parent| ChangeFile { move_to: Some(Destination { space, parent }), ..Default::default() };
@@ -159,7 +164,7 @@ async fn private_files_do_not_exist_for_others() {
     let secret = anna.upload(&path, Space::Private, None, |_| sent += 1).await.unwrap();
     assert!(sent > 0);
     with_preview(&anna, secret.id).await;
-    let diary = NewFolder { space: Space::Private, parent: None, name: "Diary".into() };
+    let diary = NewFolder { space: Space::Private, parent: None, name: "Diary".into(), keep_out_of_photos: false };
     let diary = anna.create_folder(&diary).await.unwrap();
     let album = NewAlbum { space: Space::Private, name: "Gifts".into() };
     let album = anna.create_album(&album).await.unwrap();
@@ -178,7 +183,8 @@ async fn private_files_do_not_exist_for_others() {
     not_found(emil.album(album.id, 0).await.unwrap_err());
     not_found(emil.move_to_trash(secret.id).await.unwrap_err());
     not_found(emil.change_file(secret.id, &ChangeFile::default()).await.unwrap_err());
-    let inside = NewFolder { space: Space::Private, parent: Some(diary.id), name: "x".into() };
+    let inside =
+        NewFolder { space: Space::Private, parent: Some(diary.id), name: "x".into(), keep_out_of_photos: false };
     not_found(emil.create_folder(&inside).await.unwrap_err());
 
     // Having the same photo does not tell him that she has it: everything is sent again.
@@ -236,7 +242,7 @@ async fn copying_and_the_tree_of_folders() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let device = tempfile::tempdir().unwrap();
-    let folder = |space, name: &str, parent| NewFolder { space, parent, name: name.into() };
+    let folder = |space, name: &str, parent| NewFolder { space, parent, name: name.into(), keep_out_of_photos: false };
     let bills = emil.create_folder(&folder(Space::Household, "Bills", None)).await.unwrap();
     let old = emil.create_folder(&folder(Space::Household, "Old", Some(bills.id))).await.unwrap();
     let path = write(device.path(), "Water.pdf", b"3 euro");
@@ -305,7 +311,8 @@ async fn entity(hub: &TestHub, user: Option<uuid::Uuid>, id: uuid::Uuid, name: O
 async fn home_database_follows_after_going_back() {
     let hub = TestHub::start().await;
     let emil = owner(&hub).await;
-    let folder = |name: &str| NewFolder { space: Space::Household, parent: None, name: name.into() };
+    let folder =
+        |name: &str| NewFolder { space: Space::Household, parent: None, name: name.into(), keep_out_of_photos: false };
     let early = emil.create_folder(&folder("Early")).await.unwrap();
     entity(&hub, None, early.id, Some("Early")).await;
     let point = emil.create_restore_point("Then").await.unwrap();
@@ -442,7 +449,7 @@ async fn changes_to_files_are_heard() {
     let mut annas = anna.changes();
     assert_eq!(annas.next().await, Some(Changed::EVERYTHING));
 
-    let folder = |space, name: &str| NewFolder { space, parent: None, name: name.into() };
+    let folder = |space, name: &str| NewFolder { space, parent: None, name: name.into(), keep_out_of_photos: false };
     emil.create_folder(&folder(Space::Private, "Presents")).await.unwrap();
     assert!(!hears(&mut annas, "files").await);
 
@@ -479,6 +486,45 @@ async fn videos_and_photos_of_phones_have_previews() {
         assert_eq!((preview.width(), preview.height()), size, "{}", file.name);
         assert_eq!((file.width, file.height), (Some(size.0), Some(size.1)));
     }
+}
+
+/// Letters are kept as photos, but nobody wants to see them among the photos.
+#[tokio::test]
+async fn folders_that_stay_out_of_photos() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let new = |parent, name: &str, keep_out_of_photos| NewFolder {
+        space: Space::Household,
+        parent,
+        name: name.into(),
+        keep_out_of_photos,
+    };
+    let paper = emil.create_folder(&new(None, "Paperwork", true)).await.unwrap();
+    assert!(paper.keep_out_of_photos);
+    let taxes = emil.create_folder(&new(Some(paper.id), "Taxes", false)).await.unwrap();
+    let letter = write(device.path(), "letter.png", &landscape(1, true));
+    let letter = emil.upload(&letter, Space::Household, Some(taxes.id), |_| ()).await.unwrap();
+    let beach = write(device.path(), "beach.png", &landscape(2, true));
+    let beach = emil.upload(&beach, Space::Household, None, |_| ()).await.unwrap();
+    for id in [letter.id, beach.id] {
+        with_preview(&anna, id).await;
+    }
+
+    let wall = async || -> Vec<uuid::Uuid> { anna.wall().await.unwrap().iter().map(|photo| photo.id).collect() };
+    assert_eq!(wall().await, [beach.id]);
+    let home = anna.home_photos().await.unwrap().photos;
+    assert_eq!(home.iter().map(|it| it.photo.id).collect::<Vec<_>>(), [beach.id]);
+    assert_eq!(ids(&anna, "letter").await, [letter.id]);
+    assert_eq!(anna.files(Space::Household, Some(taxes.id), 0).await.unwrap().len(), 1);
+
+    let change = |keep| ChangeFile { keep_out_of_photos: Some(keep), ..Default::default() };
+    emil.change_file(paper.id, &change(false)).await.unwrap();
+    assert_eq!(wall().await.len(), 2);
+    emil.change_file(taxes.id, &change(true)).await.unwrap();
+    assert_eq!(wall().await, [beach.id]);
+    let problem = emil.change_file(beach.id, &change(true)).await.unwrap_err();
+    assert_eq!(refusal(problem), ProblemCode::BadRequest);
 }
 
 /// A wide landscape with a calm sky, or with a lot going on where the words of Home are.

@@ -17,7 +17,8 @@ pub fn face(chat: &ChatView, size: Pixels, cx: &App) -> AnyElement {
     }
     let others: Vec<&MemberView> = others(chat).collect();
     match (chat.kind, others.as_slice()) {
-        (ChatKind::Direct, _) | (_, [_]) => Avatar::new(chat.title.clone()).size(size).into_any_element(),
+        (_, [other]) => Avatar::new(chat.title.clone()).of(other.person).size(size).into_any_element(),
+        (ChatKind::Direct, _) => Avatar::new(chat.title.clone()).size(size).into_any_element(),
         (_, []) => emblem("💬", &chat.title, size),
         (_, [first, second, ..]) => {
             let small = size * 0.66;
@@ -26,7 +27,13 @@ pub fn face(chat: &ChatView, size: Pixels, cx: &App) -> AnyElement {
                 .relative()
                 .flex_none()
                 .size(size)
-                .child(div().absolute().top_0().right_0().child(Avatar::new(second.name.clone()).size(small)))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .child(Avatar::new(second.name.clone()).of(second.person).size(small)),
+                )
                 .child(
                     div()
                         .absolute()
@@ -35,7 +42,7 @@ pub fn face(chat: &ChatView, size: Pixels, cx: &App) -> AnyElement {
                         .p(px(1.5))
                         .rounded_full()
                         .bg(rim)
-                        .child(Avatar::new(first.name.clone()).size(small)),
+                        .child(Avatar::new(first.name.clone()).of(first.person).size(small)),
                 )
                 .into_any_element()
         }
@@ -70,7 +77,7 @@ pub fn emblem(emoji: &str, name: &str, size: Pixels) -> AnyElement {
 pub fn member_face(id: u64, member: &MemberView, size: Pixels) -> AnyElement {
     match member.role {
         MemberRole::Ai => ai_face(id, size, false),
-        _ => Avatar::new(member.name.clone()).size(size).into_any_element(),
+        _ => Avatar::new(member.name.clone()).of(member.person).size(size).into_any_element(),
     }
 }
 

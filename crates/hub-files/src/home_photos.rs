@@ -250,6 +250,7 @@ impl Files {
              from items i join previews p on p.source = i.blob and p.size = 'small' and p.glimpse is not null
              left join looks l on l.source = i.blob
              where i.audience = any($1) and i.kind = 'photo' and i.trashed_at is null
+               and ($2::uuid is not null or $3::uuid is not null or (i.parent = any(array(select id from out_of_photos))) is not true)
                and ($2::uuid is null or exists (select from album_items ai where ai.album = $2 and ai.item = i.id))
                and ($3::uuid is null or i.id = $3)
                and not exists (select from never_on_home n where n.user_id = $4 and n.item = i.id)",
