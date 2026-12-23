@@ -53,6 +53,8 @@ cargo test-home
 
 This runs a hub with a family in it instead: sign in as `bob`, `alice`, `emma` or `rose` with the password `123`. Bob owns the hub. Only this computer can reach it, and it runs next to a real hub, with data and a port (7444) of its own. Add `--fresh` to start again with a new family; apps keep recognising the hub. With `HOMEHUB_SIGN_IN=bob:123` the app goes there and signs in by itself, and leaves the people that the real app knows alone.
 
+Add `--friends` for a second home on the same computer that is connected with it. There you sign in as `kari` or `nils`, for example with `HOMEHUB_SIGN_IN=kari:123@127.0.0.1:7446`.
+
 A feature that wants something to show adds a module to `crates/hub-test-home`.
 
 ## Use the apps you already like
@@ -68,6 +70,12 @@ The other way around works too: calendars that live elsewhere can show up here. 
 An AI app that speaks MCP only needs the address ending in `/mcp`. It opens a page with a code, which you type in under **Connected apps**.
 
 These addresses work on the computer that runs the hub. To use them on other devices, let something with a certificate lead there, for example `tailscale serve 7480`, and start the hub with `--apps-address https://<name>.ts.net`. An AI app that runs on somebody else's servers, such as Claude or ChatGPT on the web, can only reach an address that is open to the whole internet, for example with `tailscale funnel 7480`.
+
+## Connect with the homes of friends
+
+Open **Homes** in the app and invite a home. You get a message to send to your friends, and they paste it under **Homes** in theirs. Nobody has to change a router or make an account anywhere. Each home sees nothing of the other but the people who want to be found, until somebody shares something with it, and the owner can end a connection at any time.
+
+The hubs find each other through a relay, which sees only sealed packets. Until you name one of your own with `--relay https://relay.example.com`, these are the public ones of [iroh](https://www.iroh.computer), which are meant for trying things out. With `iroh-relay` you can run one on any small server. A hub that never invited or accepted a home does not go out into the internet for this at all.
 
 ## Look after it
 

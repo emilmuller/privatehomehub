@@ -27,6 +27,8 @@ pub enum About {
     Messages,
     Reminders,
     Assistant,
+    /// Another home connected with this one, or ended that.
+    Homes,
     /// The app itself. Hardly ever, and always.
     App,
 }
@@ -228,7 +230,7 @@ pub fn nudges(cx: &App) -> Vec<SharedString> {
 
 /// Takes all of them away, so that nobody reads what was meant for somebody else.
 pub(crate) fn hush(cx: &mut App) {
-    for about in [About::Messages, About::Reminders, About::Assistant, About::App] {
+    for about in [About::Messages, About::Reminders, About::Assistant, About::Homes, About::App] {
         forget_kind(about, cx);
     }
 }

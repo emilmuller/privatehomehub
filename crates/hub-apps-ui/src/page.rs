@@ -12,14 +12,14 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, Toolbar, paper, screen, smooth,
+    ActiveStyle, Button, Card, Copyable, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, Toolbar, paper, screen, smooth,
 };
 use uuid::Uuid;
 
 use crate::{
     constellation::{HEIGHT, constellation},
     decide::{About, Decide},
-    look::{Copyable, permissions, tile},
+    look::{permissions, tile},
 };
 
 /// Letters in the code of an app that wants to connect.

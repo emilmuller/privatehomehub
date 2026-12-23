@@ -42,6 +42,8 @@ pub use storage::*;
 pub const DEFAULT_PORT: u16 = 7443;
 /// Where the hub for trying things out listens, next to a real one.
 pub const TEST_HOME_PORT: u16 = 7444;
+/// Where the hub of its friends does.
+pub const FRIENDS_HOME_PORT: u16 = 7446;
 
 /// By this name hubs tell other devices on the same network that they are there (DNS-SD, RFC 6763).
 pub const NEARBY: &str = "_privatehomehub._tcp";

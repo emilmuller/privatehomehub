@@ -30,7 +30,8 @@ use hub_protocol::HubKey;
 use hub_tls::HubIdentity;
 use iroh::{
     Endpoint, RelayMode, RelayUrl, SecretKey, Watcher,
-    endpoint::{Connection, Incoming, PortmapperConfig, QuicTransportConfig, VarInt, presets::Empty},
+    endpoint::{BindOpts, Connection, Incoming, PortmapperConfig, QuicTransportConfig, VarInt, presets::Empty},
+    tls::CaTlsConfig,
 };
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use serde::{Deserialize, Serialize};
@@ -218,8 +219,12 @@ async fn bind_to(port: u16, secret: &[u8; 32], reach: &Reach) -> Result<Endpoint
                     RelayMode::custom(relays.map_err(|error| setup(&error))?)
                 }
             };
-            let builder = builder.relay_mode(relays).bind_addr((Ipv4Addr::UNSPECIFIED, port));
-            builder.and_then(|builder| builder.bind_addr((Ipv6Addr::UNSPECIFIED, port)))
+            // Whoever runs a relay with a certificate of their own makes the computer trust that.
+            let builder = builder.relay_mode(relays).ca_tls_config(CaTlsConfig::system());
+            let builder = builder.bind_addr((Ipv4Addr::UNSPECIFIED, port));
+            // Not every home has IPv6.
+            let if_possible = BindOpts::default().set_is_required(false);
+            builder.and_then(|builder| builder.bind_addr_with_opts((Ipv6Addr::UNSPECIFIED, port), if_possible))
         }
     };
     builder.map_err(|error| setup(&error))?.bind().await.map_err(|error| setup(&error))
@@ -305,6 +310,12 @@ impl Bridge {
 
     pub fn is_here(&self, hub: HubKey) -> bool {
         self.connection(hub).is_some()
+    }
+
+    /// Whether packets go straight to this hub, or through a relay. Nothing if there is no connection.
+    pub fn is_direct(&self, hub: HubKey) -> Option<bool> {
+        let connection = self.connection(hub)?;
+        Some(connection.paths().iter().any(|path| path.is_selected() && !path.is_relay()))
     }
 
     /// Calls a hub once, to show it an invitation.

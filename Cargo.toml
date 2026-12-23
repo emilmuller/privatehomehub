@@ -124,7 +124,7 @@ hyper = { version = "1.13", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1.22", features = ["service", "tokio"] }
 if-addrs = "0.16.0"
 # Finds other hubs by their key, through routers. Without the default features, because we use one kind of cryptography.
-iroh = { version = "1.7.0", default-features = false, features = ["portmapper", "tls-aws-lc-rs"] }
+iroh = { version = "1.7.0", default-features = false, features = ["platform-verifier", "portmapper", "tls-aws-lc-rs"] }
 # Only to ask how a connection of iroh is sealed. The version has to be the one that iroh uses.
 noq-proto = { version = "1.7.0", default-features = false, features = ["rustls"] }
 ignore = "0.4.35"

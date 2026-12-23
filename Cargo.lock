@@ -6534,6 +6534,7 @@ dependencies = [
  "hub-client",
  "hub-elements-ui",
  "hub-files-ui",
+ "hub-homes-ui",
  "hub-import-ui",
  "hub-messages-ui",
  "hub-papers-ui",
@@ -6734,6 +6735,14 @@ dependencies = [
 [[package]]
 name = "hub-homes-ui"
 version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-ui",
+ "jiff 1.1.1",
+ "uuid",
+]
 
 [[package]]
 name = "hub-icons"
@@ -8081,6 +8090,7 @@ dependencies = [
  "reqwest",
  "rustls",
  "rustls-pki-types",
+ "rustls-platform-verifier",
  "serde",
  "serde_bytes",
  "strum",

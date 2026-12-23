@@ -34,6 +34,10 @@ flowchart LR
     calls --> video[hub-video]
     server[hub-server] --> web[hub-web]
     server --> tls
+    server --> homes[hub-homes]
+    homes --> bridge[hub-bridge]
+    homes --> web
+    bridge --> tls
     server --> messages[hub-messages]
     server --> papers[hub-papers]
     papers --> calendar
@@ -92,6 +96,8 @@ flowchart LR
 | `hub-safe` | Keys and passwords that people gave the hub for other services, sealed |
 | `hub-accounts` | The accounts people have at other services, which services there are, and what each account is used for |
 | `hub-tls` | The hub's identity and encrypted connections pinned to it |
+| `hub-bridge` | Connects this hub with those of other homes, wherever they are: finding, sealing, requests and packets |
+| `hub-homes` | Homes that are connected with this one: invitations, who can be found, and what each may see |
 | `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
 | `hub-vault` | Accounts, devices, links to set up, join or recover, and the pictures people chose for themselves |
 | `hub-home` | People, entities, links between them, restore points |
@@ -189,6 +195,8 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 One PostgreSQL holds several databases that cannot reach each other. Each has its own role.
 
 **`vault`** decides who may sign in. Only the server uses it, its tables change only through migrations, and it is never rolled back.
+
+**`homes`** says which other homes are connected and what they may see. It is never rolled back either: a restore point must not bring back a connection that somebody has ended.
 
 **`home`** is the family's shared data. It belongs to the role `hub_ai`, which may change anything in it, including the tables. Every thing is a row in `entities`, whatever its kind, and `links` connects any two of them. Kinds with details of their own have a table whose `id` refers to `entities`. Each feature names the columns it relies on with `Home::needs` and brings its tables with `Home::update`, which keeps a list of migrations per feature.
 
@@ -508,6 +516,49 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 
 **Not built yet**: other homes. A connection between homes goes the same way as at home once both hubs can tell each other the addresses of the devices.
 
+## Other homes
+
+People connect their home with those of friends. Everything between homes builds on this: messages, calls, shared albums and calendars, and questions from one AI to another. `hub-bridge` moves bytes between two hubs and knows nothing about people. `hub-homes` knows which homes belong together and what each may see.
+
+**The way.** Most homes cannot be called from the internet, because their router lets nobody in. So both hubs go out and meet at a relay, and from there look for a direct way through their routers. [iroh](https://github.com/n0-computer/iroh) does that, over QUIC. If there is no direct way, the relay goes on passing packets on. It cannot open them, but it sees which addresses talk to each other, when, and how much.
+
+- Tailscale would need an account and an app in every home, and both families in one network. A Cloudflare tunnel needs a domain and an account, opens the encryption at Cloudflare, and carries no UDP for calls. Both stay possible for whoever likes them.
+- Nobody publishes where a home is. An invitation contains it, and connected homes tell each other when it changes. A relay that both know is the place to meet again after both have moved.
+- The bridge is only open while there is a connected home or an open invitation. So a hub begins to be reachable when a person decides that, and stops when the last connection ends.
+- Without `--relay` the hub uses the public relays of iroh. They are free, limited in speed and without a promise, so they are for development. A release needs relays of its own: `iroh-relay` is one small program.
+
+**Who is there.** iroh knows a hub by an Ed25519 key, which a quantum computer could forge one day. So right after the connection is made, both hubs sign with the ML-DSA key of their identity, over a secret that only the two ends of this connection have. The key exchange has to be X25519 with ML-KEM-768, or the hubs hang up. The key in the invitation is that of the hub, so nobody in between can take its place. People who want to be certain compare two numbers.
+
+**Who may come in.** `Doorkeeper` answers for every connection: a connected home, a guest who may show an invitation while one is open, or nobody. A guest can call `/v1/meet` and nothing else, and has a minute for it. A home that is not connected cannot ring here, write here, or find out who lives here. An invitation works once, for a week, and the hub only keeps its fingerprint.
+
+**What they may see.** Nothing, until there is a row in `shares`. Every route for other homes takes `FromHome`, which proves the connection, and asks `Homes::may(home, area, item)`. A row says who shared it and what people call it, and that person can take it back on the Homes page, whatever feature it belongs to. Something shared in private (`is_open: false`) is only listed for whoever shared it. That somebody can be found is such a row too, in the area `people`, and only whoever decides for that person can add it.
+
+**Ending it** deletes everything the home may see before anything else happens, then tells the other hub, then hangs up. A home that is away finds out when it calls and is turned away. The old link does not bring it back.
+
+What a feature gets from `Homes`:
+
+| | |
+|---|---|
+| `between_homes(app)` in `hub-server` | The routes of features for other homes, under `/v1`. They look like all others and take `FromHome`. |
+| `ask`, `get`, `post` | A request to the hub of another home. Each has a stream of its own, so a large photo holds up nothing, and bodies are streamed in both directions, with `Range`. |
+| `post_later` | The same for what must arrive: it waits on disk while the home is away, in order. It may arrive twice, so it carries an id. |
+| `tell` | Says that something changed. Cheap, merged when it comes quickly, and lost if the home is away. `HomeNews::Came` is the moment to ask for everything again. |
+| `flow` | Packets that may get lost, for calls. Both hubs open a flow with the same number. |
+| `share`, `stop_sharing`, `shared`, `may` | What a home may see. |
+
+People of another home have an id here that this hub gave them, so an id from elsewhere never collides with somebody's here, whatever the other hub says.
+
+**What was wrong with the first plan:**
+
+- It trusted iroh's own key. That is not safe from quantum computers, and everything else here is.
+- The hub was reachable from the moment it was installed. Now it takes a person who invites or accepts.
+- Two hubs that call each other at the same moment have two connections, and "keep the newest" made each hang up what the other had kept. Now both work, and only the hub with the smaller key hangs up the older one, after a few seconds.
+- It published places in the DHT of BitTorrent. That tells everybody when a home is online.
+- People were to compare emoji. A number of 80 bits is less cute, and nobody can find a second key for it.
+- Each feature was to have its own list of what is shared. Then nobody can see in one place what another home may see, or end all of it at once.
+
+`cargo test-home --friends` starts a second home on the same computer, connected with the first. Test homes only ever look for others on the same computer (`--homes-only-here`).
+
 ## Backups
 
 `hub-backup` copies everything to each place the owner adds. One place and the recovery key are enough to bring back the whole hub on a new computer (`homehub-server bring-back`), including accounts, permissions and private data. Apps stay signed in, because the hub keeps its identity.
@@ -570,13 +621,16 @@ New encryption has to follow the same rule: ML-KEM next to a classic method for 
 
 **Guessing** passwords is slowed down per account and place, and more gently per account. Attempts count when they start, because with OPAQUE an attacker learns the result without telling the hub. Unknown usernames get an answer that looks real.
 
+**Other homes** are strangers with a key: see [Other homes](#other-homes).
+
 What this does not protect against yet: somebody with full access to the hub's computer can read the `home` database.
 
 ## Later
 
 - **A certificate of the hub's own** for the door, so that other apps on phones and laptops work without Tailscale or a tunnel.
-- **Reaching the hub from outside.** Tailscale works as it is. A Cloudflare tunnel ends the encryption at Cloudflare, so it needs a second layer keyed to the hub's identity.
-- **Sharing with other homes.** A friend's AI may ask ours about one event, a whole calendar or everything of a kind, and people grant and withdraw that access. Everything having an id in `entities` is what makes such grants possible.
+- **Reaching the hub from outside with our own apps.** Tailscale works as it is. The bridge can do it without any setup: an app would reach its hub the way another hub does, and talk to it as it does at home.
+- **Friends as relays.** A hub that can be reached could be the relay for the homes it is connected with.
+- **Asking other homes.** A friend's AI may ask ours about one event, a whole calendar or everything of a kind. People answer with a share, and take it back like any other.
 - **Passkeys**, once the hub has a public name.
 - **Keys in secure hardware.** Device keys are P-256 because the hardware of every platform supports that.
 - **A browser that is signed in.** People sign in themselves, in a live view of the browser in the app, and the AI never sees the password. Each person has a browser of their own, everything read in it is private, and every website needs permission before the AI does anything there in their name.

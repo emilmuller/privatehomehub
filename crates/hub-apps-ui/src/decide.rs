@@ -12,12 +12,12 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
+    ActiveStyle, Asked, Button, Copyable, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
     open_dialog, smooth, switch,
 };
 
 use crate::{
-    look::{Copyable, icon_of, tile},
+    look::{icon_of, tile},
     page::Page,
 };
 

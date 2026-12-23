@@ -65,7 +65,7 @@ impl Family {
     }
 }
 
-async fn invite(hub: &Hub, owner: &Session, username: &str, name: &str) -> anyhow::Result<Session> {
+pub async fn invite(hub: &Hub, owner: &Session, username: &str, name: &str) -> anyhow::Result<Session> {
     let person = owner.add_person(name).await?;
     let link: HubLink = owner.invite(person.id).await?.link.parse()?;
     Ok(hub.sign_up(&link, form(username, name)).await?)
@@ -75,6 +75,6 @@ async fn set_birthday(owner: &Session, person: &Person, birthday: Date) -> Resul
     owner.set_birthday(person.id, Some(birthday)).await
 }
 
-fn form(username: &str, name: &str) -> SignUp {
+pub fn form(username: &str, name: &str) -> SignUp {
     SignUp { username: username.into(), name: name.into(), password: PASSWORD.into(), hub_name: None }
 }

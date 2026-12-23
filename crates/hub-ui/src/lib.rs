@@ -15,6 +15,7 @@ mod busy;
 mod button;
 mod choose;
 mod colors;
+mod copyable;
 mod dialog;
 mod emoji;
 mod faces;
@@ -32,6 +33,7 @@ mod name;
 mod on_photo;
 mod outside;
 mod page;
+mod painting;
 mod parts;
 mod passing;
 mod people;
@@ -52,6 +54,7 @@ pub use choose::{
     Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, options, switch,
 };
 pub use colors::{Colors, contrast, legible};
+pub use copyable::Copyable;
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
@@ -71,6 +74,7 @@ pub use name::{NameForm, ask_name};
 pub use on_photo::{OnPhoto, by_night, on_photo};
 pub use outside::{Backdrop, Place, Sky, Weather};
 pub use page::{PAGE_WIDTH, page, row};
+pub use painting::Painting;
 pub use parts::{
     Card, Door, Launcher, Notice, Tile, Tone, badge, details_row, glance, progress_ring, progress_ring_on,
 };

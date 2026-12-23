@@ -23,6 +23,8 @@ pub struct Homes {
     pub homes: Vec<OtherHome>,
     /// Invitations that nobody has used yet. Only owners see them.
     pub invitations: Vec<OpenInvitation>,
+    /// People of this home for whom whoever asks decides whether other homes can find them.
+    pub decides_for: Vec<Uuid>,
     /// What people of other homes can compare with what they see, see [`HubKey::short`].
     pub number: String,
     /// Whether this hub goes out into the internet for this. If not, it only finds homes on the same computer.

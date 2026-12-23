@@ -437,8 +437,8 @@ impl Homes {
             people.entry(person.home).or_default().push(person.person());
         }
         let all_shares = store.shares().await?;
-        let found = all_shares.iter().filter(|share| share.area == PEOPLE).filter_map(|share| share.item.parse().ok());
-        let mine = self.0.vault.decides_for(viewer.account, &found.collect::<Vec<Uuid>>()).await?;
+        let family: Vec<Uuid> = self.0.home.people().await?.into_iter().map(|person| person.id).collect();
+        let mine = self.0.vault.decides_for(viewer.account, &family).await?;
         let mut shares: HashMap<Uuid, Vec<_>> = HashMap::new();
         for share in all_shares.into_iter().filter(|share| share.is_open || share.by == viewer.account) {
             // Whether somebody can be found is their own decision, also if the owner of the hub looks.
@@ -482,6 +482,7 @@ impl Homes {
         Ok(hub_protocol::homes::Homes {
             homes,
             invitations,
+            decides_for: family.into_iter().filter(|person| mine.contains(person)).collect(),
             number: self.0.identity.key().short(),
             is_online: matches!(self.0.reach, Reach::Internet { .. }),
         })
@@ -508,6 +509,9 @@ impl Homes {
         // From a relay the hubs find out the rest themselves, and people have to handle this link.
         if !place.relays.is_empty() {
             place.addresses.clear();
+        } else if matches!(self.0.reach, Reach::Internet { .. }) {
+            let why = "Your hub does not get into the internet at the moment, so nobody could find it. Try it again later";
+            return Err(HomesError::Refused(why.into()));
         }
         let link = HomeLink {
             name: self.0.vault.hub().await?.name,

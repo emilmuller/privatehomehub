@@ -9,6 +9,7 @@ mod calendar;
 mod chats;
 mod family;
 mod files;
+mod friends;
 mod letters;
 mod photos;
 mod pretend_ai;
@@ -36,6 +37,9 @@ struct Arguments {
     /// Make the weather up instead of asking Yr.
     #[arg(long)]
     pretend_weather: bool,
+    /// Start a second home as well, with friends who are connected with this one: kari and nils, with the same password.
+    #[arg(long)]
+    friends: bool,
     #[command(flatten)]
     ai: real_ai::RealAi,
 }
@@ -54,7 +58,7 @@ async fn main() -> anyhow::Result<()> {
         .with_target(false)
         .with_writer(std::io::stderr)
         .init();
-    let Arguments { mut config, fresh, pretend_weather, ai } = Arguments::parse();
+    let Arguments { mut config, fresh, pretend_weather, friends, ai } = Arguments::parse();
     if config.data.is_none() {
         config.data =
             Some(dirs::data_local_dir().context("please set --data")?.join("PrivateHomeHub").join("test-home"));
@@ -66,6 +70,8 @@ async fn main() -> anyhow::Result<()> {
     if config.apps_listen.port() == APPS_PORT {
         config.apps_listen.set_port(APPS_PORT + 1);
     }
+    // With a password that everybody knows, no other home may come here.
+    config.homes_only_here = true;
     let data = config.data()?;
     prepare(&data, fresh)?;
     empty(&data.join("phones"), &[])?;
@@ -84,6 +90,7 @@ async fn main() -> anyhow::Result<()> {
     } else if ai.is_wanted() {
         tracing::warn!("The family lives here already, so the key is not read. Use --fresh for that");
     }
+    let friends = if friends { Some(friends::start(&config, hub.address, &data).await?) } else { None };
     chats::stay(hub.address, &data).await?;
     tracing::info!(
         "The test home is ready on {}. Sign in as bob, alice, emma or rose with the password 123",
@@ -91,6 +98,9 @@ async fn main() -> anyhow::Result<()> {
     );
     tokio::signal::ctrl_c().await?;
     tracing::info!("Stopping");
+    if let Some(friends) = friends {
+        friends.stop().await?;
+    }
     hub.stop().await
 }
 
