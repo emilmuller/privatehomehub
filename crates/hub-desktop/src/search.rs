@@ -17,7 +17,12 @@ use hub_ui::{
     remove_system_shadow, see_through,
 };
 
-use crate::{commands::keys, desk, sections::SECTIONS, window_menu};
+use crate::{
+    commands::keys,
+    desk,
+    sections::{SECTIONS, places},
+    window_menu,
+};
 
 actions!(finder, [Up, Down, Take, Leave]);
 
@@ -97,6 +102,7 @@ pub fn open(cx: &mut App) {
 }
 
 /// What was found in one section.
+#[derive(Clone)]
 struct Group {
     name: &'static str,
     hits: Vec<Hit>,
@@ -190,20 +196,32 @@ impl Finder {
         }
     }
 
-    /// The last thing in the list, if somebody typed something.
-    fn ask(&self, cx: &App) -> Option<Hit> {
+    /// Everything in the list, in its order. To ask comes last if somebody looks for something, and first if they say a
+    /// whole sentence, because that is what Enter does.
+    fn groups(&self, cx: &App) -> Vec<Group> {
+        let mut groups: Vec<_> = self.groups.iter().filter(|group| !group.hits.is_empty()).cloned().collect();
         let words = self.words.read(cx).value().trim().to_owned();
-        (!words.is_empty()).then(|| Hit {
+        if words.is_empty() {
+            return groups;
+        }
+        let is_place = self
+            .groups
+            .first()
+            .is_some_and(|known| known.hits.iter().any(|hit| hit.title.to_lowercase() == words.to_lowercase()));
+        let at = if is_said_to_somebody(&words) && !is_place { 0 } else { groups.len() };
+        let ask = Hit {
             icon: Icon::Sparkle,
             color: Some(cx.style().colors.accent_text),
             title: format!("Ask your AI: {words}").into(),
             note: "".into(),
             open: Rc::new(move |_, cx| hub_chat_ui::ask(words.clone(), cx)),
-        })
+        };
+        groups.insert(at, Group { name: "", hits: vec![ask] });
+        groups
     }
 
     fn hits(&self, cx: &App) -> Vec<Hit> {
-        self.groups.iter().flat_map(|group| group.hits.iter().cloned()).chain(self.ask(cx)).collect()
+        self.groups(cx).into_iter().flat_map(|group| group.hits).collect()
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -213,8 +231,8 @@ impl Finder {
             // The words over each group are lines in the list too.
             let mut left = self.chosen;
             let mut line = 0;
-            for group in self.groups.iter().filter(|group| !group.hits.is_empty()) {
-                line += 1;
+            for group in self.groups(cx) {
+                line += usize::from(!group.name.is_empty());
                 if left < group.hits.len() {
                     break;
                 }
@@ -277,6 +295,13 @@ impl Finder {
     }
 }
 
+/// Whether this is a question or something to do, and not a few words to look for. It goes by the form alone, so that it
+/// works in every language.
+fn is_said_to_somebody(words: &str) -> bool {
+    const SENTENCE: usize = 4;
+    words.ends_with(['?', '？', '؟']) || words.split_whitespace().count() >= SENTENCE
+}
+
 /// Every place to go and everything that can be made, whoever looks for it.
 fn known(cx: &mut App) -> Vec<Hit> {
     let hit = |icon, title: SharedString, note: SharedString, open: Rc<dyn Fn(&mut Window, &mut App)>| Hit {
@@ -289,8 +314,13 @@ fn known(cx: &mut App) -> Vec<Hit> {
     let mine = || SECTIONS.iter().filter(|section| section.is_for_me(cx));
     let mut known = Vec::new();
     known.push(hit(Icon::Home, "Home".into(), keys("Ctrl+1").into(), Rc::new(|_, cx| desk::show_home(cx))));
-    for (number, section) in (2..).zip(mine().filter(|section| !section.setting)) {
-        let note = if number <= 9 { keys(&format!("Ctrl+{number}")) } else { String::new() };
+    let mut places = places(cx);
+    // What is part of another one can be gone to as well, but has no number.
+    let numbered = places.len();
+    places.extend(mine().filter(|section| section.within.is_some()));
+    for (index, section) in places.into_iter().enumerate() {
+        let number = index + 2;
+        let note = if index < numbered && number <= 9 { keys(&format!("Ctrl+{number}")) } else { String::new() };
         let id = section.id;
         known.push(hit(section.icon, section.name.into(), note.into(), Rc::new(move |_, cx| hub_app::go_to(id, cx))));
     }
@@ -337,22 +367,24 @@ impl Render for Finder {
         let radius = style.metrics.card_radius;
         let mut lines = Vec::new();
         let mut index = 0;
-        for group in self.groups.iter().filter(|group| !group.hits.is_empty()) {
-            let name = div()
-                .flex_none()
-                .px(px(12.))
-                .pt(px(if index == 0 { 4. } else { 12. }))
-                .pb(px(4.))
-                .text_caption(&style)
-                .text_color(c.text_tertiary)
-                .child(group.name);
-            lines.push(name.into_any_element());
+        for group in self.groups(cx) {
+            let name = (!group.name.is_empty()).then(|| {
+                div()
+                    .flex_none()
+                    .px(px(12.))
+                    .pt(px(if index == 0 { 4. } else { 12. }))
+                    .pb(px(4.))
+                    .text_caption(&style)
+                    .text_color(c.text_tertiary)
+                    .child(group.name)
+                    .into_any_element()
+            });
+            lines.extend(name);
             for hit in &group.hits {
                 lines.push(self.line(index, hit, cx));
                 index += 1;
             }
         }
-        lines.extend(self.ask(cx).map(|ask| self.line(index, &ask, cx)));
         let card = div()
             .relative()
             .flex()
@@ -415,5 +447,21 @@ impl Render for Finder {
             .with_animation("comes-in", Animation::new(PAGE).with_easing(settle), |this, t| {
                 this.opacity(t).relative().top(px(-8. * (1. - t)))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sentence_is_for_the_ai_and_a_few_words_are_looked_for() {
+        for words in ["What should we do this weekend?", "sunset?", "remind me to water the plants", "Når er det jul?"]
+        {
+            assert!(is_said_to_somebody(words), "{words}");
+        }
+        for words in ["dentist", "dentist with leo", "New event"] {
+            assert!(!is_said_to_somebody(words), "{words}");
+        }
     }
 }
