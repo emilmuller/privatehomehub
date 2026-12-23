@@ -27,7 +27,7 @@ pub struct Opener {
 // SAFETY: Media Foundation objects may move between threads. They are used by one at a time here.
 unsafe impl Send for Opener {}
 
-fn found(coding: Coding) -> Result<Vec<IMFActivate>> {
+pub(super) fn found(coding: Coding) -> Result<Vec<IMFActivate>> {
     gpu::begin();
     let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: format_of(coding) };
     let (mut list, mut count) = (std::ptr::null_mut(), 0);
@@ -36,6 +36,20 @@ fn found(coding: Coding) -> Result<Vec<IMFActivate>> {
         let flags = MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER;
         MFTEnum2(MFT_CATEGORY_VIDEO_DECODER, flags, Some(&input), None, None, &mut list, &mut count)?;
         Ok(take_list(list, count))
+    }
+}
+
+/// The size of the picture in a texture.
+pub(super) fn seen(output: &IMFMediaType) -> Result<(u32, u32)> {
+    let mut area = MFVideoArea::default();
+    // SAFETY: the area is plain numbers, and Windows fills in at most as many bytes as it has.
+    unsafe {
+        let bytes = std::slice::from_raw_parts_mut((&raw mut area).cast(), size_of::<MFVideoArea>());
+        if output.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, bytes, None).is_ok() && area.Area.cx > 0 {
+            return Ok((area.Area.cx as u32, area.Area.cy as u32));
+        }
+        let size = output.GetUINT64(&MF_MT_FRAME_SIZE)?;
+        Ok(((size >> 32) as u32, size as u32))
     }
 }
 
@@ -88,14 +102,7 @@ impl Opener {
                     continue;
                 }
                 self.transform.SetOutputType(0, &output, 0)?;
-                let mut area = MFVideoArea::default();
-                let bytes = std::slice::from_raw_parts_mut((&raw mut area).cast(), size_of::<MFVideoArea>());
-                let size = output.GetUINT64(&MF_MT_FRAME_SIZE)?;
-                let mut seen = ((size >> 32) as u32, size as u32);
-                if output.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, bytes, None).is_ok() && area.Area.cx > 0 {
-                    seen = (area.Area.cx as u32, area.Area.cy as u32);
-                }
-                self.seen = Some(seen);
+                self.seen = Some(seen(&output)?);
                 return Ok(());
             }
         }

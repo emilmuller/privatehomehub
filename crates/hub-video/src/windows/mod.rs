@@ -3,12 +3,14 @@
 
 mod camera;
 mod compressor;
+mod film;
 mod gpu;
 mod opener;
 mod screen;
 
 pub use camera::{Camera, cameras};
 pub use compressor::Compressor;
+pub use film::{FilmOpener, Plain};
 pub use gpu::{Gpu, Texture};
 pub use opener::Opener;
 pub use screen::{Screen, screens};

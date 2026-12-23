@@ -42,6 +42,8 @@ fn contrast(picture: &DynamicImage) -> f32 {
 pub(crate) struct Video<R> {
     file: R,
     len: u64,
+    /// The index as it is in the file.
+    head: Vec<u8>,
     mp4: Mp4,
     track: u32,
     turn: Orientation,
@@ -50,7 +52,7 @@ pub(crate) struct Video<R> {
 impl<R: Read + Seek> Video<R> {
     pub fn open(mut file: R) -> Result<Self> {
         let len = file.seek(SeekFrom::End(0))?;
-        check_index(&mut file, len)?;
+        let head = check_index(&mut file, len)?;
         file.rewind()?;
         let mp4 = Mp4::read(&mut file, len).map_err(|error| MediaError::Video(error.to_string()))?;
         let track =
@@ -65,7 +67,15 @@ impl<R: Read + Seek> Video<R> {
             _ => Orientation::NoTransforms,
         };
         let track = track.track_id;
-        Ok(Self { file, len, mp4, track, turn })
+        Ok(Self { file, len, head, mp4, track, turn })
+    }
+
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    pub fn head(&self) -> &[u8] {
+        &self.head
     }
 
     pub fn index(&self) -> &Mp4 {
@@ -147,8 +157,9 @@ impl<R: Read + Seek> Video<R> {
 }
 
 /// The index of a video is read into memory as a whole, so its size must make sense. Everything else is skipped.
-fn check_index(file: &mut (impl Read + Seek), len: u64) -> Result<()> {
-    let mut at = 0;
+/// Gives the index.
+fn check_index(file: &mut (impl Read + Seek), len: u64) -> Result<Vec<u8>> {
+    let (mut at, mut index) = (0, Vec::new());
     while at + 8 <= len {
         file.seek(SeekFrom::Start(at))?;
         let mut head = [0; 16];
@@ -168,9 +179,13 @@ fn check_index(file: &mut (impl Read + Seek), len: u64) -> Result<()> {
         if size < 8 || (&kind != b"mdat" && size > MAX_INDEX) {
             return Err(MediaError::Video("its index makes no sense".into()));
         }
+        if &kind == b"moov" && index.is_empty() {
+            file.seek(SeekFrom::Start(at))?;
+            file.take(size).read_to_end(&mut index)?;
+        }
         at = at.saturating_add(size);
     }
-    Ok(())
+    Ok(index)
 }
 
 fn h264(setup: &[u8], data: &[u8]) -> Result<DynamicImage> {

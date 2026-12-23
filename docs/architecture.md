@@ -105,6 +105,7 @@ flowchart LR
 | `hub-files` | Folders, photos, albums, tags, uploads and previews, and who may see them |
 | `hub-sources` | Keeps the hub connected to other systems with photos, such as Immich |
 | `hub-media` | What photos and videos say about themselves, and previews made from them. |
+| `hub-player` | Plays videos of any length, reading only what it needs of them. |
 | `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading dates in plain English. No I/O. |
 | `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
 | `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it |
@@ -340,6 +341,8 @@ The page for all of it is in Settings (`hub-import-ui`). What it does goes on wh
 - `live`: a view in the database whose name starts with `calendar_`, with the columns `id`, `title`, `day` and optionally `yearly`. This is how anything with a date gets on the calendar, and birthdays are only the first example. The AI can add another one by creating a view. A view that breaks is reported, and the other calendars still show.
 
 **Holidays** are in `hub-dates/data`, packed by country, for a little over ten years. `tools/update_holidays.py` writes them from the open source library `holidays`. Where a state publishes a list that says something else, the list goes into `tools/official_holidays.json` and wins. Ready-made calendars that no library has, such as flag days, are rules in `ready_made.json`, each with its source.
+
+**Playing videos** (`hub-player`). The hub never converts a video: it is a small computer, and it only hands out the bytes somebody asks for. `lines.rs` reads them in chunks, 24 MB ahead. A video consists of parts that begin with a whole picture, so several threads decode with the processor at the same time, or one does with the graphics card where there is one that can (`hub-video::FilmOpener`, Windows). What is late leaves out the pictures that no others build on. The sound is the clock: `stage.rs` lets time go by, waits when something is missing, and knows which picture belongs to which moment. Sound comes from the index of the video and not from a demuxer, because those stumble over the extra tracks of phones. What cannot be decoded, such as AV1 without a graphics card for it, WebM and MKV, opens in the player people have. `hub-media/src/film.rs` has the index, the decoders and the colours, and photos that move use the same.
 
 **Editing photos** (`hub-media/src/edit.rs`, `hub-files/src/edits.rs`). An edit is a few numbers: quarters, a tilt and a crop, always counted from the photo as it was taken. The hub makes a new file from them, so every program sees the edited photo, and the original stays as a part of it (`edited_from`). The app draws its live preview with the same code that the hub saves with. When and where a photo was taken (`facts.rs`) is only changed in the database, and the towns come from `hub-places`, so nobody outside hears of a search.
 
