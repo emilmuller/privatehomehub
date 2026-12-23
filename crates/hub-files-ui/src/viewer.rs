@@ -38,6 +38,7 @@ use crate::{
     pick,
     pictures::{Pictures, open_file},
     portrait::choose_picture,
+    slides::{Slides, can_show, is_ready},
     tile,
 };
 
@@ -115,6 +116,8 @@ pub struct Viewer {
     trouble: Option<SharedString>,
     /// Lies over everything while somebody turns or crops the photo.
     editor: Option<Entity<Editor>>,
+    /// The photos go by on their own.
+    slides: Option<Slides>,
     /// Where the page is in the window. All places here are counted from there.
     origin: Point<Pixels>,
     pictures: Entity<Pictures>,
@@ -167,6 +170,7 @@ impl Viewer {
             grabbed: None,
             comment,
             editor: None,
+            slides: None,
             busy: false,
             playing: false,
             faces: None,
@@ -435,10 +439,67 @@ impl Viewer {
         self.load(cx);
         self.find_faces(cx);
         self.greet(cx);
+        if let Some(slides) = &mut self.slides {
+            slides.leaving = None;
+            if !slides.is_paused() {
+                slides.start_over(cx);
+            }
+        }
         if self.outside.is_none() {
             cx.emit(ViewerEvent::Turned(self.current()));
         }
         cx.notify();
+    }
+
+    /// Has the photos go by on their own, on the whole screen. `back` goes from the last one to the first.
+    pub fn show_slides(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !can_show(&self.photos) {
+            return;
+        }
+        let slides = Slides::new(back, cx);
+        if self.photos[self.index].video
+            && let Some(first) = slides.next(&self.photos, self.index)
+        {
+            self.turn_to(first, cx);
+        }
+        self.slides = Some(slides);
+        self.zoom.send(1., 220, cx);
+        if !window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        self.tools.send(0., 420, cx);
+        cx.notify();
+    }
+
+    /// Starts them, or has them wait.
+    fn toggle_slides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &mut self.slides {
+            None => self.show_slides(false, window, cx),
+            Some(slides) if slides.is_paused() => {
+                slides.start_over(cx);
+                self.tools.send(0., 420, cx);
+            }
+            Some(slides) => slides.pause(),
+        }
+        cx.notify();
+    }
+
+    pub fn is_next_slide_ready(&mut self, cx: &mut Context<Self>) -> bool {
+        let next = self.slides.as_ref().and_then(|slides| slides.next(&self.photos, self.index));
+        next.is_none_or(|next| self.pictures.update(cx, |pictures, cx| is_ready(&self.photos[next], pictures, cx)))
+    }
+
+    pub fn next_slide(&mut self, cx: &mut Context<Self>) {
+        let before = self.index;
+        let Some(next) = self.slides.as_ref().and_then(|slides| slides.next(&self.photos, before)) else { return };
+        // It starts the clock again, too.
+        self.turn_to(next, cx);
+        self.turning = None;
+        if let Some(slides) = &mut self.slides {
+            slides.leaving = Some((before, Instant::now()));
+        }
+        // The next one can come while this one is looked at.
+        self.is_next_slide_ready(cx);
     }
 
     /// Has other photos in view, without anything moving.
@@ -447,6 +508,7 @@ impl Viewer {
         (self.photos, self.index) = (photos, index);
         self.along = Glide::still(index as f32);
         self.turning = None;
+        self.slides = None;
         if self.current() != before {
             self.zoom = Glide::still(1.);
             self.moved = Point::default();
@@ -810,6 +872,10 @@ impl Viewer {
                 this.edit(window, cx)
             }));
         }
+        if can_show(&self.photos) && self.slides.is_none() {
+            let play = Picked::from("Slideshow").icon(Icon::Named("play")).keys("F5");
+            all.push((play, |this, window, cx| this.show_slides(false, window, cx)));
+        }
         all.push((Picked::from("Save a copy").icon(Icon::Download), |this, _, cx| this.save(cx)));
         if !self.alone {
             all.push((Picked::from("Open in its own window").icon(Icon::Apart), |this, _, cx| this.go_apart(cx)));
@@ -847,6 +913,8 @@ impl Viewer {
             "escape" => self.close(cx),
             _ if writing => return,
             "f" => window.toggle_fullscreen(),
+            "f5" => self.toggle_slides(window, cx),
+            "space" if self.slides.is_some() => self.toggle_slides(window, cx),
             "left" => self.turn_to(self.index.wrapping_sub(1), cx),
             "space" if self.photos[self.index].video => self.play(cx),
             "space" if self.photos[self.index].moves => self.toggle_moving(cx),
@@ -902,12 +970,14 @@ impl Viewer {
         let full = f32::from(window.is_fullscreen());
         if self.full.target() != full {
             self.full.send(full, 220, cx);
-            self.tools.send(1., 160, cx);
+            // Whoever asked for a slideshow wants to see nothing else.
+            self.tools.send(f32::from(full == 0. || self.slides.is_none()), 160, cx);
             self.pointer = None;
             if full == 1. {
                 self.rest(cx);
             } else {
                 self.resting = None;
+                self.slides = None;
             }
         }
     }
@@ -1046,6 +1116,13 @@ impl Viewer {
                             |this, _, cx| this.toggle_moving(cx),
                         );
                         this.child(div().rounded(px(7.)).when(moving, |this| this.bg(faint(0.16))).child(button))
+                    })
+                    .when(can_show(&self.photos), |this| {
+                        let goes_by = self.slides.as_ref().is_some_and(|slides| !slides.is_paused());
+                        let (icon, name) = if goes_by { ("pause", "Wait") } else { ("play", "Slideshow") };
+                        this.child(Self::glass_button("slides", Icon::Named(icon), name, cx, |this, window, cx| {
+                            this.toggle_slides(window, cx);
+                        }))
                     })
                     .when(!photo.video, |this| {
                         let edit =
@@ -1574,6 +1651,15 @@ impl Render for Viewer {
             Some(from) => between(from, resting, there),
             None => resting,
         };
+        let screen = Bounds::new(Point::default(), whole);
+        let slide = self.slides.as_mut().filter(|_| zoom == 1. && self.turning.is_none());
+        let (place, fading) = match slide {
+            Some(slides) => {
+                let slide = slides.place(&current, screen, window, cx);
+                (between(place, slide, full * there), slides.fade(window, cx))
+            }
+            None => (place, None),
+        };
         let radius = px(mix(tile::RADIUS.as_f32(), if zoom > 1. { 0. } else { 6. * (1. - full) }, there));
         let fade = if self.from.is_some() { 1. } else { there };
 
@@ -1603,6 +1689,12 @@ impl Render for Viewer {
             let mut coming = place;
             coming.origin.x += px(to * 90. * (1. - turned));
             frame(&current, coming, (turned * 1.3).min(1.), window, cx);
+        } else if let Some((before, share)) = fading {
+            let before = &self.photos[before];
+            // The old one only goes when the new one covers most of it, so that it never gets dark in between.
+            frame(before, crate::slides::resting(before, screen), ((1. - share) * 2.).min(1.), window, cx);
+            frame(&current, place, share, window, cx);
+            arriving = share;
         } else {
             frame(&current, place, fade, window, cx);
         }
@@ -1615,7 +1707,8 @@ impl Render for Viewer {
         }
         // The room takes on the colours of the photo.
         let mut lights: Vec<AnyElement> = Vec::new();
-        let before = self.turning.map(|(_, before, _)| self.photos[before].clone());
+        let before = self.turning.map(|(_, before, _)| before).or(fading.map(|(before, _)| before));
+        let before = before.map(|before| self.photos[before].clone());
         for (photo, strength) in [(before, 1.), (Some(current), arriving)] {
             let Some(photo) = photo else { continue };
             let glimpse = photo.glimpse.as_ref().and_then(|glimpse| {
@@ -1635,6 +1728,7 @@ impl Render for Viewer {
         let loose = spring("viewer-controls", 1., window, cx) * there * tools;
         // What cannot be seen should not take clicks.
         let has_tools = tools > 0.02;
+        let has_slides = self.slides.is_some();
         let page_of_pointer = cx.entity();
         // Also over the buttons, which keep the pointer for themselves.
         let pointer = (full > 0.).then(|| {
@@ -1663,13 +1757,12 @@ impl Render for Viewer {
                         _ => CursorStyle::Arrow,
                     })
                     .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .opacity(there)
-                            .bg(hsla(0., 0., 0.05, 1.))
-                            .children(lights)
-                            .child(div().absolute().inset_0().bg(Hsla { a: mix(0.5, 1., full), ..black() })),
+                        div().absolute().inset_0().opacity(there).bg(hsla(0., 0., 0.05, 1.)).children(lights).child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .bg(Hsla { a: mix(0.5, if has_slides { 0.62 } else { 1. }, full), ..black() }),
+                        ),
                     )
                     .child(
                         div()

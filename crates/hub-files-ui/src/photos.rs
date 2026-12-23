@@ -41,6 +41,7 @@ use crate::{
     order::{Order, OrderEvent},
     pick::{self, NameForm, ask_name},
     pictures::Pictures,
+    slides::can_show,
     tile::{Being, tile},
     uploads::{Uploads, drop_zone},
     viewer::{self, Viewer, ViewerEvent},
@@ -466,6 +467,7 @@ impl Photos {
                 self.chosen.choose_all(self.shown.iter().flat_map(|shown| shown.iter().map(|photo| photo.id)));
             }
             "delete" if !self.chosen.is_empty() => self.trash(cx),
+            "f5" if self.is_wall() => self.show_slides(window, cx),
             "+" | "=" if keys.modifiers.secondary(cx) => self.resize_rows(1, cx),
             "-" if keys.modifiers.secondary(cx) => self.resize_rows(-1, cx),
             _ => return,
@@ -483,6 +485,16 @@ impl Photos {
         if on_wall && (event.modifiers.shift || self.within(spot, window, cx).is_empty()) {
             let chosen: Vec<Uuid> = self.chosen.iter().copied().collect();
             begin_lasso(self, &self.scroll.clone(), chosen, event, cx);
+        }
+    }
+
+    /// An album is a story, so it begins with its oldest photo. Everything else begins with the first one.
+    fn show_slides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = self.shown.clone().filter(|shown| can_show(shown)) else { return };
+        let is_story = matches!(self.showing, Showing::Album(_));
+        self.open(if is_story { shown.len() - 1 } else { 0 }, window, cx);
+        if let Some(viewer) = &self.viewer {
+            viewer.update(cx, |viewer, cx| viewer.show_slides(is_story, window, cx));
         }
     }
 
@@ -730,6 +742,11 @@ impl Photos {
             let zoom = |id, icon, name, by| {
                 Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.resize_rows(by, cx)))
             };
+            if self.shown.as_ref().is_some_and(|shown| can_show(shown)) {
+                let slides = Button::icon_only("slides", Icon::Named("play"), "Slideshow")
+                    .on_click(cx.listener(|this, _, window, cx| this.show_slides(window, cx)));
+                toolbar = toolbar.right(slides);
+            }
             toolbar = toolbar.right(zoom("smaller", Icon::Named("zoom-out"), "Smaller", -1)).right(zoom(
                 "larger",
                 Icon::Named("zoom-in"),
