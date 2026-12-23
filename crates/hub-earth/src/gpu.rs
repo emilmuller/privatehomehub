@@ -7,11 +7,15 @@ use image::{DynamicImage, GenericImageView};
 
 use crate::Picture;
 
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+/// For how much light there is, which goes from the lamps of a village to the sun.
+pub(crate) const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// For what the eye gets to see.
+pub(crate) const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
 pub(crate) struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    pub name: String,
     /// Whether it is one, and not the processor that pretends to be.
     pub is_real: bool,
     /// Make a picture half as large, one for each kind of picture.
@@ -19,7 +23,7 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
-    /// The one with this name, if there is one.
+    /// The one with this name, if there is one. Without a name, it is the one that most likely draws the windows.
     pub fn find(name: Option<&str>) -> Result<Self> {
         let mut wanted = wgpu::InstanceDescriptor::new_without_display_handle();
         // Windows has it, and it is all that is needed there. Looking for Vulkan and OpenGL as well would bring large
@@ -28,11 +32,12 @@ impl Gpu {
             wanted.backends = wgpu::Backends::DX12;
         }
         let instance = wgpu::Instance::new(wanted);
-        let named = name.and_then(|name| {
+        // On Windows that is the first one of the list, and elsewhere the one that saves power.
+        let wanted = (name.is_some() || cfg!(windows)).then(|| {
             let all = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
-            all.into_iter().find(|adapter| adapter.get_info().name == name)
+            all.into_iter().find(|adapter| name.is_none_or(|name| adapter.get_info().name == name))
         });
-        let adapter = match named {
+        let adapter = match wanted.flatten() {
             Some(adapter) => adapter,
             None => {
                 let power_preference = wgpu::PowerPreference::LowPower;
@@ -40,14 +45,15 @@ impl Gpu {
                 pollster::block_on(instance.request_adapter(&options)).context("no graphics card")?
             }
         };
-        let is_real = adapter.get_info().device_type != wgpu::DeviceType::Cpu;
+        let wgpu::AdapterInfo { name, device_type, .. } = adapter.get_info();
         let limits = wgpu::Limits { max_texture_dimension_2d: 8192, ..wgpu::Limits::default() };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_limits: limits.using_resolution(adapter.limits()),
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         }))?;
-        Ok(Self { device, queue, is_real, halves: Default::default() })
+        let is_real = device_type != wgpu::DeviceType::Cpu;
+        Ok(Self { device, queue, name, is_real, halves: Default::default() })
     }
 
     /// Hands a picture to the graphics card, with smaller copies for where it is far away.
@@ -78,7 +84,7 @@ impl Gpu {
             texture.size(),
         );
         let halve = self.halves[usize::from(depth == 1)].get_or_init(|| {
-            Painter::new(self, &self.shader(include_str!("halve.wgsl")), ["corner", "picture"], format, None)
+            self.painter(&self.shader(include_str!("halve.wgsl")), ["corner", "picture"], format, None)
         });
         let level = |level| {
             texture.create_view(&wgpu::TextureViewDescriptor {
@@ -129,27 +135,13 @@ impl Gpu {
     }
 
     /// Fills the whole picture. With specks, which have 8 bytes each, it adds the light of a small square for each one.
-    pub fn painter(&self, shader: &wgpu::ShaderModule, corner: &str, pixel: &str, specks: Option<&[u8]>) -> Painter {
-        Painter::new(self, shader, [corner, pixel], FORMAT, specks)
-    }
-}
-
-/// One step of a picture.
-pub(crate) struct Painter {
-    pipeline: wgpu::RenderPipeline,
-    specks: Option<(wgpu::Buffer, u32)>,
-}
-
-const SPECK: u64 = 8;
-
-impl Painter {
-    fn new(
-        gpu: &Gpu,
+    pub fn painter(
+        &self,
         module: &wgpu::ShaderModule,
         [corner, pixel]: [&str; 2],
         format: wgpu::TextureFormat,
         specks: Option<&[u8]>,
-    ) -> Self {
+    ) -> Painter {
         let layout = [Some(wgpu::VertexBufferLayout {
             array_stride: SPECK,
             step_mode: wgpu::VertexStepMode::Instance,
@@ -164,7 +156,7 @@ impl Painter {
             operation: wgpu::BlendOperation::Add,
         };
         let is_specks = specks.is_some();
-        let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: None,
             vertex: wgpu::VertexState {
@@ -197,19 +189,25 @@ impl Painter {
             cache: None,
         });
         let specks = specks.map(|bytes| {
-            let buffer = gpu.buffer(bytes, wgpu::BufferUsages::VERTEX);
+            let buffer = self.buffer(bytes, wgpu::BufferUsages::VERTEX);
             (buffer, (bytes.len() as u64 / SPECK) as u32)
         });
-        Self { pipeline, specks }
+        Painter { pipeline, specks }
     }
 }
 
-fn paint(
-    gpu: &Gpu,
-    encoder: &mut wgpu::CommandEncoder,
-    onto: &wgpu::TextureView,
-    steps: &[(&Painter, &[wgpu::BindingResource<'_>])],
-) {
+/// One step of a picture.
+pub(crate) struct Painter {
+    pipeline: wgpu::RenderPipeline,
+    specks: Option<(wgpu::Buffer, u32)>,
+}
+
+const SPECK: u64 = 8;
+
+/// A painter with everything that it needs, in the order in which its shader wants it.
+type Step<'a> = (&'a Painter, &'a [wgpu::BindingResource<'a>]);
+
+fn paint(gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, onto: &wgpu::TextureView, steps: &[Step<'_>]) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view: onto,
@@ -244,30 +242,36 @@ fn paint(
 /// What is drawn on, and the way back from the graphics card.
 pub(crate) struct Canvas {
     pub size: (u32, u32),
+    /// How much light there is, before it is a picture.
+    pub light: wgpu::TextureView,
     texture: wgpu::Texture,
     back: wgpu::Buffer,
 }
 
 impl Canvas {
     pub fn new(gpu: &Gpu, (width, height): (u32, u32)) -> Self {
-        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let texture = |format, usage| {
+            gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        };
+        let light = texture(LIGHT, wgpu::TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
+        let texture = texture(COLOUR, wgpu::TextureUsages::COPY_SRC);
         let back = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: u64::from(Self::stride(width) * height),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        Self { size: (width, height), texture, back }
+        Self { size: (width, height), light, texture, back }
     }
 
     /// The bytes of a line, with what the graphics card wants at its end.
@@ -275,9 +279,11 @@ impl Canvas {
         (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
     }
 
-    pub fn paint(&self, gpu: &Gpu, steps: &[(&Painter, &[wgpu::BindingResource<'_>])]) -> Result<Picture> {
+    /// First the light, and then the picture that is made of it.
+    pub fn paint(&self, gpu: &Gpu, light: &[Step<'_>], picture: &[Step<'_>]) -> Result<Picture> {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        paint(gpu, &mut encoder, &self.texture.create_view(&Default::default()), steps);
+        paint(gpu, &mut encoder, &self.light, light);
+        paint(gpu, &mut encoder, &self.texture.create_view(&Default::default()), picture);
         let stride = Self::stride(self.size.0);
         encoder.copy_texture_to_buffer(
             self.texture.as_image_copy(),

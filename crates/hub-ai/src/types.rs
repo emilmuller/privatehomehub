@@ -104,6 +104,8 @@ pub struct Request<'a> {
     pub messages: &'a [Message],
     /// Stays the same for all requests of a conversation. Helps providers to find the remembered beginning.
     pub conversation: Option<&'a str>,
+    /// Only short titles of what the model thinks about, but while it thinks. Summaries come when a thought is over.
+    pub titles: bool,
     /// Overrides the longest answer of the model.
     pub max_output: Option<u32>,
 }

@@ -3,10 +3,14 @@
     const call = __call;
     delete globalThis.__call;
 
+    // A program can cut a text in the middle of an emoji, and the hub cannot read half of one.
+    const whole = (_, value) => typeof value === 'string' ? value.toWellFormed() : value;
+    const json = value => JSON.stringify(value, whole);
+
     // So that a problem with the database is never mistaken for something the program says on purpose.
     class DataError extends Error {}
     const query = place => (strings, ...values) => {
-        const input = JSON.stringify({ strings: Array.isArray(strings) ? strings : [String(strings)], values });
+        const input = json({ strings: Array.isArray(strings) ? strings : [String(strings)], values });
         let rows;
         try {
             rows = call(place, input);
@@ -133,11 +137,11 @@
             if (typeof actions?.[action] !== 'function') throw new Error(`There is no action called ${action}`);
             try {
                 const said = actions[action]({ ...given, ...values }, remembered);
-                return JSON.stringify({ said: typeof said === 'string' ? said : null });
+                return json({ said: typeof said === 'string' ? said : null });
             } catch (error) {
                 // `throw new Error("That is on the list already")` is for people. Everything else is a mistake.
                 if (Object.getPrototypeOf(error) !== Error.prototype) throw error;
-                return JSON.stringify({ refused: error.message });
+                return json({ refused: error.message });
             }
         },
         peek(change, view) {
@@ -151,12 +155,12 @@
         },
         calendar(calendar, from, to) {
             const all = (calendar(from, to) ?? []).flat(Infinity).filter(Boolean);
-            return JSON.stringify(all.map(thing => with_press(item(thing), 'move')));
+            return json(all.map(thing => with_press(item(thing), 'move')));
         },
-        view: view => JSON.stringify({ parts: tidy(view(remembered)), state: remembered }),
+        view: view => json({ parts: tidy(view(remembered)), state: remembered }),
         glance(glance) {
             const seen = glance();
-            return JSON.stringify(nothing(isPlain(seen) || !seen ? seen || null : { big: seen }));
+            return json(nothing(isPlain(seen) || !seen ? seen || null : { big: seen }));
         },
     };
 })();

@@ -14,7 +14,7 @@ use hub_client::{
     Ai, Chats, Error, Session,
     messenger::{ChatKind, Position},
     protocol::{
-        Location, ProblemCode, Space,
+        KeepsOrder, Location, ProblemCode, Space,
         ai::{
             AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Content,
             ConversationDetails, ConversationKind, ConversationState, EntryBody, NewConversation, NewMessage,
@@ -1514,13 +1514,13 @@ async fn what_people_say_finds_its_topic() {
     let emil = owner(&hub).await;
     let model = model(&emil, 100_000, |seen| {
         let last = seen.last();
-        // The hub asks where something goes, with the newest topic first.
+        // The hub asks where something goes, and gives every topic a number.
         if let Some((topics, message)) = last.split_once("<message>") {
             return match message {
                 _ if message.contains("lost") => Say { error: Some((400, "no idea")), ..Say::default() },
                 _ if message.contains("eggs") => {
-                    let place = topics.split("<topic ").skip(1).position(|topic| topic.contains("milk")).unwrap();
-                    say(&(place + 1).to_string())
+                    let topic = topics.split("<topic number=\"").find(|topic| topic.contains("milk")).unwrap();
+                    say(topic.split('"').next().unwrap())
                 }
                 _ if message.contains("Nora") => {
                     assert!(topics.contains("waits for an answer to: Who comes?"), "{topics}");
@@ -1629,6 +1629,8 @@ async fn it_finds_what_is_written_in_files() {
 async fn it_puts_photos_and_files_in_order() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
+    // Copies would stand behind each other.
+    emil.set_keeps_order(KeepsOrder { space: Space::Household, on: false }).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
     let rome = include_bytes!("../../hub-eval/photos/rome.jpg");
     let oslo = include_bytes!("../../hub-eval/photos/oslo.jpg");
@@ -1706,6 +1708,18 @@ async fn it_puts_photos_and_files_in_order() {
     assert!(has(&trash, &[2]), "{trash}");
     ask(&anna, annas, "change_files", json!({ "change": "bring_back", "ids": [ids[2]] })).await;
     assert!(anna.file(ids[2]).await.unwrap().trashed_at.is_none());
+
+    let input = json!({ "change": "taken_at", "photos": [ids[2]], "taken_at": "1994-07-12T15:00:00" });
+    let (moved, _) = ask(&anna, annas, "arrange_photos", input).await;
+    assert!(moved.contains("taken_at 2026-07-01"), "{moved}");
+    let (named, _) =
+        ask(&anna, annas, "arrange_photos", json!({ "change": "taken_in", "photos": [ids[2]], "town": "Oslo" })).await;
+    assert!(named.contains("Oslo, Norway"), "{named}");
+    let changed = anna.file(ids[2]).await.unwrap();
+    assert!(
+        changed.taken_at.to_string().starts_with("1994-07-12") && changed.location == "Oslo, Norway",
+        "{changed:?}"
+    );
 
     // The family only sees something of Emil's when he says so.
     let ai = emil.ai();

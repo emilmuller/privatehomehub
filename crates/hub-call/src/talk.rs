@@ -72,6 +72,8 @@ struct Other {
     part: Part,
     voice: Opener,
     listener: Listener,
+    /// The hub hears nothing from them at the moment.
+    lost: bool,
     /// For how many more pieces of sound they count as speaking.
     speaks: u32,
     watching: BTreeMap<Kind, Watching>,
@@ -89,6 +91,7 @@ impl Other {
             part,
             voice: opener(Kind::Voice),
             listener: Listener::new(),
+            lost: false,
             speaks: 0,
             watching: Kind::PICTURES.map(watch).into(),
         }
@@ -221,7 +224,7 @@ impl Talk {
         }
     }
 
-    /// The hub says who is there and what they can take. Returns whether somebody came or went.
+    /// The hub says who is there and what they can take. Returns whether somebody came or went, or lost their connection.
     fn notice(&mut self, notice: &Notice) -> bool {
         self.budget.most = Some(Most { camera: notice.camera, screen: notice.screen, loss: notice.loss * 100. });
         if let Some(hub) = &mut self.hub {
@@ -240,12 +243,21 @@ impl Talk {
                 changed = true;
             }
         }
+        for (seat, other) in &mut self.others {
+            let lost = notice.lost.contains(seat);
+            changed |= std::mem::replace(&mut other.lost, lost) != lost;
+        }
         changed
     }
 
     /// Whether somebody says something at the moment. Short pauses between words count as well.
     pub fn speaks(&self, seat: u16) -> bool {
         self.others.get(&seat).is_some_and(|other| other.speaks > 0)
+    }
+
+    /// Whether somebody in a group lost their connection. They may come back in a moment.
+    pub fn is_lost(&self, seat: u16) -> bool {
+        self.others.get(&seat).is_some_and(|other| other.lost)
     }
 
     /// How high the camera of this device is drawn where it is the largest, if the hub knows.

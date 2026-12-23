@@ -11,6 +11,7 @@ use gpui_kit::{
     Window, WindowId, black, canvas, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
 };
 
+pub use orbit::expect_earth;
 pub use sky::{Place, Sky};
 pub use weather::Weather;
 
@@ -58,6 +59,8 @@ impl Global for Frosted {}
 /// Somebody who changes the size of the window is not done yet.
 const STILL_RESIZING: Duration = Duration::from_millis(90);
 const ARRIVE: Duration = Duration::from_millis(450);
+/// How long the earth takes to come out of the dark.
+const UNVEIL: Duration = Duration::from_millis(650);
 /// Until then a photo is there, or somebody who stays signed in is inside, and nobody needs the earth.
 const PATIENCE: Duration = Duration::from_millis(900);
 
@@ -249,7 +252,7 @@ impl Render for Backdrop {
         let earth = self.orbit.as_ref().and_then(Orbit::view).map(|earth| {
             div().absolute().inset_0().child(earth).with_animation(
                 "earth",
-                Animation::new(ARRIVE * 2).with_easing(ease_in_out),
+                Animation::new(UNVEIL).with_easing(ease_in_out),
                 |this, t| this.opacity(t),
             )
         });

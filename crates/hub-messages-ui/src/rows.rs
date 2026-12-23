@@ -189,9 +189,7 @@ pub fn in_short(message: &Message) -> String {
         },
         Body::Text { text, .. } => in_words(text),
         Body::Location { .. } => "📍 Live location".into(),
-        Body::Call { .. } => call_in_words(message)
-            .map(|(video, words)| format!("{} {words}", if video { "📹" } else { "📞" }))
-            .unwrap_or_default(),
+        Body::Call { .. } => call_in_words(message).map(|(_, words)| words).unwrap_or_default(),
         Body::TakenBack => "Took a message back".into(),
         Body::Unreadable => "A message this app cannot read".into(),
         Body::Event(_) => String::new(),

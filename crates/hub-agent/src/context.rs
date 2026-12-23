@@ -399,12 +399,13 @@ impl Seen {
         seen
     }
 
-    pub fn request<'a>(&'a self, conversation: &'a str) -> Request<'a> {
+    pub fn request<'a>(&'a self, conversation: &'a str, titles: bool) -> Request<'a> {
         Request {
             system: &self.system,
             tools: &self.tools,
             messages: &self.messages,
             conversation: Some(conversation),
+            titles,
             max_output: None,
         }
     }
@@ -555,6 +556,7 @@ pub async fn summarise(hub: &Shared, model: &Model, path: &[Entry]) -> hub_ai::R
             tools: &[],
             messages: &messages,
             conversation: None,
+            titles: false,
             max_output: Some(model.max_output.min(8000)),
         };
         let reply = hub.reply(model, &request, |_| {}).await?;

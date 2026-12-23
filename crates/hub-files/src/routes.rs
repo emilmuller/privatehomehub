@@ -14,8 +14,8 @@ use axum::{
 };
 use hub_protocol::{
     Album, Bytes, ChangeFile, Comment, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found,
-    HomeChoice, HomePhotos, InPhotos, KeepsOrder, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PhotoSort,
-    Photos, PreviewSize, Rename, Role, Seen, Space, Tag, Tree, UploadState, WallPhoto,
+    HomeChoice, HomePhotos, InPhotos, KeepsOrder, Location, NewAlbum, NewComment, NewFolder, NewTag, NewUpload,
+    PhotoFacts, PhotoSort, Photos, PreviewSize, Rename, Role, Seen, Space, Tag, Tree, UploadState, WallPhoto,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -60,10 +60,13 @@ where
         .route("/folders", get(folders).post(create_folder))
         .route("/photos", get(photos))
         .route("/photos/wall", get(wall))
+        .route("/photos/facts", put(set_facts))
+        .route("/photos/towns", get(find_towns))
         .route("/photos/apart/{sort}", get(set_apart))
         .route("/photos/order", get(deeds))
         .route("/photos/order/spaces", get(orders).put(set_orders))
         .route("/photos/order/{id}", put(do_again).delete(undo))
+        .route("/photos/order/{id}/copies", axum::routing::delete(clear_copies))
         .route("/files/{id}/sort", put(sort_by_hand))
         .route("/files/{id}/alike", get(alike).put(choose_best).delete(stand_alone))
         .route("/photos/home", get(home_photos).put(choose_for_home))
@@ -139,6 +142,21 @@ async fn file(As(files, me): As, Path(id): Path<Uuid>) -> Reply<File> {
 
 async fn edit(As(files, me): As, Path(id): Path<Uuid>, body: Sent<Edit>) -> Reply<File> {
     Ok(Json(files.edit(&me, id, body?.0).await?))
+}
+
+async fn set_facts(As(files, me): As, body: Sent<Vec<PhotoFacts>>) -> Reply<Vec<PhotoFacts>> {
+    Ok(Json(files.set_facts(&me, body?.0).await?))
+}
+
+#[derive(Deserialize)]
+struct TownQuery {
+    #[serde(default)]
+    q: String,
+    near: Option<Timestamp>,
+}
+
+async fn find_towns(As(files, me): As, Query(q): Query<TownQuery>) -> Reply<Vec<Location>> {
+    Ok(Json(files.find_towns(&me, &q.q, q.near).await?))
 }
 
 async fn details(As(files, me): As, Path(id): Path<Uuid>) -> Reply<FileDetails> {
@@ -455,6 +473,10 @@ async fn deeds(As(files, me): As) -> Reply<Vec<Deed>> {
 async fn undo(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
     files.undo_deed(&me, id, true).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn clear_copies(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Vec<Uuid>> {
+    Ok(Json(files.clear_copies(&me, id).await?))
 }
 
 async fn do_again(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {

@@ -30,6 +30,7 @@ struct Device {
     until: Instant,
     whole: BTreeMap<Kind, bool>,
     count: BTreeMap<Kind, u32>,
+    whole_is: u32,
     /// When which picture of whom was there, and how late.
     seen: Vec<(u16, Kind, Duration, Duration)>,
     heard: Vec<f32>,
@@ -44,6 +45,8 @@ struct Group {
     pieces: u32,
     shown: u32,
     height: u32,
+    /// Whose screen is shared.
+    shares: Option<u16>,
 }
 
 /// Each device clicks at another moment of the second.
@@ -61,7 +64,17 @@ impl Group {
     fn new(height: u32) -> Self {
         let now = Instant::now();
         let hub = ([10, 0, 0, 1], 7443).into();
-        Self { start: now, now, hub, relay: Relay::new(now), devices: Vec::new(), pieces: 0, shown: 0, height }
+        Self {
+            start: now,
+            now,
+            hub,
+            relay: Relay::new(now),
+            devices: Vec::new(),
+            pieces: 0,
+            shown: 0,
+            height,
+            shares: None,
+        }
     }
 
     fn join(&mut self, up: Weather, down: Weather) -> u16 {
@@ -84,6 +97,7 @@ impl Group {
             until: now,
             whole: BTreeMap::new(),
             count: BTreeMap::new(),
+            whole_is: 3,
             seen: Vec::new(),
             heard: Vec::new(),
         });
@@ -123,7 +137,7 @@ impl Group {
             }
             while let Some(packet) = device.down.receive(now) {
                 device.talk.arrived(now, packet.from, packet.to, &packet.data).unwrap();
-                device.work(now, start, self.height);
+                device.work(now, start, self.height, self.shares);
             }
         }
         if now >= next_sound {
@@ -143,8 +157,15 @@ impl Group {
             if device.until <= now {
                 device.talk.tick(now).unwrap();
             }
-            device.work(now, start, self.height);
+            device.work(now, start, self.height, self.shares);
         }
+    }
+
+    /// Somebody shares their screen, and everybody looks at it with the faces small beside it.
+    fn share(&mut self, whose: u16) {
+        self.shares = Some(whose);
+        let device = self.devices.iter_mut().find(|device| device.seat == whose).unwrap();
+        device.talk.show(Showing { camera: 6_000_000, screen: 20_000_000 });
     }
 
     /// Pictures of a camera that a device saw since then, and how late the slow ones were.
@@ -176,19 +197,25 @@ impl Group {
 }
 
 impl Device {
-    fn work(&mut self, now: Instant, start: Instant, height: u32) {
+    fn wish(&mut self, height: u32, shares: Option<u16>) {
+        // The window makes room for a screen once there is something to see.
+        let sees = shares.is_some() && self.seen.iter().any(|it| it.1 == Kind::Screen);
+        let cameras = self.talk.others().map(|(seat, _)| (seat, if sees { SMALL } else { height })).collect();
+        let screens = self.talk.others().map(|(seat, _)| seat).collect();
+        self.talk.wish(Wish { cameras, screens });
+    }
+
+    fn work(&mut self, now: Instant, start: Instant, height: u32, shares: Option<u16>) {
         loop {
             match self.talk.step(now).unwrap() {
                 Event::Wait(until) => break self.until = until,
                 Event::Transmit { from, to, data } => self.up.send(now, Packet { from, to, data }),
                 Event::Picture(whose, kind, picture) => {
                     self.seen.push((whose, kind, now - start, (now - start).saturating_sub(picture.at)));
+                    self.wish(height, shares);
                 }
                 Event::WholeWanted(kind) => _ = self.whole.insert(kind, true),
-                Event::Seats => {
-                    let cameras = self.talk.others().map(|(seat, _)| (seat, height)).collect();
-                    self.talk.wish(Wish { cameras, screens: Vec::new() });
-                }
+                Event::Seats => self.wish(height, shares),
                 Event::Connected | Event::Split(_) | Event::Interrupted => {}
             }
         }
@@ -196,7 +223,12 @@ impl Device {
 
     fn film(&mut self, now: Instant, at: Duration, shown: u32) {
         let split = self.talk.split();
-        for (kind, bits, pace) in [(Kind::Camera, split.camera, pace(split.camera)), (Kind::Small, split.small, 20)] {
+        let all = [
+            (Kind::Camera, split.camera, pace(split.camera)),
+            (Kind::Small, split.small, 20),
+            (Kind::Screen, split.screen, 30),
+        ];
+        for (kind, bits, pace) in all {
             if bits == 0 || !shown.is_multiple_of(PICTURES / pace) || !self.talk.has_room(now, kind) {
                 continue;
             }
@@ -204,7 +236,7 @@ impl Device {
             let count = self.count.entry(kind).or_default();
             *count = if whole { 0 } else { *count + 1 };
             let back = if whole { 0 } else { 2 - (*count % 2) as u8 };
-            let size = bits / 8 / pace * if whole { 3 } else { 1 };
+            let size = bits / 8 / pace * if whole { self.whole_is } else { 1 };
             self.talk.picture(now, kind, &Picture { at, back, data: vec![1; size as usize] }).unwrap();
         }
     }
@@ -238,6 +270,31 @@ fn four_at_home_see_and_hear_each_other() {
             assert!(count > 200 && late < Duration::from_millis(60), "{count} {late:?}");
             let voice = group.devices[by].voice(n);
             assert!(voice.is_some_and(|late| late < 80.), "{voice:?}");
+        }
+    }
+}
+
+#[test]
+fn a_screen_moves_from_the_first_moment() {
+    // The last number is how fast the line of the last one is, when the others have a better one.
+    for (wait, whole, room, last) in [(1, 3, 100, 100), (8, 10, 100, 100), (3, 3, 8, 8), (8, 3, 5, 5), (8, 3, 50, 2)] {
+        let line = |room: u64| Weather { room, ..Weather::HOME };
+        let mut group = Group::new(720);
+        for n in 0..4 {
+            group.join(Weather::HOME, line(if n == 3 { last } else { room } * 1_000_000));
+        }
+        group.run(seconds(wait));
+        group.devices[0].whole_is = whole;
+        group.share(group.devices[0].seat);
+        group.run(seconds(5));
+        for by in 1..4 {
+            let of_it = group.devices[by].seen.iter().filter(|it| it.1 == Kind::Screen);
+            let times: Vec<Duration> = of_it.map(|it| it.2 - seconds(wait)).collect();
+            let first = times[0];
+            let pause = times.windows(2).map(|two| two[1] - two[0]).max().unwrap();
+            println!("{room} and {last} Mbit/s: first {first:?}, {} pictures, longest pause {pause:?}", times.len());
+            assert!(first < Duration::from_millis(300) && pause < Duration::from_millis(600));
+            assert!(times.len() > 60);
         }
     }
 }
@@ -283,6 +340,17 @@ fn whoever_comes_later_is_seen_at_once_and_whoever_leaves_is_gone() {
     // Nobody draws them large, so nobody sends them large.
     assert_eq!(group.devices[0].talk.split().camera, 0);
     assert!(group.devices[2].seen.iter().all(|it| it.1 == Kind::Small));
+
+    // Somebody's connection breaks, and comes back.
+    let broken = Weather { loss: 1., ..Weather::HOME };
+    group.devices[2].up = Network::new(broken, 9);
+    group.run(seconds(2));
+    assert!(!group.devices[0].talk.is_lost(late));
+    group.run(seconds(2));
+    assert!(group.devices[0].talk.is_lost(late) && !group.devices[0].talk.is_lost(group.devices[1].seat));
+    group.devices[2].up = Network::new(Weather::HOME, 10);
+    group.run(seconds(1));
+    assert!(!group.devices[0].talk.is_lost(late));
 
     group.relay.leave(group.now, late);
     group.devices.pop();

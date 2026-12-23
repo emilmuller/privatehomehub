@@ -1,6 +1,6 @@
 //! Moving pictures. Each goes straight to the graphics card, and drawing it again costs next to nothing.
 
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -13,6 +13,8 @@ use hub_calls::{Caller, Image, Place};
 pub enum Fit {
     /// Fills it. What does not fit is cut off, which is right for faces.
     Fill,
+    /// The same, but in a space of a very different shape not so much is cut off that a face loses its chin.
+    Face,
     /// Everything can be seen, which is right for screens.
     Whole,
 }
@@ -21,7 +23,129 @@ pub enum Fit {
 pub struct Moving {
     caller: Caller,
     place: Place,
+    shown: Rc<RefCell<Shown>>,
+}
+
+impl Fit {
+    /// How much larger or smaller a picture of `width` and `height` is drawn in this space.
+    fn zoom(self, space: Size<Pixels>, width: f32, height: f32) -> f32 {
+        let (across, down) = (space.width.as_f32() / width, space.height.as_f32() / height);
+        let (fills, whole) = (across.max(down), across.min(down));
+        match self {
+            Self::Fill => fills,
+            Self::Face => fills.min(whole * 1.4),
+            Self::Whole => whole,
+        }
+    }
+}
+
+/// Where a picture with round corners is drawn. The next one may have another size, so this is not in its pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Frame {
+    fit: Fit,
+    space: Size<Pixels>,
+    radius: Pixels,
+}
+
+impl Frame {
+    fn cut(self, image: &Image) -> Cut {
+        let zoom = self.fit.zoom(self.space, image.width as f32, image.height as f32);
+        let [width, height, radius] = [self.space.width, self.space.height, self.radius].map(|it| it.as_f32() / zoom);
+        Cut { width, height, radius }
+    }
+}
+
+/// The picture that can be seen, on the graphics card.
+#[derive(Default)]
+struct Shown {
     texture: Option<(DynamicTexture, Size<DevicePixels>)>,
+    /// As it came, with all its corners, to cut them once more in another space.
+    whole: Option<Arc<Image>>,
+    /// Where it was drawn last, if its corners are round.
+    frame: Option<Frame>,
+}
+
+impl Shown {
+    fn forget(&mut self) {
+        self.whole = None;
+        if let Some((texture, _)) = self.texture.take() {
+            texture.remove();
+        }
+    }
+
+    /// Takes the next picture. Returns whether it has a texture of its own now.
+    fn show(&mut self, picture: Arc<Image>, window: &mut Window) -> gpui_kit::Result<bool> {
+        let cut = self.frame.map(|frame| {
+            let mut image = Image::clone(&picture);
+            frame.cut(&image).apply(&mut image);
+            image
+        });
+        let data = cut.as_ref().map_or(&picture.data, |image| &image.data);
+        let size = Size { width: DevicePixels(picture.width as i32), height: DevicePixels(picture.height as i32) };
+        let row = picture.width * 4;
+        let is_new = match self.texture {
+            Some((texture, before)) if before == size => {
+                window.update_dynamic_texture(texture, Bounds { origin: Point::default(), size }, data, row)?;
+                false
+            }
+            _ => {
+                let texture = window.create_dynamic_texture(size, data, row)?;
+                self.forget();
+                self.texture = Some((texture, size));
+                true
+            }
+        };
+        self.whole = Some(picture);
+        Ok(is_new)
+    }
+
+    /// Gets ready to be drawn here. A tile can change its size between two pictures, and then the corners of the one
+    /// that is there have to be cut again. That takes a new texture, because a change of the old one comes a frame late.
+    fn fit(&mut self, frame: Option<Frame>, window: &mut Window) {
+        if self.frame == frame {
+            return;
+        }
+        self.frame = frame;
+        let Some(whole) = self.whole.clone() else { return };
+        let before = self.texture.take();
+        if let Err(error) = self.show(whole, window) {
+            tracing::debug!(%error, "the corners could not be cut again");
+            self.texture = before;
+        } else if let Some((texture, _)) = before {
+            texture.remove();
+        }
+    }
+}
+
+/// The part of a picture that can be seen, in its own pixels, and how round the corners of that are.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Cut {
+    width: f32,
+    height: f32,
+    radius: f32,
+}
+
+impl Cut {
+    /// Makes the corners see-through. A window can only cut a picture straight.
+    fn apply(self, image: &mut Image) {
+        let (width, height) = (image.width as usize, image.height as usize);
+        let left = ((width as f32 - self.width) / 2.).max(0.);
+        let top = ((height as f32 - self.height) / 2.).max(0.);
+        let radius = self.radius.min(width.min(height) as f32 / 2.);
+        for y in top as usize..(top + radius).ceil() as usize {
+            for x in left as usize..(left + radius).ceil() as usize {
+                let away = (left + radius - x as f32 - 0.5).hypot(top + radius - y as f32 - 0.5) - radius;
+                let inside = x as f32 + 0.5 > left + radius || y as f32 + 0.5 > top + radius;
+                if inside || away < -0.5 {
+                    continue;
+                }
+                let alpha = ((0.5 - away).clamp(0., 1.) * 255.) as u8;
+                for (x, y) in [(x, y), (width - 1 - x, y), (x, height - 1 - y), (width - 1 - x, height - 1 - y)] {
+                    image.data[(y * width + x) * 4 + 3] = alpha;
+                }
+            }
+        }
+    }
 }
 
 impl Moving {
@@ -40,40 +164,23 @@ impl Moving {
             })
             .detach();
             cx.on_release(|this: &mut Self, _| this.forget()).detach();
-            Self { caller, place, texture: None }
+            Self { caller, place, shown: Rc::default() }
         })
     }
 
     fn forget(&mut self) {
-        if let Some((texture, _)) = self.texture.take() {
-            texture.remove();
-        }
+        self.shown.borrow_mut().forget();
     }
 
     fn show(&mut self, picture: Option<Arc<Image>>, window: &mut Window, cx: &mut Context<Self>) {
-        let was_there = self.is_there();
         let Some(picture) = picture else {
             self.forget();
             return cx.notify();
         };
-        let size = Size { width: DevicePixels(picture.width as i32), height: DevicePixels(picture.height as i32) };
-        let row = picture.width * 4;
-        let shown = match self.texture {
-            Some((texture, before)) if before == size => {
-                let whole = Bounds { origin: Point::default(), size };
-                window.update_dynamic_texture(texture, whole, &picture.data, row)
-            }
-            _ => window.create_dynamic_texture(size, &picture.data, row).map(|texture| {
-                self.forget();
-                self.texture = Some((texture, size));
-                cx.notify();
-            }),
-        };
-        if let Err(error) = shown {
-            tracing::debug!(%error, "a picture could not be shown");
-        }
-        if was_there != self.is_there() {
-            cx.notify();
+        match self.shown.borrow_mut().show(picture, window) {
+            Ok(true) => cx.notify(),
+            Ok(false) => {}
+            Err(error) => tracing::debug!(%error, "a picture could not be shown"),
         }
     }
 
@@ -99,19 +206,23 @@ impl Moving {
     }
 
     pub fn is_there(&self) -> bool {
-        self.texture.is_some()
+        self.shown.borrow().texture.is_some()
     }
 
-    /// Fills its parent.
-    pub fn view(&self, fit: Fit) -> Option<impl IntoElement + use<>> {
-        let (texture, whole) = self.texture?;
-        let (caller, place) = (self.caller.clone(), self.place);
+    /// Fills its parent. The corners can be round.
+    pub fn view(&self, fit: Fit, radius: Pixels) -> Option<impl IntoElement + use<>> {
+        if !self.is_there() {
+            return None;
+        }
+        let (caller, place, shown) = (self.caller.clone(), self.place, self.shown.clone());
         let view = canvas(
             |_, _, _| {},
             move |bounds: Bounds<Pixels>, (), window, _| {
+                let mut shown = shown.borrow_mut();
+                shown.fit((radius > px(0.)).then_some(Frame { fit, space: bounds.size, radius }), window);
+                let Some((texture, whole)) = shown.texture else { return };
                 let (wide, high) = (whole.width.0 as f32, whole.height.0 as f32);
-                let (across, down) = (bounds.size.width.as_f32() / wide, bounds.size.height.as_f32() / high);
-                let zoom = if fit == Fit::Fill { across.max(down) } else { across.min(down) };
+                let zoom = fit.zoom(bounds.size, wide, high);
                 let drawn = size(px(wide * zoom), px(high * zoom));
                 // The next pictures come in the size in which they are drawn.
                 let pixels = |length: Pixels| (length.as_f32() * window.scale_factor()).ceil() as u32;
@@ -126,5 +237,33 @@ impl Moving {
             },
         );
         Some(view.absolute().inset_0())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_of_another_size_is_cut_at_the_same_place() {
+        let frame = Frame { fit: Fit::Fill, space: size(px(200.), px(100.)), radius: px(10.) };
+        for (width, height, zoom) in [(200, 100, 1.), (400, 200, 0.5), (100, 100, 2.)] {
+            let cut = frame.cut(&Image { width, height, data: Vec::new() });
+            assert_eq!(cut, Cut { width: 200. / zoom, height: 100. / zoom, radius: 10. / zoom });
+        }
+    }
+
+    #[test]
+    fn cuts_the_corners_and_nothing_else() {
+        let (width, height) = (40, 30);
+        let mut image = Image { width, height, data: vec![255; (width * height * 4) as usize] };
+        // Two pixels on the left and on the right cannot be seen anyway.
+        Cut { width: 36., height: 30., radius: 8. }.apply(&mut image);
+        let alpha = |x: u32, y: u32| image.data[((y * width + x) * 4 + 3) as usize];
+        assert_eq!([alpha(2, 0), alpha(37, 0), alpha(2, 29), alpha(37, 29)], [0; 4]);
+        assert_eq!([alpha(20, 0), alpha(2, 15), alpha(20, 15), alpha(6, 6)], [255; 4]);
+        let clear = image.data.iter().skip(3).step_by(4).filter(|alpha| **alpha < 128).count();
+        let expected = 4. * 64. * (1. - std::f32::consts::FRAC_PI_4);
+        assert!((clear as f32 - expected).abs() < 8., "{clear} and {expected}");
     }
 }

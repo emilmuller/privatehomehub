@@ -10,8 +10,8 @@ use hub_client::{
     Session,
     protocol::{
         ChangeFile, Changed, Crop, Deed, DeedKind, Destination, Edit, Face, FileKind, HomeChanges, HomeChoice,
-        HomeShows, InPhotos, KeepsOrder, NewAlbum, NewFolder, NewTag, Person, PhotoSort, PreviewSize, ProblemCode,
-        Space,
+        HomeShows, InPhotos, KeepsOrder, NewAlbum, NewFolder, NewTag, Person, PhotoFacts, PhotoSort, PreviewSize,
+        ProblemCode, Space,
         calendar::{AgendaRequest, Audience, CalendarContent, CalendarDetails, Look, NewCalendar},
     },
 };
@@ -22,7 +22,7 @@ fn photo(seed: u8) -> Vec<u8> {
     let mut noise = u32::from(seed) + 1;
     let picture = image::RgbImage::from_fn(1200, 900, |x, _| {
         noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        image::Rgb([(x / 5) as u8, (noise >> 24) as u8, seed])
+        image::Rgb([(x / 5) as u8, (noise >> 24) as u8, seed.wrapping_mul(37)])
     });
     let mut jpeg = Cursor::new(Vec::new());
     picture.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
@@ -57,6 +57,8 @@ fn write(folder: &Path, name: &str, content: &[u8]) -> std::path::PathBuf {
 async fn photos_from_upload_to_trash() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
+    // Copies would stand behind each other.
+    emil.set_keeps_order(KeepsOrder { space: Space::Household, on: false }).await.unwrap();
     let device = tempfile::tempdir().unwrap();
     let original = photo(1);
     let path = write(device.path(), "beach.jpg", &original);
@@ -713,6 +715,79 @@ async fn put_in_order(session: &Session, space: Space, what: DeedKind) -> Option
 }
 
 #[tokio::test]
+async fn copies_stand_behind_the_original() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let whole = photo(1);
+    // It came back out of a chat, smaller and without a word about when it was taken.
+    let mut small = Cursor::new(Vec::new());
+    let picture = image::load_from_memory(&whole).unwrap().rotate90().thumbnail(500, 500);
+    picture.write_to(&mut small, image::ImageFormat::Jpeg).unwrap();
+    let small = write(device.path(), "IMG-20260104-WA0003.jpg", &small.into_inner());
+    let small = anna.upload(&small, Space::Household, None, |_| ()).await.unwrap();
+    let original = emil.upload(&write(device.path(), "a.jpg", &whole), Space::Household, None, |_| ()).await.unwrap();
+    // The same file in a folder, from the other phone.
+    let folder = NewFolder { space: Space::Household, parent: None, name: "Phone".into(), keep_out_of_photos: false };
+    let folder = anna.create_folder(&folder).await.unwrap().id;
+    let again = write(device.path(), "b.jpg", &whole);
+    let again = anna.upload(&again, Space::Household, Some(folder), |_| ()).await.unwrap();
+    // This one is another photo, and nobody hears of the private one.
+    let other = emil.upload(&write(device.path(), "c.jpg", &photo(2)), Space::Household, None, |_| ()).await.unwrap();
+    let own = emil.upload(&write(device.path(), "d.jpg", &whole), Space::Private, None, |_| ()).await.unwrap();
+    for id in [small.id, original.id, again.id, other.id, own.id] {
+        with_preview(&emil, id).await;
+    }
+
+    let deed = async || {
+        for _ in 0..100 {
+            let deed = put_in_order(&anna, Space::Household, DeedKind::Copies).await;
+            if let Some(deed) = deed.filter(|deed| deed.count == 2) {
+                return deed;
+            }
+        }
+        panic!("the hub should have found the copies");
+    };
+    let deed = deed().await;
+    // The one with the same content takes no room of its own.
+    assert_eq!(deed.bytes, small.size);
+    let wall = async |session: &Session| {
+        let mut wall: Vec<_> =
+            session.wall().await.unwrap().iter().map(|photo| (photo.id, photo.alike)).collect::<Vec<_>>();
+        wall.sort();
+        wall
+    };
+    let best = if original.id > again.id { again.id } else { original.id };
+    let mut shown = vec![(best, 2), (other.id, 0)];
+    shown.sort();
+    assert_eq!(wall(&anna).await, shown);
+    assert_eq!(wall(&emil).await.len(), 3);
+
+    let album = NewAlbum { space: Space::Household, name: "Beach".into() };
+    let album = anna.create_album(&album).await.unwrap().id;
+    anna.add_to_album(album, small.id).await.unwrap();
+    let mut gone = anna.clear_copies(deed.id).await.unwrap();
+    gone.sort();
+    let mut copies = [small.id, original.id, again.id].into_iter().filter(|id| *id != best).collect::<Vec<_>>();
+    copies.sort();
+    assert_eq!(gone, copies);
+    // The original takes the place of the copy.
+    assert_eq!(anna.album(album, 0).await.unwrap().iter().map(|photo| photo.id).collect::<Vec<_>>(), [best]);
+    shown.iter_mut().for_each(|(_, alike)| *alike = 0);
+    assert_eq!(wall(&anna).await, shown);
+    assert!(anna.clear_copies(deed.id).await.is_err());
+
+    for id in gone {
+        anna.bring_back(id).await.unwrap();
+    }
+    assert_eq!(wall(&anna).await.len(), 2);
+    // Somebody wants to see all of them.
+    anna.undo_deed(deed.id, true).await.unwrap();
+    assert_eq!(wall(&anna).await.len(), 4);
+    assert!(put_in_order(&anna, Space::Household, DeedKind::Copies).await.is_none());
+}
+
+#[tokio::test]
 async fn albums_that_make_themselves() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
@@ -782,7 +857,7 @@ fn landscape(seed: u8, calm: bool) -> Vec<u8> {
     let picture = image::RgbImage::from_fn(1500, 900, |x, y| {
         let busy = if calm { y > 500 } else { y <= 500 };
         let stripes = (x / 15 + y / 15) % 2 == 0;
-        image::Rgb(if busy && stripes { [200, seed, 40] } else { [60, 90, 120] })
+        image::Rgb(if busy && stripes { [200, seed.wrapping_mul(25), 40] } else { [60, 90, 120] })
     });
     let mut png = Cursor::new(Vec::new());
     picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
@@ -935,6 +1010,59 @@ async fn photos_in_the_calendar() {
     let path = write(device.path(), "new.png", &landscape(7, true));
     emil.upload(&path, Space::Household, None, |_| ()).await.unwrap();
     assert!(hears(&mut news, "calendars").await);
+}
+
+async fn photos_that_do_not_know_when_and_where() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    // One that moves with a video of its own, one that does not, and one that is private.
+    let video: &[u8] = include_bytes!("../../hub-media/tests/samples/live.mov");
+    let clip = emil.upload(&write(device.path(), "IMG_1.MOV", video), Space::Household, None, |_| ()).await.unwrap();
+    let live = write(device.path(), "IMG_1.JPG", include_bytes!("../../hub-media/tests/samples/live.jpg"));
+    let live = emil.upload(&live, Space::Household, None, |_| ()).await.unwrap();
+    let still = write(device.path(), "beach.jpg", &photo(3));
+    let still = emil.upload(&still, Space::Household, None, |_| ()).await.unwrap();
+    let own = write(device.path(), "own.jpg", &photo(4));
+    let own = emil.upload(&own, Space::Private, None, |_| ()).await.unwrap();
+
+    // The clock of the camera was wrong. The time between the photos was not.
+    let photos = [(live.id, live.taken_at), (still.id, still.taken_at)];
+    let first: jiff::Timestamp = "1999-12-31T23:00:00Z".parse().unwrap();
+    let before = anna.set_facts(&PhotoFacts::moved(&photos, first)).await.unwrap();
+    let after = [emil.file(live.id).await.unwrap(), emil.file(still.id).await.unwrap()];
+    assert_eq!(after.iter().map(|file| file.taken_at).min(), Some(first));
+    let apart = still.taken_at.duration_since(live.taken_at);
+    assert_eq!(after[1].taken_at.duration_since(after[0].taken_at), apart);
+    // It still moves, because its video came along.
+    assert!(after[0].moves);
+    let clip_after = emil.file(clip.id).await.unwrap();
+    assert_eq!(clip_after.taken_at.duration_since(clip.taken_at), after[0].taken_at.duration_since(live.taken_at));
+
+    let rome = &emil.find_towns("rome, ital", None).await.unwrap()[0];
+    assert_eq!(rome.address, "Rome, Latium, Italy");
+    let there = Some((rome.latitude, rome.longitude));
+    let nowhere = emil.set_facts(&PhotoFacts::taken_in([still.id], there)).await.unwrap();
+    let now = emil.file(still.id).await.unwrap();
+    assert_eq!((now.location.as_str(), now.place), ("Rome, Latium, Italy", there));
+    assert_eq!(now.taken_at, after[1].taken_at);
+
+    // Others from the same days were probably taken there too.
+    let near = emil.find_towns("", Some(after[0].taken_at)).await.unwrap();
+    assert_eq!(near.iter().map(|place| place.address.as_str()).next(), Some("Rome, Latium, Italy"));
+    assert_eq!(emil.find_towns("59.913, 10.752", None).await.unwrap()[0].address, "Oslo, Norway");
+
+    // Everything can be taken back.
+    emil.set_facts(&nowhere).await.unwrap();
+    emil.set_facts(&before).await.unwrap();
+    let back = emil.file(still.id).await.unwrap();
+    assert_eq!((back.taken_at, back.place, back.location.as_str()), (still.taken_at, still.place, ""));
+
+    // All or nothing, and nobody learns about private photos of others.
+    let mixed = PhotoFacts::taken_in([still.id, own.id], there);
+    assert!(anna.set_facts(&mixed).await.is_err());
+    assert_eq!(emil.file(still.id).await.unwrap().place, still.place);
+    assert!(emil.set_facts(&PhotoFacts::taken_in([still.id], Some((95., 0.)))).await.is_err());
 }
 
 #[tokio::test]

@@ -694,6 +694,9 @@ impl Engine {
         let giving = going.giving();
         if going.connected && giving != going.told {
             going.told = giving;
+            if giving.camera {
+                self.rings.films(going.call);
+            }
             if going.group.is_some() {
                 self.introduce(false);
             } else {
@@ -729,6 +732,7 @@ impl Engine {
                     seat,
                     giving: other.giving,
                     speaks: going.zip(seat).is_some_and(|(going, seat)| going.talk.speaks(seat)),
+                    lost: going.zip(seat).is_some_and(|(going, seat)| going.talk.is_lost(seat)),
                 }
             });
             CallView {

@@ -3,7 +3,7 @@
 use image::{DynamicImage, GrayImage, imageops::FilterType};
 
 /// Measured to find photos that go well behind words.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Looks {
     /// The strongest edges, from 0 for a blur to 1. A sharp face in front of a blurred garden is sharp.
     pub sharp: f32,
@@ -11,7 +11,13 @@ pub struct Looks {
     pub unrest: f32,
     /// How light it is there, from 0 to 1.
     pub light: f32,
+    /// To recognise copies of it, see [`is_copy`]. Empty if there is no picture.
+    pub print: Vec<u8>,
 }
+
+/// How many squares there are in a print in each direction, and how many for the colours.
+const SQUARES: usize = 16;
+const COLOURS: usize = 8;
 
 pub fn looks(picture: &DynamicImage) -> Looks {
     // Every picture at the same size, or a large one would seem to have softer edges.
@@ -35,7 +41,56 @@ pub fn looks(picture: &DynamicImage) -> Looks {
 
     let small = DynamicImage::from(gray).resize(240, 240, FilterType::Triangle).to_luma8();
     let (unrest, light) = corner(&small);
-    Looks { sharp: sharp.min(1.), unrest, light }
+    Looks { sharp: sharp.min(1.), unrest, light, print: print(picture) }
+}
+
+/// The picture in a few squares: first how light they are, then their colours. It stays nearly the same when a program
+/// makes the picture smaller or saves it with less quality.
+fn print(picture: &DynamicImage) -> Vec<u8> {
+    let squares = |side: usize| picture.resize_exact(side as u32, side as u32, FilterType::Triangle).to_rgb8();
+    let mix = |pixel: &image::Rgb<u8>, by: [f32; 3], from: f32| {
+        let sum: f32 = pixel.0.iter().zip(by).map(|(value, by)| f32::from(*value) * by).sum();
+        (from + sum).round().clamp(0., 255.) as u8
+    };
+    let (light, colours) = (squares(SQUARES), squares(COLOURS));
+    let light = light.pixels().map(|pixel| mix(pixel, [0.299, 0.587, 0.114], 0.));
+    let blue = colours.pixels().map(|pixel| mix(pixel, [-0.169, -0.331, 0.5], 128.));
+    let red = colours.pixels().map(|pixel| mix(pixel, [0.5, -0.419, -0.081], 128.));
+    light.chain(blue).chain(red).collect()
+}
+
+/// Numbers of which copies have at least one in common, to find them among very many. Others can have one in common too.
+pub fn traits(print: &[u8]) -> Vec<i32> {
+    if print.len() < SQUARES * SQUARES {
+        return Vec::new();
+    }
+    let half = SQUARES / 2;
+    let at = |x: usize, y: usize| -> u32 {
+        let square = |dx, dy| u32::from(print[(y * 2 + dy) * SQUARES + x * 2 + dx]);
+        square(0, 0) + square(1, 0) + square(0, 1) + square(1, 1)
+    };
+    let across = (0..half).flat_map(|y| (0..half - 1).map(move |x| (x, y))).map(|(x, y)| at(x, y) < at(x + 1, y));
+    let down = (0..half - 1).flat_map(|y| (0..half).map(move |x| (x, y))).map(|(x, y)| at(x, y) < at(x, y + 1));
+    let bits: Vec<bool> = across.chain(down).collect();
+    let number = |(n, bits): (usize, &[bool])| bits.iter().fold(n as i32, |number, bit| number << 1 | i32::from(*bit));
+    bits.chunks(16).enumerate().map(number).collect()
+}
+
+/// Whether two prints are of one picture. Two photos that somebody took one after the other are different, unless nothing
+/// moved at all.
+pub fn is_copy(one: &[u8], other: &[u8]) -> bool {
+    let light = SQUARES * SQUARES;
+    if one.len() != light + 2 * COLOURS * COLOURS || one.len() != other.len() {
+        return false;
+    }
+    let (light, colours) = (difference(&one[..light], &other[..light]), difference(&one[light..], &other[light..]));
+    light.0 <= 1. && light.1 <= 4 && colours.0 <= 1. && colours.1 <= 4
+}
+
+/// On average, and the largest one.
+fn difference(one: &[u8], other: &[u8]) -> (f32, u8) {
+    let each = || one.iter().zip(other).map(|(a, b)| a.abs_diff(*b));
+    (each().map(f32::from).sum::<f32>() / one.len() as f32, each().max().unwrap_or(0))
 }
 
 fn corner(picture: &GrayImage) -> (f32, f32) {

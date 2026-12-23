@@ -27,6 +27,8 @@ pub const MOST: usize = 16;
 
 /// Whoever is not heard of for this long is gone, for example because their computer was switched off.
 const GONE: Duration = Duration::from_secs(20);
+/// After this long the others hear that something is wrong. Everybody sends their voice all the time, also in silence.
+const QUIET: Duration = Duration::from_millis(2500);
 /// How long the hub remembers pictures, in case somebody misses a piece.
 const KEPT: Duration = Duration::from_millis(1500);
 /// How often everybody is told how things are. What is said gets lost sometimes, so it is said again.
@@ -35,11 +37,17 @@ const OFTEN: Duration = Duration::from_millis(500);
 const PATIENCE: Duration = Duration::from_millis(250);
 /// Pictures that wait longer than this for their turn to leave are too many.
 const QUEUE: Duration = Duration::from_millis(120);
+/// A screen may be later than a face before it is left out.
+const SCREEN_QUEUE: Duration = Duration::from_millis(300);
 /// How long something has to fit before a better picture is tried again.
 const SETTLED: Duration = Duration::from_secs(2);
+/// The same for a screen. There is no smaller picture of it, and nobody wants to look at one that stands still.
+const BREATH: Duration = Duration::from_millis(300);
 /// How long a device counts as new, and what it is likely to need by then.
 const BEGINNING: Duration = Duration::from_secs(5);
 const EXPECTED_NEAR: u32 = 30_000_000;
+/// Nobody can read a screen with less than this, so it does not get smaller because of anybody.
+const SCREEN_LEAST: u32 = 800_000;
 /// What a camera is likely to need as long as nobody measured it, in both sizes.
 const LARGE_NEEDS: u32 = 6_000_000;
 const SMALL_NEEDS: u32 = 180_000;
@@ -62,9 +70,11 @@ pub struct Wish {
 pub struct Notice {
     /// Who else is there.
     pub seats: Vec<(u16, Part)>,
+    /// Those of them who lost their connection, but may come back in a moment.
+    pub lost: Vec<u16>,
     /// How high the camera of this device is drawn where it is the largest. Zero if nobody needs the large picture.
     pub height: u32,
-    /// How many bits a second anybody can take of this camera and this screen.
+    /// How many bits a second somebody can take of this camera, and everybody of this screen.
     pub camera: u32,
     pub screen: u32,
     /// The share that gets lost on the way to whoever has the worst line, from 0 to 1.
@@ -160,6 +170,8 @@ struct Getting {
     /// When it last got less than it wanted, because there was no room.
     narrow: Option<Instant>,
     screen: Share,
+    /// The same for the screen.
+    screen_narrow: Option<Instant>,
     passing: HashMap<Kind, Passing>,
 }
 
@@ -428,8 +440,12 @@ impl Relay {
             .iter()
             .flat_map(|(seat, sits)| {
                 let rate = move |(kind, stream): (&Kind, &Stream)| {
-                    // Taking it for little would fill a slow line right away.
-                    let unknown = if *kind == Kind::Small { SMALL_NEEDS } else { LARGE_NEEDS };
+                    // Taking it for little would fill a slow line right away. No device sends more than it was told.
+                    let unknown = match kind {
+                        Kind::Small => SMALL_NEEDS,
+                        Kind::Screen => LARGE_NEEDS.min(sits.told.1.screen),
+                        _ => LARGE_NEEDS.min(sits.told.1.camera),
+                    };
                     let base = if stream.has_layers { stream.base.rate(now, unknown / 2) } else { u32::MAX };
                     ((*seat, *kind), (stream.flow.rate(now, unknown), base))
                 };
@@ -459,21 +475,34 @@ impl Relay {
     /// Tells a device who is there and how much of it anybody can use.
     fn tell(&mut self, now: Instant, seat: u16) {
         let others = self.seats.iter().filter(|(other, _)| **other != seat);
+        let is_shared = |whose: &&u16| {
+            let screen = self.seats.get(whose).and_then(|sits| sits.streams.get(&Kind::Screen));
+            // This one may begin at any moment.
+            **whose == seat || screen.is_some_and(|screen| screen.flow.rate(now, 1) > 0)
+        };
         let mut notice = Notice::default();
         for (other, sits) in others {
             notice.seats.push((*other, sits.part));
+            if now >= sits.heard + QUIET {
+                notice.lost.push(*other);
+            }
             notice.loss = notice.loss.max(sits.loss);
             let wished = sits.wish.cameras.iter().find(|(whose, _)| *whose == seat).map_or(0, |(_, height)| *height);
             // Whoever looks at several people has less room for each.
             let large = sits.wish.cameras.iter().filter(|(_, height)| *height > SMALL).count();
+            let screens = sits.wish.screens.iter().filter(is_shared).count();
             // A little is left over, or not all of them would fit whenever one is larger for a moment.
-            let room = sits.for_pictures() / 5 * 4 / (large + sits.wish.screens.len()).max(1) as u32;
+            let small = (sits.wish.cameras.len() - large) as u32 * SMALL_NEEDS;
+            let room = sits.for_pictures().saturating_sub(small) / 5 * 4 / (large + screens).max(1) as u32;
             if wished > SMALL {
                 notice.height = notice.height.max(wished);
                 notice.camera = notice.camera.max(room);
             }
             if sits.wish.screens.contains(&seat) {
-                notice.screen = notice.screen.max(room);
+                // There is only one size of a screen, and whoever cannot take it sees nothing at all. What stands still gets
+                // sharp with few bits too, it only takes a moment longer.
+                let room = room.max(SCREEN_LEAST);
+                notice.screen = if notice.screen == 0 { room } else { notice.screen.min(room) };
             }
         }
         let Some(sits) = self.seats.get_mut(&seat) else { return };
@@ -514,17 +543,17 @@ impl Seat {
 
     /// Whether pictures wait here because there are more of them than fit through.
     fn is_behind(&mut self, now: Instant, lane: Lane) -> bool {
-        self.gets(lane) && lane.kind != Kind::Small && self.line.waits(now, lane) > QUEUE
+        let most = if lane.kind == Kind::Screen { SCREEN_QUEUE } else { QUEUE };
+        self.gets(lane) && lane.kind != Kind::Small && self.line.waits(now, lane) > most
     }
 
     /// Goes on with something smaller at once. What waits already is late enough. Returns whether that is the small
     /// picture of a camera.
     fn gives_up(&mut self, now: Instant, lane: Lane) -> bool {
         let Some(getting) = self.getting.get_mut(&lane.whose) else { return false };
-        getting.narrow = Some(now);
         match lane.kind {
-            Kind::Camera => getting.camera = Share::Small,
-            _ => getting.screen = Share::Nothing,
+            Kind::Camera => (getting.camera, getting.narrow) = (Share::Small, Some(now)),
+            _ => (getting.screen, getting.screen_narrow) = (Share::Nothing, Some(now)),
         }
         lane.kind == Kind::Camera
     }
@@ -548,9 +577,9 @@ impl Seat {
         cameras.sort_by_key(|(_, height)| std::cmp::Reverse(*height));
         // Everybody is seen at least small before anybody is seen large.
         let small: u32 = cameras.iter().map(|(whose, _)| rate(*whose, Kind::Small).0).sum();
-        let take = |left: &mut u32, needed: u32, before: bool, narrow: &mut Option<Instant>| {
+        let take = |left: &mut u32, needed: u32, before: bool, narrow: &mut Option<Instant>, rests| {
             // Something new needs a little more room than something that is there, so that it does not come and go.
-            let settled = narrow.is_none_or(|at| now >= at + SETTLED);
+            let settled = narrow.is_none_or(|at| now >= at + rests);
             let fits = needed <= *left && (before || settled && needed + needed / 5 <= *left);
             if fits {
                 *left -= needed;
@@ -561,13 +590,17 @@ impl Seat {
         };
         let wish = std::mem::take(&mut self.wish);
         for (whose, getting) in &mut self.getting {
+            // A whole picture makes it look like more for a moment. Taking the screen away for that would only lead to the
+            // next whole picture. If it really is too much, the pictures begin to wait, and that counts.
             let (all, base) = rate(*whose, Kind::Screen);
+            let all = all / 4 * 3;
             let was = getting.screen;
             getting.screen = if !wish.screens.contains(whose) {
                 Share::Nothing
-            } else if take(&mut left, all, was == Share::All, &mut getting.narrow) {
+            } else if take(&mut left, all, was == Share::All, &mut getting.screen_narrow, BREATH) {
                 Share::All
-            } else if base != u32::MAX && take(&mut left, base, was >= Share::Half, &mut getting.narrow) {
+            } else if base != u32::MAX && take(&mut left, base, was >= Share::Half, &mut getting.screen_narrow, BREATH)
+            {
                 Share::Half
             } else {
                 Share::Nothing
@@ -584,9 +617,11 @@ impl Seat {
             // What the small one would have used is free for the large one.
             left += little;
             let wants_large = all > 0 && (height > SMALL || little == 0);
-            getting.camera = if wants_large && take(&mut left, all, was == Share::All, &mut getting.narrow) {
+            getting.camera = if wants_large && take(&mut left, all, was == Share::All, &mut getting.narrow, SETTLED) {
                 Share::All
-            } else if wants_large && base != u32::MAX && take(&mut left, base, was >= Share::Half, &mut getting.narrow)
+            } else if wants_large
+                && base != u32::MAX
+                && take(&mut left, base, was >= Share::Half, &mut getting.narrow, SETTLED)
             {
                 Share::Half
             } else if little > 0 && little <= left {

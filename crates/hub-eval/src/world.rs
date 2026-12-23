@@ -257,6 +257,7 @@ impl World {
             tools: &[],
             messages: &messages,
             conversation: None,
+            titles: false,
             max_output: None,
         };
         let reply = hub_ai::Client::default().reply(&self.judge, &request, |_| {}).await?;

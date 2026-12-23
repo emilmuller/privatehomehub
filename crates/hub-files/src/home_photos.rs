@@ -5,7 +5,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
 };
 
-use hub_media::looks;
+use hub_media::{looks, traits};
 use hub_protocol::{HomeChanges, HomeChoice, HomePhoto, HomePhotos, HomeReason, HomeShows, Space, WallPhoto};
 use hub_vision::{Vector, Vision};
 use image::DynamicImage;
@@ -267,6 +267,7 @@ impl Files {
 
     /// Looks at previews that have not been measured.
     pub(crate) async fn measure_pictures(&self) -> Result<()> {
+        let mut measured = false;
         loop {
             let next: Option<(Vec<u8>, Vec<u8>, Uuid)> = sqlx::query_as(
                 "select p.source, p.blob, b.audience from previews p join blobs b on b.id = p.source
@@ -275,7 +276,13 @@ impl Files {
             )
             .fetch_optional(&self.0.pool)
             .await?;
-            let Some((source, preview, audience)) = next else { return Ok(()) };
+            let Some((source, preview, audience)) = next else {
+                if measured {
+                    self.0.new_order.notify_one();
+                }
+                return Ok(());
+            };
+            measured = true;
             let seen = match self.picture(&preview, audience).await {
                 Ok(picture) => {
                     let picture = DynamicImage::from(std::sync::Arc::unwrap_or_clone(picture));
@@ -283,18 +290,20 @@ impl Files {
                 }
                 Err(FilesError::Picture(error)) => {
                     tracing::warn!("A preview cannot be read: {error}");
-                    hub_media::Looks { sharp: 0., unrest: 1., light: 1. }
+                    hub_media::Looks { sharp: 0., unrest: 1., light: 1., print: Vec::new() }
                 }
                 Err(error) => return Err(error),
             };
             sqlx::query(
-                "insert into looks (source, sharp, unrest, light) select id, $2, $3, $4 from blobs where id = $1
+                "insert into looks (source, sharp, unrest, light, print, traits) select id, $2, $3, $4, $5, $6 from blobs where id = $1
                  on conflict do nothing",
             )
             .bind(source)
             .bind(seen.sharp)
             .bind(seen.unrest)
             .bind(seen.light)
+            .bind(&seen.print)
+            .bind(traits(&seen.print))
             .execute(&self.0.pool)
             .await?;
         }

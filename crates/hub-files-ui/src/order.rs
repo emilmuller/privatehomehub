@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     cover::{follow, photo},
+    photos::out_of_the_trash,
     pictures::Pictures,
 };
 
@@ -70,6 +71,25 @@ impl Order {
         cx.notify();
     }
 
+    fn clear_copies(&mut self, deed: Uuid, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        let answer = online(cx, async move { session.clear_copies(deed).await });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                match answer {
+                    Ok(ids) => {
+                        this.trouble = None;
+                        out_of_the_trash(ids, cx);
+                    }
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
     fn switches(&self, cx: &mut Context<Self>) -> Div {
         let keeps = self.keeps.ready().into_iter().flatten().map(|keeps| {
             let space = keeps.space;
@@ -104,12 +124,19 @@ impl Order {
             .icon(sign)
             .kind(Kind::Subtle)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.undo(id, !undone, cx)));
+        let clear = (deed.what == DeedKind::Copies && !undone && deed.count > 0).then(|| {
+            let words = if deed.count == 1 { "Move the copy to the trash" } else { "Move the copies to the trash" };
+            Button::new(SharedString::from(format!("clear-{id}")), words)
+                .icon(Icon::Delete)
+                .kind(Kind::Subtle)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.clear_copies(id, cx)))
+        });
         let opens = match deed.what {
             _ if undone => None,
             DeedKind::Album => deed.album.map(OrderEvent::Album),
             DeedKind::Screenshots => Some(OrderEvent::Screenshots),
             DeedKind::Papers => Some(OrderEvent::Papers),
-            DeedKind::Alike => None,
+            DeedKind::Alike | DeedKind::Copies => None,
         };
         let shown: Vec<AnyElement> = deed
             .photos
@@ -168,6 +195,7 @@ impl Order {
                             )
                             .child(div().text_caption(&style).child(format!("{}{private}", words::ago(deed.at)))),
                     )
+                    .children(clear)
                     .child(button),
             )
             .child(pictures)
@@ -185,8 +213,8 @@ impl Order {
             .pt(px(14.))
             .pb(px(48.))
             .child(div().text_body(&style).text_color(style.colors.text_secondary).child(
-                "Your hub makes albums of trips and parties, puts the best of many equal photos in front, and sets \
-                 screenshots and papers apart. It looks at them at home, never deletes anything, and leaves alone what you \
+                "Your hub makes albums of trips and parties, puts the best of many equal photos in front and copies \
+                 behind the original, and sets screenshots and papers apart. It looks at them at home, never deletes anything, and leaves alone what you \
                  did yourself. To find a good name for an album it asks the AI of your home, which gets the days, places \
                  and names, but no photo.",
             ))
@@ -231,6 +259,12 @@ fn told(deed: &Deed) -> (Icon, SharedString) {
         DeedKind::Screenshots => (Icon::Phone, format!("Set {count} screenshots apart")),
         DeedKind::Papers if count == 1 => (Icon::Notes, "Set a photo of a paper apart".into()),
         DeedKind::Papers => (Icon::Notes, format!("Set {count} photos of papers apart")),
+        DeedKind::Copies if deed.undone => (Icon::Copy, "Found copies of photos".into()),
+        DeedKind::Copies => {
+            let copies = if count == 1 { "a copy".to_owned() } else { format!("{} copies", words::count(count)) };
+            let room = if deed.bytes > 0 { format!(", {}", words::size(deed.bytes as i64)) } else { String::new() };
+            (Icon::Copy, format!("Put {copies} behind the original{room}"))
+        }
         DeedKind::Alike => (Icon::Copy, format!("Put the best of {count} photos that are alike in front")),
     };
     (icon, title.into())

@@ -13,8 +13,8 @@ use gpui_kit::{
     white,
 };
 use hub_app::{
-    Account, BRING, DraggedFiles, Loaded, Section, can_undo, failure, go_to, gone, keep_in, on_change, online, show,
-    words,
+    Account, BRING, DraggedFiles, Loaded, Section, can_undo, failure, go_to, go_to_and, gone, keep_in, on_change,
+    online, show, words,
 };
 use hub_client::{
     Error, Session,
@@ -41,10 +41,12 @@ use crate::{
     order::{Order, OrderEvent},
     pick::{self, NameForm, ask_name},
     pictures::Pictures,
+    slides::can_show,
     tile::{Being, tile},
     uploads::{Uploads, drop_zone},
     viewer::{self, Viewer, ViewerEvent},
     wall::{GAP, Wall, What},
+    when_where,
 };
 
 pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |window, cx| {
@@ -54,6 +56,14 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
 })
 .size(1180., 780.)
 .things(viewer::thing);
+
+/// Opens the photos, but only some of them, with a name for what they are.
+pub fn show_only(name: &'static str, photos: Arc<HashSet<Uuid>>, cx: &mut App) {
+    let show = move |window: &mut Window, cx: &mut App| {
+        keep_in(window, cx, Photos::new).update(cx, |page, cx| page.go(Showing::Only(name.into(), photos), window, cx));
+    };
+    go_to_and(PHOTOS.id, show, cx);
+}
 
 const EDGE: f32 = 16.;
 /// Room for the years on the right.
@@ -72,6 +82,8 @@ enum Showing {
     /// From some years ago, around this day.
     Memory(i16),
     Found(SharedString),
+    /// The ones that another part of the app wants to show, and what it calls them.
+    Only(SharedString, Arc<HashSet<Uuid>>),
     /// Screenshots or papers.
     Apart(PhotoSort),
     /// What the hub did to keep all of this in order.
@@ -270,6 +282,9 @@ impl Photos {
                 let today = jiff::ZonedDateTime::now().date();
                 self.shown = Some(Arc::new(around(&wall, today, year).to_vec()));
             }
+            Showing::Only(_, ids) => {
+                self.shown = Some(Arc::new(wall.iter().filter(|photo| ids.contains(&photo.id)).cloned().collect()));
+            }
             Showing::Album(album) => self.fetch(cx, async move |session: Session| {
                 let mut files: Vec<File> = Vec::new();
                 loop {
@@ -466,6 +481,7 @@ impl Photos {
                 self.chosen.choose_all(self.shown.iter().flat_map(|shown| shown.iter().map(|photo| photo.id)));
             }
             "delete" if !self.chosen.is_empty() => self.trash(cx),
+            "f5" if self.is_wall() => self.show_slides(window, cx),
             "+" | "=" if keys.modifiers.secondary(cx) => self.resize_rows(1, cx),
             "-" if keys.modifiers.secondary(cx) => self.resize_rows(-1, cx),
             _ => return,
@@ -483,6 +499,16 @@ impl Photos {
         if on_wall && (event.modifiers.shift || self.within(spot, window, cx).is_empty()) {
             let chosen: Vec<Uuid> = self.chosen.iter().copied().collect();
             begin_lasso(self, &self.scroll.clone(), chosen, event, cx);
+        }
+    }
+
+    /// An album is a story, so it begins with its oldest photo. Everything else begins with the first one.
+    fn show_slides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = self.shown.clone().filter(|shown| can_show(shown)) else { return };
+        let is_story = matches!(self.showing, Showing::Album(_));
+        self.open(if is_story { shown.len() - 1 } else { 0 }, window, cx);
+        if let Some(viewer) = &self.viewer {
+            viewer.update(cx, |viewer, cx| viewer.show_slides(is_story, window, cx));
         }
     }
 
@@ -730,6 +756,11 @@ impl Photos {
             let zoom = |id, icon, name, by| {
                 Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.resize_rows(by, cx)))
             };
+            if self.shown.as_ref().is_some_and(|shown| can_show(shown)) {
+                let slides = Button::icon_only("slides", Icon::Named("play"), "Slideshow")
+                    .on_click(cx.listener(|this, _, window, cx| this.show_slides(window, cx)));
+                toolbar = toolbar.right(slides);
+            }
             toolbar = toolbar.right(zoom("smaller", Icon::Named("zoom-out"), "Smaller", -1)).right(zoom(
                 "larger",
                 Icon::Named("zoom-in"),
@@ -769,6 +800,19 @@ impl Photos {
                 (format!("“{text}”").into(), rest.into())
             }
             Showing::Found(text) => (format!("“{text}”").into(), count),
+            Showing::Only(name, ids) => {
+                let shown = self.shown.as_ref().map_or(0, |shown| shown.len());
+                let count = match ids.len().saturating_sub(shown) {
+                    0 => count,
+                    // Only the best of several is on the wall, and no screenshots or papers.
+                    others => format!(
+                        "{count}. {} not shown here, such as screenshots",
+                        words::many(others, "more is", "more are")
+                    )
+                    .into(),
+                };
+                (name.clone(), count)
+            }
         }
     }
 
@@ -1065,6 +1109,13 @@ impl Photos {
             .icon(icon)
             .kind(Kind::Subtle)
             .on_click(cx.listener(move |this, _, _, cx| this.move_chosen(to, cx)));
+        let when = Button::icon_only("chosen-when", Icon::Calendar, "When and where").on_click(cx.listener(
+            |this, _, window, cx| {
+                let chosen = this.shown.iter().flat_map(|shown| shown.iter());
+                let chosen: Vec<_> = chosen.filter(|photo| this.chosen.contains(&photo.id)).cloned().collect();
+                when_where::ask(&chosen, None, window, cx);
+            },
+        ));
         let trash = Button::icon_only("chosen-trash", Icon::Delete, "Move to the trash")
             .on_click(cx.listener(|this, _, _, cx| this.trash(cx)));
         let none = cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1076,6 +1127,7 @@ impl Photos {
                 into_album.into_any_element(),
                 person.into_any_element(),
                 space.into_any_element(),
+                when.into_any_element(),
                 trash.into_any_element(),
             ]
         };

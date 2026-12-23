@@ -4,8 +4,8 @@ use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
 use hub_protocol::{
     Album, ChangeFile, Comment, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
-    HomePhotos, InPhotos, KeepsOrder, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PhotoSort, Photos,
-    PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto,
+    HomePhotos, InPhotos, KeepsOrder, Location, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PhotoFacts,
+    PhotoSort, Photos, PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use reqwest::{Method, header::RANGE};
@@ -106,6 +106,22 @@ impl Session {
     /// Turns or crops a photo. An [`Edit`] that is nothing brings back the photo as it was taken.
     pub async fn edit_photo(&self, id: Uuid, edit: &Edit) -> Result<File, Error> {
         self.put(&format!("/files/{id}/edit"), edit).await
+    }
+
+    /// Says when and where photos were taken. Gives back what was there before, to undo it with.
+    pub async fn set_facts(&self, facts: &[PhotoFacts]) -> Result<Vec<PhotoFacts>, Error> {
+        let mut before = Vec::new();
+        for some in facts.chunks(5000) {
+            before.extend(self.put::<Vec<PhotoFacts>>("/photos/facts", &some).await?);
+        }
+        Ok(before)
+    }
+
+    /// Towns by the beginning of their name. Without words, where other photos of about that time were taken.
+    pub async fn find_towns(&self, words: &str, near: Option<Timestamp>) -> Result<Vec<Location>, Error> {
+        let near = near.map(|near| near.to_string());
+        let query = [("q", Some(words)), ("near", near.as_deref())];
+        read(self.send(Method::GET, "/photos/towns", |request| request.query(&query)).await?).await
     }
 
     /// Renames or moves a file or folder, also between the household and private files.
@@ -357,6 +373,11 @@ impl Session {
     /// Takes back something the hub did, or has it done after all.
     pub async fn undo_deed(&self, id: Uuid, undone: bool) -> Result<(), Error> {
         self.simple(if undone { Method::DELETE } else { Method::PUT }, format!("/photos/order/{id}")).await
+    }
+
+    /// Moves the copies that the hub found into the trash. Returns which ones.
+    pub async fn clear_copies(&self, deed: Uuid) -> Result<Vec<Uuid>, Error> {
+        read(self.send(Method::DELETE, &format!("/photos/order/{deed}/copies"), |request| request).await?).await
     }
 
     pub async fn keeps_order(&self) -> Result<Vec<KeepsOrder>, Error> {
