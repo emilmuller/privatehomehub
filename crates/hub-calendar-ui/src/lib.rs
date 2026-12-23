@@ -28,6 +28,7 @@ mod side;
 mod sky;
 mod special;
 mod tasks;
+mod ticks;
 mod tint;
 mod week;
 mod words;
