@@ -384,10 +384,11 @@ pub enum AnswerPart {
     /// Markdown.
     Text { text: String },
     /// Something it did on the way. Members who live where the AI does can look into it, see [`ChatStep`].
-    Step { call: String, title: String, state: StepState },
+    /// `name` is the tool.
+    Step { call: String, name: String, title: String, state: StepState },
     /// Something to look at and use. `look` is what it showed when the AI made it, for whoever cannot reach the hub that
-    /// it belongs to.
-    Piece { call: String, title: String, look: Look },
+    /// it belongs to. `is_live` when it takes something from a database, so that it can change by itself.
+    Piece { call: String, title: String, look: Look, is_live: bool },
     /// From a newer hub.
     #[serde(untagged)]
     Unknown(Value),

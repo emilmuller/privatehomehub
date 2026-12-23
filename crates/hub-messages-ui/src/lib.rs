@@ -6,6 +6,7 @@
 //! - `page` puts everything together, with `details` on the right and `start` for new chats.
 //! - `how_long` asks for how long to share where somebody is, and `whereabouts` is the map with everybody who does.
 //! - `person` is what the window of a person shows of it.
+//! - `places` is where everybody is, apart from the chats because it changes all the time.
 //! - `old` shows chats from other apps, to look back at. `sent` is what both kinds of chats do with files.
 //! - `glance` is what Home shows.
 
@@ -21,13 +22,15 @@ mod page;
 mod person;
 mod photo;
 mod pictures;
+mod places;
 pub mod rows;
 mod sent;
 mod start;
 mod whereabouts;
 
 pub use page::{can_write_to, write_to};
-pub use person::{ShareWith, WhereIs, follow_where_people_are, where_is};
+pub use person::{ShareWith, WhereIs};
+pub use places::{InShort, Steady, where_people_are};
 pub use whereabouts::SharingPill;
 
 use gpui_kit::prelude::*;

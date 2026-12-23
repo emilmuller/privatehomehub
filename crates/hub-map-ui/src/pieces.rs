@@ -10,7 +10,7 @@ use std::{
 
 use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{Account, keep, online};
-use hub_map::{Map, Pack, Piece, Spot, Tile, describe};
+use hub_map::{Map, Pack, Piece, SURE, Spot, Tile, describe};
 
 /// In bytes. A large city takes about fifty million.
 const ROOM: usize = 220 << 20;
@@ -27,8 +27,8 @@ pub struct Pieces {
     /// Counts what has arrived.
     arrived: usize,
     /// What places are called, for spots about ten metres apart.
-    names: HashMap<(i32, i32), Option<SharedString>>,
-    naming: HashSet<(i32, i32)>,
+    names: HashMap<(bool, i32, i32), Option<SharedString>>,
+    naming: HashSet<(bool, i32, i32)>,
 }
 
 impl Pieces {
@@ -119,9 +119,9 @@ impl Pieces {
     }
 
     /// What people call this place, such as `Storgata, Grønland`. `None` while the map for it is on its way, and where
-    /// nothing has a name.
-    pub fn name(&mut self, spot: Spot, cx: &mut Context<Self>) -> Option<SharedString> {
-        let key = ((spot.latitude * 8000.).round() as i32, (spot.longitude * 8000.).round() as i32);
+    /// nothing has a name. `unsure` is how many metres away from there it may be.
+    pub fn name(&mut self, spot: Spot, unsure: f64, cx: &mut Context<Self>) -> Option<SharedString> {
+        let key = (unsure < SURE, (spot.latitude * 8000.).round() as i32, (spot.longitude * 8000.).round() as i32);
         if let Some(name) = self.names.get(&key) {
             return name.clone();
         }
@@ -129,7 +129,7 @@ impl Pieces {
         self.want([tile.above(8), tile.above(11), tile], cx);
         if self.map.has(Piece::with(tile)) && self.naming.insert(key) {
             let map = self.map.clone();
-            let name = cx.background_executor().spawn(async move { describe(&map, spot) });
+            let name = cx.background_executor().spawn(async move { describe(&map, spot, unsure) });
             cx.spawn(async move |this, cx| {
                 let name = name.await;
                 this.update(cx, |this, cx| {

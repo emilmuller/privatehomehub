@@ -49,6 +49,6 @@ fn main() {
             under.0[channel] = (u32::from(over[channel]) + behind).min(255) as u8;
         }
     }
-    println!("{:?}", describe(&map, spot));
+    println!("{:?}", describe(&map, spot, 0.));
     all.save(file).unwrap();
 }

@@ -36,6 +36,13 @@ impl Marker {
         Self { id: Uuid::nil(), spot, accuracy: None, heading: None, looks: Looks::Home, is_old: false }
     }
 
+    /// The corners of where they may be, so that all of it can be in view.
+    pub fn reach(&self) -> [Spot; 2] {
+        let middle = self.spot.on_map();
+        let far = self.accuracy.unwrap_or(0.).clamp(0., 50_000.) * middle.of_a_metre();
+        [-far, far].map(|by| World { x: middle.x + by, y: middle.y + by }.spot())
+    }
+
     /// Half as wide as it is on the map.
     pub fn radius(&self, is_small: bool) -> f32 {
         match (&self.looks, is_small) {
