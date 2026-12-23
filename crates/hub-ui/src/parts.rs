@@ -190,15 +190,24 @@ impl RenderOnce for Notice {
 }
 
 /// Turns until whatever it stands for is done.
+/// Goes round while something takes longer than expected. It leaves the first moment out, because most things are there
+/// by then, and a ring that only flashes looks like a fault.
 pub fn progress_ring(id: impl Into<ElementId>, size: Pixels, cx: &App) -> impl IntoElement {
     progress_ring_on(id, size, cx.style().colors.accent_text)
 }
 
 pub fn progress_ring_on(id: impl Into<ElementId>, size: Pixels, color: Hsla) -> impl IntoElement {
-    svg().path("icons/wait.svg").flex_none().size(size).text_color(color).with_animation(
-        id,
+    const WAIT: f32 = 0.6;
+    let id = id.into();
+    let ring = svg().path("icons/wait.svg").flex_none().size(size).text_color(color).with_animation(
+        id.clone(),
         Animation::new(Duration::from_millis(900)).repeat(),
         |ring, turn| ring.with_transformation(Transformation::rotate(percentage(turn))),
+    );
+    div().flex_none().size(size).child(ring).with_animation(
+        ElementId::from((id, "late")),
+        Animation::new(Duration::from_millis(500)),
+        |this, t| this.opacity(((t - WAIT) / (1. - WAIT)).max(0.)),
     )
 }
 

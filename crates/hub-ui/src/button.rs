@@ -85,7 +85,7 @@ impl Button {
         self.kind(Kind::Primary)
     }
 
-    /// Taller, for the main action of a form.
+    /// As high as a [`Field`](crate::Field), to stand beside one or as the main action of a form.
     pub fn large(mut self) -> Self {
         self.large = true;
         self
@@ -136,7 +136,7 @@ impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let height = style.metrics.control_height + if self.large { px(8.) } else { px(0.) };
+        let height = style.metrics.control_height + if self.large { px(4.) } else { px(0.) };
         let radius = style.metrics.button_radius;
         let only_icon = self.label.is_none();
         let quiet = self.disabled || self.busy;

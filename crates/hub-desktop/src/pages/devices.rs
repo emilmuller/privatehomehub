@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, Section, failure, online, words::ago};
 use hub_client::protocol::Device;
-use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, page, row, switch};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, page, row, smooth, switch};
 use uuid::Uuid;
 
 use crate::{hub_details::hub_details, remember};
@@ -158,7 +158,11 @@ impl Render for Devices {
                 .flex()
                 .flex_col()
                 .gap(px(16.))
-                .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+                .child(
+                    smooth("trouble")
+                        .in_gap(px(16.))
+                        .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+                )
                 .child(list)
                 .child(self.way_in(cx))
                 .child(self.hub(cx)),

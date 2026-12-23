@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, HomeLocation, PlacePicked, PlaceSearch, failure, online};
 use hub_client::protocol::Location;
-use hub_ui::{ActiveStyle, Asked, Notice, StyledText, Tone, close_dialog, open_dialog};
+use hub_ui::{ActiveStyle, Asked, Notice, StyledText, Tone, close_dialog, open_dialog, smooth};
 
 struct Locate {
     place: Entity<PlaceSearch>,
@@ -67,7 +67,11 @@ impl Render for Locate {
             .flex_col()
             .gap(px(16.))
             .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, words)))
+            .child(
+                smooth("trouble")
+                    .in_gap(px(16.))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, words))),
+            )
             .child(div().min_h(px(140.)).child(self.place.clone()))
             .child(div().text_caption(&style).child("Your hub looks it up with Photon, on the map of OpenStreetMap."))
     }
