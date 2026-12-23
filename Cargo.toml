@@ -14,6 +14,7 @@ hub-calendar = { path = "crates/hub-calendar" }
 hub-calendar-ui = { path = "crates/hub-calendar-ui" }
 hub-dates = { path = "crates/hub-dates" }
 hub-dav = { path = "crates/hub-dav" }
+hub-earth = { path = "crates/hub-earth" }
 hub-crypto = { path = "crates/hub-crypto" }
 hub-tls = { path = "crates/hub-tls" }
 hub-postgres = { path = "crates/hub-postgres" }
@@ -45,6 +46,8 @@ hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
+hub-sync = { path = "crates/hub-sync" }
+hub-sources = { path = "crates/hub-sources" }
 hub-server = { path = "crates/hub-server" }
 hub-client = { path = "crates/hub-client" }
 hub-ui = { path = "crates/hub-ui" }
@@ -65,8 +68,11 @@ axum = "0.8.9"
 axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
 base64 = "0.23.1"
 blake3 = "1.8.9"
+bytemuck = "1.25.2"
 bytes = "1.11"
 calcard = { version = "0.3.14", default-features = false }
+# The files of the hub in Windows Explorer.
+cloud-filter = "0.1.0"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 croner = { version = "5.1.1", default-features = false, features = ["std", "jiff"] }
 data-encoding = "2.11.1"
@@ -78,6 +84,7 @@ file_icon_provider = "1.0.3"
 futures = "0.3.34"
 eventsource-stream = "0.2.3"
 gethostname = "1.1.0"
+glam = "0.34.4"
 # Brings the matching gpui with it. Never add gpui on its own: two copies do not mix.
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "x11"] }
 http = "1.4"
@@ -95,6 +102,7 @@ interprocess = { version = "2.4.11", features = ["tokio"] }
 tray-icon = "0.29.0"
 jiff = { version = "1.1.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
+jpeg-encoder = "0.7.1"
 mail-parser = "1.0.6"
 mdns-sd = "0.23.1"
 liblzma = { version = "0.4.9", features = ["static"] }
@@ -109,6 +117,7 @@ openmls_libcrux_crypto = { version = "0.5.0", features = ["draft-ietf-mls-pq-cip
 openmls_memory_storage = "0.7.0"
 openmls_traits = "0.7.0"
 percent-encoding = "2.3"
+pollster = "1.0.3"
 redb = "5.0.1"
 regex-lite = "0.1.9"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
@@ -144,6 +153,8 @@ tzf-rs = "2.3.1"
 unicode-normalization = "0.1"
 url = "2.5.8"
 uuid = { version = "1.29.3", features = ["v4", "v7", "v8", "serde"] }
+# Draws the earth behind the first page. The same version as the one that gpui brings along.
+wgpu = "31.0.1"
 windows = { version = "0.62.2", features = [
     "Foundation_Collections", "Globalization", "System_UserProfile", "UI_ViewManagement", "Win32_Foundation",
     "Win32_Graphics_Dwm", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging",

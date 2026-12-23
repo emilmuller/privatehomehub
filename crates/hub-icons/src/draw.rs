@@ -126,7 +126,7 @@ impl Canvas {
         );
         let _ = write!(
             self.drawn,
-            r##"<g mask="url(#s{number})"><g filter="url(#b{number})" opacity=".42"><g transform="translate(0 {down})">{outline}{kind}="#0a1a4a"/></g></g></g>"##,
+            r##"<g mask="url(#s{number})"><g filter="url(#b{number})" opacity=".3"><g transform="translate(0 {down})">{outline}{kind}="#0b1630"/></g></g></g>"##,
         );
     }
 

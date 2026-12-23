@@ -433,3 +433,37 @@ async fn whatsapp_chats() {
     not_found(emil.chat_file(chat.id, &file.into()).await.unwrap_err());
     hub.running.stop().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_whole_folder() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    // More only to measure.
+    let count: usize = std::env::var("HUB_TEST_PHOTOS").ok().and_then(|count| count.parse().ok()).unwrap_or(120);
+    let folder = device.path().join("Our photos");
+    let one = photo(0);
+    for number in 0..count {
+        let place = folder.join(if number % 2 == 0 { "Lofoten/DCIM/100APPLE" } else { "Garden/2024" });
+        std::fs::create_dir_all(&place).unwrap();
+        let content = [one.as_slice(), &number.to_le_bytes()].concat();
+        std::fs::write(place.join(format!("IMG_{number}.jpg")), content).unwrap();
+    }
+    std::fs::write(folder.join("Thumbs.db"), "x").unwrap();
+    std::fs::write(folder.join("notes.docx"), "x").unwrap();
+    let choices = Choices { folders_as_albums: true, ..Default::default() };
+    let memory = device.path().join("import");
+    for round in ["the first time", "again", "with nothing remembered"] {
+        if round == "with nothing remembered" {
+            std::fs::remove_dir_all(&memory).unwrap();
+        }
+        let start = std::time::Instant::now();
+        let outcome = bring(&emil, &memory, &[&folder], choices.clone()).await;
+        assert_eq!((outcome.photos, outcome.failed), (count, vec![]));
+        println!("{count} photos {round}: {:?}", start.elapsed());
+    }
+    let mut albums: Vec<_> = emil.albums().await.unwrap().into_iter().map(|a| (a.name, a.count as usize)).collect();
+    albums.sort_unstable();
+    assert_eq!(albums, [("Garden".into(), count / 2), ("Lofoten".into(), count.div_ceil(2))]);
+    hub.running.stop().await.unwrap();
+}

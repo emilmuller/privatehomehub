@@ -4,13 +4,18 @@
 //! hub remembers what each person brought, by content. Nothing is added twice, and what somebody deleted, moved or
 //! changed here stays that way.
 
+use bytes::Bytes;
+use futures::Stream;
 use hub_blobs::BlobId;
 use hub_protocol::{History, NewUpload, Space, UploadState, clean_name};
 use jiff_sqlx::ToSqlx;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
 
-use crate::{Files, FilesError, Result, Viewer, items::blob_id};
+use crate::{
+    Files, FilesError, Result, Viewer,
+    items::{blob_id, clean_file_name},
+};
 
 /// As long as a comment, which is what a caption becomes.
 const LONGEST_CAPTION: usize = 2000;
@@ -139,6 +144,118 @@ impl Files {
         note(tx, private, &mark, item, history.is_complete, &albums).await
     }
 
+    /// Tags the people of this home that go by one of these names. Whoever was tagged and removed again stays removed.
+    async fn tag_people(&self, tx: &mut PgConnection, viewer: &Viewer, item: Uuid, names: &[String]) -> Result<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let names: Vec<String> = names.iter().map(|name| name.trim().to_lowercase()).collect();
+        for person in self.0.home.people().await?.iter().filter(|person| names.contains(&person.name.to_lowercase())) {
+            sqlx::query(
+                "insert into tags (item, person, name, confirmed, tagged_by) select $1, $2, $3, true, $4
+                 where not exists (select from not_them where item = $1 and person = $2)
+                 on conflict (item, person, home) do nothing",
+            )
+            .bind(item)
+            .bind(person.id)
+            .bind(&person.name)
+            .bind(viewer.user)
+            .execute(&mut *tx)
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Brings a file from a service that the hub is connected to. The content is read before anybody knows whether the
+    /// hub has it already. `None` if somebody deleted it here.
+    pub async fn bring<E: std::fmt::Display>(
+        &self,
+        viewer: &Viewer,
+        mut new: NewUpload,
+        content: impl Stream<Item = Result<Bytes, E>>,
+    ) -> Result<Option<Uuid>> {
+        new.name = clean_file_name(&new.name)?;
+        if new.history.is_none() || new.replaces.is_some() {
+            return Err(FilesError::BadRequest("Only what comes along can be brought".into()));
+        }
+        let (upload, name_there) = self.open_upload(viewer, new.clone()).await?;
+        let brought = async {
+            new.size = self.receive(viewer, upload, 0, content).await?;
+            let path = self.0.store.upload_file(&name_there).await?;
+            let read = move || {
+                let mut hasher = blake3::Hasher::new();
+                std::io::copy(&mut std::fs::File::open(path)?, &mut hasher)?;
+                std::io::Result::Ok(*hasher.finalize().as_bytes())
+            };
+            let content = tokio::task::spawn_blocking(read).await?.map_err(hub_blobs::Error::Io)?;
+            new.content = content.to_vec().into();
+            if let Some(state) = self.brought_before(viewer, &mut new, BlobId::from_bytes(content)).await? {
+                self.cancel_upload(viewer, upload).await?;
+                return Ok(match state {
+                    UploadState::Done(file) => Some(file.id),
+                    _ => None,
+                });
+            }
+            sqlx::query("update uploads set request = $2 where id = $1")
+                .bind(upload)
+                .bind(Json(new))
+                .execute(&self.0.pool)
+                .await?;
+            Ok(Some(self.finish_upload(viewer, upload).await?.id))
+        };
+        let brought = brought.await;
+        if brought.is_err() {
+            // It begins again another time.
+            let _ = self.cancel_upload(viewer, upload).await;
+        }
+        brought
+    }
+
+    /// Something changed about a photo in the service it came from. What did not change there says nothing, so that what
+    /// somebody did here stays.
+    pub async fn tell_more(&self, viewer: &Viewer, item: Uuid, before: &History, now: &History) -> Result<()> {
+        let private = viewer.audience(Space::Private);
+        let item = self.item(viewer, item).await?;
+        if item.audience != private || item.trashed_at.is_some() {
+            return Ok(());
+        }
+        let news = History {
+            taken_at: now.taken_at.filter(|_| now.taken_at != before.taken_at),
+            place: now.place.filter(|_| now.place != before.place),
+            caption: if now.caption == before.caption { String::new() } else { now.caption.clone() },
+            loved: now.loved && !before.loved,
+            people: now.people.iter().filter(|name| !before.people.contains(name)).cloned().collect(),
+            ..History::default()
+        };
+        let mut tx = self.0.pool.begin().await?;
+        self.tell_about(&mut tx, viewer, item.id, &news).await?;
+        if before.loved && !now.loved {
+            sqlx::query("delete from hearts where item = $1 and person = $2")
+                .bind(item.id)
+                .bind(viewer.person)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let known: Option<(Vec<u8>, Vec<String>)> =
+            sqlx::query_as("select mark, albums from brought where audience = $1 and item = $2 limit 1 for update")
+                .bind(private)
+                .bind(item.id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some((mark, albums)) = known {
+            let albums = put_into(&mut tx, viewer, item.id, &now.albums, albums).await?;
+            sqlx::query("update brought set albums = $3 where audience = $1 and mark = $2")
+                .bind(private)
+                .bind(mark)
+                .bind(&albums)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        self.home_changed();
+        Ok(())
+    }
+
     async fn tell_about(&self, tx: &mut PgConnection, viewer: &Viewer, item: Uuid, history: &History) -> Result<()> {
         let place = history.place.filter(|(latitude, longitude)| latitude.abs() <= 90. && longitude.abs() <= 180.);
         sqlx::query(
@@ -151,6 +268,7 @@ impl Files {
         .bind(place.map(|place| place.1))
         .execute(&mut *tx)
         .await?;
+        self.tag_people(tx, viewer, item, &history.people).await?;
         let caption: String = history.caption.trim().chars().take(LONGEST_CAPTION).collect();
         if caption.is_empty() && !history.loved {
             return Ok(());

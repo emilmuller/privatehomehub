@@ -15,6 +15,7 @@ mod month;
 mod motion;
 mod next;
 mod page;
+mod person;
 mod provided;
 mod pull;
 mod quick;
@@ -30,6 +31,7 @@ pub use element::element;
 use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_ui::Icon;
+pub use person::{Birthday, With, birthdays, next_with, set_birthday};
 pub use tint::Tint;
 pub use words::{day, when};
 

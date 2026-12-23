@@ -377,7 +377,6 @@ impl Viewer {
         Some(menu_at(
             place,
             &options,
-            None,
             move |index, _, cx| {
                 let deed = deeds[index].clone();
                 let _ = this.update(cx, |this, cx| {
