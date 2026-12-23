@@ -403,7 +403,7 @@ impl Messages {
             is_selected: self.is_with_assistant && !self.is_narrow,
         };
         let line = entry
-            .draw("assistant".into(), ai_face(0, px(36.), busy == Some(true)), now, cx)
+            .draw("assistant".into(), ai_face(0, px(36.), busy == Some(true), cx), now, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.show_assistant(topic, window, cx)));
         Some(line.into_any_element())
     }

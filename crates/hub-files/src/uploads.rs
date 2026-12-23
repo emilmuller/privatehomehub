@@ -89,8 +89,9 @@ impl Files {
         }
         let id: Option<Uuid> = sqlx::query_scalar(
             "insert into items (audience, parent, kind, name, mime, blob, width, height, seconds, taken_at, latitude,
-                                longitude, uploaded_by)
-             select audience, $2, case when $5 then 'part' when kind = 'part' then $6 else kind end, $3, mime, blob, width, height, seconds, taken_at, latitude, longitude, $4
+                                longitude, uploaded_by, live_name, motion_at, motion_len)
+             select audience, $2, case when $5 then 'part' when kind = 'part' then $6 else kind end, $3, mime, blob, width, height, seconds, taken_at, latitude, longitude, $4,
+                    live_name, motion_at, motion_len
              from items where blob = $1 order by added_at limit 1 returning id",
         )
         .bind(blob)
@@ -136,7 +137,8 @@ impl Files {
             "update items i set kind = $3, mime = $4, blob = o.blob, width = o.width, height = o.height,
                  seconds = o.seconds,
                  taken_at = case when $3 in ('photo', 'video') then o.taken_at else coalesce($5, now()) end,
-                 latitude = o.latitude, longitude = o.longitude
+                 latitude = o.latitude, longitude = o.longitude,
+                 live_name = o.live_name, motion_at = o.motion_at, motion_len = o.motion_len
              from (select * from items where blob = $2 order by added_at limit 1) o where i.id = $1",
         )
         .bind(replaces.file)
@@ -269,16 +271,18 @@ impl Files {
             }
             return Ok(self.one_that_came(viewer, &request).await?.id);
         }
-        let taken_at = facts.taken_at.or(request.modified_at);
+        let by_name = || matches!(kind, FileKind::Photo | FileKind::Video).then(|| hub_media::taken_at(&request.name));
+        let taken_at = facts.taken_at.or_else(|| by_name().flatten()).or(request.modified_at);
         const ADD: &str =
             "insert into items (audience, parent, kind, name, mime, blob, width, height, seconds, taken_at, latitude,
-                                longitude, uploaded_by)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $13, coalesce($9, now()), $10, $11, $12) returning id";
+                                longitude, uploaded_by, live_name, motion_at, motion_len)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $13, coalesce($9, now()), $10, $11, $12, $14, $15, $16) returning id";
         // Edited pictures often lose what the camera wrote. When and where it was does not change.
         const REPLACE: &str =
             "update items set audience = $1, parent = $2, kind = $3, name = $4, mime = $5, blob = $6, width = $7, height = $8, seconds = $13,
                  taken_at = coalesce($9, case when $3 in ('photo', 'video') and kind = $3 then taken_at else now() end),
-                 latitude = coalesce($10, latitude), longitude = coalesce($11, longitude)
+                 latitude = coalesce($10, latitude), longitude = coalesce($11, longitude),
+                 live_name = $14, motion_at = $15, motion_len = $16
              where id = $12 returning id";
         if let Some(old) = instead_of {
             keep_version(&mut tx, old, blob).await?;
@@ -298,6 +302,9 @@ impl Files {
             // Who added it, or which one it is.
             .bind(instead_of.unwrap_or(viewer.user))
             .bind(facts.seconds.map(|n| n as f32))
+            .bind(facts.live_name)
+            .bind(facts.motion.as_ref().map(|motion| motion.start as i64))
+            .bind(facts.motion.as_ref().map(|motion| (motion.end - motion.start) as i64))
             .fetch_one(&mut *tx)
             .await?;
         if matches!(kind, FileKind::Photo | FileKind::Video) {
@@ -365,9 +372,9 @@ async fn unchanged(tx: &mut PgConnection, audience: Uuid, replaces: &Replaces) -
 pub(crate) async fn keep_version(tx: &mut PgConnection, item: Uuid, new: BlobId) -> Result<()> {
     sqlx::query(
         "insert into items (audience, parent, kind, name, mime, blob, width, height, seconds, taken_at, latitude,
-                            longitude, uploaded_by, trashed_at)
+                            longitude, uploaded_by, trashed_at, live_name, motion_at, motion_len)
          select i.audience, i.parent, i.kind, i.name, i.mime, i.blob, i.width, i.height, i.seconds, i.taken_at, i.latitude,
-                i.longitude, i.uploaded_by, now()
+                i.longitude, i.uploaded_by, now(), i.live_name, i.motion_at, i.motion_len
          from items i join blobs b on b.id = i.blob
          where i.id = $1 and b.len > 0 and i.blob <> $2 and not exists (
              select from items t where t.audience = i.audience and t.parent is not distinct from i.parent

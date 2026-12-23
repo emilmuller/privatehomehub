@@ -10,12 +10,12 @@ use gpui_kit::base::motion::transition;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, ClipboardEntry, ClipboardItem, Context, EventEmitter, ExternalPaths, Focusable, Image,
-    PathPromptOptions, Pixels, Role, SharedString, Subscription, Window, div, img, px, white,
+    Anchor, AnyElement, ClipboardEntry, ClipboardItem, Context, EventEmitter, ExternalPaths, Focusable, Image, Pixels,
+    Role, SharedString, Subscription, Window, div, img, px, white,
 };
-use hub_app::{Account, DraggedFiles, Offer, ask_files};
+use hub_app::{Account, DraggedFiles, Offer, ask_files, ask_folder};
 use hub_client::protocol::ai::{Computer, Content};
-use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, menu, well};
+use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, menu, smooth, well};
 
 use crate::{hands::Hands, look, motion::quick, transcript::WIDTH};
 
@@ -136,12 +136,12 @@ impl Composer {
         .detach();
     }
 
-    fn choose_folder(&mut self, cx: &mut Context<Self>) {
-        let options = PathPromptOptions { files: false, directories: true, multiple: false, prompt: None };
-        let chosen = cx.prompt_for_paths(options);
+    fn choose_folder(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let chosen = ask_folder("Choose a folder to work in", window);
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else { return };
-            let _ = this.update(cx, |_, cx| cx.emit(Said::WorkIn(paths.into_iter().next())));
+            if let Some(folder) = chosen.await {
+                let _ = this.update(cx, |_, cx| cx.emit(Said::WorkIn(Some(folder))));
+            }
         })
         .detach();
     }
@@ -176,7 +176,7 @@ impl Composer {
             let _ = this.update(cx, |this, cx| match index.checked_sub(1).map(|index| known.get(index)) {
                 None => this.choose_pictures(window, cx),
                 Some(Some(folder)) => cx.emit(Said::WorkIn(Some(folder.clone()))),
-                Some(None) => this.choose_folder(cx),
+                Some(None) => this.choose_folder(window, cx),
             });
             // The menu gives the focus back to its button when it closes, and people want to write now.
             let this = this.clone();
@@ -376,10 +376,17 @@ impl Render for Composer {
                 })
                 .detach();
             }))
-            .children(place.map(|place| div().flex().pt(px(6.)).px(px(8.)).child(place)))
-            .when(!pictures.is_empty(), |this| {
-                this.child(div().flex().flex_wrap().gap(px(8.)).pt(px(7.)).px(px(7.)).children(pictures))
-            })
+            .child(
+                smooth("place")
+                    .in_gap(px(10.))
+                    .children(place.map(|place| div().flex().pt(px(6.)).px(px(8.)).child(place))),
+            )
+            .child(
+                smooth("pictures").in_gap(px(10.)).children(
+                    (!pictures.is_empty())
+                        .then(|| div().flex().flex_wrap().gap(px(8.)).pt(px(7.)).px(px(7.)).children(pictures)),
+                ),
+            )
             .child(
                 div()
                     .flex()

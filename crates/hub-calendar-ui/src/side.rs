@@ -1,3 +1,4 @@
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, SharedString, Window, div, px, transparent_black};
 use hub_client::protocol::calendar::{Audience, Calendar, CalendarContent};
@@ -223,6 +224,13 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
                 .when(!on, |this| this.text_color(c.text_secondary))
                 .child(calendar.details.name.clone()),
         )
+        .children(page.problems.get(&id).filter(|_| on).cloned().map(|reason| {
+            div()
+                .id("problem")
+                .flex_none()
+                .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
+                .child(Icon::Warning.size(px(14.)).text_color(c.waiting_text))
+        }))
         .children(
             calendar
                 .details

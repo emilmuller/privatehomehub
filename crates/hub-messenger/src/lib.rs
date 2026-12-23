@@ -14,6 +14,7 @@ mod content;
 mod core;
 mod envelope;
 mod group;
+mod growing;
 mod identity;
 mod messenger;
 mod post;

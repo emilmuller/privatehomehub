@@ -20,7 +20,7 @@ cargo desktop
 
 The app finds the hub by itself, on the same computer and on others at home, and keeps finding it when its address changes. From elsewhere, use an invitation link or type an address.
 
-On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`, `libfontconfig-dev` and `libgdk-pixbuf-2.0-dev`. The server refuses to run as root, because PostgreSQL does.
+On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`, `libfontconfig-dev`, `libasound2-dev` and `libgdk-pixbuf-2.0-dev`. The server refuses to run as root, because PostgreSQL does.
 
 ### Keep it on Windows
 
@@ -31,6 +31,19 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 This installs what you have in this folder for your Windows user, or updates it. The app is then in the Start menu, and the hub runs without a window from the moment you sign in to Windows. The owner can switch that off in the app, under Settings, Your home. Its log is in the `logs` folder of its data. Add `-NoAutomaticStart` if you would rather start the hub yourself, with "Start the hub" in the Start menu, `-AppOnly` on a computer that uses the hub of another one, and `-Remove` to take the programs away again. Your data stays where it is either way.
 
 On Linux and on a Mac, build with `cargo build --release` and run `homehub-server start-by-itself on` from where you keep the programs.
+
+### Keep it on a small device
+
+The hub does not need a screen or a fast computer. Without the search for what photos show it takes about 450 MB of memory together with its database, and a 64-bit Raspberry Pi or a small PC is enough. Building on such a device takes long, so build for it elsewhere. On Ubuntu or Debian, for 64-bit ARM:
+
+```
+rustup target add aarch64-unknown-linux-gnu
+sudo apt install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+cargo build --release --target aarch64-unknown-linux-gnu --bin homehub-server --bin homehub-background
+```
+
+Copy both programs from `target/aarch64-unknown-linux-gnu/release` to one folder on the device and run `./homehub-server start-by-itself on` there, as a user that is not root. The hub then runs whenever the device is on. The link that makes a new hub yours is in `setup-link.txt`, in the folder of its data. To move a home that exists already, bring it back there from its backup with `homehub-server bring-back`.
 
 ## Try things out
 

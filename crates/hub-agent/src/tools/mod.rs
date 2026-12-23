@@ -11,9 +11,11 @@ mod computer;
 mod data;
 mod delegate;
 mod memory;
+mod message;
 mod page;
 mod past;
 mod piece;
+mod reading;
 mod schedule;
 mod screen;
 mod script;
@@ -22,7 +24,7 @@ mod whereabouts;
 
 pub use data::{look, shape};
 pub use page::known_things;
-pub use piece::{is_end, title as shown_title, touch};
+pub use piece::{SHOW, is_end, title as shown_title, touch};
 pub use web::Web;
 
 use std::{
@@ -213,6 +215,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<data::ChangeData>(),
         hidden::<calendar::LookAtAgenda>(),
         hidden::<whereabouts::WhereAreThey>(),
+        hidden::<reading::FindText>(),
+        hidden::<reading::ReadDocument>(),
         hidden::<memory::Remember>(),
         hidden::<memory::Recall>(),
         hidden::<memory::Forget>(),
@@ -232,6 +236,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<schedule::CreateSchedule>(),
         hidden::<schedule::ListSchedules>(),
         hidden::<schedule::ChangeSchedule>(),
+        hidden::<message::ReadChat>(),
+        hidden::<message::SendMessage>(),
         hidden::<ask::Notify>(),
         hidden::<ask::AskPerson>(),
         hidden::<delegate::Delegate>(),
@@ -262,17 +268,19 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     // In a chat, a question is simply something to say.
     let is_screen = tool.name().ends_with("_screen");
     let is_calendar = tool.name() == <calendar::LookAtAgenda as Job>::NAME;
+    let is_reading = [<reading::FindText as Job>::NAME, <reading::ReadDocument as Job>::NAME].contains(&tool.name());
     let is_notice = tool.name() == <ask::Notify as Job>::NAME;
     let is_piece = tool.name() == <piece::Show as Job>::NAME;
+    let is_message = [<message::ReadChat as Job>::NAME, <message::SendMessage as Job>::NAME].contains(&tool.name());
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
     tool.is_offered(talk)
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_screen || screen::can_build(account, talk.shown.kind))
-        && (!is_calendar || account.chat().is_none_or(|chat| !chat.has_guests()))
+        && (!(is_calendar || is_reading) || account.chat().is_none_or(|chat| !chat.has_guests()))
         // What it says there is the notification.
         && (!is_notice || account.chat().is_none() || talk.shown.kind != ConversationKind::Chat)
-        && (!is_piece || account.chat().is_none())
-        && (!is_question || account.chat().is_none())
+        && (!is_piece || account.chat().is_none() || talk.shown.kind == ConversationKind::Chat)
+        && (!(is_question || is_message) || account.chat().is_none())
 }
 
 pub fn title(name: &str, input: &Value) -> String {
@@ -288,6 +296,9 @@ fn is_helper(talk: &Talk) -> bool {
 pub fn about_permission(key: &str) -> String {
     if key == "home:write" {
         return "Change what the whole family sees, after reading something of yours".into();
+    }
+    if let Some((_, name)) = key.strip_prefix("message:").and_then(|rest| rest.split_once(':')) {
+        return format!("Write to {name}");
     }
     if let Some(host) = key.strip_prefix("web:") {
         return format!("Use {host}, after reading something of yours");

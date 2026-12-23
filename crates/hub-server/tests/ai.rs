@@ -14,11 +14,11 @@ use hub_client::{
     Ai, Chats, Error, Session,
     messenger::{ChatKind, Position},
     protocol::{
-        Location, ProblemCode,
+        Location, ProblemCode, Space,
         ai::{
-            AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, Content, ConversationDetails,
-            ConversationKind, ConversationState, EntryBody, NewConversation, NewMessage, PageGoBack, PageName,
-            WaitsFor,
+            AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Content,
+            ConversationDetails, ConversationKind, ConversationState, EntryBody, NewConversation, NewMessage,
+            PageGoBack, PageName, WaitsFor,
         },
         apps::{Access, Allowed},
         calendar::{Audience, Calendar, CalendarContent},
@@ -674,6 +674,14 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
             () if seen.last_is_result() => say(&format!("Result: {last}")),
             () if last.contains("note the party") => call("change_data", write()),
             () if last.contains("When is the dentist") => say("On Friday at ten."),
+            () if last.contains("what to pack") => Say {
+                text: "Here is all of it.".into(),
+                slowly: Some(Duration::from_millis(300)),
+                ..call("show", json!({
+                    "title": "What to pack", "place": "home", "last": true,
+                    "code": "function view(who) { return [list([{ title: 'Boots' }, { title: 'Tent' }])]; }",
+                }))
+            },
             () if last.contains("remind us") => call("create_schedule", json!({
                 "title": "Bins", "instructions": "Say it is time for the bins", "time": { "at": soon() }, "here": true,
             })),
@@ -691,11 +699,16 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
         people: vec![member("Emil", false), member("Anna", false)],
         is_whole_home: true,
     };
-    let hear = async |room: &Room, text: &str| {
+    let grow = async |room: &Room, text: &str| {
         let said = vec![Said { name: "Emil".into(), at: jiff::Timestamp::now(), text: text.into() }];
-        let mut speaks = false;
-        let answer = agents.hear(room.clone(), said, || speaks = true).await.unwrap();
-        (answer, speaks)
+        let mut grown = Vec::new();
+        let answer = agents.hear(room.clone(), said, |answer| grown.push(answer)).await.unwrap();
+        (answer, grown)
+    };
+    let hear = async |room: &Room, text: &str| {
+        let (answer, grown) = grow(room, text).await;
+        assert!(grown.iter().all(|answer| !answer.text().contains('[')), "{grown:?}");
+        (answer.map(|answer| answer.text()), !grown.is_empty())
     };
     let asked = |text: &str| model.seen.lock().unwrap().iter().filter(|seen| seen.to_string().contains(text)).count();
 
@@ -714,11 +727,27 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
     let answer = hear(&room, "Hubert, note the party").await.0.unwrap();
     assert!(answer.contains("Done, 1 rows"), "{answer}");
 
+    // Everybody sees the answer grow, with the steps on the way and something to use at the end.
+    let (answer, grown) = grow(&room, "Hubert, show us what to pack").await;
+    let answer = answer.unwrap();
+    let [AnswerPart::Text { text }, AnswerPart::Piece { call, title, look, is_live: false }] = &answer.parts[..] else {
+        panic!("{answer:?}")
+    };
+    assert_eq!((text.as_str(), title.as_str(), titles(look).len()), ("Here is all of it.", "What to pack", 2));
+    assert_eq!(answer.made.as_ref().unwrap().by.name, "Fake");
+    let lengths: Vec<_> = grown.iter().map(|answer| answer.text().len()).collect();
+    assert!(lengths.is_sorted() && lengths[0] == 0 && lengths.iter().any(|length| (1..text.len()).contains(length)));
+    let step = agents.step_in_room(room.memory, call).await.unwrap().unwrap();
+    assert!(step.name == "show" && step.output.is_some() && !step.failed, "{step:?}");
+    let used = agents.touch_in_room(room.memory, call, Touch::default(), Uuid::now_v7()).await.unwrap().unwrap();
+    assert_eq!(&used, look);
+    assert!(agents.step_in_room(Uuid::now_v7(), call).await.unwrap().is_none());
+
     // Reminders come by themselves.
     let mut spoken = agents.spoken();
     hear(&room, "Hubert, remind us").await;
     let reminder = tokio::time::timeout(Duration::from_secs(30), spoken.recv()).await.unwrap().unwrap();
-    assert_eq!((reminder.memory, reminder.text.as_str()), (room.memory, "Time for the bins!"));
+    assert_eq!((reminder.memory, reminder.answer.text().as_str()), (room.memory, "Time for the bins!"));
 
     // Two of three: what they say is not for the third one without a yes.
     room.memory = Uuid::now_v7();
@@ -1244,6 +1273,88 @@ async fn open_chats(session: &Session, folder: &std::path::Path) -> Chats {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn it_passes_things_on_and_reads_only_the_chats_it_shares_with_somebody() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("Should the AI speak?") => say("quiet"),
+        _ if seen.last_is_result() => say("Done."),
+        last if last.contains("tell Anna") => {
+            call("send_message", json!({ "to": "anna", "text": "Emil will be home at six." }))
+        }
+        last if last.contains("which chats") => call("read_chat", json!({})),
+        last if last.contains("say about pizza") => call("read_chat", json!({ "words": ["pizza"] })),
+        _ => say("All right."),
+    })
+    .await;
+    let ask = async |session: &Session, words: &str| {
+        let ai = session.ai();
+        let id = new_chat(&ai).await;
+        ai.say(id, words).await.unwrap();
+        results(&until_idle(&ai, id).await).remove(0).0
+    };
+
+    // Without a chat that all three are in, Anna hears it in her own conversation with the AI.
+    assert!(ask(&emil, "Please tell Anna I am home at six").await.contains("Anna gets it"));
+    let ai = anna.ai();
+    let passed = ai.conversations().await.unwrap().remove(0);
+    assert_eq!(passed.title, "From Emil Müller");
+    assert_eq!(answers(&ai.conversation(passed.id).await.unwrap()), ["Emil will be home at six."]);
+    let told = ai.notifications().await.unwrap().remove(0);
+    assert_eq!((told.title.as_str(), told.conversation, told.urgent), ("From Emil Müller", Some(passed.id), true));
+    ai.say(passed.id, "Good to know").await.unwrap();
+    assert_eq!(answers(&until_idle(&ai, passed.id).await), ["Emil will be home at six.", "All right."]);
+    assert!(model.seen.lock().unwrap().iter().any(|seen| {
+        let seen = seen.to_string();
+        seen.contains("Good to know") && seen.contains("Emil will be home at six")
+    }));
+
+    // It reads the chats that it and the person are both in, and no others.
+    let (emils, annas) = (open_chats(&emil, folder.path()).await, open_chats(&anna, folder.path()).await);
+    let mut known = annas.view();
+    let is_known = |view: &hub_client::messenger::View| {
+        view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= 3 && view.online
+    };
+    tokio::time::timeout(Duration::from_secs(20), known.wait_for(is_known)).await.unwrap().unwrap();
+    let sealed = annas.start(ChatKind::Group, "A surprise", "", &[emils.me().account], false).unwrap();
+    annas.say(sealed, "Pizza for the surprise").unwrap();
+    let alone = annas.start(ChatKind::Group, "Without Emil", "", &[], true).unwrap();
+    annas.say(alone, "Pizza without Emil").unwrap();
+    let chat = annas.start(ChatKind::Direct, "", "", &[emils.me().account], true).unwrap();
+    annas.say(chat, "Pizza on Saturday?").unwrap();
+    let mut said = String::new();
+    for _ in 0..40 {
+        said = ask(&emil, "What did Anna say about pizza?").await;
+        if said.contains("Saturday") {
+            break;
+        }
+    }
+    assert!(
+        said.contains("Anna: Pizza on Saturday?") && !said.contains("urprise") && !said.contains("without"),
+        "{said}"
+    );
+    let chats = ask(&emil, "In which chats are we?").await;
+    assert!(chats.contains("“Anna” (just the two)") && chats.lines().count() == 1, "{chats}");
+
+    // After reading something private it asks before it writes, and shows what. This time there is a chat for it.
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    ai.say(id, "What did Anna say about pizza?").await.unwrap();
+    until_idle(&ai, id).await;
+    ai.say(id, "Good, tell Anna I am home at six").await.unwrap();
+    let waits =
+        until(&ai, id, "that it asks", |details| details.calls.iter().any(|call| call.waits_for.is_some())).await;
+    let Some(WaitsFor::Approval { question, details, .. }) = &waits.calls[0].waits_for else { panic!("{waits:?}") };
+    assert_eq!((question.as_str(), details.as_str()), ("Send this to Anna?", "Emil will be home at six."));
+    ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
+    until_idle(&ai, id).await;
+    let mut view = emils.view();
+    let arrived = view.wait_for(|view| format!("{:?}", view.chat(chat)).contains("Emil will be home at six."));
+    tokio::time::timeout(Duration::from_secs(20), arrived).await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
     let hub = TestHub::start().await;
     let folder = tempfile::tempdir().unwrap();
@@ -1380,4 +1491,65 @@ async fn what_people_say_finds_its_topic() {
 
     let empty = ai.say_anywhere(&NewMessage::default()).await.unwrap_err();
     assert_eq!(refusal(empty), ProblemCode::BadRequest);
+}
+
+#[tokio::test]
+async fn it_finds_what_is_written_in_files() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let folder = tempfile::tempdir().unwrap();
+    let write = |name: &str, content: &[u8]| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, content).unwrap();
+        path
+    };
+    let invoice = include_bytes!("../../hub-papers/letters/made/boiler-invoice.pdf");
+    let filler = "Alt annet står her.\n".repeat(900);
+    let manual = format!("{filler}Kjøleskapet har fem års garanti fra 2024.\n{filler}");
+    let mut ids = Vec::new();
+    for (path, space) in [
+        (write("scan-0917.pdf", invoice), Space::Household),
+        (write("Papirer.txt", manual.as_bytes()), Space::Household),
+        (write("dagbok.txt", "Garantien for kjøleskapet er en hemmelighet".as_bytes()), Space::Private),
+    ] {
+        ids.push(anna.upload(&path, space, None, |_| {}).await.unwrap().id);
+    }
+    let boiler = ids[0];
+    // The app finds them by their words too, once the hub has read them.
+    let found = async |session: &Session, words: &str| -> Vec<Uuid> {
+        session.search(None, words).await.unwrap().files.iter().map(|file| file.id).collect()
+    };
+    for _ in 0..100 {
+        if found(&anna, "hemmelighet").await == [ids[2]] {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(found(&anna, "skapet garanti").await.len(), 2);
+    assert_eq!(found(&emil, "SKAPET garanti").await, [ids[1]]);
+    assert_eq!(found(&emil, "Northside expansion").await, [boiler]);
+
+    model(&emil, 100_000, move |seen| match seen.last() {
+        last if last.contains("INV-0917") && last.contains("Page 1") => say("In January 2028."),
+        last if last.contains("INV-0917") => call("read_document", json!({ "id": boiler })),
+        last if last.contains("## ") || last.contains("None of these") => say("That is all."),
+        last => call("find_text", json!({ "what": "it", "words": last })),
+    })
+    .await;
+    let ask = async |session: &Session, words: &str| {
+        let ai = session.ai();
+        let id = new_chat(&ai).await;
+        ai.say(id, words).await.unwrap();
+        let details = until_idle(&ai, id).await;
+        results(&details).into_iter().map(|(text, _)| text).collect::<Vec<_>>()
+    };
+    let emils = ask(&emil, "kjoleskap garanti").await;
+    assert!(emils[0].contains("Papirer.txt") && emils[0].contains("fem års garanti fra 2024"), "{}", emils[0]);
+    assert!(!emils[0].contains("dagbok") && !emils[0].contains("hemmelig"), "{}", emils[0]);
+    let annas = ask(&anna, "kjoleskap garanti").await;
+    assert!(annas[0].contains("hemmelighet"), "{}", annas[0]);
+    let read = ask(&emil, "boiler valve").await;
+    assert!(read[1].contains("next service in January 2028"), "{}", read[1]);
+    let nothing = ask(&emil, "zeppelin").await;
+    assert!(nothing[0].contains("None of these words"), "{}", nothing[0]);
 }

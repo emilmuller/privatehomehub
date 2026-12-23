@@ -5,8 +5,12 @@ use crate::{
     read::{EXTENT, Form},
 };
 
-/// Such as `Storgata, Grønland`. `None` if the map for it is not here, or there is nothing with a name around.
-pub fn describe(map: &Map, spot: Spot) -> Option<String> {
+/// In metres. Whoever is less sure than this where something is cannot tell the street.
+pub const SURE: f64 = 120.;
+
+/// Such as `Storgata, Grønland`, or only `Grønland` if it may be `unsure` metres away from there. `None` if the map for
+/// it is not here, or there is nothing with a name around.
+pub fn describe(map: &Map, spot: Spot, unsure: f64) -> Option<String> {
     let on_map = spot.on_map();
     let tile = Tile::at(on_map, Tile::CLOSEST);
     let metre = on_map.of_a_metre();
@@ -14,7 +18,7 @@ pub fn describe(map: &Map, spot: Spot) -> Option<String> {
         "highway" | "major_road" | "minor_road" | "other" | "path" => Some(1.),
         _ => None,
     })
-    .filter(|(_, away)| *away < 90. * metre);
+    .filter(|(_, away)| unsure < SURE && *away < 90. * metre);
     // The closest name around, where a farm has to be closer than a town.
     let place = |z: u8, far: f64| {
         let tile = tile.above(z);

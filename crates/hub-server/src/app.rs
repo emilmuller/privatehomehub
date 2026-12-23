@@ -11,6 +11,7 @@ use hub_apps::Apps;
 use hub_atlas::Atlas;
 use hub_backup::Backups;
 use hub_calendar::Calendars;
+use hub_chat_ai::ChatAi;
 use hub_crypto::password::PasswordServer;
 use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
@@ -44,6 +45,7 @@ pub struct App {
     pub screens: Screens,
     pub agents: Agents,
     pub messages: Messages,
+    pub chat_ai: ChatAi,
     pub papers: Papers,
     pub sources: Sources,
     pub apps: Apps,
@@ -127,7 +129,8 @@ pub fn router(app: App) -> Router {
                 .merge(hub_calendar::router())
                 .merge(hub_agent::router())
                 .merge(hub_screens::router())
-                .merge(hub_messages::router()),
+                .merge(hub_messages::router())
+                .merge(hub_chat_ai::router()),
         )
         .fallback(async || ApiError::not_found())
         .layer(middleware::from_fn_with_state(app.gate.clone(), add_nonce))

@@ -34,8 +34,11 @@ const KEEP: Duration = Duration::from_secs(20);
 const ARRIVE: f32 = 2.6;
 /// How long it takes from there down to the home.
 const DOWN: f32 = 1.1;
-/// Seconds after which nobody looks any more, if nothing happens in the window.
-const PATIENCE: f32 = 240.;
+/// Seconds after which it calms down, if nothing happens in the window, and how fast it moves from then on.
+const CALM: f32 = 6.;
+const CALMLY: f32 = 0.25;
+/// Seconds after which nobody looks any more.
+const PATIENCE: f32 = 120.;
 /// A graphics card that needs longer than this for a picture gets one with fewer pixels while everything moves, so that
 /// it does not have to work hard for something this quiet.
 const AT_EASE: Duration = Duration::from_millis(12);
@@ -175,9 +178,9 @@ impl Orbit {
     pub fn touch(&mut self, at: Point<Pixels>, window: &Window) {
         let size = window.viewport_size();
         self.pull = point(at.x / size.width * 2. - 1., at.y / size.height * 2. - 1.);
-        let was_still = self.pace < 0.05;
         self.touched = Instant::now();
-        if was_still {
+        // The next picture may be far away.
+        if self.pace < 0.9 && self.last.elapsed() > FLYING {
             self.wake();
         }
     }
@@ -224,14 +227,18 @@ impl Orbit {
     /// What to draw now, and how long that is good for.
     fn next(&mut self, home: Option<Place>, window: &Window) -> (Shot, Duration) {
         let now = Instant::now();
-        let passed = (now - self.last).as_secs_f32().min(0.1);
+        let passed = (now - self.last).as_secs_f32().min(0.25);
         self.last = now;
         let since = |then: Instant| (now - then).as_secs_f32();
 
         let moves = wants_motion() && !self.is_slow();
         let is_watched = window.is_window_active() && since(self.touched) < PATIENCE;
         // It never stops at once, as nothing that heavy does.
-        let pace = if moves && is_watched { 1. } else { 0. };
+        let pace = match since(self.touched) {
+            _ if !moves || !is_watched => 0.,
+            passed if passed > CALM => CALMLY,
+            _ => 1.,
+        };
         self.pace += (pace - self.pace) * (1. - (-passed * 1.6).exp());
         self.life += passed * self.pace;
         let follow = 1. - (-passed * 2.4).exp();
@@ -252,7 +259,8 @@ impl Orbit {
         let wait = if flies {
             FLYING
         } else if self.pace > 0.02 {
-            DRIFTING
+            // The slower it moves, the longer a picture is good for.
+            DRIFTING.div_f32(self.pace.clamp(CALMLY, 1.))
         } else if window.is_window_active() {
             STILL
         } else {

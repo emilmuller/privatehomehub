@@ -6,12 +6,19 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString, Subscription, Task, Window, div, px};
 use hub_app::{Hit, HomeLocation, go_to, go_to_and, keep_in, words};
 use hub_client::messenger::{Message, Position, Sharing};
-use hub_map_ui::{Looks, MapEvent, MapView, Marker, Pieces, Spot};
+use hub_map_ui::{Looks, MapEvent, MapView, Marker, Pieces, SURE, Spot};
 use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, Toolbar, glass, page_width, screen, smooth};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
-use crate::{MAP, MESSAGES, chats::Chats, how_long::end, page::show_chat, rows::first_name};
+use crate::{
+    MAP, MESSAGES,
+    chats::Chats,
+    how_long::end,
+    page::show_chat,
+    places::{Places, Steady},
+    rows::first_name,
+};
 
 /// Somebody who has not been heard of for so long may be somewhere else by now.
 const OLD: Duration = Duration::from_secs(3 * 60);
@@ -45,10 +52,12 @@ impl Somebody {
     }
 
     /// Everybody whom whoever is signed in can see now. They come first themselves.
-    pub fn all(chats: &Chats) -> Vec<Self> {
+    pub fn all(cx: &mut App) -> Vec<Self> {
+        let (chats, places) = (Chats::of(cx), Places::of(cx));
+        let (chats, places) = (chats.read(cx), places.read(cx));
         let mut all: Vec<Self> = Vec::new();
         for (_, message, sharing) in chats.view().sharing(Timestamp::now()).filter(|(_, _, sharing)| sharing.can_see) {
-            let new = Self::new(message, sharing, chats.position(sharing.id));
+            let new = Self::new(message, sharing, places.position(sharing.id));
             let Some(known) = all.iter_mut().find(|known| known.account == new.account) else {
                 all.push(new);
                 continue;
@@ -93,19 +102,27 @@ impl Somebody {
         };
         let home =
             home(cx).is_some_and(|home| home.distance(spot) < AT_HOME + position.accuracy.unwrap_or(0.).min(100.));
-        let place =
-            if home { Some("At home".into()) } else { Pieces::of(cx).update(cx, |pieces, cx| pieces.name(spot, cx)) };
+        // Computers often only know it from the Wi-Fi around them.
+        let unsure = position.accuracy.unwrap_or(0.);
+        let place = match home {
+            true if unsure < SURE => Some("At home".into()),
+            true => Some("Near home".into()),
+            false => Pieces::of(cx).update(cx, |pieces, cx| pieces.name(spot, unsure, cx)),
+        };
         let speed = position.speed.filter(|speed| *speed > ON_THE_WAY && !self.is_old());
         let more = match speed {
             Some(speed) => Some(format!("{:.0} km/h", speed * 3.6)),
             None => self.is_old().then(|| format!("seen {}", words::ago(position.at))),
         };
-        match (place, more) {
-            (Some(place), Some(more)) => format!("{place} · {more}").into(),
-            (Some(place), None) => place,
-            (None, Some(more)) => words::capital(&more).into(),
+        let within = (unsure >= SURE).then(|| match unsure {
+            ..950. => format!("within {:.0} m", (unsure / 100.).ceil() * 100.),
+            _ => format!("within {:.0} km", (unsure / 1000.).ceil()),
+        });
+        let parts: Vec<String> = place.map(String::from).into_iter().chain(within).chain(more).collect();
+        match parts.is_empty() {
             // The map still looks up what the place is called.
-            (None, None) => "Live".into(),
+            true => "Live".into(),
+            false => words::capital(&parts.join(" · ")).into(),
         }
     }
 
@@ -146,8 +163,7 @@ pub fn show_on_map(account: Option<Uuid>, cx: &mut App) {
 
 /// For the search for everything.
 pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
-    let chats = Chats::of(cx);
-    let all = Somebody::all(chats.read(cx));
+    let all = Somebody::all(cx);
     let mut hits = Vec::new();
     for somebody in all.into_iter().filter(|somebody| somebody.name.to_lowercase().contains(words)) {
         let account = somebody.account;
@@ -166,7 +182,7 @@ pub struct Whereabouts {
     chats: Entity<Chats>,
     map: Entity<MapView>,
     people: Vec<Somebody>,
-    _changes: [Subscription; 4],
+    _changes: [Subscription; 5],
 }
 
 impl Whereabouts {
@@ -175,9 +191,11 @@ impl Whereabouts {
     }
 
     fn new(cx: &mut Context<Self>) -> Self {
-        let (chats, map, pieces) = (Chats::of(cx), cx.new(MapView::new), Pieces::of(cx));
+        let (chats, places) = (Chats::of(cx), Places::of(cx));
+        let (map, pieces) = (cx.new(MapView::new), Pieces::of(cx));
         let changes = [
             cx.observe(&chats, |this, _, cx| this.arrange(cx)),
+            cx.observe(&places, |this, _, cx| this.arrange(cx)),
             cx.observe_global::<HomeLocation>(Self::arrange),
             // Places have names once their part of the map is there.
             cx.observe(&pieces, |_, _, cx| cx.notify()),
@@ -195,7 +213,7 @@ impl Whereabouts {
     }
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        self.people = Somebody::all(self.chats.read(cx));
+        self.people = Somebody::all(cx);
         let home = home(cx).map(Marker::home);
         let markers = home.into_iter().chain(self.people.iter().filter_map(Somebody::marker)).collect();
         self.map.update(cx, |map, cx| map.set_markers(markers, cx));
@@ -234,7 +252,7 @@ impl Whereabouts {
             .items_center()
             .gap(px(11.))
             .p(px(9.))
-            .rounded(px(15.))
+            .rounded(style.metrics.control_radius)
             .when(is_led, |this| this.bg(c.selected))
             .when(!is_led, |this| this.hover(|this| this.bg(c.subtle_hover)))
             .cursor_pointer()
@@ -295,9 +313,9 @@ impl Render for Whereabouts {
         if lines.is_empty() {
             lines.push(self.nobody(cx));
         }
-        let radius = px(22.);
+        let radius = cx.style().metrics.card_radius;
         let width = (page_width(window, cx) - px(28.)).min(px(316.));
-        self.map.update(cx, |map, _| map.set_covered((width + px(28.)).as_f32()));
+        self.map.update(cx, |map, _| map.set_covered((width + px(28.)).as_f32(), 0.));
         let list = div()
             .absolute()
             .top(px(14.))
@@ -313,7 +331,7 @@ impl Render for Whereabouts {
                     .relative()
                     .max_h(px(420.))
                     .overflow_y_scroll()
-                    .p(px(7.))
+                    .p(px(5.))
                     .child(smooth("lines").children(lines)),
             );
         let body = div().relative().size_full().overflow_hidden().child(self.map.clone()).child(list);
@@ -324,29 +342,31 @@ impl Render for Whereabouts {
 /// Says that whoever is signed in shares where they are, from whichever device, and lets them stop. Draws nothing while
 /// they do not. It belongs where it is always in sight.
 pub struct SharingPill {
-    chats: Entity<Chats>,
-    _changes: Subscription,
+    /// What this person shares, and how long it goes on.
+    shared: Steady<(Vec<Sharing>, SharedString)>,
 }
 
 impl SharingPill {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let chats = Chats::of(cx);
-        let changes = cx.observe(&chats, |_, _, cx| cx.notify());
-        Self { chats, _changes: changes }
+        let say = |cx: &mut App| {
+            let shared = Chats::of(cx).read(cx).shared_by_me();
+            let ends: Option<Vec<Timestamp>> = shared.iter().map(|sharing| sharing.until).collect();
+            let ends = left(ends.and_then(|ends| ends.into_iter().max()), &ZonedDateTime::now());
+            (shared, ends)
+        };
+        Self { shared: Steady::new(say, cx) }
     }
 }
 
 impl Render for SharingPill {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shared = self.chats.read(cx).shared_by_me();
+        let (shared, ends) = self.shared.get(cx).clone();
         if shared.is_empty() {
             return div();
         }
         let style = cx.style();
         let c = &style.colors;
         let me = shared[0].from.account;
-        let ends: Option<Vec<Timestamp>> = shared.iter().map(|sharing| sharing.until).collect();
-        let ends = left(ends.and_then(|ends| ends.into_iter().max()), &ZonedDateTime::now());
         let words = div()
             .id("see-sharing")
             .role(Role::Button)
@@ -371,9 +391,10 @@ impl Render for SharingPill {
             .text_color(c.on_waiting)
             .hover(|this| this.opacity(0.88))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                shared.iter().for_each(|sharing| this.chats.read(cx).stop_sharing_location(sharing));
-            }))
+            .on_click(move |_, _, cx| {
+                let chats = Chats::of(cx);
+                shared.iter().for_each(|sharing| chats.read(cx).stop_sharing_location(sharing));
+            })
             .child("Stop");
         div().child(
             div()

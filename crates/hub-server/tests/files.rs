@@ -9,10 +9,12 @@ use futures::StreamExt;
 use hub_client::{
     Session,
     protocol::{
-        ChangeFile, Changed, Destination, Face, FileKind, HomeChanges, HomeChoice, HomeShows, InPhotos, NewAlbum,
-        NewFolder, NewTag, Person, PreviewSize, ProblemCode, Space,
+        ChangeFile, Changed, Deed, DeedKind, Destination, Face, FileKind, HomeChanges, HomeChoice, HomeShows, InPhotos,
+        KeepsOrder, NewAlbum, NewFolder, NewTag, Person, PhotoSort, PreviewSize, ProblemCode, Space,
+        calendar::{AgendaRequest, Audience, CalendarContent, CalendarDetails, Look, NewCalendar},
     },
 };
+use jiff::civil::{Date, date};
 
 /// A photo that compresses badly, turned on its side the way phones store them.
 fn photo(seed: u8) -> Vec<u8> {
@@ -137,6 +139,13 @@ async fn photos_from_upload_to_trash() {
 
     // Deleting for good is up to the one who added it, and frees the space once nothing else uses it.
     let stored = || walk(&hub.folder.path().join("files/blobs"));
+    // Previews that were made twice are gone again a moment later.
+    for _ in 0..50 {
+        if stored() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!(stored(), 3);
     anna.move_to_trash(beach.id).await.unwrap();
     assert_eq!(refusal(anna.erase(beach.id).await.unwrap_err()), ProblemCode::NotAllowed);
@@ -363,6 +372,61 @@ async fn finding_photos_by_what_they_show() {
     hub.running.stop().await.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "needs HUB_TEST_VISION, a folder with the model and the pictures of the reference in hub-vision"]
+async fn the_best_of_nearly_equal_photos() {
+    let pictures = std::path::PathBuf::from(std::env::var_os("HUB_TEST_VISION").unwrap());
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let mut shots = Vec::new();
+    for (n, name) in ["cow_beach2", "cow_beach2", "cow_beach2", "fried_fish"].into_iter().enumerate() {
+        let picture = image::open(pictures.join(format!("{name}.png"))).unwrap();
+        let moved = picture.crop_imm(n as u32 * 4, 0, picture.width() - 12, picture.height());
+        let path = device.path().join(format!("IMG_20261005_15000{n}.png"));
+        moved.save(&path).unwrap();
+        shots.push(emil.upload(&path, Space::Household, None, |_| ()).await.unwrap().id);
+    }
+    while anna.search(None, "anything").await.unwrap().unseen > 0 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let deed = put_in_order(&emil, Space::Household, DeedKind::Alike).await.unwrap();
+    assert_eq!(deed.count, 3);
+    // How many there are of each photo that is shown, except for the fish.
+    let wall = async || {
+        let shown = anna.wall().await.unwrap();
+        assert!(shown.iter().any(|photo| photo.id == shots[3] && photo.alike == 0));
+        shown.iter().filter(|photo| photo.id != shots[3]).map(|photo| (photo.id, photo.alike)).collect::<Vec<_>>()
+    };
+    let [(best, 2)] = wall().await[..] else { panic!("one should stand for all") };
+    let others: Vec<_> = shots[..3].iter().copied().filter(|id| *id != best).collect();
+
+    emil.choose_best(others[0]).await.unwrap();
+    assert_eq!(wall().await, [(others[0], 2)]);
+    // Whichever is left takes the place of the best, and the others find back to it, in any order.
+    emil.move_photo_to_trash(others[0]).await.unwrap();
+    assert!(matches!(wall().await[..], [(id, 1)] if id != others[0]));
+    emil.move_photo_to_trash(others[1]).await.unwrap();
+    assert_eq!(wall().await, [(best, 0)]);
+    emil.move_photo_to_trash(best).await.unwrap();
+    assert_eq!(wall().await, []);
+    emil.bring_back(others[1]).await.unwrap();
+    assert_eq!(wall().await, [(others[1], 0)]);
+    emil.bring_back(best).await.unwrap();
+    emil.bring_back(others[0]).await.unwrap();
+    assert_eq!(wall().await, [(others[1], 2)]);
+
+    emil.show_alone(others[1]).await.unwrap();
+    let mut left = wall().await;
+    left.sort_by_key(|(_, alike)| *alike);
+    assert!(left.len() == 2 && left[0] == (others[1], 0) && left[1].1 == 1);
+    // All of them stand on their own again, for good.
+    emil.undo_deed(deed.id, true).await.unwrap();
+    assert_eq!(wall().await.len(), 3);
+    assert!(put_in_order(&emil, Space::Household, DeedKind::Alike).await.is_none());
+    hub.running.stop().await.unwrap();
+}
+
 /// Nobody is recognised who did not say so, and nothing is left when they change their mind.
 #[tokio::test]
 #[ignore = "needs HUB_TEST_VISION, a folder with the models, and in `photos` those of the test in hub-vision"]
@@ -489,6 +553,63 @@ async fn videos_and_photos_of_phones_have_previews() {
     }
 }
 
+/// A photo and its video, as an iPhone makes them. The two only have a name in common that the iPhone wrote into them.
+#[tokio::test]
+async fn photos_that_move() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let video = include_bytes!("../../hub-media/tests/samples/live.mov");
+    let clip = write(device.path(), "IMG_1.MOV", video);
+    let wall = async |session: &Session| {
+        let photos = session.wall().await.unwrap();
+        photos.iter().map(|photo| (photo.id, photo.moves)).collect::<Vec<_>>()
+    };
+
+    // The video may come first, and is a video as long as it is alone.
+    let folder = NewFolder { space: Space::Household, parent: None, name: "iPhone".into(), keep_out_of_photos: false };
+    let folder = emil.create_folder(&folder).await.unwrap().id;
+    let motion = emil.upload(&clip, Space::Household, Some(folder), |_| ()).await.unwrap();
+    let cursor = anna.photos_since(None, None).await.unwrap().cursor;
+    assert_eq!(wall(&emil).await, [(motion.id, false)]);
+    let still = write(device.path(), "IMG_1.JPG", include_bytes!("../../hub-media/tests/samples/live.jpg"));
+    let still = emil.upload(&still, Space::Household, Some(folder), |_| ()).await.unwrap();
+    assert_eq!((still.moves, still.motion), (true, Some(motion.id)));
+    assert_eq!(wall(&emil).await, [(still.id, true)]);
+    let news = anna.photos_since(cursor.as_deref(), None).await.unwrap();
+    assert!(!news.photos.iter().any(|photo| photo.id == motion.id));
+    assert_eq!(emil.motion(still.id).await.unwrap(), video.as_slice());
+    // Programs that keep their files here still find both.
+    assert_eq!(emil.files(Space::Household, Some(folder), 0).await.unwrap().len(), 2);
+
+    // In Photos they are one.
+    let private = Destination { space: Space::Private, parent: None };
+    let change = ChangeFile { move_to: Some(private), whole: true, ..Default::default() };
+    assert!(emil.change_file(still.id, &change).await.unwrap().moves);
+    assert_eq!((wall(&emil).await, wall(&anna).await), (vec![(still.id, true)], vec![]));
+    emil.move_photo_to_trash(still.id).await.unwrap();
+    assert_eq!(wall(&emil).await, []);
+    let trash: Vec<_> = emil.trash().await.unwrap().iter().map(|file| file.id).collect();
+    assert_eq!(trash, [still.id]);
+    assert!(emil.bring_back(still.id).await.unwrap().moves);
+    assert_eq!(wall(&emil).await, [(still.id, true)]);
+    // Among the files they are two.
+    emil.move_to_trash(still.id).await.unwrap();
+    assert_eq!(wall(&emil).await, [(motion.id, false)]);
+    emil.bring_back(still.id).await.unwrap();
+    emil.move_to_trash(motion.id).await.unwrap();
+    assert_eq!(wall(&emil).await, [(still.id, false)]);
+    emil.erase(motion.id).await.unwrap();
+
+    // Other phones put the video into the photo.
+    let both = [photo(2).as_slice(), video].concat();
+    let both = write(device.path(), "PXL_2.MP.jpg", &both);
+    let both = emil.upload(&both, Space::Private, None, |_| ()).await.unwrap();
+    assert_eq!((both.moves, both.motion), (true, None));
+    assert_eq!(emil.motion(both.id).await.unwrap(), video.as_slice());
+    assert_eq!(refusal(anna.motion(both.id).await.unwrap_err()), ProblemCode::NotFound);
+}
+
 /// Letters are kept as photos, but nobody wants to see them among the photos.
 #[tokio::test]
 async fn folders_that_stay_out_of_photos() {
@@ -572,6 +693,87 @@ async fn only_what_changed_comes_to_the_wall() {
     emil.change_file(three, &to(Space::Household, Some(folder.id))).await.unwrap();
     let (all, _, _, complete) = ask(&cursor).await;
     assert_eq!((all, complete), (vec![one], true));
+}
+
+/// Lets the hub look at the photos again, and waits until it did something like that.
+async fn put_in_order(session: &Session, space: Space, what: DeedKind) -> Option<Deed> {
+    for on in [false, true] {
+        session.set_keeps_order(KeepsOrder { space, on }).await.unwrap();
+    }
+    for _ in 0..30 {
+        let deeds = session.deeds().await.unwrap();
+        if let Some(deed) = deeds.into_iter().find(|deed| (deed.space, deed.what, deed.undone) == (space, what, false))
+        {
+            return Some(deed);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    None
+}
+
+#[tokio::test]
+async fn albums_that_make_themselves() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let me = emil.me().await.unwrap().person.id;
+    emil.set_birthday(me, Some(date(1990, 2, 28))).await.unwrap();
+    let mut party = Vec::new();
+    for n in 0..9 {
+        // Nothing but the name says when it was.
+        let photo = write(device.path(), &format!("IMG_20260228_15{:02}00.png", n * 5), &landscape(n, true));
+        party.push(emil.upload(&photo, Space::Household, None, |_| ()).await.unwrap().id);
+    }
+    let deed = put_in_order(&anna, Space::Household, DeedKind::Album).await.expect("there should be an album");
+    let name = deed.name.clone().unwrap();
+    assert!(name.contains("birthday") && name.ends_with("2026"), "{name}");
+    assert_eq!((deed.count, deed.photos.len()), (9, 8));
+    let [album] = &anna.albums().await.unwrap()[..] else { panic!("there should be one album") };
+    assert_eq!((Some(album.id), album.count), (deed.album, 9));
+
+    // What people change stays that way, when more photos come too.
+    anna.rename_album(album.id, "Cake!").await.unwrap();
+    anna.remove_from_album(album.id, party[0]).await.unwrap();
+    let late = write(device.path(), "IMG_20260228_155000.png", &landscape(20, true));
+    let late = emil.upload(&late, Space::Household, None, |_| ()).await.unwrap().id;
+    put_in_order(&anna, Space::Household, DeedKind::Album).await.unwrap();
+    let there = async || {
+        let photos = anna.album(album.id, 0).await.unwrap();
+        photos.iter().map(|photo| photo.id).collect::<Vec<_>>()
+    };
+    for _ in 0..50 {
+        if there().await.contains(&late) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let there = there().await;
+    assert!(there.len() == 9 && there.contains(&late) && !there.contains(&party[0]));
+    let albums = anna.albums().await.unwrap();
+    assert_eq!((albums.len(), albums[0].name.as_str()), (1, "Cake!"));
+
+    // Taken back, it does not come again, unless somebody wants it.
+    anna.undo_deed(deed.id, true).await.unwrap();
+    assert!(anna.albums().await.unwrap().is_empty());
+    assert!(put_in_order(&anna, Space::Household, DeedKind::Album).await.is_none());
+    emil.undo_deed(deed.id, false).await.unwrap();
+    assert_eq!(emil.albums().await.unwrap().len(), 1);
+
+    // What is private is put in order as well, but nobody else hears of it.
+    for (n, id) in party.iter().chain([&late]).enumerate() {
+        let private = Destination { space: Space::Private, parent: None };
+        let change = ChangeFile { move_to: Some(private), whole: true, ..Default::default() };
+        emil.change_file(*id, &change).await.unwrap_or_else(|error| panic!("{n}: {error}"));
+    }
+    assert!(put_in_order(&emil, Space::Private, DeedKind::Album).await.is_some());
+    assert!(!anna.deeds().await.unwrap().iter().any(|deed| deed.space == Space::Private || deed.count > 0));
+
+    // Somebody says what a photo is.
+    emil.sort_photo(late, Some(PhotoSort::Paper)).await.unwrap();
+    assert!(!emil.wall().await.unwrap().iter().any(|photo| photo.id == late));
+    assert_eq!(emil.photos_apart(PhotoSort::Paper).await.unwrap()[0].id, late);
+    emil.sort_photo(late, None).await.unwrap();
+    assert!(emil.wall().await.unwrap().iter().any(|photo| photo.id == late));
 }
 
 /// A wide landscape with a calm sky, or with a lot going on where the words of Home are.
@@ -660,4 +862,76 @@ async fn photos_for_home() {
     emil.never_on_home(calm, true).await.unwrap();
     let home = emil.home_photos().await.unwrap();
     assert_eq!((home.choice.shows, home.photos.len()), (HomeShows::Mix, 1));
+}
+
+/// The best photos of each day in a calendar that everybody shares. Everybody sees only what they may see anyway.
+#[tokio::test]
+async fn photos_in_the_calendar() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let mut add = Vec::new();
+    for (name, seed, space, day, second) in [
+        ("one.png", 1, Space::Household, 10, 0),
+        ("Screenshot.png", 2, Space::Household, 10, 60),
+        ("secret.png", 3, Space::Private, 10, 120),
+        ("private.png", 4, Space::Private, 12, 0),
+        ("Scan.png", 5, Space::Household, 14, 0),
+        ("late.png", 6, Space::Household, 20, 0),
+    ] {
+        let path = write(device.path(), name, &landscape(seed, true));
+        // Half past eleven in the evening in London is the next day in Copenhagen.
+        let taken = format!("2026-03-{day}T{}:00Z", if name == "late.png" { "23:30" } else { "12:00" });
+        let taken = taken.parse::<jiff::Timestamp>().unwrap().as_second() as u64 + second;
+        let taken = std::time::UNIX_EPOCH + Duration::from_secs(taken);
+        std::fs::File::open(&path).unwrap().set_modified(taken).unwrap();
+        add.push(with_preview(&emil, emil.upload(&path, space, None, |_| ()).await.unwrap().id).await.id);
+    }
+    let [one, screenshot, secret, private, _, late] = add[..] else { panic!() };
+
+    // It is there without anybody adding it.
+    let photos = async |session: &Session| {
+        let all = session.calendars().await.unwrap();
+        all.into_iter().find(|calendar| calendar.details.name == "Photos").unwrap()
+    };
+    let shown = async |session: &Session, calendar: uuid::Uuid, from: Date, to: Date| {
+        let request = AgendaRequest { from, to, time_zone: "Europe/Copenhagen".into(), calendars: vec![calendar] };
+        let agenda = session.agenda(&request).await.unwrap();
+        assert_eq!(agenda.problems, []);
+        let shown = agenda.occurrences.into_iter().map(|day| match day.look {
+            Look::Photos { photos, count } => {
+                let photos: Vec<_> = photos.into_iter().map(|photo| photo.id).collect();
+                (day.when.start().date().day(), photos, count)
+            }
+            other => panic!("{other:?}"),
+        });
+        shown.collect::<Vec<_>>()
+    };
+    let (march, april) = (date(2026, 3, 1), date(2026, 4, 1));
+    let calendar = photos(&anna).await;
+    let hers = shown(&anna, calendar.id, march, april).await;
+    assert_eq!(hers, [(10, vec![one, screenshot], 2), (21, vec![late], 1)]);
+    let his = shown(&emil, calendar.id, march, april).await;
+    assert_eq!(his.iter().map(|(day, _, count)| (*day, *count)).collect::<Vec<_>>(), [(10, 3), (12, 1), (21, 1)]);
+    assert_eq!((his[0].1.last(), &his[1].1), (Some(&screenshot), &vec![private]));
+
+    // An album that only one of them has is empty for the others, also in a calendar for everybody.
+    let album = emil.create_album(&NewAlbum { space: Space::Private, name: "Mine".into() }).await.unwrap();
+    for photo in [secret, private] {
+        emil.add_to_album(album.id, photo).await.unwrap();
+    }
+    let content = CalendarContent::Provided {
+        by: "photos".into(),
+        options: serde_json::json!({ "album": album.id.to_string() }),
+    };
+    let details = CalendarDetails { name: "Album".into(), content, ..calendar.details };
+    let of_album = emil.add_calendar(&NewCalendar { audience: Audience::Family, details }).await.unwrap().id;
+    assert_eq!(shown(&emil, of_album, march, april).await, [(10, vec![secret], 1), (12, vec![private], 1)]);
+    assert_eq!(shown(&anna, of_album, march, april).await, []);
+
+    // Apps with the calendar open hear of new photos.
+    let mut news = anna.changes();
+    let path = write(device.path(), "new.png", &landscape(7, true));
+    emil.upload(&path, Space::Household, None, |_| ()).await.unwrap();
+    assert!(hears(&mut news, "calendars").await);
 }

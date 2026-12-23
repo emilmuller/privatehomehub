@@ -16,12 +16,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Global, MouseButton,
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, SharedString,
-    Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, div, point, px, size,
+    Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, deferred, div, point, px, size,
 };
 use hub_ui::{
     ActiveStyle, Button, Faces, Icon, Light, Picked, Sign, Style, StyledText, app_window_options, drag_area, face_icon,
-    forget_window, has_material, keep_on_top, menu_layer, open_menu, set_corner, set_rail, set_strip, set_window_face,
-    set_window_icon, show_window_menu, window_buttons, window_menu_button,
+    forget_window, has_material, keep_on_top, menu_layer, motion::Rise, open_menu, set_corner, set_rail, set_strip,
+    set_window_face, set_window_icon, show_window_menu, window_buttons, window_menu_button,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -622,7 +622,8 @@ fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &
 }
 
 fn open_saved(saved: &Saved, cx: &mut App) {
-    let things: Vec<_> = saved.tabs.iter().filter_map(|key| thing(key, cx)).collect();
+    // What has become a part of something else by now is there already, wherever that is open.
+    let things: Vec<_> = saved.tabs.iter().filter_map(|key| thing(key, cx).filter(|thing| thing.key == *key)).collect();
     let Some(first) = things.first() else { return };
     let place = saved.place.and_then(|place| place.bounds(cx)).unwrap_or_else(|| place_for(first, cx));
     open(things, saved.active, place, saved.on_top, cx);
@@ -1418,23 +1419,31 @@ fn window_under(at: Point<Pixels>, window: &Window, cx: &mut App) -> Option<(Any
     })
 }
 
-/// What every window has around what it shows: the font, menus, and a line when the hub does not answer.
+/// What every window has around what it shows: the font, menus, and a few words while the hub does not answer.
 pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
     let style = cx.style();
     let c = &style.colors;
+    // It floats, so that no page has to move when the hub goes away or comes back.
     let looking = (*cx.global::<HubIs>() == HubIs::Away && Account::is_in(cx)).then(|| {
-        div()
+        let words = div()
             .flex()
-            .flex_none()
             .items_center()
-            .justify_center()
             .gap(px(8.))
             .h(px(28.))
-            .bg(c.waiting_background)
+            .px(px(14.))
+            .rounded_full()
+            .bg(c.flyout)
+            .border_1()
+            .border_color(c.flyout_border)
+            .shadow_md()
             .text_caption(&style)
             .text_color(c.text)
             .child(Light::new("looking", px(10.)).working(true))
             .child("Your hub does not answer. Looking for it.")
+            .rise("looking-for-hub", 0);
+        // Right under the line about what just happened.
+        let place = div().absolute().left_0().right_0().bottom(px(8.)).flex().justify_center().child(words);
+        deferred(place).with_priority(2)
     });
     div()
         .relative()

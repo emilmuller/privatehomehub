@@ -63,6 +63,7 @@ pub const SETTINGS: &str = "ms-settings:privacy-location";
 struct Walk {
     latitude: f64,
     longitude: f64,
+    accuracy: f64,
     walks: bool,
 }
 
@@ -72,8 +73,9 @@ fn made_up() -> Option<Walk> {
         Some(place) => (true, place),
         None => (false, wish.as_str()),
     };
-    let (latitude, longitude) = place.trim().split_once(',')?;
-    Some(Walk { latitude: latitude.trim().parse().ok()?, longitude: longitude.trim().parse().ok()?, walks })
+    let mut numbers = place.split(',').map(|number| number.trim().parse().ok());
+    let (latitude, longitude) = (numbers.next()??, numbers.next()??);
+    Some(Walk { latitude, longitude, accuracy: numbers.next().flatten().unwrap_or(14.), walks })
 }
 
 impl Walk {
@@ -93,7 +95,7 @@ impl Walk {
         let still = Position {
             latitude: self.latitude,
             longitude: self.longitude,
-            accuracy: Some(14.),
+            accuracy: Some(self.accuracy),
             heading: None,
             speed: None,
             at,
@@ -119,7 +121,7 @@ mod tests {
 
     #[test]
     fn somebody_walks_the_way_they_look() {
-        let walk = Walk { latitude: 60., longitude: 10., walks: true };
+        let walk = Walk { latitude: 60., longitude: 10., accuracy: 14., walks: true };
         for step in [0., 40., 90., 150.] {
             let (now, next) = (walk.at(step), walk.at(step + 1.));
             let north = (next.latitude - now.latitude) * 111_320.;

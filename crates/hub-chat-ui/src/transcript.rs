@@ -25,7 +25,9 @@ use hub_client::protocol::ai::{
 };
 use hub_client::protocol::ai::{Content, NewConversation, NewMessage, Queued};
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, dialog_content, open_beside, paper};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, dialog_content, open_beside, paper, smooth,
+};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -855,10 +857,13 @@ impl Transcript {
                             this.child(title)
                         }
                     })
-                    .when(is_open, |this| {
-                        this.children(exact("What it did", &step.input))
-                            .children(exact("What came back", &step.output))
-                            .child(div().flex().ml(px(-8.)).child(exactly).children(helper))
+                    .when(has_more, |this| {
+                        let more = is_open.then(|| {
+                            let parts = [exact("What it did", &step.input), exact("What came back", &step.output)];
+                            let links = div().flex().ml(px(-8.)).child(exactly).children(helper);
+                            div().flex().flex_col().gap(px(6.)).children(parts.into_iter().flatten()).child(links)
+                        });
+                        this.child(smooth(("step-more", place)).in_gap(px(6.)).children(more))
                     }),
             )
             .into_any_element()

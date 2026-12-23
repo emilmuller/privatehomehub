@@ -63,6 +63,22 @@ impl StartByItself {
     }
 
     pub fn set(&self, on: bool) -> anyhow::Result<()> {
-        Ok(if on { self.0.enable()? } else { self.0.disable()? })
+        if !on {
+            return Ok(self.0.disable()?);
+        }
+        self.0.enable()?;
+        #[cfg(target_os = "linux")]
+        start_without_anybody();
+        Ok(())
+    }
+}
+
+/// Nobody ever signs in to a small device that only runs the hub. This has systemd start what belongs to this user as
+/// soon as the device is on.
+#[cfg(target_os = "linux")]
+fn start_without_anybody() {
+    let done = std::process::Command::new("loginctl").arg("enable-linger").status();
+    if !done.is_ok_and(|status| status.success()) {
+        tracing::warn!("The hub starts when its user signs in, and not before. `loginctl enable-linger` changes that.");
     }
 }

@@ -40,6 +40,8 @@ flowchart LR
     papers --> files
     desktop --> papersui[hub-papers-ui]
     papersui --> calendarui
+    calendarui --> filesui
+    files --> calendar
     server --> chatai[hub-chat-ai]
     chatai --> messages
     chatai --> messenger
@@ -64,6 +66,8 @@ flowchart LR
     accounts --> safe[hub-safe]
     dates --> protocol
     files --> vision[hub-vision]
+    files --> reader[hub-reader]
+    reader --> vision
     files --> web
     server --> agent[hub-agent]
     server --> apps[hub-apps]
@@ -106,6 +110,7 @@ flowchart LR
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
 | `hub-icons` | Our own icons, and draws them for an exact number of pixels |
 | `hub-screens` | Screens that the AI builds: runs their programs and says what is to be seen |
+| `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
 | `hub-sound` | Clean sound: takes out echo and noise, and makes everybody equally loud |
@@ -268,6 +273,8 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 
 `hub-files` gives those bytes names and decides who may see them. Its database `files` is only for the server and never rolled back.
 
+What is written in documents, scans and photos is read once in the background (`texts.rs`), a file at a time and with breaks, because a hub can be a small device. Texts are compared in simple small letters, and found by the groups of three letters in them, so a word within a longer word counts. The search of the app and the AI's `find_text` and `read_document` both go through the `Viewer`.
+
 - Everything belongs to one audience: the household or a single user. Every query is limited to the two audiences of the person asking. Somebody else's private file answers like one that does not exist, also to the owner of the hub.
 - Every file and album has a row in `entities` with the same id, so everything can link to it: household ones in `home`, private ones in the owner's private database, never the other way round, because everyone's AI reads `home`. Triggers in `files` note what those rows should be, and the hub brings the home databases up to date. That also works after going back to a restore point.
 - Moving something to another audience seals it again with the other key. Only the person who added it can make it private.
@@ -320,7 +327,12 @@ The page for all of it is in Settings (`hub-import-ui`). What it does goes on wh
 - `connected`: rows in the same table again, which `outside` keeps in line with a calendar in somebody's account at another service, both ways.
 - `combined`: everything in some other calendars. Each app user only gets what they may see of them.
 - `special_days` and `holidays`: days that `hub-dates` works out. Nothing is stored.
+- `provided`: another part of the hub fills it, which is a `Provider` (`provide.rs`): the weather, screens with a `calendar` function such as the chores, and photos. It says what people can choose, and the app draws the form for that. With an `offer`, a calendar with it is there from the beginning. What it returns has a `Look`: an event, something to tick off, a mark beside the date, or photos.
 - `live`: a view in the database whose name starts with `calendar_`, with the columns `id`, `title`, `day` and optionally `yearly`. This is how anything with a date gets on the calendar, and birthdays are only the first example. The AI can add another one by creating a view. A view that breaks is reported, and the other calendars still show.
+
+**Holidays** are in `hub-dates/data`, packed by country, for a little over ten years. `tools/update_holidays.py` writes them from the open source library `holidays`. Where a state publishes a list that says something else, the list goes into `tools/official_holidays.json` and wins. Ready-made calendars that no library has, such as flag days, are rules in `ready_made.json`, each with its source.
+
+**Photos in the calendar** (`hub-files/src/on_calendar.rs`) are the best of each day: loved ones, sharp ones and those with people the family knows, without receipts and screenshots. Whoever looks sees the photos they may see anyway, also in a calendar for the whole family. For many days a few of each are enough, and somebody who asks for a single day gets all of them.
 
 **Connected calendars** (`hub-calendar/src/outside`). The accounts of a person are in the safe (`hub-accounts`), and so is which calendar here belongs to which address there. It is in no database, because the AI and the rest of the family could otherwise point somebody's account at another calendar.
 
@@ -398,6 +410,10 @@ The originals are ordinary files in a private folder, and the paper and its prop
 **For other AI apps** the hub speaks the Model Context Protocol at `/mcp`, behind the door for other apps (`mcp.rs`). They get a few of the tools our own AI has, and `ask_hub_ai`, which hands it a whole task that goes on when the other app is gone. What an app may do follows from what its person allowed, not from questions in between: without private things, the private database and the tools around it do not exist. Every request stands on its own, so there are no sessions to keep.
 
 **In chats between people** the AI is a visible member that can be let in and sent away (`chat.rs`). It hears everything there, and a small model decides whether there is something to add. Only then does the real work start, in one long conversation with the chat in the place of the person. A chat therefore has books and a private database of its own, like an account, and what belongs to one of its members is out of reach.
+
+Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to use, with the same shape while they grow and when they are done. A piece carries what it showed when it was made, for guests whose hub cannot reach it. Members who live here can open the steps and use the pieces live (`hub-chat-ai`), until somebody joins who was not there from the start. As nothing private is within reach of the AI of a chat, there is nothing in its steps that members may not see.
+
+**Writing to people** (`post.rs`, `tools/message.rs`): from somebody's own conversation the AI can write into chats that both are in, and read them from when that person came in. Whoever shares no such chat gets the message in their own conversation with the AI, where the answer has its context. To other homes, and once the conversation knows something private, the hub shows the text and asks first. `hub-chat-ai` implements the trait `Chats` for this, because it is the part that can open letters.
 
 - What the AI remembers belongs to exactly the people who were there. When somebody joins, the chat gets a new `Room::memory`, so the AI cannot tell them what was said before they came.
 - If somebody at home is not in the chat, writing to `home` needs a yes from the chat, which a model recognises and code enforces.

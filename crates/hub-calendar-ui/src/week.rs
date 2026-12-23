@@ -34,7 +34,7 @@ const ROOM_FOR_ENDS: f32 = 130.;
 const LANE: f32 = 25.;
 
 /// One day or a week, with its hours.
-pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>) -> AnyElement {
+pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
     let (from, to) = page.range();
@@ -59,6 +59,13 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
     let lanes = bars.iter().map(|bar| bar.lane + 1).max().unwrap_or(0).min(6);
 
     let days: Vec<Date> = (0..count).map(|day| words::days_after(from, day as i32)).collect();
+    let left = px(labels(page));
+    let photos = match page.view {
+        View::Day => crate::photos::strip(page, from, 104., window, cx)
+            .map(|it| div().pl(px(10.)).pb(px(8.)).child(it).into_any_element()),
+        _ => crate::photos::row(page, &days, window, cx),
+    };
+    let photos = photos.map(|photos| div().flex_none().ml(left).child(photos));
     let mut strip = div().relative().flex().flex_none().ml(px(labels(page))).h(px(lanes as f32 * LANE + 10.));
     for day in &days {
         strip = strip.child(whole_day(*day, cx));
@@ -144,6 +151,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
                 .child(clocks(page, cx))
                 .children(days.iter().map(|day| heading(page, *day, cx)).collect::<Vec<_>>()),
         )
+        .children(photos)
         .child(strip.border_b_1().border_color(c.divider))
         .child(
             div()
@@ -448,21 +456,17 @@ fn column(
         .when(weekend, |this| this.bg(c.subtle_pressed.opacity(0.6)))
         .child(page.sky.on(day, &page.zone, cx).shade(night))
         .children(slots)
+        // Behind the events, so that it does not cross out their names.
+        .when(day == page.today, |this| {
+            this.child(div().absolute().top(px(now - 1.)).left_0().right_0().h(px(2.)).bg(c.critical))
+        })
         .child(div().absolute().top_0().bottom_0().left(px(2.)).right(px(8.)).children(blocks))
         .children(page.pull.as_ref().and_then(|pull| pull.draw(day, cx)))
         // When it is let go somewhere else, nobody says so.
         .children(page.landing.as_ref().filter(|_| cx.has_active_drag()).and_then(|landing| landing.draw(day, cx)))
         .when(day == page.today, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .top(px(now - 1.))
-                    .left_0()
-                    .right_0()
-                    .h(px(2.))
-                    .bg(c.critical)
-                    .child(div().absolute().top(px(-4.)).left(px(-5.)).size(px(10.)).rounded_full().bg(c.critical)),
-            )
+            let dot = div().absolute().top(px(now - 5.)).left(px(-5.)).size(px(10.)).rounded_full().bg(c.critical);
+            this.child(dot)
         })
         .into_any_element()
 }
@@ -563,6 +567,8 @@ fn draw_block(
                     Some(icon) => div()
                         .flex()
                         .min_w_0()
+                        // All of the width, or else the name ends before it has to.
+                        .map(|this| if height > 40. { this.w_full() } else { this.flex_1() })
                         .gap(px(5.))
                         // In the middle of the first line.
                         .child(icon)

@@ -132,6 +132,8 @@ mod tests {
             height: None,
             taken_at: Timestamp::from_second(taken).unwrap(),
             glimpse: None,
+            moves: false,
+            alike: 0,
         }
     }
 

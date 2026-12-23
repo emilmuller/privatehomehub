@@ -15,6 +15,7 @@ use cpal::{
 };
 
 pub use microphone::Microphone;
+pub use pieces::Pieces;
 pub use speakers::{Player, Speakers};
 
 #[derive(Debug, thiserror::Error)]

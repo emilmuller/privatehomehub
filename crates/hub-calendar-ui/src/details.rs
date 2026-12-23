@@ -1,10 +1,10 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, SharedString, WeakEntity, Window, div, px};
-use hub_app::{Account, Loaded, failure, go_to_screen, gone, online};
+use gpui_kit::{AnyElement, App, Context, Role, SharedString, WeakEntity, Window, div, px};
+use hub_app::{Account, Loaded, failure, go_to_screen, gone, online, show, thing};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Notice, Picture, StyledText, Tone, close_dialog, dialog_buttons, open_beside,
-    open_dialog, region, smooth,
+    ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picture, StyledText, Tone, close_dialog, dialog_buttons,
+    open_beside, open_dialog, region, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -12,7 +12,6 @@ use uuid::Uuid;
 use crate::{
     editor::{Editor, reminder},
     page::{CalendarPage, Known, show_day},
-    quick::faces,
     tasks,
     tint::Tint,
     words,
@@ -161,8 +160,31 @@ impl Details {
         }
         if !o.people.is_empty() {
             let people: Vec<_> = o.people.iter().filter_map(|person| self.known.person(person.person)).collect();
-            let names: Vec<_> = people.iter().map(|person| person.name.as_str()).collect();
-            let content = div().flex().items_center().gap(px(10.)).child(faces(&people)).child(names.join(", "));
+            let people = people.into_iter().map(|person| {
+                let key = format!("people:{}", person.id);
+                div()
+                    .id(SharedString::from(key.clone()))
+                    .role(Role::Button)
+                    .aria_label(person.name.clone())
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .pl(px(3.))
+                    .pr(px(9.))
+                    .py(px(2.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .hover(|this| this.bg(c.subtle_hover))
+                    .on_click(move |_, window, cx| {
+                        if let Some(thing) = thing(&key, cx) {
+                            close_dialog(window, cx);
+                            show(thing, cx);
+                        }
+                    })
+                    .child(Avatar::new(person.name.clone()).of(person.id).size(px(22.)))
+                    .child(person.name)
+            });
+            let content = div().flex().flex_wrap().ml(px(-3.)).mt(px(-3.)).children(people.collect::<Vec<_>>());
             lines.push(line(Icon::People, content.into_any_element()));
         }
         if !o.reminders.is_empty() {

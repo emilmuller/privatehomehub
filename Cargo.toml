@@ -24,6 +24,7 @@ hub-dav = { path = "crates/hub-dav" }
 hub-earth = { path = "crates/hub-earth" }
 hub-crypto = { path = "crates/hub-crypto" }
 hub-tls = { path = "crates/hub-tls" }
+hub-places = { path = "crates/hub-places" }
 hub-postgres = { path = "crates/hub-postgres" }
 hub-weather = { path = "crates/hub-weather" }
 hub-weather-ui = { path = "crates/hub-weather-ui" }
@@ -63,13 +64,15 @@ hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
 hub-sync = { path = "crates/hub-sync" }
+hub-sound = { path = "crates/hub-sound" }
 hub-sources = { path = "crates/hub-sources" }
 hub-server = { path = "crates/hub-server" }
 hub-client = { path = "crates/hub-client" }
-hub-sound = { path = "crates/hub-sound" }
+hub-soundtrack = { path = "crates/hub-soundtrack" }
 hub-ui = { path = "crates/hub-ui" }
 hub-papers-ui = { path = "crates/hub-papers-ui" }
 hub-papers = { path = "crates/hub-papers" }
+hub-reader = { path = "crates/hub-reader" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
 hub-files-ui = { path = "crates/hub-files-ui" }
@@ -106,6 +109,7 @@ glam = "0.34.4"
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "x11"] }
 hound = "3.5.1"
 http = "1.4"
+calamine = "0.40.0"
 hayro = "0.10.0"
 htmd = "0.8.1"
 raw-window-handle = "0.6.2"

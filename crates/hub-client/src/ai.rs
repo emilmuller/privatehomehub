@@ -2,7 +2,7 @@ use futures::Stream;
 use hub_protocol::{
     RestorePoint,
     ai::{
-        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, Answer, ChooseModel, ComputerCall,
+        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, Answer, ChatStep, ChooseModel, ComputerCall,
         ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails, Found, Memory,
         NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission,
         Placed, Queued, Schedule, ScheduleChange,
@@ -81,6 +81,18 @@ impl Ai {
     pub async fn piece(&self, conversation: Uuid, call: &str, touch: &Touch) -> Result<Look, Error> {
         let touch = Touch { time_zone: Some(time_zone()), ..touch.clone() };
         self.post(&format!("/conversations/{conversation}/pieces/{call}"), &touch).await
+    }
+
+    /// What went into a step of an answer in a chat between people, and what came out. Only for chats in this home, and
+    /// not found once somebody has joined who was not there for it.
+    pub async fn chat_step(&self, chat: Uuid, call: &str) -> Result<ChatStep, Error> {
+        self.0.get(&format!("/chats/{chat}/ai/steps/{call}")).await
+    }
+
+    /// Like [`Ai::piece`], for an answer in a chat between people. The same limits as for [`Ai::chat_step`].
+    pub async fn chat_piece(&self, chat: Uuid, call: &str, touch: &Touch) -> Result<Look, Error> {
+        let touch = Touch { time_zone: Some(time_zone()), ..touch.clone() };
+        self.0.post(&format!("/chats/{chat}/ai/pieces/{call}"), &touch).await
     }
 
     pub async fn start(&self, new: &NewConversation) -> Result<Conversation, Error> {

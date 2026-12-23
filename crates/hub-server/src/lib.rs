@@ -6,6 +6,7 @@ mod auth;
 mod config;
 mod control;
 mod databases;
+mod diary;
 mod live;
 mod manage;
 mod nearby;
@@ -50,6 +51,7 @@ pub use start_by_itself::StartByItself;
 
 use app::{About, App};
 use databases::Databases;
+use diary::HomeDiary;
 use nearby::Sign;
 use secrets::Secrets;
 
@@ -124,7 +126,11 @@ impl Hub {
             databases.home.clone(),
             databases.private_homes.clone(),
             databases.restore_points.clone(),
-            (!config.no_photo_search).then(|| config.models.clone().unwrap_or_else(|| data.join("models"))),
+            hub_files::Models {
+                folder: config.models.clone().unwrap_or_else(|| data.join("models")),
+                search: !config.no_photo_search,
+                read: !config.no_photo_reading,
+            },
             live.clone(),
         )
         .await?;
@@ -138,8 +144,11 @@ impl Hub {
             live.clone(),
         )?;
         let screens = Screens::new(databases.home.clone(), databases.private_homes.clone());
-        let calendar_providers =
-            hub_calendar::Providers::new(vec![Arc::new(screens.clone()), Arc::new(weather.clone())]);
+        let calendar_providers = hub_calendar::Providers::new(vec![
+            Arc::new(screens.clone()),
+            Arc::new(weather.clone()),
+            Arc::new(files.clone()),
+        ]);
         let atlas = Atlas::new(data.join("map"), config.map.clone())?;
         // Only one, because each writes all of it.
         let safe = secrets.safe()?;
@@ -154,8 +163,16 @@ impl Hub {
             only_public_web: !config.allow_local_web,
             browser_folder: data.join("browser"),
             calendar_providers: calendar_providers.clone(),
+            files: files.clone(),
             atlas: atlas.clone(),
         })?;
+        files.set_diary(Arc::new(HomeDiary {
+            home: databases.home.clone(),
+            private_homes: databases.private_homes.clone(),
+            vault: databases.vault.clone(),
+            providers: calendar_providers.clone(),
+            agents: agents.clone(),
+        }));
         let messages = Messages::open(
             databases.messages.clone(),
             databases.vault.clone(),
@@ -219,6 +236,7 @@ impl Hub {
             screens: screens.clone(),
             agents: agents.clone(),
             messages: messages.clone(),
+            chat_ai: chat_ai.clone(),
             papers: papers.clone(),
             sources: sources.clone(),
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,

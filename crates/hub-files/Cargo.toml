@@ -14,10 +14,13 @@ bytes.workspace = true
 dav-server = { version = "0.12.1", default-features = false, features = ["proppatch"] }
 futures.workspace = true
 hub-blobs.workspace = true
+hub-calendar.workspace = true
 hub-home.workspace = true
 hub-live.workspace = true
+hub-places.workspace = true
 hub-media.workspace = true
 hub-protocol.workspace = true
+hub-reader.workspace = true
 hub-vault.workspace = true
 hub-vision.workspace = true
 hub-web.workspace = true
@@ -25,6 +28,7 @@ image.workspace = true
 jiff.workspace = true
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
 serde.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

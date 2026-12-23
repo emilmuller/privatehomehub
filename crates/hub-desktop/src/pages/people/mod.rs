@@ -15,7 +15,7 @@ use hub_client::{
     Error, Session,
     protocol::{Person, PersonSummary, clean_name},
 };
-use hub_messages_ui::{follow_where_people_are, where_is};
+use hub_messages_ui::{InShort, Steady, where_people_are};
 use hub_ui::{
     ActiveStyle, Button, Field, Icon, Link, Notice, Portrait, StyledText, Tone, Toolbar, flyout, motion::Rise, smooth,
 };
@@ -76,13 +76,13 @@ struct People {
     asks: bool,
     adding: bool,
     trouble: Option<SharedString>,
+    where_they_are: Steady<InShort>,
 }
 
 impl People {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
         Loaded::follow(cx, &["people", "calendars"], |this: &mut Self| &mut this.birthdays, birthdays);
-        follow_where_people_are(cx);
         let [name, born] = ["Nora Hill", care::A_DAY].map(|example| {
             let field = cx.new(|cx| InputState::new(window, cx).placeholder(example));
             cx.subscribe_in(&field, window, |this, _, event: &InputEvent, _, cx| match event {
@@ -101,6 +101,7 @@ impl People {
             asks: false,
             adding: false,
             trouble: None,
+            where_they_are: Steady::new(where_people_are, cx),
         }
     }
 
@@ -141,7 +142,7 @@ impl People {
             Some((birthday, 0)) => format!("{} today!", capital(&birthday.words)).into(),
             Some((birthday, 1)) => format!("{} tomorrow", capital(&birthday.words)).into(),
             _ if person.person.id == cx.global::<Account>().me.person.id => "You".into(),
-            days => where_is(person.person.id, cx).unwrap_or_else(|| match days {
+            days => self.where_they_are.get(cx).get(&person.person.id).cloned().unwrap_or_else(|| match days {
                 Some((birthday, days)) if days <= SOON => format!("{} in {days} days", capital(&birthday.words)).into(),
                 _ => " ".into(),
             }),
@@ -232,14 +233,14 @@ impl Render for People {
                     let (id, name) = (person.person.id, person.person.name.clone());
                     let call = first_name(&name).to_owned();
                     let open = move |_: &_, _: &mut Window, cx: &mut gpui_kit::App| show(person::thing(id, cx), cx);
-                    Portrait::new(ElementId::Uuid(id), name, call, open).of(id).note(self.note(person, cx))
+                    let portrait = Portrait::new("portrait", name, call, open).of(id).note(self.note(person, cx));
+                    (ElementId::Uuid(id), portrait.into_any_element())
                 });
                 let faces: Vec<_> = faces.collect();
-                let faces = faces.into_iter().map(IntoElement::into_any_element).chain([somebody_else]);
-                let faces = faces
-                    .enumerate()
-                    .map(|(turn, face)| div().child(face).rise(("face", turn), turn))
-                    .collect::<Vec<_>>();
+                let faces = faces.into_iter().chain([("somebody-else-too".into(), somebody_else)]);
+                // Whoever is new comes into view, and the others only make room.
+                let faces =
+                    faces.enumerate().map(|(turn, (id, face))| div().child(face).rise(id, turn)).collect::<Vec<_>>();
                 div()
                     .relative()
                     .flex()

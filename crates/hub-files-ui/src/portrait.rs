@@ -10,7 +10,7 @@ use gpui_kit::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Role, ScrollEvent, SharedString, Size,
     Window, black, canvas, div, point, px, size, white,
 };
-use hub_app::{Account, Loaded, PICTURES, ask_file, failure, online, words};
+use hub_app::{Account, HomeAssistant, Loaded, PICTURES, ask_file, failure, online, words};
 use hub_client::{
     Error, Session,
     protocol::{Face, FileKind, Person, PreviewSize, WallPhoto},
@@ -44,8 +44,10 @@ const OFFERED: usize = 60;
 
 /// Asks which picture shows `person` from now on, starting with `photo` if there is one.
 pub fn choose_picture(person: Person, photo: Option<WallPhoto>, window: &mut Window, cx: &mut App) {
-    let is_me = cx.global::<Account>().me.person.id == person.id;
-    let title = if is_me { "Your picture".into() } else { format!("Picture of {}", person.name) };
+    let title = match called(&person, cx) {
+        Some(name) => format!("Picture of {name}"),
+        None => "Your picture".into(),
+    };
     let make = move |window: &mut Window, cx: &mut App| {
         cx.new(|cx| {
             let mut choosing = Choosing::new(person, cx);
@@ -56,6 +58,16 @@ pub fn choose_picture(person: Person, photo: Option<WallPhoto>, window: &mut Win
         })
     };
     open_dialog(title, WIDTH, make, window, cx);
+}
+
+/// For the middle of a sentence. `None` for whoever is asked.
+fn called(person: &Person, cx: &App) -> Option<SharedString> {
+    let is_me = cx.global::<Account>().me.person.id == person.id;
+    (!is_me).then(|| if is_assistant(person, cx) { HomeAssistant::called(cx) } else { person.name.clone().into() })
+}
+
+fn is_assistant(person: &Person, cx: &App) -> bool {
+    HomeAssistant::person(cx).is_some_and(|assistant| assistant.id == person.id)
 }
 
 #[derive(Clone, PartialEq)]
@@ -290,10 +302,9 @@ impl Choosing {
     }
 
     fn ask_for_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let title = if cx.global::<Account>().me.person.id == self.person.id {
-            "Choose your picture".to_owned()
-        } else {
-            format!("Choose a picture of {}", self.person.name)
+        let title = match called(&self.person, cx) {
+            Some(name) => format!("Choose a picture of {name}"),
+            None => "Choose your picture".into(),
         };
         let asked = ask_file(&title, Some(PICTURES), window);
         cx.spawn_in(window, async move |this, cx| {
@@ -386,6 +397,14 @@ impl Choosing {
         cx.notify();
     }
 
+    /// What stands for the person until another picture is chosen.
+    fn now(&self, size: Pixels, cx: &App) -> AnyElement {
+        if is_assistant(&self.person, cx) {
+            return HomeAssistant::face("now", size, cx).into_any_element();
+        }
+        Avatar::new(self.person.name.clone()).of(self.person.id).size(size).into_any_element()
+    }
+
     /// The picture with the circle on it.
     fn stage(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
@@ -430,7 +449,7 @@ impl Choosing {
                 .border_1()
                 .border_dashed()
                 .border_color(c.text_secondary.opacity(0.35))
-                .child(Avatar::new(self.person.name.clone()).of(self.person.id).size(px(168.)))
+                .child(self.now(px(168.), cx))
                 .child(div().text_caption(&style).child(words))
                 .children(busy)
                 .into_any_element();

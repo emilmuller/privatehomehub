@@ -9,6 +9,7 @@ mod model;
 mod tokenizer;
 mod vector;
 mod weights;
+mod words;
 
 use std::{
     collections::VecDeque,
@@ -27,6 +28,7 @@ pub use faces::{Faces, Seen};
 use model::{ImageTower, TextTower};
 pub use vector::Vector;
 use weights::Weights;
+pub use words::{Line, Words, text_of};
 
 #[derive(Debug, thiserror::Error)]
 pub enum VisionError {
@@ -40,6 +42,8 @@ pub enum VisionError {
     Damaged(&'static str),
     #[error("the model for faces cannot be used: {0}")]
     Faces(String),
+    #[error("the model for writing cannot be used: {0}")]
+    Words(String),
     #[error("the model crashed")]
     Crashed(#[from] tokio::task::JoinError),
 }
@@ -62,6 +66,8 @@ pub struct Kind {
     heads: usize,
     /// How well a picture and a text must match at least. Lower values are mostly noise.
     pub relevant: f32,
+    /// From here on, two pictures of the same moment show the same.
+    pub same: f32,
     weights: Download,
     vocabulary: Download,
 }
@@ -78,6 +84,7 @@ pub const SIGLIP2_BASE: Kind = Kind {
     resolution: 256,
     heads: 12,
     relevant: 0.08,
+    same: 0.90,
     weights: Download {
         name: "siglip2_b16_256.npz",
         url: "https://storage.googleapis.com/big_vision/siglip2/siglip2_b16_256.npz",
@@ -94,6 +101,7 @@ pub const SIGLIP2_LARGE: Kind = Kind {
     resolution: 256,
     heads: 16,
     relevant: 0.07,
+    same: 0.90,
     weights: Download {
         name: "siglip2_so400m16_256.npz",
         url: "https://storage.googleapis.com/big_vision/siglip2/siglip2_so400m16_256.npz",

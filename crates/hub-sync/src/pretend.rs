@@ -470,6 +470,8 @@ fn as_file(item: &TreeItem) -> File {
         glimpse: None,
         inside: None,
         keep_out_of_photos: false,
+        moves: false,
+        motion: None,
         uploaded_by: Uuid::nil(),
         added_at: item.taken_at,
         trashed_at: None,

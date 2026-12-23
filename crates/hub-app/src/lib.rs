@@ -38,7 +38,7 @@ mod undo;
 mod windows;
 pub mod words;
 
-pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folders};
+pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::DraggedFiles;
 pub use faces::forget_face;

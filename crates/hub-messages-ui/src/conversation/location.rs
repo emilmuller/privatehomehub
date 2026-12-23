@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, Context, FontWeight, SharedString, div, px};
+use gpui_kit::{Anchor, AnyElement, Context, FontWeight, Role, SharedString, div, px};
 use hub_app::HomeAssistant;
 use hub_chat_ui::bubble::Side;
 use hub_client::messenger::{Body, ChatView, MemberRole, Message, Sharing};
-use hub_map_ui::{MapEvent, MapView};
+use hub_map_ui::{LABEL, MapEvent, MapView};
 use hub_position::Problem;
 use hub_ui::{ActiveStyle, Button, Icon, Light, Link, Picked, flyout, menu, on_photo};
 use jiff::{Timestamp, ZonedDateTime};
@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::{Conversation, number};
 use crate::{
     how_long::{Done, HowLong, To},
+    places::Places,
     rows::first_name,
     whereabouts::{Somebody, left, show_on_map},
 };
@@ -24,6 +25,12 @@ const WIDTH: f32 = 320.;
 const HEIGHT: f32 = 176.;
 
 impl Conversation {
+    pub(super) fn has_live_locations(&self) -> bool {
+        let now = Timestamp::now();
+        let bodies = self.rows.iter().filter_map(|row| Some(&row.message()?.body));
+        bodies.into_iter().any(|body| matches!(body, Body::Location { sharing, .. } if !sharing.is_over(now)))
+    }
+
     /// Moves everybody to where they are now, and forgets the maps of those who do not share it any more.
     pub(super) fn keep_locations(&mut self, cx: &mut Context<Self>) {
         let now = Timestamp::now();
@@ -41,10 +48,11 @@ impl Conversation {
         }
         self.maps.retain(|share, _| there.iter().any(|(_, sharing)| sharing.id == *share));
         for (message, sharing) in there {
-            let Some(position) = self.chats.read(cx).position(sharing.id) else { continue };
+            let Some(position) = Places::of(cx).read(cx).position(sharing.id) else { continue };
             let somebody = Somebody::new(&message, &sharing, Some(position));
             let map = self.maps.entry(sharing.id).or_insert_with(|| {
                 let map = cx.new(|cx| MapView::new(cx).still().rounded(px(11.)));
+                map.update(cx, |map, _| map.set_covered(0., LABEL));
                 let account = sharing.from.account;
                 cx.subscribe(&map, move |_, _, event, cx| {
                     if matches!(event, MapEvent::Opened) {
@@ -103,8 +111,8 @@ impl Conversation {
         }
 
         let (position, lost) = {
-            let chats = self.chats.read(cx);
-            (chats.position(sharing.id), chats.lost().filter(|_| sharing.is_from_here))
+            let places = Places::of(cx).read(cx);
+            (places.position(sharing.id), places.lost().filter(|_| sharing.is_from_here))
         };
         let somebody = Somebody::new(message, sharing, position);
         let more = match (lost, position) {
@@ -167,6 +175,9 @@ impl Conversation {
             })
         });
         div()
+            .id(("live-location", number(sharing.id)))
+            .role(Role::Group)
+            .aria_label(format!("{whose}. {more}. {}", left(sharing.until, &now)))
             .w(px(WIDTH))
             .max_w_full()
             .p(px(4.))

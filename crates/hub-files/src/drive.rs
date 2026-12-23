@@ -462,7 +462,7 @@ impl Drive {
             self.files.0.drive.clutter().remove(&(folder, name));
             return Ok(());
         }
-        self.files.move_to_trash(&self.me, self.thing(path).await?, None).await
+        self.files.move_to_trash(&self.me, self.thing(path).await?, None, false).await
     }
 
     async fn rename(&self, from: &DavPath, to: &DavPath) -> Result<()> {

@@ -192,6 +192,9 @@ pub const POSITIONS: &str = "positions";
 pub struct NewSignal {
     /// The epoch of the chat. If that is not the current one, the hub answers with a conflict.
     pub epoch: u64,
+    /// Set if it is about something that changes all the time. The hub forgets the one before about the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Uuid>,
     pub data: Bytes,
 }
 
@@ -203,6 +206,8 @@ pub struct SealedSignal {
     pub account: Uuid,
     pub device: Uuid,
     pub epoch: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Uuid>,
     pub data: Bytes,
 }
 

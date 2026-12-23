@@ -7,17 +7,17 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Corners, CursorStyle, Entity, EventEmitter, Global, MouseButton, MouseDownEvent,
-    MouseMoveEvent, PathBuilder, Pixels, Point, RenderImage, Role, ScrollDelta, ScrollEvent, SharedString,
-    Subscription, Window, canvas, div, point, px, quad, rgb, size,
+    Animation, AnimationExt, AnyElement, App, Bounds, Context, Corners, CursorStyle, Entity, EventEmitter, Global,
+    MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point, RenderImage, Role, ScrollDelta,
+    ScrollEvent, SharedString, Subscription, Window, canvas, div, point, px, quad, rgb, size,
 };
 use hub_map::{Lettering, Tile, World};
-use hub_ui::{ActiveStyle, Icon, StyledText};
+use hub_ui::{ActiveStyle, Icon, StyledText, progress_ring};
 use uuid::Uuid;
 
 use crate::{
     Pieces,
-    camera::{Flight, Look},
+    camera::{FARTHEST, Flight, Look},
     cells::{Cell, Cells, HasCells, palette, place},
     marker::{self, Looks, Marker, Moving},
 };
@@ -47,7 +47,7 @@ pub struct MapView {
     leading: Option<Uuid>,
     /// Only to look at.
     is_still: bool,
-    covered: f32,
+    covered: (f32, f32),
     radius: Pixels,
     /// How near it goes for a single marker.
     closest: f64,
@@ -101,7 +101,7 @@ impl MapView {
             follows: true,
             leading: None,
             is_still: false,
-            covered: 0.,
+            covered: (0., 0.),
             radius: px(0.),
             closest: 15.4,
             grabbed: None,
@@ -123,9 +123,10 @@ impl MapView {
         self
     }
 
-    /// Something of this width lies over the map on its left, so whoever should be in view goes next to it.
-    pub fn set_covered(&mut self, covered: f32) {
-        self.covered = covered;
+    /// Something lies over the map, so wide on its left and so high at its top. Whoever should be in view goes next to
+    /// it.
+    pub fn set_covered(&mut self, left: f32, top: f32) {
+        self.covered = (left, top);
     }
 
     /// Puts these on the map. Those that are there already go to their new place.
@@ -196,23 +197,27 @@ impl MapView {
             // The home is only of interest as long as it is not on the other side of the country.
             [] => {
                 let people = shown.iter().filter(|marker| marker.looks != Looks::Home);
-                let people: Vec<_> = people.map(|marker| marker.spot).collect();
+                let people: Vec<_> = people.flat_map(|marker| marker.reach()).collect();
                 let home = shown.iter().find(|marker| marker.looks == Looks::Home).map(|marker| marker.spot);
                 let near = home.filter(|home| people.iter().all(|spot| spot.distance(*home) < 60_000.));
                 people.into_iter().chain(near).collect()
             }
-            led => led.iter().map(|marker| marker.spot).collect(),
+            led => led.iter().flat_map(|marker| marker.reach()).collect(),
         };
         let size = self.size.get();
         // In a narrow window there is no room next to it.
-        let covered = if self.covered < size.0 * 0.45 { self.covered } else { 0. };
-        let Some(best) = Look::around(&spots, (size.0 - covered, size.1), self.closest) else { return };
+        let covered = if self.covered.0 < size.0 * 0.45 { self.covered.0 } else { 0. };
+        let Some(best) = Look::around(&spots, (size.0 - covered, size.1), self.closest) else {
+            // The whole world, for as long as nobody is anywhere.
+            self.look = self.look.or(Some(Look { center: World { x: 0.5, y: 0.4 }, zoom: FARTHEST }.sharp(scale)));
+            return;
+        };
         let best = best.sharp(scale).moved((covered / 2., 0.));
         let Some(now) = self.goal() else {
             self.look = Some(best);
             return;
         };
-        let is_right = now.sees(&spots, size, covered) && (best.zoom - now.zoom).abs() < 1.1;
+        let is_right = now.sees(&spots, size, (covered, self.covered.1)) && (best.zoom - now.zoom).abs() < 1.1;
         if !is_right {
             self.fly(best, cx);
         }
@@ -487,6 +492,32 @@ impl MapView {
             .into_any_element()
     }
 
+    /// Says why there is nothing to see yet. The hub fetches each part of the world only once.
+    fn waits(&self, cx: &App) -> AnyElement {
+        let style = cx.style();
+        let words = match self.pieces.read(cx).is_stuck() {
+            true => "The map cannot be fetched right now. The app keeps trying.",
+            false => "Fetching this part of the map",
+        };
+        let appear = Animation::new(Duration::from_millis(600));
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(10.))
+            .text_body(&style)
+            .text_color(style.colors.text_secondary)
+            .child(progress_ring("map-waits", px(16.), cx))
+            .child(words)
+            // Not for something that is there in a moment.
+            .with_animation("map-waits-words", appear, |this, t| this.opacity(((t - 0.5) * 2.).clamp(0., 1.)))
+            .into_any_element()
+    }
+
     /// Those who made the map ask for this, and they deserve it.
     fn thanks(&self, cx: &App) -> AnyElement {
         let style = cx.style();
@@ -572,6 +603,7 @@ impl Render for MapView {
                 })
                 .collect();
         }
+        let waits = (look.is_some() && pictures.is_empty() && !self.is_still).then(|| self.waits(cx));
         let (radius, accent) = (self.radius, style.colors.accent);
         let frame = look.map(|look| look.frame(size_now, scale));
         let size_then = self.size.clone();
@@ -657,6 +689,7 @@ impl Render for MapView {
             .rounded(self.radius)
             .child(canvas(move |bounds, _, _| at_paint.set(bounds.origin), |_, _, _, _| {}).absolute().inset_0())
             .child(map)
+            .children(waits)
             .children(markers)
             .child(self.thanks(cx))
             .map(|this| match self.is_still {

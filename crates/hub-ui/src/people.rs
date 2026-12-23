@@ -3,8 +3,8 @@ use std::rc::Rc;
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, ElementId, Hsla, ObjectFit, Pixels, Role, SharedString, Window, div, img, linear_color_stop,
-    linear_gradient, px, rgb, transparent_black,
+    AnyElement, App, ClickEvent, ElementId, Hsla, ObjectFit, Pixels, Role, SharedString, Window, div, img,
+    linear_color_stop, linear_gradient, px, rgb, transparent_black,
 };
 use uuid::Uuid;
 
@@ -77,7 +77,8 @@ impl RenderOnce for Avatar {
 pub struct Changeable {
     id: ElementId,
     label: SharedString,
-    avatar: Avatar,
+    face: AnyElement,
+    size: Pixels,
     on_click: OnClick,
 }
 
@@ -89,7 +90,19 @@ impl Changeable {
         avatar: Avatar,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), label: label.into(), avatar, on_click: Rc::new(on_click) }
+        let size = avatar.size;
+        Self::around(id, label, avatar, size, on_click)
+    }
+
+    /// The same for a picture that is not an [`Avatar`], and is `size` wide.
+    pub fn around(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        face: impl IntoElement,
+        size: Pixels,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self { id: id.into(), label: label.into(), face: face.into_any_element(), size, on_click: Rc::new(on_click) }
     }
 }
 
@@ -99,7 +112,7 @@ impl RenderOnce for Changeable {
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let hovered = hovered(&self.id, window, cx);
         let is_hovered = *hovered.read(cx);
-        let (size, on_click) = (self.avatar.size, self.on_click);
+        let (size, on_click) = (self.size, self.on_click);
         let pencil = div()
             .absolute()
             .inset_0()
@@ -126,7 +139,7 @@ impl RenderOnce for Changeable {
                 });
             })
             .on_click(move |event, window, cx| on_click(event, window, cx))
-            .child(self.avatar)
+            .child(self.face)
             .child(pencil)
             .children(focus.ring(size / 2., &style))
     }
@@ -368,7 +381,8 @@ impl RenderOnce for Portrait {
                     .when(self.locked && !removes, |this| this.child(badge(Icon::Lock, c.text_secondary))),
             )
             .child(div().mt(px(12.)).max_w_full().truncate().text_strong(&style).child(name))
-            .children(self.note.map(|note| div().max_w_full().truncate().text_caption(&style).child(note)))
+            // As high as a line even without a word, because the words may come later.
+            .children(self.note.map(|note| div().h(px(16.)).max_w_full().truncate().text_caption(&style).child(note)))
             .children(focus.ring(radius, &style))
     }
 }

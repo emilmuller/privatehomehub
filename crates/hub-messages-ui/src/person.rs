@@ -1,7 +1,7 @@
 //! Where one person is, for everything in the app that is about them.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, Entity, SharedString, Subscription, Window, div, px};
+use gpui_kit::{Anchor, Context, Entity, Subscription, Window, div, px};
 use hub_client::messenger::Sharing;
 use hub_map_ui::{MapEvent, MapView, Pieces};
 use hub_ui::{ActiveStyle, Button, Icon, StyledText, flyout};
@@ -11,41 +11,26 @@ use crate::{
     chats::Chats,
     how_long::{Done, HowLong, To},
     page::{account_of, direct},
+    places::Places,
     rows::first_name,
     whereabouts::{Somebody, show_on_map},
 };
 
-/// Where somebody is, in as few words as possible, if they share it with whoever is signed in.
-pub fn where_is(person: Uuid, cx: &mut App) -> Option<SharedString> {
-    let chats = Chats::of(cx);
-    let all = Somebody::all(chats.read(cx));
-    let somebody = all.into_iter().find(|somebody| somebody.person == Some(person))?;
-    let words = somebody.words(cx);
-    Some(words.split([',', '·']).next().unwrap_or(&words).trim().to_owned().into())
-}
-
-/// Draws a view again when [`where_is`] may say something else.
-pub fn follow_where_people_are<V: 'static>(cx: &mut Context<V>) {
-    let (chats, pieces) = (Chats::of(cx), Pieces::of(cx));
-    cx.observe(&chats, |_, _, cx| cx.notify()).detach();
-    cx.observe(&pieces, |_, _, cx| cx.notify()).detach();
-}
-
 /// A small map with somebody on it, and what the place is called. Draws nothing while they do not share it.
 pub struct WhereIs {
     person: Uuid,
-    chats: Entity<Chats>,
     map: Entity<MapView>,
     somebody: Option<Somebody>,
-    _changes: [Subscription; 3],
+    _changes: [Subscription; 4],
 }
 
 impl WhereIs {
     pub fn new(person: Uuid, cx: &mut Context<Self>) -> Self {
-        let (chats, pieces) = (Chats::of(cx), Pieces::of(cx));
+        let (chats, places, pieces) = (Chats::of(cx), Places::of(cx), Pieces::of(cx));
         let map = cx.new(|cx| MapView::new(cx).still().rounded(px(16.)));
         let changes = [
             cx.observe(&chats, |this, _, cx| this.arrange(cx)),
+            cx.observe(&places, |this, _, cx| this.arrange(cx)),
             cx.observe(&pieces, |_, _, cx| cx.notify()),
             cx.subscribe(&map, |this, _, event, cx| {
                 if matches!(event, MapEvent::Opened) {
@@ -53,14 +38,17 @@ impl WhereIs {
                 }
             }),
         ];
-        let mut this = Self { person, chats, map, somebody: None, _changes: changes };
+        let mut this = Self { person, map, somebody: None, _changes: changes };
         this.arrange(cx);
         this
     }
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        let all = Somebody::all(self.chats.read(cx));
-        self.somebody = all.into_iter().find(|somebody| somebody.person == Some(self.person));
+        let now = Somebody::all(cx).into_iter().find(|somebody| somebody.person == Some(self.person));
+        if now.is_none() && self.somebody.is_none() {
+            return;
+        }
+        self.somebody = now;
         let marker = self.somebody.as_ref().and_then(Somebody::marker);
         self.map.update(cx, |map, cx| map.set_markers(marker.into_iter().collect(), cx));
         cx.notify();

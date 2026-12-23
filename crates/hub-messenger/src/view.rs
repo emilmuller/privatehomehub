@@ -5,13 +5,17 @@ use std::{
     sync::Arc,
 };
 
-use hub_protocol::chats::{Contact, PublicIdentity};
+use hub_protocol::{
+    ai::ChatAnswer,
+    chats::{Contact, PublicIdentity},
+};
 use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
     content::{Attachment, CallEnd, Content, Event, Item, What},
     core::{ChatRow, Job, Task},
+    growing::Growing,
     identity::Address,
     state::{ChatKind, MemberRole},
     whereabouts::{Shares, Sharing},
@@ -58,6 +62,8 @@ pub struct ChatView {
     /// The person who looks at this comes last.
     pub members: Vec<MemberView>,
     pub messages: Arc<Vec<Message>>,
+    /// What the AI is writing right now. Its message gets the same id.
+    pub growing: Vec<Message>,
     /// How many messages this person has not seen.
     pub unread: usize,
     /// The number of the newest letter this person has seen.
@@ -118,6 +124,8 @@ pub enum Body {
         edited: bool,
         answers: Option<Quote>,
         files: Vec<Attachment>,
+        /// Set for what the AI said, with everything it showed on the way. Its words are in `text`, too.
+        answer: Option<Arc<ChatAnswer>>,
         /// Every emoji with those who chose it.
         reactions: Vec<(String, Vec<Address>)>,
         delivery: Delivery,
@@ -245,6 +253,7 @@ pub(crate) fn chat<'a>(
         gone: row.gone,
         at: messages.last().map_or(row.since, |message| message.at),
         messages: messages.into(),
+        growing: Vec::new(),
     }
 }
 
@@ -313,10 +322,15 @@ impl Folding<'_> {
                     edited: false,
                     answers,
                     files: said.files.clone(),
+                    answer: None,
                     reactions: Vec::new(),
                     delivery,
                 };
                 self.push(id, number, at, from, body);
+            }
+            Content::Reply { answers, reply } => {
+                let answers = answers.and_then(|message| self.quote(message));
+                self.push(id, number, at, from, replied(answers, reply, delivery));
             }
             Content::Edit { message, text: new } => {
                 if let Some(Body::Text { text, edited, .. }) = self.body_of(*message, Some(from)) {
@@ -376,12 +390,46 @@ impl Folding<'_> {
     }
 
     fn quote(&self, message: Uuid) -> Option<Quote> {
-        let original = self.messages.get(*self.places.get(&message)?)?;
-        let text = match &original.body {
-            Body::Text { text, files, .. } if text.is_empty() => files.first()?.name.clone(),
-            Body::Text { text, .. } => text.chars().take(200).collect(),
-            _ => return None,
-        };
-        Some(Quote { message, name: original.name.clone(), text })
+        quote(self.messages.get(*self.places.get(&message)?)?)
     }
+}
+
+fn quote(original: &Message) -> Option<Quote> {
+    let text = match &original.body {
+        Body::Text { text, files, .. } if text.is_empty() => files.first()?.name.clone(),
+        Body::Text { text, .. } => text.chars().take(200).collect(),
+        _ => return None,
+    };
+    Some(Quote { message: original.id, name: original.name.clone(), text })
+}
+
+fn replied(answers: Option<Quote>, reply: &ChatAnswer, delivery: Delivery) -> Body {
+    Body::Text {
+        text: reply.text(),
+        edited: false,
+        answers,
+        files: Vec::new(),
+        answer: Some(Arc::new(reply.clone())),
+        reactions: Vec::new(),
+        delivery,
+    }
+}
+
+/// The same chat with what the AI is writing.
+pub(crate) fn with_growing(chat: &ChatView, growing: Vec<(Uuid, &Growing)>) -> ChatView {
+    let growing = growing.into_iter().map(|(id, one)| {
+        let about = one.answers.and_then(|about| chat.messages.iter().rfind(|message| message.id == about));
+        Message {
+            id,
+            number: None,
+            at: one.since,
+            from: one.from,
+            person: None,
+            name: chat.member(one.from).map(|member| member.name.clone()).unwrap_or_default(),
+            is_mine: false,
+            is_ai: true,
+            body: replied(about.and_then(quote), &one.reply, Delivery::OnItsWay),
+        }
+    });
+    ChatView { growing: growing.collect(), ..chat.clone() }
 }

@@ -6,9 +6,11 @@ use hub_map::{Frame, Spot, World};
 
 pub const FARTHEST: f64 = 1.2;
 pub const CLOSEST: f64 = 18.;
-/// How long it takes to go somewhere else.
 /// How far from the edges of the map everybody is who should be in view.
 const MARGIN: f32 = 65.;
+/// How long it takes to go somewhere else.
+/// How much of the top a line of words takes that lies on a small map.
+pub const LABEL: f32 = 22.;
 const FLIGHT: Duration = Duration::from_millis(520);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -40,7 +42,7 @@ impl Look {
             high = World { x: high.x.max(spot.x), y: high.y.max(spot.y) };
         }
         // For the faces, and for what lies on the edges of the map.
-        let room = |length: f32| f64::from((length - 2. * MARGIN).max(length * 0.45));
+        let room = |length: f32| f64::from((length - 2. * MARGIN).max(length * 0.38));
         let fits = |length: f64, room: f64| if length > 0. { (room / length / 512.).log2() } else { CLOSEST };
         let zoom = fits(high.x - low.x, room(width)).min(fits(high.y - low.y, room(height)));
         let center = World { x: (low.x + high.x) / 2., y: (low.y + high.y) / 2. };
@@ -48,14 +50,14 @@ impl Look {
     }
 
     /// Whether all of these are far enough from the edges. A little less than [`Look::around`] leaves, so that it is
-    /// content with that. `covered` is how much of the left side something else lies on.
-    pub fn sees(&self, spots: &[Spot], size: (f32, f32), covered: f32) -> bool {
+    /// content with that. `covered` is how much on the left and at the top something else lies on.
+    pub fn sees(&self, spots: &[Spot], size: (f32, f32), covered: (f32, f32)) -> bool {
         let frame = self.frame(size, 1.);
         let edge = |length: f32| (length * 0.16).min(MARGIN * 0.7);
-        let (side, top) = (edge(size.0 - covered), edge(size.1));
+        let (side, top) = (edge(size.0 - covered.0), edge(size.1));
         spots.iter().all(|spot| {
             let (x, y) = frame.place(spot.on_map());
-            (covered + side..size.0 - side).contains(&x) && (top..size.1 - top).contains(&y)
+            (covered.0 + side..size.0 - side).contains(&x) && (covered.1 + top..size.1 - top).contains(&y)
         })
     }
 
@@ -154,7 +156,12 @@ mod tests {
         // Otherwise the map would go on looking for a better place forever.
         for size in [SIZE, (300., 170.), (180., 900.), (1080., 700.)] {
             let look = Look::around(&[OSLO, bergen], size, 15.).unwrap().sharp(1.25);
-            assert!(look.sees(&[OSLO, bergen], size, 0.), "{size:?}");
+            assert!(look.sees(&[OSLO, bergen], size, (0., 0.)), "{size:?}");
+        }
+        // Something may lie on the top of a small one.
+        for size in [(312., 176.), (300., 170.)] {
+            let look = Look::around(&[OSLO, bergen], size, 15.).unwrap().sharp(1.25);
+            assert!(look.sees(&[OSLO, bergen], size, (0., LABEL)), "{size:?}");
         }
         assert_eq!(Look::around(&[OSLO], SIZE, 15.).unwrap().zoom, 15.);
         assert!(Look::around(&[], SIZE, 15.).is_none());

@@ -13,7 +13,7 @@ use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use uuid::Uuid;
 
-use crate::{Files, FilesError, Result, Viewer};
+use crate::{Files, FilesError, Result, Viewer, order::sorts};
 
 /// As many as an app gets. Enough to change every time for a day.
 const MOST: usize = 60;
@@ -179,46 +179,22 @@ impl Files {
     async fn mix_for_home(&self, viewer: &Viewer, today: Date) -> Result<Vec<Candidate>> {
         let household = [viewer.audience(Space::Household)];
         let mut found = self.candidates(viewer, &household, HomeShows::Mix, today).await?;
-        found.retain(|it| it.row.fills() && it.row.sharp.is_none_or(|sharp| sharp >= SHARP) && !it.row.is_screenshot());
+        found.retain(|it| {
+            it.row.fills() && it.row.sharp.is_none_or(|sharp| sharp >= SHARP) && !is_screenshot(&it.row.name)
+        });
         found.sort_by(|a, b| b.score.total_cmp(&a.score));
         found.truncate(LOOKED_AT);
 
-        let model = self.0.eyes.kind.name;
-        let blobs: Vec<&[u8]> = found.iter().map(|it| it.row.blob.as_slice()).collect();
-        let vectors: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-            "select source, vector from meanings where source = any($1) and model = $2 and vector <> ''",
-        )
-        .bind(blobs)
-        .bind(model)
-        .fetch_all(&self.0.pool)
-        .await?;
-        let vectors: HashMap<Vec<u8>, Vector> =
-            vectors.into_iter().map(|(source, bytes)| (source, Vector::from_bytes(&bytes))).collect();
-        let notions: Vec<(String, Vec<u8>)> = sqlx::query_as("select words, vector from notions where model = $1")
-            .bind(model)
-            .fetch_all(&self.0.pool)
-            .await?;
-        let notions: HashMap<String, Vector> =
-            notions.into_iter().map(|(words, bytes)| (words, Vector::from_bytes(&bytes))).collect();
-        let closest = |picture: &Vector, words: &[&str]| {
-            let known = words.iter().filter_map(|words| notions.get(*words));
-            known.map(|words| picture.similarity(words)).fold(f32::NEG_INFINITY, f32::max)
-        };
-
+        let taste = self.taste(found.iter().map(|it| it.row.blob.as_slice()).collect()).await?;
         let mut kept: Vec<Candidate> = Vec::new();
         for it in found {
-            let picture = vectors.get(&it.row.blob);
-            if picture.is_some_and(|picture| closest(picture, &NOT_NICE) > closest(picture, &NICE)) {
+            if !taste.is_nice(&it.row.blob) {
                 continue;
             }
             let taken = it.row.taken_at.to_jiff();
             let is_same = |other: &Candidate| {
                 let apart = taken.duration_since(other.row.taken_at.to_jiff()).abs().as_secs();
-                let similarity = match (picture, vectors.get(&other.row.blob)) {
-                    (Some(one), Some(other)) => one.similarity(other),
-                    _ => 0.,
-                };
-                other.row.blob == it.row.blob || apart < 20 || similarity > SAME
+                apart < 20 || taste.is_same(&it.row.blob, &other.row.blob)
             };
             let from_that_day = kept.iter().filter(|other| other.day == it.day).count();
             if from_that_day < FROM_ONE_DAY && !kept.iter().any(is_same) {
@@ -229,6 +205,22 @@ impl Files {
             }
         }
         Ok(kept)
+    }
+
+    /// What the model makes of these pictures.
+    pub(crate) async fn taste(&self, blobs: Vec<&[u8]>) -> Result<Taste> {
+        let model = self.0.eyes.kind.name;
+        let pictures: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+            "select source, vector from meanings where source = any($1) and model = $2 and vector <> ''",
+        )
+        .bind(blobs)
+        .bind(model)
+        .fetch_all(&self.0.pool)
+        .await?;
+        Ok(Taste {
+            pictures: pictures.into_iter().map(|(source, bytes)| (source, Vector::from_bytes(&bytes))).collect(),
+            notions: self.notions().await?,
+        })
     }
 
     async fn candidates(
@@ -250,7 +242,9 @@ impl Files {
              from items i join previews p on p.source = i.blob and p.size = 'small' and p.glimpse is not null
              left join looks l on l.source = i.blob
              where i.audience = any($1) and i.kind = 'photo' and i.trashed_at is null
-               and ($2::uuid is not null or $3::uuid is not null or (i.parent = any(array(select id from out_of_photos))) is not true)
+               and ($2::uuid is not null or $3::uuid is not null
+                    or (i.parent = any(array(select id from out_of_photos))) is not true and i.sort is null
+                       and (i.stack is null or i.stack = i.id))
                and ($2::uuid is null or exists (select from album_items ai where ai.album = $2 and ai.item = i.id))
                and ($3::uuid is null or i.id = $3)
                and not exists (select from never_on_home n where n.user_id = $4 and n.item = i.id)",
@@ -306,6 +300,15 @@ impl Files {
         }
     }
 
+    /// What the model makes of the texts that pictures are compared with.
+    pub(crate) async fn notions(&self) -> Result<HashMap<String, Vector>> {
+        let notions: Vec<(String, Vec<u8>)> = sqlx::query_as("select words, vector from notions where model = $1")
+            .bind(self.0.eyes.kind.name)
+            .fetch_all(&self.0.pool)
+            .await?;
+        Ok(notions.into_iter().map(|(words, bytes)| (words, Vector::from_bytes(&bytes))).collect())
+    }
+
     /// Asks the model once what it makes of the texts above.
     pub(crate) async fn learn_notions(&self, vision: &Vision) -> Result<()> {
         let model = self.0.eyes.kind.name;
@@ -313,7 +316,8 @@ impl Files {
             .bind(model)
             .fetch_all(&self.0.pool)
             .await?;
-        for words in NICE.into_iter().chain(NOT_NICE).filter(|words| !known.iter().any(|known| known == words)) {
+        let all = NICE.into_iter().chain(NOT_NICE).chain(sorts::texts());
+        for words in all.filter(|words| !known.iter().any(|known| known == words)) {
             let vector = vision.text(words).await?.to_bytes();
             sqlx::query("insert into notions (model, words, vector) values ($1, $2, $3) on conflict do nothing")
                 .bind(model)
@@ -326,20 +330,41 @@ impl Files {
     }
 }
 
+/// Which photos people want to look at, and which ones show the same thing. A picture that the model has not seen yet is
+/// nice, and like no other.
+pub(crate) struct Taste {
+    pictures: HashMap<Vec<u8>, Vector>,
+    notions: HashMap<String, Vector>,
+}
+
+impl Taste {
+    pub fn is_nice(&self, blob: &[u8]) -> bool {
+        let Some(picture) = self.pictures.get(blob) else { return true };
+        let closest = |words: &[&str]| {
+            let known = words.iter().filter_map(|words| self.notions.get(*words));
+            known.map(|words| picture.similarity(words)).fold(f32::NEG_INFINITY, f32::max)
+        };
+        closest(&NOT_NICE) <= closest(&NICE)
+    }
+
+    pub fn is_same(&self, one: &[u8], other: &[u8]) -> bool {
+        let similar = |one: &Vector, other: &Vector| one.similarity(other) > SAME;
+        one == other
+            || matches!((self.pictures.get(one), self.pictures.get(other)), (Some(a), Some(b)) if similar(a, b))
+    }
+}
+
+/// Computers and phones say so in the name. The model finds the others.
+pub(crate) fn is_screenshot(name: &str) -> bool {
+    sorts::is_named_screenshot(name) || name.to_lowercase().starts_with("scan")
+}
+
 impl Row {
     /// Wide enough for a window, and large enough to look at.
     fn fills(&self) -> bool {
         let (Some(width), Some(height)) = (self.width, self.height) else { return false };
         let shape = f64::from(width) / f64::from(height.max(1));
         width >= 1000 && (1.25..2.6).contains(&shape)
-    }
-
-    /// Computers and phones say so in the name. The model finds the others.
-    fn is_screenshot(&self) -> bool {
-        let name = self.name.to_lowercase();
-        ["screenshot", "screen shot", "skjermbilde", "schermafbeelding", "bildschirmfoto", "scan"]
-            .iter()
-            .any(|word| name.starts_with(word))
     }
 
     fn beauty(&self) -> f32 {
@@ -365,6 +390,8 @@ impl Candidate {
             height: row.height.map(|n| n as u32),
             taken_at: row.taken_at.to_jiff(),
             glimpse: Some(row.glimpse.into()),
+            moves: false,
+            alike: 0,
         };
         HomePhoto { photo, reason: self.reason }
     }

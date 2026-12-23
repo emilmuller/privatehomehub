@@ -64,6 +64,11 @@ if (Test-Path $server) {
 
 if ($Remove) {
     if (Test-Path $server) { Invoke-Program $server @('start-by-itself', 'off') }
+    # The app, if somebody switched that on in Settings.
+    foreach ($place in 'Run', 'Explorer\StartupApproved\Run') {
+        $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\$place"
+        Remove-ItemProperty $key 'Private Home Hub' -ErrorAction SilentlyContinue
+    }
     Remove-Item $appShortcut, $hubShortcut -ErrorAction SilentlyContinue
     if (Test-Path $programs) { Remove-Item $programs -Recurse }
     Write-Host 'Private Home Hub is gone. Its data is still in' (Join-Path $env:LOCALAPPDATA 'PrivateHomeHub')

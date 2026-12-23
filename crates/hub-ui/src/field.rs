@@ -5,6 +5,7 @@ use gpui_kit::{App, ElementId, Entity, Focusable, SharedString, Window, div, px}
 use crate::{
     ActiveStyle, Icon, StyledText,
     motion::{Late, Warm, blend},
+    smooth,
 };
 
 /// A text field with its label, and a hint or an error under it.
@@ -135,6 +136,19 @@ impl RenderOnce for Field {
                 })
             });
 
+        let words = match (self.error, self.hint) {
+            (Some(error), _) => Some(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .text_caption(&style)
+                    .text_color(c.critical)
+                    .child(Icon::Error.size(px(14.)).mt(px(1.)))
+                    .child(div().flex_1().min_w_0().child(error)),
+            ),
+            (None, hint) => hint.map(|hint| div().text_caption(&style).child(hint)),
+        };
+
         div()
             .flex()
             .flex_col()
@@ -146,19 +160,7 @@ impl RenderOnce for Field {
                 true => div().child(control).late("disabled", |this, t| this.opacity(1. - 0.55 * t)).into_any_element(),
                 false => control.into_any_element(),
             })
-            .map(|this| match (self.error, self.hint) {
-                (Some(error), _) => this.child(
-                    div()
-                        .flex()
-                        .gap(px(6.))
-                        .text_caption(&style)
-                        .text_color(c.critical)
-                        .child(Icon::Error.size(px(14.)).mt(px(1.)))
-                        .child(div().flex_1().min_w_0().child(error)),
-                ),
-                (None, Some(hint)) => this.child(div().text_caption(&style).child(hint)),
-                (None, None) => this,
-            })
+            .child(smooth(("field-words", self.state.entity_id())).in_gap(px(5.)).children(words))
     }
 }
 
@@ -184,7 +186,7 @@ impl RenderOnce for LongField {
         let (rest, lit) = ((c.field, c.field_edge), (c.field_focused, c.accent));
         let text = Textarea::new(&self.state)
             .appearance(false)
-            .h(px(76.))
+            .h(px(90.))
             .px(px(0.))
             .py(px(0.))
             .text_size(style.metrics.body)
@@ -196,7 +198,8 @@ impl RenderOnce for LongField {
             .w_full()
             .gap(px(5.))
             .when(!self.label.is_empty(), |this| this.child(div().text_label(&style).child(self.label)))
-            .child(div().px(px(10.)).py(px(7.)).rounded(style.metrics.control_radius).border_1().child(text).warm(
+            // The text has room of its own around it.
+            .child(div().rounded(style.metrics.control_radius).border_1().child(text).warm(
                 &id,
                 focused,
                 move |this, t| this.bg(blend(rest.0, lit.0, t)).border_color(blend(rest.1, lit.1, t)),

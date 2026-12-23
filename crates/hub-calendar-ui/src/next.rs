@@ -13,7 +13,8 @@ use crate::{CALENDAR, TOPICS, layout, open_event, tint::Tint, words};
 
 /// What is on now or comes next. Things that take whole days only count if there is nothing else.
 pub fn next(occurrences: &[Occurrence], now: Timestamp) -> Option<&Occurrence> {
-    let ahead = occurrences.iter().filter(|o| o.status != EventStatus::Cancelled && o.ends_at > now);
+    let ahead =
+        occurrences.iter().filter(|o| o.look.is_happening() && o.status != EventStatus::Cancelled && o.ends_at > now);
     ahead.min_by_key(|o| (layout::is_bar(o), o.starts_at))
 }
 

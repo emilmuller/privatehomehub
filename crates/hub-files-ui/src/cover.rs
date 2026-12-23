@@ -58,6 +58,13 @@ fn layers(
     let mut layers = Vec::new();
     // From the best to the blur. What is hidden behind something solid is left out.
     pictures.update(cx, |pictures, cx| {
+        if let Some((image, share)) = pictures.moving(id) {
+            layers.push((image, share));
+            if share == 1.0 {
+                return;
+            }
+            window.request_animation_frame();
+        }
         for size in sizes {
             if let Some(picture) = pictures.get(id, *size, cx) {
                 let share = picture.since.elapsed().as_secs_f32() / FADE;
