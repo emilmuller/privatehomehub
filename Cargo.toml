@@ -32,7 +32,9 @@ hub-vault = { path = "crates/hub-vault" }
 hub-icons = { path = "crates/hub-icons" }
 hub-emoji = { path = "crates/hub-emoji" }
 hub-home = { path = "crates/hub-home" }
+hub-away = { path = "crates/hub-away" }
 hub-bridge = { path = "crates/hub-bridge" }
+hub-reach = { path = "crates/hub-reach" }
 hub-homes = { path = "crates/hub-homes" }
 hub-homes-ui = { path = "crates/hub-homes-ui" }
 hub-blobs = { path = "crates/hub-blobs" }

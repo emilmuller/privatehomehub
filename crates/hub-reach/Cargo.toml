@@ -1,0 +1,18 @@
+[package]
+name = "hub-reach"
+description = "An endpoint that can be found from anywhere, for hubs and for devices"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hub-protocol.workspace = true
+iroh.workspace = true
+rustls.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+tracing.workspace = true
+
+[lints]
+workspace = true

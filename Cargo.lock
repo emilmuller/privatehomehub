@@ -6202,6 +6202,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-away"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "hub-protocol",
+ "hub-reach",
+ "iroh",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "hub-backup"
 version = "0.1.0"
 dependencies = [
@@ -6262,6 +6276,7 @@ dependencies = [
  "bytes",
  "futures",
  "hub-protocol",
+ "hub-reach",
  "hub-tls",
  "hyper",
  "hyper-util",
@@ -7070,6 +7085,18 @@ dependencies = [
  "unicode-normalization",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "hub-reach"
+version = "0.1.0"
+dependencies = [
+ "hub-protocol",
+ "iroh",
+ "rustls",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
