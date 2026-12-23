@@ -311,6 +311,21 @@ async fn devices_come_and_go() {
     };
     anna.sees("that she wrote it herself", mine).await;
 
+    // All of them are switched off, and what Emil writes meanwhile is on a new one at once.
+    let (off, laptop) = (anna.close().await, laptop.close().await);
+    emil.chats.say(chat, "Is anybody there?").unwrap();
+    emil.sees("it on its way", |view| {
+        let last = view.chat(chat)?.messages.last()?.clone();
+        (last.is_mine && last.number.is_some()).then_some(())
+    })
+    .await;
+    let borrowed = Person::open(&another_device(&hub, "anna", "battery staple").await, folder.path()).await;
+    borrowed.reads(chat, "Is anybody there?").await;
+    borrowed.session.sign_out().await.unwrap();
+    let anna = Person::open(&off, folder.path()).await;
+    let laptop = Person::open(&laptop, folder.path()).await;
+    anna.reads(chat, "Is anybody there?").await;
+
     // Closed for a while, and written to meanwhile. Writing works before there is a connection.
     let session = anna.close().await;
     emil.chats.say(chat, "While you were away").unwrap();
@@ -593,6 +608,12 @@ async fn sharing_where_somebody_is() {
     let mut people = vec![emil.account, anna.account, leo.account];
     (seen_by.sort(), people.sort());
     assert_eq!(seen_by, people);
+
+    // A device that Anna signs in on later knows of it, and does not wait for a new position.
+    let laptop = Person::open(&another_device(&hub, "anna", "battery staple").await, folder.path()).await;
+    laptop.sees_share(chat, share, |sharing| sharing.can_see).await;
+    laptop.sees_at(share, 2.).await;
+    laptop.session.sign_out().await.unwrap();
 
     // Nobody but Emil can change it.
     assert!(anna.chats.stop_sharing_location(chat, share).is_err());

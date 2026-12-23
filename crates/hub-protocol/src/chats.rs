@@ -118,7 +118,7 @@ pub struct NewLetter {
     pub data: Bytes,
     /// Set if the letter changes the group.
     pub change: Option<Change>,
-    /// The same message for members who have no device in the chat at the moment.
+    /// The same message for the people in the chat, for devices that they do not have yet.
     pub copy: Option<Sealed>,
 }
 
@@ -147,7 +147,7 @@ pub struct Archived {
     pub number: i64,
     pub at: Timestamp,
     pub data: Bytes,
-    /// Set for a copy that somebody sent while this person had no device in the chat.
+    /// Set for a copy from whoever wrote the message. None of this person's devices has seen it yet.
     pub key: Option<Bytes>,
 }
 

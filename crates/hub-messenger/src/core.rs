@@ -13,6 +13,7 @@ use hub_protocol::{Bytes, chats::*};
 use jiff::{SignedDuration, Timestamp};
 use openmls_traits::OpenMlsProvider;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
@@ -564,7 +565,7 @@ impl Core {
         }
         match self.device.open(chat, letter.data.as_ref(), &[]) {
             Ok(Opened::Message { from, device, data }) if device == letter.device => {
-                let content = serde_json::from_slice(&data).unwrap_or(Content::Unknown);
+                let content = serde_json::from_slice(&data).unwrap_or(Content::Unknown(Value::Null));
                 if content == Content::Leave {
                     self.row_mut(chat)?.leaving.push(from);
                 }
@@ -826,7 +827,11 @@ impl Core {
             .map(|(number, job)| (*number, job.clone()))
     }
 
-    /// Seals a message, and a copy for everybody who has no device in the chat.
+    /// Seals a message, and a copy for each person.
+    ///
+    /// Only the devices that are in the chat now can open the message itself. When they are switched off, broken or lost,
+    /// a new device of the same person reads the copy. The hub drops it as soon as one of their devices has put the
+    /// message into the archive, which is sealed for the same person.
     pub fn seal(&mut self, number: u64) -> Result<NewLetter, Error> {
         let job = self.jobs.get(&number).ok_or(Error::NotInChat)?.clone();
         if let Some(sealed) = job.sealed {
@@ -841,9 +846,10 @@ impl Core {
             hub.and_then(|hub| hub.members.iter().find(|member| member.account == address.account))
                 .is_some_and(|member| !member.devices.is_empty())
         };
-        let without: Vec<&Member> =
-            row.state.members.iter().filter(|member| member.address != me && !has_device(member.address)).collect();
-        let copy = if without.is_empty() {
+        let needs_copy =
+            |member: &&Member| member.address != me && (member.role != MemberRole::Ai || !has_device(member.address));
+        let others: Vec<&Member> = row.state.members.iter().filter(needs_copy).collect();
+        let copy = if others.is_empty() {
             None
         } else {
             let copy = SignedCopy {
@@ -853,7 +859,7 @@ impl Core {
                 content: content.clone().into(),
             };
             let copy = serde_json::to_vec(&copy).expect("plain data");
-            Some(envelope::seal(self.device.provider.crypto(), Purpose::Copy, job.chat, without, &copy)?)
+            Some(envelope::seal(self.device.provider.crypto(), Purpose::Copy, job.chat, others, &copy)?)
         };
         let epoch = self.device.epoch(job.chat)?;
         let data = self.device.seal(job.chat, &content)?.into();
@@ -972,7 +978,7 @@ impl Core {
         if !is_signed_by(crypto, identity, &copy.certificate, key, &message, copy.signature.as_ref()) {
             return Err(Error::Forged("a copy with a wrong signature"));
         }
-        let content = serde_json::from_slice(copy.content.as_ref()).unwrap_or(Content::Unknown);
+        let content = serde_json::from_slice(copy.content.as_ref()).unwrap_or(Content::Unknown(Value::Null));
         Ok(Item { chat: *chat, letter: *letter, number: *number, at: *at, from, what: What::Said(content) })
     }
 }

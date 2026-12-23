@@ -158,7 +158,7 @@ fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
             let person = call(changed, name);
             capital(&format!("{person} {} here with new keys, after choosing a new password", is(&person)))
         }
-        Event::Unknown => return None,
+        Event::Unknown(_) => return None,
     })
 }
 

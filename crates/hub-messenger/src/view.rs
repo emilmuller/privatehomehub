@@ -258,7 +258,7 @@ fn messages<'a>(
                     all.push(item.letter, Some(item.number), item.at, item.from, Body::Event(event.clone()));
                 }
             }
-            What::Unreadable => {
+            What::Unreadable | What::Unknown(_) => {
                 all.push(item.letter, Some(item.number), item.at, item.from, Body::Unreadable);
             }
         }
@@ -341,7 +341,7 @@ impl Folding<'_> {
             | Content::LocationForAi { .. }
             | Content::LocationEnds { .. }
             | Content::Leave => {}
-            Content::Unknown => self.push(id, number, at, from, Body::Unreadable),
+            Content::Unknown(_) => self.push(id, number, at, from, Body::Unreadable),
         }
     }
 
