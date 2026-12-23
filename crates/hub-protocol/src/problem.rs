@@ -31,6 +31,8 @@ pub enum ProblemCode {
     BadRequest,
     /// It could not be done, and `title` says why in words for people.
     Refused,
+    /// It needs another home whose hub does not answer at the moment. Later it may work.
+    Away,
     #[serde(other)]
     Internal,
 }

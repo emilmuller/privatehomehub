@@ -13,6 +13,7 @@ fn problem(error: MessagesError) -> PostError {
     match error {
         MessagesError::NotFound => PostError::NotFound,
         MessagesError::Conflict => PostError::Conflict,
+        MessagesError::Away => PostError::Away,
         MessagesError::BadRequest(why) => PostError::Refused(why.into()),
         other => PostError::Unreachable(other.to_string()),
     }
@@ -24,7 +25,7 @@ impl Post for InHouse {
     }
 
     async fn set_identity(&self, identity: &PublicIdentity) -> Result<(), PostError> {
-        self.messages.set_identity(self.me.account, identity, true).await.map_err(problem)
+        self.messages.set_identity(self.me.address.account, identity, true).await.map_err(problem)
     }
 
     async fn chats(&self) -> Result<Vec<Chat>, PostError> {

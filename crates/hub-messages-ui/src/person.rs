@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, Context, Entity, Subscription, Window, div, px};
-use hub_client::messenger::Sharing;
+use hub_client::messenger::{Address, Sharing};
 use hub_map_ui::{MapEvent, MapView, Pieces};
 use hub_ui::{ActiveStyle, Button, Icon, StyledText, flyout};
 use uuid::Uuid;
@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::{
     chats::Chats,
     how_long::{Done, HowLong, To},
-    page::{account_of, direct},
+    page::{address_of, direct},
     places::Places,
     rows::first_name,
     whereabouts::{Somebody, show_on_map},
@@ -34,7 +34,7 @@ impl WhereIs {
             cx.observe(&pieces, |_, _, cx| cx.notify()),
             cx.subscribe(&map, |this, _, event, cx| {
                 if matches!(event, MapEvent::Opened) {
-                    show_on_map(this.somebody.as_ref().map(|somebody| somebody.account), cx);
+                    show_on_map(this.somebody.as_ref().map(|somebody| somebody.address), cx);
                 }
             }),
         ];
@@ -95,12 +95,12 @@ impl ShareWith {
         Self { person, chats, asks: None, _changes: changes }
     }
 
-    fn ask(&mut self, account: Uuid, is_open: bool, cx: &mut Context<Self>) {
+    fn ask(&mut self, address: Address, is_open: bool, cx: &mut Context<Self>) {
         let chats = self.chats.clone();
-        let contact = chats.read(cx).view().contacts.iter().find(|contact| contact.account == account);
+        let contact = chats.read(cx).view().contacts.iter().find(|contact| contact.address == address);
         let name = contact.map(|contact| first_name(&contact.name).to_owned()).unwrap_or_default().into();
         self.asks = is_open.then(|| {
-            let asks = cx.new(|cx| HowLong::new(To::One { account, name }, None, chats, cx));
+            let asks = cx.new(|cx| HowLong::new(To::One { address, name }, None, chats, cx));
             cx.subscribe(&asks, |this, _, Done, cx| {
                 this.asks = None;
                 cx.notify();
@@ -114,9 +114,9 @@ impl ShareWith {
 
 impl Render for ShareWith {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(account) = account_of(self.person, cx) else { return div() };
+        let Some(address) = address_of(self.person, cx) else { return div() };
         let chats = self.chats.read(cx);
-        let chat = direct(chats, account);
+        let chat = direct(chats, address);
         let shared: Vec<Sharing> =
             chats.shared_by_me().into_iter().filter(|sharing| Some(sharing.chat) == chat).collect();
         if !shared.is_empty() {
@@ -130,7 +130,7 @@ impl Render for ShareWith {
         div().child(
             flyout("share-where-flyout", button, Anchor::TopLeft, move |_, _| div().children(asks.clone()), cx)
                 .open(self.asks.is_some())
-                .on_open_change(cx.listener(move |this, is_open: &bool, _, cx| this.ask(account, *is_open, cx))),
+                .on_open_change(cx.listener(move |this, is_open: &bool, _, cx| this.ask(address, *is_open, cx))),
         )
     }
 }

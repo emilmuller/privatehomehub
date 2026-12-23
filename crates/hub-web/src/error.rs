@@ -30,6 +30,7 @@ impl ApiError {
             ProblemCode::NotAllowed => StatusCode::FORBIDDEN,
             ProblemCode::NotFound => StatusCode::NOT_FOUND,
             ProblemCode::Refused => StatusCode::UNPROCESSABLE_ENTITY,
+            ProblemCode::Away => StatusCode::SERVICE_UNAVAILABLE,
             ProblemCode::BadRequest => StatusCode::BAD_REQUEST,
             ProblemCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };

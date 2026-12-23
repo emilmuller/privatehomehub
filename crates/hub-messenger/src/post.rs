@@ -8,6 +8,9 @@ pub enum PostError {
     /// The chat has changed. Catch up and try again.
     #[error("the chat has changed")]
     Conflict,
+    /// The chat is kept in another home, and nobody answers there. It works again once the hub says that chats changed.
+    #[error("the other home is away")]
+    Away,
     #[error("the chat is gone")]
     NotFound,
     /// This device is not signed in any more.

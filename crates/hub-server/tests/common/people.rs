@@ -1,0 +1,103 @@
+//! People with an app that is open, for tests of chats.
+
+use std::{path::Path, time::Duration};
+
+use hub_client::{
+    Chats, Session,
+    messenger::{Address, Body, ChatView, Position, Sharing, View},
+    protocol::chats::Contact,
+};
+use uuid::Uuid;
+
+/// Somebody with an app that is open.
+pub struct Person {
+    pub session: Session,
+    pub chats: Chats,
+    pub address: Address,
+    pub app: tokio::task::JoinHandle<()>,
+}
+
+impl Person {
+    pub async fn open(session: &Session, folder: &Path) -> Self {
+        let chats = session.chats(folder).await.unwrap();
+        let address = chats.me();
+        let (session, chats) = (session.clone(), chats);
+        let app = tokio::spawn({
+            let (session, chats) = (session.clone(), chats.clone());
+            async move { session.keep_up(&chats).await }
+        });
+        Self { session, chats, address, app }
+    }
+
+    /// Closes the app. What it remembers stays in its file.
+    pub async fn close(self) -> Session {
+        self.app.abort();
+        let _ = self.app.await;
+        self.session
+    }
+
+    pub async fn sees<T>(&self, what: &str, look: impl Fn(&View) -> Option<T>) -> T {
+        let mut view = self.chats.view();
+        let found = async {
+            loop {
+                if let Some(found) = look(&view.borrow_and_update()) {
+                    return found;
+                }
+                view.changed().await.unwrap();
+            }
+        };
+        match tokio::time::timeout(Duration::from_secs(20), found).await {
+            Ok(found) => found,
+            Err(_) => panic!("never saw {what}: {:#?}", self.chats.view().borrow().chats),
+        }
+    }
+
+    pub async fn reads(&self, chat: Uuid, text: &str) {
+        self.sees(text, |view| texts(view.chat(chat)?).contains(&text.to_owned()).then_some(())).await;
+    }
+
+    /// Until everybody else can be written to.
+    pub async fn knows(&self, people: usize) {
+        self.sees("the others", |view| {
+            let there = |contact: &&Contact| contact.identity.is_some() && !contact.is_ai();
+            (view.contacts.iter().filter(there).count() >= people).then_some(())
+        })
+        .await;
+    }
+}
+
+impl Person {
+    /// Until this person sees that somebody is there.
+    pub async fn sees_at(&self, share: Uuid, latitude: f64) -> Position {
+        let mut positions = self.chats.positions();
+        let is_there = |all: &std::collections::HashMap<Uuid, Position>| {
+            all.get(&share).is_some_and(|position| position.latitude == latitude)
+        };
+        let found = tokio::time::timeout(Duration::from_secs(20), positions.wait_for(is_there)).await;
+        found.unwrap_or_else(|_| panic!("never saw anybody at {latitude}")).unwrap()[&share]
+    }
+
+    pub fn position(&self, share: Uuid) -> Option<Position> {
+        self.chats.positions().borrow().get(&share).copied()
+    }
+
+    pub async fn sees_share(&self, chat: Uuid, share: Uuid, look: impl Fn(&Sharing) -> bool) {
+        self.sees("the share", |view| shares(view.chat(chat)?).into_iter().find(|it| it.id == share && look(it))).await;
+    }
+}
+
+pub fn shares(chat: &ChatView) -> Vec<Sharing> {
+    let shares = chat.messages.iter().filter_map(|message| match &message.body {
+        Body::Location { sharing, .. } => Some(sharing.clone()),
+        _ => None,
+    });
+    shares.collect()
+}
+
+pub fn texts(chat: &ChatView) -> Vec<String> {
+    let texts = chat.messages.iter().filter_map(|message| match &message.body {
+        Body::Text { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    texts.collect()
+}

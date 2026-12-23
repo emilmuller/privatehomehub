@@ -45,8 +45,10 @@ impl Chats for SharedChats {
     fn neighbours(&self) -> Vec<Neighbour> {
         let Some(ai) = self.0.upgrade() else { return Vec::new() };
         let view = ai.messenger.view().borrow().clone();
-        let known = view.contacts.iter().filter_map(|contact| {
-            Some(Neighbour { account: contact.account, person: contact.person?, name: contact.name.clone() })
+        let home = ai.messenger.me().home;
+        let known = view.contacts.iter().filter(|contact| contact.address.home == home);
+        let known = known.filter_map(|contact| {
+            Some(Neighbour { account: contact.address.account, person: contact.person?, name: contact.name.clone() })
         });
         known.collect()
     }

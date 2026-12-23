@@ -81,8 +81,8 @@ pub struct ForAi {
     share: Uuid,
     pub position: Position,
     pub until: Option<Timestamp>,
-    /// The accounts that can see it as well.
-    pub seen_by: Vec<Uuid>,
+    /// Those who can see it as well.
+    pub seen_by: Vec<Address>,
 }
 
 /// A share as it is now, after everything that was said about it.
@@ -99,8 +99,8 @@ pub struct Sharing {
     pub until: Option<Timestamp>,
     /// Before its time was up, or because this person or whoever looks is not in the chat any more.
     pub stopped: bool,
-    /// The accounts that can see the positions.
-    pub seen_by: Vec<Uuid>,
+    /// Those who can see the positions.
+    pub seen_by: Vec<Address>,
     /// Whether whoever looks is one of them.
     pub can_see: bool,
     /// Whether the AI of the home knows it too, to help those who can see it.
@@ -173,7 +173,7 @@ impl Following {
     }
 
     fn known(&self, (id, since, from): (Uuid, Timestamp, Address), share: &Share) -> Known {
-        let seen_by: Vec<Uuid> = share.key.keys.iter().map(|key| key.account).collect();
+        let seen_by: Vec<Address> = share.key.keys.iter().map(|key| key.address).collect();
         let sharing = Sharing {
             id,
             chat: self.chat,
@@ -183,7 +183,7 @@ impl Following {
             since,
             until: share.until,
             stopped: false,
-            can_see: seen_by.contains(&self.me.account),
+            can_see: seen_by.contains(&self.me),
             seen_by,
             with_ai: share.with_ai,
         };
@@ -225,7 +225,7 @@ pub(crate) fn open_for_ai(
     share: Uuid,
     sealed: &Sealed,
 ) -> Result<ForAi, Error> {
-    let mine = sealed.keys.iter().find(|key| key.account == ai.address.account).ok_or(Error::NotInChat)?;
+    let mine = sealed.keys.iter().find(|key| key.address == ai.address).ok_or(Error::NotInChat)?;
     let opened = envelope::open(crypto, Purpose::ForAi, chat, ai, &sealed.data, &mine.key)?;
     let opened: ForAi = serde_json::from_slice(&opened).map_err(|_| Error::Forged("a position that makes no sense"))?;
     if opened.share != share || !opened.position.is_on_earth() {
@@ -328,7 +328,7 @@ fn open_key(
     share: Uuid,
     sealed: &Sealed,
 ) -> Result<Locker, Error> {
-    let mine = sealed.keys.iter().find(|key| key.account == me.address.account).ok_or(Error::NotInChat)?;
+    let mine = sealed.keys.iter().find(|key| key.address == me.address).ok_or(Error::NotInChat)?;
     let opened = Zeroizing::new(envelope::open(crypto, Purpose::Position, chat, me, &sealed.data, &mine.key)?);
     let key = opened.strip_prefix(share.as_bytes()).ok_or(Error::Forged("the key of another share"))?;
     let key = Zeroizing::new(<[u8; 32]>::try_from(key).map_err(|_| Error::Forged("a key of the wrong size"))?);

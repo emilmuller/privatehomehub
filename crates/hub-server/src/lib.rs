@@ -179,10 +179,22 @@ impl Hub {
             providers: calendar_providers.clone(),
             agents: agents.clone(),
         }));
+        let homes = Homes::open(
+            databases.homes.clone(),
+            databases.vault.clone(),
+            databases.home.clone(),
+            live.clone(),
+            secrets.identity()?,
+            secrets.bridge()?,
+            config.how_far(address.port()),
+        )
+        .await?;
         let messages = Messages::open(
             databases.messages.clone(),
             databases.vault.clone(),
             databases.home.clone(),
+            homes.clone(),
+            identity.key(),
             live.clone(),
             hub_messages::Files { store: files.store().clone(), key: secrets.chat_files_key()? },
         )
@@ -225,16 +237,6 @@ impl Hub {
             letter_reader(agents.clone()),
         );
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
-        let homes = Homes::open(
-            databases.homes.clone(),
-            databases.vault.clone(),
-            databases.home.clone(),
-            live.clone(),
-            secrets.identity()?,
-            secrets.bridge()?,
-            config.how_far(address.port()),
-        )
-        .await?;
         let readers = readers(&databases).await?;
         if let Err(error) = hub_screens::move_in(&databases.home).await {
             tracing::warn!(%error, "the home begins without its list of chores");

@@ -1,14 +1,38 @@
 //! Who a chat is with, as a picture.
 
+use std::collections::BTreeSet;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, div, linear_color_stop, linear_gradient, px};
 use hub_app::HomeAssistant;
-use hub_client::messenger::{ChatKind, ChatView, MemberRole, MemberView};
+use hub_client::messenger::{ChatKind, ChatView, MemberRole, MemberView, Reach};
 use hub_ui::{ActiveStyle, Avatar, StyledText, colors_of};
 
 /// Everybody but the one who looks and the AI.
 pub fn others(chat: &ChatView) -> impl Iterator<Item = &MemberView> {
     chat.members.iter().filter(|member| !member.is_me && member.role != MemberRole::Ai)
+}
+
+/// Whose home the hub cannot reach any more, if nobody else is left to talk to.
+pub fn cut_off(chat: &ChatView) -> Option<&MemberView> {
+    let mut others = others(chat).peekable();
+    let first = *others.peek()?;
+    others.all(|member| member.reach == Reach::Cut).then_some(first)
+}
+
+/// What to know about homes that do not answer, in a few words.
+pub fn silence(chat: &ChatView) -> Option<String> {
+    if let Some(home) = &chat.waits_for {
+        return Some(format!("No contact with {home} right now. What you write waits here."));
+    }
+    let away = others(chat).filter(|member| member.reach == Reach::Away).filter_map(|member| member.home.as_deref());
+    let away: Vec<&str> = away.collect::<BTreeSet<_>>().into_iter().collect();
+    let homes = match away.as_slice() {
+        [] => return None,
+        [home] => (*home).to_owned(),
+        [homes @ .., last] => format!("{} and {last}", homes.join(", ")),
+    };
+    Some(format!("No contact with {homes} right now. They get it later."))
 }
 
 /// The other person, or the emoji of a group, or a few of those in it.

@@ -14,7 +14,7 @@ impl Messages {
     pub async fn old_chats(&self, me: Sender) -> Result<Vec<OldChatCover>> {
         let rows: Vec<(Uuid, i64, Vec<u8>)> =
             sqlx::query_as("select id, version, cover from old_chats where account = $1 and cover is not null")
-                .bind(me.account)
+                .bind(me.address.account)
                 .fetch_all(&self.0.pool)
                 .await?;
         Ok(rows.into_iter().map(|(id, version, data)| OldChatCover { id, version, data: data.into() }).collect())
@@ -24,7 +24,7 @@ impl Messages {
     pub async fn begin_old_chat(&self, me: Sender, chat: Uuid) -> Result<()> {
         sqlx::query("insert into old_chats (id, account) values ($1, $2) on conflict do nothing")
             .bind(chat)
-            .bind(me.account)
+            .bind(me.address.account)
             .execute(&self.0.pool)
             .await?;
         self.require_old_chat(me, chat).await
@@ -32,7 +32,7 @@ impl Messages {
 
     pub(crate) async fn has_old_chat(&self, me: Sender, chat: Uuid) -> Result<bool> {
         let found = sqlx::query_scalar("select exists (select from old_chats where id = $1 and account = $2)");
-        Ok(found.bind(chat).bind(me.account).fetch_one(&self.0.pool).await?)
+        Ok(found.bind(chat).bind(me.address.account).fetch_one(&self.0.pool).await?)
     }
 
     async fn require_old_chat(&self, me: Sender, chat: Uuid) -> Result<()> {
@@ -56,7 +56,7 @@ impl Messages {
              where c.id = $1 and c.account = $2 and p.id = $3",
         )
         .bind(chat)
-        .bind(me.account)
+        .bind(me.address.account)
         .bind(page)
         .fetch_optional(&self.0.pool)
         .await?;
@@ -71,7 +71,7 @@ impl Messages {
             "update old_chats set cover = $3, version = version + 1 where id = $1 and account = $2 and version = $4",
         )
         .bind(chat)
-        .bind(me.account)
+        .bind(me.address.account)
         .bind(&new.data.0)
         .bind(new.version)
         .execute(&mut *tx)
@@ -85,7 +85,7 @@ impl Messages {
             .fetch_one(&mut *tx)
             .await?;
         if there != new.pages.len() as i64 {
-            return Err(MessagesError::BadRequest("A page of this chat has not arrived"));
+            return Err(MessagesError::bad("A page of this chat has not arrived"));
         }
         sqlx::query("delete from old_pages where chat = $1 and id <> all($2)")
             .bind(chat)
@@ -96,7 +96,7 @@ impl Messages {
         if let Some(files) = &new.files {
             self.drop_files_except(chat, files).await?;
         }
-        self.0.live.tell(To::User(me.account), OLD_CHATS);
+        self.0.live.tell(To::User(me.address.account), OLD_CHATS);
         Ok(())
     }
 
@@ -105,10 +105,10 @@ impl Messages {
         self.drop_files_except(chat, &[]).await?;
         sqlx::query("delete from old_chats where id = $1 and account = $2")
             .bind(chat)
-            .bind(me.account)
+            .bind(me.address.account)
             .execute(&self.0.pool)
             .await?;
-        self.0.live.tell(To::User(me.account), OLD_CHATS);
+        self.0.live.tell(To::User(me.address.account), OLD_CHATS);
         Ok(())
     }
 }

@@ -6,12 +6,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, FontWeight, Role, SharedString, div, px};
 use hub_app::HomeAssistant;
 use hub_chat_ui::bubble::Side;
-use hub_client::messenger::{Body, ChatView, MemberRole, Message, Sharing};
+use hub_client::messenger::{Address, Body, ChatView, MemberRole, Message, Sharing};
 use hub_map_ui::{LABEL, MapEvent, MapView};
 use hub_position::Problem;
 use hub_ui::{ActiveStyle, Button, Icon, Light, Link, Picked, flyout, menu, on_photo};
 use jiff::{Timestamp, ZonedDateTime};
-use uuid::Uuid;
 
 use super::{Conversation, number};
 use crate::{
@@ -53,10 +52,10 @@ impl Conversation {
             let map = self.maps.entry(sharing.id).or_insert_with(|| {
                 let map = cx.new(|cx| MapView::new(cx).still().rounded(px(11.)));
                 map.update(cx, |map, _| map.set_covered(0., LABEL));
-                let account = sharing.from.account;
+                let from = sharing.from;
                 cx.subscribe(&map, move |_, _, event, cx| {
                     if matches!(event, MapEvent::Opened) {
-                        show_on_map(Some(account), cx);
+                        show_on_map(Some(from), cx);
                     }
                 })
                 .detach();
@@ -238,7 +237,7 @@ impl Conversation {
             (false, ai) => format!("Tell {ai} too"),
         };
         let mut options = vec![Picked::from(ai).icon(Icon::Named("assistant"))];
-        let late: Vec<(Uuid, String)> =
+        let late: Vec<(Address, String)> =
             self.chat.as_ref().filter(|_| sharing.is_from_here).map_or_else(Vec::new, |chat| late(chat, sharing));
         for (_, name) in &late {
             options.push(Picked::from(format!("Let {name} see it too")).icon(Icon::PersonAdd));
@@ -250,7 +249,7 @@ impl Conversation {
             Anchor::TopRight,
             options,
             move |picked, _, cx| match picked.checked_sub(1).and_then(|index| late.get(index)) {
-                Some((account, _)) => chats.read(cx).share_location_with(&sharing, &[*account]),
+                Some((who, _)) => chats.read(cx).share_location_with(&sharing, &[*who]),
                 None => chats.read(cx).share_location_with_ai(&sharing, !sharing.with_ai),
             },
         );
@@ -261,8 +260,8 @@ impl Conversation {
 }
 
 /// Those who came into the chat after somebody began to share.
-fn late(chat: &Arc<ChatView>, sharing: &Sharing) -> Vec<(Uuid, String)> {
+fn late(chat: &Arc<ChatView>, sharing: &Sharing) -> Vec<(Address, String)> {
     let people = chat.members.iter().filter(|member| member.role != MemberRole::Ai);
-    let people = people.filter(|member| !sharing.seen_by.contains(&member.address.account));
-    people.map(|member| (member.address.account, first_name(&member.name).to_owned())).collect()
+    let people = people.filter(|member| !sharing.seen_by.contains(&member.address));
+    people.map(|member| (member.address, first_name(&member.name).to_owned())).collect()
 }

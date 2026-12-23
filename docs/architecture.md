@@ -480,7 +480,16 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 **A group without an admin** goes to whoever has been in it for the longest time. Every device works that out by itself and refuses any other choice.
 
-**Later.** An `Address` names a home and an account, and so do the certificates of devices, so people of other homes can become members once hubs can pass letters to each other: one hub gives the order, the others fetch. 
+**Chats across homes.** An `Address` names a home and an account, everywhere: in the group, in the certificates of devices, in signals. One hub keeps each chat (the keeper) and gives its letters their order. A group is kept where it was started, a chat of two where the hub key is smaller, so both ends come to the same answer without asking. The id of a chat is a hash of its keeper and a seed, so no other hub can claim it.
+
+- Apps only talk to their own hub. The hub of a guest has a mirror of the chat, passes on what its people write, and fetches what is new (`between.rs`). A visit says what a hub has already and gets the rest, so it can be repeated at any time, and nobody has to remember what got lost.
+- The keeper cannot read or forge anything, like every hub. It could hold letters back, but not change them.
+- What only matters now (somebody writes, positions, signals) goes past the database (`now.rs`) and is dropped after five seconds.
+- A file is stored by the hub of whoever sent it. The others fetch it in the background, and pass it through if somebody wants it sooner. So every home has its own copy, still sealed.
+- Another home can only bring somebody into a chat if that person can be found by it, is in the chat already, or was brought by somebody of their own home.
+- While the keeper is away, nothing can be sent in its chats. It waits on the device and goes out by itself. While a guest is away, everything goes on without it, and it catches up.
+- When a connection ends, the people of that home stop getting anything, and lose their mirror of the chats that were kept elsewhere. What their devices have already stays with them, as with every messenger.
+- The AI of a home does not take part by itself when people of other homes are there, because it runs on a computer that is not theirs. With such people in the chat it also has no access to what the home knows.
 
 What the AI says in a chat grows in front of everybody. Until it is finished it travels as signals: each one has all of it so far, replaces the one before on the hub, and is only believed from the member who is the AI. The finished letter has the same id and takes its place, so nothing moves. The answer has its words, the names of its steps, what it shows and which model it was. What went into a step and came out stays on the hub of the AI, and only those members of that home get it who were in the chat from the start. One view (`Transcript` in `hub-chat-ui`) draws answers in both kinds of chats.
 

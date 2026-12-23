@@ -81,10 +81,11 @@ impl ChatAi {
     ) -> anyhow::Result<Self> {
         let account = account_of(&key);
         let device = device_in(folder)?;
-        let post = InHouse { messages: messages.clone(), me: Sender { account, device } };
-        let file = folder.join(format!("{device}.chats"));
-        let messenger = Messenger::open(post, &file, Address { home, account }, device, &key)
-            .context("the AI's chats cannot be opened")?;
+        let address = Address { home, account };
+        let post = InHouse { messages: messages.clone(), me: Sender { address, device } };
+        let file = folder.join(format!("{device}.letters"));
+        let messenger =
+            Messenger::open(post, &file, address, device, &key).context("the AI's chats cannot be opened")?;
         let rooms = messages.ai_rooms().await?.into_iter().map(|room| (room.chat, room)).collect();
         let (busy, turns, rooms) = (Mutex::default(), Mutex::default(), Slow::new(rooms));
         let this = Self(Arc::new(Inner { messenger, messages, agents, vault, live, busy, turns, rooms }));
@@ -125,19 +126,21 @@ impl ChatAi {
             return Ok(());
         }
         let contacts = self.0.messages.contacts().await?;
-        let person = |account: Uuid| contacts.iter().find(|contact| contact.account == account);
+        // Nobody from another home counts as somebody the AI works for, whatever they can see.
+        let home = self.0.messenger.me().home;
+        let person = |who: Address| contacts.iter().find(|contact| contact.address == who && who.home == home);
         let shared = sealed.into_iter().filter_map(|PositionForAi { chat, share, from, members, sealed }| {
             let opened = self.0.messenger.open_for_ai(chat, share, &sealed);
             let opened =
                 opened.inspect_err(|error| tracing::warn!("A position for the AI does not open: {error}")).ok()?;
             let who = person(from)?;
             // Whoever left the chat since then does not count any more.
-            let seen_by = opened.seen_by.iter().filter(|account| members.contains(account));
+            let seen_by = opened.seen_by.iter().filter(|who| members.contains(who));
             let position = opened.position;
             Some(Located {
                 who: who.person?,
                 name: who.name.clone(),
-                seen_by: seen_by.filter_map(|account| person(*account)?.person).collect(),
+                seen_by: seen_by.filter_map(|who| person(*who)?.person).collect(),
                 until: opened.until,
                 spot: Spot { latitude: position.latitude, longitude: position.longitude },
                 accuracy: position.accuracy,
@@ -356,7 +359,7 @@ impl ChatAi {
     /// The chat as the AI knows it, and the number of the last letter it is not told about. With somebody new in the
     /// chat it starts afresh, so that it cannot tell them what was said before they came.
     async fn know(&self, chat: &ChatView) -> anyhow::Result<(AiRoom, i64)> {
-        let people = people(chat).map(|member| member.address.account).collect();
+        let people = people(chat).map(|member| member.address).collect();
         let known = self.0.rooms.lock().await.get(&chat.id).cloned();
         Ok(match known {
             Some(known) if may_know(&known, chat) => {
@@ -409,7 +412,7 @@ impl ChatAi {
             people: people(chat)
                 .map(|member| Member {
                     name: member.name.clone(),
-                    person: member.person,
+                    person: member.person.filter(|_| member.address.home == me.home),
                     is_guest: member.address.home != me.home,
                 })
                 .collect(),
@@ -424,7 +427,7 @@ fn people(chat: &ChatView) -> impl Iterator<Item = &MemberView> {
 
 /// Whether everybody who is in the chat now was there for all of it.
 fn may_know(known: &AiRoom, chat: &ChatView) -> bool {
-    people(chat).all(|member| known.people.contains(&member.address.account))
+    people(chat).all(|member| known.people.contains(&member.address))
 }
 
 fn last_number(chat: &ChatView) -> i64 {
@@ -476,7 +479,7 @@ fn device_in(folder: &Path) -> anyhow::Result<Uuid> {
     std::fs::create_dir_all(folder).with_context(|| format!("{} could not be created", folder.display()))?;
     for entry in std::fs::read_dir(folder)? {
         let name = entry?.file_name();
-        if let Some(device) = name.to_str().and_then(|name| name.strip_suffix(".chats")?.parse().ok()) {
+        if let Some(device) = name.to_str().and_then(|name| name.strip_suffix(".letters")?.parse().ok()) {
             return Ok(device);
         }
     }

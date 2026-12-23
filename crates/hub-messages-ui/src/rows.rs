@@ -105,6 +105,7 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
         // Only the newest one says how far it has come, unless something is wrong with an earlier one.
         let word = match delivery {
             Some(Delivery::Failed) => Some("Not sent"),
+            Some(Delivery::OnItsWay) if chat.waits_for.is_some() => Some("Waiting"),
             Some(Delivery::OnItsWay) => Some("Sending"),
             Some(Delivery::Sent) if Some(index) == last_mine => Some("Sent"),
             Some(Delivery::Read) if Some(index) == last_mine => Some("Seen"),
@@ -240,7 +241,7 @@ pub fn find(rows: &[Row], message: Uuid) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::messenger::{MemberRole, MemberView};
+    use hub_client::messenger::{MemberRole, MemberView, Reach};
 
     use super::*;
 
@@ -280,6 +281,8 @@ mod tests {
             person: None,
             name: String::new(),
             role: MemberRole::Admin,
+            home: None,
+            reach: Reach::Here,
             is_me: number == 0,
             read: 0,
             identity: hub_client::protocol::chats::PublicIdentity { signing: vec![].into(), sealing: vec![].into() },
@@ -295,6 +298,8 @@ mod tests {
             unread: 0,
             read: 0,
             gone: false,
+            keeper: address(0).home,
+            waits_for: None,
             at: jiff::Timestamp::UNIX_EPOCH,
         }
     }

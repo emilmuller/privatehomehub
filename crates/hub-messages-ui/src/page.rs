@@ -16,7 +16,7 @@ use hub_chat_ui::{
     motion::{quick, smooth},
 };
 use hub_client::{
-    messenger::{Body, ChatView, MemberRole, Message},
+    messenger::{Address, Body, ChatKind, ChatView, MemberRole, Message},
     protocol::ai::ConversationState,
 };
 use hub_ui::{
@@ -181,7 +181,7 @@ impl Messages {
         cx.notify();
     }
 
-    pub fn start(&mut self, with: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn start(&mut self, with: Vec<Address>, window: &mut Window, cx: &mut Context<Self>) {
         let (this, here) = (cx.weak_entity(), window.window_handle());
         let started = move |chat: Uuid, cx: &mut App| {
             let _ = here.update(cx, |_, window, cx| this.update(cx, |this, cx| this.show(chat, window, cx)));
@@ -413,10 +413,13 @@ impl Messages {
         let c = &style.colors;
         let names: Vec<&str> = others(chat).map(|member| first_name(&member.name)).collect();
         let words = match (names.len(), chat.gone) {
+            (_, true) if chat.kind == ChatKind::Direct => "Not connected any more".to_owned(),
             (_, true) => "You are not in it any more".to_owned(),
             (2.., _) => names.join(", "),
             _ => "Sealed. Only the two of you can read it".to_owned(),
         };
+        // Whose hub it goes to is the first thing to know about somebody who lives elsewhere.
+        let home = others(chat).next().filter(|_| names.len() < 2 && !chat.gone).and_then(|other| other.home.as_ref());
         let has_ai = chat.has_ai();
         let going = hub_calls_ui::going(chat.id, cx);
         // Next to the call, the face alone says it, so that the name of the chat keeps its room.
@@ -453,6 +456,7 @@ impl Messages {
         } else {
             words
         };
+        let words = home.map_or(words.clone(), |home| format!("{home} · {words}"));
         let id = chat.id;
         let about = if self.shows_details { "Hide the details" } else { "About this chat" };
         let mut toolbar =
@@ -556,28 +560,33 @@ impl Messages {
                 .into_any_element();
         }
         let is_new = chats.view().chats.is_empty() && self.old_chats.read(cx).all().is_empty();
-        let me = chats.me().map(|me| me.account);
+        let me = chats.me();
         let contacts = chats.view().contacts.clone();
+        let my_home = me.map(|me| me.home);
         let people = contacts
             .iter()
-            .filter(|contact| !contact.is_ai() && Some(contact.account) != me && contact.identity.is_some())
+            .filter(|contact| !contact.is_ai() && Some(contact.address) != me && contact.identity.is_some())
             .take(6)
             .enumerate()
             .map(|(turn, contact)| {
-                let account = contact.account;
+                let address = contact.address;
                 let start = cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, window, cx| {
-                    match direct(this.chats.read(cx), account) {
+                    match direct(this.chats.read(cx), address) {
                         Some(chat) => this.show(chat, window, cx),
-                        None => this.start(vec![account], window, cx),
+                        None => this.start(vec![address], window, cx),
                     }
                 });
                 let portrait = Portrait::new(
-                    ElementId::Uuid(account),
+                    ElementId::Uuid(address.mark()),
                     contact.name.clone(),
                     first_name(&contact.name).to_owned(),
                     start,
                 )
                 .of(contact.person);
+                let portrait = match my_home == Some(address.home) {
+                    true => portrait,
+                    false => portrait.note(contact.home.clone()),
+                };
                 div().child(portrait).rise(("portrait", turn), turn + 1)
             });
         let people: Vec<_> = people.collect();
@@ -719,36 +728,35 @@ pub fn window_of(chat: Uuid) -> SharedString {
 
 /// Whether somebody can get messages from whoever is signed in.
 pub fn can_write_to(person: Uuid, cx: &mut App) -> bool {
-    account_of(person, cx).is_some()
+    address_of(person, cx).is_some()
 }
 
-pub fn account_of(person: Uuid, cx: &mut App) -> Option<Uuid> {
+pub fn address_of(person: Uuid, cx: &mut App) -> Option<Address> {
     let chats = Chats::of(cx);
     let chats = chats.read(cx);
-    let me = chats.me().map(|me| me.account);
+    let me = chats.me();
     let mut contacts = chats.view().contacts.iter();
     let contact = contacts.find(|contact| contact.person == Some(person) && contact.identity.is_some())?;
-    (Some(contact.account) != me).then_some(contact.account)
+    (Some(contact.address) != me).then_some(contact.address)
 }
 
 /// Opens the chat with somebody, or begins one.
 pub fn write_to(person: Uuid, cx: &mut App) {
-    let Some(account) = account_of(person, cx) else { return };
-    match direct(Chats::of(cx).read(cx), account) {
+    let Some(address) = address_of(person, cx) else { return };
+    match direct(Chats::of(cx).read(cx), address) {
         Some(chat) => open_apart(chat, cx),
         None => go_to_and(
             MESSAGES.id,
-            move |window, cx| Messages::of(window, cx).update(cx, |page, cx| page.start(vec![account], window, cx)),
+            move |window, cx| Messages::of(window, cx).update(cx, |page, cx| page.start(vec![address], window, cx)),
             cx,
         ),
     }
 }
 
-/// The chat with nobody but this account.
-pub fn direct(chats: &Chats, account: Uuid) -> Option<Uuid> {
+/// The chat with nobody but this person.
+pub fn direct(chats: &Chats, who: Address) -> Option<Uuid> {
     chats.view().chats.iter().find_map(|chat| {
-        let is_theirs = chat.kind == hub_client::messenger::ChatKind::Direct
-            && others(chat).any(|member| member.address.account == account);
+        let is_theirs = chat.kind == ChatKind::Direct && others(chat).any(|member| member.address == who);
         (is_theirs && !chat.gone).then_some(chat.id)
     })
 }

@@ -193,12 +193,12 @@ impl Device {
         all.push((Instant::now(), epoch, secret));
     }
 
-    /// Whose device this is, and its public key.
-    pub fn sender(&mut self, chat: Uuid, device: Uuid) -> Result<(Address, Vec<u8>), Error> {
+    /// The public key of a device.
+    pub fn sender(&mut self, chat: Uuid, address: Address, device: Uuid) -> Result<Vec<u8>, Error> {
         for leaf in self.group(chat)?.members() {
             let certificate = certificate(leaf.credential.serialized_content())?;
-            if certificate.device == device {
-                return Ok((certificate.address, leaf.signature_key));
+            if (certificate.address, certificate.device) == (address, device) {
+                return Ok(leaf.signature_key);
             }
         }
         Err(Error::NotInChat)
@@ -250,7 +250,7 @@ impl Device {
 
     fn change(&self, chat: Uuid, state: &ChatState, info: Vec<u8>, devices: Vec<Uuid>) -> Result<Change, Error> {
         let door = envelope::seal(self.provider.crypto(), Purpose::Door, chat, &state.members, &info)?;
-        Ok(Change { door, members: state.accounts(), devices })
+        Ok(Change { door, members: state.addresses(), devices })
     }
 
     /// Comes into a chat through its door. If the hub refuses the letter, call [`Device::forget`] and try again.
@@ -563,12 +563,18 @@ mod tests {
         }
 
         fn member(&self, role: MemberRole) -> Member {
-            Member { address: self.address, name: "Somebody".into(), identity: self.device().identity.public(), role }
+            Member {
+                address: self.address,
+                name: "Somebody".into(),
+                home: "Home".into(),
+                identity: self.device().identity.public(),
+                role,
+            }
         }
     }
 
     fn key_of(door: &Sealed, person: &Person) -> Option<Bytes> {
-        door.keys.iter().find(|key| key.account == person.address.account).map(|key| key.key.clone())
+        door.keys.iter().find(|key| key.address == person.address).map(|key| key.key.clone())
     }
 
     fn join(device: &mut Device, chat: Uuid, door: &Sealed, person: &Person) -> Result<Changed, Error> {

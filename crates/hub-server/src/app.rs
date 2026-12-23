@@ -157,7 +157,7 @@ pub fn outside(app: App) -> Router {
 /// The web interface for hubs of other homes. They come in over a connection of their own, and only those that are
 /// connected. Handlers take `FromHome` and ask `Homes::may` what that home may see.
 pub fn between_homes(app: App) -> Router {
-    let features = Router::new();
+    let features = Router::new().merge(hub_messages::between_homes());
     hub_homes::between_homes(features).layer(TraceLayer::new_for_http()).with_state(app)
 }
 

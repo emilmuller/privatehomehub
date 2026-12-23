@@ -7,7 +7,10 @@ use gpui_kit::{
     Toggled, Window, div, px,
 };
 use hub_app::HomeAssistant;
-use hub_client::protocol::chats::Contact;
+use hub_client::{
+    messenger::Address,
+    protocol::{HubKey, chats::Contact},
+};
 use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, EmojiPicker, Field, Icon, Kind, Light, PickedEmoji, StyledText, close_dialog,
     dialog_buttons, dialog_content, flyout, open_dialog, switch,
@@ -23,11 +26,12 @@ pub const WITHOUT_AI: &str = "Nobody but the people in the chat can read it, not
 
 pub struct NewChat {
     chats: Entity<Chats>,
-    chosen: Vec<Uuid>,
+    chosen: Vec<Address>,
     name: Entity<InputState>,
     emoji: SharedString,
     picker: Entity<EmojiPicker>,
-    with_ai: bool,
+    /// What was chosen about the AI. Before that it depends on who is in the chat, see [`NewChat::with_ai`].
+    with_ai: Option<bool>,
     /// The chat is there, and opens in the window that asked.
     started: Option<Started>,
     _changes: [Subscription; 3],
@@ -39,7 +43,12 @@ const EMBLEMS: [&str; 10] = ["🏡", "🎉", "⚽", "🍕", "🌻", "✈️", "�
 
 impl NewChat {
     /// Asks who to talk to. `chosen` are the ones already picked.
-    pub fn ask(chosen: Vec<Uuid>, started: impl FnOnce(Uuid, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+    pub fn ask(
+        chosen: Vec<Address>,
+        started: impl FnOnce(Uuid, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let make = |window: &mut Window, cx: &mut Context<Self>| {
             let chats = Chats::of(cx);
             let name = cx.new(|cx| InputState::new(window, cx).placeholder("Such as Weekend or Homework"));
@@ -65,12 +74,19 @@ impl NewChat {
                 name,
                 emoji,
                 picker,
-                with_ai: true,
+                with_ai: None,
                 started: Some(Box::new(started)),
                 _changes: changes,
             }
         };
         open_dialog("New chat", px(480.), |window, cx| cx.new(|cx| make(window, cx)), window, cx);
+    }
+
+    /// The AI takes part from the beginning if everybody lives here. People of other homes did not choose it, and it runs
+    /// on a computer that is not theirs, so somebody has to want it there.
+    fn with_ai(&self, cx: &App) -> bool {
+        let home = self.chats.read(cx).me().map(|me| me.home);
+        self.with_ai.unwrap_or_else(|| self.chosen.iter().all(|who| Some(who.home) == home))
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -82,7 +98,7 @@ impl NewChat {
             true => (self.name.read(cx).value().trim().to_owned(), self.emoji.to_string()),
             false => Default::default(),
         };
-        if let Some(chat) = self.chats.read(cx).start(&self.chosen, &title, &emoji, self.with_ai) {
+        if let Some(chat) = self.chats.read(cx).start(&self.chosen, &title, &emoji, self.with_ai(cx)) {
             close_dialog(window, cx);
             if let Some(started) = self.started.take() {
                 cx.defer(move |cx| started(chat, cx));
@@ -96,21 +112,11 @@ impl Render for NewChat {
         let style = cx.style();
         let c = &style.colors;
         let chats = self.chats.read(cx);
-        let me = chats.me().map(|me| me.account);
+        let me = chats.me();
         let contacts = chats.view().contacts.clone();
         let has_ai = contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some());
-        let people: Vec<AnyElement> = contacts
-            .iter()
-            .filter(|contact| !contact.is_ai() && Some(contact.account) != me)
-            .map(|contact| {
-                let account = contact.account;
-                let toggle = cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
-                    toggle(&mut this.chosen, account);
-                    cx.notify();
-                });
-                person(contact, self.chosen.contains(&account), cx).on_click(toggle).into_any_element()
-            })
-            .collect();
+        let others = contacts.iter().filter(|contact| !contact.is_ai() && Some(contact.address) != me);
+        let people = to_choose(others, me, &self.chosen, cx, |this: &mut Self| &mut this.chosen);
         let is_group = self.chosen.len() > 1;
         let picker = self.picker.clone();
         let group = is_group.then(|| {
@@ -129,7 +135,7 @@ impl Render for NewChat {
         });
         let label = match self.chosen.as_slice() {
             [one] => {
-                let name = contacts.iter().find(|contact| contact.account == *one).map(|contact| contact.name.clone());
+                let name = contacts.iter().find(|contact| contact.address == *one).map(|contact| contact.name.clone());
                 format!("Write to {}", first_name(&name.unwrap_or_default()))
             }
             [] => "Write".into(),
@@ -151,8 +157,8 @@ impl Render for NewChat {
             })
             .children(group)
             .when(has_ai && !nobody, |this| {
-                this.child(ai_switch(self.with_ai, cx, |this: &mut Self, on, cx| {
-                    this.with_ai = on;
+                this.child(ai_switch(self.with_ai(cx), cx, |this: &mut Self, on, cx| {
+                    this.with_ai = Some(on);
                     cx.notify();
                 }))
             });
@@ -206,11 +212,57 @@ pub fn ai_switch<V: 'static, F: Fn(&mut V, bool, &mut Context<V>) + 'static>(
         )
 }
 
-fn toggle(chosen: &mut Vec<Uuid>, account: Uuid) {
-    match chosen.iter().position(|other| *other == account) {
+fn toggle(chosen: &mut Vec<Address>, who: Address) {
+    match chosen.iter().position(|other| *other == who) {
         Some(place) => drop(chosen.remove(place)),
-        None => chosen.push(account),
+        None => chosen.push(who),
     }
+}
+
+/// People to pick, first those at home and then those of each other home, under its name.
+fn to_choose<'a, V: 'static>(
+    people: impl Iterator<Item = &'a Contact>,
+    me: Option<Address>,
+    chosen: &[Address],
+    cx: &Context<V>,
+    of: impl Fn(&mut V) -> &mut Vec<Address> + Copy + 'static,
+) -> Vec<AnyElement> {
+    let style = cx.style();
+    let mut homes: Vec<(HubKey, &str, Vec<&Contact>)> = Vec::new();
+    for contact in people {
+        match homes.iter_mut().find(|(home, ..)| *home == contact.address.home) {
+            Some((.., people)) => people.push(contact),
+            None => homes.push((contact.address.home, &contact.home, vec![contact])),
+        }
+    }
+    homes.sort_by_key(|(home, name, _)| (me.is_none_or(|me| me.home != *home), name.to_lowercase()));
+    let only_here = homes.iter().all(|(home, ..)| me.is_some_and(|me| me.home == *home));
+    let mut rows = Vec::new();
+    for (index, (_, name, people)) in homes.into_iter().enumerate() {
+        if !only_here {
+            let name = div()
+                .px(px(12.))
+                .pt(px(if index == 0 { 0. } else { 12. }))
+                .pb(px(2.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_caption(&style)
+                .text_color(style.colors.text_tertiary)
+                .child(Icon::Home.size(px(14.)).text_color(style.colors.text_tertiary))
+                .child(div().min_w_0().truncate().child(name.to_owned()));
+            rows.push(name.into_any_element());
+        }
+        rows.extend(people.into_iter().map(|contact| {
+            let who = contact.address;
+            let toggle = cx.listener(move |this: &mut V, _: &gpui_kit::ClickEvent, _, cx| {
+                toggle(of(this), who);
+                cx.notify();
+            });
+            person(contact, chosen.contains(&who), cx).on_click(toggle).into_any_element()
+        }));
+    }
+    rows
 }
 
 /// Somebody to pick.
@@ -219,7 +271,7 @@ fn person(contact: &Contact, is_chosen: bool, cx: &App) -> gpui_kit::Stateful<gp
     let c = &style.colors;
     let can_read = contact.identity.is_some();
     div()
-        .id(ElementId::Uuid(contact.account))
+        .id(ElementId::Uuid(contact.address.mark()))
         .role(Role::CheckBox)
         .aria_label(contact.name.clone())
         .aria_toggled(if is_chosen { Toggled::True } else { Toggled::False })
@@ -258,7 +310,7 @@ fn person(contact: &Contact, is_chosen: bool, cx: &App) -> gpui_kit::Stateful<gp
 pub struct AddPeople {
     chats: Entity<Chats>,
     chat: Uuid,
-    chosen: Vec<Uuid>,
+    chosen: Vec<Address>,
 }
 
 impl AddPeople {
@@ -273,22 +325,18 @@ impl Render for AddPeople {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let view = self.chats.read(cx).view().clone();
-        let inside: Vec<Uuid> = view
-            .chat(self.chat)
-            .map_or_else(Vec::new, |chat| chat.members.iter().map(|member| member.address.account).collect());
-        let people = view.contacts.iter().filter(|contact| !contact.is_ai() && !inside.contains(&contact.account));
-        let people: Vec<AnyElement> = people
-            .map(|contact| {
-                let account = contact.account;
-                let toggle = cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
-                    toggle(&mut this.chosen, account);
-                    cx.notify();
-                });
-                person(contact, self.chosen.contains(&account), cx).on_click(toggle).into_any_element()
-            })
-            .collect();
+        let me = self.chats.read(cx).me();
+        let chat = view.chat(self.chat);
+        let others = view.contacts.iter().filter(|contact| {
+            // The hub that keeps the chat has to know them.
+            let homes = chat.map(|chat| chat.keeper).into_iter().chain(me.map(|me| me.home));
+            let can_come = chat.is_some_and(|chat| me.is_some_and(|me| chat.keeper == me.home))
+                || homes.into_iter().any(|home| home == contact.address.home);
+            !contact.is_ai() && can_come && chat.is_none_or(|chat| chat.member(contact.address).is_none())
+        });
+        let people = to_choose(others, me, &self.chosen, cx, |this: &mut Self| &mut this.chosen);
         let words = match people.is_empty() {
-            true => "Everybody at home is in this chat already.",
+            true => "Everybody you can add is in this chat already.",
             false => "They see what is written from now on, not what was said before.",
         };
         let content = div()

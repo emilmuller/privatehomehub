@@ -16,6 +16,7 @@ use hub_protocol::{
     Changed,
     ai::ChatAnswer,
     chats::{CHATS, CONTACTS, POSITIONS, SIGNALS, Sealed, SealedSignal, Writing},
+    homes::HOMES,
 };
 use jiff::Timestamp;
 use tokio::sync::{Notify, broadcast, watch};
@@ -45,7 +46,7 @@ const STILL_WRITING: Duration = Duration::from_secs(5);
 const ARCHIVE_PAGE: usize = 100;
 
 /// Topics after which there may be other people to chat with.
-const PEOPLE: &[&str] = &[CONTACTS, "people", "accounts", "entities"];
+const PEOPLE: &[&str] = &[CONTACTS, HOMES, "people", "accounts", "entities"];
 
 /// The chats of one person on one device. Cheap to clone.
 pub struct Messenger<P>(Arc<Inner<P>>);
@@ -184,9 +185,9 @@ impl<P: Post> Messenger<P> {
     }
 
     /// A number to compare with this person, over the phone for example. `None` if they cannot be reached yet.
-    pub fn safety_number(&self, account: Uuid) -> Option<String> {
+    pub fn safety_number(&self, who: Address) -> Option<String> {
         let core = lock(&self.0.core);
-        let contact = core.contacts.iter().find(|contact| contact.account == account)?;
+        let contact = core.contacts.iter().find(|contact| contact.address == who)?;
         Some(safety_number(&core.identity(), contact.identity.as_ref()?))
     }
 
@@ -229,7 +230,7 @@ impl<P: Post> Messenger<P> {
         kind: ChatKind,
         title: &str,
         emoji: &str,
-        others: &[Uuid],
+        others: &[Address],
         with_ai: bool,
     ) -> Result<Uuid, Error> {
         // The others should see it before anything is said in it.
@@ -273,7 +274,7 @@ impl<P: Post> Messenger<P> {
     }
 
     /// Lets people see it who came into the chat later.
-    pub fn share_location_with(&self, chat: Uuid, share: Uuid, people: &[Uuid]) -> Result<(), Error> {
+    pub fn share_location_with(&self, chat: Uuid, share: Uuid, people: &[Address]) -> Result<(), Error> {
         self.act(|core| core.share_with(chat, share, people))
     }
 
@@ -383,7 +384,7 @@ impl<P: Post> Messenger<P> {
             }
         }
         let topics = changed.topics.iter().flatten().filter_map(|topic| Writing::from_topic(topic));
-        for writing in topics.filter(|writing| writing.account != self.0.me.account) {
+        for writing in topics.filter(|writing| writing.address != self.0.me) {
             self.0.writing.send_modify(|all| {
                 all.retain(|_, until| *until > Instant::now());
                 all.insert(writing, Instant::now() + STILL_WRITING);
@@ -395,7 +396,7 @@ impl<P: Post> Messenger<P> {
     fn stopped_writing(&self, chat: Uuid, senders: &[Address]) {
         self.0.writing.send_if_modified(|all| {
             let before = all.len();
-            all.retain(|writing, _| writing.chat != chat || senders.iter().all(|from| from.account != writing.account));
+            all.retain(|writing, _| writing.chat != chat || !senders.contains(&writing.address));
             all.len() != before
         });
     }
@@ -483,7 +484,7 @@ impl<P: Post> Messenger<P> {
         self.pass_on(early);
         for (chat, number) in read {
             match self.0.post.read(chat, number).await {
-                Ok(()) | Err(PostError::NotFound) => {}
+                Ok(()) | Err(PostError::NotFound | PostError::Away) => {}
                 Err(error) => {
                     lock(&self.0.news).read.entry(chat).or_insert(number);
                     return Err(error);
@@ -493,7 +494,7 @@ impl<P: Post> Messenger<P> {
         self.work_off().await?;
         for (chat, share) in ended {
             match self.0.post.end_position(chat, share).await {
-                Ok(()) | Err(PostError::NotFound | PostError::Refused(_)) => {}
+                Ok(()) | Err(PostError::NotFound | PostError::Away | PostError::Refused(_)) => {}
                 Err(error) => {
                     lock(&self.0.news).ended.push((chat, share));
                     return Err(error);
@@ -560,7 +561,7 @@ impl<P: Post> Messenger<P> {
     async fn fetch_contacts(&self) -> Result<(), PostError> {
         let mut contacts = self.0.post.contacts().await?;
         let mine = lock(&self.0.core).identity();
-        let me = contacts.iter_mut().find(|contact| contact.account == self.0.me.account);
+        let me = contacts.iter_mut().find(|contact| contact.address == self.0.me);
         if me.as_ref().is_none_or(|me| me.identity.as_ref() != Some(&mine)) {
             self.0.post.set_identity(&mine).await?;
             if let Some(me) = me {
@@ -581,9 +582,10 @@ impl<P: Post> Messenger<P> {
         Ok(())
     }
 
-    /// Brings one chat up to date. A chat that makes no sense must not keep the others from working, so only problems
-    /// with the connection are errors.
-    async fn catch_up(&self, chat: Uuid) -> Result<(), PostError> {
+    /// Brings one chat up to date. A chat that makes no sense must not keep the others from working, and neither must a
+    /// home that is away, so only problems with the connection are errors. Answers whether the chat can go on.
+    async fn catch_up(&self, chat: Uuid) -> Result<bool, PostError> {
+        let mut can_go_on = true;
         for _ in 0..TRIES {
             match self.catch_up_once(chat).await {
                 Ok(true) => break,
@@ -591,6 +593,10 @@ impl<P: Post> Messenger<P> {
                 Err(Trouble::Post(PostError::NotFound)) => {
                     // Taken out a moment ago.
                     self.fetch_chats().await?;
+                    break;
+                }
+                Err(Trouble::Post(PostError::Away)) => {
+                    can_go_on = false;
                     break;
                 }
                 Err(Trouble::Post(PostError::Refused(why))) => {
@@ -606,7 +612,7 @@ impl<P: Post> Messenger<P> {
             }
         }
         self.show(&mut lock(&self.0.core));
-        Ok(())
+        Ok(can_go_on)
     }
 
     /// One step towards being up to date. Returns true if there is nothing left to do.
@@ -724,8 +730,8 @@ impl<P: Post> Messenger<P> {
                 (is_new, core.is_in(chat))
             };
             if is_new || !is_in {
-                self.catch_up(chat).await?;
-                if !lock(&self.0.core).is_in(chat) {
+                let can_go_on = self.catch_up(chat).await?;
+                if !can_go_on || !lock(&self.0.core).is_in(chat) {
                     stuck.insert(chat);
                 }
                 continue;
@@ -749,6 +755,8 @@ impl<P: Post> Messenger<P> {
                             internal(core.sent(number, posted))?;
                             self.show(&mut core);
                         }
+                        // The hub says when it is worth another try.
+                        Err(PostError::Away) => _ = stuck.insert(chat),
                         Err(PostError::Conflict | PostError::NotFound) => {
                             lock(&self.0.core).unseal(number);
                             self.fetch_chats().await?;
@@ -766,7 +774,11 @@ impl<P: Post> Messenger<P> {
                 Task::Change(wish) => {
                     let granted = lock(&self.0.core).grant(chat, wish);
                     match granted {
-                        Ok(true) => self.catch_up(chat).await?,
+                        Ok(true) => {
+                            if !self.catch_up(chat).await? {
+                                stuck.insert(chat);
+                            }
+                        }
                         // Done, or somebody else did it.
                         Ok(false) => internal(lock(&self.0.core).finish_job(number))?,
                         Err(error) => {
@@ -846,6 +858,8 @@ impl<P: Post> Messenger<P> {
                     }
                     // It has ended, or this person was taken out. The letter about that is on its way.
                     Err(PostError::NotFound) => {}
+                    // The next one may arrive, and nobody needs this one then.
+                    Err(PostError::Away) => _ = told.insert(share, sharing),
                     Err(PostError::Conflict) => {
                         self.fetch_chats().await?;
                         self.catch_up(chat).await?;

@@ -50,7 +50,7 @@ use hub_protocol::{
     HubKey, Problem, ProblemCode, clean_name,
     homes::{
         ConnectHome, HOMES, HomeInvitation, HomeLink, HomeShare, HomeState, INVITATION_DAYS, LetFind, OpenInvitation,
-        OtherHome, PEOPLE,
+        OtherHome, PEOPLE, PersonElsewhere,
     },
 };
 use hub_tls::HubIdentity;
@@ -406,6 +406,18 @@ impl Homes {
             self.share(home, Share { area: PEOPLE, item: &item, label: &person.name, by, is_open: true }).await?;
         }
         Ok(())
+    }
+
+    /// Everybody in connected homes who can be found from here.
+    pub async fn people_elsewhere(&self) -> Result<Vec<(FromHome, PersonElsewhere)>> {
+        let homes = self.connected();
+        let people = self.0.store.people().await?.into_iter();
+        Ok(people
+            .filter_map(|person| {
+                let home = homes.iter().find(|home| home.id == person.home)?.clone();
+                Some((home, person.person()))
+            })
+            .collect())
     }
 
     /// Everybody here who can be found from that home.

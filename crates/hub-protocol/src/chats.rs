@@ -4,9 +4,25 @@
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::Bytes;
+use crate::{Bytes, HubKey};
+
+/// Who somebody is in chats: a home and an account in it. The account alone would not do, because each hub makes up its
+/// own, and could make up one of another home.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Address {
+    pub home: HubKey,
+    pub account: Uuid,
+}
+
+impl Address {
+    /// One id for both, to tell people apart on a screen.
+    pub fn mark(&self) -> Uuid {
+        NewChat::id_of(self.home, self.account.as_bytes())
+    }
+}
 
 /// The public half of the keys that make somebody themselves in chats. Both halves follow from the account key, so all
 /// devices of a person have the same identity and the hub cannot make one up unnoticed.
@@ -21,8 +37,10 @@ pub struct PublicIdentity {
 /// Somebody one can chat with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contact {
-    pub account: Uuid,
-    /// `None` for the AI of the home.
+    pub address: Address,
+    /// What their home is called.
+    pub home: String,
+    /// What this hub knows the person by, also if they live elsewhere. `None` for the AI of the home.
     pub person: Option<Uuid>,
     pub name: String,
     /// `None` until this person used an app that knows chats.
@@ -43,13 +61,25 @@ pub struct Chat {
     pub epoch: u64,
     /// The number of the newest letter.
     pub last: i64,
+    /// The home whose hub keeps the chat and gives its letters their order.
+    pub keeper: HubKey,
+    /// Homes with somebody in the chat whose hubs do not answer at the moment. While the keeper is among them, nothing
+    /// can be sent.
+    #[serde(default)]
+    pub away: Vec<HubKey>,
     /// Everybody in the chat, with what they have read.
     pub members: Vec<ChatMember>,
 }
 
+impl Chat {
+    pub fn is_out_of_reach(&self) -> bool {
+        self.away.contains(&self.keeper)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatMember {
-    pub account: Uuid,
+    pub address: Address,
     /// The number of the newest letter this person has seen.
     pub read: i64,
     /// Devices that are in the chat and still signed in.
@@ -87,7 +117,7 @@ pub struct Sealed {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SealedKey {
-    pub account: Uuid,
+    pub address: Address,
     pub key: Bytes,
 }
 
@@ -97,7 +127,7 @@ pub struct Change {
     /// The way into the chat for devices that are not in it yet. Only members can open it.
     pub door: Sealed,
     /// Everybody in the chat from now on.
-    pub members: Vec<Uuid>,
+    pub members: Vec<Address>,
     /// Every device in the chat from now on.
     pub devices: Vec<Uuid>,
 }
@@ -106,7 +136,19 @@ pub struct Change {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewChat {
     pub id: Uuid,
+    /// The home whose hub is to keep the chat.
+    pub keeper: HubKey,
+    /// The id is made of this and the keeper, see [`NewChat::id_of`].
+    pub seed: Bytes,
     pub change: Change,
+}
+
+impl NewChat {
+    /// The id of a chat says which hub keeps it, so no other hub can pretend to have it.
+    pub fn id_of(keeper: HubKey, seed: &[u8]) -> Uuid {
+        let hash = Sha256::new().chain_update(keeper.0).chain_update(seed).finalize();
+        Uuid::new_v8(hash[..16].try_into().expect("SHA-256 is longer"))
+    }
 }
 
 /// Sending the same letter twice is harmless: the second time only repeats the answer.
@@ -203,7 +245,7 @@ pub struct SealedSignal {
     /// Counts up.
     pub number: i64,
     pub chat: Uuid,
-    pub account: Uuid,
+    pub address: Address,
     pub device: Uuid,
     pub epoch: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -232,8 +274,8 @@ pub struct JoinedCall {
     pub seat: u16,
     /// How to reach the hub.
     pub terms: serde_json::Value,
-    /// The accounts that are in it already. Empty if this device begins the call.
-    pub others: Vec<Uuid>,
+    /// Everybody who is in it already. Empty if this device begins the call.
+    pub others: Vec<Address>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,7 +292,7 @@ pub struct GoingCall {
     pub chat: Uuid,
     pub call: Uuid,
     pub video: bool,
-    pub accounts: Vec<Uuid>,
+    pub people: Vec<Address>,
     pub seconds: u32,
 }
 
@@ -266,17 +308,20 @@ pub const CONTACTS: &str = "contacts";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Writing {
     pub chat: Uuid,
-    pub account: Uuid,
+    pub address: Address,
 }
 
 impl Writing {
     pub fn topic(&self) -> String {
-        format!("writing/{}/{}", self.chat, self.account)
+        let Address { home, account } = self.address;
+        format!("writing/{}/{home}/{account}", self.chat)
     }
 
     pub fn from_topic(topic: &str) -> Option<Self> {
-        let (chat, account) = topic.strip_prefix("writing/")?.split_once('/')?;
-        Some(Self { chat: chat.parse().ok()?, account: account.parse().ok()? })
+        let mut parts = topic.strip_prefix("writing/")?.splitn(3, '/');
+        let chat = parts.next()?.parse().ok()?;
+        let address = Address { home: parts.next()?.parse().ok()?, account: parts.next()?.parse().ok()? };
+        Some(Self { chat, address })
     }
 }
 

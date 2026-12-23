@@ -6,6 +6,7 @@ use std::{
 };
 
 use hub_protocol::{
+    HubKey,
     ai::ChatAnswer,
     chats::{Contact, PublicIdentity},
 };
@@ -17,7 +18,7 @@ use crate::{
     core::{ChatRow, Job, Task},
     growing::Growing,
     identity::Address,
-    state::{ChatKind, MemberRole},
+    state::{ChatKind, Member, MemberRole},
     whereabouts::{Shares, Sharing},
 };
 
@@ -70,6 +71,10 @@ pub struct ChatView {
     pub read: i64,
     /// This person is not in the chat any more and can only look back.
     pub gone: bool,
+    /// The home that keeps the chat. Only people of this one, of that one, and whom it knows can come in.
+    pub keeper: HubKey,
+    /// The home that keeps the chat does not answer, so what is written waits on this device. Its name.
+    pub waits_for: Option<String>,
     /// When something last happened.
     pub at: Timestamp,
 }
@@ -91,14 +96,27 @@ impl ChatView {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MemberView {
     pub address: Address,
-    /// `None` for the AI and for people from other homes.
+    /// What this hub knows the person by. `None` for the AI, and for people of homes that this one is not connected with.
     pub person: Option<Uuid>,
     pub name: String,
+    /// What their home is called, if it is another one.
+    pub home: Option<String>,
+    pub reach: Reach,
     pub role: MemberRole,
     pub is_me: bool,
     /// The number of the newest letter this person has seen.
     pub read: i64,
     pub identity: PublicIdentity,
+}
+
+/// Whether something that is sent gets to somebody.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    Here,
+    /// The hub of their home does not answer at the moment. It gets everything once it is back.
+    Away,
+    /// Their home is not connected any more.
+    Cut,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,7 +126,7 @@ pub struct Message {
     pub number: Option<i64>,
     pub at: Timestamp,
     pub from: Address,
-    /// `None` for the AI and for people from other homes.
+    /// `None` for the AI, and for people of homes that this one is not connected with.
     pub person: Option<Uuid>,
     /// Who that is, by the name they have now.
     pub name: String,
@@ -174,7 +192,17 @@ pub(crate) struct Names<'a> {
 
 impl Names<'_> {
     fn contact(&self, address: Address) -> Option<&Contact> {
-        self.contacts.iter().find(|contact| address.home == self.me.home && contact.account == address.account)
+        self.contacts.iter().find(|contact| contact.address == address)
+    }
+
+    fn home_of(&self, member: &Member) -> String {
+        self.contact(member.address).map_or(&member.home, |contact| &contact.home).clone()
+    }
+
+    fn home_with(&self, key: HubKey) -> Option<String> {
+        let contact = self.contacts.iter().find(|contact| contact.address.home == key);
+        let member = || self.row.state.members.iter().find(|member| member.address.home == key);
+        contact.map(|contact| contact.home.clone()).or_else(|| member().map(|member| member.home.clone()))
     }
 
     pub fn of(&self, address: Address) -> String {
@@ -194,7 +222,7 @@ pub(crate) fn chat<'a>(
 ) -> ChatView {
     let (row, me) = (names.row, names.me);
     let hub_member = |address: Address| {
-        row.hub.as_ref().and_then(|chat| chat.members.iter().find(|member| member.account == address.account))
+        row.hub.as_ref().and_then(|chat| chat.members.iter().find(|member| member.address == address))
     };
     let mut members: Vec<MemberView> = row
         .state
@@ -204,6 +232,12 @@ pub(crate) fn chat<'a>(
             address: member.address,
             person: names.contact(member.address).and_then(|contact| contact.person),
             name: names.of(member.address),
+            home: (member.address.home != me.home).then(|| names.home_of(member)),
+            reach: match &row.hub {
+                Some(hub) if hub.away.contains(&member.address.home) => Reach::Away,
+                Some(_) if hub_member(member.address).is_none() && !row.gone => Reach::Cut,
+                _ => Reach::Here,
+            },
             role: member.role,
             is_me: member.address == me,
             read: hub_member(member.address).map_or(0, |member| member.read),
@@ -251,6 +285,13 @@ pub(crate) fn chat<'a>(
         unread: if row.gone { 0 } else { messages.iter().filter(is_new).count() },
         read,
         gone: row.gone,
+        keeper: match (&row.hub, &row.start) {
+            (Some(hub), _) => hub.keeper,
+            (None, start) => start.as_ref().map_or(me.home, |start| start.keeper),
+        },
+        waits_for: (row.hub.as_ref().filter(|hub| hub.is_out_of_reach()))
+            .and_then(|hub| names.home_with(hub.keeper))
+            .filter(|_| !row.gone),
         at: messages.last().map_or(row.since, |message| message.at),
         messages: messages.into(),
         growing: Vec::new(),

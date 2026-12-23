@@ -370,7 +370,8 @@ fn others(chat: &ChatView) -> impl Iterator<Item = &MemberView> + Clone {
 
 /// Whether there is anybody in this chat to call.
 pub fn can_call(chat: &ChatView) -> bool {
-    !chat.gone && others(chat).next().is_some()
+    // Sound does not travel between homes yet.
+    !chat.gone && others(chat).next().is_some() && others(chat).all(|member| member.home.is_none())
 }
 
 /// The call that goes on in a chat, with how many people are in it.
@@ -387,7 +388,7 @@ impl Calls {
     /// Every chat in which people talk, to notice when that changes.
     pub fn everywhere(&self) -> Vec<(Uuid, usize)> {
         let active = self.active().map(|call| (call.chat, call.others.len()));
-        let going = self.going.ready().into_iter().flatten().map(|call| (call.chat, call.accounts.len()));
+        let going = self.going.ready().into_iter().flatten().map(|call| (call.chat, call.people.len()));
         active.into_iter().chain(going).collect()
     }
 }
@@ -400,7 +401,7 @@ pub fn going(chat: Uuid, cx: &App) -> Option<Going> {
         return Some(Going { people: active.others.len() + 1, video: active.video, is_here: true });
     }
     let going = calls.going.ready()?.iter().find(|call| call.chat == chat)?;
-    let mut people = going.accounts.clone();
+    let mut people = going.people.clone();
     people.sort_unstable();
     people.dedup();
     Some(Going { people: people.len(), video: going.video, is_here: false })

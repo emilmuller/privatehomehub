@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString, Subscription, Task, Window, div, px};
 use hub_app::{Hit, HomeLocation, go_to, go_to_and, keep_in, words};
-use hub_client::messenger::{Message, Position, Sharing};
+use hub_client::messenger::{Address, Message, Position, Sharing};
 use hub_map_ui::{Looks, MapEvent, MapView, Marker, Pieces, SURE, Spot};
 use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, Toolbar, glass, page_width, screen, smooth};
 use jiff::{Timestamp, ZonedDateTime};
@@ -30,7 +30,7 @@ const ON_THE_WAY: f64 = 2.5;
 /// One person who shares where they are.
 #[derive(Clone)]
 pub struct Somebody {
-    pub account: Uuid,
+    pub address: Address,
     pub person: Option<Uuid>,
     pub name: SharedString,
     pub is_me: bool,
@@ -42,7 +42,7 @@ pub struct Somebody {
 impl Somebody {
     pub fn new(message: &Message, sharing: &Sharing, position: Option<Position>) -> Self {
         Self {
-            account: sharing.from.account,
+            address: sharing.from,
             person: message.person,
             name: message.name.clone().into(),
             is_me: message.is_mine,
@@ -58,7 +58,7 @@ impl Somebody {
         let mut all: Vec<Self> = Vec::new();
         for (_, message, sharing) in chats.view().sharing(Timestamp::now()).filter(|(_, _, sharing)| sharing.can_see) {
             let new = Self::new(message, sharing, places.position(sharing.id));
-            let Some(known) = all.iter_mut().find(|known| known.account == new.account) else {
+            let Some(known) = all.iter_mut().find(|known| known.address == new.address) else {
                 all.push(new);
                 continue;
             };
@@ -86,7 +86,7 @@ impl Somebody {
         let (position, spot) = (self.position?, self.spot()?);
         let words = if self.is_me { "You".into() } else { first_name(&self.name).to_owned().into() };
         Some(Marker {
-            id: self.account,
+            id: self.address.mark(),
             spot,
             accuracy: position.accuracy,
             heading: position.heading,
@@ -149,11 +149,11 @@ pub fn left(until: Option<Timestamp>, now: &ZonedDateTime) -> SharedString {
 }
 
 /// Shows the map, with somebody in its middle.
-pub fn show_on_map(account: Option<Uuid>, cx: &mut App) {
+pub fn show_on_map(who: Option<Address>, cx: &mut App) {
     let then = move |window: &mut Window, cx: &mut App| {
         Whereabouts::of(window, cx).update(cx, |this, cx| {
-            this.map.update(cx, |map, cx| match account {
-                Some(account) => map.lead_to(account, cx),
+            this.map.update(cx, |map, cx| match who {
+                Some(who) => map.lead_to(who.mark(), cx),
                 None => map.show_all(cx),
             });
         });
@@ -166,13 +166,13 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     let all = Somebody::all(cx);
     let mut hits = Vec::new();
     for somebody in all.into_iter().filter(|somebody| somebody.name.to_lowercase().contains(words)) {
-        let account = somebody.account;
+        let address = somebody.address;
         hits.push(Hit {
             icon: Icon::Named("place"),
             color: None,
             title: format!("Where {} is", first_name(&somebody.name)).into(),
             note: somebody.words(cx),
-            open: std::rc::Rc::new(move |_, cx| show_on_map(Some(account), cx)),
+            open: std::rc::Rc::new(move |_, cx| show_on_map(Some(address), cx)),
         });
     }
     Task::ready(hits)
@@ -223,8 +223,9 @@ impl Whereabouts {
     fn person(&self, somebody: &Somebody, now: &ZonedDateTime, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let (account, id) = (somebody.account, somebody.account.as_u64_pair().1);
-        let is_led = self.map.read(cx).leading() == Some(account);
+        let mark = somebody.address.mark();
+        let id = mark.as_u64_pair().1;
+        let is_led = self.map.read(cx).leading() == Some(mark);
         let name: SharedString =
             if somebody.is_me { "You".into() } else { first_name(&somebody.name).to_owned().into() };
         let words = somebody.words(cx);
@@ -258,7 +259,7 @@ impl Whereabouts {
             .cursor_pointer()
             .when(can_find, |this| {
                 this.on_click(cx.listener(move |this, _, _, cx| {
-                    this.map.update(cx, |map, cx| map.lead_to(account, cx));
+                    this.map.update(cx, |map, cx| map.lead_to(mark, cx));
                     cx.notify();
                 }))
             })
@@ -366,7 +367,7 @@ impl Render for SharingPill {
         }
         let style = cx.style();
         let c = &style.colors;
-        let me = shared[0].from.account;
+        let me = shared[0].from;
         let words = div()
             .id("see-sharing")
             .role(Role::Button)

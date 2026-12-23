@@ -52,7 +52,7 @@ pub fn seal<'a>(
             .map_err(|_| Error::Keys)?;
         let mut key = sealed.kem_output.as_slice().to_vec();
         key.extend_from_slice(sealed.ciphertext.as_slice());
-        Ok(SealedKey { account: member.address.account, key: key.into() })
+        Ok(SealedKey { address: member.address, key: key.into() })
     });
     let keys = keys.collect::<Result<_, Error>>()?;
     Ok(Sealed { data: Locker::new(&key).seal(&place, data).into(), keys })

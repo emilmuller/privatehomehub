@@ -9,7 +9,7 @@ use anyhow::Context;
 use bytes::Bytes;
 use hub_client::{
     Chats, Hub, Prepared, Session, Source,
-    messenger::{Body, ChatKind, ChatView, Content, Position, Text, View},
+    messenger::{Address, Body, ChatKind, ChatView, Content, Position, Text, View},
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::task::JoinHandle;
@@ -41,8 +41,8 @@ impl Phone {
         Ok(Self { session, chats, app })
     }
 
-    fn account(&self) -> Uuid {
-        self.chats.me().account
+    fn address(&self) -> Address {
+        self.chats.me()
     }
 
     async fn sees(&self, look: impl Fn(&View) -> bool) -> anyhow::Result<()> {
@@ -91,6 +91,38 @@ impl Phone {
     }
 }
 
+/// What the friends next door talk about with this home. Their hub is another one.
+pub async fn with_friends(bob: &Session, kari: &Session, nils: &Session, data: &Path) -> anyhow::Result<()> {
+    let folder = tempdir(data)?;
+    let samples = data.join("samples");
+    let bob = &Phone::open(bob, &folder).await?;
+    let kari = &Phone::open(kari, &folder).await?;
+    let nils = &Phone::open(nils, &folder).await?;
+    let knows = |view: &View, who: Address| view.contacts.iter().any(|c| c.address == who && c.identity.is_some());
+    bob.sees(|view| knows(view, kari.address()) && knows(view, nils.address())).await?;
+    let view = bob.chats.view().borrow().clone();
+    let alice = view.contacts.iter().find(|contact| contact.name.starts_with("Alice")).context("Alice is not there")?;
+
+    let all = [alice.address, kari.address(), nils.address()];
+    let chat = bob.chats.start(ChatKind::Group, "New Year's Eve", "🎆", &all, false)?;
+    let idea = kari.say(chat, "Shall we celebrate together this year? Our place or yours?").await?;
+    bob.react(chat, idea, "🥳").await?;
+    bob.say(chat, "Yes! Come to us, there is a good view of the fireworks").await?;
+    nils.say(chat, "Then I bring the fondue 🫕").await?;
+    kari.show(chat, pictures(&samples, &["IMG_4214.jpg"]), "And we stay until this happens again 😄").await?;
+
+    let chat = kari.chats.start(ChatKind::Direct, "", "", &[bob.address()], false)?;
+    kari.say(chat, "Did Leo leave his scarf at your place, or is it at ours?").await?;
+    let scarf = bob.say(chat, "It hangs here! Blue with stars?").await?;
+    kari.react(chat, scarf, "🙈").await?;
+    kari.say(chat, "That's the one. Ida picks it up tomorrow").await?;
+    for phone in [bob, kari, nils] {
+        phone.sees(|view| view.chats.iter().all(|chat| chat.messages.iter().all(|m| m.number.is_some()))).await?;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    Ok(())
+}
+
 /// Without the internet there are no pictures, and then only the words are sent.
 fn pictures(samples: &Path, names: &[&str]) -> Vec<Source> {
     names.iter().map(|name| samples.join(name)).filter(|path| path.exists()).map(Source::File).collect()
@@ -116,7 +148,7 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
         phone.sees(is_known).await?;
     }
 
-    let all = [alice.account(), emma.account(), rose.account()];
+    let all = [alice.address(), emma.address(), rose.address()];
     let chat = bob.chats.start(ChatKind::Group, "Summer house", "🏡", &all, false)?;
     bob.say(chat, "I made a chat for the summer house, so that we don't lose track again").await?;
     let photos = ["IMG_4211.jpg", "IMG_4212.jpg", "IMG_4213.jpg", "IMG_4214.jpg"];
@@ -150,7 +182,7 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
     alice.react(chat, bring, "❤️").await?;
     emma.say(chat, answer(thanks, "Remembers more than all of us together 😄")).await?;
 
-    let chat = bob.chats.start(ChatKind::Direct, "", "", &[rose.account()], false)?;
+    let chat = bob.chats.start(ChatKind::Direct, "", "", &[rose.address()], false)?;
     rose.say(chat, "Bob, what does Leo wish for? I still need something for under the tree").await?;
     bob.say(chat, "He talks about nothing but space at the moment").await?;
     bob.say(chat, "A book about the planets would be perfect 🪐").await?;
@@ -158,7 +190,7 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
     bob.react(chat, idea, "🚀").await?;
     rose.say(chat, "I'll go there tomorrow").await?;
 
-    let chat = bob.chats.start(ChatKind::Direct, "", "", &[emma.account()], false)?;
+    let chat = bob.chats.start(ChatKind::Direct, "", "", &[emma.address()], false)?;
     emma.say(chat, "Dad").await?;
     emma.say(chat, "Daaad").await?;
     bob.say(chat, "Yes? 😄").await?;
@@ -166,7 +198,7 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
     bob.say(chat, answer(sleep, "It's in the calendar already. Have fun!")).await?;
     emma.say(chat, "🎉").await?;
 
-    let chat = bob.chats.start(ChatKind::Direct, "", "", &[alice.account()], false)?;
+    let chat = bob.chats.start(ChatKind::Direct, "", "", &[alice.address()], false)?;
     alice.say(chat, "Are you still at the shop?").await?;
     bob.say(chat, "Just leaving. Do we need anything else?").await?;
     alice.say(chat, "Milk and something green for tonight").await?;

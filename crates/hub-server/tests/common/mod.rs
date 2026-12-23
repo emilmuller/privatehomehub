@@ -1,6 +1,8 @@
 //! A complete hub in a temporary folder.
 #![allow(dead_code, reason = "not every test needs everything")]
 
+pub mod people;
+
 use std::{
     path::{Path, PathBuf},
     time::Duration,

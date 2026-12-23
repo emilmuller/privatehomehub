@@ -28,7 +28,7 @@ impl Session {
     pub async fn chats(&self, folder: &Path) -> Result<Chats, Error> {
         let me = self.me().await?;
         let address = Address { home: self.hub().key(), account: me.user_id };
-        let file = folder.join(me.user_id.to_string()).join(format!("{}.chats", me.device_id));
+        let file = folder.join(me.user_id.to_string()).join(format!("{}.letters", me.device_id));
         let (session, key) = (self.clone(), self.account_key().clone());
         let opened =
             tokio::task::spawn_blocking(move || Messenger::open(HubPost(session), &file, address, me.device_id, &key));
@@ -76,6 +76,7 @@ fn problem(error: Error) -> PostError {
         Error::Refused(problem) => match problem.code {
             ProblemCode::Conflict => PostError::Conflict,
             ProblemCode::NotFound => PostError::NotFound,
+            ProblemCode::Away => PostError::Away,
             ProblemCode::BadRequest | ProblemCode::NotAllowed => PostError::Refused(problem.title),
             _ => PostError::Unreachable(problem.title),
         },

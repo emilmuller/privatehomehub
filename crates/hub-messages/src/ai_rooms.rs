@@ -1,3 +1,5 @@
+use hub_protocol::chats::Address;
+use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::{Messages, Result};
@@ -9,8 +11,9 @@ pub struct AiRoom {
     pub chat: Uuid,
     /// Stands for what the AI remembers of the chat.
     pub memory: Uuid,
-    /// The accounts that may know what it remembers.
-    pub people: Vec<Uuid>,
+    /// Those who may know what it remembers.
+    #[sqlx(json)]
+    pub people: Vec<Address>,
     /// The number of the newest letter it has listened to.
     pub heard: i64,
 }
@@ -27,7 +30,7 @@ impl Messages {
         )
         .bind(room.chat)
         .bind(room.memory)
-        .bind(&room.people)
+        .bind(Json(&room.people))
         .bind(room.heard)
         .execute(&self.0.pool)
         .await?;

@@ -25,22 +25,24 @@ pub(crate) type Signals = Mutex<VecDeque<(Instant, SealedSignal)>>;
 impl Messages {
     /// Everything after `number` in the chats of this person, but not what this device said itself.
     pub async fn signals(&self, me: Sender, number: i64) -> Result<Vec<SealedSignal>> {
-        let chats: Vec<Uuid> = sqlx::query_scalar("select chat from members where account = $1")
-            .bind(me.account)
+        let chats: Vec<Uuid> = sqlx::query_scalar("select chat from members where home = $1 and account = $2")
+            .bind(&me.address.home.0[..])
+            .bind(me.address.account)
             .fetch_all(&self.0.pool)
             .await?;
         let chats: HashSet<Uuid> = chats.into_iter().collect();
         let kept = self.0.signals.lock().unwrap_or_else(PoisonError::into_inner);
         let is_news = |signal: &&SealedSignal| {
-            signal.number > number && signal.device != me.device && chats.contains(&signal.chat)
+            let is_mine = (signal.address, signal.device) == (me.address, me.device);
+            signal.number > number && !is_mine && chats.contains(&signal.chat)
         };
         let fresh = kept.iter().filter(|(at, _)| at.elapsed() < KEEP).map(|(_, signal)| signal);
         Ok(fresh.filter(is_news).cloned().collect())
     }
 
-    pub async fn signal(&self, me: Sender, chat: Uuid, new: &NewSignal) -> Result<()> {
+    pub(crate) async fn keep_signal(&self, me: Sender, chat: Uuid, new: &NewSignal) -> Result<()> {
         if new.data.0.len() > LARGEST {
-            return Err(MessagesError::BadRequest("That is too large for a signal"));
+            return Err(MessagesError::bad("That is too large for a signal"));
         }
         if self.epoch(me, chat).await? != new.epoch {
             // Whoever sends it does not know yet who is in the chat.
@@ -53,19 +55,21 @@ impl Messages {
                 kept.pop_front();
             }
             if new.about.is_some() {
-                let is_old = |old: &SealedSignal| (old.device, old.chat, old.about) == (me.device, chat, new.about);
+                let is_old = |old: &SealedSignal| {
+                    (old.address, old.device, old.chat, old.about) == (me.address, me.device, chat, new.about)
+                };
                 kept.retain(|(_, signal)| !is_old(signal));
             }
-            if kept.iter().filter(|(_, signal)| signal.account == me.account).count() >= MOST {
-                return Err(MessagesError::BadRequest("Too many signals"));
+            if kept.iter().filter(|(_, signal)| signal.address == me.address).count() >= MOST {
+                return Err(MessagesError::bad("Too many signals"));
             }
             // Goes on counting up when the hub starts again.
             let number = Timestamp::now().as_microsecond().max(last + 1);
-            let Sender { account, device } = me;
+            let Sender { address, device } = me;
             let NewSignal { epoch, about, data } = new.clone();
-            let signal = SealedSignal { number, chat, account, device, epoch, about, data };
+            let signal = SealedSignal { number, chat, address, device, epoch, about, data };
             kept.push_back((Instant::now(), signal));
         }
-        self.tell_chat(chat, SIGNALS).await
+        self.tell_here(chat, SIGNALS).await
     }
 }

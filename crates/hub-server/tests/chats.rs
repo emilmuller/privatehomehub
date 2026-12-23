@@ -3,15 +3,17 @@
 mod common;
 
 use std::{
-    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-use common::{TestHub, family, form};
+use common::{
+    TestHub, family, form,
+    people::{Person, shares, texts},
+};
 use futures::StreamExt;
 use hub_client::{
-    Chats, Error, Hub as FoundHub, Session,
+    Error, Hub as FoundHub, Session,
     messenger::{
         Body, CallEnd, ChatKind, ChatView, Content, Delivery, Event, Heard, MemberRole, Position, Sharing, Text, View,
         Wish,
@@ -19,108 +21,15 @@ use hub_client::{
     protocol::{
         Bytes, HubLink, ProblemCode,
         ai::*,
-        chats::{Chat, Contact, JoinCall, NewPosition, NewSignal, SealedPosition, SealedSignal},
+        chats::{Chat, JoinCall, NewPosition, NewSignal, SealedPosition, SealedSignal},
         screens::Touch,
     },
 };
 use uuid::Uuid;
 
-/// Somebody with an app that is open.
-struct Person {
-    session: Session,
-    chats: Chats,
-    account: Uuid,
-    app: tokio::task::JoinHandle<()>,
-}
-
-impl Person {
-    async fn open(session: &Session, folder: &Path) -> Self {
-        let chats = session.chats(folder).await.unwrap();
-        let account = chats.me().account;
-        let (session, chats) = (session.clone(), chats);
-        let app = tokio::spawn({
-            let (session, chats) = (session.clone(), chats.clone());
-            async move { session.keep_up(&chats).await }
-        });
-        Self { session, chats, account, app }
-    }
-
-    /// Closes the app. What it remembers stays in its file.
-    async fn close(self) -> Session {
-        self.app.abort();
-        let _ = self.app.await;
-        self.session
-    }
-
-    async fn sees<T>(&self, what: &str, look: impl Fn(&View) -> Option<T>) -> T {
-        let mut view = self.chats.view();
-        let found = async {
-            loop {
-                if let Some(found) = look(&view.borrow_and_update()) {
-                    return found;
-                }
-                view.changed().await.unwrap();
-            }
-        };
-        match tokio::time::timeout(Duration::from_secs(20), found).await {
-            Ok(found) => found,
-            Err(_) => panic!("never saw {what}: {:#?}", self.chats.view().borrow().chats),
-        }
-    }
-
-    async fn reads(&self, chat: Uuid, text: &str) {
-        self.sees(text, |view| texts(view.chat(chat)?).contains(&text.to_owned()).then_some(())).await;
-    }
-
-    /// Until everybody else can be written to.
-    async fn knows(&self, people: usize) {
-        self.sees("the others", |view| {
-            let there = |contact: &&Contact| contact.identity.is_some() && !contact.is_ai();
-            (view.contacts.iter().filter(there).count() >= people).then_some(())
-        })
-        .await;
-    }
-}
-
-impl Person {
-    /// Until this person sees that somebody is there.
-    async fn sees_at(&self, share: Uuid, latitude: f64) -> Position {
-        let mut positions = self.chats.positions();
-        let is_there = |all: &std::collections::HashMap<Uuid, Position>| {
-            all.get(&share).is_some_and(|position| position.latitude == latitude)
-        };
-        let found = tokio::time::timeout(Duration::from_secs(20), positions.wait_for(is_there)).await;
-        found.unwrap_or_else(|_| panic!("never saw anybody at {latitude}")).unwrap()[&share]
-    }
-
-    fn position(&self, share: Uuid) -> Option<Position> {
-        self.chats.positions().borrow().get(&share).copied()
-    }
-
-    async fn sees_share(&self, chat: Uuid, share: Uuid, look: impl Fn(&Sharing) -> bool) {
-        self.sees("the share", |view| shares(view.chat(chat)?).into_iter().find(|it| it.id == share && look(it))).await;
-    }
-}
-
-fn shares(chat: &ChatView) -> Vec<Sharing> {
-    let shares = chat.messages.iter().filter_map(|message| match &message.body {
-        Body::Location { sharing, .. } => Some(sharing.clone()),
-        _ => None,
-    });
-    shares.collect()
-}
-
 fn at(latitude: f64) -> Position {
     let at = jiff::Timestamp::now();
     Position { latitude, longitude: 10.75, accuracy: Some(12.), heading: None, speed: Some(1.4), at }
-}
-
-fn texts(chat: &ChatView) -> Vec<String> {
-    let texts = chat.messages.iter().filter_map(|message| match &message.body {
-        Body::Text { text, .. } => Some(text.clone()),
-        _ => None,
-    });
-    texts.collect()
 }
 
 fn events(chat: &ChatView) -> Vec<Event> {
@@ -147,8 +56,8 @@ async fn two_people_talk() {
     anna.knows(2).await;
 
     // Both have the same idea at the same time, and still end up in one chat.
-    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.account], false).unwrap();
-    assert_eq!(anna.chats.start(ChatKind::Direct, "", "", &[emil.account], false).unwrap(), chat);
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], false).unwrap();
+    assert_eq!(anna.chats.start(ChatKind::Direct, "", "", &[emil.address], false).unwrap(), chat);
     emil.chats.say(chat, "Hello!").unwrap();
     anna.chats.say(chat, "Hi :)").unwrap();
     for person in [&emil, &anna] {
@@ -206,8 +115,8 @@ async fn two_people_talk() {
     anna.chats.tell_writing(chat).await;
     tokio::time::timeout(Duration::from_secs(5), writing.wait_for(|all| !all.is_empty())).await.unwrap().unwrap();
     drop(writing);
-    assert_eq!(emil.chats.safety_number(anna.account), anna.chats.safety_number(emil.account));
-    assert!(emil.chats.safety_number(anna.account).is_some());
+    assert_eq!(emil.chats.safety_number(anna.address), anna.chats.safety_number(emil.address));
+    assert!(emil.chats.safety_number(anna.address).is_some());
 
     // The hub never had anything it could read.
     let dump = letters(&hub).await;
@@ -239,14 +148,14 @@ async fn a_group_and_people_who_come_and_go() {
     let emil = Person::open(&emil, folder.path()).await;
     let anna = Person::open(&anna, folder.path()).await;
     emil.knows(2).await;
-    let chat = emil.chats.start(ChatKind::Group, "Weekend", "⛺", &[anna.account], false).unwrap();
+    let chat = emil.chats.start(ChatKind::Group, "Weekend", "⛺", &[anna.address], false).unwrap();
     emil.chats.say(chat, "Only for Anna").unwrap();
     anna.reads(chat, "Only for Anna").await;
 
     // Leo comes later and does not see what was said before.
     let leo = Person::open(&leo, folder.path()).await;
     emil.knows(3).await;
-    emil.chats.change(chat, Wish::Add(vec![leo.account])).unwrap();
+    emil.chats.change(chat, Wish::Add(vec![leo.address])).unwrap();
     emil.chats.say(chat, "Welcome Leo").unwrap();
     leo.reads(chat, "Welcome Leo").await;
     leo.sees("only new messages", |view| (!texts(view.chat(chat)?).contains(&"Only for Anna".into())).then_some(()))
@@ -277,7 +186,7 @@ async fn a_group_and_people_who_come_and_go() {
     ));
 
     // When the only admin leaves, somebody else looks after the group.
-    let chat = emil.chats.start(ChatKind::Group, "Cabin", "", &[anna.account, leo.account], false).unwrap();
+    let chat = emil.chats.start(ChatKind::Group, "Cabin", "", &[anna.address, leo.address], false).unwrap();
     emil.chats.say(chat, "Hello").unwrap();
     leo.reads(chat, "Hello").await;
     emil.chats.say(chat, Content::Leave).unwrap();
@@ -285,7 +194,7 @@ async fn a_group_and_people_who_come_and_go() {
         let admins = |view: &View| {
             let admins = view.chat(chat)?.members.iter().filter(|member| member.role == MemberRole::Admin);
             let admins: Vec<Uuid> = admins.map(|member| member.address.account).collect();
-            (admins.len() == 1 && admins[0] != emil.account).then_some(())
+            (admins.len() == 1 && admins[0] != emil.address.account).then_some(())
         };
         person.sees("another admin", admins).await;
     }
@@ -300,7 +209,7 @@ async fn devices_come_and_go() {
     let (emil, anna) = family(&hub).await;
     let (emil, anna) = (Person::open(&emil, folder.path()).await, Person::open(&anna, folder.path()).await);
     emil.knows(2).await;
-    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.account], false).unwrap();
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], false).unwrap();
     emil.chats.say(chat, "From the old days").unwrap();
     anna.reads(chat, "From the old days").await;
 
@@ -376,10 +285,10 @@ async fn a_forgotten_password_means_new_keys() {
     let (emil, anna) = family(&hub).await;
     let (emil, anna) = (Person::open(&emil, folder.path()).await, Person::open(&anna, folder.path()).await);
     emil.knows(2).await;
-    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.account], false).unwrap();
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], false).unwrap();
     emil.chats.say(chat, "Before").unwrap();
     anna.reads(chat, "Before").await;
-    let number = emil.chats.safety_number(anna.account);
+    let number = emil.chats.safety_number(anna.address);
     drop(anna);
 
     let hub = {
@@ -402,7 +311,7 @@ async fn a_forgotten_password_means_new_keys() {
         events(view.chat(chat)?).iter().any(|event| matches!(event, Event::NewKeys { .. })).then_some(())
     })
     .await;
-    assert_ne!(emil.chats.safety_number(anna.account), number);
+    assert_ne!(emil.chats.safety_number(anna.address), number);
     emil.chats.say(chat, "After").unwrap();
     anna.reads(chat, "After").await;
     anna.chats.say(chat, "I forgot everything else").unwrap();
@@ -491,7 +400,7 @@ async fn the_ai_is_a_member_like_any_other() {
     .await;
 
     // It listens, and only says something when that helps.
-    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.account], true).unwrap();
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], true).unwrap();
     emil.chats.say(chat, "The cat slept on my keyboard").unwrap();
     emil.sees("that the AI listened", |view| {
         let ai = view.chat(chat)?.members.iter().find(|member| member.role == MemberRole::Ai)?.read;
@@ -535,7 +444,7 @@ async fn the_ai_is_a_member_like_any_other() {
     assert_eq!(asked("something private"), 0);
 
     // When it comes back, and when somebody new comes in, it has forgotten what was said.
-    let group = emil.chats.start(ChatKind::Group, "Surprise", "🎁", &[anna.account], true).unwrap();
+    let group = emil.chats.start(ChatKind::Group, "Surprise", "🎁", &[anna.address], true).unwrap();
     emil.chats.say(group, "We will give Leo a bike. When is the dentist?").unwrap();
     emil.reads(group, "On Friday at **ten**.").await;
     assert!(asked("a bike") > 0);
@@ -553,7 +462,7 @@ async fn the_ai_is_a_member_like_any_other() {
         refused
     };
     assert_eq!(looks_in(&leo).await, Err(ProblemCode::NotFound));
-    emil.chats.change(group, Wish::Add(vec![leo.account])).unwrap();
+    emil.chats.change(group, Wish::Add(vec![leo.address])).unwrap();
     leo.sees("the group", |view| view.chat(group).map(drop)).await;
     assert_eq!(looks_in(&leo).await, Err(ProblemCode::NotFound));
     let before = asked("a bike");
@@ -580,7 +489,7 @@ async fn files_are_only_for_the_chat() {
     let (emil, anna) = family(&hub).await;
     let (emil, anna) = (Person::open(&emil, folder.path()).await, Person::open(&anna, folder.path()).await);
     emil.knows(2).await;
-    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.account], false).unwrap();
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], false).unwrap();
     emil.chats.say(chat, "Look").unwrap();
     anna.reads(chat, "Look").await;
 
@@ -636,7 +545,7 @@ async fn saying_something_right_now() {
     let (mut at_emil, mut at_anna) = (emil.chats.signals(), anna.chats.signals());
 
     // Right after a chat begins, before anybody has come in.
-    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.account], false).unwrap();
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], false).unwrap();
     emil.chats.say(chat, "Can I call?").unwrap();
     anna.reads(chat, "Can I call?").await;
     // What was said before may be there earlier than she is, and nobody hears what is said before they came.
@@ -706,7 +615,7 @@ async fn sharing_where_somebody_is() {
     let tablet = Person::open(&tablet, folder.path()).await;
     emil.knows(3).await;
 
-    let chat = emil.chats.start(ChatKind::Group, "Trip", "", &[anna.account, leo.account], true).unwrap();
+    let chat = emil.chats.start(ChatKind::Group, "Trip", "", &[anna.address, leo.address], true).unwrap();
     emil.sees("the AI", |view| view.chat(chat)?.has_ai().then_some(())).await;
     // Being somewhere is nobody's business before it is shared.
     emil.chats.be_at(at(1.));
@@ -723,7 +632,7 @@ async fn sharing_where_somebody_is() {
     // The AI is told on its own, and everybody can see that.
     assert!(sharing.with_ai);
     let mut seen_by = sharing.seen_by;
-    let mut people = vec![emil.account, anna.account, leo.account];
+    let mut people = vec![emil.address, anna.address, leo.address];
     (seen_by.sort(), people.sort());
     assert_eq!(seen_by, people);
 
@@ -768,17 +677,17 @@ async fn sharing_where_somebody_is() {
     emil.chats.be_at(at(4.));
     anna.sees_at(share, 4.).await;
     assert!(leo.position(share).is_none(), "what he saw is gone as well");
-    let anyone_left = |sharing: &Sharing| !sharing.seen_by.contains(&leo.account);
+    let anyone_left = |sharing: &Sharing| !sharing.seen_by.contains(&leo.address);
     anna.sees_share(chat, share, anyone_left).await;
 
     // He comes back, and sees nothing until Emil lets him.
-    emil.chats.change(chat, Wish::Add(vec![leo.account])).unwrap();
+    emil.chats.change(chat, Wish::Add(vec![leo.address])).unwrap();
     emil.chats.say(chat, "Welcome back").unwrap();
     leo.reads(chat, "Welcome back").await;
     emil.chats.be_at(at(5.));
     anna.sees_at(share, 5.).await;
     assert!(leo.position(share).is_none());
-    emil.chats.share_location_with(chat, share, &[leo.account]).unwrap();
+    emil.chats.share_location_with(chat, share, &[leo.address]).unwrap();
     assert_eq!(leo.sees_at(share, 5.).await.latitude, 5.);
 
     // Emil stops it on another device than the one that shares.
@@ -860,15 +769,15 @@ async fn a_group_calls() {
     assert_eq!((left.was_last, left.seconds), (true, None));
 
     // Two who begin at the same time are in the same call.
-    let chat = emil.chats.start(ChatKind::Group, "Family", "", &[anna.account], false).unwrap();
+    let chat = emil.chats.start(ChatKind::Group, "Family", "", &[anna.address], false).unwrap();
     emil.chats.say(chat, "Hello").unwrap();
     anna.reads(chat, "Hello").await;
     let (first, second) = (join(true), join(false));
     let one = emil.session.join_call(chat, &first).await.unwrap();
     let two = anna.session.join_call(chat, &second).await.unwrap();
-    assert_eq!((two.call, two.others), (one.call, vec![emil.account]));
+    assert_eq!((two.call, two.others), (one.call, vec![emil.address]));
     let going = anna.session.going_calls().await.unwrap();
-    assert_eq!((going.len(), going[0].call, going[0].video, going[0].accounts.len()), (1, one.call, true, 2));
+    assert_eq!((going.len(), going[0].call, going[0].video, going[0].people.len()), (1, one.call, true, 2));
     assert!(!emil.session.leave_call(chat).await.unwrap().was_last);
     let left = anna.session.leave_call(chat).await.unwrap();
     assert!(left.was_last && left.seconds.is_some());

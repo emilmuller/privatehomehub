@@ -2,14 +2,13 @@
 //! tells it what came back.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::Path,
     sync::Arc,
 };
 
-use aws_lc_rs::digest;
-use hub_crypto::{account::AccountKey, locker::Locker};
-use hub_protocol::{Bytes, chats::*};
+use hub_crypto::{account::AccountKey, locker::Locker, secret::random_bytes};
+use hub_protocol::{Bytes, HubKey, chats::*};
 use jiff::{SignedDuration, Timestamp};
 use openmls_traits::OpenMlsProvider;
 use serde::{Deserialize, Serialize};
@@ -85,7 +84,7 @@ pub enum Wish {
         title: String,
         emoji: String,
     },
-    Add(Vec<Uuid>),
+    Add(Vec<Address>),
     Remove(Address),
     MakeAdmin(Address),
     /// Lets the AI of the home in, or sends it away.
@@ -291,7 +290,7 @@ impl Core {
     pub fn share(&mut self, chat: Uuid, until: Option<Timestamp>, with_ai: bool) -> Result<Uuid, Error> {
         let row = self.rows.get(&chat).filter(|row| !row.gone).ok_or(Error::NotInChat)?;
         let people = row.state.members.iter().filter(|member| member.role != MemberRole::Ai);
-        let people: Vec<Uuid> = people.map(|member| member.address.account).collect();
+        let people: Vec<Address> = people.map(|member| member.address).collect();
         let id = Uuid::now_v7();
         let share = self.new_share(chat, id, until, with_ai, &people)?;
         self.add_job_as(id, chat, Task::Say(Content::Location(share)))
@@ -303,10 +302,10 @@ impl Core {
         share: Uuid,
         until: Option<Timestamp>,
         with_ai: bool,
-        people: &[Uuid],
+        people: &[Address],
     ) -> Result<Share, Error> {
         let state = &self.rows.get(&chat).ok_or(Error::NotInChat)?.state;
-        let members = state.members.iter().filter(|member| people.contains(&member.address.account));
+        let members = state.members.iter().filter(|member| people.contains(&member.address));
         Ok(Share {
             until,
             device: self.device.certificate.device,
@@ -317,7 +316,7 @@ impl Core {
     }
 
     /// Lets people see it who came into the chat later. Only the device that shares can do that.
-    pub fn share_with(&mut self, chat: Uuid, share: Uuid, people: &[Uuid]) -> Result<(), Error> {
+    pub fn share_with(&mut self, chat: Uuid, share: Uuid, people: &[Address]) -> Result<(), Error> {
         let sharing = self.mine(chat, share)?;
         if !sharing.is_from_here {
             return Err(Error::NotInChat);
@@ -357,7 +356,7 @@ impl Core {
     pub fn renew_share(&mut self, chat: Uuid, share: Uuid) -> Result<bool, Error> {
         let state = &self.rows.get(&chat).ok_or(Error::NotInChat)?.state;
         let sharing = &self.goes_on(chat, share)?.sharing;
-        let is_here = |account: &Uuid| state.members.iter().any(|member| member.address.account == *account);
+        let is_here = |who: &Address| state.member(*who).is_some();
         if sharing.seen_by.iter().all(is_here) {
             return Ok(false);
         }
@@ -373,7 +372,7 @@ impl Core {
         if known.sharing.with_ai
             && let Some(ai) = self.contacts.iter().find(|contact| contact.is_ai() && contact.identity.is_some())
         {
-            let ai = self.new_member(ai.account, MemberRole::Ai)?;
+            let ai = self.new_member(ai.address, MemberRole::Ai)?;
             let crypto = self.device.provider.crypto();
             sealed.for_ai = Some(whereabouts::seal_for_ai(crypto, &ai, &known.sharing, position)?);
         }
@@ -686,11 +685,7 @@ impl Core {
     /// Prepares a change of the group. It waits in [`ChatRow::changing`].
     fn change(&mut self, chat: Uuid, state: &ChatState) -> Result<(), Error> {
         let hub = self.row_mut(chat)?.hub.clone();
-        let home = self.me().home;
-        let is_in_use = |address: Address, device: Uuid| {
-            address.home != home
-                || hub.as_ref().is_none_or(|hub| hub.members.iter().any(|member| member.devices.contains(&device)))
-        };
+        let is_in_use = |address, device| hub.as_ref().is_none_or(|hub| !is_signed_out(hub, address, device));
         let epoch = self.device.epoch(chat)?;
         let Changed { data, change } = self.device.prepare(chat, state, is_in_use)?;
         self.row_mut(chat)?.changing =
@@ -722,8 +717,12 @@ impl Core {
         for member in state.members.iter_mut().filter(|member| Some(member.address) == heir) {
             member.role = MemberRole::Admin;
         }
-        for member in state.members.iter_mut().filter(|member| member.address.home == me.home) {
-            let contact = self.contacts.iter().find(|contact| contact.account == member.address.account);
+        // Somebody whose home was not connected for a while. The hub puts them back in with the next change.
+        let mut is_back = false;
+        for member in &mut state.members {
+            let contact = self.contacts.iter().find(|contact| contact.address == member.address);
+            let is_missing = hub.members.iter().all(|known| known.address != member.address);
+            is_back |= is_missing && hub.keeper == me.home && contact.is_some_and(|it| it.identity.is_some());
             if let Some(identity) = contact.and_then(|contact| contact.identity.as_ref()) {
                 member.identity = identity.clone();
             }
@@ -732,11 +731,10 @@ impl Core {
             self.items.get(&chat).and_then(|items| items.values().last()).is_some_and(|item| item.at > row.renewed);
         let is_old = used && row.renewed + RENEW_AFTER < Timestamp::now();
         let has_new_state = state != row.state;
-        let in_use: BTreeSet<Uuid> = hub.members.iter().flat_map(|member| member.devices.iter().copied()).collect();
         let has_strangers = self.device.devices(chat)?.iter().any(|(address, device)| {
-            address.home == me.home && !in_use.contains(device) && *device != self.device.certificate.device
+            is_signed_out(&hub, *address, *device) && *device != self.device.certificate.device
         });
-        if has_new_state || has_strangers || is_old || self.device.has_old_self(chat)? {
+        if has_new_state || is_back || has_strangers || is_old || self.device.has_old_self(chat)? {
             self.change(chat, &state)?;
             return Ok(true);
         }
@@ -752,9 +750,9 @@ impl Core {
                 after.title = title.trim().chars().take(80).collect();
                 after.emoji.clone_from(emoji);
             }
-            Wish::Add(accounts) => {
-                for account in accounts {
-                    let member = self.new_member(*account, MemberRole::Member)?;
+            Wish::Add(people) => {
+                for who in people {
+                    let member = self.new_member(*who, MemberRole::Member)?;
                     if after.member(member.address).is_none() {
                         after.members.push(member);
                     }
@@ -767,7 +765,7 @@ impl Core {
                 }
             }
             Wish::Ai(true) if after.ai().is_none() => {
-                let ai = self.contacts.iter().find(|contact| contact.is_ai()).ok_or(Error::NoSuchContact)?.account;
+                let ai = self.contacts.iter().find(|contact| contact.is_ai()).ok_or(Error::NoSuchContact)?.address;
                 after.members.push(self.new_member(ai, MemberRole::Ai)?);
             }
             Wish::Ai(true) => {}
@@ -781,11 +779,12 @@ impl Core {
         Ok(true)
     }
 
-    fn new_member(&self, account: Uuid, role: MemberRole) -> Result<Member, Error> {
-        let contact = self.contacts.iter().find(|contact| contact.account == account).ok_or(Error::NoSuchContact)?;
+    fn new_member(&self, address: Address, role: MemberRole) -> Result<Member, Error> {
+        let contact = self.contacts.iter().find(|contact| contact.address == address).ok_or(Error::NoSuchContact)?;
         Ok(Member {
-            address: Address { home: self.me().home, account },
+            address,
             name: contact.name.clone(),
+            home: contact.home.clone(),
             identity: contact.identity.clone().ok_or(Error::NotReachable)?,
             role: if contact.is_ai() { MemberRole::Ai } else { role },
         })
@@ -799,27 +798,28 @@ impl Core {
         kind: ChatKind,
         title: &str,
         emoji: &str,
-        others: &[Uuid],
+        others: &[Address],
         with_ai: bool,
     ) -> Result<Uuid, Error> {
         let me = self.me();
-        let id = match (kind, others) {
-            (ChatKind::Direct, [other]) => direct_chat(me, Address { home: me.home, account: *other }),
+        let (keeper, seed) = match (kind, others) {
+            (ChatKind::Direct, [other]) => direct_chat(me, *other),
             (ChatKind::Direct, _) => return Err(Error::NoSuchContact),
-            (ChatKind::Group, _) => Uuid::now_v7(),
+            (ChatKind::Group, _) => (me.home, random_bytes::<16>().to_vec()),
         };
+        let id = NewChat::id_of(keeper, &seed);
         if self.rows.get(&id).is_some_and(|row| !row.gone) {
             return Ok(id);
         }
-        let mut members = vec![self.new_member(me.account, MemberRole::Admin)?];
-        for account in others.iter().filter(|account| **account != me.account) {
+        let mut members = vec![self.new_member(me, MemberRole::Admin)?];
+        for who in others.iter().filter(|who| **who != me) {
             // In a chat of two, both can do the same.
             let role = if kind == ChatKind::Direct { MemberRole::Admin } else { MemberRole::Member };
-            members.push(self.new_member(*account, role)?);
+            members.push(self.new_member(*who, role)?);
         }
         if with_ai && let Some(ai) = self.contacts.iter().find(|contact| contact.is_ai() && contact.identity.is_some())
         {
-            members.push(self.new_member(ai.account, MemberRole::Ai)?);
+            members.push(self.new_member(ai.address, MemberRole::Ai)?);
         }
         let state = ChatState { kind, title: title.trim().into(), emoji: emoji.into(), members };
         self.device.forget(id)?;
@@ -832,7 +832,7 @@ impl Core {
             hub: None,
             gone: false,
             leaving: Vec::new(),
-            start: Some(NewChat { id, change }),
+            start: Some(NewChat { id, keeper, seed: seed.into(), change }),
             joining: None,
             changing: None,
             renewed: now,
@@ -875,9 +875,9 @@ impl Core {
     }
 
     pub fn see(&mut self, chat: Uuid, number: i64) -> Result<bool, Error> {
-        let me = self.me().account;
+        let me = self.me();
         let row = self.row_mut(chat)?;
-        let seen = row.hub.as_ref().and_then(|hub| hub.members.iter().find(|member| member.account == me));
+        let seen = row.hub.as_ref().and_then(|hub| hub.members.iter().find(|member| member.address == me));
         if number <= row.read.max(seen.map_or(0, |member| member.read)) {
             return Ok(false);
         }
@@ -911,7 +911,7 @@ impl Core {
         let me = self.me();
         let has_device = |address: Address| {
             let hub = row.hub.as_ref();
-            hub.and_then(|hub| hub.members.iter().find(|member| member.account == address.account))
+            hub.and_then(|hub| hub.members.iter().find(|member| member.address == address))
                 .is_some_and(|member| !member.devices.is_empty())
         };
         let needs_copy =
@@ -1036,8 +1036,7 @@ impl Core {
             serde_json::from_slice(&copy).map_err(|_| Error::Forged("a copy that makes no sense"))?;
         let from = copy.certificate.address;
         let member = self.rows.get(chat).and_then(|row| row.state.member(from)).map(|member| &member.identity);
-        let contact =
-            self.contacts.iter().find(|contact| contact.account == from.account && from.home == self.me().home);
+        let contact = self.contacts.iter().find(|contact| contact.address == from);
         let identity = member
             .or(contact.and_then(|contact| contact.identity.as_ref()))
             .ok_or(Error::Forged("a copy from a stranger"))?;
@@ -1055,10 +1054,16 @@ fn archive_place(chat: Uuid, letter: Uuid) -> Vec<u8> {
     [chat.as_bytes().as_slice(), letter.as_bytes()].concat()
 }
 
-/// The id of the chat between two people. Both get the same one, so there is never a second.
-fn direct_chat(one: Address, other: Address) -> Uuid {
-    let mut both = [one, other].map(|address| [address.home.0.as_slice(), address.account.as_bytes()].concat());
+/// Who keeps the chat between two people, and what its id is made of. Both come to the same answer, so there is never a
+/// second one.
+fn direct_chat(one: Address, other: Address) -> (HubKey, Vec<u8>) {
+    let mut both = [one, other];
     both.sort();
-    let hash = digest::digest(&digest::SHA256, &both.concat());
-    Uuid::new_v8(hash.as_ref()[..16].try_into().expect("SHA-256 is longer"))
+    let seed = both.map(|address| [address.home.0.as_slice(), address.account.as_bytes()].concat()).concat();
+    (both[0].home, seed)
+}
+
+/// Whether the hub knows somebody, but does not know this device of theirs any more.
+fn is_signed_out(hub: &Chat, address: Address, device: Uuid) -> bool {
+    hub.members.iter().any(|member| member.address == address && !member.devices.contains(&device))
 }

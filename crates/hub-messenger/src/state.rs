@@ -3,7 +3,6 @@
 
 use hub_protocol::chats::PublicIdentity;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::{Error, identity::Address};
 
@@ -32,6 +31,9 @@ pub struct Member {
     pub address: Address,
     /// For somebody whose home does not tell us their name.
     pub name: String,
+    /// What that home is called.
+    #[serde(default)]
+    pub home: String,
     pub identity: PublicIdentity,
     pub role: MemberRole,
 }
@@ -55,8 +57,8 @@ impl ChatState {
         self.members.iter().find(|member| member.role == MemberRole::Ai)
     }
 
-    pub fn accounts(&self) -> Vec<Uuid> {
-        self.members.iter().map(|member| member.address.account).collect()
+    pub fn addresses(&self) -> Vec<Address> {
+        self.members.iter().map(|member| member.address).collect()
     }
 
     pub(crate) fn to_bytes(&self) -> Vec<u8> {

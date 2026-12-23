@@ -7,14 +7,15 @@ use std::{
     time::Duration,
 };
 
+use hub_live::To;
 use hub_protocol::{
     Bytes,
-    chats::{NewPosition, POSITIONS, Sealed, SealedPosition},
+    chats::{Address, NewPosition, POSITIONS, Sealed, SealedPosition},
 };
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{Messages, MessagesError, Result, Sender};
+use crate::{Messages, MessagesError, Result, Sender, hub_key};
 
 /// After this long without news, nobody wants to know any more.
 const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
@@ -39,10 +40,9 @@ pub(crate) struct Kept {
 pub struct PositionForAi {
     pub chat: Uuid,
     pub share: Uuid,
-    /// The account it is from.
-    pub from: Uuid,
+    pub from: Address,
     /// Everybody who is in the chat right now.
-    pub members: HashSet<Uuid>,
+    pub members: HashSet<Address>,
     pub sealed: Sealed,
 }
 
@@ -58,16 +58,19 @@ impl Messages {
 
     /// The newest position of every share in the chats of this person.
     pub async fn positions(&self, me: Sender) -> Result<Vec<SealedPosition>> {
-        let members: Vec<(Uuid, Uuid)> = sqlx::query_as(
-            "select chat, account from members where chat in (select chat from members where account = $1)",
+        let members: Vec<(Uuid, Vec<u8>, Uuid)> = sqlx::query_as(
+            "select chat, home, account from members
+             where chat in (select chat from members where home = $1 and account = $2)",
         )
-        .bind(me.account)
+        .bind(&me.address.home.0[..])
+        .bind(me.address.account)
         .fetch_all(&self.0.pool)
         .await?;
-        let members: HashSet<(Uuid, Uuid)> = members.into_iter().collect();
+        let members: HashSet<(Uuid, Address)> =
+            members.into_iter().map(|(chat, home, account)| (chat, Address { home: hub_key(home), account })).collect();
         self.forget_old_positions();
         let kept = self.kept();
-        let there = kept.iter().filter(|((chat, _), kept)| members.contains(&(*chat, kept.from.account)));
+        let there = kept.iter().filter(|((chat, _), kept)| members.contains(&(*chat, kept.from.address)));
         let positions =
             there.filter_map(|(&(chat, share), kept)| Some(SealedPosition { chat, share, data: kept.data.clone()? }));
         Ok(positions.collect())
@@ -76,19 +79,20 @@ impl Messages {
     /// The newest position of every share that includes the AI.
     pub async fn positions_for_ai(&self) -> Result<Vec<PositionForAi>> {
         self.forget_old_positions();
-        let sealed: Vec<(Uuid, Uuid, Uuid, Sealed)> = {
+        let sealed: Vec<(Uuid, Uuid, Address, Sealed)> = {
             let kept = self.kept();
             let for_ai = kept.iter().filter_map(|(id, kept)| Some((id, kept, kept.for_ai.clone()?)));
-            for_ai.map(|(&(chat, share), kept, sealed)| (chat, share, kept.from.account, sealed)).collect()
+            for_ai.map(|(&(chat, share), kept, sealed)| (chat, share, kept.from.address, sealed)).collect()
         };
         let chats: Vec<Uuid> = sealed.iter().map(|(chat, ..)| *chat).collect();
-        let rows: Vec<(Uuid, Uuid)> = sqlx::query_as("select chat, account from members where chat = any($1)")
-            .bind(chats)
-            .fetch_all(&self.0.pool)
-            .await?;
-        let mut members: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
-        for (chat, account) in rows {
-            members.entry(chat).or_default().insert(account);
+        let rows: Vec<(Uuid, Vec<u8>, Uuid)> =
+            sqlx::query_as("select chat, home, account from members where chat = any($1)")
+                .bind(chats)
+                .fetch_all(&self.0.pool)
+                .await?;
+        let mut members: HashMap<Uuid, HashSet<Address>> = HashMap::new();
+        for (chat, home, account) in rows {
+            members.entry(chat).or_default().insert(Address { home: hub_key(home), account });
         }
         let positions = sealed.into_iter().map(|(chat, share, from, sealed)| {
             let members = members.get(&chat).cloned().unwrap_or_default();
@@ -99,21 +103,25 @@ impl Messages {
 
     /// The people in the chat hear of it, and the AI, which may not be in it.
     async fn tell_positions(&self, chat: Uuid) -> Result<()> {
-        let accounts: Vec<Uuid> = sqlx::query_scalar(
-            "select account from members where chat = $1 union select account from identities where is_ai",
-        )
-        .bind(chat)
-        .fetch_all(&self.0.pool)
-        .await?;
-        self.tell(accounts, POSITIONS);
-        Ok(())
+        let ai: Option<Uuid> =
+            sqlx::query_scalar("select account from identities where is_ai").fetch_optional(&self.0.pool).await?;
+        if let Some(ai) = ai {
+            self.0.live.tell(To::User(ai), POSITIONS);
+        }
+        self.tell_here(chat, POSITIONS).await
     }
 
-    pub async fn put_position(&self, me: Sender, chat: Uuid, share: Uuid, position: &NewPosition) -> Result<()> {
+    pub(crate) async fn keep_position(
+        &self,
+        me: Sender,
+        chat: Uuid,
+        share: Uuid,
+        position: &NewPosition,
+    ) -> Result<()> {
         let for_ai = position.for_ai.as_ref();
         let is_large = |sealed: &Sealed| sealed.keys.len() > 1 || sealed.data.0.len() > LARGEST;
         if position.data.0.len() > LARGEST || for_ai.is_some_and(is_large) {
-            return Err(MessagesError::BadRequest("That is too large for a position"));
+            return Err(MessagesError::bad("That is too large for a position"));
         }
         if self.epoch(me, chat).await? != position.epoch {
             // Somebody may have left, who has the key to this position.
@@ -125,13 +133,13 @@ impl Messages {
             let until = position.until.map_or(latest, |until| until.min(latest));
             let mut kept = self.kept();
             match kept.get(&(chat, share)) {
-                Some(known) if known.from.account != me.account || known.from.device != me.device => {
-                    return Err(MessagesError::BadRequest("This is somebody else's"));
+                Some(known) if known.from != me => {
+                    return Err(MessagesError::bad("This is somebody else's"));
                 }
                 Some(Kept { data: None, .. }) => return Err(MessagesError::NotFound),
                 Some(_) => {}
-                None if kept.values().filter(|kept| kept.from.account == me.account).count() >= MOST => {
-                    return Err(MessagesError::BadRequest("Too many people know already where you are"));
+                None if kept.values().filter(|kept| kept.from.address == me.address).count() >= MOST => {
+                    return Err(MessagesError::bad("Too many people know already where you are"));
                 }
                 None => {}
             }
@@ -141,11 +149,10 @@ impl Messages {
         self.tell_positions(chat).await
     }
 
-    /// Any device of the person who shares can end it.
-    pub async fn end_position(&self, me: Sender, chat: Uuid, share: Uuid) -> Result<()> {
+    pub(crate) async fn forget_position(&self, me: Sender, chat: Uuid, share: Uuid) -> Result<()> {
         {
             let mut kept = self.kept();
-            match kept.get_mut(&(chat, share)).filter(|kept| kept.from.account == me.account) {
+            match kept.get_mut(&(chat, share)).filter(|kept| kept.from.address == me.address) {
                 Some(kept) => (kept.data, kept.for_ai, kept.until) = (None, None, Timestamp::now() + KEEP),
                 None => return Err(MessagesError::NotFound),
             }

@@ -239,9 +239,9 @@ impl Chats {
 
     pub fn writers(&self, chat: &ChatView) -> Vec<Writer> {
         let now = Instant::now();
-        let accounts = self.writing.iter().filter(|(writing, until)| writing.chat == chat.id && **until > now);
-        let accounts: Vec<Uuid> = accounts.map(|(writing, _)| writing.account).collect();
-        let members = chat.members.iter().filter(|member| !member.is_me && accounts.contains(&member.address.account));
+        let who = self.writing.iter().filter(|(writing, until)| writing.chat == chat.id && **until > now);
+        let who: Vec<Address> = who.map(|(writing, _)| writing.address).collect();
+        let members = chat.members.iter().filter(|member| !member.is_me && who.contains(&member.address));
         let writer = |member: &MemberView| Writer {
             person: member.person,
             name: member.name.clone(),
@@ -257,8 +257,8 @@ impl Chats {
         all.filter(|sharing| Some(sharing.from) == me).cloned().collect()
     }
 
-    pub fn safety_number(&self, account: Uuid) -> Option<String> {
-        self.client.as_ref()?.safety_number(account)
+    pub fn safety_number(&self, who: Address) -> Option<String> {
+        self.client.as_ref()?.safety_number(who)
     }
 
     // Doing
@@ -273,7 +273,7 @@ impl Chats {
         }
     }
 
-    pub fn start(&self, others: &[Uuid], title: &str, emoji: &str, with_ai: bool) -> Option<Uuid> {
+    pub fn start(&self, others: &[Address], title: &str, emoji: &str, with_ai: bool) -> Option<Uuid> {
         let kind = if others.len() == 1 && title.is_empty() { ChatKind::Direct } else { ChatKind::Group };
         self.act(|client| client.start(kind, title, emoji, others, with_ai))
     }
@@ -302,7 +302,7 @@ impl Chats {
         self.act(|client| client.share_location_until(sharing.chat, sharing.id, until));
     }
 
-    pub fn share_location_with(&self, sharing: &Sharing, people: &[Uuid]) {
+    pub fn share_location_with(&self, sharing: &Sharing, people: &[Address]) {
         self.act(|client| client.share_location_with(sharing.chat, sharing.id, people));
     }
 

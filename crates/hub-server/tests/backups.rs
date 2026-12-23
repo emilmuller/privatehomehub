@@ -46,9 +46,9 @@ async fn chat(one: &Session, other: &Session, folder: &Path) -> Uuid {
         tokio::spawn(async move { session.keep_up(&open).await });
         opened.push(chats);
     }
-    let other = opened[1].me().account;
+    let other = opened[1].me();
     let mut view = opened[0].view();
-    let known = |view: &View| view.contacts.iter().any(|it| it.account == other && it.identity.is_some());
+    let known = |view: &View| view.contacts.iter().any(|it| it.address == other && it.identity.is_some());
     view.wait_for(known).await.unwrap();
     let chat = opened[0].start(ChatKind::Direct, "", "", &[other], false).unwrap();
     opened[0].say(chat, "Look").unwrap();

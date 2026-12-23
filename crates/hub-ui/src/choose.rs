@@ -768,6 +768,7 @@ impl RenderOnce for Switch {
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .flex()
             .flex_none()
+            .max_w_full()
             .items_center()
             .gap(px(12.))
             .cursor_pointer()
@@ -775,7 +776,7 @@ impl RenderOnce for Switch {
             .track_focus(&focus.handle)
             .on_click(move |_, window, cx| on_change(!on, window, cx))
             .child(div().relative().child(track).children(focus.ring(px(THUMB / 2. + 3.), &style)))
-            .child(self.label)
+            .child(div().min_w_0().child(self.label))
     }
 }
 

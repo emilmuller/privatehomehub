@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, FontWeight, Window, div, px};
-use hub_client::messenger::{Address, ChatKind, ChatView, Content, MemberRole, Wish};
+use hub_client::messenger::{Address, ChatKind, ChatView, Content, MemberRole, Reach, Wish};
 use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, Sure, menu};
 use uuid::Uuid;
 
@@ -29,6 +29,12 @@ pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement 
             (MemberRole::Admin, _) if is_group => "Looks after this chat",
             _ => "",
         };
+        let words = match &member.home {
+            Some(home) if words.is_empty() => home.clone(),
+            Some(home) => format!("{home} · {words}"),
+            None => words.to_owned(),
+        };
+        let is_out_of_reach = member.reach != Reach::Here;
         let name = if member.is_me { format!("{} (you)", member.name) } else { member.name.clone() };
         let mut options = vec![Picked::from("Check that it is them").icon(Icon::Shield)];
         let mut acts = vec![Act::Check];
@@ -59,7 +65,12 @@ pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement 
             .items_center()
             .gap(px(12.))
             .py(px(6.))
-            .child(member_face(index as u64, member, px(36.), cx))
+            .child(div().when(is_out_of_reach, |this| this.opacity(0.5)).child(member_face(
+                index as u64,
+                member,
+                px(36.),
+                cx,
+            )))
             .child(
                 div()
                     .flex_1()
@@ -161,7 +172,7 @@ impl Act {
         let chats = Chats::of(cx);
         match self {
             Self::Check => {
-                if let Some(number) = chats.read(cx).safety_number(who.account) {
+                if let Some(number) = chats.read(cx).safety_number(who) {
                     SafetyNumber::show(name, number, window, cx);
                 }
             }

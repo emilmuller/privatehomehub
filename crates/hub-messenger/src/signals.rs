@@ -50,7 +50,7 @@ struct Signed {
 /// The number of the newest signal of each device in each chat.
 #[derive(Default)]
 pub(crate) struct Signals {
-    numbers: HashMap<(Uuid, Uuid), i64>,
+    numbers: HashMap<(Uuid, Address, Uuid), i64>,
 }
 
 impl Signals {
@@ -62,22 +62,22 @@ impl Signals {
         about: Option<Uuid>,
     ) -> Result<NewSignal, Error> {
         let (epoch, key) = device.signal_key(chat)?;
-        let me = device.certificate.device;
-        let last = self.numbers.get(&(chat, me)).copied().unwrap_or(0);
+        let (address, me) = (device.certificate.address, device.certificate.device);
+        let last = self.numbers.get(&(chat, address, me)).copied().unwrap_or(0);
         let number = Timestamp::now().as_microsecond().max(last + 1);
         let mut signed = serde_json::to_vec(&Signed { number, data: data.to_vec().into() }).expect("plain data");
         // JSON does not mind spaces at the end.
         signed.resize(signed.len().next_multiple_of(PADDING), b' ');
         let signature = device.sign(&to_sign(chat, epoch, me, &signed))?;
         let data = Locker::new(&key).seal(&place(chat, epoch), &[signature, signed].concat());
-        self.numbers.insert((chat, me), number);
+        self.numbers.insert((chat, address, me), number);
         Ok(NewSignal { epoch, about, data: data.into() })
     }
 
     pub fn open(&mut self, device: &mut Device, sealed: &SealedSignal) -> Result<Heard, Error> {
-        let SealedSignal { chat, epoch, device: sender, .. } = *sealed;
+        let SealedSignal { chat, epoch, address: from, device: sender, .. } = *sealed;
         let key = device.signal_key_of(chat, epoch)?;
-        let (from, device_key) = device.sender(chat, sender)?;
+        let device_key = device.sender(chat, from, sender)?;
         let opened = Locker::new(&key)
             .open(&place(chat, epoch), sealed.data.as_ref())
             .map_err(|_| Error::Forged("a signal nobody sealed"))?;
@@ -90,11 +90,11 @@ impl Signals {
         let Signed { number, data } =
             serde_json::from_slice(signed).map_err(|_| Error::Forged("a signal that makes no sense"))?;
         let sent = Timestamp::from_microsecond(number).map_err(|_| Error::Forged("a signal from no time"))?;
-        let last = self.numbers.get(&(chat, sender)).copied().unwrap_or(0);
+        let last = self.numbers.get(&(chat, from, sender)).copied().unwrap_or(0);
         if number <= last || Timestamp::now().duration_since(sent).abs() > TOO_OLD {
             return Err(Error::Forged("an old signal"));
         }
-        self.numbers.insert((chat, sender), number);
+        self.numbers.insert((chat, from, sender), number);
         Ok(Heard { chat, from, device: sender, data: data.as_ref().to_vec() })
     }
 }

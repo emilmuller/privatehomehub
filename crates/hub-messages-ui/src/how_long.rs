@@ -3,7 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, EventEmitter, FontWeight, Role, SharedString, Window, div, px};
 use hub_app::HomeAssistant;
-use hub_client::messenger::Sharing;
+use hub_client::messenger::{Address, Sharing};
 use hub_ui::{ActiveStyle, Button, Icon, StyledText, region, switch};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -18,9 +18,9 @@ const USUAL: [(&str, usize); 4] = [("15 min", 0), ("1 hour", 3), ("8 hours", 9),
 /// Who gets to see it.
 pub enum To {
     Chat(Uuid),
-    /// Nobody but this account, in the chat of the two, which may begin with it.
+    /// Nobody but this person, in the chat of the two, which may begin with it.
     One {
-        account: Uuid,
+        address: Address,
         name: SharedString,
     },
 }
@@ -55,7 +55,7 @@ impl HowLong {
             None => {
                 let chat = match &self.to {
                     To::Chat(chat) => Some(*chat),
-                    To::One { account, .. } => chats.start(&[*account], "", "", false),
+                    To::One { address, .. } => chats.start(&[*address], "", "", false),
                 };
                 if let Some(chat) = chat {
                     chats.share_location(chat, until, self.with_ai);

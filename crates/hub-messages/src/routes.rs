@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{Messages, Sender};
 
 /// The door of a chat with hundreds of devices is a few megabytes.
-const LARGEST_LETTER: usize = 8 * 1024 * 1024;
+pub(crate) const LARGEST_LETTER: usize = 8 * 1024 * 1024;
 
 pub fn router<S>() -> Router<S>
 where
@@ -50,8 +50,8 @@ where
 
 type Result<T> = std::result::Result<T, ApiError>;
 
-fn sender(me: &SignedIn) -> Sender {
-    Sender { account: me.user_id, device: me.device_id }
+fn sender(messages: &Messages, me: &SignedIn) -> Sender {
+    Sender { address: messages.here(me.user_id), device: me.device_id }
 }
 
 #[derive(Deserialize)]
@@ -61,11 +61,11 @@ struct After {
 }
 
 async fn chats(State(messages): State<Messages>, me: SignedIn) -> Result<Json<Vec<Chat>>> {
-    Ok(Json(messages.chats(sender(&me)).await?))
+    Ok(Json(messages.chats(sender(&messages, &me)).await?))
 }
 
 async fn start(State(messages): State<Messages>, me: SignedIn, Body(new): Body<NewChat>) -> Result<StatusCode> {
-    messages.start(sender(&me), &new).await?;
+    messages.start(sender(&messages, &me), &new).await?;
     Ok(StatusCode::CREATED)
 }
 
@@ -88,7 +88,7 @@ async fn letters(
     Path(chat): Path<Uuid>,
     Query(After { after }): Query<After>,
 ) -> Result<Json<Vec<Letter>>> {
-    Ok(Json(messages.letters(sender(&me), chat, after).await?))
+    Ok(Json(messages.letters(sender(&messages, &me), chat, after).await?))
 }
 
 async fn post_letter(
@@ -97,11 +97,11 @@ async fn post_letter(
     Path(chat): Path<Uuid>,
     Body(letter): Body<NewLetter>,
 ) -> Result<Json<Posted>> {
-    Ok(Json(messages.post(sender(&me), chat, &letter).await?))
+    Ok(Json(messages.post(sender(&messages, &me), chat, &letter).await?))
 }
 
 async fn door(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<Json<ChatDoor>> {
-    Ok(Json(messages.door(sender(&me), chat).await?))
+    Ok(Json(messages.door(sender(&messages, &me), chat).await?))
 }
 
 async fn read(
@@ -110,17 +110,17 @@ async fn read(
     Path(chat): Path<Uuid>,
     Body(up_to): Body<ReadUpTo>,
 ) -> Result<StatusCode> {
-    messages.read(sender(&me), chat, up_to.number).await?;
+    messages.read(sender(&messages, &me), chat, up_to.number).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn writing(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<StatusCode> {
-    messages.writing(sender(&me), chat).await?;
+    messages.writing(sender(&messages, &me), chat).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn positions(State(messages): State<Messages>, me: SignedIn) -> Result<Json<Vec<SealedPosition>>> {
-    Ok(Json(messages.positions(sender(&me)).await?))
+    Ok(Json(messages.positions(sender(&messages, &me)).await?))
 }
 
 async fn put_position(
@@ -129,7 +129,7 @@ async fn put_position(
     Path((chat, share)): Path<(Uuid, Uuid)>,
     Body(position): Body<NewPosition>,
 ) -> Result<StatusCode> {
-    messages.put_position(sender(&me), chat, share, &position).await?;
+    messages.put_position(sender(&messages, &me), chat, share, &position).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -138,7 +138,7 @@ async fn end_position(
     me: SignedIn,
     Path((chat, share)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode> {
-    messages.end_position(sender(&me), chat, share).await?;
+    messages.end_position(sender(&messages, &me), chat, share).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -147,7 +147,7 @@ async fn signals(
     me: SignedIn,
     Query(After { after }): Query<After>,
 ) -> Result<Json<Vec<SealedSignal>>> {
-    Ok(Json(messages.signals(sender(&me), after).await?))
+    Ok(Json(messages.signals(sender(&messages, &me), after).await?))
 }
 
 async fn signal(
@@ -156,12 +156,12 @@ async fn signal(
     Path(chat): Path<Uuid>,
     Body(new): Body<NewSignal>,
 ) -> Result<StatusCode> {
-    messages.signal(sender(&me), chat, &new).await?;
+    messages.signal(sender(&messages, &me), chat, &new).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn going_calls(State(messages): State<Messages>, me: SignedIn) -> Result<Json<Vec<GoingCall>>> {
-    Ok(Json(messages.going_calls(sender(&me)).await?))
+    Ok(Json(messages.going_calls(sender(&messages, &me)).await?))
 }
 
 async fn join_call(
@@ -170,11 +170,11 @@ async fn join_call(
     Path(chat): Path<Uuid>,
     Body(join): Body<JoinCall>,
 ) -> Result<Json<JoinedCall>> {
-    Ok(Json(messages.join_call(sender(&me), chat, join).await?))
+    Ok(Json(messages.join_call(sender(&messages, &me), chat, join).await?))
 }
 
 async fn leave_call(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<Json<LeftCall>> {
-    Ok(Json(messages.leave_call(sender(&me), chat).await?))
+    Ok(Json(messages.leave_call(sender(&messages, &me), chat).await?))
 }
 
 async fn archive(
@@ -182,7 +182,7 @@ async fn archive(
     me: SignedIn,
     Query(After { after }): Query<After>,
 ) -> Result<Json<ArchivePage>> {
-    Ok(Json(messages.archive(sender(&me), after).await?))
+    Ok(Json(messages.archive(sender(&messages, &me), after).await?))
 }
 
 async fn put_away(
@@ -190,16 +190,16 @@ async fn put_away(
     me: SignedIn,
     Body(items): Body<Vec<Archived>>,
 ) -> Result<StatusCode> {
-    messages.put_away(sender(&me), &items).await?;
+    messages.put_away(sender(&messages, &me), &items).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn old_chats(State(messages): State<Messages>, me: SignedIn) -> Result<Json<Vec<OldChatCover>>> {
-    Ok(Json(messages.old_chats(sender(&me)).await?))
+    Ok(Json(messages.old_chats(sender(&messages, &me)).await?))
 }
 
 async fn begin_old_chat(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<StatusCode> {
-    messages.begin_old_chat(sender(&me), chat).await?;
+    messages.begin_old_chat(sender(&messages, &me), chat).await?;
     Ok(StatusCode::CREATED)
 }
 
@@ -209,12 +209,12 @@ async fn cover_old_chat(
     Path(chat): Path<Uuid>,
     Body(cover): Body<NewOldChatCover>,
 ) -> Result<StatusCode> {
-    messages.cover_old_chat(sender(&me), chat, &cover).await?;
+    messages.cover_old_chat(sender(&messages, &me), chat, &cover).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete_old_chat(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<StatusCode> {
-    messages.delete_old_chat(sender(&me), chat).await?;
+    messages.delete_old_chat(sender(&messages, &me), chat).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -223,7 +223,7 @@ async fn old_page(
     me: SignedIn,
     Path((chat, page)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<hub_protocol::Bytes>> {
-    Ok(Json(messages.old_page(sender(&me), chat, page).await?))
+    Ok(Json(messages.old_page(sender(&messages, &me), chat, page).await?))
 }
 
 async fn put_old_page(
@@ -232,7 +232,7 @@ async fn put_old_page(
     Path((chat, page)): Path<(Uuid, Uuid)>,
     Body(data): Body<hub_protocol::Bytes>,
 ) -> Result<StatusCode> {
-    messages.put_old_page(sender(&me), chat, page, data.as_ref()).await?;
+    messages.put_old_page(sender(&messages, &me), chat, page, data.as_ref()).await?;
     Ok(StatusCode::CREATED)
 }
 
@@ -243,7 +243,7 @@ async fn keep_file(
     body: axum::body::Body,
 ) -> Result<StatusCode> {
     let sealed = body.into_data_stream().map_err(|error| std::io::Error::other(error).into()).boxed();
-    messages.keep_file(sender(&me), chat, file, sealed).await?;
+    messages.keep_file(sender(&messages, &me), chat, file, sealed).await?;
     Ok(StatusCode::CREATED)
 }
 
@@ -252,7 +252,7 @@ async fn file(
     me: SignedIn,
     Path((chat, file)): Path<(Uuid, Uuid)>,
 ) -> Result<Response> {
-    let (size, sealed) = messages.file(sender(&me), chat, file).await?;
+    let (size, sealed) = messages.file(sender(&messages, &me), chat, file).await?;
     let mut response = axum::body::Body::from_stream(sealed).into_response();
     response.headers_mut().insert(CONTENT_LENGTH, size.into());
     Ok(response)
@@ -263,6 +263,6 @@ async fn take_back_file(
     me: SignedIn,
     Path((chat, file)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode> {
-    messages.take_back_file(sender(&me), chat, file).await?;
+    messages.take_back_file(sender(&messages, &me), chat, file).await?;
     Ok(StatusCode::NO_CONTENT)
 }

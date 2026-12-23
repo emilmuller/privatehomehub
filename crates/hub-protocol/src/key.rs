@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 ///
 /// Apps remember it instead of trusting a certificate authority. Being a fingerprint, it stays short in links and
 /// looks the same whatever kind of key the hub has, so a better kind can replace today's without changing any of that.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct HubKey(pub [u8; 32]);
 
 impl HubKey {

@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use gpui_kit::base::motion::transition;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -21,7 +22,7 @@ use hub_chat_ui::{
     InChat, Moved, Transcript,
     bubble::{self, Side, WIDTH},
     days::between,
-    motion::appear,
+    motion::{appear, smooth},
     written::Writings,
 };
 use hub_client::{
@@ -39,7 +40,7 @@ use uuid::Uuid;
 use crate::{
     chats::Chats,
     composer::{About, Composer, Sent},
-    faces::{ai_face, face, others},
+    faces::{ai_face, cut_off, face, others, silence},
     how_long::HowLong,
     places::Places,
     rows::{self, QUICK, Row, Said, Writer, call_in_words, first_name, in_short, is_only_emoji, rows},
@@ -57,6 +58,8 @@ pub struct Conversation {
     chats: Entity<Chats>,
     files: Entity<Files>,
     pub composer: Entity<Composer>,
+    /// The last words about a home that does not answer, for as long as they fade away.
+    silence: SharedString,
     chat: Option<Arc<ChatView>>,
     rows: Vec<Row>,
     /// When rows appeared that were not there from the beginning.
@@ -126,6 +129,7 @@ impl Conversation {
             chats,
             files,
             composer,
+            silence: SharedString::default(),
             chat: None,
             rows: Vec::new(),
             born: HashMap::new(),
@@ -401,7 +405,10 @@ impl Conversation {
         let names: Vec<&str> = others(chat).map(|member| first_name(&member.name)).collect();
         let who = match (chat.kind, names.as_slice()) {
             (_, []) => "Notes to yourself. They are on all your devices.".to_owned(),
-            (ChatKind::Direct, [name, ..]) => format!("This is where you and {name} talk."),
+            (ChatKind::Direct, [name, ..]) => match others(chat).find_map(|member| member.home.as_ref()) {
+                Some(home) => format!("This is where you and {name} from {home} talk."),
+                None => format!("This is where you and {name} talk."),
+            },
             (_, [names @ .., last]) if !names.is_empty() => format!("With {} and {last}.", names.join(", ")),
             (_, [name, ..]) => format!("With {name}."),
         };
@@ -1060,8 +1067,34 @@ impl Render for Conversation {
         }
         let popup = self.popup(window, cx);
         let (viewer, trouble) = self.files.update(cx, |files, cx| (files.viewer(window, cx), files.trouble(cx)));
-        let bottom = match self.is_gone() {
-            true => div()
+        let ended = match self.chat.as_deref() {
+            Some(chat) if chat.kind == ChatKind::Direct && (chat.gone || cut_off(chat).is_some()) => {
+                let home = others(chat).next().and_then(|other| other.home.as_deref()).unwrap_or("the other home");
+                Some(format!("Your home is not connected with {home} any more. You can still look back."))
+            }
+            Some(chat) if chat.gone => Some("You are not in this chat any more. You can still look back.".to_owned()),
+            _ => None,
+        };
+        let silence = self.chat.as_deref().filter(|_| ended.is_none()).and_then(silence);
+        if let Some(words) = &silence {
+            self.silence = words.clone().into();
+        }
+        let shown = transition("silence", if silence.is_some() { 1.0_f32 } else { 0. }, smooth(), window, cx);
+        let silence = (shown > 0.).then(|| {
+            div().w_full().h(px(26.) * shown).overflow_hidden().opacity(shown).child(
+                div()
+                    .h(px(26.))
+                    .flex()
+                    .justify_center()
+                    .gap(px(7.))
+                    .text_caption(&style)
+                    .text_color(c.text_tertiary)
+                    .child(div().flex_none().pt(px(1.)).child(Icon::Home.size(px(14.)).text_color(c.text_tertiary)))
+                    .child(div().min_w_0().truncate().child(self.silence.clone())),
+            )
+        });
+        let bottom = match ended {
+            Some(ended) => div()
                 .relative()
                 .w_full()
                 .rounded(px(25.))
@@ -1074,10 +1107,10 @@ impl Render for Conversation {
                         .text_center()
                         .text_body(&style)
                         .text_color(c.text_secondary)
-                        .child("You are not in this chat any more. You can still look back."),
+                        .child(ended),
                 )
                 .into_any_element(),
-            false => self.composer.clone().into_any_element(),
+            None => self.composer.clone().into_any_element(),
         };
         let (glow, line) = (c.selected, c.selected_border);
         div()
@@ -1114,7 +1147,7 @@ impl Render for Conversation {
                     .px(px(24.))
                     .pb(px(16.))
                     .children(trouble.map(|trouble| div().w_full().max_w(px(WIDTH)).child(trouble)))
-                    .child(div().w_full().max_w(px(WIDTH)).child(bottom)),
+                    .child(div().w_full().max_w(px(WIDTH)).children(silence).child(bottom)),
             )
             .children(popup)
             .children(viewer)
