@@ -2,7 +2,7 @@ use std::path::Path;
 
 use futures::StreamExt;
 use hub_messenger::{Address, Messenger, Post, PostError};
-use hub_protocol::{ProblemCode, chats::*};
+use hub_protocol::{Me, ProblemCode, chats::*};
 use reqwest::Method;
 use serde::Serialize;
 use uuid::Uuid;
@@ -20,12 +20,17 @@ impl Session {
     ///
     /// They only move while [`Session::keep_up`] runs.
     pub async fn chats(&self, folder: &Path) -> Result<Chats, Error> {
-        let me = self.me().await?;
+        self.chats_of(&self.me().await?, folder).await
+    }
+
+    /// The same for an app that remembers who is signed in, which works without the hub.
+    pub async fn chats_of(&self, me: &Me, folder: &Path) -> Result<Chats, Error> {
         let address = Address { home: self.hub().key(), account: me.user_id };
+        let device = me.device_id;
         let file = folder.join(me.user_id.to_string()).join(format!("{}.chats", me.device_id));
         let (session, key) = (self.clone(), self.account_key().clone());
         let opened =
-            tokio::task::spawn_blocking(move || Messenger::open(HubPost(session), &file, address, me.device_id, &key));
+            tokio::task::spawn_blocking(move || Messenger::open(HubPost(session), &file, address, device, &key));
         opened.await.map_err(|_| Error::Protocol)?.map_err(|error| {
             tracing::error!("The chats on this device cannot be opened: {error}");
             Error::Protocol

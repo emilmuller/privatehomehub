@@ -38,7 +38,8 @@ use crate::{
     faces::{ai_face, face, others},
     photo,
     pictures::Pictures,
-    rows::{self, Row, Said, Writer, first_name, in_short, is_only_emoji, links, rows},
+    rows::{self, Row, Said, Writer, is_only_emoji, links, rows},
+    words::{first_name, in_short},
 };
 
 /// As wide as a conversation gets, however wide the window is.
@@ -376,9 +377,9 @@ impl Conversation {
         let born = key(&row).and_then(|key| self.born.get(&key).copied());
         let content = match row {
             Row::Beginning => self.beginning(cx),
-            Row::Day(day) => between(day, cx),
+            Row::Day(day) => between(day.into(), cx),
             Row::New => new_line(cx),
-            Row::Happened(words) => aside(words, cx),
+            Row::Happened(words) => aside(words.into(), cx),
             Row::Said(said) => self.said(&said, window, cx),
             Row::Writing(writers) => self.writing(&writers, window, cx),
         };

@@ -243,7 +243,9 @@ impl<P: Post> Messenger<P> {
                         (news.chats, news.contacts) = (true, true);
                     }
                     failures = (failures + 1).min(6);
-                    tokio::time::sleep(Duration::from_millis(250 << failures)).await;
+                    // Whoever writes something now, or comes back to the app, does not want to wait for the next try.
+                    let wait = Duration::from_millis(250 << failures);
+                    let _ = tokio::time::timeout(wait, self.0.wake.notified()).await;
                 }
             }
         }

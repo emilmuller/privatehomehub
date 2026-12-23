@@ -1,11 +1,18 @@
 //! Turns a chat into the lines people see: who speaks for how long, days, and what happened in between. It draws
 //! nothing, so it can be tested without a window.
 
-use gpui_kit::SharedString;
-use hub_client::messenger::{Address, Body, ChatKind, ChatView, Delivery, Event, Message};
-use jiff::{SignedDuration, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
+use std::{collections::HashMap, time::Instant};
+
+use hub_protocol::chats::Writing;
+use jiff::{SignedDuration, ToSpan, ZonedDateTime, civil::Date};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
+
+use crate::{
+    state::{ChatKind, MemberRole},
+    view::{Body, ChatView, Delivery, Message},
+    words::what_happened,
+};
 
 /// Somebody who writes again within this time goes on with what they were saying.
 const SAME_BREATH: SignedDuration = SignedDuration::from_mins(5);
@@ -14,10 +21,10 @@ const SAME_BREATH: SignedDuration = SignedDuration::from_mins(5);
 pub enum Row {
     /// The chat begins here.
     Beginning,
-    Day(SharedString),
+    Day(String),
     /// Everything below has not been seen yet.
     New,
-    Happened(SharedString),
+    Happened(String),
     Said(Box<Said>),
     Writing(Vec<Writer>),
 }
@@ -32,13 +39,35 @@ pub struct Said {
     /// Whether it says who wrote it. In a chat of two everybody knows.
     pub is_named: bool,
     /// The time, and how far one's own message has come. Under the last one only.
-    pub note: Option<SharedString>,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Writer {
     pub name: String,
     pub is_ai: bool,
+}
+
+impl Message {
+    /// False for what only happened to the chat.
+    pub fn is_said(&self) -> bool {
+        !matches!(self.body, Body::Event(_))
+    }
+
+    /// Whether the same person said `next` in the same breath.
+    pub fn goes_on_with(&self, next: &Self) -> bool {
+        let between = next.at.duration_since(self.at);
+        self.from == next.from && self.is_said() && next.is_said() && between.abs() < SAME_BREATH
+    }
+}
+
+/// Who is writing in a chat at this moment, without the person who looks.
+pub fn writers(chat: &ChatView, writing: &HashMap<Writing, Instant>) -> Vec<Writer> {
+    let now = Instant::now();
+    let accounts = writing.iter().filter(|(writing, until)| writing.chat == chat.id && **until > now);
+    let accounts: Vec<Uuid> = accounts.map(|(writing, _)| writing.account).collect();
+    let members = chat.members.iter().filter(|member| !member.is_me && accounts.contains(&member.address.account));
+    members.map(|member| Writer { name: member.name.clone(), is_ai: member.role == MemberRole::Ai }).collect()
 }
 
 impl Row {
@@ -66,36 +95,26 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
     let mut day = None;
     let mut is_new = false;
     let messages = &chat.messages;
-    let last_mine = messages.iter().rposition(|message| message.is_mine && is_said(message));
+    let last_mine = messages.iter().rposition(|message| message.is_mine && message.is_said());
     for (index, message) in messages.iter().enumerate() {
         let date = message.at.to_zoned_datetime(zone.clone()).date();
         if day.replace(date) != Some(date) {
-            rows.push(Row::Day(day_name(date, now.date()).into()));
+            rows.push(Row::Day(day_name(date, now.date())));
         }
         let starts_new = new_after.is_some_and(|seen| message.number.is_some_and(|number| number > seen));
-        if starts_new && !message.is_mine && !is_new && is_said(message) {
+        if starts_new && !message.is_mine && !is_new && message.is_said() {
             is_new = true;
             rows.push(Row::New);
         }
-        let event = match &message.body {
-            Body::Event(event) => {
-                rows.extend(words(event, message, chat).map(|words| Row::Happened(words.into())));
-                continue;
-            }
-            _ => message,
-        };
-        let together = |other: Option<&Message>| {
-            other.is_some_and(|other| {
-                let (a, b) = (other.at.min(event.at), other.at.max(event.at));
-                other.from == event.from
-                    && is_said(other)
-                    && is_same_day(a, b, zone)
-                    && b.duration_since(a) < SAME_BREATH
-            })
-        };
-        let opens = !together(index.checked_sub(1).and_then(|before| messages.get(before)))
-            || matches!(rows.last(), Some(Row::New));
-        let closes = !together(messages.get(index + 1));
+        if let Body::Event(event) = &message.body {
+            rows.extend(what_happened(event, message, chat).map(Row::Happened));
+            continue;
+        }
+        let day_of = |message: &Message| message.at.to_zoned_datetime(zone.clone()).date();
+        let together = |a: &Message, b: &Message| a.goes_on_with(b) && day_of(a) == day_of(b);
+        let before = index.checked_sub(1).and_then(|before| messages.get(before));
+        let opens = !before.is_some_and(|before| together(before, message)) || matches!(rows.last(), Some(Row::New));
+        let closes = !messages.get(index + 1).is_some_and(|after| together(message, after));
         let delivery = match &message.body {
             Body::Text { delivery, .. } if message.is_mine => Some(*delivery),
             _ => None,
@@ -110,8 +129,8 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
         };
         let time = message.at.to_zoned_datetime(zone.clone()).strftime("%H:%M");
         let note = (closes || matches!(delivery, Some(Delivery::Failed))).then(|| match word {
-            Some(word) => format!("{time} · {word}").into(),
-            None => time.to_string().into(),
+            Some(word) => format!("{time} · {word}"),
+            None => time.to_string(),
         });
         rows.push(Row::Said(Box::new(Said {
             message: message.clone(),
@@ -125,14 +144,6 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
         rows.push(Row::Writing(writers));
     }
     rows
-}
-
-fn is_said(message: &Message) -> bool {
-    !matches!(message.body, Body::Event(_))
-}
-
-fn is_same_day(a: jiff::Timestamp, b: jiff::Timestamp, zone: &TimeZone) -> bool {
-    a.to_zoned_datetime(zone.clone()).date() == b.to_zoned_datetime(zone.clone()).date()
 }
 
 fn day_name(day: Date, today: Date) -> String {
@@ -163,59 +174,6 @@ pub fn short_time(at: jiff::Timestamp, now: &ZonedDateTime) -> String {
         day.strftime("%-d %b").to_string()
     } else {
         day.strftime("%-d %b %Y").to_string()
-    }
-}
-
-/// Says what happened to the chat.
-fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
-    let me = chat.me().map(|me| me.address);
-    let call =
-        |who: &Address, name: &str| if Some(*who) == me { "you".to_owned() } else { first_name(name).to_owned() };
-    let who = if message.is_mine { "You".to_owned() } else { first_name(&message.name).to_owned() };
-    let is = |person: &str| if person == "you" { "are" } else { "is" };
-    Some(match event {
-        Event::Renamed { title } if title.is_empty() => format!("{who} took the name of this chat away"),
-        Event::Renamed { title } => format!("{who} called this chat “{title}”"),
-        Event::Added { who: added, name } => format!("{who} added {}", call(added, name)),
-        Event::Removed { who: gone, name } => {
-            let gone = call(gone, name);
-            capital(&format!("{gone} {} not in this chat any more", is(&gone)))
-        }
-        Event::AiCame => format!("{who} let the AI in"),
-        Event::AiWent => format!("{who} sent the AI away"),
-        Event::NewKeys { who: changed, name } => {
-            let person = call(changed, name);
-            capital(&format!("{person} {} here with new keys, after choosing a new password", is(&person)))
-        }
-        Event::Unknown => return None,
-    })
-}
-
-fn capital(text: &str) -> String {
-    hub_app::words::capital(text)
-}
-
-pub fn first_name(name: &str) -> &str {
-    name.split_whitespace().next().unwrap_or(name)
-}
-
-/// One line that stands for a message, for lists and quotes.
-pub fn in_short(message: &Message) -> String {
-    match &message.body {
-        Body::Text { text, files, .. } if text.trim().is_empty() => match files.as_slice() {
-            [file] if file.is_picture() => "📷 Photo".into(),
-            [file] if file.is_video() => "🎬 Video".into(),
-            [file] => format!("📎 {}", file.name),
-            files if files.iter().all(|file| file.is_picture()) => format!("📷 {} photos", files.len()),
-            files if files.iter().all(|file| file.is_picture() || file.is_video()) => {
-                format!("📷 {} photos and videos", files.len())
-            }
-            files => format!("📎 {} files", files.len()),
-        },
-        Body::Text { text, .. } => text.split_whitespace().collect::<Vec<_>>().join(" "),
-        Body::TakenBack => "Took a message back".into(),
-        Body::Unreadable => "A message this app cannot read".into(),
-        Body::Event(_) => String::new(),
     }
 }
 
@@ -253,12 +211,12 @@ pub fn find(rows: &[Row], message: Uuid) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::messenger::{MemberRole, MemberView};
+    use crate::{Address, Event, MemberView, words::in_short};
 
     use super::*;
 
     fn address(number: u128) -> Address {
-        Address { home: hub_client::protocol::HubKey([7; 32]), account: Uuid::from_u128(number) }
+        Address { home: hub_protocol::HubKey([7; 32]), account: Uuid::from_u128(number) }
     }
 
     fn message(number: i64, from: u128, at: &str, body: Body) -> Message {
@@ -293,7 +251,7 @@ mod tests {
             role: MemberRole::Admin,
             is_me: number == 0,
             read: 0,
-            identity: hub_client::protocol::chats::PublicIdentity { signing: vec![].into(), sealing: vec![].into() },
+            identity: hub_protocol::chats::PublicIdentity { signing: vec![].into(), sealing: vec![].into() },
         };
         ChatView {
             id: Uuid::nil(),

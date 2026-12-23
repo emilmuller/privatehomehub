@@ -1,7 +1,7 @@
 //! The screens for chats between people.
 //!
 //! - `chats` keeps up with the hub, wherever in the app people are.
-//! - [`rows`] turns a chat into the lines people see. It draws nothing, so it can be tested without a window.
+//! - What the lines of a chat are is worked out in `hub_messenger::rows`, for all kinds of apps.
 //! - `conversation` draws one chat, `bubble` what its messages are written on, `composer` where people write.
 //! - `page` puts everything together, with `details` on the right and `start` for new chats.
 //! - `glance` is what Home shows.
@@ -17,8 +17,10 @@ mod glance;
 mod page;
 mod photo;
 mod pictures;
-pub mod rows;
 mod start;
+
+/// The lines of a chat, which phones show as well.
+use hub_client::messenger::{rows, words};
 
 use gpui_kit::prelude::*;
 use hub_app::Section;

@@ -11,7 +11,7 @@ use crate::{
     chats::Chats,
     faces::{face, others},
     page::open_apart,
-    rows::{first_name, in_short},
+    words::{first_name, in_short},
 };
 
 pub struct Glance {

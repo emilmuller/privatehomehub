@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 use crate::{
-    Error, Hub,
+    Error, Hub, KnownHub,
     hub::{problem, read, url},
 };
 
@@ -104,6 +104,29 @@ impl Session {
         let hub = Hub::reach(saved.addresses, saved.hub_key).await?;
         Ok(Self(Arc::new(Inner {
             hub,
+            token: open.token,
+            device_key,
+            account_key,
+            username: saved.username,
+            nonce: Mutex::default(),
+        })))
+    }
+
+    /// The same without reaching the hub, so that an app has something to show right away, wherever its device is.
+    pub fn resume(saved: SavedSession, known: &KnownHub) -> Result<Self, Error> {
+        let device_key = saved.device_key()?;
+        let open = saved.open.ok_or(Error::Protocol)?;
+        let account_key = AccountKey::from_bytes(&open.account_key.0).map_err(|_| Error::Protocol)?;
+        // The credential store may be a step behind the list of hubs, and the other way round.
+        let mut known = known.clone();
+        known.addresses.extend(saved.addresses);
+        let mut seen = std::collections::HashSet::new();
+        known.addresses.retain(|address| seen.insert(address.clone()));
+        if known.key != saved.hub_key {
+            return Err(Error::NotTheHub);
+        }
+        Ok(Self(Arc::new(Inner {
+            hub: Hub::assume(&known)?,
             token: open.token,
             device_key,
             account_key,

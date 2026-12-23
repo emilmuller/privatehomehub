@@ -29,10 +29,10 @@ pub use chat_files::SentFile;
 pub use chats::{Chats, HubPost};
 pub use error::Error;
 pub use files::Progress;
-pub use hub::{Hub, KnownHub, SignUp};
+pub use hub::{Hub, KnownHub, SignUp, call_this_device};
 pub use hub_messenger as messenger;
 pub use hub_protocol as protocol;
-pub use nearby::nearby;
+pub use nearby::{Sighting, look_around_with, nearby};
 pub use session::{SavedSession, Session};
 
 use hub_protocol::HubLink;

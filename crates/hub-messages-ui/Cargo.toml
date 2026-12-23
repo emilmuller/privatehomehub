@@ -21,7 +21,6 @@ jiff.workspace = true
 thumbhash.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-unicode-segmentation = "1.14.0"
 uuid.workspace = true
 
 [lints]

@@ -4,6 +4,8 @@
 //! - `core` is everything the device knows. It never touches the network.
 //! - `group` is the encryption between devices, `envelope` the one between people, `identity` who they are.
 //! - `state` is what everybody in a chat agrees on, and who may change it.
+//! - [`rows`] turns a chat into the lines people see: who speaks for how long, days, and what happened in between.
+//! - [`words`] says what happened, the way people would.
 //! - `store` is the file in which a device remembers all this.
 //!
 //! An app reaches the hub over the network and the hub's own AI does not have to, so both bring their own [`Post`].
@@ -15,9 +17,11 @@ mod group;
 mod identity;
 mod messenger;
 mod post;
+pub mod rows;
 mod state;
 mod store;
 mod view;
+pub mod words;
 
 pub use content::{Attachment, Content, Event, Preview, Text};
 pub use core::Wish;

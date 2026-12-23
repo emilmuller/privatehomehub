@@ -1,6 +1,6 @@
 use std::{
     pin::pin,
-    sync::{Arc, PoisonError, RwLock},
+    sync::{Arc, OnceLock, PoisonError, RwLock},
     time::Duration,
 };
 
@@ -77,6 +77,16 @@ impl Hub {
     /// Reaches a hub this device has met before, and nothing else that may answer in its place.
     pub async fn find_again(known: &KnownHub) -> Result<Self, Error> {
         Self::reach(known.addresses.clone(), known.key).await
+    }
+
+    /// A hub this device has met before, without asking whether it is there. The first request shows that.
+    pub(crate) fn assume(known: &KnownHub) -> Result<Self, Error> {
+        let http = client(Trust::Only(known.key))?;
+        let info = HubInfo { name: known.name.clone(), version: String::new(), claimed: true };
+        if known.addresses.is_empty() {
+            return Err(Error::Unreachable);
+        }
+        Ok(Self { http, addresses: Arc::new(RwLock::new(known.addresses.clone())), key: known.key, info })
     }
 
     pub fn known(&self) -> KnownHub {
@@ -239,13 +249,20 @@ async fn slow<T: Send + 'static>(work: impl FnOnce() -> Result<T, PasswordError>
     })
 }
 
+static NAME: OnceLock<String> = OnceLock::new();
+
+/// What this device is called, for systems that do not tell every program, such as those of phones. Call it once,
+/// before anybody signs in.
+pub fn call_this_device(name: &str) {
+    if !name.trim().is_empty() {
+        let _ = NAME.set(name.trim().into());
+    }
+}
+
 fn this_device(key: &DeviceKey) -> NewDevice {
+    let from_system = || gethostname::gethostname().into_string().ok().filter(|name| !name.is_empty());
     NewDevice {
-        name: gethostname::gethostname()
-            .into_string()
-            .ok()
-            .filter(|name| !name.is_empty())
-            .unwrap_or("Computer".into()),
+        name: NAME.get().cloned().or_else(from_system).unwrap_or("Computer".into()),
         platform: std::env::consts::OS.into(),
         public_key: key.public_key().as_bytes().to_vec().into(),
     }
@@ -253,7 +270,11 @@ fn this_device(key: &DeviceKey) -> NewDevice {
 
 fn client(trust: Trust) -> Result<Client, Error> {
     let tls = client_config(trust).map_err(|_| Error::Protocol)?;
-    Client::builder()
+    let builder = Client::builder();
+    // A phone that leaves the house takes its connections with it. Without this, they look alive for minutes.
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    let builder = builder.tcp_user_timeout(Duration::from_secs(10));
+    builder
         .tls_backend_preconfigured(tls)
         .https_only(true)
         .no_proxy() // The hub is at home. A proxy would only be in the way, or in the middle.

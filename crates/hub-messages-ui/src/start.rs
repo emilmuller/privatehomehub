@@ -17,7 +17,7 @@ use crate::{
     chats::Chats,
     emoji::{EmojiPicker, PickedEmoji},
     faces::emblem,
-    rows::first_name,
+    words::first_name,
 };
 
 /// What the AI does in a chat, in words everybody understands.

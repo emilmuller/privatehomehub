@@ -14,6 +14,8 @@ flowchart LR
     client --> tls[hub-tls]
     client --> crypto[hub-crypto]
     client --> messenger[hub-messenger]
+    iphone[iPhone app] --> phone[hub-phone]
+    phone --> client
     messenger --> crypto
     server[hub-server] --> web[hub-web]
     server --> tls
@@ -81,6 +83,7 @@ flowchart LR
 | `hub-internet` | Opens addresses on the public internet and never a device at home |
 | `hub-server` | Puts the server together |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
+| `hub-phone` | Everything an app on a phone does, except how it looks |
 | `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls and the house |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
@@ -173,6 +176,29 @@ The same line of news tells the app whether the hub is there. The hub says somet
 **Where home is.** The owner says it once. It is kept in `home`, where the AI can read it, and `HomeLocation` has it for the app. To find an address, the hub asks Photon, which searches OpenStreetMap, and only while the owner is looking for it. If Photon doesn't answer, coordinates alone are enough.
 
 **The weather** in the picture is made up from the season, until the owner allows the hub to ask Open-Meteo. The hub then asks at most every 15 minutes, once for all apps, and only names the area in tenths of a degree, which are up to 11 km wide. Whether it may ask is kept in the vault, because the AI could change it in `home`. `HUB_WEATHER=rain cargo desktop` shows any weather without asking, see `hub-ui/src/house/weather.rs`.
+
+## The iPhone app
+
+The app itself is not written yet. What it stands on is `hub-phone`, which is tested with two phones and a complete hub: `cargo test -p hub-phone`.
+
+**SwiftUI for the looks, Rust for everything else.** gpui does not run on phones, and an app that draws its own controls never feels at home on an iPhone. So the app is SwiftUI, and `hub-phone` gives it finished things to show: lines of a chat, days with what is on, reminders. UniFFI writes the Swift side of it:
+
+```
+cargo rustc -p hub-phone --lib --crate-type cdylib
+cargo run -p hub-phone --features bindgen --bin hub-phone-bindgen -- generate --language swift --out-dir target/swift <the library>
+```
+
+- A screen **follows** something with a `watch_…` call. It hears how things are now and whenever that changes, until it lets go of the `Watch`.
+- **Without the hub** the app opens with what it showed last, and what people write waits. `look_again` is for when somebody comes back to the app or the phone changes networks.
+- **Only the phone can** keep secrets (`Keychain`) and look around the network (`Surroundings`). iOS lets apps search with Bonjour, but needs a permission from Apple for the way `mdns-sd` does it. The app has to name `_privatehomehub._tcp` under `NSBonjourServices`.
+- **Reminders** are handed to iOS in advance, so they come without the hub and with the app closed.
+
+**What is still open:**
+
+- **Messages while the app is closed.** iOS does not let an app keep a line open, so only Apple's push service can wake it. The hub would send a push that says nothing except that there is something, and an extension of the app fetches the message and opens it on the phone. Apple and the hub never see what it says. The key for this belongs to whoever publishes the app and must not be in the app or the repository. For one family it lies with the hub's other secrets. For other homes it takes a small relay.
+- **The extension and the app open the same chats.** The file with the chats allows only one of them at a time, so this needs a design before it is built.
+- **Away from home** the app needs a way to the hub, like every other app.
+- `hub-phone` has not been built for iOS yet, because that takes a Mac.
 
 ## Finding the hub
 

@@ -145,7 +145,7 @@ pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement 
 
 /// Whether somebody named the group, instead of it being called after those in it.
 fn has_own_title(chat: &ChatView) -> bool {
-    let names: Vec<&str> = crate::faces::others(chat).map(|member| crate::rows::first_name(&member.name)).collect();
+    let names: Vec<&str> = crate::faces::others(chat).map(|member| crate::words::first_name(&member.name)).collect();
     chat.title != names.join(", ") && !names.is_empty()
 }
 

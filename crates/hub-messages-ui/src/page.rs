@@ -26,8 +26,9 @@ use crate::{
     details::{self, details},
     faces::{face, others},
     glance::last_words,
-    rows::{first_name, in_short, short_time},
+    rows::short_time,
     start::NewChat,
+    words::{first_name, in_short},
 };
 
 const LIST_WIDTH: f32 = 292.;

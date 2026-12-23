@@ -135,7 +135,9 @@ tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 tzf-rs = "2.3.1"
 unicode-normalization = "0.1"
+unicode-segmentation = "1.14.0"
 url = "2.5.8"
+uniffi = "0.33.0"
 uuid = { version = "1.29.3", features = ["v4", "v7", "v8", "serde"] }
 windows = { version = "0.62.2", features = [
     "Foundation_Collections", "Globalization", "System_UserProfile", "UI_ViewManagement", "Win32_Foundation",
