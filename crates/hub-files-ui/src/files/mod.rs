@@ -33,7 +33,7 @@ use hub_client::{
     Error, Session,
     protocol::{File, FileKind, Space, WallPhoto},
 };
-use hub_ui::{ActiveStyle, Icon, Lasso, Notice, Tone, page_width, screen, side_width};
+use hub_ui::{ActiveStyle, Icon, Lasso, Notice, Tone, page_width, screen, side_width, smooth};
 use uuid::Uuid;
 
 use crate::{
@@ -577,7 +577,7 @@ fn things(count: usize) -> String {
     match count {
         0 => "Empty".into(),
         1 => "1 thing".into(),
-        count => format!("{count} things"),
+        count => format!("{} things", words::count(count as u64)),
     }
 }
 
@@ -648,14 +648,14 @@ impl Render for Explorer {
             .size_full()
             .flex()
             .flex_col()
-            .children(self.trouble.clone().map(|words| {
+            .child(smooth("trouble-space").children(self.trouble.clone().map(|words| {
                 let close = cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.trouble = None;
                     cx.notify();
                 });
                 let notice = Notice::new(Tone::Critical, "That did not work").text(words);
                 div().id("trouble").px(px(16.)).pt(px(12.)).cursor_pointer().on_click(close).child(notice)
-            }))
+            })))
             .child(div().flex().flex_1().min_h_0().child(files).children(aside))
             .child(self.status(cx))
             .child(self.uploads.clone());

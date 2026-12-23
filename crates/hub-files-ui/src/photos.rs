@@ -14,6 +14,7 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, BRING, DraggedFiles, Loaded, Section, can_undo, failure, go_to, gone, keep_in, on_change, online, show,
+    words,
 };
 use hub_client::{
     Error, Session,
@@ -25,7 +26,7 @@ use hub_client::{
 use hub_ui::{
     ActiveStyle, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked, StyledText, Tone, Toolbar,
     begin_lasso, close_dialog, give_up_lasso, lasso, on_scrolled, open_menu, page_width, progress_ring, screen, side,
-    side_item, side_title, side_width, switch,
+    side_item, side_title, side_width, smooth, switch,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -640,7 +641,7 @@ impl Photos {
 
     /// The places to go: everything over time, everybody, and the albums.
     fn places(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let count = self.wall.ready().map(|wall| SharedString::from(wall.len().to_string()));
+        let count = self.wall.ready().map(|wall| SharedString::from(words::count(wall.len() as u64)));
         let at = |is_here: bool, to: Showing, item: gpui_kit::Stateful<gpui_kit::Div>, cx: &mut Context<Self>| {
             item.when(!is_here, |this| {
                 this.on_click(cx.listener(move |this, _, window, cx| this.go(to.clone(), window, cx)))
@@ -679,7 +680,7 @@ impl Photos {
         for album in self.albums.ready().into_iter().flatten() {
             let to = Showing::Album(album.id);
             let icon = if album.space == Space::Private { Icon::Lock } else { Icon::Named("image") };
-            let count = Some(album.count.to_string().into());
+            let count = Some(words::count(album.count).into());
             let item = side_item(album.id, icon, album.name.clone(), count, is_exactly(&to), cx).pl(px(24.));
             let item = item.on_mouse_down(MouseButton::Right, album_menu(album.id, album.name.clone().into()));
             items.push(at(is_exactly(&to), to, item, cx));
@@ -690,7 +691,7 @@ impl Photos {
             (Showing::Apart(PhotoSort::Paper), "papers", Icon::Notes, "Papers", papers),
         ] {
             if count > 0 || is_exactly(&to) {
-                let item = side_item(id, icon, name, Some(count.to_string().into()), is_exactly(&to), cx);
+                let item = side_item(id, icon, name, Some(words::count(count as u64).into()), is_exactly(&to), cx);
                 items.push(at(is_exactly(&to), to, item, cx));
             }
         }
@@ -1208,8 +1209,8 @@ impl Photos {
             .gap(px(20.))
             .pt(px(16.))
             .pb(px(48.))
-            .children(self.questions(window, cx))
-            .children(self.invitation(cx))
+            .child(smooth("questions-space").in_gap(px(20.)).children(self.questions(window, cx)))
+            .child(smooth("invitation-space").in_gap(px(20.)).children(self.invitation(cx)))
             .child(div().flex().flex_wrap().gap(px(12.)).px(px(EDGE - 12.)).children(people))
             .into_any_element()
     }
@@ -1437,7 +1438,7 @@ fn album_card(album: &Album) -> Option<Card> {
 }
 
 fn photos(count: u64) -> SharedString {
-    if count == 1 { "1 photo".into() } else { format!("{count} photos").into() }
+    if count == 1 { "1 photo".into() } else { format!("{} photos", words::count(count)).into() }
 }
 
 impl Lassoed for Photos {
@@ -1499,9 +1500,9 @@ impl Render for Photos {
                     cx.notify();
                 }),
             )
-            .children(self.trouble.clone().map(|words| {
+            .child(smooth("trouble").children(self.trouble.clone().map(|words| {
                 div().px(px(EDGE)).pt(px(12.)).child(Notice::new(Tone::Critical, "That did not work").text(words))
-            }))
+            })))
             .child(
                 div()
                     .relative()

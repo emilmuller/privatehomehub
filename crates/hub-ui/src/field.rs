@@ -3,7 +3,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, Entity, Focusable, SharedString, Window, div, px};
 
 use crate::{
-    ActiveStyle, Icon, StyledText,
+    ActiveStyle, Icon, Style, StyledText,
     motion::{Late, Warm, blend},
     smooth,
 };
@@ -20,6 +20,7 @@ pub struct Field {
     password: bool,
     disabled: bool,
     bare: bool,
+    on_photo: Option<SharedString>,
 }
 
 impl Field {
@@ -34,6 +35,7 @@ impl Field {
             password: false,
             disabled: false,
             bare: false,
+            on_photo: None,
         }
     }
 
@@ -45,6 +47,13 @@ impl Field {
     /// Slim and without its label, which only a screen reader still says. For where a placeholder is enough.
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// For a page that is dark by day too, because it shows a photo. `placeholder` stands there while it is empty, in place
+    /// of that of the state, which has the colour for other pages.
+    pub fn on_photo(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.on_photo = Some(placeholder.into());
         self
     }
 
@@ -78,7 +87,11 @@ impl Field {
 
 impl RenderOnce for Field {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let style = cx.style();
+        let mut style = Style::clone(&cx.style());
+        if self.on_photo.is_some() {
+            style.colors = style.colors.on_photo();
+        }
+        let placeholder = self.on_photo.filter(|_| self.state.read(cx).value().is_empty());
         let c = &style.colors;
         let focused = self.state.focus_handle(cx).is_focused(window);
         let failed = self.error.is_some();
@@ -120,7 +133,12 @@ impl RenderOnce for Field {
                 self.icon
                     .map(|icon| icon.size(px(16.)).text_color(if focused { c.accent_text } else { c.text_secondary })),
             )
-            .child(div().flex().items_center().flex_1().min_w_0().h_full().child(input))
+            .child(div().relative().flex().items_center().flex_1().min_w_0().h_full().child(input).children(
+                placeholder.map(|words| {
+                    let words = div().truncate().text_color(c.text_tertiary).child(words);
+                    div().absolute().inset_0().flex().items_center().child(words)
+                }),
+            ))
             .warm(&id, focused || failed, move |this, t| {
                 // Light spills over the edge of the field you are typing in.
                 let spill = px(3.5 * t);
