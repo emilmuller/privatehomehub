@@ -1,6 +1,5 @@
 //! The screens for photos, files and backups.
 
-mod art;
 mod backups;
 mod chosen;
 mod cover;

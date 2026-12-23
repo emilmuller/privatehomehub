@@ -98,6 +98,7 @@ impl RenderOnce for Field {
             .when_some(self.content_type, |this, kind| this.content_type(kind))
             .px(px(0.))
             .py(px(0.))
+            .text_color(if self.disabled { c.text_disabled } else { c.text })
             .text_size(style.metrics.body)
             .line_height(px(20.));
 
