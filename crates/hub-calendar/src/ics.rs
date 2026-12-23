@@ -71,7 +71,8 @@ pub fn read_again(text: &str, calendar: Uuid, person: Uuid, home_zone: &str, rep
     }
     let reader = Reader { file: &file, zones: zones(&file), home_zone, calendar, person, repeat };
     let mut result = File { name: name(&file), rows: vec![], parts: vec![], cancelled: vec![], skipped: vec![] };
-    let is_exception = |(_, event): &&(usize, &ICalendarComponent)| event.has_property(&ICalendarProperty::RecurrenceId);
+    let is_exception =
+        |(_, event): &&(usize, &ICalendarComponent)| event.has_property(&ICalendarProperty::RecurrenceId);
 
     let mut series: HashMap<&str, usize> = HashMap::new();
     for (part, event) in events.iter().filter(|event| !is_exception(event)) {

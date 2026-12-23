@@ -635,12 +635,8 @@ impl Editor {
 
     fn form(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let own: Vec<&Calendar> = self
-            .known
-            .calendars
-            .iter()
-            .filter(|calendar| calendar.details.content.can_change())
-            .collect();
+        let own: Vec<&Calendar> =
+            self.known.calendars.iter().filter(|calendar| calendar.details.content.can_change()).collect();
         let ids: Vec<Uuid> = own.iter().map(|calendar| calendar.id).collect();
         let options = own.iter().map(|calendar| {
             let name = match calendar.audience {

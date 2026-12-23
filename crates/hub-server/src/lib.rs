@@ -182,15 +182,14 @@ impl Hub {
         )?;
 
         let internet = Internet::new(!config.allow_local_web)?;
-        let calendars =
-            Calendars::new(
-                databases.home.clone(),
-                databases.private_homes.clone(),
-                internet,
-                calendar_providers,
-                Accounts::new(safe.clone()),
-                live.clone(),
-            );
+        let calendars = Calendars::new(
+            databases.home.clone(),
+            databases.private_homes.clone(),
+            internet,
+            calendar_providers,
+            Accounts::new(safe.clone()),
+            live.clone(),
+        );
 
         let papers = Papers::new(
             databases.home.clone(),

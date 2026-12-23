@@ -90,8 +90,7 @@ impl Known {
 
     /// Whether people can change what is in it.
     pub fn is_editable(&self, occurrence: &Occurrence) -> bool {
-        occurrence.event.is_some()
-            && self.calendar(occurrence.calendar).is_some_and(|c| c.details.content.can_change())
+        occurrence.event.is_some() && self.calendar(occurrence.calendar).is_some_and(|c| c.details.content.can_change())
     }
 }
 
