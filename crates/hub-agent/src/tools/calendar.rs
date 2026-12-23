@@ -2,7 +2,7 @@
 //! rules of what repeats, not the days that come out of them.
 
 use hub_calendar::{Overview, Own, Viewer, overview, special_days};
-use hub_protocol::calendar::{AgendaRequest, Audience, CalendarContent, EventStatus, Occurrence, When};
+use hub_protocol::calendar::{AgendaRequest, Audience, EventStatus, Occurrence, When};
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -106,10 +106,7 @@ impl Job for LookAtAgenda {
         // The names of the person's own ones are only told together with what is in them.
         for calendar in found.calendars.iter().filter(|calendar| private || calendar.audience == Audience::Family) {
             let whose = if calendar.audience == Audience::Family { "home" } else { "private" };
-            let kind = match calendar.details.content {
-                CalendarContent::Events => "takes events",
-                _ => "fills itself",
-            };
+            let kind = if calendar.details.content.can_change() { "takes events" } else { "fills itself" };
             text.push_str(&format!("- {} “{}” in {whose}, {kind}\n", calendar.id, calendar.details.name));
         }
         if input.special_days {

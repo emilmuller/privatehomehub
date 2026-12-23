@@ -1,0 +1,320 @@
+//! Calendars in accounts that people have at other services, such as iCloud.
+//!
+//! - [`caldav`] speaks with the service.
+//! - [`book`] remembers each event as it was when both sides were last in line, and [`merge`] works out from that what
+//!   changed on which side.
+//! - [`sync`] keeps one calendar in line, and [`work`] decides when.
+//!
+//! Which calendar here belongs to which one there is part of the account in the safe, see [`Uses`]. A row in a database
+//! cannot say so, or the AI of somebody else at home could point it at a calendar that is none of its business.
+
+mod book;
+mod caldav;
+mod merge;
+mod sync;
+mod work;
+
+use std::collections::BTreeMap;
+
+use hub_accounts::Account;
+use hub_protocol::{
+    accounts::{NewAccount, SignIn},
+    calendar::{
+        AccountCalendars, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, ConnectCalendars,
+        FoundCalendar, Occurrence, OutsideCalendar,
+    },
+};
+use jiff::{Timestamp, ToSpan, tz::TimeZone};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+pub(crate) use work::Worker;
+
+use crate::{
+    CalendarError, Calendars, Result, Viewer, agenda, follow, invalid,
+    store::{Change, Store},
+};
+use caldav::{Client, Found, Trouble};
+
+/// The part of the hub this is, for [`Account::used_for`].
+const PART: &str = "calendar";
+
+/// Colors for calendars whose service has none.
+const COLORS: [&str; 12] = [
+    "#3F7AE0", "#00A3BF", "#12A383", "#4CAF50", "#A0B52B", "#E8B021", "#F0803C", "#E5534B", "#E0559A", "#A45BD6",
+    "#6D66E3", "#7A8794",
+];
+
+/// Which calendars here belong to an account, by their ids.
+type Uses = BTreeMap<Uuid, Use>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Use {
+    /// Where it is at the service.
+    address: String,
+    /// In whose database it is.
+    audience: Audience,
+}
+
+/// A link, or an address on the way to one.
+fn is_link(text: &str) -> bool {
+    text.contains("://") || (text.contains('.') && text.contains('/')) || text.ends_with(".ics")
+}
+
+impl Calendars {
+    /// Finds out what somebody typed or pasted to add a calendar.
+    pub async fn find(&self, text: &str, zone: &TimeZone) -> Result<FoundCalendar> {
+        let text = text.trim();
+        if let Some(service) = hub_accounts::service_of(text) {
+            return Ok(FoundCalendar::Account { service, username: text.into() });
+        }
+        if !is_link(text) {
+            return invalid("Paste a link to a calendar, or type the email address of an account that has one");
+        }
+        let address = follow::tidy(text);
+        let Some(found) = self.look(&address, &Default::default()).await? else {
+            return invalid("There is no calendar at this address");
+        };
+        let name = found.file.name.clone().unwrap_or_default();
+        let events = found.file.rows.iter().filter(|row| row.series_id.is_none()).count();
+        Ok(FoundCalendar::Link { address, name, events, next: next_ones(found.file.rows, zone) })
+    }
+
+    /// The services that people can choose from.
+    pub fn services(&self) -> Vec<hub_protocol::accounts::Service> {
+        hub_accounts::services()
+    }
+
+    /// Signs in to an account, or again to one that is here already.
+    pub async fn add_account(&self, viewer: Viewer, new: NewAccount) -> Result<AccountCalendars> {
+        let username = new.username.trim();
+        if username.is_empty() || new.password.is_empty() {
+            return invalid("It needs a name and a password");
+        }
+        match hub_accounts::service(&new.service).map(|service| service.sign_in) {
+            Some(SignIn::Password { .. }) => {}
+            Some(_) => return invalid("This service does not let the hub in with a password"),
+            None => return invalid("The hub does not know this service"),
+        }
+        // Apple shows its passwords in groups, and people copy the spaces around them.
+        let password = new.password.trim();
+        let mut account = Account::new(viewer.user, &new.service, username, password);
+        let places = hub_accounts::places_for_calendars(&new.service, new.address.as_deref(), username);
+        if places.is_empty() {
+            return invalid("Where is it? Enter the address of its calendars, which its help pages call CalDAV");
+        }
+        let client = Client { internet: &self.internet, key: account.key() };
+        let found = client.calendars(&places).await.map_err(told)?;
+
+        let known = self.accounts.of(viewer.user)?.into_iter().find(|known| {
+            (&known.service, &known.username) == (&account.service, &account.username)
+                && known.used_for::<Places>(PLACES) == places
+        });
+        match known {
+            Some(known) => {
+                account = self.accounts.change(viewer.user, known.id, |known| {
+                    known.set_password(password);
+                    known.clone()
+                })?;
+                self.worker.start_over(account.used_for::<Uses>(PART).into_keys());
+            }
+            None => {
+                account.use_for(PLACES, &places);
+                self.accounts.add(&account)?;
+            }
+        }
+        self.described(viewer, &account, Ok(found)).await
+    }
+
+    /// The accounts of a person, with what is in them right now.
+    pub async fn accounts(&self, viewer: Viewer) -> Result<Vec<AccountCalendars>> {
+        let accounts = self.accounts.of(viewer.user)?;
+        let looks = accounts.iter().map(async |account| {
+            let client = Client { internet: &self.internet, key: account.key() };
+            let found = client.calendars(&account.used_for::<Places>(PLACES)).await;
+            self.described(viewer, account, found).await
+        });
+        futures::future::try_join_all(looks).await
+    }
+
+    async fn described(
+        &self,
+        viewer: Viewer,
+        account: &Account,
+        found: std::result::Result<Vec<Found>, Trouble>,
+    ) -> Result<AccountCalendars> {
+        let uses: Uses = account.used_for(PART);
+        let there = self.calendars(viewer).await?;
+        let here = |address: &str| {
+            let is_it = |(id, used): &(&Uuid, &Use)| {
+                used.address == address && there.iter().any(|calendar| calendar.id == **id)
+            };
+            uses.iter().find(is_it).map(|(id, _)| *id)
+        };
+        let (found, problem) = match found {
+            Ok(found) => (found, None),
+            Err(trouble) => (vec![], Some(trouble.to_string())),
+        };
+        // One without a color gets one that this person sees nowhere else yet.
+        let mut taken: Vec<String> = there.iter().map(|calendar| calendar.details.color.to_uppercase()).collect();
+        taken.extend(found.iter().filter_map(|found| found.color.clone()));
+        let mut free =
+            COLORS.iter().filter(|color| !taken.iter().any(|taken| taken == *color)).chain(COLORS.iter().cycle());
+        let calendars = found.into_iter().map(|found| OutsideCalendar {
+            calendar: here(&found.address),
+            address: found.address,
+            name: found.name,
+            color: found.color.or_else(|| free.next().map(|color| (*color).to_owned())).unwrap_or_default(),
+            can_write: found.can_write,
+        });
+        Ok(AccountCalendars { account: account.about(), calendars: calendars.collect(), problem })
+    }
+
+    /// Connects calendars of an account. Their events arrive a moment later.
+    pub async fn connect(&self, viewer: Viewer, account: Uuid, wanted: ConnectCalendars) -> Result<Vec<Calendar>> {
+        let account = self.accounts.get(viewer.user, account)?;
+        let client = Client { internet: &self.internet, key: account.key() };
+        let found = client.calendars(&account.used_for::<Places>(PLACES)).await.map_err(told)?;
+        let described = self.described(viewer, &account, Ok(found)).await?;
+        let stores = self.stores(viewer).await?;
+        let store = stores.of(wanted.audience);
+        let service = account.service();
+        let mut added = vec![];
+        for found in described.calendars {
+            if found.calendar.is_some() || !wanted.addresses.contains(&found.address) {
+                continue;
+            }
+            let service =
+                if service.id == hub_accounts::OTHER { host_of(&found.address) } else { service.name.clone() };
+            let details = CalendarDetails {
+                name: found.name,
+                description: String::new(),
+                color: found.color,
+                icon: None,
+                content: CalendarContent::Connected { service, can_write: found.can_write },
+            };
+            let calendar = store.add_calendar(crate::check_calendar(details)?).await?;
+            let used = Use { address: found.address, audience: wanted.audience };
+            self.accounts.change(viewer.user, account.id, |account| {
+                let mut uses: Uses = account.used_for(PART);
+                uses.retain(|_, other| other.address != used.address);
+                uses.insert(calendar.id, used);
+                account.use_for(PART, &uses);
+            })?;
+            added.push(calendar);
+        }
+        self.worker.wake();
+        Ok(added)
+    }
+
+    /// Lets go of an account. Its calendars disappear here, and nothing changes there.
+    pub async fn remove_account(&self, viewer: Viewer, id: Uuid) -> Result<()> {
+        let account = self.accounts.get(viewer.user, id)?;
+        // First, so that nothing can take the end of a calendar for the end of its events.
+        self.accounts.remove(viewer.user, id)?;
+        let stores = self.stores(viewer).await?;
+        for (calendar, used) in account.used_for::<Uses>(PART) {
+            let _turn = self.worker.turn(calendar).await;
+            let store = stores.of(used.audience);
+            let is_connected =
+                |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Connected { .. });
+            if store.calendar(calendar).await?.as_ref().is_some_and(is_connected) {
+                store.delete_calendar(calendar).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Forgets that a calendar here has another side, whoever connected it.
+    pub(crate) async fn disconnect(&self, calendar: Uuid) -> Result<()> {
+        let _turn = self.worker.turn(calendar).await;
+        for account in self.accounts.all()? {
+            if account.used_for::<Uses>(PART).contains_key(&calendar) {
+                self.accounts.change(account.user, account.id, |account| {
+                    let mut uses: Uses = account.used_for(PART);
+                    uses.remove(&calendar);
+                    account.use_for(PART, &uses);
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Shows a calendar with everything in it to the family, or keeps it to oneself again.
+    pub async fn share(&self, viewer: Viewer, id: Uuid, audience: Audience) -> Result<Calendar> {
+        let stores = self.stores(viewer).await?;
+        let calendar = stores.calendar(id).await?;
+        if calendar.audience == audience {
+            return Ok(calendar);
+        }
+        let _turn = self.worker.turn(id).await;
+        let (from, to) = (stores.of(calendar.audience), stores.of(audience));
+        let mut owner = None;
+        if let CalendarContent::Connected { service, .. } = &calendar.details.content {
+            let mine = self.accounts.of(viewer.user)?.into_iter();
+            owner = mine
+                .filter(|account| account.used_for::<Uses>(PART).contains_key(&id))
+                .map(|account| account.id)
+                .next();
+            if owner.is_none() {
+                return invalid(format!("Only whoever connected this calendar of {service} can decide who sees it"));
+            }
+        }
+        let rows = from.events_of(id).await?;
+        let people: Vec<Uuid> = rows.iter().flat_map(|row| row.people.iter().map(|person| person.person)).collect();
+        to.know_people(&self.family, &people).await?;
+        let (events, changed): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.series_id.is_none());
+        let rows = events.into_iter().chain(changed).map(Change::Add).collect();
+        let moved = to.add_calendar_as(id, calendar.details.clone()).await?;
+        to.apply(rows).await?;
+        to.remember_like(from, id).await?;
+        if let Some(owner) = owner {
+            self.accounts.change(viewer.user, owner, |account| {
+                let mut uses: Uses = account.used_for(PART);
+                if let Some(used) = uses.get_mut(&id) {
+                    used.audience = audience;
+                }
+                account.use_for(PART, &uses);
+            })?;
+        }
+        // Last: an interruption leaves it twice, but never loses it.
+        from.delete_calendar(id).await?;
+        Ok(moved)
+    }
+
+    async fn store_of(&self, user: Uuid, audience: Audience) -> Result<Store> {
+        let home = match audience {
+            Audience::Family => self.family.clone(),
+            Audience::OnlyMe => self.private.open(user).await?.home,
+        };
+        Store::open(home, audience).await
+    }
+}
+
+/// Where to look for the calendars of an account, also kept with it.
+type Places = Vec<String>;
+const PLACES: &str = "calendar places";
+
+fn told(trouble: Trouble) -> CalendarError {
+    CalendarError::Invalid(trouble.to_string())
+}
+
+fn host_of(address: &str) -> String {
+    let host = address.split("://").nth(1).and_then(|rest| rest.split(['/', ':']).next()).unwrap_or(address);
+    host.trim_start_matches("caldav.").trim_start_matches("dav.").to_owned()
+}
+
+/// A few of the events in a file that come next.
+fn next_ones(rows: Vec<crate::store::Row>, zone: &TimeZone) -> Vec<Occurrence> {
+    let today = zone.to_datetime(Timestamp::now()).date();
+    let request = AgendaRequest {
+        from: today,
+        to: today.saturating_add(1.year()),
+        time_zone: zone.iana_name().unwrap_or("UTC").into(),
+        calendars: vec![],
+    };
+    // A look at it is nice to have. What is wrong with it shows soon enough.
+    let mut next = agenda::of_rows(rows, &request).unwrap_or_default();
+    next.truncate(4);
+    next
+}

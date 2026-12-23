@@ -2,15 +2,13 @@
 
 use gpui_kit::component::{
     date_picker::DatePickerState,
-    input::{InputEvent, InputState, Textarea, TextareaState},
+    input::{InputEvent, InputState, TextareaState},
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, SharedString, WeakEntity, Window, div, px,
-};
+use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, WeakEntity, Window, div, px};
 use hub_client::protocol::screens::{Act, Field, FieldKind, Form};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, DateField, Icon, Notice, StyledText, Tone, close_dialog, date_state,
+    ActiveStyle, Button, Card, Choice, DateField, Icon, LongField, Notice, StyledText, Tone, close_dialog, date_state,
     dialog_buttons, dialog_content, switch,
 };
 use jiff::civil::{Date, Time};
@@ -185,17 +183,6 @@ impl FormView {
         let style = cx.style();
         let field = &self.form.fields[index];
         let label = SharedString::from(field.label.clone());
-        let labelled = |child: AnyElement| {
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .gap(px(7.))
-                .when(!label.is_empty(), |this| {
-                    this.child(div().text_body(&style).font_weight(FontWeight::MEDIUM).child(label.clone()))
-                })
-                .child(child)
-        };
         match &self.fields[index] {
             Entry::Line(input) => {
                 let shown = hub_ui::Field::new(input, label.clone());
@@ -207,17 +194,7 @@ impl FormView {
                 }
                 .into_any_element()
             }
-            Entry::Long(input) => labelled(
-                div()
-                    .p(px(8.))
-                    .rounded(style.metrics.control_radius)
-                    .border_1()
-                    .border_color(style.colors.field_edge)
-                    .bg(style.colors.field)
-                    .child(Textarea::new(input).appearance(false).h(px(84.)).aria_label(label.clone()))
-                    .into_any_element(),
-            )
-            .into_any_element(),
+            Entry::Long(input) => LongField::new(input, label.clone()).into_any_element(),
             Entry::Date(state) => div().flex().w_full().child(DateField::new(state, label.clone())).into_any_element(),
             Entry::Choice(picked) => {
                 let options = field.options.iter().map(|option| option.label.clone().into()).collect();

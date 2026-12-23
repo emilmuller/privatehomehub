@@ -678,8 +678,8 @@ impl drive::Show for Pretend {
         Ok(Shown(self.disk.clone()))
     }
 
-    fn take_away(&self, _: &Place, shown: Shown) -> io::Result<bool> {
-        clear(&*shown.0, "")
+    fn take_away(&self, _: &Place, _: Option<Shown>) -> io::Result<bool> {
+        clear(&*self.disk, "")
     }
 }
 

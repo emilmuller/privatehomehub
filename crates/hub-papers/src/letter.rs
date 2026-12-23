@@ -11,7 +11,9 @@ use hayro::{
     vello_cpu::color::palette::css::WHITE,
 };
 use hub_ai::Content;
-use image::{DynamicImage, GenericImageView, RgbaImage, codecs::jpeg::JpegEncoder};
+use hub_protocol::papers::Page;
+use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader, RgbaImage, codecs::jpeg::JpegEncoder};
+use jiff::civil::Date;
 use mail_parser::MessageParser;
 
 /// Enough to read the small print on a page of A4, and about as much as models look at.
@@ -74,6 +76,20 @@ impl Letter {
             Content::Image { .. } => None,
         });
         texts.collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// The same for people.
+    pub fn pages(self) -> Vec<Page> {
+        let page = |content| match content {
+            Content::Text { text } => Page::Text { text },
+            Content::Image { data, .. } => {
+                let picture = BASE64_STANDARD.decode(data).unwrap_or_default();
+                let size = ImageReader::with_format(Cursor::new(&picture), ImageFormat::Jpeg).into_dimensions();
+                let shape = size.map_or(1., |(width, height)| width as f32 / height.max(1) as f32);
+                Page::Picture { picture: picture.into(), shape }
+            }
+        };
+        self.content.into_iter().map(page).collect()
     }
 
     fn add(&mut self, sheet: &Sheet, depth: usize) -> Result<(), LetterError> {
@@ -157,7 +173,7 @@ impl Letter {
             text += &format!("From: {name}\n");
         }
         if let Some(date) = mail.date() {
-            text += &format!("Date: {}\n", date.to_rfc3339());
+            text += &sent(&date);
         }
         if let Some(subject) = mail.subject() {
             text += &format!("Subject: {subject}\n");
@@ -212,6 +228,13 @@ fn word(bytes: &[u8]) -> Option<String> {
     Some(text)
 }
 
+/// When an email was written, on the clock of whoever wrote it.
+fn sent(date: &mail_parser::DateTime) -> String {
+    let day = Date::new(date.year as i16, date.month as i8, date.day as i8);
+    let day = day.map(|day| day.at(date.hour as i8, date.minute as i8, 0, 0));
+    day.map(|day| format!("Date: {}\n", day.strftime("%A %-d %B %Y, %H:%M"))).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,7 +252,8 @@ mod tests {
         let letter = Letter::open(vec![sheet("Tur.eml", "", mail.as_bytes())]).unwrap();
         assert!(letter.is_text());
         let text = letter.text();
-        for part in ["Skolen, post@skolen.example", "2027-01-04", "Subject: Tur", "på tur", "regntøy"] {
+        for part in ["Skolen, post@skolen.example", "Monday 4 January 2027, 09:00", "Subject: Tur", "på tur", "regntøy"]
+        {
             assert!(text.contains(part), "{part} is missing in {text}");
         }
     }
