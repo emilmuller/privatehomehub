@@ -388,8 +388,7 @@ impl Transcript {
         let content = match row {
             Row::Person(said) => self.person(index, said, cx),
             Row::Answer { number, text, is_writing } => {
-                let is_end =
-                    is_last || matches!(self.rows.get(index + 1), Some(Row::Person(_) | Row::Built(_) | Row::Piece(_)));
+                let is_end = is_last || matches!(self.rows.get(index + 1), Some(Row::Person(_) | Row::Built(_)));
                 self.answer_text(number, text, is_writing, is_end, cx)
             }
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),

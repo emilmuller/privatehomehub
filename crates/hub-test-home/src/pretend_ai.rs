@@ -208,7 +208,7 @@ fn decide(messages: &[Value]) -> Say {
 
 fn in_a_chat(last: &str, turn: usize) -> Say {
     let about = |word: &str| last.contains(word);
-    let sql = "select title, starts_at from events where title ilike '%dentist%'";
+    let sql = "select name, starts from events join entities using (id) where name ilike '%dentist%'";
     match turn {
         0 if about("dentist") => {
             Say { calls: vec![("query", json!({ "database": "home", "sql": sql }))], ..Say::default() }
@@ -499,7 +499,7 @@ const ELECTRICITY_CODE: &str = r#"[
 
 const DENTIST: &str = r#"
 function view() {
-    const [found] = sql`select id from events where title ilike '%dentist%' limit 1`;
+    const [found] = sql`select id from events join entities using (id) where name ilike '%dentist%' limit 1`;
     return [found ? event(found.id) : empty("No dentist in the calendar", { icon: "tooth" })];
 }"#;
 
