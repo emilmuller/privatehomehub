@@ -520,18 +520,58 @@ impl Store {
         Ok(rows.into_iter().map(|(calendar, reason)| CalendarProblem { calendar, reason }).collect())
     }
 
+    /// Like [`Store::apply`], and returns what takes the changes back.
+    pub async fn change(&self, changes: Vec<Change>) -> Result<Vec<Back>> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        let mut back = vec![];
+        for change in &changes {
+            back.push(match change {
+                Change::Add(row) => Back::Remove(row.id, row.version),
+                Change::Update(row) => {
+                    let stored: Option<(Uuid, Json<Value>)> =
+                        sqlx::query_as(AssertSqlSafe(format!("{EVENT} where e.id = $1")))
+                            .bind(row.id)
+                            .fetch_optional(&mut *tx)
+                            .await?;
+                    let stored: Row = readable(stored.into_iter().collect()).pop().ok_or(CalendarError::Conflict)?;
+                    Back::Return(Box::new(Row { version: stored.version + 1, ..stored }))
+                }
+                Change::Delete(id) => Back::Restore(whole(&mut tx, *id).await?),
+            });
+            make(&mut tx, change).await?;
+        }
+        tx.commit().await?;
+        back.reverse();
+        Ok(back)
+    }
+
+    /// Takes changes back: all of them or none.
+    pub async fn go_back(&self, back: Vec<Back>) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        for step in back {
+            match step {
+                Back::Remove(id, version) => {
+                    let removed = sqlx::query("delete from events where id = $1 and version = $2");
+                    if removed.bind(id).bind(version).execute(&mut *tx).await?.rows_affected() == 0 {
+                        return Err(CalendarError::Conflict);
+                    }
+                }
+                Back::Return(row) => update(&mut tx, &row).await?,
+                Back::Restore(whole) => restore(&mut tx, whole).await?,
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Makes several changes that belong together: all of them happen or none.
     pub async fn apply(&self, changes: Vec<Change>) -> Result<()> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         for change in changes {
-            match change {
-                Change::Add(row) => insert(&mut tx, &row).await?,
-                Change::Update(row) => update(&mut tx, &row).await?,
-                Change::Delete(id) => {
-                    sqlx::query("delete from events where id = $1").bind(id).execute(&mut *tx).await?;
-                }
-            }
+            make(&mut tx, &change).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -592,6 +632,84 @@ pub enum Change {
     Update(Row),
     /// Takes the changed occurrences of a repeating event with it.
     Delete(Uuid),
+}
+
+/// A step that takes a change back.
+pub enum Back {
+    /// Removes what was added, if it still has this version.
+    Remove(Uuid, i64),
+    /// Makes an event what it was. The version is the one the change left behind.
+    Return(Box<Row>),
+    Restore(Whole),
+}
+
+/// Deleted events with everything that belonged to them, also what the AI added to the tables. Rows as they were.
+pub struct Whole {
+    entities: Value,
+    events: Value,
+    links: Value,
+}
+
+async fn make(tx: &mut PgConnection, change: &Change) -> Result<()> {
+    match change {
+        Change::Add(row) => insert(tx, row).await,
+        Change::Update(row) => update(tx, row).await,
+        Change::Delete(id) => {
+            sqlx::query("delete from events where id = $1").bind(id).execute(tx).await?;
+            Ok(())
+        }
+    }
+}
+
+/// An event and the changed occurrences that would be deleted with it.
+async fn whole(tx: &mut PgConnection, id: Uuid) -> Result<Whole> {
+    let (entities, events, links) = sqlx::query_as(
+        "with gone as (select id from events where id = $1 or series_id = $1)
+         select
+             (select coalesce(jsonb_agg(to_jsonb(n)), '[]') from entities n join gone using (id)),
+             -- The event first, because the others refer to it.
+             (select coalesce(jsonb_agg(to_jsonb(e) order by e.series_id nulls first), '[]')
+                 from events e join gone using (id)),
+             (select coalesce(jsonb_agg(to_jsonb(l)), '[]') from links l
+                 where l.from_id in (select id from gone) or l.to_id in (select id from gone))",
+    )
+    .bind(id)
+    .fetch_one(tx)
+    .await?;
+    Ok(Whole { entities, events, links })
+}
+
+async fn restore(tx: &mut PgConnection, whole: Whole) -> Result<()> {
+    // The calendar can be gone by now, and so can whatever an event was linked to.
+    let has_calendar: bool = sqlx::query_scalar(
+        "select not exists (select from jsonb_populate_recordset(null::events, $1) r
+             where r.calendar_id not in (select id from calendars))",
+    )
+    .bind(&whole.events)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !has_calendar {
+        return Err(CalendarError::NotFound);
+    }
+    let both_ends = "where r.from_id in (select id from entities) and r.to_id in (select id from entities)
+        on conflict do nothing";
+    for (table, rows, only) in
+        [("entities", &whole.entities, ""), ("events", &whole.events, ""), ("links", &whole.links, both_ends)]
+    {
+        let columns: String = sqlx::query_scalar(
+            "select string_agg(quote_ident(attname), ', ' order by attnum) from pg_attribute
+             where attrelid = $1::regclass and attnum > 0 and not attisdropped and attgenerated = ''",
+        )
+        .bind(table)
+        .fetch_one(&mut *tx)
+        .await?;
+        // The names come from the database, which quoted them.
+        let insert = format!(
+            "insert into {table} ({columns}) select {columns} from jsonb_populate_recordset(null::{table}, $1) r {only}"
+        );
+        sqlx::query(AssertSqlSafe(insert)).bind(rows).execute(&mut *tx).await?;
+    }
+    Ok(())
 }
 
 async fn add_entity(tx: &mut PgConnection, id: Uuid, kind: &str, name: &str) -> Result<()> {

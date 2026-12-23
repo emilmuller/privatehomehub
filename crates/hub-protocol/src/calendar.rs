@@ -359,6 +359,9 @@ pub struct EditEvent {
     /// also if the change is for all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<DateTime>,
+    /// A name the app makes up for this change. With it, the change can be taken back for some minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<Uuid>,
     pub details: EventDetails,
 }
 
@@ -368,6 +371,9 @@ pub struct DeleteEvent {
     pub scope: Scope,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<DateTime>,
+    /// A name the app makes up for this change. With it, the change can be taken back for some minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<Uuid>,
 }
 
 /// Something to draw on the calendar.

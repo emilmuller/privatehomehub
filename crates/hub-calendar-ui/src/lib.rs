@@ -5,6 +5,7 @@
 
 mod agenda;
 mod details;
+mod drag;
 mod editor;
 pub mod layout;
 mod manage;

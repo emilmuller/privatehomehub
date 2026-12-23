@@ -12,6 +12,7 @@ mod routes;
 mod series;
 mod store;
 mod suggest;
+mod undo;
 
 pub use routes::{AREA, outside_router, router};
 
@@ -26,7 +27,7 @@ use jiff::{civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use series::{Edit, Series};
-use store::{Change, Row, Store};
+use store::{Back, Change, Row, Store};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CalendarError {
@@ -65,6 +66,7 @@ pub struct Calendars {
     family: Home,
     private: PrivateHomes,
     internet: Internet,
+    undos: undo::Undos,
 }
 
 /// The two databases one person can see.
@@ -149,7 +151,7 @@ pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
 
 impl Calendars {
     pub fn new(family: Home, private: PrivateHomes, internet: Internet) -> Self {
-        Self { family, private, internet }
+        Self { family, private, internet, undos: Default::default() }
     }
 
     async fn stores(&self, viewer: Viewer) -> Result<Stores> {
@@ -266,17 +268,20 @@ impl Calendars {
         let calendar = stores.writable(details.calendar).await?;
         let (series, original) = series_of(source, opened, edit.original).await?;
         let before = Series { event: series.event.clone(), exceptions: series.exceptions.clone() };
+        let undo = edit.undo;
         let edit = Edit { scope: edit.scope, original, details };
         let (shown, changes) = series.edit(edit, zone)?;
 
         let target = stores.of(calendar.audience);
         if target.audience == source.audience {
-            self.save(target, changes).await?;
+            let back = self.save(target, changes).await?;
+            self.undos.keep(viewer.user, undo, vec![(target.audience, back)]);
         } else {
             let (arrive, leave) = move_between(before, changes, calendar.id);
             // First where it goes, then where it was: an interruption leaves it twice, but never loses it.
-            self.save(target, arrive).await?;
-            self.save(source, leave).await?;
+            let arrived = self.save(target, arrive).await?;
+            let left = self.save(source, leave).await?;
+            self.undos.keep(viewer.user, undo, vec![(target.audience, arrived), (source.audience, left)]);
         }
         target.event(shown).await?.map(|row| row.event()).ok_or(CalendarError::NotFound)
     }
@@ -286,10 +291,13 @@ impl Calendars {
         let (store, opened) = stores.event(id).await?;
         stores.writable(opened.calendar_id).await?;
         let (series, original) = series_of(store, opened, delete.original).await?;
-        self.save(store, series.delete(delete.scope, original, zone)?).await
+        let back = self.save(store, series.delete(delete.scope, original, zone)?).await?;
+        self.undos.keep(viewer.user, delete.undo, vec![(store.audience, back)]);
+        Ok(())
     }
 
-    async fn save(&self, store: &Store, changes: Vec<Change>) -> Result<()> {
+    /// Returns what takes the changes back.
+    async fn save(&self, store: &Store, changes: Vec<Change>) -> Result<Vec<Back>> {
         let people: Vec<Uuid> = changes
             .iter()
             .filter_map(|change| match change {
@@ -299,7 +307,7 @@ impl Calendars {
             .flatten()
             .collect();
         store.know_people(&self.family, &people).await?;
-        store.apply(changes).await
+        store.change(changes).await
     }
 
     /// Reads an event written in plain English. Nothing is saved. `household` is everyone who has calendars here.

@@ -8,12 +8,14 @@ use std::{
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, ScrollHandle, SharedString,
-    Task, WeakEntity, Window, actions, canvas, div, px,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, Point, ScrollHandle,
+    SharedString, Task, WeakEntity, Window, actions, canvas, div, px,
 };
 use hub_app::{Account, failure, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
-use hub_ui::{ActiveStyle, Button, Icon, Notice, Segmented, StyledText, Tone, motion::Rise, nav_is_narrow, region};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Notice, Segmented, StyledText, Tone, motion::Rise, nav_is_narrow, passing, region,
+};
 use jiff::{
     ToSpan, ZonedDateTime,
     civil::{Date, DateTime},
@@ -24,6 +26,7 @@ use uuid::Uuid;
 use crate::{
     TOPICS,
     details::{self, Details},
+    drag::Landing,
     editor::Editor,
     layout,
     motion::slide_in,
@@ -35,9 +38,12 @@ use crate::{
     words,
 };
 
-actions!(calendar, [GoToday, GoBack, GoOn, ShowDay, ShowWeek, ShowMonth, ShowAgenda, NewEvent]);
+actions!(calendar, [GoToday, GoBack, GoOn, ShowDay, ShowWeek, ShowMonth, ShowAgenda, NewEvent, Undo]);
 
 const KEYS: &str = "Calendar";
+
+/// Long enough to notice and to reach.
+const UNDO_SHOWN: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum View {
@@ -102,6 +108,11 @@ pub struct CalendarPage {
     pub room: Rc<Cell<(f32, f32)>>,
     /// What somebody is drawing over the hours.
     pub pull: Option<Pull>,
+    pub landing: Option<Landing>,
+    /// Where the button of the mouse went down on an event.
+    pub pressed: Rc<Cell<Point<Pixels>>>,
+    /// The last change that can be taken back: its name, what it was, and when it stops being shown.
+    undo: Option<(Uuid, SharedString, Task<()>)>,
     /// Whether the panel is over the days, in a window without room for both next to each other.
     panel_open: bool,
     quick: Entity<Quick>,
@@ -174,6 +185,9 @@ impl CalendarPage {
             sky: Days::default(),
             room: Rc::new(Cell::new((620., 520.))),
             pull: None,
+            landing: None,
+            pressed: Rc::default(),
+            undo: None,
             panel_open: false,
             quick,
             focus,
@@ -432,20 +446,61 @@ impl CalendarPage {
         self.occurrences = Rc::new(occurrences);
         self.asked += 1;
 
+        let undo = Uuid::now_v7();
+        let words = format!("{}: {}", moved.title, words::when(&when, self.today));
         let session = Account::session(cx);
         let call = online(cx, async move {
             let event = session.event(id).await?;
             let details = EventDetails { when, ..event.details };
-            let edit = EditEvent { version: event.version, scope, original: moved.original, details };
+            let edit = EditEvent { version: event.version, scope, original: moved.original, undo: Some(undo), details };
             session.change_event(id, &edit).await
         });
         cx.spawn(async move |this, cx| {
             let answer = call.await;
             this.update(cx, |this, cx| {
-                if let Err(error) = answer {
-                    this.not_moved = Some(failure(&error, cx));
-                    // Back to where it was.
-                    this.load(cx);
+                match answer {
+                    Ok(_) => this.can_undo(undo, words, cx),
+                    Err(error) => {
+                        this.not_moved = Some(failure(&error, cx));
+                        // Back to where it was.
+                        this.load(cx);
+                    }
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Offers to take a change back that was just made.
+    pub fn can_undo(&mut self, undo: Uuid, words: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let passes = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UNDO_SHOWN).await;
+            let _ = this.update(cx, |this, cx| {
+                this.undo = None;
+                cx.notify();
+            });
+        });
+        self.undo = Some((undo, words.into(), passes));
+        cx.notify();
+    }
+
+    pub fn focus_days(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+    }
+
+    fn undo(&mut self, cx: &mut Context<Self>) {
+        let Some((undo, ..)) = self.undo.take() else { return };
+        self.not_moved = None;
+        let session = Account::session(cx);
+        let call = online(cx, async move { session.undo_event_change(undo).await });
+        cx.spawn(async move |this, cx| {
+            let answer = call.await;
+            this.update(cx, |this, cx| {
+                match answer {
+                    Ok(()) => this.load(cx),
+                    Err(error) => this.not_moved = Some(failure(&error, cx)),
                 }
                 cx.notify();
             })
@@ -602,6 +657,11 @@ impl Render for CalendarPage {
             View::Agenda => crate::agenda::draw(self, cx),
         };
         let (from, count) = self.moved;
+        let undo = self.undo.as_ref().map(|(id, words, _)| {
+            let button =
+                Button::new("undo", "Undo").icon(Icon::Undo).on_click(cx.listener(|this, _, _, cx| this.undo(cx)));
+            passing(*id, words.clone(), button, cx)
+        });
         let narrow = nav_is_narrow(window);
         // Over the days it starts below the button that opened it.
         let panel = (!narrow || self.panel_open).then(|| crate::side::draw(self, cx));
@@ -639,13 +699,15 @@ impl Render for CalendarPage {
                             .on_action(cx.listener(|this, _: &ShowWeek, _, cx| this.show(View::Week, cx)))
                             .on_action(cx.listener(|this, _: &ShowMonth, _, cx| this.show(View::Month, cx)))
                             .on_action(cx.listener(|this, _: &ShowAgenda, _, cx| this.show(View::Agenda, cx)))
+                            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
                             .on_action(cx.listener(|this, _: &NewEvent, window, cx| this.new_event_now(window, cx)))
                             .flex_1()
                             .min_h_0()
                             .relative()
                             .overflow_hidden()
                             .child(self.measure(cx))
-                            .child(slide_in(("view", count), from, content)),
+                            .child(slide_in(("view", count), from, content))
+                            .children(undo),
                     ),
             )
             .children(panel)
@@ -678,6 +740,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("m", ShowMonth, Some(KEYS)),
         KeyBinding::new("a", ShowAgenda, Some(KEYS)),
         KeyBinding::new("n", NewEvent, Some(KEYS)),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" }, Undo, Some(KEYS)),
     ]);
 }
 

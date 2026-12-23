@@ -144,7 +144,7 @@ fn row(
         format!("{} to {}", time(occurrence.starts_at), time(occurrence.ends_at))
     };
     let calendar = page.calendar(occurrence.calendar).map(|calendar| calendar.details.name.clone());
-    event(SharedString::from(format!("agenda-{day}-{index}")), page, occurrence, tint, cx)
+    event(SharedString::from(format!("agenda-{day}-{index}")), page, occurrence, tint, |_| 0, cx)
         .flex()
         .items_center()
         .gap(px(12.))

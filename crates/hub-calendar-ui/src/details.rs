@@ -5,6 +5,7 @@ use hub_client::protocol::calendar::*;
 use hub_ui::{
     ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_dialog, region,
 };
+use uuid::Uuid;
 
 use crate::{
     editor::{Editor, reminder},
@@ -56,7 +57,8 @@ impl Details {
     fn delete(&mut self, scope: Scope, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.occurrence.event.filter(|_| !self.busy) else { return };
         self.busy = true;
-        let delete = DeleteEvent { scope, original: self.occurrence.original };
+        let undo = Uuid::now_v7();
+        let delete = DeleteEvent { scope, original: self.occurrence.original, undo: Some(undo) };
         let session = Account::session(cx);
         let call = online(cx, async move { session.delete_event(id, &delete).await });
         cx.spawn_in(window, async move |this, cx| {
@@ -65,6 +67,8 @@ impl Details {
                 this.busy = false;
                 match answer {
                     Ok(()) => {
+                        let words = format!("Deleted {}", this.occurrence.title);
+                        let _ = this.known.page.update(cx, |page, cx| page.can_undo(undo, words, cx));
                         close_dialog(window, cx);
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),

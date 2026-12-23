@@ -90,7 +90,7 @@ async fn one_occurrence_later_ones_or_all() {
     // Only the 11th moves to Wednesday.
     let moved = event(family, "Swimming with Anna", times(date(2027, 5, 12), 10, 11), None);
     let original = Some(date(2027, 5, 11).at(16, 0, 0, 0));
-    let edit = EditEvent { version: swim.version, scope: Scope::This, original, details: moved };
+    let edit = EditEvent { version: swim.version, scope: Scope::This, original, undo: None, details: moved };
     let moved = emil.change_event(swim.id, &edit).await.unwrap();
     assert_eq!(moved.series.unwrap().event, swim.id);
     let expected = ["Swimming 05-04T16", "Swimming with Anna 05-12T10", "Swimming 05-18T16", "Swimming 05-25T16"];
@@ -100,23 +100,23 @@ async fn one_occurrence_later_ones_or_all() {
     let swim = emil.event(swim.id).await.unwrap();
     let original = Some(date(2027, 5, 18).at(16, 0, 0, 0));
     let later = EventDetails { when: times(date(2027, 5, 18), 17, 18), ..swim.details.clone() };
-    let edit = EditEvent { version: swim.version, scope: Scope::ThisAndLater, original, details: later };
+    let edit = EditEvent { version: swim.version, scope: Scope::ThisAndLater, original, undo: None, details: later };
     let later = emil.change_event(swim.id, &edit).await.unwrap();
     assert_ne!(later.id, swim.id);
     let expected = ["Swimming 05-04T16", "Swimming with Anna 05-12T10", "Swimming 05-18T17", "Swimming 05-25T17"];
     assert_eq!(may(&emil).await, expected);
 
     // An edit that did not know about the last one is refused.
-    let edit = EditEvent { version: 0, scope: Scope::All, original: None, details: swim.details.clone() };
+    let edit = EditEvent { version: 0, scope: Scope::All, original: None, undo: None, details: swim.details.clone() };
     assert_eq!(refusal(emil.change_event(swim.id, &edit).await.unwrap_err()), ProblemCode::Conflict);
 
     // Deleting one, then the rest.
     let original = Some(date(2027, 5, 25).at(17, 0, 0, 0));
-    emil.delete_event(later.id, &DeleteEvent { scope: Scope::This, original }).await.unwrap();
+    emil.delete_event(later.id, &DeleteEvent { scope: Scope::This, original, undo: None }).await.unwrap();
     assert_eq!(may(&emil).await.len(), 3);
     assert_eq!(list(&agenda(&emil, date(2027, 6, 1), date(2027, 6, 3), &[family]).await), ["Swimming 06-01T17"]);
-    emil.delete_event(later.id, &DeleteEvent { scope: Scope::All, original: None }).await.unwrap();
-    emil.delete_event(swim.id, &DeleteEvent { scope: Scope::All, original: None }).await.unwrap();
+    emil.delete_event(later.id, &DeleteEvent { scope: Scope::All, original: None, undo: None }).await.unwrap();
+    emil.delete_event(swim.id, &DeleteEvent { scope: Scope::All, original: None, undo: None }).await.unwrap();
     assert_eq!(may(&emil).await, Vec::<String>::new());
     hub.running.stop().await.unwrap();
 }
@@ -141,7 +141,7 @@ async fn private_stays_private() {
     assert_eq!(anna.search_events("surprise").await.unwrap(), []);
     assert_eq!(refusal(anna.event(surprise.id).await.unwrap_err()), ProblemCode::NotFound);
     assert_eq!(refusal(anna.export_events(private.id).await.unwrap_err()), ProblemCode::NotFound);
-    let all = DeleteEvent { scope: Scope::All, original: None };
+    let all = DeleteEvent { scope: Scope::All, original: None, undo: None };
     assert_eq!(refusal(anna.delete_event(surprise.id, &all).await.unwrap_err()), ProblemCode::NotFound);
     assert_eq!(refusal(anna.delete_calendar(private.id).await.unwrap_err()), ProblemCode::NotFound);
     let sneaky = event(private.id, "Hello", days(from, from), None);
@@ -166,12 +166,12 @@ async fn private_stays_private() {
     let original = Some(date(2027, 3, 15).at(12, 0, 0, 0));
     let when = times(date(2027, 3, 15), 12, 13);
     let details = EventDetails { title: "Collect the surprise".into(), when, ..surprise.details.clone() };
-    let edit = EditEvent { version: surprise.version, scope: Scope::This, original, details };
+    let edit = EditEvent { version: surprise.version, scope: Scope::This, original, undo: None, details };
     emil.change_event(surprise.id, &edit).await.unwrap();
     let surprise = emil.event(surprise.id).await.unwrap();
     let move_to = async |event: &Event, calendar| {
         let details = EventDetails { calendar, ..event.details.clone() };
-        let edit = EditEvent { version: event.version, scope: Scope::All, original: None, details };
+        let edit = EditEvent { version: event.version, scope: Scope::All, original: None, undo: None, details };
         emil.change_event(event.id, &edit).await.unwrap()
     };
     let shared = move_to(&surprise, family).await;
@@ -390,7 +390,7 @@ async fn follows_a_calendar_of_somebody_else() {
 
     // Only the school changes it.
     let id = before[0].event.unwrap();
-    let delete = DeleteEvent { scope: Scope::All, original: None };
+    let delete = DeleteEvent { scope: Scope::All, original: None, undo: None };
     assert_eq!(refusal(emil.delete_event(id, &delete).await.unwrap_err()), ProblemCode::BadRequest);
     assert!(emil.add_event(&event(added.id, "Party", days(date(2027, 5, 7), date(2027, 5, 7)), None)).await.is_err());
 
@@ -413,4 +413,62 @@ async fn follows_a_calendar_of_somebody_else() {
     emil.change_calendar(added.id, &EditCalendar { version: added.version, details }).await.unwrap();
     emil.delete_event(id, &delete).await.unwrap();
     assert_eq!(list(&on().await), ["Concert in the hall 05-20T00"]);
+}
+
+#[tokio::test]
+async fn changes_can_be_taken_back() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let home = named(&emil, "Family").await.id;
+    let may = async || list(&agenda(&emil, date(2027, 5, 1), date(2027, 6, 1), &[]).await);
+
+    // A series with a changed occurrence and a guest.
+    let person = emil.people().await.unwrap().remove(0).person.id;
+    let guest = vec![Participant { person, reply: Reply::Yes }];
+    let when = times(date(2027, 5, 4), 16, 17);
+    let swim = EventDetails { people: guest.clone(), ..event(home, "Swimming", when, weekly("FREQ=WEEKLY;COUNT=3")) };
+    let swim = emil.add_event(&swim).await.unwrap();
+    let original = Some(date(2027, 5, 11).at(16, 0, 0, 0));
+    let when = times(date(2027, 5, 12), 9, 10);
+    let details = EventDetails { when, repeat: None, ..swim.details.clone() };
+    let edit = EditEvent { version: swim.version, scope: Scope::This, original, undo: None, details };
+    emil.change_event(swim.id, &edit).await.unwrap();
+    let before = may().await;
+    assert_eq!(before, ["Swimming 05-04T16", "Swimming 05-12T09", "Swimming 05-18T16"]);
+
+    for scope in [Scope::This, Scope::ThisAndLater, Scope::All] {
+        let undo = Uuid::now_v7();
+        let original = Some(date(2027, 5, 11).at(16, 0, 0, 0));
+        emil.delete_event(swim.id, &DeleteEvent { scope, original, undo: Some(undo) }).await.unwrap();
+        assert!(may().await.len() < before.len());
+        // Only who did it can take it back, and only once.
+        assert_eq!(refusal(anna.undo_event_change(undo).await.unwrap_err()), ProblemCode::NotFound);
+        emil.undo_event_change(undo).await.unwrap();
+        assert_eq!(may().await, before, "{scope:?}");
+        assert_eq!(emil.event(swim.id).await.unwrap().details.people, guest);
+        assert_eq!(refusal(emil.undo_event_change(undo).await.unwrap_err()), ProblemCode::NotFound);
+    }
+
+    // From the calendar of the family to a private one, and back.
+    let personal = named(&emil, "Personal").await.id;
+    let game = emil.add_event(&event(home, "Game", times(date(2027, 5, 20), 18, 20), None)).await.unwrap();
+    let undo = Some(Uuid::now_v7());
+    let details = EventDetails { calendar: personal, ..game.details.clone() };
+    let edit = EditEvent { version: game.version, scope: Scope::All, original: None, undo, details };
+    let moved = emil.change_event(game.id, &edit).await.unwrap();
+    assert!(anna.search_events("Game").await.unwrap().is_empty());
+    emil.undo_event_change(undo.unwrap()).await.unwrap();
+    assert_eq!(anna.search_events("Game").await.unwrap().len(), 1);
+    assert_eq!((moved.details.calendar, emil.search_events("Game").await.unwrap().len()), (personal, 1));
+
+    // What somebody else did since is worth more.
+    let game = emil.search_events("Game").await.unwrap().remove(0);
+    let undo = Some(Uuid::now_v7());
+    let details = EventDetails { title: "Final".into(), ..game.details.clone() };
+    let edit = EditEvent { version: game.version, scope: Scope::All, original: None, undo, details };
+    let game = emil.change_event(game.id, &edit).await.unwrap();
+    let details = EventDetails { location: "Stadium".into(), ..game.details.clone() };
+    let edit = EditEvent { version: game.version, scope: Scope::All, original: None, undo: None, details };
+    anna.change_event(game.id, &edit).await.unwrap();
+    assert_eq!(refusal(emil.undo_event_change(undo.unwrap()).await.unwrap_err()), ProblemCode::Conflict);
 }

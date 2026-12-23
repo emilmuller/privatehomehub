@@ -1,12 +1,16 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, MouseButton, SharedString, Window, div, px, relative};
-use hub_client::protocol::calendar::{EventStatus, Occurrence};
+use gpui_kit::{AnyElement, Context, MouseButton, Pixels, Point, SharedString, Window, div, px, relative};
+use hub_client::protocol::calendar::{EventStatus, Occurrence, When};
 use hub_ui::{ActiveStyle, StyledText, glass, region};
-use jiff::civil::{Date, Time};
+use jiff::{
+    SpanRelativeTo, Unit,
+    civil::{Date, Time},
+};
 
 use crate::{
+    drag::{self, Dragged, grab_in_days},
     layout::{self, Block},
-    month::{Dragged, event},
+    month::event,
     page::{CalendarPage, Tints, View},
     pull::{self, Pull},
     sky::Daylight,
@@ -15,7 +19,7 @@ use crate::{
 
 /// The height of an hour.
 pub const HOUR: f32 = 54.;
-const LABELS: f32 = 56.;
+pub const LABELS: f32 = 56.;
 /// A day has to be this wide to show from when to when something is.
 const ROOM_FOR_ENDS: f32 = 130.;
 const LANE: f32 = 25.;
@@ -54,6 +58,9 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
         let occurrence = &visible[bar.index];
         let tint = tints.of(occurrence, cx);
         let radius = px(if style.metrics.control_radius > px(6.) { 6. } else { 4. });
+        let (first, _) = layout::days(occurrence, &page.zone);
+        let (drawn_from, width) = (days[bar.from], (page.room.get().0 - LABELS) / count as f32);
+        let grab = move |at: Point<Pixels>| grab_in_days(first, drawn_from, at.x, width);
         strip = strip.child(
             div()
                 .absolute()
@@ -64,7 +71,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
                 .pl(px(if bar.continues_before { 0. } else { 3. }))
                 .pr(px(if bar.continues_after { 0. } else { 3. }))
                 .child(
-                    event(("whole", bar.index), page, occurrence, tint, cx)
+                    event(("whole", bar.index), page, occurrence, tint, grab, cx)
                         .flex()
                         .items_center()
                         .size_full()
@@ -113,7 +120,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&page.hours)
-                .child(pull::follow(grid.id("pull"), cx)),
+                .child(drag::take(pull::follow(grid.id("pull"), cx), cx)),
         )
         .into_any_element()
 }
@@ -178,6 +185,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
 /// Where whole days are, above the hours.
 fn whole_day(day: Date, cx: &mut Context<CalendarPage>) -> AnyElement {
     let c = cx.style().colors.clone();
+    let highlight = c.accent.opacity(0.14);
     div()
         .id(SharedString::from(format!("whole-{day}")))
         .flex_1()
@@ -186,6 +194,16 @@ fn whole_day(day: Date, cx: &mut Context<CalendarPage>) -> AnyElement {
         .border_color(c.divider)
         .hover(|this| this.bg(c.subtle_hover))
         .on_click(cx.listener(move |this, _, window, cx| this.new_event(day.at(9, 0, 0, 0), true, window, cx)))
+        .drag_over::<Dragged>(move |this, _, _, _| this.bg(highlight))
+        .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
+            let occurrence = &dragged.occurrence;
+            if layout::is_bar(occurrence) {
+                this.move_to(occurrence, dragged.start_on(day, &this.zone), window, cx);
+            } else {
+                // Up here there are no hours, so it takes the whole day.
+                this.change_when(occurrence, When::Days { first: day, last: day }, window, cx);
+            }
+        }))
         .into_any_element()
 }
 
@@ -251,7 +269,6 @@ fn column(
 ) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
-    let highlight = c.accent.opacity(0.14);
     let weekend = matches!(day.weekday(), jiff::civil::Weekday::Saturday | jiff::civil::Weekday::Sunday);
     let night = gpui_kit::rgb(if style.dark { 0x05070f } else { 0x2b3a86 });
     let night = gpui_kit::Hsla::from(night).opacity(if style.dark { 0.34 } else { 0.07 });
@@ -259,16 +276,16 @@ fn column(
         let time = day.at(half / 2, half % 2 * 30, 0, 0);
         div()
             .id(("slot", half as usize))
-            .h(px(HOUR / 2.))
-            .w_full()
+            // Each on its own, because heights that are rounded to pixels add up to something else.
+            .absolute()
+            .top(relative(f32::from(half) / 48.))
+            .h(relative(1. / 48.))
+            .left_0()
+            .right_0()
             .when(half % 2 == 0 && half > 0, |this| this.border_t_1().border_color(c.divider))
             .hover(|this| this.bg(c.subtle_hover))
             .on_click(cx.listener(move |this, _, window, cx| this.new_event(time, false, window, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.pull = Some(Pull::new_event(time))))
-            .drag_over::<Dragged>(move |this, _, _, _| this.bg(highlight))
-            .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
-                this.move_to(&dragged.0, time, window, cx);
-            }))
             .into_any_element()
     });
     let slots: Vec<AnyElement> = slots.collect();
@@ -290,6 +307,8 @@ fn column(
         .children(slots)
         .child(div().absolute().top_0().bottom_0().left(px(2.)).right(px(8.)).children(blocks))
         .children(page.pull.as_ref().and_then(|pull| pull.draw(day, cx)))
+        // When it is let go somewhere else, nobody says so.
+        .children(page.landing.as_ref().filter(|_| cx.has_active_drag()).and_then(|landing| landing.draw(day, cx)))
         .when(day == page.today, |this| {
             this.child(
                 div()
@@ -364,7 +383,11 @@ fn draw_block(
         div().min_w_0().child(occurrence.title.clone())
     };
     let title = title.text_size(px(12.5)).line_height(px(16.)).font_weight(gpui_kit::FontWeight::SEMIBOLD);
-    let drawn = event(("block", block.index), page, occurrence, tint, cx)
+    let start = page.zone.to_datetime(occurrence.starts_at);
+    let top = pull::minute(day, (block.top * 24. * 60.).round() as i64);
+    let before = (top - start).total((Unit::Minute, SpanRelativeTo::days_are_24_hours())).unwrap_or_default() as i64;
+    let grab = move |at: Point<Pixels>| before + (f32::from(at.y) / HOUR * 60.) as i64;
+    let drawn = event(("block", block.index), page, occurrence, tint, grab, cx)
         .relative()
         .size_full()
         .overflow_hidden()
@@ -403,9 +426,10 @@ fn draw_block(
             .cursor_ns_resize()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
+                cx.listener(move |this, _, window, cx| {
                     // Not the event as a whole, which would move.
                     cx.stop_propagation();
+                    this.focus_days(window, cx);
                     this.pull = Some(Pull::end_of(&pulled, day));
                 }),
             )
@@ -419,7 +443,14 @@ fn draw_block(
         .p(px(1.))
         // A line around it in the color of the page, like the edge of a card.
         .when(block.on_top, |this| this.rounded(radius + px(1.)).bg(style.colors.flyout).p(px(1.5)))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                // Nothing new begins here, but the keys of the calendar work from now on.
+                cx.stop_propagation();
+                this.focus_days(window, cx);
+            }),
+        )
         .child(drawn)
         .children(end)
         .into_any_element()
