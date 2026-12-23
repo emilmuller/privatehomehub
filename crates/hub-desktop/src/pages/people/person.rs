@@ -51,11 +51,12 @@ impl Person {
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
         Loaded::follow(cx, &["people", "calendars"], |this: &mut Self| &mut this.birthdays, birthdays);
         // Windows come back before the hub has said who is at home, and names change.
-        cx.observe_global_in::<HomePeople>(window, move |_, window, cx| {
+        let say = move |window: &mut Window, cx: &mut App| {
             let (key, name, sign) = known(id, cx);
             now_showing(key, name, sign, window, cx);
-        })
-        .detach();
+        };
+        window.defer(cx, say);
+        cx.observe_global_in::<HomePeople>(window, move |_, window, cx| say(window, cx)).detach();
         let born = cx.new(|cx| InputState::new(window, cx).placeholder("3 May 2014"));
         cx.subscribe_in(&born, window, |this, _, event: &InputEvent, _, cx| {
             if let InputEvent::PressEnter { .. } = event {
