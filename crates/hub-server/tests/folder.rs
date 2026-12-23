@@ -322,6 +322,11 @@ async fn like_any_other_folder_in_windows() {
         process::Command,
     };
 
+    use hub_client::{
+        fingerprint,
+        protocol::{NewUpload, Replaces},
+    };
+
     /// Set for as long as the content is not here.
     const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
     let is_here = |path: &Path| fs::metadata(path).is_ok_and(|it| it.file_attributes() & RECALL_ON_DATA_ACCESS == 0);
@@ -349,7 +354,9 @@ async fn like_any_other_folder_in_windows() {
         assert_eq!(fs::metadata(root.join(name)).unwrap().len(), of(name).len() as u64);
     }
 
-    // The end of a film comes without the rest.
+    let outside = tempfile::tempdir_in(std::env::var_os("USERPROFILE").unwrap()).unwrap();
+
+    // The end of a film. Windows fetches the rest as well.
     let begin = Instant::now();
     let mut file = fs::File::open(root.join("film.bin")).unwrap();
     file.seek(SeekFrom::End(-1000)).unwrap();
@@ -368,6 +375,28 @@ async fn like_any_other_folder_in_windows() {
     assert!(on_hub(&emil).await.contains(&"other name.bin".into()));
     assert!(!is_here(&root.join("other name.bin")));
 
+    // Neither is a new version that somebody else made.
+    let tree = emil.tree(None).await.unwrap();
+    let old = tree.items.iter().find(|item| item.name == "other name.bin").unwrap();
+    let path = outside.path().join("other name.bin");
+    fs::write(&path, of("newer")).unwrap();
+    let mut file = tokio::fs::File::open(&path).await.unwrap();
+    let new = NewUpload {
+        space: old.space,
+        parent: old.parent,
+        name: old.name.clone(),
+        mime: String::new(),
+        size: of("newer").len() as u64,
+        content: fingerprint(&mut file).await.unwrap().as_bytes().to_vec().into(),
+        modified_at: None,
+        replaces: Some(Replaces { file: old.id, content: old.content.clone().unwrap() }),
+        history: None,
+    };
+    emil.send_file(&mut file, &new, |_| {}).await.unwrap();
+    let other = root.join("other name.bin");
+    one.soon("newer", |_| fs::metadata(&other).is_ok_and(|it| it.len() == of("newer").len() as u64)).await;
+    assert!(!is_here(&other));
+
     // "Always keep on this device", and "Free up space".
     let keep = root.join("keep.bin");
     run("attrib", &["+P", "-U", keep.to_str().unwrap()]);
@@ -377,7 +406,6 @@ async fn like_any_other_folder_in_windows() {
     assert_eq!(fs::read(&keep).unwrap(), of("keep.bin"));
 
     // Something that is not here goes to another folder, whole, and leaves the hub.
-    let outside = tempfile::tempdir_in(std::env::var_os("USERPROFILE").unwrap()).unwrap();
     fs::rename(root.join("out.bin"), outside.path().join("out.bin")).unwrap();
     assert_eq!(fs::read(outside.path().join("out.bin")).unwrap(), of("out.bin"));
     let bin = root.join("bin.bin");
@@ -432,7 +460,7 @@ async fn like_any_other_folder_in_windows() {
     eprintln!("without the app: {away:?} after {:?}", begin.elapsed());
     assert!(away.is_err() && begin.elapsed() < Duration::from_secs(90));
     one.start();
-    one.reads("Only me/other name.bin", &of("never.bin")).await;
+    one.reads("Only me/other name.bin", &of("newer")).await;
     let (is_all, left) = one.leave().await;
     assert!(is_all, "{left:?}");
 }
