@@ -3,7 +3,7 @@
 
 use std::{
     f32::consts::TAU,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -26,13 +26,22 @@ const DRIFTING: Duration = Duration::from_millis(50);
 const FLYING: Duration = Duration::from_millis(16);
 /// While it stands still, for the sun.
 const STILL: Duration = Duration::from_secs(60);
+/// The same while another window is in front.
+const BEHIND: Duration = Duration::from_secs(600);
+/// How long the graphics card keeps the maps of the earth then. They are large, and other programs may need the room.
+const KEEP: Duration = Duration::from_secs(20);
 /// How long it takes to come closer when the window opens.
 const ARRIVE: f32 = 2.6;
 /// How long it takes from there down to the home.
 const DOWN: f32 = 1.1;
 /// Seconds after which nobody looks any more, if nothing happens in the window.
 const PATIENCE: f32 = 240.;
-/// A computer that needs longer for a picture has no graphics card worth the name, and shows a still one.
+/// A graphics card that needs longer than this for a picture gets one with fewer pixels while everything moves, so that
+/// it does not have to work hard for something this quiet.
+const AT_EASE: Duration = Duration::from_millis(12);
+/// But no fewer than this part of the width, because the clouds would look out of focus.
+const FEWEST: f32 = 0.6;
+/// A computer that needs longer even so has no graphics card worth the name, and shows a still picture.
 const SLOW: Duration = Duration::from_millis(45);
 /// How many pictures in a row have to be that slow, because every computer is busy with something else now and then.
 const TOO_MANY: u32 = 12;
@@ -58,6 +67,8 @@ pub(super) struct Orbit {
     touched: Instant,
     /// Pictures in a row that took too long.
     slow: u32,
+    /// How many of the pixels in a line it draws while it moves, from 0 to 1.
+    detail: f32,
     wake: mpsc::UnboundedSender<()>,
     _drawing: Task<()>,
 }
@@ -66,28 +77,35 @@ impl Orbit {
     pub fn new(window: &mut Window, cx: &mut Context<Backdrop>) -> Self {
         let (wake, mut woken) = mpsc::unbounded();
         let drawing = cx.spawn_in(window, async move |this, cx| {
-            let made = cx.background_executor().spawn(async { Earth::new(Timestamp::now()) }).await;
-            let earth = match made {
-                Ok(earth) => Arc::new(Mutex::new(earth)),
-                Err(error) => {
-                    tracing::warn!(%error, "the earth cannot be drawn here");
-                    return;
-                }
-            };
+            let mut kept = None;
             // The first picture takes longer everywhere, and the second one tells how fast this computer is.
             let mut rehearsals = 2;
             loop {
+                let mut earth: Earth = match kept.take() {
+                    Some(earth) => earth,
+                    None => {
+                        let Ok(card) = this.update_in(cx, |_, window, _| window.gpu_specs()) else { break };
+                        let made = cx.background_executor().spawn(async move {
+                            Earth::new(Timestamp::now(), card.as_ref().map(|card| card.device_name.as_str()))
+                        });
+                        match made.await {
+                            Ok(earth) => earth,
+                            Err(error) => {
+                                tracing::warn!(%error, "the earth cannot be drawn here");
+                                break;
+                            }
+                        }
+                    }
+                };
                 let next = this.update_in(cx, |this, window, cx| {
                     let outside = Outside::get(cx).place;
                     this.orbit.as_mut().map(|orbit| orbit.next(outside, window))
                 });
                 let Ok(Some((shot, wait))) = next else { break };
                 let started = Instant::now();
-                let drawn = cx.background_executor().spawn({
-                    let earth = earth.clone();
-                    async move { earth.lock().unwrap_or_else(|broken| broken.into_inner()).draw(&shot) }
-                });
-                let picture = match drawn.await {
+                let drawn = cx.background_executor().spawn(async move { (earth.draw(&shot), earth) });
+                let (picture, earth) = drawn.await;
+                let picture = match picture {
                     Ok(picture) => picture,
                     Err(error) => {
                         // Such as after the driver was updated. The last picture stays.
@@ -98,9 +116,10 @@ impl Orbit {
                 let took = started.elapsed();
                 let shown = this.update_in(cx, |this, window, cx| {
                     let Some(orbit) = &mut this.orbit else { return };
-                    if rehearsals > 0 {
-                        orbit.slow = if took > SLOW { TOO_MANY } else { 0 };
-                        return;
+                    match rehearsals {
+                        0 => {}
+                        1 => return orbit.learn(took, earth.is_light_work()),
+                        _ => return,
                     }
                     if !orbit.is_slow() {
                         orbit.slow = if took > SLOW { orbit.slow + 1 } else { 0 };
@@ -113,15 +132,22 @@ impl Orbit {
                 if shown.is_err() {
                     break;
                 }
+                kept = Some(earth);
                 if rehearsals > 0 {
                     rehearsals -= 1;
                     continue;
                 }
                 while woken.try_recv().is_ok() {}
-                let mut timer = cx.background_executor().timer(wait.saturating_sub(started.elapsed())).fuse();
-                select_biased! {
-                    () = timer => {}
-                    more = woken.next() => if more.is_none() { break },
+                let mut is_woken = async |after| {
+                    let mut timer = cx.background_executor().timer(after).fuse();
+                    select_biased! { () = timer => false, _ = woken.next() => true }
+                };
+                if wait == BEHIND && !is_woken(KEEP).await {
+                    let unused = kept.take();
+                    cx.background_executor().spawn(async move { drop(unused) }).detach();
+                }
+                if wait != BEHIND || kept.is_none() {
+                    is_woken(wait.saturating_sub(started.elapsed())).await;
                 }
             }
         });
@@ -139,6 +165,7 @@ impl Orbit {
             lean: Point::default(),
             touched: now,
             slow: 0,
+            detail: 1.,
             wake,
             _drawing: drawing,
         }
@@ -159,6 +186,15 @@ impl Orbit {
     pub fn wake(&self) {
         // Without anybody at the other end there is nothing to draw.
         drop(self.wake.unbounded_send(()));
+    }
+
+    /// Finds out what this computer can do, from how long a picture with every pixel took.
+    fn learn(&mut self, took: Duration, is_light_work: bool) {
+        self.detail = (AT_EASE.as_secs_f32() / took.as_secs_f32()).sqrt().clamp(FEWEST, 1.);
+        if !is_light_work || took.mul_f32(self.detail * self.detail) > SLOW {
+            self.slow = TOO_MANY;
+            self.pace = 0.;
+        }
     }
 
     fn is_slow(&self) -> bool {
@@ -217,11 +253,14 @@ impl Orbit {
             FLYING
         } else if self.pace > 0.02 {
             DRIFTING
-        } else {
+        } else if window.is_window_active() {
             STILL
+        } else {
+            BEHIND
         };
         let (width, height) = (view.width.as_f32().max(1.), view.height.as_f32().max(1.));
-        let detail = window.scale_factor().min((LARGEST / (width * height)).sqrt());
+        let most = window.scale_factor().min((LARGEST / (width * height)).sqrt());
+        let detail = if wait < STILL { most * self.detail } else { most };
         let size = ((width * detail).round() as u32, (height * detail).round() as u32);
         (Shot { size, moment: Timestamp::now(), camera, life: self.life }, wait)
     }

@@ -11,7 +11,8 @@ use axum::{Json, Router, extract::State, routing::post};
 use common::{TestHub, family, owner, refusal};
 use futures::{Stream, StreamExt};
 use hub_client::{
-    Ai, Error, Session,
+    Ai, Chats, Error, Session,
+    messenger::{ChatKind, Position},
     protocol::{
         Location, ProblemCode,
         ai::{
@@ -268,7 +269,8 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
     let private = seen.all();
     let private = private.split("like home: ").nth(1).and_then(|rest| rest.lines().next()).unwrap_or_default();
     assert!(["entities", "events", "people"].iter().all(|table| private.contains(table)), "{private}");
-    assert!(private.ends_with("It has no others."), "{private}");
+    // Such as the ones for their letters.
+    assert!(private.contains("It also has others."), "{private}");
     assert!(seen.all().contains("The AI") || seen.all().contains("Emil Müller"));
     hub.running.stop().await.unwrap();
 }
@@ -507,7 +509,7 @@ async fn it_works_on_its_own_and_with_helpers() {
     let hub = hub.restart().await;
     let details = until(&ai, schedule.conversation, "the second plant", |details| answers(details).len() == 2).await;
     assert!(
-        matches!(&details.entries[before].body, EntryBody::Notice { text } if text.contains("the hub was off then"))
+        matches!(&details.entries[before].body, EntryBody::Notice { text, .. } if text.contains("the hub was off then"))
     );
     let news = ai.notifications().await.unwrap();
     assert!(
@@ -663,7 +665,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
     })
     .await;
     let agents = hub.running.agents().clone();
-    let member = |name: &str, is_guest| Member { name: name.into(), is_guest };
+    let member = |name: &str, is_guest| Member { name: name.into(), person: None, is_guest };
     let mut room = Room {
         memory: Uuid::now_v7(),
         name: Some("Family".into()),
@@ -1213,6 +1215,97 @@ async fn it_stops_at_the_limit_of_the_owner() {
     ai.change_settings(&settings).await.unwrap();
     ai.say(id, "And now?").await.unwrap();
     assert_eq!(until_idle(&ai, id).await.conversation.problem, None);
+}
+
+/// An app that is open. The chats only move for as long as somebody listens.
+async fn open_chats(session: &Session, folder: &std::path::Path) -> Chats {
+    let chats = session.chats(folder).await.unwrap();
+    let (session, open) = (session.clone(), chats.clone());
+    tokio::spawn(async move { session.keep_up(&open).await });
+    chats
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let leo = emil.add_person("Leo").await.unwrap();
+    let link = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let leo = hub_client::Hub::from_link(&link).await.unwrap();
+    let leo = leo.sign_up(&link, common::form("leo", "Leo", "a dinosaur")).await.unwrap();
+    let home = Location { address: "Storgata 1, Oslo".into(), latitude: 59.9139, longitude: 10.7522, country: None };
+    emil.set_location(&home).await.unwrap();
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() => say("Done."),
+        last if last.contains("Where is Anna?") => call("whereabouts", json!({})),
+        last if last.contains("nearly home") => call(
+            "create_schedule",
+            json!({
+                "title": "Anna is nearly home", "instructions": "Put the kettle on.", "time": { "every_minutes": 5 },
+                "only_when_changed": { "person": { "name": "Anna", "metres": 2000, "when": "comes" } }, "here": true,
+            }),
+        ),
+        _ => say("All right."),
+    })
+    .await;
+    let ask = async |session: &Session, words: &str| {
+        let ai = session.ai();
+        let id = new_chat(&ai).await;
+        ai.say(id, words).await.unwrap();
+        (id, results(&until_idle(&ai, id).await).remove(0).0)
+    };
+    assert_eq!(ask(&emil, "Where is Anna?").await.1, "Nobody shares where they are at the moment.");
+
+    let (emils, annas) = (open_chats(&emil, folder.path()).await, open_chats(&anna, folder.path()).await);
+    let mut known = annas.view();
+    let is_known = |view: &hub_client::messenger::View| {
+        view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= 3 && view.online
+    };
+    tokio::time::timeout(Duration::from_secs(20), known.wait_for(is_known)).await.unwrap().unwrap();
+    // The AI is not in this chat, and still hears of it, because Anna lets it.
+    let chat = annas.start(ChatKind::Direct, "", "", &[emils.me().account], false).unwrap();
+    let at = |latitude: f64| {
+        let (at, longitude) = (jiff::Timestamp::now(), 10.7522);
+        annas.be_at(Position { latitude, longitude, accuracy: Some(10.), heading: None, speed: Some(10.), at });
+    };
+    at(60.0);
+    let share = annas.share_location(chat, None, true).unwrap();
+    let answer = async |session: &Session, wanted: &str| {
+        for _ in 0..40 {
+            if ask(session, "Where is Anna?").await.1.contains(wanted) {
+                return;
+            }
+        }
+        panic!("the AI never said {wanted}: {}", ask(session, "Where is Anna?").await.1);
+    };
+    answer(&emil, "from home").await;
+    let (_, said) = ask(&emil, "Where is Anna?").await;
+    assert!(said.starts_with("Anna") && said.contains("9.6 km from home") && said.contains("36 km/h"), "{said}");
+    assert!(!said.contains("60."), "no coordinates stay in a conversation: {said}");
+    // Leo lives in the same home, but Anna does not share it with him.
+    assert_eq!(ask(&leo, "Where is Anna?").await.1, "Nobody shares where they are at the moment.");
+    let (_, said) = ask(&leo, "Tell me when Anna is nearly home").await;
+    assert!(said.contains("not exactly one person"), "{said}");
+
+    // It speaks up at the moment she comes, and not for every step she takes.
+    let (waiting, said) = ask(&emil, "Tell me when Anna is nearly home").await;
+    assert!(said.contains("Planned"), "{said}");
+    at(59.99);
+    at(59.92);
+    let hears = |details: &ConversationDetails| format!("{details:?}").contains("Anna is now within 2.0 km of home");
+    let heard = until(&emil.ai(), waiting, "that she is nearly there", hears).await;
+    assert!(!format!("{heard:?}").contains("further than"));
+
+    // She leaves the AI out, and it is as if nobody shared anything. Emil still sees her.
+    annas.share_location_with_ai(chat, share, false).unwrap();
+    answer(&emil, "Nobody shares").await;
+    assert!(emils.positions().borrow().contains_key(&share));
+    annas.share_location_with_ai(chat, share, true).unwrap();
+    answer(&emil, "from home").await;
+    annas.stop_sharing_location(chat, share).unwrap();
+    answer(&emil, "Nobody shares").await;
+    hub.running.stop().await.unwrap();
 }
 
 #[tokio::test]

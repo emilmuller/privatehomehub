@@ -16,10 +16,44 @@ use uuid::Uuid;
 pub struct AiStatus {
     /// False until the owner has chosen a model.
     pub ready: bool,
-    /// Names from [`AiModel::name`] to choose from. The first one is used unless a conversation says otherwise.
-    pub models: Vec<String>,
+    /// What there is to choose from. The first one is used by everybody who has not chosen.
+    pub models: Vec<AiChoice>,
+    /// The name of the one that this person uses.
+    pub model: Option<String>,
     /// Whether search also finds things that mean the same in other words.
     pub finds_by_meaning: bool,
+}
+
+/// A model that somebody can use, without what only the owner should know.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiChoice {
+    /// What people see, from [`AiModel::name`].
+    pub name: String,
+    /// The provider's name for it.
+    pub model: String,
+    /// Who runs it, such as `Claude` or `The computer in the basement`.
+    pub provider: String,
+    /// Nothing that is said to it leaves the home.
+    pub at_home: bool,
+}
+
+/// Chooses a model for everything the AI does for this person. The default one when empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChooseModel {
+    pub model: Option<String>,
+}
+
+/// Which model gave an answer, and what that took.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Made {
+    #[serde(flatten)]
+    pub by: AiChoice,
+    pub dollars: f64,
+    /// Tokens it read, including those it remembered.
+    pub read: u64,
+    pub remembered: u64,
+    pub written: u64,
+    pub milliseconds: u64,
 }
 
 /// The owner's choice of AI for the whole hub.
@@ -160,6 +194,9 @@ pub struct Conversation {
     pub kind: ConversationKind,
     /// The conversation a helper works for.
     pub parent: Option<Uuid>,
+    /// The call there that started the helper. Refers to [`AiPart::Call::id`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
     pub state: ConversationState,
     /// Why it failed, or why it is taking so long.
     pub problem: Option<String>,
@@ -286,12 +323,18 @@ pub enum EntryBody {
     /// Something the hub told the AI, such as that it is time for a scheduled task.
     Notice {
         text: String,
+        /// What a helper found out, which is long and first of all for the AI.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        report: Option<String>,
     },
     Ai {
         parts: Vec<AiPart>,
         /// Somebody interrupted it here.
         #[serde(default)]
         interrupted: bool,
+        /// Not known for what other programs have written.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        made: Option<Made>,
     },
     /// What came out of a tool call of an earlier entry.
     Result {
@@ -393,7 +436,7 @@ pub struct ComputerResult {
 }
 
 /// Something that happens by itself, later or again and again.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Schedule {
     pub id: Uuid,
     pub title: String,
@@ -420,7 +463,7 @@ pub enum When {
     Cron(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Watch {
     WebPage(String),
@@ -428,6 +471,28 @@ pub enum Watch {
     Home(String),
     /// A query on the person's private data.
     Private(String),
+    /// Somebody who shares where they are.
+    Person(PersonWatch),
+}
+
+/// Somebody comes near a place, or leaves it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersonWatch {
+    pub person: Uuid,
+    pub name: String,
+    /// What people call the place.
+    pub place: String,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub metres: f64,
+    pub when: Passing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Passing {
+    Comes,
+    Leaves,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -597,6 +662,10 @@ pub enum AiEvent {
     /// Somebody has seen these, maybe in another app.
     NotificationsRead {
         ids: Vec<Uuid>,
+    },
+    /// This person uses another model from now on.
+    ModelChosen {
+        model: Option<String>,
     },
     SchedulesChanged,
     MemoriesChanged,

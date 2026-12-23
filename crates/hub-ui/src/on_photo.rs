@@ -32,7 +32,7 @@ pub fn by_night<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut C
 /// back.
 pub(crate) fn off_photo<E: IntoElement>(cx: &mut App, draw: impl FnOnce(&mut App) -> E) -> OnPhoto {
     let content = lend(&own(cx), cx, |cx| draw(cx).into_any_element());
-    OnPhoto(content, |cx| own(cx))
+    OnPhoto(content, own)
 }
 
 /// What to draw, and in which style.

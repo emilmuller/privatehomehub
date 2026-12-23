@@ -15,6 +15,7 @@ futures.workspace = true
 gethostname.workspace = true
 jiff.workspace = true
 hub-crypto.workspace = true
+hub-map.workspace = true
 hub-media.workspace = true
 hub-messenger.workspace = true
 hub-protocol.workspace = true

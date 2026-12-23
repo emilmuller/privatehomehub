@@ -39,6 +39,8 @@ pub struct Room {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
     pub name: String,
+    /// Who it is in the data of this home.
+    pub person: Option<Uuid>,
     /// Lives in another home. As long as there is one, the AI has no access to the data of this home.
     pub is_guest: bool,
 }
@@ -94,7 +96,7 @@ matter whether they ask the AI, somebody else or nobody in particular, or whethe
 
 Answer quiet if
 - it is small talk, a joke, a feeling, an opinion or news from somebody's day,
-- only a person can answer it, such as how they are, what they want or where they are, or
+- only a person can answer it, such as how they are, what they want{or_where}, or
 - it is already answered or done.
 When in doubt about talk, answer quiet. When in doubt about a question or a request, answer speak: the AI then looks \
 more closely and can still say nothing.
@@ -117,6 +119,11 @@ impl Chat {
 
     fn room(&self) -> Room {
         self.room.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Who is in it, with `None` for somebody this home does not know.
+    pub fn people(&self) -> Vec<Option<Uuid>> {
+        self.room().people.iter().map(|member| member.person.filter(|_| !member.is_guest)).collect()
     }
 
     pub fn has_guests(&self) -> bool {
@@ -346,6 +353,15 @@ async fn should_speak(account: &Account, chat: &Chat, said: &[Said]) -> anyhow::
         false => "It has the family's shared data: calendar, people, birthdays, photos, files, lists and more.",
     };
     let instructions = chat.fill_in(SHOULD_SPEAK).replace("{data}", data);
+    let shared = account.hub.whereabouts.seen_by(account);
+    let instructions = match shared.is_empty() {
+        true => instructions.replace("{or_where}", " or where they are"),
+        false => {
+            let names: Vec<_> = shared.into_iter().map(|shared| shared.name).collect();
+            let known = format!(". It can see where these people are at the moment: {}", names.join(", "));
+            instructions.replace("{or_where}", "").replace(data, &format!("{}{known}.", data.trim_end_matches('.')))
+        }
+    };
     let question =
         format!("<chat>\n{recent}\n</chat>\n\nThe last {} messages are new. Should the AI speak?", said.len());
     let speaks = match ask_small(account, &instructions, question).await {
@@ -457,7 +473,7 @@ pub async fn finished(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Outcom
             anyhow::bail!("{problem}");
         }
         return Ok(Outcome::Done(match context::last_said(&look.path) {
-            Some(Body::Ai { reply }) => reply.text(),
+            Some(Body::Ai { reply, .. }) => reply.text(),
             _ => String::new(),
         }));
     }

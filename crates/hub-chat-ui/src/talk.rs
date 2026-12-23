@@ -1,12 +1,12 @@
 //! What a conversation looks like to people: the hub's entries, live events and open calls put together into
 //! [`Row`]s. Nothing here draws anything.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::SharedString;
 use hub_client::protocol::ai::{
     AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationState, Draft, Entry, EntryBody,
-    Queued, WaitsFor,
+    Made, Queued, WaitsFor,
 };
 use jiff::Timestamp;
 use serde_json::Value;
@@ -30,6 +30,11 @@ pub enum Row {
     },
     /// Something to look at and use, in the middle of the answer.
     Piece(Shown),
+    /// The end of everything the AI did and said without anybody in between.
+    Foot {
+        number: usize,
+        turn: Arc<Turn>,
+    },
     /// A screen that the AI built and that is in the app now.
     Built(Built),
     /// The AI needs somebody before it can go on.
@@ -42,6 +47,15 @@ pub enum Row {
     /// The AI only remembers a summary of what is above.
     Shortened,
     Problem(SharedString),
+}
+
+/// How an answer came about, for those who want to know.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Turn {
+    /// Those that show as something else in the conversation, such as a picture or a list.
+    pub steps: Vec<Step>,
+    /// Each time a model was asked.
+    pub made: Vec<Made>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,7 +99,7 @@ impl Row {
     /// Two rows that are alike are the same one at another time.
     pub fn is_like(&self) -> (std::mem::Discriminant<Self>, usize) {
         let number = match self {
-            Self::Answer { number, .. } | Self::Work { number, .. } => *number,
+            Self::Answer { number, .. } | Self::Work { number, .. } | Self::Foot { number, .. } => *number,
             _ => 0,
         };
         (std::mem::discriminant(self), number)
@@ -107,8 +121,11 @@ pub struct Step {
     pub kind: StepKind,
     pub title: SharedString,
     pub state: StepState,
-    /// What went in, for those who want to know exactly.
+    /// The call it is, to find the helper that it started. Empty for what is no call.
+    pub call: SharedString,
+    /// What went in, in short and exactly.
     pub input: SharedString,
+    pub given: Arc<Value>,
     pub output: SharedString,
 }
 
@@ -144,12 +161,15 @@ enum Piece {
         kind: StepKind,
         title: SharedString,
         input: SharedString,
+        given: Arc<Value>,
         built: Option<Built>,
         shown: Option<Shown>,
     },
-    Notice(SharedString),
+    /// With what a helper has to say.
+    Notice(SharedString, Option<SharedString>),
     Interrupted,
     Shortened,
+    Made(Made),
 }
 
 pub struct Talk {
@@ -255,9 +275,12 @@ impl Talk {
                 self.queued.retain(|queued| queued.content != content);
                 self.pieces.push(Piece::Person(said(&content, None)));
             }
-            EntryBody::Notice { text } => self.pieces.push(Piece::Notice(text.into())),
-            EntryBody::Ai { parts, interrupted } => {
+            EntryBody::Notice { text, report } => {
+                self.pieces.push(Piece::Notice(text.into(), report.map(Into::into)));
+            }
+            EntryBody::Ai { parts, interrupted, made } => {
                 self.pieces.extend(parts.into_iter().filter_map(piece));
+                self.pieces.extend(made.map(Piece::Made));
                 if interrupted {
                     self.pieces.push(Piece::Interrupted);
                 }
@@ -285,12 +308,12 @@ impl Talk {
             }
             match piece {
                 Piece::Person(said) => {
-                    rows.show_built();
+                    rows.finish();
                     rows.push(Row::Person(said.clone()));
                 }
                 Piece::Thought(text) => rows.step(thought(text.clone(), StepState::Done)),
                 Piece::Text(text) => rows.answer(text.clone(), false),
-                Piece::Call { id, kind, title, input, built, shown } => {
+                Piece::Call { id, kind, title, input, given, built, shown } => {
                     let (output, state) = match self.results.get(id) {
                         Some((output, failed)) => {
                             (output.clone(), if *failed { StepState::Failed } else { StepState::Done })
@@ -303,10 +326,20 @@ impl Talk {
                         }
                         None => (SharedString::default(), StepState::Running),
                     };
+                    let step = Step {
+                        kind: *kind,
+                        title: title.clone(),
+                        state,
+                        call: id.clone().into(),
+                        input: input.clone(),
+                        given: given.clone(),
+                        output,
+                    };
                     if state == StepState::Done
                         && self.results.contains_key(id)
                         && let Some(shown) = shown
                     {
+                        rows.turn.steps.push(step);
                         rows.push(Row::Piece(shown.clone()));
                         continue;
                     }
@@ -315,9 +348,25 @@ impl Talk {
                     {
                         rows.built(built);
                     }
-                    rows.step(Step { kind: *kind, title: title.clone(), state, input: input.clone(), output });
+                    rows.step(step);
                 }
-                Piece::Notice(text) => rows.push(Row::Notice(text.clone())),
+                Piece::Made(made) => rows.turn.made.push(made.clone()),
+                Piece::Notice(text, Some(report)) => {
+                    rows.finish();
+                    rows.step(Step {
+                        kind: StepKind::Helper,
+                        title: text.clone(),
+                        state: StepState::Done,
+                        call: SharedString::default(),
+                        input: SharedString::default(),
+                        given: Arc::default(),
+                        output: report.clone(),
+                    });
+                }
+                Piece::Notice(text, None) => {
+                    rows.finish();
+                    rows.push(Row::Notice(text.clone()));
+                }
                 Piece::Interrupted => rows.push(Row::Interrupted),
                 Piece::Shortened => rows.push(Row::Shortened),
             }
@@ -335,8 +384,8 @@ impl Talk {
             rows.date();
             rows.at = last;
         }
-        if !self.is_working() {
-            rows.show_built();
+        if !self.is_working() && self.conversation.state != ConversationState::Waiting {
+            rows.finish();
         }
         rows.date();
         for call in self.waiting() {
@@ -403,6 +452,10 @@ struct Rows {
     works: usize,
     /// They wait for the end of the answer, which is where people look for what they got.
     built: Vec<Built>,
+    /// What the AI did since somebody said something, and how often that happened.
+    turn: Turn,
+    has_answered: bool,
+    turns: usize,
     /// When what comes next was said, and when the rows before it were.
     at: Timestamp,
     dates: Vec<Timestamp>,
@@ -423,8 +476,17 @@ impl Rows {
         }
     }
 
-    fn show_built(&mut self) {
+    /// Nobody else said anything until here.
+    fn finish(&mut self) {
+        // It belongs to what was said last, not to what comes now.
+        let at = self.dates.last().copied().unwrap_or(self.at);
         self.all.extend(self.built.drain(..).map(Row::Built));
+        let turn = std::mem::take(&mut self.turn);
+        if std::mem::take(&mut self.has_answered) || !turn.steps.is_empty() || !turn.made.is_empty() {
+            self.push(Row::Foot { number: self.turns, turn: Arc::new(turn) });
+            self.turns += 1;
+        }
+        self.dates.resize(self.all.len(), at);
     }
 
     fn push(&mut self, row: Row) {
@@ -432,6 +494,7 @@ impl Rows {
     }
 
     fn answer(&mut self, text: SharedString, is_writing: bool) {
+        self.has_answered = true;
         self.all.push(Row::Answer { number: self.answers, text, is_writing });
         self.answers += 1;
     }
@@ -476,20 +539,29 @@ fn piece(part: AiPart) -> Option<Piece> {
             kind: StepKind::Web,
             title: title.into(),
             input: SharedString::default(),
+            given: Arc::default(),
             built: None,
             shown: None,
         }),
         AiPart::Call { id, name, title, input } => {
             let built = Built::of(&name, &input);
             let shown = Shown::of(&name, &id, &input);
-            let (kind, input) = (StepKind::of(&name), readable(&input).into());
-            Some(Piece::Call { id, kind, title: title.into(), input, built, shown })
+            let (kind, short) = (StepKind::of(&name), readable(&input).into());
+            Some(Piece::Call { id, kind, title: title.into(), input: short, given: Arc::new(input), built, shown })
         }
     }
 }
 
 fn thought(text: SharedString, state: StepState) -> Step {
-    Step { kind: StepKind::Thinking, title: "Thinking".into(), state, input: SharedString::default(), output: text }
+    Step {
+        kind: StepKind::Thinking,
+        title: "Thinking".into(),
+        state,
+        call: SharedString::default(),
+        input: SharedString::default(),
+        given: Arc::default(),
+        output: text,
+    }
 }
 
 /// What a tool was given, the way a person would write it down: one line for each value, and programs as they are.

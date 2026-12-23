@@ -1,10 +1,13 @@
-use hub_protocol::ai::{ScheduleChange, Watch, When};
+use hub_protocol::ai::{Passing, PersonWatch, ScheduleChange, Watch, When};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Work, is_helper, web};
+use super::{
+    Failure, Job, Output, Work, is_helper, web,
+    whereabouts::{Place, place_or_home},
+};
 use crate::{
     books::Talk,
     clock,
@@ -52,20 +55,76 @@ pub struct Watched {
     home_query: Option<String>,
     /// The same on the person's private data.
     private_query: Option<String>,
+    /// Somebody who shares where they are with the person at the moment. Wakes you once they come or leave, and also
+    /// when they stop sharing, which ends the schedule. Use it with every_minutes.
+    person: Option<PersonNear>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct PersonNear {
+    /// Their name, as whereabouts shows it.
+    name: String,
+    /// Leave it out for the home.
+    #[serde(default)]
+    place: Option<Place>,
+    /// How near counts, as the crow flies. Such as 150 for being there and 2000 for being nearly there by car.
+    metres: f64,
+    when: Moment,
+}
+
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Moment {
+    Comes,
+    Leaves,
 }
 
 impl Watched {
-    fn read(&self) -> Result<Option<Watch>, Failure> {
+    async fn read(self, work: &Work) -> Result<Option<Watch>, Failure> {
+        let person = match self.person {
+            Some(person) => Some(Watch::Person(person.read(work).await?)),
+            None => None,
+        };
         let choices = [
-            self.page.clone().map(Watch::WebPage),
-            self.home_query.clone().map(Watch::Home),
-            self.private_query.clone().map(Watch::Private),
+            self.page.map(Watch::WebPage),
+            self.home_query.map(Watch::Home),
+            self.private_query.map(Watch::Private),
+            person,
         ];
         let mut choices = choices.into_iter().flatten();
         match (choices.next(), choices.next()) {
             (watch, None) => Ok(watch),
             _ => Err(Failure("Watch only one thing per schedule".into())),
         }
+    }
+}
+
+impl PersonNear {
+    async fn read(self, work: &Work) -> Result<PersonWatch, Failure> {
+        let shared = work.account.hub.whereabouts.seen_by(&work.account);
+        let name = self.name.trim().to_lowercase();
+        let mut found = shared.into_iter().filter(|shared| {
+            let known = shared.name.to_lowercase();
+            known == name || known.split_whitespace().next() == Some(&name)
+        });
+        let (Some(shared), None) = (found.next(), found.next()) else {
+            return Err(Failure("There is not exactly one person of that name who shares where they are".into()));
+        };
+        let place = place_or_home(work, self.place).await?;
+        let (place, spot) =
+            place.ok_or_else(|| Failure("The hub does not know where the home is. Say where".into()))?;
+        Ok(PersonWatch {
+            person: shared.who,
+            name: shared.name,
+            place,
+            latitude: spot.latitude,
+            longitude: spot.longitude,
+            metres: self.metres.clamp(50., 1_000_000.),
+            when: match self.when {
+                Moment::Comes => Passing::Comes,
+                Moment::Leaves => Passing::Leaves,
+            },
+        })
     }
 }
 
@@ -117,8 +176,11 @@ impl Job for CreateSchedule {
         let account = &work.account;
         let zone = clock::zone(&account.books.time_zone().await?);
         let when = input.time.read(&zone)?.ok_or_else(|| Failure("Say when".into()))?;
-        let watches = input.only_when_changed.as_ref().map(Watched::read).transpose()?.flatten();
-        let private = work.is_private() || matches!(watches, Some(Watch::Private(_)));
+        let watches = match input.only_when_changed {
+            Some(watched) => watched.read(work).await?,
+            None => None,
+        };
+        let private = work.is_private() || matches!(watches, Some(Watch::Private(_) | Watch::Person(_)));
         let new = NewSchedule { title: input.title, instructions: input.instructions, when, watches, private };
         let conversation = input.here.then_some(work.talk.shown.id);
         let schedule = timer::create(account, new, conversation, work.talk.shown.model.as_deref()).await?;

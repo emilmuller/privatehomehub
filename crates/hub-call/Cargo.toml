@@ -19,9 +19,11 @@ serde.workspace = true
 str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
 thiserror.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 hound.workspace = true
 
 [lints]

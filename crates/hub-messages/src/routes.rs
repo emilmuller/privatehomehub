@@ -27,6 +27,8 @@ where
         .route("/chats/contacts", get(contacts))
         .route("/chats/identity", put(set_identity))
         .route("/chats/archive", get(archive).post(put_away))
+        .route("/chats/positions", get(positions))
+        .route("/chats/{id}/positions/{share}", put(put_position).delete(end_position))
         .route("/old-chats", get(old_chats))
         .route("/old-chats/{id}", post(begin_old_chat).put(cover_old_chat).delete(delete_old_chat))
         .route("/old-chats/{id}/pages/{page}", get(old_page).put(put_old_page))
@@ -110,6 +112,29 @@ async fn read(
 
 async fn writing(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<StatusCode> {
     messages.writing(sender(&me), chat).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn positions(State(messages): State<Messages>, me: SignedIn) -> Result<Json<Vec<SealedPosition>>> {
+    Ok(Json(messages.positions(sender(&me)).await?))
+}
+
+async fn put_position(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path((chat, share)): Path<(Uuid, Uuid)>,
+    Body(position): Body<NewPosition>,
+) -> Result<StatusCode> {
+    messages.put_position(sender(&me), chat, share, &position).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn end_position(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path((chat, share)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    messages.end_position(sender(&me), chat, share).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

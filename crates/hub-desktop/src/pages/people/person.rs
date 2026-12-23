@@ -4,13 +4,13 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, ClipboardItem, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{Anchor, App, ClickEvent, ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, HomePeople, Loaded, Sign, Thing, failure, now_showing, online, words::until};
 use hub_calendar_ui::{Birthday, With, birthdays, next_with, set_birthday};
 use hub_client::protocol::{InviteCreated, PersonSummary, Role};
 use hub_files_ui::{Shown, choose_picture, photos_of};
-use hub_messages_ui::{can_write_to, write_to};
-use hub_ui::{ActiveStyle, Avatar, Button, Changeable, Field, Icon, Notice, StyledText, Tone, Toolbar};
+use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
+use hub_ui::{ActiveStyle, Avatar, Button, Changeable, Field, Icon, Notice, StyledText, Tone, Toolbar, flyout, smooth};
 use uuid::Uuid;
 
 use super::{PEOPLE, TOPICS};
@@ -37,6 +37,8 @@ struct Person {
     birthdays: Loaded<Vec<Birthday>>,
     next: Entity<With>,
     photos: Entity<Shown>,
+    where_is: Entity<WhereIs>,
+    share: Entity<ShareWith>,
     /// The day they were born, while somebody writes it.
     born: Entity<InputState>,
     asks: bool,
@@ -70,6 +72,8 @@ impl Person {
             birthdays: Loaded::Loading,
             next: next_with(id, cx),
             photos: photos_of(id, cx),
+            where_is: cx.new(|cx| WhereIs::new(id, cx)),
+            share: cx.new(|cx| ShareWith::new(id, cx)),
             born,
             asks: false,
             invite: None,
@@ -173,21 +177,8 @@ impl Person {
         let write = (!is_me && can_write_to(id, cx)).then(|| {
             Button::new("write", "Write").primary().icon(Icon::Comment).on_click(move |_, _, cx| write_to(id, cx))
         });
-        let ask = (self.birthdays.ready().is_some() && birthday.is_none() && !self.asks).then(|| {
-            Button::new("birthday", "Add their birthday".replace("their", if is_me { "your" } else { "their" }))
-                .icon(Icon::Named("birthday"))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.asks = true;
-                    this.born.update(cx, |born, cx| born.focus(window, cx));
-                    cx.notify();
-                }))
-        });
-        let invite = (is_owner && !has_account && self.invite.is_none()).then(|| {
-            Button::new("invite", "Invite")
-                .icon(Icon::Link)
-                .busy(self.busy && !self.asks)
-                .on_click(cx.listener(|this, _, _, cx| this.invite(cx)))
-        });
+        let ask = (self.birthdays.ready().is_some() && birthday.is_none()).then(|| self.ask_birthday(is_me, cx));
+        let invite = (is_owner && !has_account).then(|| self.ask_invite(&person.person.name, cx));
         div().flex().items_center().gap(px(24.)).child(avatar).child(
             div()
                 .flex_1()
@@ -196,50 +187,119 @@ impl Person {
                 .flex_col()
                 .child(div().heading(&style, px(34.)).truncate().child(name))
                 .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
-                .child(div().flex().flex_wrap().gap(px(8.)).pt(px(14.)).children(write).children(ask).children(invite)),
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .pt(px(14.))
+                        .children(
+                            write.map(|write| {
+                                div().flex().flex_wrap().gap(px(8.)).child(write).child(self.share.clone())
+                            }),
+                        )
+                        .children(invite)
+                        .children(ask),
+                ),
         )
     }
 
-    fn birthday_field(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div()
-            .flex()
-            .items_end()
-            .gap(px(8.))
-            .child(div().w(px(240.)).child(Field::new(&self.born, "Born on").disabled(self.busy)))
-            .child(
-                Button::new("save", "Save")
+    /// The button for a birthday. It asks in a small sheet next to it, so that the page stays as it is.
+    fn ask_birthday(&self, is_me: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity();
+        let trigger = Button::new("birthday", if is_me { "Add your birthday" } else { "Add their birthday" })
+            .icon(Icon::Named("birthday"));
+        let content = {
+            let this = this.clone();
+            move |_: &mut Window, cx: &mut App| {
+                let save = this.clone();
+                let Self { born, busy, trouble, .. } = this.read(cx);
+                let field = div().flex_1().child(Field::new(born, "Born on").disabled(*busy));
+                let button = Button::new("save", "Save")
                     .primary()
                     .large()
-                    .busy(self.busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.save_birthday(cx))),
-            )
-            .child(Button::new("never-mind", "Cancel").large().on_click(cx.listener(|this, _, _, cx| {
-                this.asks = false;
-                this.trouble = None;
-                cx.notify();
-            })))
+                    .busy(*busy)
+                    .on_click(move |_, _, cx| save.update(cx, |this, cx| this.save_birthday(cx)));
+                let trouble = trouble.clone().map(|words| Notice::new(Tone::Critical, words));
+                div()
+                    .w(px(320.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(div().flex().items_end().gap(px(8.)).child(field).child(button))
+                    .child(smooth("trouble").in_gap(px(12.)).children(trouble))
+            }
+        };
+        flyout("ask-birthday", trigger, Anchor::TopLeft, content, cx).open(self.asks).on_open_change(
+            move |open, window, cx| {
+                this.update(cx, |this, cx| {
+                    (this.asks, this.trouble) = (*open, None);
+                    if *open {
+                        this.born.update(cx, |born, cx| born.focus(window, cx));
+                    }
+                    cx.notify();
+                });
+            },
+        )
     }
 
-    fn invitation(&self, name: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let link = self.invite.as_ref()?;
-        let style = cx.style();
-        let words = format!("Send it to {name} and nobody else. It works once, until {}.", until(link.expires_at));
-        let address = div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_caption(&style)
-            .font_family(style.mono_font.clone())
-            .child(link.link.clone());
-        let copy = Button::new("copy", if self.copied { "Copied" } else { "Copy link" })
-            .primary()
-            .icon(if self.copied { Icon::Check } else { Icon::Copy })
-            .on_click(cx.listener(|this, _, _, cx| this.copy(cx)));
-        Some(
-            Notice::new(Tone::Success, "The invitation is ready")
-                .text(words)
-                .child(div().flex().items_center().gap(px(12.)).pt(px(10.)).child(address).child(copy)),
-        )
+    /// The button that makes a link for somebody to come in with, and shows it next to it.
+    fn ask_invite(&self, name: &str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (this, name) = (cx.entity(), name.to_owned());
+        let trigger = Button::new("invite", "Invite").icon(Icon::Link);
+        let content = {
+            let this = this.clone();
+            move |_: &mut Window, cx: &mut App| {
+                let style = cx.style();
+                let Self { invite, copied, trouble, .. } = this.read(cx);
+                let words = match (invite, trouble) {
+                    (Some(link), _) => {
+                        let until = until(link.expires_at);
+                        format!("Send this link to {name} and nobody else. It works once, until {until}.")
+                    }
+                    (None, Some(trouble)) => trouble.to_string(),
+                    (None, None) => format!("Making a link for {name}…"),
+                };
+                let link = invite.as_ref().map(|link| link.link.clone()).unwrap_or_default();
+                let copy = this.clone();
+                let copy = Button::new("copy", if *copied { "Copied" } else { "Copy link" })
+                    .primary()
+                    .disabled(invite.is_none())
+                    .icon(if *copied { Icon::Check } else { Icon::Copy })
+                    .on_click(move |_, _, cx| copy.update(cx, |this, cx| this.copy(cx)));
+                // As high from the start as with the link in it.
+                div()
+                    .w(px(360.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(div().min_h(px(40.)).text_body(&style).child(words))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_caption(&style)
+                                    .font_family(style.mono_font.clone())
+                                    .child(link),
+                            )
+                            .child(copy),
+                    )
+            }
+        };
+        flyout("ask-invite", trigger, Anchor::TopLeft, content, cx).on_open_change(move |open, _, cx| {
+            this.update(cx, |this, cx| {
+                this.trouble = None;
+                if *open && this.invite.is_none() && !this.busy {
+                    this.invite(cx);
+                }
+            });
+        })
     }
 }
 
@@ -259,11 +319,12 @@ impl Render for Person {
                 .flex_col()
                 .gap(px(28.))
                 .child(self.top(&person, cx))
-                .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
-                .when(self.asks, |this| this.child(self.birthday_field(cx)))
-                .children(self.invitation(&person.person.name, cx))
-                .child(part("Coming up", div().mx(px(-12.)).child(self.next.clone()).into_any_element()))
-                .child(part("Photos", self.photos.clone().into_any_element()))
+                .child(smooth("where").in_gap(px(28.)).child(self.where_is.clone()))
+                .child(part(
+                    "Coming up",
+                    smooth("next").child(div().mx(px(-12.)).child(self.next.clone())).into_any_element(),
+                ))
+                .child(part("Photos", smooth("photos").child(self.photos.clone()).into_any_element()))
                 .into_any_element(),
         };
         div().size_full().flex().flex_col().bg(style.colors.pane).child(Toolbar::new("").bare()).child(

@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::identity::Address;
+use crate::{identity::Address, whereabouts::Share};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -24,6 +24,28 @@ pub enum Content {
     React {
         message: Uuid,
         emoji: Option<String>,
+    },
+    /// Begins to share where this person is. The id of the letter becomes the id of the share.
+    Location(Share),
+    /// The same share with another key, for other people or because somebody left. Whoever has not heard of the share
+    /// yet begins to follow it here.
+    LocationAgain {
+        share: Uuid,
+        with: Share,
+    },
+    /// Goes on for a longer or shorter time.
+    LocationUntil {
+        share: Uuid,
+        until: Option<Timestamp>,
+    },
+    /// Whether the AI of the home may know it too, from now on.
+    LocationForAi {
+        share: Uuid,
+        with_ai: bool,
+    },
+    /// Stops sharing before the time is up.
+    LocationEnds {
+        share: Uuid,
     },
     /// Asks the others to take this person out of the chat, because nobody can do that to themselves.
     Leave,

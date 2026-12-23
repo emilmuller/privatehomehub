@@ -67,9 +67,10 @@ pub async fn connect(owner: &Session, hub: SocketAddr) -> anyhow::Result<()> {
     // A real one from last time stays, because only the hub still knows its key.
     let mut settings = ai.settings().await?;
     settings.providers.retain(|other| other.name != NAME);
-    settings.models.retain(|other| other.name != NAME);
+    settings.models.retain(|other| other.provider != NAME);
     settings.providers.push(provider);
-    settings.models.insert(0, model);
+    let quick = AiModel { name: format!("{NAME}, quick"), model: "pretend-quick".into(), ..model.clone() };
+    settings.models.splice(0..0, [model, quick]);
     let small_model = Some(NAME.into());
     ai.change_settings(&AiSettings { small_model, ..settings }).await?;
     Ok(())
@@ -87,6 +88,7 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
         "What should we do this weekend?",
         "The boiler hums. What should I check?",
         "How is the monthly payment of our loan worked out?",
+        "Should we take the train or the ferry on our holiday?",
     ] {
         let id = ai.start(&NewConversation::default()).await?.id;
         ai.say(id, question).await?;
@@ -102,7 +104,9 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
 }
 
 async fn answer(Json(request): Json<Value>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let say = decide(request["messages"].as_array().map_or(&[], Vec::as_slice));
+    let messages = request["messages"].as_array().map_or(&[][..], Vec::as_slice);
+    let say = decide(messages);
+    let read = messages.iter().map(text).map(|text| text.len() / 4).sum::<usize>();
     let stream = async_stream::stream! {
         let chunk = |delta: Value| Ok(Event::default().data(json!({ "choices": [{ "delta": delta }] }).to_string()));
         for words in few_words(say.thinking) {
@@ -119,7 +123,15 @@ async fn answer(Json(request): Json<Value>) -> Sse<impl Stream<Item = Result<Eve
             let function = json!({ "name": name, "arguments": input.to_string() });
             yield chunk(json!({ "tool_calls": [{ "index": index, "id": id, "function": function }] }));
         }
-        let end = json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] });
+        let written = (say.thinking.len() + say.text.len()) / 4 + say.calls.len() * 60;
+        let end = json!({
+            "choices": [{ "delta": {}, "finish_reason": "stop" }],
+            "usage": {
+                "prompt_tokens": read,
+                "prompt_tokens_details": { "cached_tokens": read / 2 },
+                "completion_tokens": written
+            }
+        });
         yield Ok(Event::default().data(end.to_string()));
     };
     Sse::new(stream).keep_alive(KeepAlive::default())
@@ -138,7 +150,10 @@ fn text(message: &Value) -> String {
 }
 
 fn decide(messages: &[Value]) -> Say {
-    let is_person = |message: &&Value| message["role"] == "user" && !text(message).starts_with("[For you to know");
+    let is_person = |message: &&Value| {
+        let text = text(message);
+        message["role"] == "user" && !text.starts_with("[For you to know") && !text.contains("The helper “")
+    };
     let question = messages.iter().rfind(is_person).map(text).unwrap_or_default().to_lowercase();
     // How often the model has already been asked since the person wrote.
     let since = messages.iter().rposition(|message| is_person(&message)).unwrap_or_default();
@@ -168,6 +183,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("electricity") => "Our electricity",
             () if about("boiler") => "The boiler that hums",
             () if about("loan") => "What the loan costs",
+            () if about("holiday") => "Train or ferry",
             () if about("photos") => "Photos of us",
             () if about("dentist") => "Leo's dentist appointment",
             () if about("keep an eye") => "Things to keep an eye on",
@@ -181,6 +197,13 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("electricity") {
         return piece("Numbers over time. A chart says it best.", ELECTRICITY, "Electricity", ELECTRICITY_CODE);
+    }
+    if about("every departure") {
+        return departures(turn);
+    }
+    if about("holiday") {
+        let done = messages.iter().map(text).map(|text| text.matches("” is done.").count()).sum::<usize>();
+        return holiday(if done > 1 { 3 } else { turn });
     }
     if about("photos") {
         return piece("", "Here are the latest ones I found.", "Photos", "photos(\"photo\")");
@@ -316,6 +339,44 @@ fn weekend(turn: usize) -> Say {
             ..Say::default()
         },
         _ => piece("", WEEKEND, "The weekend", WEEKEND_CODE),
+    }
+}
+
+/// Has helpers, whose work can be looked at.
+fn holiday(turn: usize) -> Say {
+    let help = |way: &str| {
+        let task = format!(
+            "Find every departure of the {way} to Bergen on the 10th of July, and say which one suits a family with children best."
+        );
+        ("delegate", json!({ "title": format!("The {way}"), "task": task }))
+    };
+    match turn {
+        0 => Say {
+            thinking: "Two things to compare that have nothing to do with each other. Two helpers can look at the same time.",
+            text: "I'm having two helpers look at both.",
+            calls: vec![help("train"), help("ferry")],
+        },
+        1 => Say { text: "They are at it. I'll tell you as soon as I know more.", ..Say::default() },
+        2 => Say { text: "The first answer is here. One more to go.", ..Say::default() },
+        _ => Say {
+            text: "Take the **train** at 08:25. It is there in time for dinner, and there is a carriage with a play area. \
+                   The ferry only leaves in the evening.",
+            ..Say::default()
+        },
+    }
+}
+
+/// Something with a long answer, and with a password that nobody should see in it.
+fn departures(turn: usize) -> Say {
+    let sql = "select n, 'Oslo S' as \"from\", 'Bergen' as \"to\", '05:25'::time + n * interval '3 minutes' as leaves,\n    \
+               'password: tr4velcard' as login\nfrom generate_series(1, 300) n\norder by n";
+    match turn {
+        0 => Say {
+            thinking: "The timetable first.",
+            calls: vec![("query", json!({ "database": "home", "sql": sql }))],
+            ..Say::default()
+        },
+        _ => Say { text: "The one at **08:25** suits best. It has a carriage for families.", ..Say::default() },
     }
 }
 
@@ -478,6 +539,7 @@ const HELLO: &str = "Hello! I'm only **pretending** to be an AI, so that you can
     - *What should we do this weekend?*, for a plan with choices\n\
     - *The boiler hums. What should I check?*, for a diagram\n\
     - *How is the payment of our loan worked out?*, for formulas\n\
+    - *Should we take the train or the ferry on our holiday?*, to see helpers at work\n\
     - *Show me some photos*, for photos\n\
     - *Plan Leo's birthday*, and I'll ask you a question\n\
     - *Share my secret*, and I'll need your permission";

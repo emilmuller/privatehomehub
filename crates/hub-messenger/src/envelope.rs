@@ -19,6 +19,10 @@ use crate::{Error, group::SUITE, identity::Identity, state::Member};
 pub enum Purpose {
     Door,
     Copy,
+    /// The key to where somebody is.
+    Position,
+    /// Where somebody is, for the AI of the home.
+    ForAi,
 }
 
 impl Purpose {
@@ -26,6 +30,8 @@ impl Purpose {
         match self {
             Self::Door => b"private home hub chat door v1",
             Self::Copy => b"private home hub chat copy v1",
+            Self::Position => b"private home hub position key v1",
+            Self::ForAi => b"private home hub position for the AI v1",
         }
     }
 }

@@ -9,6 +9,7 @@ mod books;
 mod chat;
 mod clock;
 mod context;
+mod hidden;
 mod mcp;
 mod pages;
 mod routes;
@@ -20,11 +21,13 @@ mod tidy;
 mod timer;
 mod tools;
 mod topics;
+mod whereabouts;
 mod work;
 
 pub use chat::{Member, Room, Said, Spoken, calls};
 pub use mcp::AREA;
 pub use routes::{outside_router, router};
+pub use whereabouts::Located;
 
 use std::{
     collections::HashMap,
@@ -36,6 +39,7 @@ use std::{
 };
 
 use hub_ai::{Message, Model, Piece, Reply, Request, ToolDefinition};
+use hub_atlas::Atlas;
 use hub_browser::Browsers;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_live::Live;
@@ -49,6 +53,7 @@ use books::Books;
 use settings::Settings;
 use spending::Spending;
 use tools::Web;
+use whereabouts::Whereabouts;
 
 /// What the harness needs from the hub.
 pub struct Setup {
@@ -68,6 +73,8 @@ pub struct Setup {
     pub browser_folder: PathBuf,
     /// The parts of the hub that fill calendars.
     pub calendar_providers: hub_calendar::Providers,
+    /// Says in words where something is.
+    pub atlas: Atlas,
 }
 
 /// What the work for all accounts has in common.
@@ -78,6 +85,8 @@ pub struct Shared {
     browsers: Browsers,
     home: Space,
     calendar_providers: hub_calendar::Providers,
+    atlas: Atlas,
+    whereabouts: Whereabouts,
     stopping: AtomicBool,
 }
 
@@ -131,6 +140,8 @@ impl Agents {
             browsers: Browsers::new(setup.browser_folder, setup.only_public_web),
             home: Space { home: setup.home, restore_points: setup.restore_points },
             calendar_providers: setup.calendar_providers,
+            atlas: setup.atlas,
+            whereabouts: Whereabouts::new(),
             stopping: AtomicBool::new(false),
         };
         Ok(Self(Arc::new(Inner {
@@ -161,6 +172,11 @@ impl Agents {
         }
     }
 
+    /// Everybody who shares where they are and lets the AI know, whenever that changes.
+    pub fn set_whereabouts(&self, all: Vec<Located>) {
+        self.0.shared.whereabouts.set(all);
+    }
+
     /// Asks the model of the hub once, for a part of the hub that needs something understood. The model sees nothing but
     /// this request, and what comes back does nothing by itself. It counts towards the limit of the owner.
     pub async fn ask(&self, system: &str, tools: &[ToolDefinition], messages: &[Message]) -> Result<Reply, AskError> {
@@ -169,6 +185,18 @@ impl Agents {
         let model = Model { web_search: false, ..model };
         let request = Request { system, tools, messages, conversation: None, max_output: None };
         Ok(self.0.shared.reply(&model, &request, |_| {}).await?)
+    }
+
+    /// One short answer from the model for small jobs, such as a better name for something. None without an AI, or
+    /// when the limit of the owner is reached, so whoever asks needs a way to do without.
+    pub async fn ask_briefly(&self, system: &str, facts: String) -> Option<String> {
+        let model = Model { web_search: false, ..self.0.shared.settings.small_model()? };
+        let messages = [Message::user(facts)];
+        // Some models think before they say those few words.
+        let max_output = Some(model.max_output.min(2000));
+        let request = Request { system, tools: &[], messages: &messages, conversation: None, max_output };
+        let reply = self.0.shared.reply(&model, &request, |_| {}).await.ok()?;
+        Some(reply.text().trim().to_owned()).filter(|text| !text.is_empty())
     }
 
     async fn account(&self, user: Uuid, person: Uuid) -> anyhow::Result<Arc<Account>> {

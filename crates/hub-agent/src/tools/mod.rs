@@ -18,6 +18,7 @@ mod schedule;
 mod screen;
 mod script;
 mod web;
+mod whereabouts;
 
 pub use data::{look, shape};
 pub use page::known_things;
@@ -43,6 +44,11 @@ use crate::{
     account::{Account, Space},
     books::{Origin, Talk},
 };
+
+tokio::task_local! {
+    /// The call that is running, by the name the model gave it. Several run at the same time, and share their work.
+    pub static CALL: String;
+}
 
 /// What a tool works with. It holds the databases of the person the AI works for and nobody else's.
 pub struct Work {
@@ -206,6 +212,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<data::Query>(),
         hidden::<data::ChangeData>(),
         hidden::<calendar::LookAtAgenda>(),
+        hidden::<whereabouts::WhereAreThey>(),
         hidden::<memory::Remember>(),
         hidden::<memory::Recall>(),
         hidden::<memory::Forget>(),

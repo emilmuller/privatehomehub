@@ -22,6 +22,7 @@ use axum_server::{Handle, tls_rustls::RustlsConfig};
 use hub_accounts::Accounts;
 use hub_agent::{Agents, AskError};
 use hub_apps::{Apps, Door};
+use hub_atlas::Atlas;
 use hub_backup::Backups;
 use hub_blobs::PlaceConfig;
 use hub_calendar::Calendars;
@@ -139,6 +140,7 @@ impl Hub {
         let screens = Screens::new(databases.home.clone(), databases.private_homes.clone());
         let calendar_providers =
             hub_calendar::Providers::new(vec![Arc::new(screens.clone()), Arc::new(weather.clone())]);
+        let atlas = Atlas::new(data.join("map"), config.map.clone())?;
         // Only one, because each writes all of it.
         let safe = secrets.safe()?;
         let agents = Agents::new(hub_agent::Setup {
@@ -152,6 +154,7 @@ impl Hub {
             only_public_web: !config.allow_local_web,
             browser_folder: data.join("browser"),
             calendar_providers: calendar_providers.clone(),
+            atlas: atlas.clone(),
         })?;
         let messages = Messages::open(
             databases.messages.clone(),
@@ -221,6 +224,7 @@ impl Hub {
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
             live: live.clone(),
             map: place::Map::new()?,
+            atlas,
             weather: weather.clone(),
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(passwords),

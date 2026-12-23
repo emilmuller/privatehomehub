@@ -4,7 +4,7 @@ use gpui_kit::{App, ElementId, Entity, Focusable, SharedString, Window, div, px}
 
 use crate::{
     ActiveStyle, Icon, StyledText,
-    motion::{Warm, blend},
+    motion::{Late, Warm, blend},
 };
 
 /// A text field with its label, and a hint or an error under it.
@@ -79,7 +79,7 @@ impl RenderOnce for Field {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let focused = self.state.focus_handle(cx).is_focused(window) && !self.disabled;
+        let focused = self.state.focus_handle(cx).is_focused(window);
         let failed = self.error.is_some();
         let height = style.metrics.control_height + if self.bare { px(0.) } else { px(4.) };
         let radius = style.metrics.control_radius;
@@ -93,12 +93,12 @@ impl RenderOnce for Field {
             .bordered(false)
             .focus_bordered(false)
             .aria_label(self.label.clone())
-            .disabled(self.disabled)
+            .readonly(self.disabled)
             .when(self.password, |this| this.mask_toggle())
             .when_some(self.content_type, |this, kind| this.content_type(kind))
             .px(px(0.))
             .py(px(0.))
-            .text_color(if self.disabled { c.text_disabled } else { c.text })
+            .text_color(c.text)
             .text_size(style.metrics.body)
             .line_height(px(20.));
 
@@ -140,15 +140,12 @@ impl RenderOnce for Field {
             .flex_col()
             .w_full()
             .gap(px(5.))
-            .when(!self.bare, |this| {
-                this.child(
-                    div()
-                        .text_label(&style)
-                        .when(self.disabled, |this| this.text_color(c.text_disabled))
-                        .child(self.label),
-                )
+            .when(!self.bare && !self.label.is_empty(), |this| this.child(div().text_label(&style).child(self.label)))
+            .child(match self.disabled {
+                // Usually only while something is saved, which is over before anybody could read that.
+                true => div().child(control).late("disabled", |this, t| this.opacity(1. - 0.55 * t)).into_any_element(),
+                false => control.into_any_element(),
             })
-            .child(control)
             .map(|this| match (self.error, self.hint) {
                 (Some(error), _) => this.child(
                     div()

@@ -9,6 +9,7 @@ mod ai_rooms;
 mod error;
 mod files;
 mod old_chats;
+mod positions;
 mod routes;
 
 use std::{
@@ -28,6 +29,7 @@ use uuid::Uuid;
 pub use ai_rooms::AiRoom;
 pub use error::{MessagesError, Result};
 pub use files::Files;
+pub use positions::PositionForAi;
 pub use routes::router;
 
 /// Letters are kept this long, and longer if somebody has not put them into their own archive yet.
@@ -46,6 +48,7 @@ struct Inner {
     home: Home,
     live: Live,
     files: Files,
+    positions: positions::Positions,
 }
 
 /// The device that asks.
@@ -58,7 +61,7 @@ pub struct Sender {
 impl Messages {
     pub async fn open(pool: PgPool, vault: Vault, home: Home, live: Live, files: Files) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
-        Ok(Self(Arc::new(Inner { pool, vault, home, live, files })))
+        Ok(Self(Arc::new(Inner { pool, vault, home, live, files, positions: Default::default() })))
     }
 
     /// Throws away what everybody has, for as long as the hub runs.
@@ -73,6 +76,7 @@ impl Messages {
     }
 
     async fn sweep(&self) -> Result<()> {
+        self.forget_old_positions();
         // Changes of the group are of use for as long as an older letter is still there.
         sqlx::query(
             "with wanted as (
