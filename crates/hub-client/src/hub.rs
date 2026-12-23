@@ -1,4 +1,5 @@
 use std::{
+    net::IpAddr,
     pin::pin,
     sync::{Arc, PoisonError, RwLock},
     time::Duration,
@@ -139,6 +140,14 @@ impl Hub {
 
     pub fn key(&self) -> HubKey {
         self.key
+    }
+
+    /// Whether the hub runs on this very computer, as far as its address tells.
+    pub fn is_here(&self) -> bool {
+        let address = self.address();
+        let host = address.rsplit_once(':').map_or(address.as_str(), |(host, _)| host).trim_matches(['[', ']']);
+        // Nobody can listen at the address of another computer.
+        host == "localhost" || host.parse().is_ok_and(|ip: IpAddr| std::net::UdpSocket::bind((ip, 0)).is_ok())
     }
 
     /// The address that worked last.

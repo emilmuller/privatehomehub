@@ -9,19 +9,23 @@ mod follow;
 mod ics;
 mod import;
 mod items;
+mod outside;
 mod provide;
 mod routes;
 mod series;
 mod store;
 mod suggest;
 mod undo;
+mod world;
 
 pub use provide::{Answer, Asked, Provided, Provider, Providers, Touched};
 pub use routes::{AREA, outside_router, router};
 
+use hub_accounts::Accounts;
 use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
 use hub_home::{Home, HomeError, PrivateHomes};
 use hub_internet::Internet;
+use hub_live::Live;
 use hub_protocol::calendar::{
     Agenda, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar, EditEvent,
     Event, EventDetails, EventDraft, NewCalendar, PreviewRepeat, ProviderAbout, ReadText, RepeatPreview, SpecialDay,
@@ -46,6 +50,8 @@ pub enum CalendarError {
     Date(#[from] DateError),
     #[error("the view of this live calendar has unexpected columns: {0}")]
     LiveView(serde_json::Error),
+    #[error(transparent)]
+    Account(#[from] hub_accounts::Error),
     #[error(transparent)]
     Home(#[from] HomeError),
     #[error(transparent)]
@@ -73,6 +79,9 @@ pub struct Calendars {
     internet: Internet,
     providers: Providers,
     undos: undo::Undos,
+    accounts: Accounts,
+    live: Live,
+    worker: outside::Worker,
 }
 
 /// Quiet, because nobody chose it.
@@ -106,11 +115,20 @@ impl Stores {
         }
     }
 
+    async fn names_from_elsewhere(&self) -> Result<std::collections::HashSet<String>> {
+        let mut names = self.family.names_from_elsewhere().await?;
+        names.extend(self.private.names_from_elsewhere().await?);
+        Ok(names)
+    }
+
     /// A calendar that people can put events into.
     async fn writable(&self, id: Uuid) -> Result<Calendar> {
         let calendar = self.calendar(id).await?;
-        match calendar.details.content {
-            CalendarContent::Events => Ok(calendar),
+        match &calendar.details.content {
+            content if content.can_change() => Ok(calendar),
+            CalendarContent::Connected { service, .. } => {
+                invalid(format!("{service} only lets you look at this calendar"))
+            }
             CalendarContent::Followed { .. } => {
                 invalid("Somebody else keeps this calendar. It can only be changed there")
             }
@@ -174,8 +192,16 @@ pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
 }
 
 impl Calendars {
-    pub fn new(family: Home, private: PrivateHomes, internet: Internet, providers: Providers) -> Self {
-        Self { family, private, internet, providers, undos: Default::default() }
+    pub fn new(
+        family: Home,
+        private: PrivateHomes,
+        internet: Internet,
+        providers: Providers,
+        accounts: Accounts,
+        live: Live,
+    ) -> Self {
+        let (undos, worker) = Default::default();
+        Self { family, private, internet, providers, undos, accounts, live, worker }
     }
 
     async fn stores(&self, viewer: Viewer) -> Result<Stores> {
@@ -225,6 +251,9 @@ impl Calendars {
     }
 
     pub async fn add_calendar(&self, viewer: Viewer, new: NewCalendar) -> Result<Calendar> {
+        if let CalendarContent::Connected { .. } = new.details.content {
+            return invalid("Sign in to the account it is in first");
+        }
         let stores = self.stores(viewer).await?;
         let store = stores.of(new.audience);
         let (details, found) = self.read_first(None, new.details).await?;
@@ -241,6 +270,11 @@ impl Calendars {
         let (details, found) = self.read_first(Some(&calendar), edit.details).await?;
         self.check_provider(&details.content)?;
         let store = stores.of(calendar.audience);
+        if matches!(calendar.details.content, CalendarContent::Connected { .. })
+            && details.content != calendar.details.content
+        {
+            self.disconnect(id).await?;
+        }
         let calendar = store.change_calendar(id, edit.version, check_calendar(details)?).await?;
         self.fill(store, &calendar, found).await?;
         Ok(calendar)
@@ -290,11 +324,15 @@ impl Calendars {
     pub async fn delete_calendar(&self, viewer: Viewer, id: Uuid) -> Result<()> {
         let stores = self.stores(viewer).await?;
         let calendar = stores.calendar(id).await?;
+        if let CalendarContent::Connected { .. } = calendar.details.content {
+            self.disconnect(id).await?;
+        }
         stores.of(calendar.audience).delete_calendar(id).await
     }
 
     /// Everything to show between two days.
     pub async fn agenda(&self, viewer: Viewer, request: &AgendaRequest) -> Result<Agenda> {
+        self.worker.somebody_looks();
         agenda::agenda(&self.stores(viewer).await?, Some(viewer), request).await
     }
 

@@ -1,0 +1,111 @@
+//! Pictures that move.
+//!
+//! A [`Camera`] or a [`Screen`] gives pictures that stay on the graphics card. A [`Compressor`] makes them small, an
+//! [`Opener`] makes them big again, and [`Gpu::show`] turns them into something an app can draw. Everything is written
+//! for conversations: one picture in, one picture out, and none waits for the next.
+//!
+//! So far only Windows has this. Elsewhere, nothing can be opened.
+
+mod coding;
+pub mod pretend;
+#[cfg(windows)]
+mod windows;
+
+use std::time::Duration;
+
+pub use coding::{Chain, Coding};
+#[cfg(windows)]
+pub use windows::{Camera, Compressor, Gpu, Opener, Screen, Texture, cameras, screens};
+
+#[derive(Debug, thiserror::Error)]
+pub enum VideoError {
+    #[error("there is none")]
+    None,
+    #[error("the system does not allow it")]
+    NotAllowed,
+    /// The graphics card did not answer in time.
+    #[error("it took too long")]
+    TooSlow,
+    #[error("{0}")]
+    System(String),
+}
+
+pub type Result<T> = std::result::Result<T, VideoError>;
+
+/// How big pictures are and how many there are in a second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shape {
+    pub width: u32,
+    pub height: u32,
+    pub pace: u32,
+}
+
+impl Shape {
+    /// The same shape, but not higher than this. Compressing needs even numbers.
+    pub fn within(self, height: u32) -> Self {
+        let height = self.height.min(height).max(2);
+        let width = (u64::from(self.width) * u64::from(height) / u64::from(self.height.max(1))) as u32;
+        Self { width: width.max(2) & !1, height: height & !1, ..self }
+    }
+
+    /// The bits a second at which more would not look better.
+    pub fn enough(self, coding: Coding) -> u32 {
+        let pixels = u64::from(self.width * self.height) * u64::from(self.pace);
+        // In hundredths of a bit for each pixel.
+        let each = match coding {
+            Coding::Av1 => 10,
+            Coding::Hevc => 12,
+            _ => 18,
+        };
+        (pixels * each / 100) as u32
+    }
+
+    /// The size that looks best with so many bits a second. A small sharp picture beats a big one full of blocks.
+    pub fn fitting(self, coding: Coding, bits: u32) -> Self {
+        let heights = [2160, 1440, 1080, 720, 540, 360, 270, 180];
+        let shapes =
+            heights.into_iter().filter(|height| *height <= self.height.max(180)).map(|height| self.within(height));
+        let mut shapes = shapes.chain([self.within(180)]);
+        // Pictures still look good with a quarter of what would be enough.
+        shapes.find(|shape| shape.enough(coding) / 4 <= bits).unwrap_or_else(|| self.within(180))
+    }
+}
+
+/// A picture for the app to draw: blue, green, red and opacity, one byte each, row after row.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+/// A compressed picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compressed {
+    /// Since the beginning.
+    pub at: Duration,
+    /// How many pictures back the one is that it builds on, or zero if it needs no other.
+    pub back: u8,
+    pub data: Vec<u8>,
+}
+
+/// A camera or something on a screen, to choose from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_get_smaller_when_there_is_less_room() {
+        let camera = Shape { width: 1920, height: 1080, pace: 30 };
+        let height = |bits| camera.fitting(Coding::H264, bits).height;
+        assert_eq!([20_000_000, 3_000_000, 1_500_000, 400_000, 50_000].map(height), [1080, 1080, 720, 360, 180]);
+        assert_eq!(camera.within(720), Shape { width: 1280, height: 720, pace: 30 });
+        assert_eq!(camera.within(4000), camera);
+    }
+}

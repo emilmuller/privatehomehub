@@ -182,6 +182,9 @@ pub struct Places {
     sides: HashMap<String, f32>,
     #[serde(skip)]
     saving: Option<Task<()>>,
+    /// Whether what somebody had open is still to come back.
+    #[serde(skip)]
+    wait: bool,
 }
 
 impl Global for Places {}
@@ -702,8 +705,14 @@ pub fn close_own_windows(cx: &mut App) {
     }
 }
 
+/// Somebody is in, but has not opened the app yet. What they had open comes back when they do.
+pub fn keep_windows_for_later(cx: &mut App) {
+    cx.global_mut::<Places>().wait = true;
+}
+
 /// Opens what this person had open when they left or closed the app. False if that was nothing.
 pub fn reopen_windows(cx: &mut App) -> bool {
+    cx.global_mut::<Places>().wait = false;
     let me = cx.global::<Account>().me.user_id;
     let windows = cx.global_mut::<Places>().open.remove(&me).unwrap_or_default();
     for saved in &windows {
@@ -790,7 +799,9 @@ fn save(cx: &mut App) {
     let open = saved_windows(cx);
     let sides = hub_ui::side_widths(cx);
     let places = cx.global_mut::<Places>();
-    places.open.insert(me, open);
+    if !places.wait {
+        places.open.insert(me, open);
+    }
     places.sides.extend(sides);
     let write = || {
         let file = file().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;

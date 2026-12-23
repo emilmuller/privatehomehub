@@ -2,7 +2,7 @@
 //! are.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -10,14 +10,19 @@ use std::{
 
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
-use hub_app::{About, Account, Nudge, follow, keep, nudge, online, set_badge, shown_in, take_back};
+use hub_app::{About, Account, Nudge, follow, keep, nudge, nudge_all, online, set_badge, shown_in, take_back};
+use hub_chat_ui::Assistant;
 use hub_client::{
     Chats as Client, Error, Session,
     messenger::{
-        Address, Body, ChatKind, ChatView, Content, Error as ChatError, MemberRole, MemberView, Message, View, Wish,
+        Address, Body, ChatKind, ChatView, Content, Error as ChatError, MemberRole, MemberView, Message, Position,
+        Sharing, View, Wish,
     },
     protocol::chats::Writing,
 };
+use hub_position::{Found, Problem};
+use jiff::Timestamp;
+use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 
 use crate::{
@@ -27,6 +32,12 @@ use crate::{
     rows::{Writer, first_name, in_short},
 };
 
+/// How often it says how long somebody still shares where they are.
+const TICK: Duration = Duration::from_secs(10);
+
+/// After this it asks the system again where it is, when it did not say.
+const LOOK_AGAIN: Duration = Duration::from_secs(5);
+
 /// How long the chats take to catch up once the hub answers. Whatever comes until then was said earlier, and the numbers
 /// on the left are enough for it.
 const CATCH_UP: Duration = Duration::from_secs(3);
@@ -35,16 +46,27 @@ pub struct Chats {
     client: Option<Client>,
     view: View,
     writing: HashMap<Writing, Instant>,
+    /// Where everybody is who shares it, by the id of the share.
+    positions: HashMap<Uuid, Position>,
+    /// Why this device does not know where it is, although somebody shares that from here.
+    lost: Option<Problem>,
+    is_ticking: bool,
     /// Since when the hub answers.
     online_since: Option<Instant>,
     /// The newest message in each chat that somebody was told about in the corner of the screen.
     told: HashMap<Uuid, i64>,
+    /// Whether the chats are here as they were the last time.
+    knows: bool,
+    /// Chats with something in them that came in while this computer was off or had no connection.
+    missed: HashSet<Uuid>,
     trouble: Option<SharedString>,
 }
 
 enum News {
     View(View),
     Writing(HashMap<Writing, Instant>),
+    Positions(HashMap<Uuid, Position>),
+    Lost(Option<Problem>),
 }
 
 impl Chats {
@@ -55,6 +77,8 @@ impl Chats {
 
     fn new(cx: &mut Context<Self>) -> Self {
         let session = Account::session(cx);
+        let assistant = Assistant::listening(cx);
+        cx.observe(&assistant, |this, _, cx| this.count(cx)).detach();
         let opened = online(cx, open(session.clone()));
         cx.spawn(async move |this, cx| {
             let client = match opened.await {
@@ -82,8 +106,13 @@ impl Chats {
             client: None,
             view: View::default(),
             writing: HashMap::new(),
+            positions: HashMap::new(),
+            lost: None,
+            is_ticking: false,
             online_since: None,
             told: HashMap::new(),
+            knows: false,
+            missed: HashSet::new(),
             trouble: None,
         }
     }
@@ -91,14 +120,18 @@ impl Chats {
     fn hear(&mut self, news: News, cx: &mut Context<Self>) {
         match news {
             News::View(view) => {
-                set_badge(MESSAGES.id, view.unread(), cx);
                 match view.online {
                     true => drop(self.online_since.get_or_insert_with(Instant::now)),
                     false => self.online_since = None,
                 }
                 view.chats.iter().for_each(|chat| self.tell_about(chat, cx));
                 self.view = view;
+                self.knows = true;
+                self.tick(cx);
+                self.count(cx);
             }
+            News::Positions(positions) => self.positions = positions,
+            News::Lost(problem) => self.lost = problem,
             News::Writing(writing) => {
                 self.writing = writing;
                 if let Some(last) = self.writing.values().max() {
@@ -115,6 +148,29 @@ impl Chats {
         cx.notify();
     }
 
+    /// Time goes on while somebody shares where they are, also when nothing else happens.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.is_ticking || self.view.sharing(Timestamp::now()).next().is_none() {
+            return;
+        }
+        self.is_ticking = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TICK).await;
+            this.update(cx, |this, cx| {
+                this.is_ticking = false;
+                this.tick(cx);
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    /// The assistant is one of the chats, also in how much is new.
+    fn count(&self, cx: &mut Context<Self>) {
+        let assistant = Assistant::listening(cx).read(cx).unread();
+        set_badge(MESSAGES.id, self.view.unread() + assistant, cx);
+    }
+
     /// Says what is new while the app is behind other windows or there is no time to look.
     fn tell_about(&mut self, chat: &Arc<ChatView>, cx: &mut Context<Self>) {
         let id = format!("chat-{}", chat.id);
@@ -125,31 +181,44 @@ impl Chats {
             }
             return;
         }
-        let is_said =
-            |message: &&Message| !message.is_mine && !matches!(message.body, Body::Event(_) | Body::TakenBack);
-        let Some(last) = chat.messages.iter().rfind(is_said) else { return };
+        let Some(last) = newest(chat) else { return };
         let Some(number) = last.number.filter(|number| self.told.get(&chat.id).is_none_or(|told| told < number)) else {
             return;
         };
         self.told.insert(chat.id, number);
         let is_news = self.online_since.is_some_and(|since| since.elapsed() > CATCH_UP);
         // Whoever looks at the app sees it there.
-        if !is_news || number <= chat.read || sees(chat.id, cx) {
+        if number <= chat.read || sees(chat.id, cx) {
             return;
         }
-        let who = first_name(&last.name);
-        let title = if others(chat).count() > 1 { format!("{who} · {}", chat.title) } else { last.name.clone() };
-        let words = SharedString::from(in_short(last));
-        let chat = chat.id;
-        let nudge_it = Nudge {
-            id: id.into(),
-            about: About::Messages,
-            title: title.into(),
-            words,
-            open: Rc::new(move |cx| page::show_chat(chat, cx)),
-            or: None,
-        };
-        cx.defer(move |cx| nudge(nudge_it, cx));
+        if is_news {
+            let news = in_the_corner(chat, last);
+            return cx.defer(move |cx| nudge(news, cx));
+        }
+        // What was on this computer already is nothing that anybody missed.
+        if !self.knows {
+            return;
+        }
+        if self.missed.is_empty() {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(CATCH_UP).await;
+                this.update(cx, |this, cx| this.tell_missed(cx))
+            })
+            .detach();
+        }
+        self.missed.insert(chat.id);
+    }
+
+    /// Somebody who has no window of the app open does not see the numbers either, so they are told once, about all of it
+    /// together.
+    fn tell_missed(&mut self, cx: &mut Context<Self>) {
+        let missed = std::mem::take(&mut self.missed);
+        if !cx.windows().is_empty() {
+            return;
+        }
+        let chats = self.view.chats.iter().filter(|chat| missed.contains(&chat.id) && chat.unread > 0);
+        let news: Vec<_> = chats.filter_map(|chat| Some(in_the_corner(chat, newest(chat)?))).collect();
+        cx.defer(move |cx| nudge_all(news, cx));
     }
 
     // Looking
@@ -181,6 +250,23 @@ impl Chats {
             is_ai: member.role == MemberRole::Ai,
         };
         members.map(writer).collect()
+    }
+
+    /// Where whoever shares this is, or was last.
+    pub fn position(&self, share: Uuid) -> Option<Position> {
+        self.positions.get(&share).copied()
+    }
+
+    /// Why this device cannot say where it is.
+    pub fn lost(&self) -> Option<Problem> {
+        self.lost
+    }
+
+    /// What this person shares at the moment, from any device.
+    pub fn shared_by_me(&self) -> Vec<Sharing> {
+        let me = self.me();
+        let all = self.view.sharing(Timestamp::now()).map(|(_, _, sharing)| sharing);
+        all.filter(|sharing| Some(sharing.from) == me).cloned().collect()
     }
 
     pub fn safety_number(&self, account: Uuid) -> Option<String> {
@@ -220,6 +306,26 @@ impl Chats {
         self.act(|client| client.read(chat, number));
     }
 
+    pub fn share_location(&self, chat: Uuid, until: Option<Timestamp>, with_ai: bool) {
+        self.act(|client| client.share_location(chat, until, with_ai));
+    }
+
+    pub fn share_location_until(&self, sharing: &Sharing, until: Option<Timestamp>) {
+        self.act(|client| client.share_location_until(sharing.chat, sharing.id, until));
+    }
+
+    pub fn share_location_with(&self, sharing: &Sharing, people: &[Uuid]) {
+        self.act(|client| client.share_location_with(sharing.chat, sharing.id, people));
+    }
+
+    pub fn share_location_with_ai(&self, sharing: &Sharing, with_ai: bool) {
+        self.act(|client| client.share_location_with_ai(sharing.chat, sharing.id, with_ai));
+    }
+
+    pub fn stop_sharing_location(&self, sharing: &Sharing) {
+        self.act(|client| client.stop_sharing_location(sharing.chat, sharing.id));
+    }
+
     /// May be called with every key.
     pub fn tell_writing(&self, chat: Uuid, cx: &App) {
         if let Some(client) = self.client.clone() {
@@ -234,6 +340,26 @@ fn sees(chat: Uuid, cx: &App) -> bool {
     // Only the main windows have the strip with the numbers.
     let Some(shown) = shown_in(window.window_id(), cx) else { return true };
     shown == MESSAGES.id || shown == page::window_of(chat)
+}
+
+/// The last thing that somebody else said.
+fn newest(chat: &ChatView) -> Option<&Message> {
+    let is_said = |message: &&Message| !message.is_mine && !matches!(message.body, Body::Event(_) | Body::TakenBack);
+    chat.messages.iter().rfind(is_said)
+}
+
+fn in_the_corner(chat: &ChatView, last: &Message) -> Nudge {
+    let who = first_name(&last.name);
+    let title = if others(chat).count() > 1 { format!("{who} · {}", chat.title) } else { last.name.clone() };
+    let id = chat.id;
+    Nudge {
+        id: format!("chat-{id}").into(),
+        about: About::Messages,
+        title: title.into(),
+        words: in_short(last).into(),
+        open: Rc::new(move |cx| page::show_chat(id, cx)),
+        or: None,
+    }
 }
 
 async fn open(session: Session) -> Result<Client, Error> {
@@ -257,8 +383,61 @@ async fn open(session: Session) -> Result<Client, Error> {
 fn keep_up(session: Session, client: Client) -> impl Stream<Item = News> + Send + 'static {
     let views = changes(client.view()).map(News::View);
     let writing = changes(client.writing()).map(News::Writing);
+    let positions = changes(client.positions()).map(News::Positions);
+    let lost = say_where(client.clone()).map(News::Lost);
     let work = stream::once(async move { session.keep_up(&client).await }).filter_map(async |()| None);
-    stream::select(stream::select(views, writing), work)
+    stream::select(stream::select(stream::select(views, writing), stream::select(positions, lost)), work)
+}
+
+/// Tells the chats where this device is, for as long as somebody shares that from here and not a moment longer. Says why
+/// when it cannot.
+fn say_where(client: Client) -> impl Stream<Item = Option<Problem>> + Send + 'static {
+    let looking: Option<UnboundedReceiver<Found>> = None;
+    let start = (client.view(), client, looking, None);
+    stream::unfold(start, async |(mut view, client, mut looking, before)| {
+        loop {
+            let now = Timestamp::now();
+            let ends: Vec<Option<Timestamp>> = {
+                let view = view.borrow_and_update();
+                let from_here = view.sharing(now).filter(|(_, _, sharing)| sharing.is_from_here);
+                from_here.map(|(_, _, sharing)| sharing.until).collect()
+            };
+            if ends.is_empty() {
+                looking = None;
+                if before.is_some() {
+                    return Some((None, (view, client, looking, None)));
+                }
+                view.changed().await.ok()?;
+                continue;
+            }
+            let found = looking.get_or_insert_with(hub_position::follow);
+            let end = ends.into_iter().flatten().min();
+            let rest = end.map_or(Duration::MAX, |end| end.duration_since(now).unsigned_abs());
+            let problem = tokio::select! {
+                changed = view.changed() => {
+                    changed.ok()?;
+                    continue;
+                }
+                () = tokio::time::sleep(rest) => continue,
+                place = found.recv() => match place {
+                    Some(Ok(position)) => {
+                        client.be_at(position);
+                        None
+                    }
+                    Some(Err(problem)) => Some(problem),
+                    // It gave up, and has said why. Somebody may allow it in the meantime.
+                    None => {
+                        looking = None;
+                        tokio::time::sleep(LOOK_AGAIN).await;
+                        continue;
+                    }
+                },
+            };
+            if problem != before {
+                return Some((problem, (view, client, looking, problem)));
+            }
+        }
+    })
 }
 
 fn changes<T: Clone + Send + Sync + 'static>(

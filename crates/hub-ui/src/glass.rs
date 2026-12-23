@@ -2,11 +2,13 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, BorderStyle, Bounds, BoxShadow, Corners, Hsla, Pixels, Point, canvas, px, quad, transparent_black,
+    App, BorderStyle, Bounds, BoxShadow, Corners, Hsla, Pixels, Point, black, canvas, linear_color_stop,
+    linear_gradient, px, quad, transparent_black, white,
 };
 
 use crate::{
     ActiveStyle, Style,
+    colors::clear,
     motion::blend,
     outside::{Frosted, Glazed},
 };
@@ -44,6 +46,38 @@ fn pane_of_glass(
     window.paint_quad(quad(bounds, radii, tint, px(0.), transparent_black(), BorderStyle::Solid));
     // Light falls on the upper edge.
     window.paint_inset_shadows(bounds, radii, &[BoxShadow::new(px(0.), px(1.), edge).inset()]);
+}
+
+/// The one thing in front of a picture that everything is about: thicker than [`glass`], with an edge that catches the
+/// light and a shadow that lifts it off. Put it in like [`glass`].
+pub fn sheet(radius: Pixels) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, cx| {
+            let style = cx.style().by_night(cx);
+            let radii = Corners::all(radius);
+            let shadows = [
+                // One from far above, and one where it nearly touches.
+                BoxShadow::new(px(0.), px(28.), black().opacity(0.55)).blur_radius(px(36.)).spread_radius(px(-4.)),
+                BoxShadow::new(px(0.), px(2.), black().opacity(0.4)).blur_radius(px(6.)),
+            ];
+            window.paint_drop_shadows(bounds, radii, &shadows);
+            behind(bounds, radii, &style, window, cx);
+            let tint = clear(0x1b2230, 0.66);
+            window.paint_quad(quad(bounds, radii, tint, px(1.), white().opacity(0.13), BorderStyle::Solid));
+            // The light comes from above, and the higher the more of it.
+            let light = linear_gradient(
+                180.,
+                linear_color_stop(white().opacity(0.07), 0.),
+                linear_color_stop(white().opacity(0.), 0.7),
+            );
+            window.paint_quad(quad(bounds, radii, light, px(0.), transparent_black(), BorderStyle::Solid));
+            let edge = BoxShadow::new(px(0.), px(1.), white().opacity(0.22)).inset();
+            window.paint_inset_shadows(bounds, radii, &[edge]);
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// What holds things together on a page, where there is nothing to see through glass. Put it in like [`glass`].

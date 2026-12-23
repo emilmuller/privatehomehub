@@ -2,8 +2,9 @@ use std::sync::{Arc, Mutex};
 
 use hub_crypto::{account::AccountKey, device::DeviceKey};
 use hub_protocol::{
-    AllowWeather, Bytes, Device, HubKey, InviteCreated, Location, Me, NewHubName, NewPerson, NewRestorePoint, Outside,
-    Person, PersonPicture, PersonSummary, ProblemCode, RestorePoint, SignedIn, StartByItself, weather::Forecast,
+    AllowWeather, Bytes, Carers, Device, HubKey, InviteCreated, Location, Me, NewHubName, NewPerson, NewRestorePoint,
+    Outside, Person, PersonPicture, PersonSummary, ProblemCode, RestorePoint, SignedIn, StartByItself,
+    weather::Forecast,
 };
 use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -157,6 +158,30 @@ impl Session {
         self.post("/people", &NewPerson { name: name.into() }).await
     }
 
+    /// A piece of the map of the world. Whoever wants to see a street gets the whole city, so that nobody learns which
+    /// street it is.
+    pub async fn map_piece(&self, piece: hub_map::Piece) -> Result<bytes::Bytes, Error> {
+        let path = format!("/map/{}/{}/{}", piece.level, piece.x, piece.y);
+        Ok(self.send(Method::GET, &path, |request| request).await?.bytes().await?)
+    }
+
+    /// Everybody can change their own name, and the name of those they look after.
+    pub async fn rename_person(&self, person: Uuid, name: &str) -> Result<(), Error> {
+        let new = NewPerson { name: name.into() };
+        self.send(Method::PUT, &format!("/people/{person}/name"), |request| request.json(&new)).await.map(drop)
+    }
+
+    /// Takes somebody without an account out of the hub, with everything it knows about them.
+    pub async fn remove_person(&self, person: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/people/{person}"), |request| request).await.map(drop)
+    }
+
+    /// Says who looks after somebody without an account.
+    pub async fn look_after(&self, person: Uuid, carers: Vec<Uuid>) -> Result<(), Error> {
+        let new = Carers { people: carers };
+        self.send(Method::PUT, &format!("/people/{person}/carers"), |request| request.json(&new)).await.map(drop)
+    }
+
     /// Who has a picture.
     pub async fn pictures(&self) -> Result<Vec<PersonPicture>, Error> {
         self.get("/people/pictures").await
@@ -168,7 +193,7 @@ impl Session {
         Ok(response.bytes().await?.into())
     }
 
-    /// Everybody chooses their own, and the owner chooses for those without an account.
+    /// Everybody chooses their own, and whoever looks after somebody without an account chooses for them.
     pub async fn choose_picture(&self, person: Uuid, picture: Vec<u8>) -> Result<(), Error> {
         let picture = bytes::Bytes::from(picture);
         self.send(Method::PUT, &format!("/people/{person}/picture"), |request| request.body(picture.clone())).await?;

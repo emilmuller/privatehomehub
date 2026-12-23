@@ -1,10 +1,11 @@
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div, px,
     relative,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence, When};
-use hub_ui::{ActiveStyle, StyledText, region};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, region};
 use jiff::{
     SpanRelativeTo, Unit,
     civil::{Date, Time},
@@ -14,17 +15,20 @@ use crate::{
     drag::{self, Dragged, grab_in_days},
     layout::{self, Block},
     marks::marks,
-    month::event,
+    month::{ROOM_FOR_FACES, event},
     page::{CalendarPage, Tints, View},
     pull::{self, Pull},
     sky::Daylight,
     tasks::{circle, done, faces},
     words,
+    world::WorldPlaces,
 };
 
 /// The height of an hour.
 pub const HOUR: f32 = 48.;
 pub const LABELS: f32 = 56.;
+/// The same for a place elsewhere.
+const ELSEWHERE: f32 = 54.;
 /// A day has to be this wide to show from when to when something is.
 const ROOM_FOR_ENDS: f32 = 130.;
 const LANE: f32 = 25.;
@@ -55,7 +59,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
     let lanes = bars.iter().map(|bar| bar.lane + 1).max().unwrap_or(0).min(6);
 
     let days: Vec<Date> = (0..count).map(|day| words::days_after(from, day as i32)).collect();
-    let mut strip = div().relative().flex().flex_none().ml(px(LABELS)).h(px(lanes as f32 * LANE + 10.));
+    let mut strip = div().relative().flex().flex_none().ml(px(labels(page))).h(px(lanes as f32 * LANE + 10.));
     for day in &days {
         strip = strip.child(whole_day(*day, cx));
     }
@@ -64,7 +68,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
         let tint = tints.of(occurrence, cx);
         let radius = px(4.);
         let (first, _) = layout::days(occurrence, &page.zone);
-        let (drawn_from, width) = (days[bar.from], (page.room.get().0 - LABELS) / count as f32);
+        let (drawn_from, width) = (days[bar.from], (page.room.get().0 - labels(page)) / count as f32);
         let grab = move |at: Point<Pixels>| grab_in_days(first, drawn_from, at.x, width);
         strip = strip.child(
             div()
@@ -90,7 +94,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
                         .text_color(if done { c.text_tertiary } else { c.text })
                         .children(circle(occurrence, 14., tint, cx))
                         .child(title.child(occurrence.title.clone()))
-                        .children(faces(page, occurrence, 17.))
+                        .when(width > ROOM_FOR_FACES, |this| this.children(faces(page, occurrence, 17.)))
                 } else {
                     event(("whole", bar.index), page, occurrence, tint, grab, cx)
                         .flex()
@@ -111,8 +115,18 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
         );
     }
 
-    let light = page.sky.on(if from <= page.today && page.today < to { page.today } else { from }, &page.zone, cx);
-    let mut grid = div().relative().flex().flex_none().w_full().h(px(24. * HOUR)).child(hour_labels(page, &light, cx));
+    let shown_day = if from <= page.today && page.today < to { page.today } else { from };
+    let light = page.sky.on(shown_day, &page.zone, cx);
+    let elsewhere: Vec<_> =
+        (0..page.elsewhere.len()).map(|index| hours_elsewhere(page, index, shown_day, cx)).collect();
+    let mut grid = div()
+        .relative()
+        .flex()
+        .flex_none()
+        .w_full()
+        .h(px(24. * HOUR))
+        .children(elsewhere)
+        .child(hour_labels(page, &light, cx));
     for day in &days {
         grid = grid.child(column(page, *day, &visible, &tints, cx));
     }
@@ -127,7 +141,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
             div()
                 .flex()
                 .flex_none()
-                .pl(px(LABELS))
+                .child(clocks(page, cx))
                 .children(days.iter().map(|day| heading(page, *day, cx)).collect::<Vec<_>>()),
         )
         .child(strip.border_b_1().border_color(c.divider))
@@ -140,6 +154,91 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
                 .track_scroll(&page.hours)
                 .child(drag::take(pull::follow(grid.id("pull"), cx), cx)),
         )
+        .into_any_element()
+}
+
+/// How much of the page the hours take, with those of other places.
+pub fn labels(page: &CalendarPage) -> f32 {
+    LABELS + page.elsewhere.len() as f32 * ELSEWHERE
+}
+
+/// Whose hours are below: the other places with the time there, and the way to choose them.
+fn clocks(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let now = page.zone.to_timestamp(page.now).unwrap_or_default();
+    let places = page.elsewhere.iter().map(|place| {
+        let there = place.zone.to_datetime(now);
+        let words = SharedString::from(format!("{}: {}", place.name, place.ahead(now, &page.zone)));
+        div()
+            .id(SharedString::from(format!("clock-{}", place.id)))
+            .flex()
+            .flex_col()
+            .justify_end()
+            .items_end()
+            .flex_none()
+            .w(px(ELSEWHERE))
+            .pl(px(6.))
+            .pr(px(4.))
+            .pb(px(7.))
+            .cursor_pointer()
+            .hover(|this| this.bg(c.subtle_hover))
+            .on_click(cx.listener(|this, _, window, cx| WorldPlaces::open(this.weather_places(), window, cx)))
+            .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+            .child(div().max_w_full().truncate().text_caption(&style).child(place.name.clone()))
+            .child(div().text_caption(&style).text_color(c.text).child(region().time(there.time())))
+    });
+    let places: Vec<_> = places.collect();
+    let world = Button::icon_only("world", Icon::Globe, "Show the time and daylight in other places")
+        .on_click(cx.listener(|this, _, window, cx| WorldPlaces::open(this.weather_places(), window, cx)));
+    div()
+        .flex()
+        .flex_none()
+        .w(px(labels(page)))
+        .children(places)
+        .child(div().flex().flex_none().items_end().justify_end().w(px(LABELS)).pr(px(4.)).pb(px(3.)).child(world))
+        .into_any_element()
+}
+
+/// The hours of a day here, the way they are called somewhere else.
+fn hours_elsewhere(page: &CalendarPage, index: usize, day: Date, cx: &mut Context<CalendarPage>) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let place = &page.elsewhere[index];
+    let there = |time: Time| {
+        let moment = page.zone.to_timestamp(day.to_datetime(time)).unwrap_or_default();
+        place.zone.to_datetime(moment)
+    };
+    let light = page.sky.at(place.place, day, &page.zone);
+    let hours = (1..24).map(|hour| {
+        let time = there(Time::constant(hour, 0, 0, 0));
+        // Most people are asleep then, wherever they are.
+        let is_late = !(7..22).contains(&time.hour());
+        div()
+            .absolute()
+            .top(px(hour as f32 * HOUR - 8.))
+            .right(px(16.))
+            .text_caption(&style)
+            .text_size(px(11.))
+            .when(is_late, |this| this.text_color(c.text_tertiary))
+            .child(region().time(time.time()))
+    });
+    let told = |time: Time| format!("{} in {}", region().time(there(time).time()), place.name);
+    let page_color = crate::tint::page(style.dark);
+    div()
+        .relative()
+        .flex_none()
+        .w(px(ELSEWHERE))
+        .h_full()
+        .border_r_1()
+        .border_color(c.divider)
+        .child(div().absolute().top_0().bottom_0().right(px(4.)).child(light.ribbon(
+            index + 1,
+            style.dark,
+            page_color,
+            told,
+        )))
+        .children(hours.collect::<Vec<_>>())
         .into_any_element()
 }
 
@@ -242,7 +341,7 @@ fn whole_day(day: Date, cx: &mut Context<CalendarPage>) -> AnyElement {
         .into_any_element()
 }
 
-/// The hours, on the sky of that day.
+/// The hours, with the light of that day next to them.
 fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let now = f32::from(page.now.hour()) + f32::from(page.now.minute()) / 60.;
@@ -252,7 +351,12 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
         .flex_none()
         .w(px(LABELS))
         .h_full()
-        .child(light.painted())
+        .child(div().absolute().top_0().bottom_0().right(px(4.)).child(light.ribbon(
+            0,
+            style.dark,
+            crate::tint::page(style.dark),
+            |time| region().time(time),
+        )))
         .children(
             (1..24)
                 .map(|hour| {
@@ -261,15 +365,9 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
                     div()
                         .absolute()
                         .top(px(hour as f32 * HOUR - 8.))
-                        .right(px(9.))
+                        .right(px(16.))
                         .text_caption(&style)
                         .text_size(px(11.))
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .text_color(if light.darkness(hour as usize) > 0.25 {
-                            gpui_kit::white().opacity(0.86)
-                        } else {
-                            gpui_kit::black().opacity(0.62)
-                        })
                         .when(hidden, |this| this.invisible())
                         .child(region().time(Time::constant(hour, 0, 0, 0)))
                 })
@@ -280,7 +378,7 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
                 div()
                     .absolute()
                     .top(px(now * HOUR - 9.))
-                    .right(px(4.))
+                    .right(px(11.))
                     .px(px(5.))
                     .py(px(1.))
                     .rounded_full()
@@ -306,7 +404,7 @@ fn column(
     let c = &style.colors;
     let weekend = matches!(day.weekday(), jiff::civil::Weekday::Saturday | jiff::civil::Weekday::Sunday);
     let night = gpui_kit::rgb(if style.dark { 0x05070f } else { 0x2b3a86 });
-    let night = gpui_kit::Hsla::from(night).opacity(if style.dark { 0.34 } else { 0.07 });
+    let night = gpui_kit::Hsla::from(night).opacity(if style.dark { 0.22 } else { 0.05 });
     let slots = (0..48).map(|half: i8| {
         let time = day.at(half / 2, half % 2 * 30, 0, 0);
         div()

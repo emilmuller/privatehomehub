@@ -1,6 +1,6 @@
-use gpui_kit::component::input::{Input, InputContentType, InputState};
+use gpui_kit::component::input::{Input, InputContentType, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, Entity, Focusable, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{App, ElementId, Entity, Focusable, SharedString, Window, div, px};
 
 use crate::{
     ActiveStyle, Icon, StyledText,
@@ -143,8 +143,7 @@ impl RenderOnce for Field {
             .when(!self.bare, |this| {
                 this.child(
                     div()
-                        .text_body(&style)
-                        .font_weight(FontWeight::MEDIUM)
+                        .text_label(&style)
                         .when(self.disabled, |this| this.text_color(c.text_disabled))
                         .child(self.label),
                 )
@@ -163,5 +162,47 @@ impl RenderOnce for Field {
                 (None, Some(hint)) => this.child(div().text_caption(&style).child(hint)),
                 (None, None) => this,
             })
+    }
+}
+
+/// A field for more than a line, with its label.
+#[derive(IntoElement)]
+pub struct LongField {
+    state: Entity<TextareaState>,
+    label: SharedString,
+}
+
+impl LongField {
+    pub fn new(state: &Entity<TextareaState>, label: impl Into<SharedString>) -> Self {
+        Self { state: state.clone(), label: label.into() }
+    }
+}
+
+impl RenderOnce for LongField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let focused = self.state.focus_handle(cx).is_focused(window);
+        let id = ElementId::from(("long-field", self.state.entity_id()));
+        let (rest, lit) = ((c.field, c.field_edge), (c.field_focused, c.accent));
+        let text = Textarea::new(&self.state)
+            .appearance(false)
+            .h(px(76.))
+            .px(px(0.))
+            .py(px(0.))
+            .text_size(style.metrics.body)
+            .line_height(px(20.))
+            .aria_label(self.label.clone());
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(5.))
+            .when(!self.label.is_empty(), |this| this.child(div().text_label(&style).child(self.label)))
+            .child(div().px(px(10.)).py(px(7.)).rounded(style.metrics.control_radius).border_1().child(text).warm(
+                &id,
+                focused,
+                move |this, t| this.bg(blend(rest.0, lit.0, t)).border_color(blend(rest.1, lit.1, t)),
+            ))
     }
 }

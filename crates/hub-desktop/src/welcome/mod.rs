@@ -20,7 +20,8 @@ use crate::{
     remember::{self, Known, Person},
 };
 use form::{Ask, Form, Strength};
-use start::{Again, Start, find_out, new_here, sign_in, try_again};
+pub use start::{Again, Start, try_again};
+use start::{find_out, new_here, sign_in};
 
 /// Everything before somebody is signed in.
 pub struct Welcome {
@@ -128,6 +129,11 @@ impl Welcome {
             looks_here: None,
             has_link: false,
         }
+    }
+
+    /// Whether it is not clear yet if anybody has to do anything here.
+    pub fn is_looking(&self) -> bool {
+        matches!(self.step, Step::Looking)
     }
 
     fn arrive_by(&mut self, arrival: Arrival, window: &mut Window, cx: &mut Context<Self>) {

@@ -2,24 +2,30 @@
 //!
 //! - `chats` keeps up with the hub, wherever in the app people are.
 //! - [`rows`] turns a chat into the lines people see. It draws nothing, so it can be tested without a window.
-//! - `conversation` draws one chat, `bubble` what its messages are written on, `composer` where people write.
+//! - `conversation` draws one chat, `composer` where people write.
 //! - `page` puts everything together, with `details` on the right and `start` for new chats.
+//! - `how_long` asks for how long to share where somebody is, and `whereabouts` is the map with everybody who does.
+//! - `person` is what the window of a person shows of it.
 //! - `glance` is what Home shows.
 
-mod bubble;
 mod chats;
 mod composer;
 mod conversation;
 mod details;
 mod faces;
 mod glance;
+mod how_long;
 mod page;
+mod person;
 mod photo;
 mod pictures;
 pub mod rows;
 mod start;
+mod whereabouts;
 
 pub use page::{can_write_to, write_to};
+pub use person::{ShareWith, WhereIs, follow_where_people_are, where_is};
+pub use whereabouts::SharingPill;
 
 use gpui_kit::prelude::*;
 use hub_app::Section;
@@ -36,3 +42,9 @@ pub const MESSAGES: Section =
         })
         .glance(|_, cx| cx.new(glance::Glance::new).into())
         .starts(|cx| drop(chats::Chats::of(cx)));
+
+/// Everybody who shares where they are.
+pub const MAP: Section =
+    Section::new("map", "Map", Icon::Named("map"), |window, cx| whereabouts::Whereabouts::of(window, cx).into())
+        .size(1080., 760.)
+        .finds(whereabouts::find_everywhere);

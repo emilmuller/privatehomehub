@@ -26,6 +26,7 @@ hub-papers-ui.workspace = true
 hub-screens-ui.workspace = true
 hub-sync.workspace = true
 hub-ui.workspace = true
+hub-weather-ui.workspace = true
 interprocess.workspace = true
 jiff.workspace = true
 serde.workspace = true

@@ -24,6 +24,7 @@ use crate::{
     state::{ChatKind, ChatState, Member, MemberRole},
     store::Store,
     view::{self, ChatView, Names, View},
+    whereabouts::{self, Following, ForAi, Position, Positions, Share, Shares, Sharing},
 };
 
 /// Keys are renewed at least this often in a chat that is in use, so that whoever stole them is locked out again.
@@ -113,6 +114,8 @@ pub struct Core {
     jobs: BTreeMap<u64, Job>,
     pub archive_after: i64,
     views: HashMap<Uuid, Arc<ChatView>>,
+    shares: HashMap<Uuid, Shares>,
+    positions: Positions,
     /// Chats whose view has to be made anew.
     stale: HashSet<Uuid>,
 }
@@ -144,6 +147,8 @@ impl Core {
             jobs: store.jobs()?.into_iter().collect(),
             archive_after: store.single("archive_after")?.unwrap_or_default(),
             views: HashMap::new(),
+            shares: HashMap::new(),
+            positions: Positions::default(),
             store,
         };
         for item in core.store.items()? {
@@ -202,12 +207,13 @@ impl Core {
 
     pub fn view(&mut self, online: bool) -> View {
         for chat in std::mem::take(&mut self.stale) {
+            self.follow_shares(chat);
             let Some(row) = self.rows.get(&chat) else { continue };
             let names = Names { contacts: &self.contacts, row, me: self.device.identity.address };
             let nothing = BTreeMap::new();
             let items = self.items.get(&chat).unwrap_or(&nothing);
             let jobs = self.jobs.values().filter(|job| job.chat == chat);
-            let view = view::chat(&names, items, jobs);
+            let view = view::chat(&names, items, jobs, self.shares.get(&chat).unwrap_or(&Shares::new()));
             if self.views.get(&chat).is_none_or(|before| **before != view) {
                 self.views.insert(chat, view.into());
             }
@@ -215,6 +221,158 @@ impl Core {
         let mut chats: Vec<_> = self.views.values().cloned().collect();
         chats.sort_by_key(|chat| (std::cmp::Reverse(chat.at), chat.id));
         View { contacts: self.contacts.clone(), chats, online }
+    }
+
+    // Where people are
+
+    /// Finds out who shares where they are in a chat, from what was said there.
+    fn follow_shares(&mut self, chat: Uuid) {
+        let Some(row) = self.rows.get(&chat) else { return };
+        let me = self.device.identity.address;
+        let device = self.device.certificate.device;
+        let mut following = Following { chat, me, device, shares: Shares::new() };
+        for item in self.items.get(&chat).into_iter().flat_map(BTreeMap::values) {
+            if let What::Said(content) = &item.what {
+                following.hear(item.letter, item.at, item.from, content);
+            }
+        }
+        for job in self.jobs.values().filter(|job| job.chat == chat && !job.failed) {
+            if let Task::Say(content) = &job.task {
+                following.hear(job.id, job.at, me, content);
+            }
+        }
+        for known in following.shares.values_mut() {
+            known.sharing.stopped |= row.gone || row.state.member(known.sharing.from).is_none();
+        }
+        self.shares.insert(chat, following.shares);
+        let now = Timestamp::now();
+        let shares = &self.shares;
+        self.positions
+            .keep(|share| shares.values().any(|all| all.get(&share).is_some_and(|known| !known.sharing.is_over(now))));
+    }
+
+    /// Everything that is shared at this moment.
+    pub fn sharing(&self) -> impl Iterator<Item = &Sharing> {
+        let now = Timestamp::now();
+        let all = self.shares.values().flat_map(|shares| shares.values());
+        all.map(|known| &known.sharing).filter(move |sharing| !sharing.is_over(now))
+    }
+
+    fn goes_on(&self, chat: Uuid, share: Uuid) -> Result<&whereabouts::Known, Error> {
+        let known = self.shares.get(&chat).and_then(|shares| shares.get(&share));
+        known.filter(|known| !known.sharing.is_over(Timestamp::now())).ok_or(Error::NotInChat)
+    }
+
+    /// Something to say about a share. Everybody else ignores it if it is not this person's.
+    fn mine(&self, chat: Uuid, share: Uuid) -> Result<&Sharing, Error> {
+        Some(&self.goes_on(chat, share)?.sharing).filter(|sharing| sharing.from == self.me()).ok_or(Error::NotInChat)
+    }
+
+    /// Begins to share where this device is, with everybody in the chat.
+    pub fn share(&mut self, chat: Uuid, until: Option<Timestamp>, with_ai: bool) -> Result<Uuid, Error> {
+        let row = self.rows.get(&chat).filter(|row| !row.gone).ok_or(Error::NotInChat)?;
+        let people = row.state.members.iter().filter(|member| member.role != MemberRole::Ai);
+        let people: Vec<Uuid> = people.map(|member| member.address.account).collect();
+        let id = Uuid::now_v7();
+        let share = self.new_share(chat, id, until, with_ai, &people)?;
+        self.add_job_as(id, chat, Task::Say(Content::Location(share)))
+    }
+
+    fn new_share(
+        &self,
+        chat: Uuid,
+        share: Uuid,
+        until: Option<Timestamp>,
+        with_ai: bool,
+        people: &[Uuid],
+    ) -> Result<Share, Error> {
+        let state = &self.rows.get(&chat).ok_or(Error::NotInChat)?.state;
+        let members = state.members.iter().filter(|member| people.contains(&member.address.account));
+        Ok(Share {
+            until,
+            device: self.device.certificate.device,
+            signer: self.device.public_key().to_vec().into(),
+            key: whereabouts::new_key(self.device.provider.crypto(), chat, share, members)?,
+            with_ai,
+        })
+    }
+
+    /// Lets people see it who came into the chat later. Only the device that shares can do that.
+    pub fn share_with(&mut self, chat: Uuid, share: Uuid, people: &[Uuid]) -> Result<(), Error> {
+        let sharing = self.mine(chat, share)?;
+        if !sharing.is_from_here {
+            return Err(Error::NotInChat);
+        }
+        let (until, with_ai, mut all) = (sharing.until, sharing.with_ai, sharing.seen_by.clone());
+        all.extend(people);
+        let with = self.new_share(chat, share, until, with_ai, &all)?;
+        self.add_job(chat, Task::Say(Content::LocationAgain { share, with }))?;
+        self.follow_shares(chat);
+        Ok(())
+    }
+
+    /// Goes on until another time. Any device of this person can say so.
+    pub fn share_until(&mut self, chat: Uuid, share: Uuid, until: Option<Timestamp>) -> Result<(), Error> {
+        self.mine(chat, share)?;
+        self.add_job(chat, Task::Say(Content::LocationUntil { share, until })).map(drop)
+    }
+
+    /// Lets the AI of the home know it too, or not any more. Any device of this person can say so.
+    pub fn share_with_ai(&mut self, chat: Uuid, share: Uuid, with_ai: bool) -> Result<(), Error> {
+        self.mine(chat, share)?;
+        self.add_job(chat, Task::Say(Content::LocationForAi { share, with_ai })).map(drop)
+    }
+
+    pub fn stop_sharing(&mut self, chat: Uuid, share: Uuid) -> Result<(), Error> {
+        self.mine(chat, share)?;
+        self.add_job(chat, Task::Say(Content::LocationEnds { share })).map(drop)
+    }
+
+    /// The shares that this device has to say its position for.
+    pub fn shared_from_here(&self) -> impl Iterator<Item = &Sharing> {
+        self.sharing().filter(|sharing| sharing.is_from_here)
+    }
+
+    /// Makes a new key if somebody who has the current one is not in the chat any more. Returns whether that has to be
+    /// sent before the next position.
+    pub fn renew_share(&mut self, chat: Uuid, share: Uuid) -> Result<bool, Error> {
+        let state = &self.rows.get(&chat).ok_or(Error::NotInChat)?.state;
+        let sharing = &self.goes_on(chat, share)?.sharing;
+        let is_here = |account: &Uuid| state.members.iter().any(|member| member.address.account == *account);
+        if sharing.seen_by.iter().all(is_here) {
+            return Ok(false);
+        }
+        self.share_with(chat, share, &[])?;
+        Ok(true)
+    }
+
+    pub fn seal_position(&mut self, chat: Uuid, share: Uuid, position: &Position) -> Result<NewPosition, Error> {
+        let epoch = self.device.epoch(chat)?;
+        let known = self.goes_on(chat, share)?.clone();
+        let mut sealed = self.positions.seal(&self.device, &known, epoch, position)?;
+        // A home without an AI has nobody to tell.
+        if known.sharing.with_ai
+            && let Some(ai) = self.contacts.iter().find(|contact| contact.is_ai() && contact.identity.is_some())
+        {
+            let ai = self.new_member(ai.account, MemberRole::Ai)?;
+            let crypto = self.device.provider.crypto();
+            sealed.for_ai = Some(whereabouts::seal_for_ai(crypto, &ai, &known.sharing, position)?);
+        }
+        Ok(sealed)
+    }
+
+    /// Only for the AI of the home.
+    pub fn open_for_ai(&self, chat: Uuid, share: Uuid, sealed: &Sealed) -> Result<ForAi, Error> {
+        whereabouts::open_for_ai(self.device.provider.crypto(), &self.device.identity, chat, share, sealed)
+    }
+
+    /// Opens a position that is new. `None` for one this person may not see, or that is known already.
+    pub fn open_position(&mut self, sealed: &SealedPosition) -> Result<Option<Position>, Error> {
+        let Ok(known) = self.goes_on(sealed.chat, sealed.share).cloned() else { return Ok(None) };
+        if !known.sharing.can_see {
+            return Ok(None);
+        }
+        self.positions.open(&self.device, &known, sealed)
     }
 
     // What the hub says
@@ -616,12 +774,15 @@ impl Core {
 
     /// Puts something on the list of what has to be sent.
     pub fn add_job(&mut self, chat: Uuid, task: Task) -> Result<Uuid, Error> {
+        self.add_job_as(Uuid::now_v7(), chat, task)
+    }
+
+    fn add_job_as(&mut self, id: Uuid, chat: Uuid, task: Task) -> Result<Uuid, Error> {
         if self.rows.get(&chat).is_none_or(|row| row.gone) {
             return Err(Error::NotInChat);
         }
         let number = self.jobs.last_key_value().map_or(1, |(number, _)| number + 1);
-        let job = Job { id: Uuid::now_v7(), chat, at: Timestamp::now(), task, sealed: None, failed: false };
-        let id = job.id;
+        let job = Job { id, chat, at: Timestamp::now(), task, sealed: None, failed: false };
         self.save(&[chat], |changes| changes.set_job(number, &job))?;
         self.jobs.insert(number, job);
         Ok(id)

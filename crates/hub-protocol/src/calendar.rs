@@ -6,6 +6,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::{
+    Location,
+    accounts::{Account, Service},
+};
+
 /// Who can see a calendar and everything in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,6 +55,9 @@ pub enum CalendarContent {
     Events,
     /// Somebody else keeps them, in a calendar file on the internet such as `https://example.com/school.ics`.
     Followed { address: String },
+    /// It is in an account that somebody has at another service, such as `iCloud`. Changes go both ways, unless the
+    /// service only lets the hub look.
+    Connected { service: String, can_write: bool },
     /// A virtual calendar: everything in some other calendars, which can be virtual themselves.
     Combined { calendars: Vec<Uuid> },
     /// Moon phases, feasts and other days of the catalogue, by their ids.
@@ -77,7 +85,12 @@ pub enum CalendarContent {
 impl CalendarContent {
     /// Whether its events are stored, and not worked out when somebody looks.
     pub fn has_events(&self) -> bool {
-        matches!(self, Self::Events | Self::Followed { .. })
+        matches!(self, Self::Events | Self::Followed { .. } | Self::Connected { .. })
+    }
+
+    /// Whether people can put events into it and change the ones in there.
+    pub fn can_change(&self) -> bool {
+        matches!(self, Self::Events | Self::Connected { can_write: true, .. })
     }
 }
 
@@ -95,6 +108,63 @@ pub struct EditCalendar {
     pub version: i64,
     #[serde(flatten)]
     pub details: CalendarDetails,
+}
+
+/// Shows a calendar to the family, or keeps it to oneself again.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct ShareCalendar {
+    pub audience: Audience,
+}
+
+/// Something a person typed or pasted to add a calendar that is elsewhere.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FindCalendar {
+    pub text: String,
+}
+
+/// What [`FindCalendar`] leads to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FoundCalendar {
+    /// A calendar somebody publishes. Follow it with [`CalendarContent::Followed`].
+    Link {
+        address: String,
+        name: String,
+        events: usize,
+        /// A few of the events that come next, to see that it is the right one.
+        next: Vec<Occurrence>,
+    },
+    /// An account to sign in to.
+    Account { service: Service, username: String },
+}
+
+/// The calendars in an account at another service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountCalendars {
+    pub account: Account,
+    pub calendars: Vec<OutsideCalendar>,
+    /// Why nobody can say what is in there right now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutsideCalendar {
+    pub address: String,
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
+    pub can_write: bool,
+    /// Which one it is here, once it is connected.
+    #[serde(default)]
+    pub calendar: Option<Uuid>,
+}
+
+/// Connects some calendars of an account.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectCalendars {
+    pub audience: Audience,
+    pub addresses: Vec<String>,
 }
 
 /// When something is.
@@ -464,6 +534,17 @@ impl Look {
     pub fn is_event(&self) -> bool {
         *self == Self::Event
     }
+}
+
+/// A place elsewhere whose time and daylight somebody sees next to their own hours.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorldPlace {
+    pub id: Uuid,
+    /// Such as `Jaipur`.
+    pub name: String,
+    pub location: Location,
+    /// Such as `Asia/Kolkata`.
+    pub time_zone: String,
 }
 
 /// A part of the hub that can fill a calendar, and what there is to choose about it.

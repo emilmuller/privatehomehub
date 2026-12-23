@@ -78,14 +78,14 @@ pub struct Letter {
 }
 
 /// Something only some people can open, whichever device they use.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sealed {
     pub data: Bytes,
     /// The key to `data`, sealed for each of them.
     pub keys: Vec<SealedKey>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SealedKey {
     pub account: Uuid,
     pub key: Bytes,
@@ -163,6 +163,29 @@ pub struct ArchivePage {
 pub struct ReadUpTo {
     pub number: i64,
 }
+
+/// Where somebody is, for those they share it with. The hub cannot open it, and only keeps the newest one, in memory.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewPosition {
+    /// The epoch of the chat. If that is not the current one, the hub answers with a conflict: somebody may have left.
+    pub epoch: u64,
+    /// When the hub should forget it at the latest.
+    pub until: Option<Timestamp>,
+    pub data: Bytes,
+    /// The same for the AI of the home, if it may know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_ai: Option<Sealed>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SealedPosition {
+    pub chat: Uuid,
+    pub share: Uuid,
+    pub data: Bytes,
+}
+
+/// What an app hears of when somebody in one of its chats has moved.
+pub const POSITIONS: &str = "positions";
 
 /// What an app hears of in [`crate::Changed`] when there is a new chat or letter, or somebody has read one.
 pub const CHATS: &str = "chats";

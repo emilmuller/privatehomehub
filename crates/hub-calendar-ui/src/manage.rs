@@ -16,16 +16,17 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
+    elsewhere::Elsewhere,
     page::Known,
     person::set_birthday,
     provided::{Choices, Chosen},
     special,
-    tint::{COLORS, Tint},
+    tint::{COLORS, Tint, color_dots},
 };
 
 const KINDS: [(&str, &str, Icon); 5] = [
     ("Events", "For things you and the family add", Icon::Calendar),
-    ("Followed", "A school or a club keeps it", Icon::Link),
+    ("Elsewhere", "iCloud, Google, a school", Icon::Link),
     ("Combined", "Several calendars seen as one", Icon::Eye),
     ("Holidays", "The public holidays of a country", Icon::Globe),
     ("Special days", "The moon, feasts and seasons", Icon::Moon),
@@ -51,6 +52,8 @@ pub struct CalendarEditor {
     search: Entity<InputState>,
     /// Where a followed calendar is.
     address: Entity<InputState>,
+    /// Adding one from elsewhere has steps of its own.
+    elsewhere: Option<Entity<Elsewhere>>,
     /// For the calendar with birthdays: whose, and when.
     person: Option<usize>,
     birthday: Entity<InputState>,
@@ -142,6 +145,7 @@ impl CalendarEditor {
             choices: None,
             search,
             address,
+            elsewhere: None,
             person: None,
             birthday: cx.new(|cx| InputState::new(window, cx).placeholder("3 May 2014")),
             deleting: false,
@@ -208,10 +212,13 @@ impl CalendarEditor {
             content: self.content.clone(),
         };
         let session = Account::session(cx);
-        let (audience, existing) = (self.audience, self.existing.as_ref().map(|c| (c.id, c.version)));
+        let (audience, existing) = (self.audience, self.existing.as_ref().map(|c| (c.id, c.version, c.audience)));
         let call = async move {
             match existing {
-                Some((id, version)) => session.change_calendar(id, &EditCalendar { version, details }).await,
+                Some((id, version, before)) => {
+                    let changed = session.change_calendar(id, &EditCalendar { version, details }).await?;
+                    if before == audience { Ok(changed) } else { session.share_calendar(id, audience).await }
+                }
                 None => session.add_calendar(&NewCalendar { audience, details }).await,
             }
         };
@@ -311,7 +318,7 @@ impl CalendarEditor {
         let c = &style.colors;
         let current = match self.content {
             CalendarContent::Events | CalendarContent::Live { .. } => 0,
-            CalendarContent::Followed { .. } => 1,
+            CalendarContent::Followed { .. } | CalendarContent::Connected { .. } => 1,
             CalendarContent::Combined { .. } => 2,
             CalendarContent::Holidays { .. } => 3,
             CalendarContent::SpecialDays { .. } => 4,
@@ -356,9 +363,13 @@ impl CalendarEditor {
                     this.suggest_icon(["", "", "", "🎉", "🌙"][index], cx);
                     this.search.update(cx, |search, cx| search.set_value("", window, cx));
                     this.trouble = None;
-                    if index == 1 {
-                        this.address.focus_handle(cx).focus(window, cx);
-                    }
+                    this.elsewhere = (index == 1).then(|| {
+                        let elsewhere = cx.new(|cx| Elsewhere::new(this.known.clone(), window, cx));
+                        // It decides whether there is still a choice of something else.
+                        cx.observe(&elsewhere, |_, _, cx| cx.notify()).detach();
+                        elsewhere.read(cx).focus_handle(cx).focus(window, cx);
+                        elsewhere
+                    });
                     cx.notify();
                 }))
                 .into_any_element()
@@ -371,6 +382,7 @@ impl CalendarEditor {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.content = CalendarContent::Provided { by: chosen.id.clone(), options: Value::Null };
                     this.choices = None;
+                    this.elsewhere = None;
                     this.suggest_name(chosen.name.clone(), window, cx);
                     this.suggest_icon(&chosen.icon, cx);
                     this.trouble = None;
@@ -389,43 +401,11 @@ impl CalendarEditor {
     }
 
     fn colors(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let dots = COLORS.iter().map(|color| {
-            let tint = Tint::of(color, &style);
-            let picked = self.color.eq_ignore_ascii_case(color);
-            div()
-                .id(*color)
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(30.))
-                .rounded_full()
-                .border_2()
-                .border_color(if picked { tint.solid } else { gpui_kit::transparent_black() })
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.color = (*color).to_owned();
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(22.))
-                        .rounded_full()
-                        .bg(tint.solid)
-                        .when(picked, |this| this.child(Icon::Check.size(px(12.)).text_color(tint.on_solid))),
-                )
-                .into_any_element()
+        let pick = cx.listener(|this, color: &String, _, cx| {
+            this.color = color.clone();
+            cx.notify();
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(div().text_body(&style).child("Colour"))
-            .child(div().flex().gap(px(6.)).children(dots.collect::<Vec<_>>()))
-            .into_any_element()
+        color_dots(&self.color, move |color, window, cx| pick(&color, window, cx), cx)
     }
 
     fn content(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -437,6 +417,7 @@ impl CalendarEditor {
                 (!choices.read(cx).about.options.is_empty()).then(|| choices.clone().into_any_element())
             }
             CalendarContent::Followed { .. } => Some(self.followed(cx)),
+            CalendarContent::Connected { service, can_write } => Some(self.connected(service, *can_write, cx)),
             CalendarContent::Live { view } => (view == "calendar_birthdays").then(|| self.birthdays(cx)),
             CalendarContent::Combined { calendars } => {
                 let style = cx.style();
@@ -623,6 +604,29 @@ impl CalendarEditor {
             .into_any_element()
     }
 
+    fn connected(&self, service: &str, can_write: bool, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let about = match can_write {
+            true => {
+                format!("This calendar lives at {service}. What changes here changes there, and the other way around.")
+            }
+            false => format!("This calendar lives at {service}, which only lets your hub look at it."),
+        };
+        let stop = Button::new("disconnect", "Disconnect, keep the events").icon(Icon::Calendar).on_click(cx.listener(
+            |this, _, window, cx| {
+                this.content = CalendarContent::Events;
+                this.save(window, cx);
+            },
+        ));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(div().text_caption(&style).child(about))
+            .child(div().flex().child(stop))
+            .into_any_element()
+    }
+
     fn birthdays(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let names = self.known.people.iter().map(|person| person.name.clone().into()).collect();
@@ -703,7 +707,9 @@ impl CalendarEditor {
         if self.deleting {
             let words = match self.content {
                 CalendarContent::Events => "This deletes the calendar and every event in it, for everyone who sees it.",
-                CalendarContent::Followed { .. } => "This only removes it here. It stays where it comes from.",
+                CalendarContent::Followed { .. } | CalendarContent::Connected { .. } => {
+                    "This only removes it here. It stays where it comes from."
+                }
                 _ => "This only removes the calendar. The things it shows stay where they are.",
             };
             let yes = Button::new("really", "Delete it")
@@ -750,8 +756,17 @@ impl Render for CalendarEditor {
             cx.notify();
         });
         let content = self.content(cx);
-        let is_followed = matches!(self.content, CalendarContent::Followed { .. });
-        let name = if is_new && is_followed { "Name, if it should have another one here" } else { "Name" };
+        if let Some(elsewhere) = &self.elsewhere {
+            let begins = elsewhere.read(cx).begins();
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(18.))
+                .when(begins, |this| this.child(self.kinds(cx)))
+                .child(elsewhere.clone());
+        }
+        // The others show the same to everybody, so there is nothing to keep to oneself.
+        let has_audience = is_new || self.content.has_events();
         let files = self.existing.is_some() && self.content == CalendarContent::Events;
         let form = div()
             .flex()
@@ -764,8 +779,8 @@ impl Render for CalendarEditor {
                     .items_end()
                     .gap(px(8.))
                     .child(self.icon.clone())
-                    .child(div().flex_1().min_w_0().child(Field::new(&self.name, name)))
-                    .when(is_new, |this| {
+                    .child(div().flex_1().min_w_0().child(Field::new(&self.name, "Name")))
+                    .when(has_audience, |this| {
                         this.child(
                             Choice::new(
                                 "audience",
@@ -823,13 +838,13 @@ fn home_country(cx: &App) -> Option<String> {
 mod tests {
     use jiff::civil::date;
 
-    use super::*;
+    use crate::person::born;
 
     #[test]
     fn nobody_was_born_in_the_future() {
         let today = date(2026, 12, 23);
-        assert_eq!(crate::person::born(date(2085, 3, 12), today), Some(date(1985, 3, 12)));
-        assert_eq!(crate::person::born(date(2014, 5, 3), today), Some(date(2014, 5, 3)));
-        assert_eq!(crate::person::born(date(2027, 5, 3), today), None);
+        assert_eq!(born(date(2085, 3, 12), today), Some(date(1985, 3, 12)));
+        assert_eq!(born(date(2014, 5, 3), today), Some(date(2014, 5, 3)));
+        assert_eq!(born(date(2027, 5, 3), today), None);
     }
 }

@@ -14,7 +14,7 @@ use hub_sync::drive::{Drive, Going, Now, Place};
 use crate::{
     pages::FILES_HERE,
     remember::{self, Folder, FolderIs, Known, Person},
-    starts,
+    start_by_itself,
 };
 
 /// The folders that are there now.
@@ -53,7 +53,6 @@ pub fn init(cx: &mut App) {
                     // Somebody else may have signed in meanwhile, and started theirs.
                     (Some(_), Some(saved)) if person.stays && place_of(&person, cx).is_none() => {
                         start(person, None, saved, None, cx);
-                        starts::with_the_computer(true);
                     }
                     _ => {}
                 }
@@ -94,6 +93,13 @@ pub fn turn_on(cx: &mut App) {
     let Some(path) = free_path(&person) else { return };
     remember::set_folder(&person, Some(Folder { path, is: FolderIs::Wanted }));
     remember::set_stays(&session, true, cx).detach();
+    // Files can only be opened while the app runs.
+    if start_by_itself::is_possible()
+        && !start_by_itself::is_on()
+        && let Err(error) = start_by_itself::set(true)
+    {
+        tracing::warn!(%error, "the app does not start with the computer");
+    }
     settle(&session, cx);
 }
 
@@ -129,7 +135,6 @@ pub fn settle(session: &Session, cx: &mut App) {
         before = cx.global_mut::<Drives>().0.remove(at).drive;
     }
     start(person, Some(session.clone()), saved, before, cx);
-    starts::with_the_computer(true);
 }
 
 /// Whoever signs out leaves nothing in the open. Done when everything has been sent, or can't be for now.
@@ -149,9 +154,6 @@ fn end(person: Person, how: FolderIs, cx: &mut App) -> Task<()> {
     let Some(folder) = person.folder.clone() else { return Task::ready(()) };
     remember::set_folder(&person, Some(Folder { is: how, ..folder }));
     let running = at(&person, cx).map(|at| cx.global_mut::<Drives>().0.remove(at));
-    if !remember::people().iter().any(|person| person.folder.as_ref().is_some_and(|it| it.is == FolderIs::Wanted)) {
-        starts::with_the_computer(false);
-    }
     take_back(&too_many(&person), cx);
     let gone = match running.and_then(|one| one.drive) {
         Some(drive) => online(cx, drive.leave()),

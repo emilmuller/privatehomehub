@@ -1,0 +1,20 @@
+[package]
+name = "hub-position"
+description = "Where this device is, as its system knows it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hub-messenger.workspace = true
+jiff.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Devices_Geolocation", "Foundation"] }
+
+[lints]
+workspace = true

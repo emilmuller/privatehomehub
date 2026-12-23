@@ -1,6 +1,6 @@
 //! Calendars and events in one database: the one of the family or the private one of a person.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use hub_dates::read::KnownPerson;
 use hub_home::{Home, HomeConnection, Part};
@@ -55,6 +55,18 @@ const NEEDED: &[Part] = &[
     ("followed_calendars", "checked_at", "timestamp with time zone"),
     ("followed_calendars", "worked_at", "timestamp with time zone"),
     ("followed_calendars", "problem", "text"),
+    ("connected_calendars", "calendar_id", "uuid"),
+    ("connected_calendars", "token", "text"),
+    ("connected_calendars", "worked_at", "timestamp with time zone"),
+    ("connected_calendars", "problem", "text"),
+    ("connected_calendars", "needs_help", "boolean"),
+    ("connected_events", "calendar_id", "uuid"),
+    ("connected_events", "address", "text"),
+    ("connected_events", "tag", "text"),
+    ("connected_events", "file", "text"),
+    ("connected_events", "events", "ARRAY"),
+    ("connected_events", "mark", "text"),
+    ("connected_events", "problem", "text"),
     ("imported_events", "calendar_id", "uuid"),
     ("imported_events", "uid", "text"),
     ("imported_events", "mark", "text"),
@@ -300,10 +312,10 @@ impl Store {
         if !self.has_table(DONE).await? {
             return Ok(false);
         }
-        let newest = format!("select max(version) from {DONE} where success");
-        let done: Option<i64> =
-            sqlx::query_scalar(AssertSqlSafe(newest)).fetch_one(&mut *self.connection().await?).await?;
-        Ok(done >= MIGRATIONS.iter().map(|migration| migration.version).max())
+        // Counted, because parts of the calendar that grow at the same time can get theirs out of order.
+        let done = format!("select count(*) from {DONE} where success");
+        let done: i64 = sqlx::query_scalar(AssertSqlSafe(done)).fetch_one(&mut *self.connection().await?).await?;
+        Ok(usize::try_from(done).unwrap_or_default() >= MIGRATIONS.iter().count())
     }
 
     async fn add_first_calendars(&self) -> Result<()> {
@@ -367,7 +379,11 @@ impl Store {
     }
 
     pub async fn add_calendar(&self, details: CalendarDetails) -> Result<Calendar> {
-        let id = Uuid::now_v7();
+        self.add_calendar_as(Uuid::now_v7(), details).await
+    }
+
+    /// For one that was somewhere else before.
+    pub async fn add_calendar_as(&self, id: Uuid, details: CalendarDetails) -> Result<Calendar> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         add_entity(&mut tx, id, "calendar", &details.name).await?;
@@ -483,7 +499,7 @@ impl Store {
             "select e.calendar_id, n.name as title,
                     array(select l.from_id from links l where l.to_id = e.id and l.relation = 'attends') as people
              from events e join entities n on n.id = e.id join calendars c on c.id = e.calendar_id
-             where e.series_id is null and c.content->>'type' = 'events' order by n.created_at desc limit 500",
+             where e.series_id is null and c.content->>'type' in ('events', 'connected') order by n.created_at desc limit 500",
         );
         Ok(rows.fetch_all(&mut *self.connection().await?).await?)
     }
@@ -496,6 +512,23 @@ impl Store {
                 .fetch_all(&mut *self.connection().await?)
                 .await?;
         Ok(rows.into_iter().collect())
+    }
+
+    /// What events are called that are in calendars from elsewhere, and get here on their own.
+    pub async fn names_from_elsewhere(&self) -> Result<HashSet<String>> {
+        let names: Vec<String> = sqlx::query_scalar(
+            "select distinct coalesce(e.uid, e.id::text) from events e join calendars c on c.id = e.calendar_id
+             where c.content->>'type' in ('connected', 'followed') and e.series_id is null",
+        )
+        .fetch_all(&mut *self.connection().await?)
+        .await?;
+        Ok(names.into_iter().collect())
+    }
+
+    /// Calendars that got events out of files.
+    pub async fn with_imports(&self) -> Result<Vec<Uuid>> {
+        let calendars = sqlx::query_scalar("select distinct calendar_id from imported_events");
+        Ok(calendars.fetch_all(&mut *self.connection().await?).await?)
     }
 
     /// The calendar that got a file with these events before. An event can be in several calendars, so one or two that
@@ -571,11 +604,20 @@ impl Store {
         Ok(())
     }
 
-    /// Followed calendars that did not work for a day. Before that, nobody has to know.
+    /// Calendars from elsewhere that did not work for a day. Before that, nobody has to know, unless only a person can
+    /// do something about it.
     pub async fn out_of_date(&self, calendars: &[Uuid]) -> Result<Vec<CalendarProblem>> {
         let rows: Vec<(Uuid, String)> = sqlx::query_as(
             "select calendar_id, problem from followed_calendars
-             where calendar_id = any($1) and problem is not null and worked_at < now() - interval '1 day'",
+             where calendar_id = any($1) and problem is not null and worked_at < now() - interval '1 day'
+             union all
+             select calendar_id, problem from connected_calendars
+             where calendar_id = any($1) and problem is not null
+                 and (needs_help or worked_at < now() - interval '1 day')
+             union all
+             select calendar_id, case count(*) when 1 then 'One change is only here. ' else count(*) || ' changes are only here. ' end
+                 || min(problem)
+             from connected_events where calendar_id = any($1) and problem is not null group by calendar_id",
         )
         .bind(calendars)
         .fetch_all(&mut *self.connection().await?)
@@ -713,7 +755,7 @@ pub struct Whole {
     links: Value,
 }
 
-async fn make(tx: &mut PgConnection, change: &Change) -> Result<()> {
+pub(crate) async fn make(tx: &mut PgConnection, change: &Change) -> Result<()> {
     match change {
         Change::Add(row) => insert(tx, row).await,
         Change::Update(row) => update(tx, row).await,

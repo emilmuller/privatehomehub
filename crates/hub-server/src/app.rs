@@ -8,11 +8,12 @@ use axum::{
 };
 use hub_agent::Agents;
 use hub_apps::Apps;
+use hub_atlas::Atlas;
 use hub_backup::Backups;
 use hub_calendar::Calendars;
 use hub_crypto::password::PasswordServer;
 use hub_files::Files;
-use hub_home::{Home, RestorePoints};
+use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_live::Live;
 use hub_messages::Messages;
 use hub_papers::Papers;
@@ -35,6 +36,7 @@ pub struct App {
     pub gate: Gate,
     pub vault: Vault,
     pub home: Home,
+    pub private_homes: PrivateHomes,
     pub restore_points: RestorePoints,
     pub files: Files,
     pub backups: Backups,
@@ -47,6 +49,7 @@ pub struct App {
     pub apps: Apps,
     pub live: Live,
     pub map: place::Map,
+    pub atlas: Atlas,
     pub weather: WeatherService,
     /// Only for a hub that can.
     pub start_by_itself: Option<Arc<StartByItself>>,
@@ -108,6 +111,7 @@ pub fn router(app: App) -> Router {
         .merge(manage::router())
         .merge(place::router())
         .merge(hub_weather::router())
+        .merge(hub_atlas::router())
         .merge(start_by_itself::router())
         .merge(live::router())
         .merge(hub_papers::router())

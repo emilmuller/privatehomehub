@@ -93,7 +93,7 @@ impl Quick {
     }
 
     fn target(&self) -> Option<&Calendar> {
-        let mut own = self.calendars.iter().filter(|calendar| calendar.details.content == CalendarContent::Events);
+        let mut own = self.calendars.iter().filter(|calendar| calendar.details.content.can_change());
         // What somebody picked goes first, then what the hub thinks.
         let wanted = self.calendar.or_else(|| self.draft.as_ref()?.calendar);
         own.clone().find(|calendar| Some(calendar.id) == wanted).or_else(|| own.next())
@@ -180,7 +180,7 @@ impl Quick {
         let own: Vec<(Uuid, String, Tint)> = self
             .calendars
             .iter()
-            .filter(|calendar| calendar.details.content == CalendarContent::Events)
+            .filter(|calendar| calendar.details.content.can_change())
             .map(|calendar| (calendar.id, calendar.details.name.clone(), Tint::of(&calendar.details.color, &style)))
             .collect();
         let target = self.target().map(|calendar| calendar.id);

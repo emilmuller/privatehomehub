@@ -1,4 +1,9 @@
-use std::{borrow::Cow, cell::RefCell, sync::Arc};
+use std::{
+    borrow::{Borrow, Cow},
+    cell::RefCell,
+    sync::Arc,
+    time::Duration,
+};
 
 use gpui_kit::component::Theme;
 use gpui_kit::{
@@ -83,9 +88,9 @@ pub fn set_place(place: Option<Place>, cx: &mut App) {
     set_outside(Outside { place, ..Outside::get(cx) }, cx);
 }
 
-/// Tells the sky what the weather is. Without this it is fine, and in a cold winter it snows a little.
+/// Tells what the weather is over the home.
 pub fn set_weather(weather: Option<Weather>, cx: &mut App) {
-    set_outside(Outside { weather: Weather::pretended().or(weather), ..Outside::get(cx) }, cx);
+    set_outside(Outside { weather, ..Outside::get(cx) }, cx);
 }
 
 /// Everything that is painted again costs something, so only when there is a difference.
@@ -171,10 +176,10 @@ pub(crate) fn own(cx: &App) -> Arc<Style> {
 }
 
 /// Draws something with another style than the rest of the app.
-pub(crate) fn lend<T>(style: &Arc<Style>, cx: &mut App, draw: impl FnOnce(&mut App) -> T) -> T {
-    let before = cx.global::<ActiveStyleGlobal>().1.replace(Some(style.clone()));
+pub(crate) fn lend<C: Borrow<App>, T>(style: &Arc<Style>, cx: &mut C, draw: impl FnOnce(&mut C) -> T) -> T {
+    let before = (*cx).borrow().global::<ActiveStyleGlobal>().1.replace(Some(style.clone()));
     let drawn = draw(cx);
-    cx.global::<ActiveStyleGlobal>().1.replace(before);
+    (*cx).borrow().global::<ActiveStyleGlobal>().1.replace(before);
     drawn
 }
 
@@ -184,6 +189,11 @@ const FONTS: [&[u8]; 3] = [
     include_bytes!("../fonts/Onest-Medium.ttf"),
     include_bytes!("../fonts/Onest-SemiBold.ttf"),
 ];
+
+/// A regular and a strong font, for whoever draws letters into a picture.
+pub fn font_for_pictures() -> (&'static [u8], &'static [u8]) {
+    (FONTS[1], FONTS[2])
+}
 
 /// For words in drawings, which know neither the fonts above nor more than two of their own.
 pub(crate) fn drawn_font(is_strong: bool) -> &'static [u8] {
@@ -195,9 +205,31 @@ pub(crate) fn init(cx: &mut App) {
         tracing::error!(%error, "the fonts of the app could not be loaded");
     }
     cx.set_global(Appearance::default());
-    cx.set_global(Outside { place: None, weather: Weather::pretended() });
+    cx.set_global(Outside::default());
+    cx.set_global(Night::default());
     system::init(Platform::current(), cx);
     apply(cx.window_appearance(), cx);
+    // The sun goes down without telling anybody.
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(BY_THE_SUN).await;
+            cx.update(|cx| {
+                if *cx.global::<Appearance>() == Appearance::Sky {
+                    every_window(cx);
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+/// How often the app looks whether it is dark outside by now.
+const BY_THE_SUN: Duration = Duration::from_secs(60);
+
+/// Lets every window look again at how it should look.
+fn every_window(cx: &mut App) {
+    let chosen = *cx.global::<Appearance>();
+    cx.set_global(chosen);
 }
 
 impl Style {
@@ -254,8 +286,29 @@ impl Style {
     }
 }
 
-/// Call this now and then, because the sun goes down without telling anybody.
-pub(crate) fn apply(system: WindowAppearance, cx: &mut App) {
+impl Style {
+    /// The same style when it is dark.
+    pub(crate) fn by_night(&self, cx: &App) -> Self {
+        let colors = Colors::new(self.platform, true, cx.global::<System>().accent);
+        Self { dark: true, colors, ..self.clone() }
+    }
+}
+
+/// Whether the app is dark right now because of what it shows.
+#[derive(Default)]
+struct Night(bool);
+
+impl Global for Night {}
+
+/// Makes the whole app dark for as long as it shows the night sky, whatever people chose.
+pub fn set_night(is_night: bool, cx: &mut App) {
+    if cx.global::<Night>().0 != is_night {
+        cx.set_global(Night(is_night));
+        every_window(cx);
+    }
+}
+
+fn apply(system: WindowAppearance, cx: &mut App) {
     cx.set_reduce_motion(!system::wants_motion());
     let wanted = match std::env::var("HUB_THEME").as_deref() {
         Ok("dark") => Appearance::Dark,
@@ -264,10 +317,11 @@ pub(crate) fn apply(system: WindowAppearance, cx: &mut App) {
     };
     let is_dark = matches!(system, WindowAppearance::Dark | WindowAppearance::VibrantDark);
     let dark = match wanted {
+        _ if cx.global::<Night>().0 => true,
         Appearance::Dark => true,
         Appearance::Light => false,
         Appearance::System => is_dark,
-        Appearance::Sky => is_dark || Sky::now(Outside::get(cx)).is_dark(),
+        Appearance::Sky => is_dark || Sky::at(&jiff::ZonedDateTime::now(), Outside::get(cx).place).is_dark(),
     };
     let accent = cx.global::<System>().accent;
     let style = Style::new(Platform::current(), dark, accent, &cx.text_system().all_font_names());
@@ -316,6 +370,11 @@ pub trait StyledText: Styled + Sized {
 
     fn text_body(self, style: &Style) -> Self {
         self.text_size(style.metrics.body).line_height(px(20.)).text_color(style.colors.text)
+    }
+
+    /// What a field is called, above it.
+    fn text_label(self, style: &Style) -> Self {
+        self.text_body(style).font_weight(FontWeight::MEDIUM)
     }
 
     /// For emoji that stand alone. Other fonts have some of them too, but only in black.

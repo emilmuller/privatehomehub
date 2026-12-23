@@ -16,7 +16,7 @@ use crate::{
     page::CalendarPage,
     pull::{STEP, minute},
     tint::Tint,
-    week::{HOUR, LABELS},
+    week::{HOUR, labels},
 };
 
 const DAY: i64 = 24 * 60;
@@ -116,8 +116,8 @@ impl CalendarPage {
         }
         let (from, to) = self.range();
         let days = (to - from).get_days();
-        let across = f32::from(pointer.x - shown.left()) - LABELS;
-        let column = (across / (f32::from(shown.size.width) - LABELS) * days as f32).floor() as i32;
+        let across = f32::from(pointer.x - shown.left()) - labels(self);
+        let column = (across / (f32::from(shown.size.width) - labels(self)) * days as f32).floor() as i32;
         let down = f32::from(pointer.y - shown.top() - self.hours.offset().y);
         let minutes = (down / HOUR * 60.).round() as i64;
         (0..days).contains(&column).then(|| minute(crate::words::days_after(from, column), minutes.clamp(0, DAY - 1)))

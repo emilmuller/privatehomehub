@@ -16,12 +16,14 @@ mod settings;
 mod share;
 mod shortcuts;
 mod single;
-mod starts;
+mod start_by_itself;
 mod tray;
 mod welcome;
 mod window_menu;
 
 use tracing_subscriber::EnvFilter;
+
+use crate::single::Ask;
 
 const NAME: &str = "Private Home Hub";
 
@@ -31,16 +33,19 @@ fn main() {
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
     let asked: Vec<String> = std::env::args().skip(1).collect();
-    let open = match asked.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+    let ask = match asked.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--quit", ..] => return single::quit_other(),
         // From the taskbar, where somebody pinned a part of the app.
-        [hub_app::OPEN, key, ..] => Some(key),
-        _ => None,
+        [hub_app::OPEN, key, ..] => Ask::Thing(key),
+        [start_by_itself::QUIET, ..] => Ask::Nothing,
+        _ => Ask::Home,
     };
-    // With the computer, so that files can be opened and reminders come.
-    let is_by_itself = asked.first().is_some_and(|asked| asked == starts::BY_ITSELF);
-    let Some(only) = single::only(open) else { return };
-    let open = open.map(str::to_owned);
+    let Some(only) = single::only(&ask) else { return };
+    let open = match ask {
+        Ask::Nothing => None,
+        Ask::Home => Some(String::new()),
+        Ask::Thing(key) => Some(key.to_owned()),
+    };
     let app = gpui_kit::application().with_assets(hub_ui::Assets);
     // A click on the icon in the Dock.
     app.on_reopen(desk::show_home);
@@ -57,12 +62,10 @@ fn main() {
         tray::init(cx);
         drives::init(cx);
         only.listen(cx);
-        if is_by_itself {
-            return;
-        }
+        let Some(key) = open else { return desk::wait_quietly(cx) };
         cx.activate(true);
         desk::show_home(cx);
-        if let Some(key) = open {
+        if !key.is_empty() {
             desk::open(key, cx);
         }
     });

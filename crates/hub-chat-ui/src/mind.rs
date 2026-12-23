@@ -1,33 +1,35 @@
-//! What the AI does by itself, what it knows and what it may do. People can see all of it and change it.
+//! What the AI knows and what it may do, in the settings. People can see all of it and change it.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, EventEmitter, Pixels, Subscription, Window, div, px};
+use gpui_kit::{AnyElement, Context, Entity, Subscription, Window, div, px};
 use hub_app::{
-    Account, Loaded, failure, online,
+    Account, Loaded, Section, failure, online,
     words::{ago, capital},
 };
 use hub_client::{
     Error,
-    protocol::ai::{
-        Memory, Page, PageGoBack, PageKind, PageName, PageVersion, Permission, Schedule, ScheduleChange, Watch, When,
-    },
+    protocol::ai::{AiEvent, Memory, Page, PageGoBack, PageKind, PageName, PageVersion, Permission},
 };
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, Style, StyledText, Tone, row, switch};
-use jiff::{Timestamp, tz::TimeZone};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, page, row};
 use uuid::Uuid;
 
-use crate::{look, transcript::WIDTH};
+use crate::{
+    jobs::{edges, nothing},
+    look,
+    page::Assistant,
+};
+
+pub const MIND: Section =
+    Section::new("assistant-mind", "Assistant", Icon::Sparkle, |window, cx| cx.new(|cx| Mind::new(window, cx)).into())
+        .setting();
 
 pub struct Mind {
     part: usize,
-    schedules: Loaded<Vec<Schedule>>,
     pages: Loaded<Vec<Page>>,
     memories: Loaded<Vec<Memory>>,
     permissions: Loaded<Vec<Permission>>,
-    /// The schedule that shows its details.
-    opened: Option<Uuid>,
     page: Option<Open>,
     new_memory: Entity<InputState>,
     trouble: Option<gpui_kit::SharedString>,
@@ -41,14 +43,7 @@ struct Open {
     history: Loaded<Vec<PageVersion>>,
 }
 
-pub enum Wish {
-    /// Show this conversation.
-    Conversation(Uuid),
-}
-
-impl EventEmitter<Wish> for Mind {}
-
-const PARTS: [&str; 3] = ["On its own", "What it knows", "What it may do"];
+const PARTS: [&str; 2] = ["What it knows", "What it may do"];
 
 impl Mind {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -60,39 +55,39 @@ impl Mind {
         });
         let mut this = Self {
             part: 0,
-            schedules: Loaded::Loading,
             pages: Loaded::Loading,
             memories: Loaded::Loading,
             permissions: Loaded::Loading,
-            opened: None,
             page: None,
             new_memory,
             trouble: None,
             _typing: typing,
         };
         this.load(cx);
+        let listening = Assistant::listening(cx);
+        cx.subscribe(&listening, |this, _, event, cx| match event {
+            AiEvent::Reload => this.load(cx),
+            AiEvent::MemoriesChanged => this.load_memories(cx),
+            AiEvent::PagesChanged => this.load_pages(cx),
+            _ => {}
+        })
+        .detach();
         this
     }
 
-    pub fn load(&mut self, cx: &mut Context<Self>) {
-        self.load_schedules(cx);
+    fn load(&mut self, cx: &mut Context<Self>) {
         self.load_pages(cx);
         self.load_memories(cx);
         let ai = Account::session(cx).ai();
         Loaded::fetch(cx, |this: &mut Self| &mut this.permissions, async move { ai.permissions().await });
     }
 
-    pub fn load_schedules(&mut self, cx: &mut Context<Self>) {
-        let ai = Account::session(cx).ai();
-        Loaded::fetch(cx, |this: &mut Self| &mut this.schedules, async move { ai.schedules().await });
-    }
-
-    pub fn load_memories(&mut self, cx: &mut Context<Self>) {
+    fn load_memories(&mut self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         Loaded::fetch(cx, |this: &mut Self| &mut this.memories, async move { ai.memories().await });
     }
 
-    pub fn load_pages(&mut self, cx: &mut Context<Self>) {
+    fn load_pages(&mut self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         let answer = online(cx, async move { ai.pages().await });
         cx.spawn(async move |this, cx| {
@@ -136,25 +131,6 @@ impl Mind {
         })
         .detach();
         cx.notify();
-    }
-
-    fn turn(&mut self, id: Uuid, enabled: bool, cx: &mut Context<Self>) {
-        if let Loaded::Ready(all) = &mut self.schedules
-            && let Some(schedule) = all.iter_mut().find(|schedule| schedule.id == id)
-        {
-            schedule.enabled = enabled;
-        }
-        let ai = Account::session(cx).ai();
-        let change = ScheduleChange { enabled: Some(enabled), ..Default::default() };
-        self.ask(async move { ai.change_schedule(id, &change).await.map(drop) }, cx);
-    }
-
-    fn remove_schedule(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        if let Loaded::Ready(all) = &mut self.schedules {
-            all.retain(|schedule| schedule.id != id);
-        }
-        let ai = Account::session(cx).ai();
-        self.ask(async move { ai.remove_schedule(id).await }, cx);
     }
 
     fn remember(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -217,108 +193,6 @@ impl Mind {
     fn trouble(&self) -> Option<AnyElement> {
         let words = self.trouble.clone()?;
         Some(Notice::new(Tone::Caution, "That did not work").text(words).into_any_element())
-    }
-
-    fn on_its_own(&self, cx: &Context<Self>) -> AnyElement {
-        self.schedules.show(cx, |all| {
-            if all.is_empty() {
-                return nothing(
-                    Icon::Clock,
-                    "Nothing planned yet",
-                    "Ask it to remind you of something, to look at a website every day, or to tell you when something \
-                     changes. It works on the hub, also while your computer is off.",
-                    cx,
-                );
-            }
-            let rows = all.iter().enumerate().map(|(index, schedule)| self.schedule(schedule, (index, all.len()), cx));
-            Card::new().flush().children(rows.collect::<Vec<_>>()).into_any_element()
-        })
-    }
-
-    fn schedule(&self, schedule: &Schedule, (index, count): (usize, usize), cx: &Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let (id, conversation) = (schedule.id, schedule.conversation);
-        let number = id.as_u64_pair().1;
-        let is_open = self.opened == Some(id);
-        let icon = if schedule.watches.is_some() { Icon::Eye } else { Icon::Clock };
-        let color = if schedule.enabled { c.accent_text } else { c.text_disabled };
-        let this = cx.weak_entity();
-        let turn = switch(("turn", number), "", schedule.enabled, cx, move |on, _, cx| {
-            let _ = this.update(cx, |this, cx| this.turn(id, on, cx));
-        });
-        // Turning it on and off does not open it.
-        let turn = div().id(("around", number)).on_click(|_, _, cx| cx.stop_propagation()).child(turn);
-        let line = row(
-            icon.size(px(20.)).text_color(color),
-            schedule.title.clone(),
-            when(schedule, Timestamp::now()),
-            vec![turn.into_any_element()],
-            index == 0,
-            cx,
-        );
-        let details = || {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .pt(px(4.))
-                .pl(px(56.))
-                .pr(px(20.))
-                .pb(px(18.))
-                .child(
-                    div()
-                        .text_body(&style)
-                        .text_color(c.text_secondary)
-                        .line_height(px(21.))
-                        .child(schedule.instructions.clone()),
-                )
-                .children(schedule.problem.clone().map(|problem| {
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .text_caption(&style)
-                        .child(Icon::Warning.size(px(14.)).text_color(c.waiting_text))
-                        .child(div().flex_1().min_w_0().child(problem))
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            Button::new(("conversation", number), "Open the conversation")
-                                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Wish::Conversation(conversation)))),
-                        )
-                        .child(
-                            Button::new(("remove", number), "Remove")
-                                .kind(Kind::Danger)
-                                .on_click(cx.listener(move |this, _, _, cx| this.remove_schedule(id, cx))),
-                        )
-                        .child(div().flex_1())
-                        .children(schedule.last_at.map(|at| {
-                            div()
-                                .text_caption(&style)
-                                .text_color(c.text_tertiary)
-                                .child(format!("Last worked on it {}", ago(at)))
-                        })),
-                )
-        };
-        div()
-            .child(
-                div()
-                    .id(("schedule", number))
-                    .cursor_pointer()
-                    .map(|this| edges(this, index == 0, index + 1 == count && !is_open, &style))
-                    .hover(|this| this.bg(c.subtle_hover))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.opened = (this.opened != Some(id)).then_some(id);
-                        cx.notify();
-                    }))
-                    .child(line),
-            )
-            .when(is_open, |this| this.child(details()))
-            .into_any_element()
     }
 
     fn knowledge(&self, cx: &Context<Self>) -> AnyElement {
@@ -504,7 +378,6 @@ impl Mind {
 
 impl Render for Mind {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let this = cx.weak_entity();
         let parts = Segmented::new("parts", &PARTS, self.part, move |part, _, cx| {
             let _ = this.update(cx, |this, cx| {
@@ -515,56 +388,27 @@ impl Render for Mind {
             });
         });
         let shown = match self.part {
-            0 => self.on_its_own(cx),
-            1 => {
+            0 => {
                 let open = self.page.as_ref().and_then(|open| self.open_page(open, cx));
                 open.unwrap_or_else(|| self.knowledge(cx))
             }
             _ => self.allowed(cx),
         };
-        div().id("mind").size_full().overflow_y_scroll().child(
-            div().flex().justify_center().px(px(24.)).pt(px(16.)).pb(px(48.)).child(
-                div()
-                    .w_full()
-                    .max_w(px(WIDTH + 24.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .child(
-                        div()
-                            .text_body(&style)
-                            .text_color(style.colors.text_secondary)
-                            .child("What your AI does, knows and may do. You can change all of it."),
-                    )
-                    .child(div().flex().child(parts))
-                    .children(self.trouble())
-                    .child(shown),
-            ),
+        let body =
+            div().flex().flex_col().gap(px(16.)).child(div().flex().child(parts)).children(self.trouble()).child(shown);
+        page(
+            "mind",
+            "Assistant",
+            "What your assistant knows about you, and what you let it do. You can change all of it.",
+            body,
+            cx,
         )
     }
-}
-
-/// The light under the pointer has the corners of the card, where the row touches them.
-fn edges<E: Styled>(row: E, is_first: bool, is_last: bool, style: &Style) -> E {
-    let round = |row: E, is_there: bool, with: fn(E, Pixels) -> E| {
-        if is_there { with(row, style.metrics.card_radius) } else { row }
-    };
-    round(round(row, is_first, |row, radius| row.rounded_t(radius)), is_last, |row, radius| row.rounded_b(radius))
 }
 
 fn heading(title: &'static str, text: &'static str, cx: &Context<Mind>) -> impl IntoElement + use<> {
     let style = cx.style();
     div().child(div().text_strong(&style).child(title)).child(div().text_caption(&style).child(text))
-}
-
-fn nothing(icon: Icon, title: &'static str, text: &'static str, cx: &Context<Mind>) -> AnyElement {
-    let style = cx.style();
-    let words = div().flex().flex_col().items_center().gap(px(6.)).py(px(28.)).px(px(24.)).text_center();
-    let words = words
-        .child(icon.size(px(24.)).text_color(style.colors.accent_text).mb(px(6.)))
-        .child(div().text_strong(&style).child(title))
-        .child(div().max_w(px(460.)).text_body(&style).text_color(style.colors.text_secondary).child(text));
-    Card::new().child(words).into_any_element()
 }
 
 /// `[[name]]` and `[[name|words]]` as emphasised words. What they lead to is listed under the text.
@@ -584,135 +428,12 @@ fn plain_links(text: &str) -> String {
     out + rest
 }
 
-/// When it works, such as `Weekdays at 07:00 · Next on Thursday at 07:00`.
-fn when(schedule: &Schedule, now: Timestamp) -> String {
-    let zone = TimeZone::get(&schedule.time_zone).unwrap_or(TimeZone::system());
-    let looks = match (&schedule.watches, &schedule.when) {
-        (Some(Watch::Home(_) | Watch::Private(_)), When::EveryMinutes(_)) | (Some(_), When::EveryMinutes(..=10)) => {
-            "As soon as it changes".into()
-        }
-        (_, when) => often(when),
-    };
-    let watches = schedule.watches.as_ref().map(|watch| match watch {
-        Watch::WebPage(address) => {
-            let host = address.split("//").nth(1).unwrap_or(address).split('/').next().unwrap_or_default();
-            format!("Watches {}", host.trim_start_matches("www."))
-        }
-        Watch::Home(_) => "Watches your home".into(),
-        Watch::Private(_) => "Watches something of yours".into(),
-    });
-    let next = if !schedule.enabled {
-        Some("Paused".into())
-    } else if schedule.watches.is_some() {
-        None
-    } else {
-        schedule.next_at.map(|at| soon(at, now, &zone))
-    };
-    let next = match (&schedule.when, next) {
-        (When::Once(_), Some(next)) => Some(capital(&next)),
-        (_, Some(next)) if schedule.enabled => Some(format!("Next: {next}")),
-        (_, next) => next,
-    };
-    [watches, Some(looks), next].into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
-}
-
-fn soon(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
-    let (then, today) = (zone.to_datetime(at), zone.to_datetime(now).date());
-    let time = hub_ui::region().time(then.time());
-    let days = then.date().since(today).map_or(i32::MAX, |span| span.get_days());
-    match days {
-        ..=0 => format!("today at {time}"),
-        1 => format!("tomorrow at {time}"),
-        2..=6 => format!("on {} at {time}", then.strftime("%A")),
-        _ => format!("on {} at {time}", then.strftime("%-d %B")),
-    }
-}
-
-/// The usual ways to repeat something, in words. Empty when there are none for it, and for what happens only once.
-fn often(when: &When) -> String {
-    const DAYS: [(&str, &str); 7] = [
-        ("SUN", "Sunday"),
-        ("MON", "Monday"),
-        ("TUE", "Tuesday"),
-        ("WED", "Wednesday"),
-        ("THU", "Thursday"),
-        ("FRI", "Friday"),
-        ("SAT", "Saturday"),
-    ];
-    let every = |minutes: u32| match minutes {
-        1 => "Every minute".into(),
-        60 => "Every hour".into(),
-        1440 => "Every day".into(),
-        minutes if minutes % 1440 == 0 => format!("Every {} days", minutes / 1440),
-        minutes if minutes % 60 == 0 => format!("Every {} hours", minutes / 60),
-        minutes => format!("Every {minutes} minutes"),
-    };
-    let rule = match when {
-        When::Once(_) => return String::new(),
-        When::EveryMinutes(minutes) => return every(*minutes),
-        When::Cron(rule) => rule.to_uppercase(),
-    };
-    let parts: Vec<&str> = rule.split_whitespace().collect();
-    let &[minute, hour, day, month, weekday] = parts.as_slice() else { return String::new() };
-    if let ("*", "*", "*", "*", Some(Ok(minutes))) =
-        (hour, day, month, weekday, minute.strip_prefix("*/").map(str::parse))
-    {
-        return every(minutes);
-    }
-    let (Ok(minute), "*") = (minute.parse::<i8>(), month) else { return String::new() };
-    if (hour, day, weekday) == ("*", "*", "*") {
-        return every(60);
-    }
-    let times: Option<Vec<String>> = hour
-        .split(',')
-        .map(|hour| Some(hub_ui::region().time(jiff::civil::Time::new(hour.parse().ok()?, minute, 0, 0).ok()?)))
-        .collect();
-    let Some(times) = times else { return String::new() };
-    let name = |day: &str| {
-        let number = day.parse::<usize>().ok().map(|day| day % 7);
-        DAYS.iter()
-            .enumerate()
-            .find(|(index, (short, _))| number == Some(*index) || *short == day)
-            .map(|(_, day)| day.1)
-    };
-    let days = match (day, weekday) {
-        ("*", "*") => "Every day".into(),
-        ("*", "1-5" | "MON-FRI") => "Every weekday".into(),
-        ("*", "0,6" | "6,0" | "SAT,SUN" | "SUN,SAT" | "6-7" | "6,7") => "Every weekend".into(),
-        ("*", days) => match days.split(',').map(name).collect::<Option<Vec<_>>>() {
-            Some(names) => format!("Every {}", list(&names)),
-            None => return String::new(),
-        },
-        (day, "*") if day.parse::<u8>().is_ok() => format!("On day {day} of every month"),
-        _ => return String::new(),
-    };
-    format!("{days} at {}", list(&times))
-}
-
-/// Such as `Monday, Tuesday and Friday`.
-fn list(words: &[impl AsRef<str>]) -> String {
-    let words: Vec<&str> = words.iter().map(AsRef::as_ref).collect();
-    match words.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => words.concat(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn rules_become_words() {
-        let time = |hour| hub_ui::region().time(jiff::civil::time(hour, 0, 0, 0));
-        let cron = |rule: &str| often(&When::Cron(rule.into()));
-        assert_eq!(cron("0 7 * * MON-FRI"), format!("Every weekday at {}", time(7)));
-        assert_eq!(cron("0 8,20 * * *"), format!("Every day at {} and {}", time(8), time(20)));
-        assert_eq!(cron("0 18 * * 1,thu,7"), format!("Every Monday, Thursday and Sunday at {}", time(18)));
-        assert_eq!(cron("0 9 1 * *"), format!("On day 1 of every month at {}", time(9)));
-        assert_eq!(cron("*/30 * * * *"), "Every 30 minutes");
-        assert_eq!(cron("0 9 * 1-3 FRI#2"), "");
-        assert_eq!(often(&When::EveryMinutes(180)), "Every 3 hours");
+    fn links_become_words() {
         assert_eq!(plain_links("The [[garden]] and [[Anna|her]] plants [["), "The **garden** and **her** plants [[");
     }
 }

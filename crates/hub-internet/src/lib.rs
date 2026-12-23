@@ -11,10 +11,12 @@ use std::{
     time::Duration,
 };
 
+use bytes::Bytes;
+pub use reqwest::{self, Method};
 use reqwest::{
     Client, ClientBuilder, Response, Url,
     dns::{Addrs, Name, Resolve, Resolving},
-    header::{HeaderMap, LOCATION},
+    header::{AUTHORIZATION, HeaderMap, HeaderValue, LOCATION},
 };
 
 /// Opens addresses that people or the AI came up with.
@@ -33,6 +35,9 @@ pub enum Problem {
     Unreachable(String),
     Circles,
     TooLarge,
+    /// A password would travel unencrypted.
+    NotPrivate,
+    ElsewhereWithKey,
 }
 
 impl fmt::Display for Problem {
@@ -43,6 +48,12 @@ impl fmt::Display for Problem {
             Self::NotPublic(problem) => problem.fmt(f),
             Self::Unreachable(cause) => write!(f, "The page cannot be reached: {cause}"),
             Self::Circles => f.write_str("The page sends its visitors around in circles"),
+            Self::NotPrivate => {
+                f.write_str("The address has to begin with https://, so that nobody can read the password")
+            }
+            Self::ElsewhereWithKey => {
+                f.write_str("This address leads to another service. Enter the address of that one instead")
+            }
             Self::TooLarge => f.write_str("There is more at this address than the hub can take"),
         }
     }
@@ -73,7 +84,13 @@ impl Internet {
 
     /// Follows redirects. An answer that is not a success is still an answer.
     pub async fn get(&self, address: &str, headers: HeaderMap) -> Result<Response, Problem> {
-        let mut url = Url::parse(address).map_err(|_| Problem::NoAddress)?;
+        self.send(Request { method: Method::GET, address, headers, body: Bytes::new(), key: None }).await
+    }
+
+    /// Follows redirects without turning the request into another one.
+    pub async fn send(&self, request: Request<'_>) -> Result<Response, Problem> {
+        let first = Url::parse(request.address).map_err(|_| Problem::NoAddress)?;
+        let mut url = first.clone();
         for _ in 0..10 {
             if !matches!(url.scheme(), "http" | "https") {
                 return Err(Problem::NotTheWeb);
@@ -81,7 +98,21 @@ impl Internet {
             if self.only_public {
                 check_public(&url).map_err(Problem::NotPublic)?;
             }
-            let response = self.client.get(url.clone()).headers(headers.clone()).send().await?;
+            let mut sent = self.client.request(request.method.clone(), url.clone()).headers(request.headers.clone());
+            if let Some(key) = request.key {
+                // Tests have no certificates.
+                if self.only_public && url.scheme() != "https" {
+                    return Err(Problem::NotPrivate);
+                }
+                if !are_together(&first, &url) {
+                    return Err(Problem::ElsewhereWithKey);
+                }
+                sent = sent.header(AUTHORIZATION, key);
+            }
+            if !request.body.is_empty() {
+                sent = sent.body(request.body.clone());
+            }
+            let response = sent.send().await?;
             let next = response.headers().get(LOCATION).and_then(|to| to.to_str().ok());
             match next.filter(|_| response.status().is_redirection()) {
                 Some(next) => url = url.join(next).map_err(|_| Problem::NoAddress)?,
@@ -90,6 +121,25 @@ impl Internet {
         }
         Err(Problem::Circles)
     }
+}
+
+/// Something to ask for, or to leave there.
+pub struct Request<'a> {
+    pub method: Method,
+    pub address: &'a str,
+    pub headers: HeaderMap,
+    pub body: Bytes,
+    /// What proves who somebody is, for the `Authorization` header. It stays with the service it is for, whatever
+    /// redirects say, and never travels unencrypted.
+    pub key: Option<&'a HeaderValue>,
+}
+
+/// Whether two addresses belong to the same service, such as `caldav.example.com` and `p42-caldav.example.com`.
+pub fn are_together(one: &Url, other: &Url) -> bool {
+    let (Some(one), Some(other)) = (one.host_str(), other.host_str()) else { return false };
+    // The list knows that `co.uk` is not a name somebody has. It takes numbers for names, though.
+    let owner = |host| psl::domain_str(host).filter(|_| host.parse::<IpAddr>().is_err());
+    one == other || owner(one).is_some_and(|name| owner(other) == Some(name))
 }
 
 /// Everything in an answer, unless that is more than `most` bytes.
@@ -182,7 +232,17 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_public;
+    use super::{are_together, is_public};
+
+    #[test]
+    fn passwords_stay_with_the_service_they_are_for() {
+        let together = |one: &str, other: &str| {
+            are_together(&format!("https://{one}/").parse().unwrap(), &format!("https://{other}/").parse().unwrap())
+        };
+        assert!(together("caldav.icloud.com", "p42-caldav.icloud.com") && together("a.example", "a.example"));
+        assert!(together("10.0.0.1", "10.0.0.1") && !together("10.0.0.1", "11.0.0.1"));
+        assert!(!together("one.co.uk", "two.co.uk") && !together("cal.example.com", "example.org"));
+    }
 
     #[test]
     fn addresses_at_home_are_not_public() {

@@ -10,6 +10,8 @@ publish = false
 
 [workspace.dependencies]
 hub-protocol = { path = "crates/hub-protocol" }
+hub-accounts = { path = "crates/hub-accounts" }
+hub-call = { path = "crates/hub-call" }
 hub-calendar = { path = "crates/hub-calendar" }
 hub-calendar-ui = { path = "crates/hub-calendar-ui" }
 hub-dates = { path = "crates/hub-dates" }
@@ -19,16 +21,23 @@ hub-crypto = { path = "crates/hub-crypto" }
 hub-tls = { path = "crates/hub-tls" }
 hub-postgres = { path = "crates/hub-postgres" }
 hub-weather = { path = "crates/hub-weather" }
+hub-weather-ui = { path = "crates/hub-weather-ui" }
 hub-vault = { path = "crates/hub-vault" }
 hub-icons = { path = "crates/hub-icons" }
 hub-emoji = { path = "crates/hub-emoji" }
 hub-home = { path = "crates/hub-home" }
 hub-blobs = { path = "crates/hub-blobs" }
+hub-map = { path = "crates/hub-map" }
+hub-map-ui = { path = "crates/hub-map-ui" }
+hub-position = { path = "crates/hub-position" }
+hub-atlas = { path = "crates/hub-atlas" }
 hub-live = { path = "crates/hub-live" }
 hub-elements-ui = { path = "crates/hub-elements-ui" }
 hub-figures = { path = "crates/hub-figures" }
 hub-files = { path = "crates/hub-files" }
 hub-media = { path = "crates/hub-media" }
+hub-video = { path = "crates/hub-video" }
+hub-audio = { path = "crates/hub-audio" }
 hub-backup = { path = "crates/hub-backup" }
 hub-local = { path = "crates/hub-local" }
 hub-browser = { path = "crates/hub-browser" }
@@ -51,6 +60,7 @@ hub-sync = { path = "crates/hub-sync" }
 hub-sources = { path = "crates/hub-sources" }
 hub-server = { path = "crates/hub-server" }
 hub-client = { path = "crates/hub-client" }
+hub-sound = { path = "crates/hub-sound" }
 hub-ui = { path = "crates/hub-ui" }
 hub-papers-ui = { path = "crates/hub-papers-ui" }
 hub-papers = { path = "crates/hub-papers" }
@@ -88,6 +98,7 @@ gethostname = "1.1.0"
 glam = "0.34.4"
 # Brings the matching gpui with it. Never add gpui on its own: two copies do not mix.
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "x11"] }
+hound = "3.5.1"
 http = "1.4"
 hayro = "0.10.0"
 htmd = "0.8.1"
@@ -121,7 +132,9 @@ openmls_libcrux_crypto = { version = "0.5.0", features = ["draft-ietf-mls-pq-cip
 openmls_memory_storage = "0.7.0"
 openmls_traits = "0.7.0"
 percent-encoding = "2.3"
+psl = "2.1.283"
 pollster = "1.0.3"
+realfft = "3.5.1"
 redb = "5.0.1"
 regex-lite = "0.1.9"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
@@ -142,12 +155,14 @@ rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs
 say-when = "0.1.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sonora = "0.3.0"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "uuid", "json", "tls-rustls-aws-lc-rs"] }
 sys-locale = "0.3.2"
 sysinfo = { version = "0.40.5", default-features = false }
 tar = "0.4.47"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
+tiny-skia = "0.12.0"
 thumbhash = "0.1.0"
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "process", "signal", "sync", "time", "fs"] }
 tokio-tungstenite = "0.30.0"
@@ -157,6 +172,7 @@ tower-http = { version = "0.7.1", features = ["trace", "timeout"] }
 tracing = "0.1.45"
 tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+ttf-parser = "0.25.1"
 tzf-rs = "2.3.1"
 unicode-normalization = "0.1"
 url = "2.5.8"
@@ -198,12 +214,38 @@ opt-level = 3
 [profile.dev.package.libcrux-ml-kem]
 opt-level = 3
 
+# Drawing the map has to keep up with the mouse.
+[profile.dev.package.hub-map]
+opt-level = 3
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+
 # Photos that move should do so while developing, too.
 [profile.dev.package.heifer-hevc-dec]
 opt-level = 3
 [profile.dev.package.rust_h264]
 opt-level = 3
 [profile.dev.package.hub-media]
+opt-level = 3
+
+# Sound comes every 10 ms, whether the program is fast or not.
+[profile.dev.package.hub-sound]
+opt-level = 3
+[profile.dev.package.rten]
+opt-level = 3
+[profile.dev.package.rten-gemm]
+opt-level = 3
+[profile.dev.package.rten-simd]
+opt-level = 3
+[profile.dev.package.rten-vecmath]
+opt-level = 3
+[profile.dev.package.rten-tensor]
+opt-level = 3
+[profile.dev.package.sonora]
+opt-level = 3
+[profile.dev.package.sonora-aec3]
 opt-level = 3
 
 # The same goes for the model that looks at photos.
