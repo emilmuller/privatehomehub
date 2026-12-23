@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, WeakEntity, Window, div, px};
-use hub_app::{Account, Loaded, failure, online};
+use hub_app::{Account, Loaded, failure, gone, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
     ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_beside, open_dialog,
@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     editor::{Editor, reminder},
-    page::{CalendarPage, Known, undoable},
+    page::{CalendarPage, Known},
     quick::faces,
     tint::Tint,
     words,
@@ -79,7 +79,7 @@ impl Details {
                 match answer {
                     Ok(()) => {
                         let words = format!("Deleted {}", this.occurrence.title);
-                        undoable(undo, words, cx);
+                        gone(words, move |session| async move { session.undo_event_change(undo).await }, cx);
                         close_dialog(window, cx);
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),

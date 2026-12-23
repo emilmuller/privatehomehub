@@ -410,7 +410,7 @@ impl Editor {
         details.when = self.when(cx);
         details.repeat = self.repeat(cx);
         let undo = Uuid::now_v7();
-        let changed = self.existing.is_some().then(|| format!("Changed {}", details.title));
+        let changed = self.existing.is_some();
         let existing = self.existing.as_ref().map(|(event, original)| (event.id, event.version, *original));
         let session = Account::session(cx);
         let call = online(cx, async move {
@@ -427,8 +427,8 @@ impl Editor {
                 this.saving = false;
                 match answer {
                     Ok(_) => {
-                        if let Some(words) = changed {
-                            undoable(undo, words, cx);
+                        if changed {
+                            undoable(undo, cx);
                         }
                         close_dialog(window, cx);
                     }

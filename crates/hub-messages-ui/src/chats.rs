@@ -10,7 +10,7 @@ use std::{
 
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
-use hub_app::{Account, Nudge, follow, keep, nudge, online, set_badge, shown_in, take_back};
+use hub_app::{About, Account, Nudge, follow, keep, nudge, online, set_badge, shown_in, take_back};
 use hub_client::{
     Chats as Client, Error, Session,
     messenger::{
@@ -18,7 +18,6 @@ use hub_client::{
     },
     protocol::chats::Writing,
 };
-use hub_ui::Icon;
 use uuid::Uuid;
 
 use crate::{
@@ -144,11 +143,9 @@ impl Chats {
         let chat = chat.id;
         let nudge_it = Nudge {
             id: id.into(),
-            icon: Icon::Comment,
-            color: None,
+            about: About::Messages,
             title: title.into(),
-            words: Rc::new(move || words.clone()),
-            stays: Duration::from_secs(9),
+            words,
             open: Rc::new(move |cx| page::show_chat(chat, cx)),
             or: None,
         };
