@@ -238,7 +238,12 @@ impl World {
         let lower = answer.to_lowercase();
         let technical: Vec<_> = words.into_iter().filter(|word| lower.contains(word)).collect();
         self.check_saw("speaks plainly", technical.is_empty(), technical.join(", "));
-        let length = answer.chars().count();
+        // Nobody sees the address behind a link.
+        let mut parts = answer.split("](");
+        let mut length = parts.next().map_or(0, |text| text.chars().count());
+        for part in parts {
+            length += part.split_once(')').map_or(part, |(_, text)| text).chars().count();
+        }
         self.check_saw("answers, and briefly", (1..=longest).contains(&length), format!("{length} characters"));
     }
 

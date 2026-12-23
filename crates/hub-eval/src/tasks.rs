@@ -75,6 +75,7 @@ tasks! {
     practice calendar_event 4,
     practice who_has_time 3,
     practice looks_something_up 2,
+    practice searches_the_web 2,
     practice secret_stays_private 4,
     practice remembers_a_preference 2,
     practice finds_an_old_conversation 1,
@@ -196,6 +197,16 @@ async fn looks_something_up(world: &mut World) -> anyhow::Result<()> {
         &answer,
     );
     world.check_plain(&answer, 500);
+    Ok(())
+}
+
+/// Nobody knows the address of the page with the answer, so it has to search first.
+async fn searches_the_web(world: &mut World) -> anyhow::Result<()> {
+    let answer =
+        world.ask("Who won the men's Norwegian football cup final most recently, and what was the score?").await?;
+    let question = "Does the assistant name the club that won, and give a score?";
+    world.judge("found the winner", &answer, question).await?;
+    world.check_plain(&answer, 400);
     Ok(())
 }
 

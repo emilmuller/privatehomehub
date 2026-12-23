@@ -16,10 +16,18 @@ use crate::{ASSISTANT, page::Assistant};
 const MOST: usize = 2;
 
 /// In one line and without the marks of Markdown.
-fn plain(text: &str) -> SharedString {
+/// The beginning of a text without its formatting, for three lines.
+///
+/// It ends with a whole word. `text_ellipsis` counts letters as if every line was full to the end, so with long words
+/// its dots can end up outside the card.
+fn beginning(text: &str) -> SharedString {
+    const SHOWN: usize = 88;
     let words =
         text.split_whitespace().map(|word| word.trim_matches(['*', '_', '`', '#'])).filter(|word| !word.is_empty());
-    words.collect::<Vec<_>>().join(" ").replace("**", "").into()
+    let plain = words.collect::<Vec<_>>().join(" ").replace("**", "");
+    let Some((end, _)) = plain.char_indices().nth(SHOWN) else { return plain.into() };
+    let end = plain[..end].rfind(' ').unwrap_or(end);
+    format!("{}…", plain[..end].trim_end_matches([',', ';', ':', '.'])).into()
 }
 
 fn card(id: Uuid) -> SharedString {
@@ -58,7 +66,7 @@ impl Assistant {
             color: None,
             title: news.title.clone().into(),
             words: {
-                let text = plain(&news.text);
+                let text = beginning(&news.text);
                 Rc::new(move || text.clone())
             },
             stays: Duration::from_secs(if news.urgent { 600 } else { 20 }),
@@ -145,14 +153,7 @@ impl Assistant {
             .hover(|this| this.border_color(c.accent_text.opacity(0.6)))
             .on_click(cx.listener(move |this, _, _, cx| this.open_news(id, cx)))
             .child(div().text_body(&style).text_strong(&style).line_clamp(2).text_ellipsis().child(news.title.clone()))
-            .child(
-                div()
-                    .text_caption(&style)
-                    .text_color(c.text_secondary)
-                    .line_clamp(3)
-                    .text_ellipsis()
-                    .child(plain(&news.text)),
-            )
+            .child(div().text_caption(&style).text_color(c.text_secondary).line_clamp(3).child(beginning(&news.text)))
             .child(div().pt(px(2.)).text_caption(&style).text_color(c.text_tertiary).child(ago(news.created_at)))
             .child(
                 div()

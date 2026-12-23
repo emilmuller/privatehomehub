@@ -595,7 +595,9 @@ fn plain_links(text: &str) -> String {
 fn when(schedule: &Schedule, now: Timestamp) -> String {
     let zone = TimeZone::get(&schedule.time_zone).unwrap_or(TimeZone::system());
     let looks = match (&schedule.watches, &schedule.when) {
-        (Some(_), When::EveryMinutes(..=10)) => "As soon as it changes".into(),
+        (Some(Watch::Home(_) | Watch::Private(_)), When::EveryMinutes(_)) | (Some(_), When::EveryMinutes(..=10)) => {
+            "As soon as it changes".into()
+        }
         (_, when) => often(when),
     };
     let watches = schedule.watches.as_ref().map(|watch| match watch {

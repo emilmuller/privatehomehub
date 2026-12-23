@@ -21,7 +21,8 @@ pub fn page(id: &'static str, title: &'static str, text: &'static str, cx: &App)
 /// Lines longer than this are hard to read, however wide the window is.
 pub const PAGE_WIDTH: Pixels = px(920.);
 
-/// A row in a card: something to recognise it by, two lines of text and what can be done with it.
+/// A row in a card: something to recognise it by, a title, a text that may need several lines in a narrow window, and
+/// what can be done with it.
 pub fn row(
     front: impl IntoElement,
     title: impl Into<SharedString>,
@@ -47,7 +48,7 @@ pub fn row(
                 .flex_1()
                 .min_w_0()
                 .child(div().text_strong(&style).truncate().child(title.into()))
-                .child(div().text_caption(&style).truncate().child(text.into())),
+                .child(div().text_caption(&style).child(text.into())),
         )
         .children(actions)
 }
