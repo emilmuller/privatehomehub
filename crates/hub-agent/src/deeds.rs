@@ -1,0 +1,409 @@
+//! What people do in the app, for the AI.
+//!
+//! Each deed is a request that the app makes too. The hub answers it for the person the AI works for, by the same rules
+//! as if they had pressed the button, so a deed can never do more than they may. What does not belong in here stays
+//! with people: passwords, keys, who may sign in, and everything that needs a screen.
+//!
+//! A new feature adds its lines to [`DEEDS`], and needs a tool of its own only if the AI has to get it in another form.
+
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+use serde_json::{Map, Value, json};
+use uuid::Uuid;
+
+/// Makes requests to the hub from within.
+pub trait Hands: Send + Sync {
+    /// Answers with the status and the body, which is null if there is none.
+    fn ask(&self, user: Uuid, request: HubRequest) -> BoxFuture<'_, anyhow::Result<(u16, Value)>>;
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HubRequest {
+    pub method: &'static str,
+    /// With the query, such as `/calendar/find?time_zone=Europe%2FOslo`.
+    pub path: String,
+    pub body: Option<Value>,
+}
+
+/// What a deed means for others, and with that when somebody has to say yes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    /// Changes nothing.
+    Looks,
+    /// Changes something that belongs to the person, and can be taken back.
+    Mine,
+    /// Changes what others see, and can be taken back, or asks a service on the internet something. Asks once the conversation knows something private.
+    Shared,
+    /// Cannot be taken back, or lets something leave the home. Always asks.
+    Final,
+}
+
+pub struct Deed {
+    pub name: &'static str,
+    pub method: &'static str,
+    /// Names in braces, and those after a question mark, are taken from what the AI gives. `time_zone` is known.
+    pub path: &'static str,
+    /// What it does and how to take it back, for the AI.
+    pub about: &'static str,
+    /// What to give, in the notation of TypeScript. Empty if nothing.
+    pub input: &'static str,
+    pub effect: Effect,
+    /// Whether the answer is only for this person.
+    pub private: bool,
+    /// Leaves out what the AI does not need.
+    pub shorten: Option<fn(Value) -> Value>,
+}
+
+const fn deed(
+    name: &'static str,
+    method: &'static str,
+    path: &'static str,
+    effect: Effect,
+    input: &'static str,
+    about: &'static str,
+) -> Deed {
+    Deed { name, method, path, about, input, effect, private: true, shorten: None }
+}
+
+impl Deed {
+    /// Everybody at home gets the same answer.
+    const fn open(self) -> Self {
+        Self { private: false, ..self }
+    }
+
+    const fn shortened(self, by: fn(Value) -> Value) -> Self {
+        Self { shorten: Some(by), ..self }
+    }
+}
+
+use Effect::{Final, Looks, Mine, Shared};
+
+pub static DEEDS: &[Deed] = &[
+    // People
+    deed("people.list", "GET", "/people", Looks, "", "Everybody at home, and who has an account.").open(),
+    deed(
+        "people.add",
+        "POST",
+        "/people",
+        Shared,
+        "{ name: string }",
+        "Adds somebody without an account, such as a child.",
+    )
+    .open(),
+    deed(
+        "people.rename",
+        "PUT",
+        "/people/{id}/name",
+        Shared,
+        "{ id, name: string }",
+        "Take it back with the old name.",
+    )
+    .open(),
+    deed(
+        "people.birthday",
+        "PUT",
+        "/people/{id}/birthday",
+        Shared,
+        "{ id, body: \"2019-05-17\" | null }",
+        "Their birthday, which the calendar shows every year.",
+    )
+    .open(),
+    deed("people.remove", "DELETE", "/people/{id}", Final, "{ id }", "Only for somebody without an account.").open(),
+    deed("assistant.rename", "PUT", "/assistant/name", Shared, "{ name: string }", "What the whole family calls you.")
+        .open(),
+    // Calendars
+    deed(
+        "calendars.list",
+        "GET",
+        "/calendars",
+        Looks,
+        "",
+        "All calendars with their ids and versions, and where their events come from.",
+    ),
+    deed(
+        "calendars.find",
+        "POST",
+        "/calendar/find?time_zone",
+        Shared,
+        "{ text: string }",
+        "Finds out what an address of a calendar on the internet leads to, before you add it.",
+    )
+    .open(),
+    deed(
+        "calendars.special_days",
+        "GET",
+        "/calendar/special-days?time_zone",
+        Looks,
+        "",
+        "The catalogue of moon phases, feasts of all cultures and other days, with their ids.",
+    )
+    .open(),
+    deed(
+        "calendars.add",
+        "POST",
+        "/calendars",
+        Shared,
+        "{ audience: \"family\" | \"only_me\", name: string, description?: string, color: \"#3F7AE0\", icon?: one emoji, content?: \
+         { type: \"events\" } | { type: \"followed\", address: string } | { type: \"combined\", calendars: id[] } | \
+         { type: \"special_days\", days: id[] } | { type: \"holidays\", country?: \"NO\", region?: string } }",
+        "Take it back with calendars.delete.",
+    ),
+    deed(
+        "calendars.change",
+        "PUT",
+        "/calendars/{id}",
+        Shared,
+        "{ id, version: number, and everything calendars.add takes except for audience }",
+        "Give all of it as calendars.list shows it, with what should be different. Take it back the same way.",
+    ),
+    deed(
+        "calendars.share",
+        "POST",
+        "/calendars/{id}/share",
+        Shared,
+        "{ id, audience: \"family\" | \"only_me\" }",
+        "Shows a calendar with all its events to the family, or keeps it to the person again.",
+    ),
+    deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
+    // Letters
+    deed(
+        "letters.list",
+        "GET",
+        "/papers",
+        Looks,
+        "",
+        "Letters, invoices and invitations that somebody handed in, and what the hub proposes to add because of them.",
+    ),
+    deed(
+        "letters.hand_in",
+        "POST",
+        "/papers",
+        Mine,
+        "{ files: id[] }",
+        "Has the hub read a letter that is among the files. It then proposes events, reminders and chores.",
+    ),
+    deed(
+        "letters.accept",
+        "POST",
+        "/papers/{id}/accept",
+        Mine,
+        "{ id, body: { proposal: id }[] }",
+        "Adds what a letter leads to. Take it back with letters.take_back.",
+    ),
+    deed(
+        "letters.dismiss",
+        "POST",
+        "/papers/{id}/{proposal}/dismiss",
+        Mine,
+        "{ id, proposal: id }",
+        "Turns a proposal down. It can still be accepted later.",
+    ),
+    deed(
+        "letters.take_back",
+        "POST",
+        "/papers/{id}/{proposal}/take-back",
+        Mine,
+        "{ id, proposal: id }",
+        "Removes what was added because of a proposal.",
+    ),
+    deed("letters.share", "POST", "/papers/{id}/share", Final, "{ id }", "Shows a letter to everybody at home."),
+    // The home
+    deed(
+        "weather",
+        "GET",
+        "/weather?latitude&longitude",
+        Looks,
+        "{ latitude?: number, longitude?: number }",
+        "The weather in the coming hours and days, at home if you give no place. In °C, mm and m/s. null if the owner \
+         has not turned the weather on.",
+    )
+    .open()
+    .shortened(weather),
+    deed("home.location", "GET", "/home/location", Looks, "", "Where the home is.").open(),
+    deed(
+        "places.find",
+        "GET",
+        "/locations?search",
+        Shared,
+        "{ search: string }",
+        "Finds an address with a map service on the internet, which gets to see what you search for.",
+    )
+    .open(),
+    deed(
+        "home.move",
+        "PUT",
+        "/home/location",
+        Shared,
+        "{ address: string, latitude: number, longitude: number, country?: \"NO\" }",
+        "Where the home is, for the weather, holidays and maps. Only the owner. Take it back with the old place.",
+    )
+    .open(),
+    deed(
+        "photo_sources.list",
+        "GET",
+        "/sources",
+        Looks,
+        "",
+        "Other systems the hub brings photos over from, such as Immich, and how far it is.",
+    ),
+    deed("photo_sources.look", "POST", "/sources/{id}/look", Mine, "{ id }", "Asks one of them now what is new."),
+    // Safety
+    deed(
+        "backups.list",
+        "GET",
+        "/backups",
+        Looks,
+        "",
+        "Where copies of the hub are, when the last one was made and whether something is wrong. Only for the owner.",
+    ),
+    deed("backups.run", "POST", "/backups/run", Mine, "", "Makes copies now instead of tonight. Only for the owner."),
+    deed(
+        "restore_points.list",
+        "GET",
+        "/restore-points",
+        Looks,
+        "",
+        "Earlier states of everything the family shares that one can go back to. Going back is up to the owner, in the \
+         app.",
+    ),
+    deed(
+        "restore_points.add",
+        "POST",
+        "/restore-points",
+        Mine,
+        "{ label: string }",
+        "Keeps the state of this moment, before something risky. Only for the owner.",
+    ),
+    deed(
+        "devices.list",
+        "GET",
+        "/devices",
+        Looks,
+        "",
+        "Where the person is signed in, such as to find a lost phone. Signing one out is up to them, in the settings.",
+    ),
+    deed(
+        "apps.list",
+        "GET",
+        "/apps",
+        Looks,
+        "",
+        "Apps that other people made and that the person connected to the hub.",
+    ),
+];
+
+pub fn find(name: &str) -> Option<&'static Deed> {
+    DEEDS.iter().find(|deed| deed.name == name.trim())
+}
+
+/// All of them, one per line, for the description of the tool.
+pub fn list() -> String {
+    let lines = DEEDS.iter().map(|deed| {
+        let input = if deed.input.is_empty() { String::new() } else { format!(" {}", deed.input) };
+        format!("- {}{input}: {}", deed.name, deed.about)
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+impl Deed {
+    /// The request that does it. An error says what is missing, for the AI.
+    pub fn request(&self, mut input: Map<String, Value>, time_zone: &str) -> Result<HubRequest, String> {
+        let (path, asked) = self.path.split_once('?').unwrap_or((self.path, ""));
+        let mut whole = String::new();
+        for part in path.split('/').skip(1) {
+            whole.push('/');
+            match part.strip_prefix('{').and_then(|part| part.strip_suffix('}')) {
+                Some(name) => {
+                    let given = input.remove(name).and_then(|given| given.as_str()?.trim().parse::<Uuid>().ok());
+                    whole.push_str(
+                        &given.ok_or_else(|| format!("{} needs {name}, which is an id", self.name))?.to_string(),
+                    );
+                }
+                None => whole.push_str(part),
+            }
+        }
+        let mut query = Vec::new();
+        for name in asked.split('&').filter(|name| !name.is_empty()) {
+            let given = if name == "time_zone" { Some(json!(time_zone)) } else { input.remove(name) };
+            let given = given.and_then(|given| match given {
+                Value::Null => None,
+                Value::String(text) => Some(text),
+                other => Some(other.to_string()),
+            });
+            query.extend(given.map(|given| format!("{name}={}", in_an_address(&given))));
+        }
+        if !query.is_empty() {
+            whole += &format!("?{}", query.join("&"));
+        }
+        let body = match input.remove("body") {
+            Some(body) => Some(body),
+            None if self.method == "GET" || self.input.is_empty() => None,
+            None => Some(Value::Object(input)),
+        };
+        Ok(HubRequest { method: self.method, path: whole, body })
+    }
+}
+
+fn in_an_address(text: &str) -> String {
+    let is_plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"-._~".contains(byte);
+    let bytes =
+        text.bytes().map(|byte| if is_plain(&byte) { char::from(byte).to_string() } else { format!("%{byte:02X}") });
+    bytes.collect()
+}
+
+/// The next day and a half by the hour, and the days after that.
+fn weather(mut forecast: Value) -> Value {
+    if let Some(hours) = forecast["hours"].as_array_mut() {
+        let now = jiff::Timestamp::now();
+        let is_over = |hour: &Value| {
+            let from = hour["from"].as_str().and_then(|from| from.parse::<jiff::Timestamp>().ok());
+            from.is_none_or(|from| from + jiff::SignedDuration::from_hours(1) < now)
+        };
+        hours.retain(|hour| !is_over(hour));
+        hours.truncate(36);
+        for hour in hours.iter_mut().filter_map(Value::as_object_mut) {
+            hour.retain(|name, _| {
+                ["from", "sky", "temperature", "precipitation", "chance", "wind"].contains(&name.as_str())
+            });
+        }
+    }
+    forecast
+}
+
+/// Set once the hub has started, and empty again when it stops.
+pub type Held = std::sync::RwLock<Option<Arc<dyn Hands>>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn given(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn requests_are_put_together() {
+        let id = Uuid::from_u128(7);
+        let made = find("people.rename").unwrap().request(given(json!({ "id": id, "name": "Leo" })), "UTC").unwrap();
+        assert_eq!((made.method, made.path), ("PUT", format!("/people/{id}/name")));
+        assert_eq!(made.body, Some(json!({ "name": "Leo" })));
+        let made = find("people.birthday").unwrap().request(given(json!({ "id": id, "body": null })), "UTC").unwrap();
+        assert_eq!(made.body, Some(Value::Null));
+        let made = find("places.find").unwrap().request(given(json!({ "search": "Åsgata 1" })), "UTC").unwrap();
+        assert_eq!((made.path.as_str(), made.body), ("/locations?search=%C3%85sgata%201", None));
+        let made = find("calendars.find").unwrap().request(given(json!({ "text": "x" })), "Europe/Oslo").unwrap();
+        assert_eq!(made.path, "/calendar/find?time_zone=Europe%2FOslo");
+        // Nothing but an id gets into the path.
+        let wrong = find("people.remove").unwrap().request(given(json!({ "id": "../devices" })), "UTC");
+        assert!(wrong.unwrap_err().contains("needs id"));
+    }
+
+    #[test]
+    fn names_are_unique() {
+        let mut names: Vec<_> = DEEDS.iter().map(|deed| deed.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), DEEDS.len());
+    }
+}
