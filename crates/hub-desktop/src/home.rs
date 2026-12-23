@@ -124,18 +124,27 @@ impl Home {
         let nobody_said = *cx.global::<HomeLocation>() == HomeLocation::Nowhere;
         if nobody_said && cx.global::<Account>().me.role == Role::Owner {
             let ask = |_: &ClickEvent, window: &mut Window, cx: &mut App| locate::ask(window, cx);
-            lines.push(line("locate", "Where is home?", "For the sun and the holidays", ask, cx));
+            lines.push(line(
+                "locate",
+                Icon::Named("map-pin"),
+                "Where is home?",
+                "For the sun and the holidays",
+                ask,
+                cx,
+            ));
         }
         if self.people.ready().is_some_and(|people| people.len() == 1) {
             let invite = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(PEOPLE.id, cx);
-            lines.push(line("invite", "Invite the others", "Only you so far", invite, cx));
+            lines.push(line("invite", Icon::People, "Invite the others", "Only you so far", invite, cx));
         }
         for (screen, known) in self.screens.read(cx).glances() {
             let id = screen.id;
             let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to_screen(id, cx);
-            lines.push(line(("screen", id.as_u64_pair().1), known.big.clone(), known.small.clone(), open, cx));
+            let (big, small) = (known.big.clone(), known.small.clone());
+            lines.push(line(("screen", id.as_u64_pair().1), hub_screens_ui::icon(&screen.icon), big, small, open, cx));
         }
-        lines.truncate(3);
+        // As many as the other parts have.
+        lines.truncate(2);
         (!lines.is_empty()).then(|| glance("At home", cx).children(lines))
     }
 
@@ -214,6 +223,7 @@ fn ask_field(cx: &App) -> impl IntoElement {
 
 fn line(
     id: impl Into<ElementId>,
+    icon: Icon,
     big: impl Into<SharedString>,
     small: impl Into<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -221,24 +231,14 @@ fn line(
 ) -> AnyElement {
     let style = cx.style();
     let (big, small) = (big.into(), small.into());
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .text_body(&style)
+        .child(div().truncate().child(big.clone()))
+        .child(div().truncate().text_color(style.colors.text_secondary).child(small.clone()));
     Tile::new(id, format!("{big}. {small}"), on_click)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .child(div().text_strong(&style).whitespace_nowrap().child(big))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_right()
-                        .text_body(&style)
-                        .text_color(style.colors.text_secondary)
-                        .child(small),
-                ),
-        )
+        .child(div().flex().items_center().gap(px(12.)).child(icon.size(px(32.))).child(words))
         .into_any_element()
 }
 
