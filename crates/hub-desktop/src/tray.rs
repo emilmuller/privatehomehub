@@ -89,7 +89,7 @@ mod windows {
                 cx.update(|cx| match asked {
                     Asked::Search => search::open(cx),
                     Asked::Settings if Account::is_in(cx) => desk::open_settings(None, cx),
-                    Asked::Open | Asked::Settings => desk::show(cx),
+                    Asked::Open | Asked::Settings => desk::show_home(cx),
                     Asked::Quit => commands::quit(cx),
                 });
             }
@@ -106,7 +106,7 @@ mod windows {
                         title: "Still here, by the clock".into(),
                         words: Rc::new(|| "Reminders and messages keep coming.".into()),
                         stays: Duration::from_secs(12),
-                        open: Rc::new(desk::show),
+                        open: Rc::new(desk::show_home),
                         or: Some(("Close completely".into(), Rc::new(commands::quit))),
                     },
                     cx,

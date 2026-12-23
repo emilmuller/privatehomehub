@@ -12,7 +12,7 @@ use gpui_kit::{
     MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Task, Window, div, point, px, size,
     white,
 };
-use hub_app::{Account, Loaded, Section, failure, keep_in, on_change, online};
+use hub_app::{Account, DraggedFiles, Loaded, Section, failure, keep_in, on_change, online, show};
 use hub_client::{
     Error, Session,
     protocol::{Album, ChangeFile, Destination, Guess, InPhotos, NewTag, Person, PersonSummary, Space, WallPhoto},
@@ -42,7 +42,8 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
     page.into()
 })
 .glance(|_, cx| cx.new(crate::glance::Newest::new).into())
-.reopens(viewer::reopen);
+.size(1180., 780.)
+.things(viewer::thing);
 
 const EDGE: f32 = 16.;
 /// Room for the years on the right.
@@ -503,7 +504,16 @@ impl Photos {
         let Some(shown) = self.shown.clone() else { return };
         let people = self.people.ready().into_iter().flat_map(|all| &all.people);
         let people = people.map(|person| person.person.clone()).collect();
-        cx.defer(move |cx| Viewer::apart(shown, index, people, cx));
+        if let Some(thing) = Viewer::apart(shown, index, people) {
+            show(thing, cx);
+        }
+    }
+
+    /// What goes with the pointer when somebody drags a photo: all that are chosen, if it is one of them.
+    fn dragged(&self, photo: Uuid, chosen: &Arc<[Uuid]>) -> DraggedFiles {
+        let ids = if self.chosen.contains(&photo) { chosen.clone() } else { Arc::from([photo]) };
+        let name = if ids.len() == 1 { "Photo" } else { "Photos" };
+        DraggedFiles::new(ids, Icon::Named("image"), name)
     }
 
     fn trash(&mut self, cx: &mut Context<Self>) {
@@ -725,6 +735,7 @@ impl Photos {
         // Half a window more on either side, so that pictures are there when they come into view.
         let layout = self.layout.clone();
         let away = self.viewer.as_ref().map(|viewer| viewer.read(cx).current());
+        let all_chosen: Arc<[Uuid]> = self.chosen.iter().copied().collect();
         let mut elements = Vec::new();
         for strip in layout.between(top - view / 2., top + view * 1.5) {
             match &strip.what {
@@ -783,7 +794,8 @@ impl Photos {
                             this.photo_menu(index, id, event.position, window, cx);
                         });
                         let tile = tile(photo, place, being, &self.pictures, on_click, window, cx)
-                            .on_mouse_down(MouseButton::Right, on_menu);
+                            .on_mouse_down(MouseButton::Right, on_menu)
+                            .on_drag(self.dragged(id, &all_chosen), |files, _, _, cx| cx.new(|_| files.clone()));
                         elements.push(tile.into_any_element());
                     }
                 }

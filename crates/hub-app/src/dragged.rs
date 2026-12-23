@@ -1,0 +1,94 @@
+//! Things that people drag from one place in the app to another, also between windows.
+
+use std::{path::PathBuf, sync::Arc};
+
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, FontWeight, SharedString, Task, Window, div, px};
+use hub_client::Error;
+use hub_ui::{ActiveStyle, Icon, StyledText};
+use uuid::Uuid;
+
+use crate::{Account, online};
+
+/// Files, folders and photos on their way to another place, by their ids on the hub.
+#[derive(Clone)]
+pub struct DraggedFiles {
+    pub ids: Arc<[Uuid]>,
+    icon: Icon,
+    name: SharedString,
+}
+
+impl DraggedFiles {
+    /// `name` is what stands next to the pointer.
+    pub fn new(ids: impl Into<Arc<[Uuid]>>, icon: Icon, name: impl Into<SharedString>) -> Self {
+        Self { ids: ids.into(), icon, name: name.into() }
+    }
+
+    /// Brings them to this computer, for a place that can only take them from there, such as a chat, where they are
+    /// locked with other keys. Folders stay behind.
+    pub fn bring(&self, cx: &App) -> Task<Result<Vec<PathBuf>, Error>> {
+        let (session, ids) = (Account::session(cx), self.ids.clone());
+        let answer = online(cx, async move {
+            let mut paths = Vec::new();
+            for &id in ids.iter() {
+                let file = session.details(id).await?.file;
+                if file.kind == hub_client::protocol::FileKind::Folder {
+                    continue;
+                }
+                let folder = folder().join(id.to_string());
+                tokio::fs::create_dir_all(&folder).await.map_err(|_| Error::Protocol)?;
+                let path = folder.join(crate::open::safe_name(&file.name));
+                session.download(id, &path).await?;
+                paths.push(path);
+            }
+            Ok(paths)
+        });
+        cx.spawn(async move |_| answer.await)
+    }
+}
+
+fn folder() -> PathBuf {
+    std::env::temp_dir().join("PrivateHomeHub").join("dragged")
+}
+
+/// What was brought to this computer is of no use any more once somebody leaves, and nobody else should find it.
+pub(crate) fn clean() {
+    let _ = std::fs::remove_dir_all(folder());
+}
+
+impl Render for DraggedFiles {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let count = self.ids.len();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(34.))
+            .max_w(px(260.))
+            .px(px(12.))
+            .rounded(style.metrics.control_radius)
+            .bg(c.flyout)
+            .border_1()
+            .border_color(c.control_border)
+            .shadow_md()
+            .font_family(style.text_font.clone())
+            .text_body(&style)
+            .child(self.icon.size(px(16.)).flex_none().text_color(c.text_secondary))
+            .child(div().truncate().child(self.name.clone()))
+            .when(count > 1, |this| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .px(px(6.))
+                        .rounded_full()
+                        .bg(c.accent)
+                        .text_color(c.on_accent)
+                        .text_caption(&style)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(count.to_string()),
+                )
+            })
+    }
+}

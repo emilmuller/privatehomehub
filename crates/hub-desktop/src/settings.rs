@@ -2,12 +2,12 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, Context, Pixels, Window, div, px};
-use hub_app::Section;
-use hub_ui::{ActiveStyle, Platform, StyledText, motion::Rise, set_rail, side_item};
+use hub_app::{Section, now_showing};
+use hub_ui::{ActiveStyle, Icon, Platform, StyledText, motion::Rise, page_bounds, side_item, window_menu_button};
 
-use crate::shell::SECTIONS;
+use crate::sections::{SECTIONS, SETTINGS};
 
-const LIST: Pixels = px(212.);
+pub const LIST: Pixels = px(212.);
 
 pub struct Settings {
     section: &'static Section,
@@ -17,7 +17,6 @@ pub struct Settings {
 
 impl Settings {
     pub fn new(section: Option<&'static Section>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        set_rail(LIST, window, cx);
         let first = || SECTIONS.iter().find(|section| section.setting && section.is_for_me(cx));
         let section = section.or_else(first).expect("everybody has something to set");
         Self { section, page: (section.open)(window, cx), visit: 0 }
@@ -27,6 +26,7 @@ impl Settings {
         if section.id != self.section.id {
             (self.section, self.page) = (section, (section.open)(window, cx));
             self.visit += 1;
+            now_showing(format!("{SETTINGS}:{}", section.id), "Settings", Icon::Settings, window, cx);
             cx.notify();
         }
     }
@@ -39,11 +39,12 @@ impl Settings {
 }
 
 impl Render for Settings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
         let known: Vec<_> = SECTIONS.iter().filter(|section| section.setting && section.is_for_me(cx)).collect();
         let lines: Vec<_> = known.into_iter().map(|section| self.line(section, cx)).collect();
+        let menu = window_menu_button(window, cx).filter(|_| page_bounds(window, cx).top() == px(0.));
         let mac = style.platform == Platform::MacOs;
         div()
             .flex()
@@ -66,8 +67,10 @@ impl Render for Settings {
                             .flex_none()
                             .items_center()
                             .h(style.metrics.title_bar_height)
-                            .px(px(18.))
+                            .gap(px(6.))
+                            .px(px(9.))
                             .child(hub_ui::drag_area())
+                            .children(menu)
                             .when(!mac, |this| this.child(div().relative().text_subtitle(&style).child("Settings"))),
                     )
                     .child(div().flex().flex_col().gap(px(2.)).px(px(8.)).pt(px(4.)).children(lines)),

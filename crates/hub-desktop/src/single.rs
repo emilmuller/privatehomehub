@@ -3,15 +3,17 @@
 use std::{
     io::{self, Read, Write},
     thread,
+    time::Duration,
 };
 
 use gpui_kit::App;
 use interprocess::local_socket::{ListenerOptions, Name, Stream, prelude::*};
 use tokio::sync::mpsc;
 
-use crate::desk;
+use crate::{commands, desk};
 
 const SHOW: u8 = b'o';
+const QUIT: u8 = b'q';
 
 /// The way for others to reach this one.
 pub struct Only(Option<LocalSocketListener>);
@@ -41,6 +43,28 @@ pub fn only() -> Option<Only> {
     }
 }
 
+/// Closes the app that runs, if there is one, and waits until it is gone. For an update, which cannot replace a program
+/// that is in use.
+pub fn quit_other() {
+    let ask = || -> io::Result<()> {
+        let mut other = Stream::connect(name()?)?;
+        other.write_all(&[QUIT])?;
+        // It never answers. What ends the wait is that it is no longer there.
+        let _ = other.read(&mut [0]);
+        Ok(())
+    };
+    if ask().is_err() {
+        return;
+    }
+    // It still puts things away after that.
+    for _ in 0..50 {
+        if name().and_then(Stream::connect).is_err() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
 impl Only {
     pub fn listen(self, cx: &mut App) {
         let Some(listener) = self.0 else { return };
@@ -48,15 +72,26 @@ impl Only {
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut asked = [0];
-                let is_show = stream.is_ok_and(|mut stream| stream.read_exact(&mut asked).is_ok() && asked[0] == SHOW);
-                if is_show && say.send(()).is_err() {
+                let Ok(mut stream) = stream else { continue };
+                if stream.read_exact(&mut asked).is_err() {
+                    continue;
+                }
+                if say.send(asked[0]).is_err() {
                     return;
+                }
+                // Stays open until this program ends, which is what the other one waits for.
+                if asked[0] == QUIT {
+                    std::mem::forget(stream);
                 }
             }
         });
         cx.spawn(async move |cx| {
-            while said.recv().await.is_some() {
-                cx.update(desk::show);
+            while let Some(asked) = said.recv().await {
+                match asked {
+                    SHOW => cx.update(desk::show_home),
+                    QUIT => cx.update(commands::quit),
+                    _ => {}
+                }
             }
         })
         .detach();

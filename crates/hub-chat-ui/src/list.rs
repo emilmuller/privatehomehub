@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, HighlightStyle, MouseButton, MouseDownEvent, Pixels, Point,
     SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, Hit, Loaded, failure, go_to_and, online, own_window, show_window};
+use hub_app::{Account, Hit, Loaded, failure, go_to_and, online, own_window, show};
 use hub_client::protocol::ai::{Conversation, ConversationChange, ConversationKind, ConversationState, Found};
 use hub_ui::{
     ActiveStyle, Button, Edge, Field, Icon, Light, Picked, StyledText, Sure, open_menu, side, side_title, side_width,
@@ -21,7 +21,7 @@ use crate::{
     ASSISTANT,
     mind::{Mind, Wish},
     motion::smooth,
-    page::{Assistant, window_of},
+    page::{Assistant, thing_of, window_of},
 };
 
 const LIST_WIDTH: f32 = 256.;
@@ -491,8 +491,8 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     let words: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
     let show = |id: Uuid, entry: Option<Uuid>| -> Rc<dyn Fn(&mut Window, &mut App)> {
         Rc::new(move |_, cx| {
-            if let Some(window) = own_window(&window_of(id), cx).filter(|_| entry.is_none()) {
-                return show_window(window, cx);
+            if own_window(&window_of(id), cx).is_some() && entry.is_none() {
+                return show(thing_of(id, "".into()), cx);
             }
             let show = move |window: &mut Window, cx: &mut App| {
                 Assistant::of(window, cx).update(cx, |this, cx| match entry {

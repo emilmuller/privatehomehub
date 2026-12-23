@@ -8,7 +8,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, linear_color_stop,
     linear_gradient, px,
 };
-use hub_app::{Account, Loaded, OwnWindow, failure, follow, keep, keep_in, online, open_window};
+use hub_app::{Account, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, show};
 use hub_client::protocol::{
     Role,
     ai::{
@@ -90,11 +90,18 @@ impl Assistant {
 
     fn shown(only: Option<Uuid>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let listening = Self::listening(cx);
-        keep_in(window, cx, |_, cx| {
+        keep_in(window, cx, |window, cx| {
             let mut this = Self::new(false, only, cx);
             this.subscriptions.push(cx.subscribe(&listening, |this, _, event, cx| this.apply(event.clone(), cx)));
             if let Some(only) = only {
                 this.show(only, cx);
+                // The AI names a conversation once it knows what it is about.
+                cx.observe_in(&listening, window, move |_, listening, window, cx| {
+                    if let Some(title) = listening.read(cx).title_of(only) {
+                        now_showing(window_of(only), title, ASSISTANT.icon, window, cx);
+                    }
+                })
+                .detach();
             }
             this
         })
@@ -283,9 +290,12 @@ impl Assistant {
 
     /// Gives a conversation a window of its own.
     pub(crate) fn open_apart(&self, id: Uuid, cx: &mut Context<Self>) {
-        let all = self.conversations.ready().map(Vec::as_slice).unwrap_or_default();
-        let title = all.iter().find(|one| one.id == id).map(|one| one.title.clone()).unwrap_or_default();
-        cx.defer(move |cx| open_apart(id, title.into(), cx));
+        show(thing_of(id, self.title_of(id).unwrap_or_default()), cx);
+    }
+
+    fn title_of(&self, id: Uuid) -> Option<SharedString> {
+        let conversation = self.conversations.ready()?.iter().find(|one| one.id == id)?;
+        Some(conversation.title.clone().into()).filter(|title: &SharedString| !title.is_empty())
     }
 
     /// Which AI answers here.
@@ -594,17 +604,16 @@ pub(crate) fn window_of(conversation: Uuid) -> SharedString {
     format!("{}:{conversation}", ASSISTANT.id).into()
 }
 
-fn open_apart(conversation: Uuid, title: SharedString, cx: &mut App) {
-    let title = if title.is_empty() { ASSISTANT.name.into() } else { title };
-    open_window(
-        OwnWindow::new(window_of(conversation), title, 680., 760.),
-        move |window, cx| Assistant::shown(Some(conversation), window, cx),
-        cx,
-    );
+/// One conversation, for a window or a tab.
+pub fn thing(conversation: &str, cx: &mut App) -> Option<Thing> {
+    let id = conversation.parse().ok()?;
+    let title = Assistant::listening(cx).read(cx).title_of(id);
+    Some(thing_of(id, title.unwrap_or_default()))
 }
 
-pub fn reopen(conversation: &str, cx: &mut App) {
-    if let Ok(conversation) = conversation.parse() {
-        open_apart(conversation, "".into(), cx);
-    }
+pub(crate) fn thing_of(conversation: Uuid, title: SharedString) -> Thing {
+    let title = if title.is_empty() { ASSISTANT.name.into() } else { title };
+    Thing::new(window_of(conversation), title, ASSISTANT.icon, (680., 760.), move |window, cx| {
+        Assistant::shown(Some(conversation), window, cx)
+    })
 }

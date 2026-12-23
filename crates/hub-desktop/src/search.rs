@@ -9,7 +9,7 @@ use gpui_kit::{
     MouseButton, Pixels, Role, ScrollHandle, SharedString, Subscription, Task, Window, WindowBackgroundAppearance,
     WindowBounds, WindowKind, WindowOptions, actions, div, point, px, size,
 };
-use hub_app::{Account, Hit, go_to_and};
+use hub_app::{Account, Hit, bring_back, gather, go_to_and, open_window_set, show_twice, window_sets};
 use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_glass,
@@ -17,7 +17,7 @@ use hub_ui::{
     remove_system_shadow, see_through,
 };
 
-use crate::{commands::keys, desk, shell::SECTIONS};
+use crate::{commands::keys, desk, sections::SECTIONS, window_menu};
 
 actions!(finder, [Up, Down, Take, Leave]);
 
@@ -52,7 +52,7 @@ pub fn open(cx: &mut App) {
         return;
     }
     if !Account::is_in(cx) {
-        return desk::show(cx);
+        return desk::show_home(cx);
     }
     let from = cx.active_window();
     // The window in front may be the one that asks.
@@ -231,7 +231,6 @@ impl Finder {
         let (from, here) = (self.from, window.window_handle());
         Self::close(window, cx);
         cx.defer(move |cx| {
-            desk::asked_from(from, cx);
             // Without another window, this one is still there for a moment.
             let there = from.is_some_and(|from| from.update(cx, |_, window, cx| (hit.open)(window, cx)).is_ok());
             if !there {
@@ -289,19 +288,11 @@ fn known(cx: &mut App) -> Vec<Hit> {
     };
     let mine = || SECTIONS.iter().filter(|section| section.is_for_me(cx));
     let mut known = Vec::new();
-    for (index, section) in mine().filter(|section| !section.setting).enumerate() {
-        let note = if index < 9 {
-            ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9"][index]
-        } else {
-            ""
-        };
+    known.push(hit(Icon::Home, "Home".into(), keys("Ctrl+1").into(), Rc::new(|_, cx| desk::show_home(cx))));
+    for (number, section) in (2..).zip(mine().filter(|section| !section.setting)) {
+        let note = if number <= 9 { keys(&format!("Ctrl+{number}")) } else { String::new() };
         let id = section.id;
-        known.push(hit(
-            section.icon,
-            section.name.into(),
-            keys(note).into(),
-            Rc::new(move |_, cx| hub_app::go_to(id, cx)),
-        ));
+        known.push(hit(section.icon, section.name.into(), note.into(), Rc::new(move |_, cx| hub_app::go_to(id, cx))));
     }
     for section in mine() {
         if let Some(create) = section.create {
@@ -323,14 +314,19 @@ fn known(cx: &mut App) -> Vec<Hit> {
         let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(section.id, cx);
         known.push(hit(section.icon, section.name.into(), "Settings".into(), Rc::new(go)));
     }
-    let new = |_: &mut Window, cx: &mut App| desk::open_main(None, None, cx);
-    known.push(hit(Icon::Window, "New window".into(), keys("Ctrl+Shift+N").into(), Rc::new(new)));
-    let apart = |window: &mut Window, cx: &mut App| {
-        if let Some(place) = desk::place_in(window, cx) {
-            desk::open_apart(place, None, cx);
-        }
+    for name in window_sets(cx) {
+        let title = format!("Open “{name}”").into();
+        let open = Rc::new(move |_: &mut Window, cx: &mut App| open_window_set(&name, cx));
+        known.push(hit(Icon::Named("window-set"), title, "Windows you remembered".into(), open));
+    }
+    let mut command = |icon, title: &'static str, shortcut: &str, open: fn(&mut Window, &mut App)| {
+        known.push(hit(icon, title.into(), keys(shortcut).into(), Rc::new(open)));
     };
-    known.push(hit(Icon::Apart, "Move this to its own window".into(), keys("Ctrl+Shift+D").into(), Rc::new(apart)));
+    command(Icon::Window, "Show this twice, side by side", "Ctrl+Shift+N", show_twice);
+    command(Icon::Undo, "Bring back what was closed", "Ctrl+Shift+T", |_, cx| bring_back(cx));
+    command(Icon::Panel, "Put all windows in this one, as tabs", "", gather);
+    command(Icon::Named("window-set"), "Remember these windows", "", window_menu::remember);
+    command(Icon::Named("keyboard"), "Shortcuts", "Ctrl+/", crate::shortcuts::show);
     known
 }
 

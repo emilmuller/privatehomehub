@@ -9,19 +9,20 @@ use gpui_kit::{
     MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Window, anchored, black, deferred, div, hsla,
     linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
-use hub_app::{Account, Loaded, OwnWindow, failure, on_change, online, open_window, words};
+use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change, online, show, words};
 use hub_client::{
     Error, Session,
     protocol::{Album, Comment, Face, FileDetails, NewTag, Person, PreviewSize, Space, Tag, WallPhoto},
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Field, Icon, Kind, Picked, Platform, StyledText, TitleBar, details_row, menu_at,
-    progress_ring_on,
+    page_bounds, progress_ring_on, window_menu_button,
 };
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 use crate::{
+    PHOTOS,
     cover::{between, filling, follow, photo},
     files::as_photo,
     motion::{Glide, Rise, mix, spring},
@@ -85,6 +86,8 @@ pub struct Viewer {
     /// A face somebody clicked, and where.
     asked: Option<(Spot, Point<Pixels>)>,
     trouble: Option<SharedString>,
+    /// Where the page is in the window. All places here are counted from there.
+    origin: Point<Pixels>,
     pictures: Entity<Pictures>,
     focus: FocusHandle,
 }
@@ -116,7 +119,7 @@ impl Viewer {
             details: Loaded::Loading,
             stale: false,
             opening: Rise::now(300),
-            from,
+            from: from.map(|from| from - page_bounds(window, cx).origin),
             closing: None,
             turning: None,
             along: Glide::still(index as f32),
@@ -131,6 +134,7 @@ impl Viewer {
             over: false,
             asked: None,
             trouble: None,
+            origin: page_bounds(window, cx).origin,
             pictures: follow(cx),
             focus,
         };
@@ -141,27 +145,41 @@ impl Viewer {
         this
     }
 
-    /// Shows photos in a window of their own, which stays open while people go on.
-    pub fn apart(photos: Arc<Vec<WallPhoto>>, index: usize, people: Vec<Person>, cx: &mut App) {
-        let Some(photo) = photos.get(index) else { return };
-        let what = OwnWindow::new(format!("photos:{}", photo.id), "Photo", 1000., 740.);
-        let make = move |window: &mut Window, cx: &mut App| {
-            let viewer = cx.new(|cx| Self { alone: true, ..Self::new(photos, index, None, people, window, cx) });
-            window
-                .subscribe(&viewer, cx, |_, event, window, _| {
-                    if matches!(event, ViewerEvent::Closed) {
-                        window.remove_window();
-                    }
-                })
-                .detach();
-            viewer
-        };
-        open_window(what, make, cx);
+    /// Photos in a window or tab of their own, which stay open while people go on.
+    pub fn apart(photos: Arc<Vec<WallPhoto>>, index: usize, people: Vec<Person>) -> Option<Thing> {
+        let photo = photos.get(index)?;
+        let (key, title) = (key_of(photo.id), title_of(photo));
+        Some(Thing::new(key, title, Icon::Photos, APART, move |window, cx| {
+            Self::alone(photos.clone(), index, people.clone(), window, cx)
+        }))
+    }
+
+    fn alone(
+        photos: Arc<Vec<WallPhoto>>,
+        index: usize,
+        people: Vec<Person>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let viewer = cx.new(|cx| Self { alone: true, ..Self::new(photos, index, None, people, window, cx) });
+        window
+            .subscribe(&viewer, cx, |viewer, event, window, cx| match event {
+                ViewerEvent::Closed => close_tab(window, cx),
+                ViewerEvent::Turned(photo) => {
+                    let title = title_of(&viewer.read(cx).photos[viewer.read(cx).index]);
+                    now_showing(key_of(*photo), title, Icon::Photos, window, cx);
+                }
+                ViewerEvent::Closing(_) => {}
+            })
+            .detach();
+        viewer
     }
 
     fn go_apart(&mut self, cx: &mut Context<Self>) {
         let (photos, index, people) = (self.photos.clone(), self.index, self.people.clone());
-        cx.defer(move |cx| Self::apart(photos, index, people, cx));
+        if let Some(thing) = Self::apart(photos, index, people) {
+            show(thing, cx);
+        }
         self.close(cx);
     }
 
@@ -171,7 +189,7 @@ impl Viewer {
 
     /// Where to go back to. Without a place it fades away.
     pub fn land_on(&mut self, place: Option<Bounds<Pixels>>) {
-        self.from = place;
+        self.from = place.map(|place| place - self.origin);
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -272,7 +290,7 @@ impl Viewer {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
                     cx.stop_propagation();
-                    this.asked = Some((spot.clone(), event.position()));
+                    this.asked = Some((spot.clone(), event.position() - this.origin));
                     cx.notify();
                 }))
                 .child(
@@ -339,6 +357,7 @@ impl Viewer {
         Some(menu_at(
             place,
             &options,
+            None,
             move |index, _, cx| {
                 let deed = deeds[index].clone();
                 let _ = this.update(cx, |this, cx| {
@@ -599,7 +618,7 @@ impl Viewer {
             .into_any_element()
     }
 
-    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let photo = &self.photos[self.index];
         let taken = photo.taken_at.to_zoned_datetime(TimeZone::system());
@@ -629,6 +648,7 @@ impl Viewer {
             })
             .when(hearts > 0, |this| this.child(div().text_body(&style).text_color(white()).child(hearts.to_string())));
         let mac = style.platform == Platform::MacOs;
+        let corner = window_menu_button(window, cx).filter(|_| self.alone && self.origin.y <= px(0.));
         let detail = format!("{}, {} of {}", taken.strftime("%H:%M"), self.index + 1, self.photos.len());
         let tools = |this: Div| this.relative().occlude().flex().flex_none().items_center().gap(px(2.));
         div()
@@ -636,8 +656,9 @@ impl Viewer {
             .size_full()
             .items_center()
             .gap(px(8.))
-            .pl(px(if mac { 84. } else { 10. }))
+            .pl(px(if mac && self.origin.y <= px(0.) { 84. } else { 10. }))
             .pr(px(8.))
+            .children(corner.map(|corner| tools(div()).child(corner)))
             .when(!self.alone, |this| {
                 this.child(tools(div()).child(Self::glass_button("close", Icon::Back, "Back", cx, |this, _, cx| {
                     this.close(cx);
@@ -978,21 +999,86 @@ impl Viewer {
     }
 }
 
-/// Opens the window of a photo again after the app was closed.
+/// How large the window of a photo is the first time.
+const APART: (f32, f32) = (1000., 740.);
+
+fn key_of(photo: Uuid) -> SharedString {
+    format!("{}:{photo}", PHOTOS.id).into()
+}
+
+fn title_of(photo: &WallPhoto) -> SharedString {
+    let taken = photo.taken_at.to_zoned_datetime(TimeZone::system());
+    format!("Photo, {}", taken.strftime("%-d %B %Y")).into()
+}
+
+/// One photo, for a window or a tab, when only its id is known.
+pub fn thing(photo: &str, _: &mut App) -> Option<Thing> {
+    let photo: Uuid = photo.parse().ok()?;
+    Some(Thing::new(key_of(photo), "Photo", Icon::Photos, APART, move |window, cx| {
+        cx.new(|cx| Late::new(photo, window, cx))
+    }))
+}
+
+/// Opens a photo of which only the id is known.
 pub fn reopen(photo: &str, cx: &mut App) {
-    let Ok(photo) = photo.parse::<Uuid>() else { return };
-    let session = Account::session(cx);
-    let answer = online(cx, async move { tokio::try_join!(session.details(photo), session.people()) });
-    cx.spawn(async move |cx| {
-        let Ok((details, people)) = answer.await else { return };
-        let people = people.into_iter().map(|person| person.person).collect();
-        cx.update(|cx| {
-            if let Some(photo) = as_photo(&details.file) {
-                Viewer::apart(Arc::new(vec![photo]), 0, people, cx);
-            }
+    if let Some(thing) = thing(photo, cx) {
+        show(thing, cx);
+    }
+}
+
+/// A photo that the hub still has to say something about.
+struct Late {
+    viewer: Option<Entity<Viewer>>,
+    trouble: Option<SharedString>,
+}
+
+impl Late {
+    fn new(photo: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let session = Account::session(cx);
+        let answer = online(cx, async move { tokio::try_join!(session.details(photo), session.people()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            this.update_in(cx, |this, window, cx| {
+                match answer {
+                    Ok((details, people)) => match as_photo(&details.file) {
+                        Some(photo) => {
+                            let people = people.into_iter().map(|person| person.person).collect();
+                            now_showing(key_of(photo.id), title_of(&photo), Icon::Photos, window, cx);
+                            this.viewer = Some(Viewer::alone(Arc::new(vec![photo]), 0, people, window, cx));
+                        }
+                        None => this.trouble = Some("This is not a photo".into()),
+                    },
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+        Self { viewer: None, trouble: None }
+    }
+}
+
+impl Render for Late {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let trouble = self.trouble.clone().map(|trouble| {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_body(&style)
+                .text_color(faint(0.8))
+                .child(trouble)
         });
-    })
-    .detach();
+        match &self.viewer {
+            Some(viewer) => div().size_full().child(viewer.clone()),
+            None => {
+                let bar = TitleBar::new().in_the_dark();
+                div().size_full().flex().flex_col().bg(hsla(0.07, 0.12, 0.05, 1.)).child(bar).children(trouble)
+            }
+        }
+    }
 }
 
 fn faint(opacity: f32) -> Hsla {
@@ -1025,7 +1111,9 @@ impl Render for Viewer {
             None => self.opening.at(window, cx),
         };
         let style = cx.style();
-        let whole = window.viewport_size();
+        let page = page_bounds(window, cx);
+        self.origin = page.origin;
+        let whole = page.size;
         let sheet = self.sheet.at(window, cx);
         let top = style.metrics.title_bar_height;
         let side = px(SHEET * sheet);
@@ -1116,7 +1204,7 @@ impl Render for Viewer {
         let width = (whole.width - side).as_f32() + 20. * sheet;
         let loose = spring("viewer-controls", 1., window, cx) * there;
         deferred(
-            anchored().position(Point::default()).child(
+            anchored().position(page.origin).child(
                 div()
                     .id("viewer")
                     .occlude()
@@ -1149,7 +1237,7 @@ impl Render for Viewer {
                                 if delta != 0. {
                                     this.zoom_by(
                                         (delta / 160.).clamp(-0.4, 0.4).exp(),
-                                        Some(event.position - center),
+                                        Some(event.position - this.origin - center),
                                         cx,
                                     );
                                 }
@@ -1160,7 +1248,7 @@ impl Render for Viewer {
                                     window.focus(&this.focus, cx);
                                     if event.click_count == 2 {
                                         let by = if this.zoom.target() > 1. { 1. / NEAREST } else { 2.5 };
-                                        this.zoom_by(by, Some(event.position - center), cx);
+                                        this.zoom_by(by, Some(event.position - this.origin - center), cx);
                                     } else if this.zoom.target() > 1. {
                                         this.grabbed = Some(event.position - this.moved);
                                         cx.notify();
@@ -1168,7 +1256,7 @@ impl Render for Viewer {
                                 }),
                             )
                             .on_mouse_move(cx.listener(move |this, event: &gpui_kit::MouseMoveEvent, _, cx| {
-                                let over = place.contains(&event.position);
+                                let over = place.contains(&(event.position - this.origin));
                                 if this.over != over {
                                     this.over = over;
                                     cx.notify();
@@ -1212,7 +1300,7 @@ impl Render for Viewer {
                             .left_0()
                             .right_0()
                             .opacity(loose)
-                            .child(TitleBar::new().in_the_dark().child(self.bar(cx))),
+                            .child(TitleBar::new().in_the_dark().child(self.bar(window, cx))),
                     )
                     .child(
                         div()

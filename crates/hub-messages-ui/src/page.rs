@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, Role,
     SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Hit, OwnWindow, go_to_and, keep_in, open_window, own_window, show_window};
+use hub_app::{Hit, Thing, go_to_and, keep_in, now_showing, own_window, show};
 use hub_chat_ui::motion::{quick, smooth};
 use hub_client::messenger::{Body, ChatView, MemberRole};
 use hub_ui::{
@@ -31,6 +31,8 @@ use crate::{
 };
 
 const LIST_WIDTH: f32 = 292.;
+/// With less room than this there is only the list.
+const NARROW: gpui_kit::Pixels = px(600.);
 
 pub struct Messages {
     chats: Entity<Chats>,
@@ -41,6 +43,8 @@ pub struct Messages {
     only: Option<Uuid>,
     search: Entity<InputState>,
     shows_details: bool,
+    /// There is only room for the list, so chats open in windows next to it.
+    is_narrow: bool,
     /// Counts what was opened, so that each one moves into view.
     visit: usize,
     _changes: [Subscription; 2],
@@ -64,11 +68,17 @@ impl Messages {
             only,
             search,
             shows_details: false,
+            is_narrow: page_width(window, cx) < NARROW,
             visit: 0,
             _changes: changes,
         };
         if let Some(only) = only {
             this.show(only, window, cx);
+            // Its name may change, or arrive only now.
+            cx.observe_in(&this.chats.clone(), window, move |_, _, window, cx| {
+                now_showing(window_of(only), title_of(only, cx), Icon::Comment, window, cx);
+            })
+            .detach();
         }
         this
     }
@@ -78,6 +88,9 @@ impl Messages {
     }
 
     fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_narrow && self.only.is_none() {
+            return open_apart(id, cx);
+        }
         let is_open = self.open.as_ref().is_some_and(|open| open.read(cx).id == id);
         let conversation = match self.known.get(&id) {
             Some(known) => {
@@ -116,7 +129,7 @@ impl Messages {
         let words = self.search.read(cx).value().trim().to_lowercase();
         let view = self.chats.read(cx).view().clone();
         let now = ZonedDateTime::now();
-        let selected = self.open.as_ref().map(|open| open.read(cx).id);
+        let selected = self.open.as_ref().filter(|_| !self.is_narrow).map(|open| open.read(cx).id);
         let mut lines: Vec<AnyElement> = Vec::new();
         for chat in &view.chats {
             let found = (!words.is_empty()).then(|| find(chat, &words));
@@ -128,11 +141,15 @@ impl Messages {
         let is_empty = lines.is_empty();
         let new = Button::icon_only("new-chat", Icon::Compose, "New chat")
             .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx)));
+        let title = match self.is_narrow {
+            true => Toolbar::new(MESSAGES.name).bare().right(new).into_any_element(),
+            false => side_title(MESSAGES.name, new, window, cx).into_any_element(),
+        };
         let content = div()
             .size_full()
             .flex()
             .flex_col()
-            .child(side_title("Messages", new, window, cx))
+            .child(title)
             .child(
                 div()
                     .flex_none()
@@ -156,6 +173,9 @@ impl Messages {
                         this.child(div().p(px(16.)).text_center().text_caption(&style).child("Nobody said that"))
                     }),
             );
+        if self.is_narrow {
+            return content.bg(style.colors.side).into_any_element();
+        }
         side("chats-list", Edge::Left, LIST_WIDTH, content, cx).into_any_element()
     }
 
@@ -435,25 +455,31 @@ pub fn window_of(chat: Uuid) -> SharedString {
 
 /// Gives a chat a window of its own.
 pub fn open_apart(chat: Uuid, cx: &mut App) {
-    let chats = Chats::of(cx);
-    let title = chats.read(cx).view().chat(chat).map_or_else(|| MESSAGES.name.into(), |chat| chat.title.clone());
-    open_window(
-        OwnWindow::new(window_of(chat), title, 560., 720.),
-        move |window, cx| keep_in(window, cx, |window, cx| Messages::new(Some(chat), window, cx)),
-        cx,
-    );
+    let thing = thing_of(chat, cx);
+    show(thing, cx);
 }
 
-pub fn reopen(chat: &str, cx: &mut App) {
-    if let Ok(chat) = chat.parse() {
-        open_apart(chat, cx);
-    }
+/// One chat, for a window or a tab.
+pub fn thing(chat: &str, cx: &mut App) -> Option<Thing> {
+    Some(thing_of(chat.parse().ok()?, cx))
+}
+
+fn thing_of(chat: Uuid, cx: &mut App) -> Thing {
+    let title = title_of(chat, cx);
+    Thing::new(window_of(chat), title, Icon::Comment, (560., 720.), move |window, cx| {
+        keep_in(window, cx, |window, cx| Messages::new(Some(chat), window, cx))
+    })
+}
+
+fn title_of(chat: Uuid, cx: &mut App) -> SharedString {
+    let chats = Chats::of(cx);
+    chats.read(cx).view().chat(chat).map_or_else(|| MESSAGES.name.into(), |chat| chat.title.clone().into())
 }
 
 /// Shows a chat from anywhere in the app: in its own window if it has one.
 pub fn show_chat(chat: Uuid, cx: &mut App) {
     match own_window(&window_of(chat), cx) {
-        Some(window) => show_window(window, cx),
+        Some(_) => open_apart(chat, cx),
         None => go_to_and(
             MESSAGES.id,
             move |window, cx| Messages::of(window, cx).update(cx, |page, cx| page.show(chat, window, cx)),
@@ -489,6 +515,10 @@ impl Render for Messages {
         let width = transition("details", if shows { details::WIDTH } else { 0. }, smooth(), window, cx);
         let strength = transition("details-strength", if shows { 1.0_f32 } else { 0. }, quick(), window, cx);
         let shows_list = self.only.is_none() && !view.chats.is_empty();
+        self.is_narrow = page_width(window, cx) < NARROW;
+        if self.is_narrow && shows_list {
+            return div().size_full().child(self.list(window, cx));
+        }
         if let Some(open) = &self.open {
             let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
             let room = page_width(window, cx) - px(list + width);

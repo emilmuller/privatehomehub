@@ -27,7 +27,8 @@ use hub_ui::Icon;
 /// Stays open while people go to other places in the app, so that half a sentence is still there later.
 pub const MESSAGES: Section =
     Section::new("messages", "Messages", Icon::Comment, |window, cx| page::Messages::of(window, cx).into())
-        .reopens(page::reopen)
+        .size(980., 720.)
+        .things(page::thing)
         .finds(page::find_everywhere)
         .creates("New chat", |window, cx| {
             page::Messages::of(window, cx).update(cx, |page, cx| page.start(Vec::new(), window, cx));

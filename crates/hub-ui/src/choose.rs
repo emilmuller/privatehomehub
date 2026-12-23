@@ -189,6 +189,7 @@ pub fn menu(
 pub fn menu_at(
     place: Point<Pixels>,
     options: &[Picked],
+    at: Option<usize>,
     on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
@@ -198,10 +199,12 @@ pub fn menu_at(
     let (on_pick, on_close) = (Rc::new(on_pick), Rc::new(on_close));
     let rows = options.iter().enumerate().map(|(index, option)| {
         let (on_pick, on_close) = (on_pick.clone(), on_close.clone());
-        menu_row(("option", index), option, false, &style).on_click(move |_, window, cx| {
-            on_close(window, cx);
-            on_pick(index, window, cx);
-        })
+        menu_row(("option", index), option, false, &style)
+            .when(at == Some(index), |this| this.bg(style.colors.subtle_hover))
+            .on_click(move |_, window, cx| {
+                on_close(window, cx);
+                on_pick(index, window, cx);
+            })
     });
     let list = div()
         .id("menu-at")
@@ -229,6 +232,8 @@ struct OpenMenu {
     place: Point<Pixels>,
     options: Vec<Picked>,
     on_pick: OnPick,
+    /// The one that somebody went to with the keyboard.
+    at: Option<usize>,
 }
 
 #[derive(Default)]
@@ -245,8 +250,47 @@ pub fn open_menu(
     cx: &mut App,
 ) {
     let id = window.window_handle().window_id();
-    cx.default_global::<OpenMenus>().0.insert(id, OpenMenu { place, options, on_pick: Rc::new(on_pick) });
+    let mut options = options;
+    // There is nothing above the first one to part it from.
+    if let Some(first) = options.first_mut() {
+        first.divided = false;
+    }
+    cx.default_global::<OpenMenus>().0.insert(id, OpenMenu { place, options, on_pick: Rc::new(on_pick), at: None });
     window.refresh();
+}
+
+/// Lets people use an open menu from the keyboard. Nothing else gets the keys until then.
+pub(crate) fn init(cx: &mut App) {
+    cx.intercept_keystrokes(|event, window, cx| {
+        let id = window.window_handle().window_id();
+        let Some(menus) = cx.try_global::<OpenMenus>().filter(|menus| menus.0.contains_key(&id)) else { return };
+        let menu = &menus.0[&id];
+        let (at, count) = (menu.at, menu.options.len());
+        let go = |to: usize, cx: &mut App| {
+            if let Some(menu) = cx.global_mut::<OpenMenus>().0.get_mut(&id) {
+                menu.at = Some(to);
+            }
+        };
+        match event.keystroke.key.as_str() {
+            "down" | "tab" => go(at.map_or(0, |at| (at + 1) % count), cx),
+            "up" => go(at.map_or(count - 1, |at| (at + count - 1) % count), cx),
+            "home" => go(0, cx),
+            "end" => go(count - 1, cx),
+            "escape" => drop(cx.global_mut::<OpenMenus>().0.remove(&id)),
+            "enter" | "space" => {
+                if let Some(at) = at
+                    && let Some(menu) = cx.global_mut::<OpenMenus>().0.remove(&id)
+                {
+                    (menu.on_pick)(at, window, cx);
+                }
+            }
+            // Shift alone, for example, does nothing yet.
+            _ => {}
+        }
+        window.refresh();
+        cx.stop_propagation();
+    })
+    .detach();
 }
 
 /// The menu that is open in this window. Every window of the app has this on top.
@@ -258,7 +302,7 @@ pub fn menu_layer(window: &Window, cx: &App) -> Option<AnyElement> {
         cx.default_global::<OpenMenus>().0.remove(&id);
         window.refresh();
     };
-    Some(menu_at(open.place, &open.options, move |index, window, cx| on_pick(index, window, cx), close, cx))
+    Some(menu_at(open.place, &open.options, open.at, move |index, window, cx| on_pick(index, window, cx), close, cx))
 }
 
 fn options_list(

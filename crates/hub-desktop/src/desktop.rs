@@ -1,36 +1,35 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt, Context, Entity, SharedString, Subscription, Task, Window, div};
-use hub_app::{Account, HomeLocation, frame, online, remember_window};
+use gpui_kit::{Animation, AnimationExt, Context, Entity, Subscription, Task, Window, div};
+use hub_app::{Account, HomeLocation, HubIs, follow_window, frame, online, remember_window};
 use hub_ui::{
     Backdrop, Style,
-    motion::{PAGE, settle},
-    set_rail,
+    motion::{ARRIVE, PAGE, Rise, settle},
+    show_window_menu,
 };
 
 use crate::{
-    desk, look,
+    desk,
+    home::Home,
+    look,
     remember::{self, Person},
-    shell::{Place, Shell},
     welcome::{Arrival, Welcome},
 };
 
-/// A main window. Shows the way in, and after that the hub itself.
+/// The first window. Shows the way in, and after that Home.
 pub struct Desktop {
     backdrop: Entity<Backdrop>,
     stage: Stage,
     /// The way in, for as long as it takes to fade away.
     behind_us: Option<Entity<Welcome>>,
-    /// Where to go once somebody is in.
-    wanted: Option<Place>,
     _subscriptions: Vec<Subscription>,
 }
 
 enum Stage {
     Welcome(Entity<Welcome>),
-    Inside(Entity<Shell>),
+    Inside(Entity<Home>),
 }
 
-/// What the way in and the hub itself tell the window.
+/// What the way in and Home tell the window.
 pub enum Going {
     Inside(Account),
     /// Out of the hub, and next time with the password again.
@@ -42,62 +41,37 @@ pub enum Going {
 }
 
 impl Desktop {
-    /// `name` is under which its place on the screen is remembered, if it is.
-    pub fn new(name: Option<SharedString>, wanted: Option<Place>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::from(Style::follow_system(window, cx));
         subscriptions.push(cx.observe_global::<HomeLocation>(|_, cx| look::save(cx)));
-        subscriptions.push(cx.observe_window_activation(window, |_, window, cx| {
-            if window.is_window_active() {
-                desk::used(window.window_handle().window_id(), cx);
+        subscriptions.push(follow_window(window, cx));
+        subscriptions.push(remember_window(desk::HOME.into(), window, cx));
+        // Without the hub, nobody is home.
+        subscriptions.push(cx.observe_global::<HubIs>(|this, cx| {
+            if matches!(this.stage, Stage::Inside(_)) {
+                let there = *cx.global::<HubIs>() == HubIs::There;
+                this.backdrop.update(cx, |backdrop, cx| backdrop.turn_lights(there, cx));
             }
+            cx.notify();
         }));
-        subscriptions.extend(name.map(|name| remember_window(name, window, cx)));
         let is_in = Account::is_in(cx);
         let backdrop = cx.new(|cx| Backdrop::new(is_in, window, cx));
         let stage = if is_in {
-            Stage::Inside(Self::shell(wanted, &backdrop, window, cx))
+            Stage::Inside(Self::home(window, cx))
         } else {
             let welcome = cx.new(|cx| Welcome::new(Arrival::Start, Task::ready(()), window, cx));
             cx.subscribe_in(&welcome, window, Self::go).detach();
             Stage::Welcome(welcome)
         };
-        Self { backdrop, stage, behind_us: None, wanted, _subscriptions: subscriptions }
+        Self { backdrop, stage, behind_us: None, _subscriptions: subscriptions }
     }
 
-    fn shell(
-        place: Option<Place>,
-        backdrop: &Entity<Backdrop>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<Shell> {
-        let place = place.unwrap_or_else(desk::first_place);
-        let shell = cx.new(|cx| Shell::new(place, backdrop.clone(), window, cx));
-        cx.subscribe_in(&shell, window, Self::go).detach();
-        shell
-    }
-
-    /// What it shows, unless nobody is in.
-    pub fn place(&self, cx: &gpui_kit::App) -> Option<Place> {
-        match &self.stage {
-            Stage::Inside(shell) => Some(shell.read(cx).place()),
-            Stage::Welcome(_) => None,
-        }
-    }
-
-    pub fn open(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        match &self.stage {
-            Stage::Inside(shell) => shell.update(cx, |shell, cx| shell.open(place, window, cx)),
-            Stage::Welcome(_) => self.wanted = Some(place),
-        }
-    }
-
-    pub fn turn(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Stage::Inside(shell) = &self.stage {
-            shell.update(cx, |shell, cx| match forward {
-                true => shell.go_forward(window, cx),
-                false => shell.go_back(window, cx),
-            });
-        }
+    fn home(window: &mut Window, cx: &mut Context<Self>) -> Entity<Home> {
+        show_window_menu(window, cx);
+        window.set_window_title(&cx.global::<Account>().me.hub.name.clone());
+        let home = cx.new(|cx| Home::new(window, cx));
+        cx.subscribe_in(&home, window, Self::go).detach();
+        home
     }
 
     fn go<V: 'static>(&mut self, _: &Entity<V>, going: &Going, window: &mut Window, cx: &mut Context<Self>) {
@@ -105,10 +79,10 @@ impl Desktop {
             Going::Inside(account) => {
                 account.clone().enter(cx);
                 desk::come_in(cx);
-                let shell = Self::shell(self.wanted.take(), &self.backdrop, window, cx);
+                let home = Self::home(window, cx);
                 // Somebody is home.
                 self.backdrop.update(cx, |backdrop, cx| backdrop.turn_lights(true, cx));
-                if let Stage::Welcome(welcome) = std::mem::replace(&mut self.stage, Stage::Inside(shell)) {
+                if let Stage::Welcome(welcome) = std::mem::replace(&mut self.stage, Stage::Inside(home)) {
                     self.behind_us = Some(welcome);
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(PAGE).await;
@@ -157,14 +131,12 @@ impl Desktop {
 
     /// Back to the door. `ready` is done when whoever leaves has put their things away.
     pub fn to_the_door(&mut self, arrival: Arrival, ready: Task<()>, window: &mut Window, cx: &mut Context<Self>) {
-        set_rail(gpui_kit::px(0.), window, cx);
         window.set_window_title(crate::NAME);
         let welcome = cx.new(|cx| Welcome::new(arrival, ready, window, cx));
         cx.subscribe_in(&welcome, window, Self::go).detach();
         self.stage = Stage::Welcome(welcome);
         self.backdrop.update(cx, |backdrop, cx| {
             backdrop.turn_lights(false, cx);
-            backdrop.focus(true, cx);
         });
         cx.notify();
     }
@@ -185,7 +157,9 @@ impl Render for Desktop {
             .child(self.backdrop.clone())
             .child(div().absolute().inset_0().map(|this| match &self.stage {
                 Stage::Welcome(welcome) => this.child(welcome.clone()),
-                Stage::Inside(shell) => this.child(shell.clone()),
+                Stage::Inside(home) => {
+                    this.child(div().size_full().child(home.clone()).rise_for(ARRIVE, 0., "inside", 0))
+                }
             }))
             .children(fading);
         frame(content, window, cx)

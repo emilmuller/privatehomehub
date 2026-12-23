@@ -9,31 +9,100 @@ use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, CursorStyle, Div, DragMoveEvent, ElementId, Empty, FontWeight, Global, MouseButton,
-    Pixels, Role, SharedString, Stateful, Window, WindowControlArea, WindowId, div, px,
+    AnyElement, App, Bounds, Context, CursorStyle, Div, DragMoveEvent, ElementId, Empty, FontWeight, Global,
+    MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, WindowControlArea, WindowId, div, point, px,
+    size,
 };
 
-use crate::{ActiveStyle, Icon, Platform, StyledText, window::window_buttons};
+use crate::{ActiveStyle, Icon, Platform, StyledText, logo, window::window_buttons};
 
-/// What the strip of icons takes away on the left of each window that has one.
-#[derive(Default)]
-struct Rails(HashMap<WindowId, Pixels>);
-
-impl Global for Rails {}
-
-/// Says that a window has a strip of icons on its left.
-pub fn set_rail(width: Pixels, window: &Window, cx: &mut App) {
-    cx.default_global::<Rails>().0.insert(window.window_handle().window_id(), width);
+/// What a window has around its page.
+#[derive(Default, Clone, Copy)]
+struct Around {
+    /// How high the row of tabs is. It is the title bar then, with the buttons of the window.
+    strip: Pixels,
+    /// What a list on the left takes that stays while pages change.
+    rail: Pixels,
+    has_menu: bool,
 }
 
-pub fn rail(window: &Window, cx: &App) -> Pixels {
+#[derive(Default)]
+struct Windows(HashMap<WindowId, Around>);
+
+impl Global for Windows {}
+
+fn around(window: &Window, cx: &App) -> Around {
     let id = window.window_handle().window_id();
-    cx.try_global::<Rails>().and_then(|rails| rails.0.get(&id).copied()).unwrap_or_default()
+    cx.try_global::<Windows>().and_then(|windows| windows.0.get(&id).copied()).unwrap_or_default()
+}
+
+fn change_around(window: &Window, cx: &mut App, change: impl FnOnce(&mut Around)) {
+    change(cx.default_global::<Windows>().0.entry(window.window_handle().window_id()).or_default());
+}
+
+/// Says that a window has a row of tabs at the top, or none with a height of 0.
+pub fn set_strip(height: Pixels, window: &Window, cx: &mut App) {
+    change_around(window, cx, |around| around.strip = height);
+}
+
+/// Says that the page in a window has a list on its left that is not part of it.
+pub fn set_rail(width: Pixels, window: &Window, cx: &mut App) {
+    change_around(window, cx, |around| around.rail = width);
+}
+
+/// Forgets a window that is closed.
+pub fn forget_window(window: WindowId, cx: &mut App) {
+    cx.default_global::<Windows>().0.remove(&window);
+}
+
+/// What the button in the corner of the windows does. The app sets it.
+pub struct WindowMenu(pub fn(Point<Pixels>, &mut Window, &mut App));
+
+impl Global for WindowMenu {}
+
+/// Gives a window the button with the menu of the app.
+pub fn show_window_menu(window: &Window, cx: &mut App) {
+    change_around(window, cx, |around| around.has_menu = true);
+}
+
+/// The button with the menu of the app, for the corner of a window that has one.
+pub fn window_menu_button(window: &Window, cx: &App) -> Option<AnyElement> {
+    let menu = cx.try_global::<WindowMenu>().filter(|_| around(window, cx).has_menu)?.0;
+    let style = cx.style();
+    let c = &style.colors;
+    let button = div()
+        .id("window-menu")
+        .role(Role::Button)
+        .aria_label("Menu")
+        .occlude()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(30.))
+        .rounded(style.metrics.control_radius)
+        .hover(|this| this.bg(c.subtle_hover))
+        .active(|this| this.bg(c.subtle_pressed))
+        .on_click(move |event, window, cx| menu(event.position() + point(px(-12.), px(16.)), window, cx))
+        .child(logo(px(20.)));
+    Some(button.into_any_element())
+}
+
+/// Whether the page is right under the edge of the window, and so has its buttons.
+pub(crate) fn is_at_top(window: &Window, cx: &App) -> bool {
+    around(window, cx).strip <= px(0.)
 }
 
 /// The room that a page has from left to right.
 pub fn page_width(window: &Window, cx: &App) -> Pixels {
-    window.viewport_size().width - rail(window, cx)
+    window.viewport_size().width - around(window, cx).rail
+}
+
+/// Where the page is in its window.
+pub fn page_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
+    let Around { strip, rail, .. } = around(window, cx);
+    let whole = window.viewport_size();
+    Bounds { origin: point(rail, strip), size: size(whole.width - rail, whole.height - strip) }
 }
 
 /// The top of a page. It moves the window, and has the tools of the page and the buttons of the window in it.
@@ -96,6 +165,8 @@ impl RenderOnce for Toolbar {
         let c = &style.colors;
         let active = window.is_window_active();
         let edge = if self.inner { px(16.) } else { edge(window, cx) };
+        let at_top = is_at_top(window, cx);
+        let menu = window_menu_button(window, cx).filter(|_| at_top && !self.inner);
         // Tools are not for moving the window. Without this Windows would take every click on them for that.
         let tools = |tools: Vec<AnyElement>| tools.into_iter().map(|tool| div().flex_none().occlude().child(tool));
         div()
@@ -117,6 +188,7 @@ impl RenderOnce for Toolbar {
                     .gap(px(6.))
                     .pl(edge)
                     .pr(px(8.))
+                    .children(menu)
                     .children(self.lead)
                     .child(
                         div()
@@ -145,7 +217,7 @@ impl RenderOnce for Toolbar {
                     .child(div().flex_1())
                     .children(tools(self.right)),
             )
-            .when(style.platform != Platform::MacOs, |this| this.child(window_buttons(&style, window)))
+            .when(at_top && style.platform != Platform::MacOs, |this| this.child(window_buttons(&style, window)))
     }
 }
 
@@ -202,10 +274,13 @@ pub fn side_heading(words: impl Into<SharedString>, cx: &App) -> Div {
 
 /// How far from the left the title bar can begin to say something.
 fn edge(window: &Window, cx: &App) -> Pixels {
-    // The traffic lights of macOS stand over the strip of icons, and a bit further.
-    match (cx.style().platform, rail(window, cx) > px(0.)) {
-        (Platform::MacOs, true) => px(30.),
-        (Platform::MacOs, false) => px(84.),
+    let around = around(window, cx);
+    let at_top = around.strip <= px(0.);
+    match cx.style().platform {
+        // The traffic lights of macOS stand here.
+        Platform::MacOs if at_top && around.rail <= px(0.) => px(84.),
+        // The button in the corner has room of its own around it.
+        _ if at_top && around.has_menu && around.rail <= px(0.) => px(9.),
         _ => px(16.),
     }
 }
@@ -213,16 +288,19 @@ fn edge(window: &Window, cx: &App) -> Pixels {
 /// The top of a list that reaches up to the top of the window. It moves the window like the rest of the title bar.
 pub fn side_title(title: impl Into<SharedString>, tools: impl IntoElement, window: &Window, cx: &App) -> Div {
     let style = cx.style();
+    let menu = window_menu_button(window, cx).filter(|_| is_at_top(window, cx));
     div()
         .relative()
         .flex()
         .flex_none()
         .items_center()
+        .gap(px(6.))
         .w_full()
         .h(style.metrics.title_bar_height)
         .pl(edge(window, cx))
         .pr(px(8.))
         .child(drag_area())
+        .children(menu)
         .child(div().relative().flex_1().min_w_0().truncate().text_subtitle(&style).child(title.into()))
         .child(div().relative().flex_none().occlude().child(tools))
 }

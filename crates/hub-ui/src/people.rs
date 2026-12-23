@@ -303,8 +303,7 @@ impl RenderOnce for Profile {
             .flex()
             .items_center()
             .justify_center()
-            .w_full()
-            .h(px(48.))
+            .size(px(36.))
             .rounded(radius)
             .track_focus(&focus.handle)
             .on_hover(move |over, _, cx| {
@@ -313,7 +312,7 @@ impl RenderOnce for Profile {
                     cx.notify();
                 });
             })
-            .child(Avatar::new(self.name.clone()).size(px(30.)))
+            .child(Avatar::new(self.name.clone()).size(px(26.)))
             .children(focus.ring(radius, &style))
             .warm(&self.id, lit, move |this, light| this.bg(blend(transparent_black(), over, light)))
     }

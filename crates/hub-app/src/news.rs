@@ -80,6 +80,7 @@ impl Account {
         TheFacts::forget(cx);
         let_go(cx);
         hush(cx);
+        crate::dragged::clean();
     }
 }
 

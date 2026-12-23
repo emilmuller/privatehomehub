@@ -1,20 +1,36 @@
 //! What works everywhere in the app, from the keyboard and from menus.
 
-use gpui_kit::{Action, AnyWindowHandle, App, KeyBinding, Window, actions};
-use hub_app::{Account, save_windows, shown_in};
+use gpui_kit::{Action, App, KeyBinding, Window, actions};
+use hub_app::{
+    Account, bring_back, close_tab, new_tab, next_tab, save_windows, show, show_twice, stay_on_top, tab_to_window,
+};
 use serde::Deserialize;
 
-use crate::{
-    desk, search,
-    shell::{Place, places},
-};
+use crate::{desk, search, sections::places, shortcuts};
 
 actions!(
     app,
-    [NewMainWindow, Search, OpenSettings, CloseWindow, OpenApart, GoBack, GoForward, Create, FullScreen, Quit, ShowApp]
+    [
+        Search,
+        OpenSettings,
+        ShowShortcuts,
+        ShowHome,
+        NewTab,
+        CloseTab,
+        CloseWindow,
+        NextTab,
+        TabBefore,
+        BringBack,
+        ShowTwice,
+        TabToWindow,
+        StayOnTop,
+        Create,
+        FullScreen,
+        Quit
+    ]
 );
 
-/// Goes to the place with this number in the strip.
+/// Opens the thing with this number on Home. The first one is Home itself.
 #[derive(Clone, PartialEq, Deserialize, Action)]
 #[action(namespace = app, no_json)]
 pub struct Go(pub usize);
@@ -26,7 +42,7 @@ macro_rules! main_key {
     };
 }
 
-/// The keys for the places in the strip, from the top.
+/// The keys for the things on Home, in their order.
 const PLACES: [&str; 9] = [
     main_key!("1"),
     main_key!("2"),
@@ -40,7 +56,7 @@ const PLACES: [&str; 9] = [
 ];
 
 /// How this system writes a shortcut.
-pub fn keys(windows: &'static str) -> String {
+pub fn keys(windows: &str) -> String {
     if cfg!(target_os = "macos") {
         windows.replace("Ctrl+", "⌘").replace("Shift+", "⇧").replace("Alt+", "⌥")
     } else {
@@ -50,42 +66,43 @@ pub fn keys(windows: &'static str) -> String {
 
 pub fn init(cx: &mut App) {
     let mut bindings = vec![
-        KeyBinding::new(main_key!("shift-n"), NewMainWindow, None),
         KeyBinding::new(main_key!("k"), Search, None),
         KeyBinding::new(main_key!(","), OpenSettings, None),
-        KeyBinding::new(main_key!("w"), CloseWindow, None),
-        KeyBinding::new(main_key!("shift-d"), OpenApart, None),
-        KeyBinding::new("alt-left", GoBack, None),
-        KeyBinding::new("alt-right", GoForward, None),
+        KeyBinding::new(main_key!("/"), ShowShortcuts, None),
+        KeyBinding::new("f1", ShowShortcuts, None),
+        KeyBinding::new(main_key!("t"), NewTab, None),
+        KeyBinding::new(main_key!("w"), CloseTab, None),
+        KeyBinding::new(main_key!("shift-w"), CloseWindow, None),
+        KeyBinding::new("ctrl-tab", NextTab, None),
+        KeyBinding::new("ctrl-shift-tab", TabBefore, None),
+        KeyBinding::new(main_key!("shift-t"), BringBack, None),
+        KeyBinding::new(main_key!("shift-n"), ShowTwice, None),
+        KeyBinding::new(main_key!("shift-d"), TabToWindow, None),
+        KeyBinding::new(main_key!("shift-p"), StayOnTop, None),
         KeyBinding::new(main_key!("n"), Create, None),
         KeyBinding::new("f11", FullScreen, None),
         KeyBinding::new(main_key!("q"), Quit, None),
     ];
-    bindings.extend(PLACES.iter().zip(1..).map(|(keys, number)| KeyBinding::new(keys, Go(number), None)));
+    bindings.extend(PLACES.iter().zip(0..).map(|(keys, number)| KeyBinding::new(keys, Go(number), None)));
     cx.bind_keys(bindings);
 
-    cx.on_action(|_: &NewMainWindow, cx| desk::open_main(None, None, cx));
-    cx.on_action(|_: &ShowApp, cx| desk::show(cx));
+    cx.on_action(|_: &ShowHome, cx| desk::show_home(cx));
     cx.on_action(|_: &Search, cx| search::open(cx));
-    cx.on_action(|_: &OpenSettings, cx| {
-        if Account::is_in(cx) {
-            desk::open_settings(None, cx);
-        }
-    });
+    cx.on_action(|_: &OpenSettings, cx| when_in(cx, |cx| desk::open_settings(None, cx)));
+    cx.on_action(|_: &BringBack, cx| when_in(cx, bring_back));
     cx.on_action(|_: &Quit, cx| quit(cx));
-    cx.on_action(|_: &CloseWindow, cx| in_front(cx, |_, window, _| window.remove_window()));
-    cx.on_action(|_: &FullScreen, cx| in_front(cx, |_, window, _| window.toggle_fullscreen()));
-    cx.on_action(|_: &OpenApart, cx| {
-        in_front(cx, |_, window, cx| {
-            if let Some(place) = desk::place_in(window, cx) {
-                desk::open_apart(place, None, cx);
-            }
-        });
-    });
-    cx.on_action(|_: &GoBack, cx| in_front(cx, |_, window, cx| desk::turn(false, window, cx)));
-    cx.on_action(|_: &GoForward, cx| in_front(cx, |_, window, cx| desk::turn(true, window, cx)));
+    cx.on_action(|_: &ShowShortcuts, cx| in_front(cx, shortcuts::show));
+    cx.on_action(|_: &NewTab, cx| in_front(cx, new_tab));
+    cx.on_action(|_: &CloseTab, cx| in_front(cx, close_tab));
+    cx.on_action(|_: &CloseWindow, cx| in_front(cx, |window, _| window.remove_window()));
+    cx.on_action(|_: &NextTab, cx| in_front(cx, |window, cx| next_tab(true, window, cx)));
+    cx.on_action(|_: &TabBefore, cx| in_front(cx, |window, cx| next_tab(false, window, cx)));
+    cx.on_action(|_: &ShowTwice, cx| in_front(cx, show_twice));
+    cx.on_action(|_: &TabToWindow, cx| in_front(cx, tab_to_window));
+    cx.on_action(|_: &StayOnTop, cx| in_front(cx, stay_on_top));
+    cx.on_action(|_: &FullScreen, cx| in_front(cx, |window, _| window.toggle_fullscreen()));
     cx.on_action(|_: &Create, cx| {
-        in_front(cx, |_, window, cx| {
+        in_front(cx, |window, cx| {
             if let Some(create) = desk::section_in(window, cx).and_then(|section| section.create) {
                 (create.make)(window, cx);
             }
@@ -93,22 +110,27 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(|Go(number): &Go, cx| {
         let number = *number;
-        in_front(cx, move |handle, window, cx| {
-            // A window of its own stays what it is.
-            if !Account::is_in(cx) || shown_in(handle.window_id(), cx).is_some() {
-                return;
-            }
-            if let Some(section) = places(cx).get(number - 1) {
-                desk::open_in(Place::Section(section), window, cx);
+        when_in(cx, move |cx| match number.checked_sub(1) {
+            None => desk::show_home(cx),
+            Some(place) => {
+                if let Some(section) = places(cx).get(place) {
+                    show(section.thing(), cx);
+                }
             }
         });
     });
 }
 
+fn when_in(cx: &mut App, act: impl FnOnce(&mut App)) {
+    if Account::is_in(cx) {
+        act(cx);
+    }
+}
+
 /// Does something in the window that is in front. That window may be busy with the key that asked for it, so not yet.
-fn in_front(cx: &mut App, act: impl FnOnce(AnyWindowHandle, &mut Window, &mut App) + 'static) {
+fn in_front(cx: &mut App, act: impl FnOnce(&mut Window, &mut App) + 'static) {
     let Some(front) = cx.active_window() else { return };
-    cx.defer(move |cx| drop(front.update(cx, |_, window, cx| act(front, window, cx))));
+    cx.defer(move |cx| drop(front.update(cx, |_, window, cx| act(window, cx))));
 }
 
 pub fn quit(cx: &mut App) {

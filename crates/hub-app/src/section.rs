@@ -5,7 +5,7 @@ use hub_client::protocol::Role;
 use hub_ui::Icon;
 use uuid::Uuid;
 
-use crate::Account;
+use crate::{Account, Thing};
 
 /// Makes something to look at. It is made anew at every visit. [`Account::session`] gives it the session.
 type Open = fn(&mut Window, &mut App) -> AnyView;
@@ -31,7 +31,7 @@ pub struct Hit {
     pub open: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
-/// A place to go in the app, such as the calendar. Every feature brings its own and the app lists them on the left.
+/// A place to go in the app, such as the calendar. Every feature brings its own and Home lists them.
 ///
 /// ```ignore
 /// pub const PHOTOS: Section =
@@ -50,7 +50,8 @@ pub struct Section {
     pub setting: bool,
     pub glance: Option<Open>,
     pub start: Option<fn(&mut App)>,
-    pub reopen: Option<fn(&str, &mut App)>,
+    pub things: Option<fn(&str, &mut App) -> Option<Thing>>,
+    pub size: (f32, f32),
     pub find: Option<Find>,
     pub create: Option<Create>,
 }
@@ -66,7 +67,8 @@ impl Section {
             setting: false,
             glance: None,
             start: None,
-            reopen: None,
+            things: None,
+            size: (1080., 740.),
             find: None,
             create: None,
         }
@@ -98,11 +100,22 @@ impl Section {
         self
     }
 
-    /// Opens something of it in a window of its own again after the app was closed, such as a chat. It gets what stood
-    /// behind the first colon of [`OwnWindow::key`](crate::OwnWindow), and only keys that begin with the id of the section.
-    pub const fn reopens(mut self, reopen: fn(&str, &mut App)) -> Self {
-        self.reopen = Some(reopen);
+    /// What can be shown on its own, in a window or a tab, such as one chat. It gets what stands behind the first colon of
+    /// [`Thing::key`], and is also how things come back after the app was closed.
+    pub const fn things(mut self, things: fn(&str, &mut App) -> Option<Thing>) -> Self {
+        self.things = Some(things);
         self
+    }
+
+    /// How large its window is the first time.
+    pub const fn size(mut self, width: f32, height: f32) -> Self {
+        self.size = (width, height);
+        self
+    }
+
+    /// The whole section, for a window or a tab.
+    pub fn thing(&self) -> Thing {
+        Thing::new(self.id, self.name, self.icon, self.size, self.open).whole()
     }
 
     /// What the search for everything finds in it.
@@ -141,7 +154,7 @@ pub struct Destination(pub Option<(Goal, Option<Then>)>);
 
 impl Global for Destination {}
 
-/// How many things wait in each section. The list on the left shows it.
+/// How many things wait in each section. Home shows it.
 #[derive(Default)]
 pub struct Badges(HashMap<&'static str, usize>);
 

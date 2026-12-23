@@ -40,7 +40,7 @@ pub struct Button {
     busy: bool,
     disabled: bool,
     held: bool,
-    logo: bool,
+    hint: Option<SharedString>,
     on_click: Option<OnClick>,
 }
 
@@ -52,11 +52,6 @@ impl Button {
     /// A button with only an icon. `name` is what a screen reader says.
     pub fn icon_only(id: impl Into<ElementId>, icon: Icon, name: impl Into<SharedString>) -> Self {
         Self { icon: Some(icon), name: Some(name.into()), kind: Kind::Subtle, ..Self::empty(id.into()) }
-    }
-
-    /// The button with the sign of the app.
-    pub fn icon_logo(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
-        Self { logo: true, ..Self::icon_only(id, Icon::Home, name) }
     }
 
     fn empty(id: ElementId) -> Self {
@@ -71,7 +66,7 @@ impl Button {
             busy: false,
             disabled: false,
             held: false,
-            logo: false,
+            hint: None,
             on_click: None,
         }
     }
@@ -113,6 +108,12 @@ impl Button {
         self
     }
 
+    /// With quiet words after the label, such as the keys that do the same.
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
     pub fn on_click(mut self, listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(listener));
         self
@@ -149,8 +150,6 @@ impl RenderOnce for Button {
 
         let front: Option<AnyElement> = if self.busy {
             Some(progress_ring_on("busy", px(16.), text).into_any_element())
-        } else if self.logo {
-            Some(crate::logo(px(20.)).into_any_element())
         } else {
             self.icon.map(|icon| icon.size(px(if only_icon { 17. } else { 15. })).into_any_element())
         };
@@ -199,6 +198,9 @@ impl RenderOnce for Button {
             })
             .children(front)
             .children(self.label)
+            .children(self.hint.map(|hint| {
+                div().text_caption(&style).text_color(c.text_tertiary).font_weight(FontWeight::NORMAL).child(hint)
+            }))
             .children(focus.as_ref().and_then(|focus| focus.ring(radius, &style)))
             .warm(&id, lit, move |this, light| surface(this, kind, disabled, light, &style.colors))
     }

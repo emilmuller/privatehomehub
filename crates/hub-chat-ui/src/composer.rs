@@ -13,7 +13,7 @@ use gpui_kit::{
     Anchor, AnyElement, BoxShadow, ClipboardEntry, ClipboardItem, Context, EventEmitter, ExternalPaths, Focusable,
     Image, PathPromptOptions, Pixels, Role, SharedString, Subscription, Window, div, img, px, white,
 };
-use hub_app::Account;
+use hub_app::{Account, DraggedFiles};
 use hub_client::protocol::ai::{Computer, Content};
 use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, glass, menu};
 
@@ -374,6 +374,15 @@ impl Render for Composer {
             .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
             .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(dropped))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.drop_in(paths.paths(), cx)))
+            .drag_over::<DraggedFiles>(move |this, _, _, _| this.bg(dropped))
+            .on_drop(cx.listener(|_, files: &DraggedFiles, _, cx| {
+                let brought = files.bring(cx);
+                cx.spawn(async move |this, cx| {
+                    let Ok(paths) = brought.await else { return };
+                    let _ = this.update(cx, |this, cx| this.drop_in(&paths, cx));
+                })
+                .detach();
+            }))
             .children(place.map(|place| div().flex().pt(px(6.)).px(px(8.)).child(place)))
             .when(!pictures.is_empty(), |this| {
                 this.child(div().flex().flex_wrap().gap(px(8.)).pt(px(7.)).px(px(7.)).children(pictures))

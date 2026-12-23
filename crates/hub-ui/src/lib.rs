@@ -22,6 +22,7 @@ mod house;
 mod icon;
 mod light;
 pub mod motion;
+mod name;
 mod page;
 mod parts;
 mod passing;
@@ -38,17 +39,17 @@ pub use choose::{
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
 pub use field::Field;
 pub use frame::{
-    Edge, KnownSides, Toolbar, drag_area, page_width, rail, screen, set_rail, side, side_heading, side_item,
-    side_title, side_width, side_widths, status_bar,
+    Edge, KnownSides, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_rail,
+    set_strip, show_window_menu, side, side_heading, side_item, side_title, side_width, side_widths, status_bar,
+    window_menu_button,
 };
 pub use glass::{FLOATING_SHADOW, floating_glass, glass, paper};
 pub use house::{Backdrop, Place, Sky, Weather};
 pub use icon::{Assets, Icon, logo};
 pub use light::{Light, glow, shine};
+pub use name::{NameForm, ask_name};
 pub use page::{PAGE_WIDTH, page, row};
-pub use parts::{
-    Card, Door, Notice, Rail, RailItem, Tile, Tone, Torn, badge, details_row, progress_ring, progress_ring_on,
-};
+pub use parts::{Card, Door, Launcher, Notice, Tile, Tone, badge, details_row, progress_ring, progress_ring_on};
 pub use passing::passing;
 pub use people::{Avatar, Portrait, Profile, colors_of};
 pub use region::{Region, region};
@@ -56,7 +57,10 @@ pub use style::{
     ActiveStyle, Appearance, Colors, Metrics, Platform, Style, StyledText, home_place, outlook, set_place, set_weather,
 };
 pub use tick::Tick;
-pub use window::{TitleBar, app_window_options, let_others_come_to_front, remove_system_shadow, see_through};
+pub use window::{
+    CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, remove_system_shadow,
+    see_through, window_buttons,
+};
 
 use gpui_kit::App;
 
@@ -65,4 +69,5 @@ pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     style::init(cx);
     dialog::init(cx);
+    choose::init(cx);
 }

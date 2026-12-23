@@ -1,0 +1,59 @@
+//! Everything there is in the app.
+
+use gpui_kit::{App, px, size};
+use hub_app::{Section, Thing};
+
+use crate::{
+    pages,
+    settings::{self, Settings},
+};
+
+/// In the order in which Home lists them. A new feature adds its section here.
+pub static SECTIONS: &[Section] = &[
+    hub_messages_ui::MESSAGES,
+    hub_chat_ui::ASSISTANT,
+    hub_calendar_ui::CALENDAR,
+    hub_files_ui::PHOTOS,
+    hub_files_ui::FILES,
+    pages::PEOPLE,
+    // In the window with the settings.
+    pages::YOUR_HOME,
+    pages::DEVICES,
+    hub_apps_ui::CONNECTED_APPS,
+    hub_files_ui::BACKUPS,
+    pages::RESTORE_POINTS,
+];
+
+/// The key of the settings. Which one is open stands behind a colon.
+pub const SETTINGS: &str = "settings";
+
+/// The sections that have windows of their own, for whoever is signed in.
+pub fn places(cx: &App) -> Vec<&'static Section> {
+    SECTIONS.iter().filter(|section| !section.setting && section.is_for_me(cx)).collect()
+}
+
+pub fn section(id: &str) -> Option<&'static Section> {
+    SECTIONS.iter().find(|section| section.id == id)
+}
+
+/// Whatever has this key, to show it in a window or a tab.
+pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
+    let (id, rest) = key.split_once(':').unwrap_or((key, ""));
+    if id == SETTINGS {
+        return Some(settings(section(rest).filter(|section| section.setting && section.is_for_me(cx))));
+    }
+    if id == hub_screens_ui::SCREEN {
+        return Some(hub_screens_ui::thing(rest.parse().ok()?, cx));
+    }
+    let section = section(id).filter(|section| !section.setting && section.is_for_me(cx))?;
+    if rest.is_empty() { Some(section.thing()) } else { (section.things?)(rest, cx) }
+}
+
+pub fn settings(section: Option<&'static Section>) -> Thing {
+    let key = section.map_or_else(|| SETTINGS.into(), |section| format!("{SETTINGS}:{}", section.id));
+    let mut thing = Thing::new(key, "Settings", hub_ui::Icon::Settings, (980., 700.), move |window, cx| {
+        hub_app::keep_in(window, cx, |window, cx| Settings::new(section, window, cx))
+    });
+    thing.least = size(px(700.), px(480.));
+    thing.rail(settings::LIST).whole()
+}

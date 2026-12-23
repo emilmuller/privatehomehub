@@ -4,8 +4,9 @@
 //! - [`online`] runs a call to the hub and brings the answer back to the user interface.
 //! - [`Loaded`] is something that comes from the hub and may still be on its way. [`Loaded::follow`] keeps it up to date
 //!   when somebody else changes it.
-//! - [`keep`] holds on to something while people go to other places in the app, and [`keep_in`] to what one window shows.
-//! - [`open_window`] gives something a window of its own, such as a chat or a photo.
+//! - A [`Thing`] is what a window or a tab shows, such as a section, a chat or a photo. [`show`] opens it, or finds the
+//!   window that has it already. [`now_showing`] says that a page shows something else now.
+//! - [`keep`] holds on to something for as long as somebody is signed in, and [`keep_in`] for as long as its tab is open.
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
@@ -15,6 +16,7 @@
 //! - [`open`] shows a file in the program somebody likes to use for it.
 //! - [`words`] says things the way the whole app says them.
 
+mod dragged;
 mod facts;
 mod kept;
 mod loaded;
@@ -26,6 +28,7 @@ mod section;
 mod windows;
 pub mod words;
 
+pub use dragged::DraggedFiles;
 pub use facts::{HomeLocation, HomeWeather};
 pub use kept::{keep, keep_in, let_go};
 pub use loaded::Loaded;
@@ -37,8 +40,11 @@ pub use section::{
     set_badge,
 };
 pub use windows::{
-    APP_ID, OwnWindow, close_own_windows, frame, open_window, own_window, remember_window, save_windows, show_window,
-    shown_in, tear_off, usual_place, windows_to_reopen,
+    APP_ID, Thing, Things, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,
+    frame, gather, is_on_top, new_tab, next_tab, now_showing, on_windows_change, open_tab, open_window,
+    open_window_set, own_section, own_window, remember_window, reopen_windows, save_window_set, save_windows, show,
+    show_and, show_twice, show_window, shown_in, stay_on_top, tab_count, tab_to_window, thing, usual_place,
+    window_count, window_sets,
 };
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};
@@ -84,6 +90,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(HomeWeather::default());
     news::init(cx);
     windows::init(cx);
+    dragged::clean();
 }
 
 /// Who to sign in at the start, to try things out: `HOMEHUB_SIGN_IN=bob:123` is Bob in the test home on this computer,

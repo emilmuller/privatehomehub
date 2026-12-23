@@ -4,27 +4,22 @@ use gpui_kit::{
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, div, point, px, rgb,
 };
 
-use crate::{ActiveStyle, Platform, Style, StyledText};
+use crate::{ActiveStyle, Platform, Style, StyledText, frame::is_at_top};
 
 /// Takes away the shadow that Windows puts around the whole of a window, also where nothing is drawn. For small ones that
 /// float on the screen and draw a shadow of their own.
 pub fn remove_system_shadow(window: &Window) {
     #[cfg(target_os = "windows")]
     {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        use windows::Win32::{
-            Foundation::HWND,
-            Graphics::Dwm::{DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DwmSetWindowAttribute},
-        };
+        use windows::Win32::Graphics::Dwm::{DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DwmSetWindowAttribute};
 
-        let handle = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw());
-        let Ok(RawWindowHandle::Win32(handle)) = handle else { return };
+        let Some(handle) = native(window) else { return };
         let policy = DWMNCRP_DISABLED;
         // SAFETY: the window is open for as long as it is borrowed, and Windows only reads the policy during the call.
         #[allow(unsafe_code)]
         let done = unsafe {
             DwmSetWindowAttribute(
-                HWND(handle.hwnd.get() as *mut _),
+                handle,
                 DWMWA_NCRENDERING_POLICY,
                 (&raw const policy).cast(),
                 size_of_val(&policy) as u32,
@@ -36,6 +31,38 @@ pub fn remove_system_shadow(window: &Window) {
     }
     #[cfg(not(target_os = "windows"))]
     let _ = window;
+}
+
+/// Whether [`keep_on_top`] does something on this system.
+pub const CAN_STAY_ON_TOP: bool = cfg!(target_os = "windows");
+
+/// Keeps a window above all others, or lets it go again.
+pub fn keep_on_top(on_top: bool, window: &Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+        };
+        let Some(handle) = native(window) else { return };
+        let place = if on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        // SAFETY: the window is open for as long as it is borrowed, and nothing but its order changes.
+        #[allow(unsafe_code)]
+        let done = unsafe { SetWindowPos(handle, Some(place), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+        if let Err(error) = done {
+            tracing::warn!(%error, "a window does not stay on top");
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (on_top, window);
+}
+
+#[cfg(target_os = "windows")]
+fn native(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(windows::Win32::Foundation::HWND(handle.hwnd.get() as *mut _)),
+        _ => None,
+    }
 }
 
 /// Lets the screen be seen where a window draws nothing. The root of every window with controls in it paints a background.
@@ -120,6 +147,7 @@ impl ParentElement for TitleBar {
 impl RenderOnce for TitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut style = Style::clone(&cx.style());
+        let at_top = is_at_top(window, cx);
         if self.in_the_dark {
             let white = |opacity| Hsla { a: opacity, ..gpui_kit::white() };
             let c = &mut style.colors;
@@ -141,7 +169,7 @@ impl RenderOnce for TitleBar {
                     .min_w_0()
                     .items_center()
                     .gap(px(12.))
-                    .pl(if style.platform == Platform::MacOs { px(84.) } else { px(20.) })
+                    .pl(if at_top && style.platform == Platform::MacOs { px(84.) } else { px(20.) })
                     .window_control_area(WindowControlArea::Drag)
                     // Windows moves the window by itself. The others want to be asked.
                     .when(!cfg!(target_os = "windows"), |this| {
@@ -157,7 +185,7 @@ impl RenderOnce for TitleBar {
                     .when(!window.is_window_active(), |this| this.text_color(style.colors.text_tertiary))
                     .children(self.children),
             )
-            .when(style.platform != Platform::MacOs, |this| this.child(window_buttons(&style, window)))
+            .when(at_top && style.platform != Platform::MacOs, |this| this.child(window_buttons(&style, window)))
     }
 }
 
@@ -196,7 +224,8 @@ impl Control {
     }
 }
 
-pub(crate) fn window_buttons(style: &Style, window: &Window) -> impl IntoElement + use<> {
+/// What closes, hides and resizes a window. A Mac brings its own.
+pub fn window_buttons(style: &Style, window: &Window) -> impl IntoElement + use<> {
     let middle = if window.is_maximized() { Control::Restore } else { Control::Maximize };
     controls(&[Control::Minimize, middle, Control::Close], style, window)
 }

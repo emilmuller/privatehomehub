@@ -38,7 +38,8 @@ pub const ASSISTANT: Section =
             Assistant::listening(cx);
         })
         .glance(|window, cx| cx.new(|cx| glance::Glance::new(window, cx)).into())
-        .reopens(page::reopen)
+        .size(1000., 760.)
+        .things(page::thing)
         .finds(list::find_everywhere)
         .creates("New conversation", |window, cx| {
             Assistant::of(window, cx).update(cx, |assistant, cx| assistant.start_new(window, cx));

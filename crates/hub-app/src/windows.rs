@@ -1,54 +1,114 @@
-//! Windows of their own. Anything can have one: a section, a chat, a photo. They come back where they were, also after
-//! the app was closed, and they close when whoever opened them leaves.
+//! Windows, and the tabs in them. Anything can be shown in one: a section, a chat, a folder, a photo. They come back as
+//! they were, also after the app was closed, and they close when whoever opened them leaves.
+//!
+//! What is shown is a [`Thing`]. Its key is enough to make it again, so a tab can go to another window, a window can be
+//! opened twice, and all of them can be remembered.
 
 use std::{
     collections::{BTreeMap, HashMap},
     fs, io,
     path::PathBuf,
+    rc::Rc,
     time::Duration,
 };
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, Bounds, Context, Global, Pixels, SharedString, Size, Subscription, Task, Window,
-    WindowBounds, WindowId, div, point, px, size,
+    AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Global, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, SharedString,
+    Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, div, point, px, size,
 };
-use hub_ui::{ActiveStyle, Light, Style, StyledText, app_window_options, menu_layer};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Light, Picked, Style, StyledText, app_window_options, drag_area, forget_window,
+    keep_on_top, menu_layer, open_menu, set_rail, set_strip, show_window_menu, window_buttons, window_menu_button,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Account, HubIs, kept::window_closed};
+use crate::{Account, HubIs, kept};
 
 pub const APP_ID: &str = "PrivateHomeHub";
 
-/// Something that gets a window of its own.
-pub struct OwnWindow {
-    /// What it is, such as `messages:<id>`. There is one window for each, and opening it again brings that to the
-    /// front. What stands before the colon is the id of a section, whose [`reopens`](crate::Section::reopens) opens it
-    /// when the app starts.
+/// How high the row of tabs is.
+const STRIP: Pixels = px(40.);
+/// How many closed tabs and windows can come back.
+const CLOSED: usize = 20;
+
+type Make = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
+type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
+
+/// Something that a window or a tab can show.
+#[derive(Clone)]
+pub struct Thing {
+    /// What it is, such as `messages:<id>`. What stands before the colon is the id of a section, whose
+    /// [`things`](crate::Section::things) makes it again from the rest.
     pub key: SharedString,
-    /// For the taskbar.
     pub title: SharedString,
-    /// How large it is the first time.
+    pub icon: Icon,
+    /// How large its window is the first time.
     pub size: Size<Pixels>,
     pub least: Size<Pixels>,
+    /// People often have several of these open, so its window has a row of tabs from the start.
+    tabbed: bool,
+    /// The page of a whole section, where it can show anything it has.
+    whole: bool,
+    /// What a list takes on its left that is not part of the page, see [`set_rail`].
+    rail: Pixels,
+    make: Make,
 }
 
-impl OwnWindow {
-    pub fn new(key: impl Into<SharedString>, title: impl Into<SharedString>, width: f32, height: f32) -> Self {
+impl Thing {
+    /// `make` may run again for the same thing, in another window.
+    pub fn new<V: Into<AnyView>>(
+        key: impl Into<SharedString>,
+        title: impl Into<SharedString>,
+        icon: Icon,
+        (width, height): (f32, f32),
+        make: impl Fn(&mut Window, &mut App) -> V + 'static,
+    ) -> Self {
         Self {
             key: key.into(),
             title: title.into(),
+            icon,
             size: size(px(width), px(height)),
-            least: size(px(360.), px(320.)),
+            least: size(px(340.), px(300.)),
+            tabbed: false,
+            whole: false,
+            rail: px(0.),
+            make: Rc::new(move |window, cx| make(window, cx).into()),
         }
+    }
+
+    pub fn least(mut self, width: f32, height: f32) -> Self {
+        self.least = size(px(width), px(height));
+        self
+    }
+
+    pub fn tabbed(mut self) -> Self {
+        self.tabbed = true;
+        self
+    }
+
+    pub fn rail(mut self, width: Pixels) -> Self {
+        self.rail = width;
+        self
+    }
+
+    pub fn whole(mut self) -> Self {
+        self.whole = true;
+        self
     }
 }
 
-#[derive(Default)]
-struct Own(HashMap<SharedString, Option<AnyWindowHandle>>);
+/// Makes the thing with this key. The app knows all sections and sets this.
+pub struct Things(pub fn(&str, &mut App) -> Option<Thing>);
 
-impl Global for Own {}
+impl Global for Things {}
+
+pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
+    let make = cx.try_global::<Things>()?.0;
+    make(key, cx)
+}
 
 /// Where a window is on the screen.
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -60,13 +120,64 @@ struct Place {
     maximized: bool,
 }
 
+impl Place {
+    fn of(window: &Window) -> Self {
+        let (bounds, maximized) = match window.window_bounds() {
+            WindowBounds::Windowed(bounds) => (bounds, false),
+            WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, true),
+        };
+        Self {
+            x: bounds.origin.x.into(),
+            y: bounds.origin.y.into(),
+            width: bounds.size.width.into(),
+            height: bounds.size.height.into(),
+            maximized,
+        }
+    }
+
+    /// Where that is now, if it still is on a screen. Screens come and go.
+    fn bounds(self, cx: &App) -> Option<WindowBounds> {
+        let bounds = Bounds { origin: point(px(self.x), px(self.y)), size: size(px(self.width), px(self.height)) };
+        // Enough of the title bar has to be there to grab it.
+        let grip = Bounds { origin: bounds.origin, size: size(bounds.size.width, px(40.)) };
+        let is_there = cx.displays().iter().any(|display| {
+            let seen = display.visible_bounds().intersect(&grip);
+            seen.size.width > px(120.) && seen.size.height > px(20.)
+        });
+        is_there.then_some(if self.maximized {
+            WindowBounds::Maximized(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        })
+    }
+}
+
+/// A window as it was, to open it again.
+#[derive(Clone, Serialize, Deserialize)]
+struct Saved {
+    tabs: Vec<String>,
+    active: usize,
+    place: Option<Place>,
+    #[serde(default)]
+    on_top: bool,
+}
+
+/// Windows that somebody wants to have open together, such as in the morning.
+#[derive(Clone, Serialize, Deserialize)]
+struct Set {
+    name: String,
+    windows: Vec<Saved>,
+}
+
 /// Where windows were, and which ones to open again.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Places {
+    /// By kind, for the next one of it.
     windows: BTreeMap<String, Place>,
     /// By person, because others may use the same computer.
-    open: HashMap<Uuid, Vec<String>>,
+    open: HashMap<Uuid, Vec<Saved>>,
+    sets: HashMap<Uuid, Vec<Set>>,
     sides: HashMap<String, f32>,
     #[serde(skip)]
     saving: Option<Task<()>>,
@@ -74,109 +185,361 @@ pub struct Places {
 
 impl Global for Places {}
 
+/// The keys of the tabs in a window.
+struct Shows {
+    keys: Vec<SharedString>,
+    active: usize,
+}
+
+/// Set whenever that changes, for whoever wants to know.
+struct Shown;
+
+impl Global for Shown {}
+
+/// Every window with things in it.
+#[derive(Default)]
+struct Open {
+    windows: Vec<(AnyWindowHandle, Entity<HubWindow>)>,
+    /// What is in them. Pages ask for it while their window is busy.
+    shows: HashMap<WindowId, Shows>,
+    /// What is opening at this very moment, and what happens as soon as it is there.
+    opening: HashMap<SharedString, Vec<Then>>,
+    /// The last one at the end.
+    closed: Vec<Saved>,
+    /// All windows that something can be dropped on, the one that was used last at the end.
+    used: Vec<AnyWindowHandle>,
+    /// The tab that somebody is dragging.
+    dragged: Option<(WindowId, usize)>,
+    /// Where it is, if that is not the window it comes from.
+    over: Option<AnyWindowHandle>,
+}
+
+impl Global for Open {}
+
 pub(crate) fn init(cx: &mut App) {
     let read = || serde_json::from_slice::<Places>(&fs::read(file()?).ok()?).ok();
     let places = read().unwrap_or_default();
     cx.set_global(hub_ui::KnownSides(places.sides.clone()));
     cx.set_global(places);
-    cx.on_window_closed(|cx, window| {
-        window_closed(window, cx);
-        let own = &mut cx.default_global::<Own>().0;
-        own.retain(|_, handle| handle.is_none_or(|handle| handle.window_id() != window));
-        save_soon(cx);
+    cx.set_global(Open::default());
+    cx.set_global(Shown);
+    cx.on_window_closed(|cx, id| {
+        forget_window(id, cx);
+        kept::window_closed(id, cx);
+        let open = cx.global_mut::<Open>();
+        open.used.retain(|window| window.window_id() != id);
+        open.shows.remove(&id);
+        cx.set_global(Shown);
+        let open = cx.global_mut::<Open>();
+        if let Some(at) = open.windows.iter().position(|(window, _)| window.window_id() == id) {
+            let (_, view) = open.windows.remove(at);
+            if Account::is_in(cx) {
+                let saved = view.read(cx).saved();
+                was_closed(saved, cx);
+                save_soon(cx);
+            }
+        }
     })
     .detach();
 }
 
-/// Where a window with this name was last, if that is still on a screen, or else in the middle.
-pub fn usual_place(name: &str, usual: Size<Pixels>, cx: &App) -> WindowBounds {
-    if let Some(place) = cx.global::<Places>().windows.get(name) {
-        let bounds = Bounds { origin: point(px(place.x), px(place.y)), size: size(px(place.width), px(place.height)) };
-        // Enough of the title bar has to be there to grab it. Screens come and go.
-        let grip = Bounds { origin: bounds.origin, size: size(bounds.size.width, px(40.)) };
-        let is_there = cx.displays().iter().any(|display| {
-            let seen = display.visible_bounds().intersect(&grip);
-            seen.size.width > px(120.) && seen.size.height > px(20.)
-        });
-        if is_there {
-            return if place.maximized { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) };
+/// Notes which window was used last, for as long as what it returns is there.
+pub fn follow_window<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Subscription {
+    let handle = window.window_handle();
+    cx.global_mut::<Open>().used.push(handle);
+    cx.observe_window_activation(window, move |_, window, cx| {
+        if window.is_window_active() {
+            let used = &mut cx.global_mut::<Open>().used;
+            used.retain(|other| *other != handle);
+            used.push(handle);
+        }
+    })
+}
+
+fn was_closed(saved: Saved, cx: &mut App) {
+    let closed = &mut cx.global_mut::<Open>().closed;
+    if !saved.tabs.is_empty() {
+        closed.push(saved);
+        if closed.len() > CLOSED {
+            closed.remove(0);
         }
     }
-    let room = cx.primary_display().map_or(usual, |display| display.visible_bounds().size);
-    let fits = size(usual.width.min(room.width - px(40.)), usual.height.min(room.height - px(40.)));
-    WindowBounds::Windowed(Bounds::centered(None, fits, cx))
+}
+
+/// Things of one kind open at the same size.
+fn kind(key: &str) -> &str {
+    key.find(':').map_or(key, |colon| &key[..=colon])
+}
+
+/// Where a window with this name was last, or else in the middle.
+pub fn usual_place(name: &str, usual: Size<Pixels>, cx: &App) -> WindowBounds {
+    let known = cx.global::<Places>().windows.get(name).copied();
+    known.and_then(|place| place.bounds(cx)).unwrap_or_else(|| {
+        let room = cx.primary_display().map_or(usual, |display| display.visible_bounds().size);
+        let fits = size(usual.width.min(room.width - px(40.)), usual.height.min(room.height - px(40.)));
+        WindowBounds::Windowed(Bounds::centered(None, fits, cx))
+    })
+}
+
+/// Next to the window that somebody comes from, so that both can be seen: on its right, on its left, or else a bit
+/// further down on top of it. No other window of ours should be right where it opens.
+fn beside(from: Bounds<Pixels>, wanted: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
+    const GAP: Pixels = px(8.);
+    let center = from.center();
+    let displays = cx.displays();
+    let screen = displays.iter().map(|display| display.visible_bounds()).find(|screen| screen.contains(&center));
+    let Some(screen) = screen else { return Bounds { origin: from.origin + point(px(32.), px(32.)), size: wanted } };
+    let wanted = size(wanted.width.min(screen.size.width), wanted.height.min(screen.size.height));
+    let top = from.top().min(screen.bottom() - wanted.height).max(screen.top());
+    if from.right() + GAP + wanted.width <= screen.right() {
+        return Bounds { origin: point(from.right() + GAP, top), size: wanted };
+    }
+    if from.left() - GAP - wanted.width >= screen.left() {
+        return Bounds { origin: point(from.left() - GAP - wanted.width, top), size: wanted };
+    }
+    let origin = point(
+        (from.left() + px(36.)).min(screen.right() - wanted.width).max(screen.left()),
+        (from.top() + px(36.)).min(screen.bottom() - wanted.height).max(screen.top()),
+    );
+    Bounds { origin, size: wanted }
+}
+
+/// Where a new window for this goes.
+fn place_for(thing: &Thing, cx: &mut App) -> WindowBounds {
+    let usual = usual_place(kind(&thing.key), thing.size, cx);
+    // A section has its place. What belongs to one opens next to where somebody found it.
+    let is_part = thing.key.contains(':') && !thing.whole;
+    let taken = cx.global::<Open>().windows.clone();
+    let taken: Vec<_> = taken.iter().filter_map(|(window, _)| bounds_of(*window, cx)).collect();
+    let from = cx.global::<Open>().used.last().copied().filter(|_| is_part).and_then(|window| bounds_of(window, cx));
+    let mut bounds = match (usual, from) {
+        (WindowBounds::Windowed(usual), Some(from)) => beside(from, usual.size, cx),
+        (WindowBounds::Windowed(usual), None) => usual,
+        (other, _) => return other,
+    };
+    while taken.iter().any(|taken| {
+        let away = taken.origin - bounds.origin;
+        away.x.abs() < px(20.) && away.y.abs() < px(20.)
+    }) {
+        bounds.origin += point(px(32.), px(32.));
+    }
+    WindowBounds::Windowed(bounds)
+}
+
+/// `None` for the one that is busy right now, and for those that are closed.
+fn bounds_of(window: AnyWindowHandle, cx: &mut App) -> Option<Bounds<Pixels>> {
+    window.update(cx, |_, window, _| window.bounds()).ok()
 }
 
 /// Remembers where this window is, now and whenever it moves.
 pub fn remember_window<V: 'static>(name: SharedString, window: &mut Window, cx: &mut Context<V>) -> Subscription {
     cx.observe_window_bounds(window, move |_, window, cx| {
-        let (bounds, maximized) = match window.window_bounds() {
-            WindowBounds::Windowed(bounds) => (bounds, false),
-            WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, true),
-        };
-        let place = Place {
-            x: bounds.origin.x.into(),
-            y: bounds.origin.y.into(),
-            width: bounds.size.width.into(),
-            height: bounds.size.height.into(),
-            maximized,
-        };
-        cx.global_mut::<Places>().windows.insert(name.to_string(), place);
+        cx.global_mut::<Places>().windows.insert(name.to_string(), Place::of(window));
         save_soon(cx);
     })
 }
 
-/// Opens something in a window of its own, or brings that window to the front.
-pub fn open_window<V: Into<AnyView>>(
-    what: OwnWindow,
-    make: impl FnOnce(&mut Window, &mut App) -> V + 'static,
-    cx: &mut App,
-) {
-    open(what, None, make, cx);
+/// Shows something: where it is open already, or else in a new window.
+pub fn show(thing: Thing, cx: &mut App) {
+    show_and(thing, None, cx);
 }
 
-/// `at` is where its title bar should be, on the screen.
-fn open<V: Into<AnyView>>(
-    what: OwnWindow,
-    at: Option<gpui_kit::Point<Pixels>>,
-    make: impl FnOnce(&mut Window, &mut App) -> V + 'static,
+/// The same, and then does something in the window that shows it.
+pub fn show_and(thing: Thing, then: Option<Then>, cx: &mut App) {
+    // Whoever asks may be in the middle of something with their own window.
+    cx.defer(move |cx| {
+        if let Some((window, view, at)) = find(&thing, cx) {
+            let _ = window.update(cx, |_, window, cx| {
+                view.update(cx, |view, cx| view.turn_to(at, window, cx));
+                window.activate_window();
+                if let Some(then) = then {
+                    then(window, cx);
+                }
+            });
+            return;
+        }
+        if let Some(waiting) = cx.global_mut::<Open>().opening.get_mut(&thing.key) {
+            waiting.extend(then);
+            return;
+        }
+        let place = place_for(&thing, cx);
+        let key = thing.key.clone();
+        cx.global_mut::<Open>().opening.insert(key.clone(), then.into_iter().collect());
+        open(vec![thing], 0, place, false, cx);
+    });
+}
+
+/// Opens something in a new window, also if another one shows it already.
+pub fn open_window(thing: Thing, cx: &mut App) {
+    cx.defer(move |cx| {
+        let place = place_for(&thing, cx);
+        open(vec![thing], 0, place, false, cx);
+    });
+}
+
+/// Opens something in a new tab of this window.
+pub fn open_tab(thing: Thing, window: &mut Window, cx: &mut App) {
+    match view_of(window.window_handle().window_id(), cx) {
+        Some(view) => window.defer(cx, move |window, cx| view.update(cx, |view, cx| view.add(thing, None, window, cx))),
+        None => open_window(thing, cx),
+    }
+}
+
+/// A page says what it shows now, whenever that changes: for its tab, for the taskbar, and to come back to it.
+pub fn now_showing(
+    key: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    icon: Icon,
+    window: &mut Window,
     cx: &mut App,
 ) {
-    if let Some(there) = own_window(&what.key, cx) {
-        show_window(there, cx);
-        return;
+    let (key, title) = (key.into(), title.into());
+    let id = window.window_handle().window_id();
+    let (Some(view), tab) = (view_of(id, cx), kept::tab(id, cx)) else { return };
+    // The page may be drawn by the window at this moment.
+    window.defer(cx, move |window, cx| {
+        view.update(cx, |view, cx| {
+            let Some(shown) = view.tabs.iter_mut().find(|shown| shown.id == tab) else { return };
+            if shown.key != key || shown.title != title {
+                (shown.key, shown.title, shown.icon) = (key, title, icon);
+                view.tell(window, cx);
+                save_soon(cx);
+                cx.notify();
+            }
+        });
+    });
+}
+
+/// Closes what this window shows, and the window with its last tab.
+pub fn close_tab(window: &mut Window, cx: &mut App) {
+    match view_of(window.window_handle().window_id(), cx) {
+        Some(view) => window.defer(cx, move |window, cx| {
+            view.update(cx, |view, cx| view.close(view.active, window, cx));
+        }),
+        None => window.remove_window(),
     }
-    // It is opening at this very moment.
-    if cx.default_global::<Own>().0.insert(what.key.clone(), None).is_some() {
-        return;
+}
+
+/// Goes to the next tab, or the one before.
+pub fn next_tab(forward: bool, window: &mut Window, cx: &mut App) {
+    if let Some(view) = view_of(window.window_handle().window_id(), cx) {
+        view.update(cx, |view, cx| {
+            let count = view.tabs.len();
+            let next = if forward { view.active + 1 } else { view.active + count - 1 } % count;
+            view.turn_to(next, window, cx);
+        });
     }
-    let mut place = usual_place(&what.key, what.size, cx);
-    if let (Some(at), WindowBounds::Windowed(bounds)) = (at, &mut place) {
-        bounds.origin = at - point(px(90.), px(20.));
+}
+
+/// One more tab with the same section.
+pub fn new_tab(window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let Some(key) = view_of(id, cx).map(|view| view.read(cx).shown().key.clone()) else { return };
+    let section = key.split(':').next().unwrap_or_default().to_owned();
+    if let Some(thing) = thing(&section, cx) {
+        open_tab(thing, window, cx);
     }
-    let options = app_window_options(what.title.clone(), APP_ID, place, what.least);
-    let key = what.key.clone();
+}
+
+/// Opens what this window shows once more, in a window next to it.
+pub fn show_twice(window: &mut Window, cx: &mut App) {
+    let Some(key) = shown_in(window.window_handle().window_id(), cx) else { return };
+    let here = window.bounds();
+    cx.defer(move |cx| {
+        let Some(thing) = thing(&key, cx) else { return };
+        let place = WindowBounds::Windowed(beside(here, here.size, cx));
+        open(vec![thing], 0, place, false, cx);
+    });
+}
+
+/// Gives the tab in front a window of its own.
+pub fn tab_to_window(window: &mut Window, cx: &mut App) {
+    if let Some(view) = view_of(window.window_handle().window_id(), cx) {
+        let at = view.read(cx).active;
+        window.defer(cx, move |window, cx| view.update(cx, |view, cx| view.pull_out(at, None, window, cx)));
+    }
+}
+
+/// Brings the things in all windows together as tabs of this one.
+pub fn gather(window: &mut Window, cx: &mut App) {
+    let here = window.window_handle().window_id();
+    let Some(view) = view_of(here, cx) else { return };
+    let others: Vec<_> =
+        cx.global::<Open>().windows.iter().filter(|(other, _)| other.window_id() != here).cloned().collect();
+    window.defer(cx, move |window, cx| {
+        for (other, from) in others {
+            let things: Vec<_> = from.update(cx, |from, cx| from.tabs.iter().filter_map(|tab| tab.again(cx)).collect());
+            view.update(cx, |view, cx| {
+                for thing in things {
+                    view.add(thing, None, window, cx);
+                }
+            });
+            // It goes on here, so there is nothing to bring back.
+            cx.global_mut::<Open>().windows.retain(|(window, _)| *window != other);
+            let _ = other.update(cx, |_, window, _| window.remove_window());
+        }
+    });
+}
+
+/// Brings back the tab or window that was closed last.
+pub fn bring_back(cx: &mut App) {
+    if let Some(saved) = cx.global_mut::<Open>().closed.pop() {
+        cx.defer(move |cx| open_saved(&saved, cx));
+    }
+}
+
+/// Whether there is a tab or window to bring back.
+pub fn can_bring_back(cx: &App) -> bool {
+    !cx.global::<Open>().closed.is_empty()
+}
+
+/// Keeps this window above all others, or lets it go again.
+pub fn stay_on_top(window: &mut Window, cx: &mut App) {
+    if let Some(view) = view_of(window.window_handle().window_id(), cx) {
+        view.update(cx, |view, cx| {
+            view.on_top = !view.on_top;
+            keep_on_top(view.on_top, window);
+            save_soon(cx);
+            cx.notify();
+        });
+    }
+}
+
+pub fn is_on_top(window: WindowId, cx: &App) -> bool {
+    view_of(window, cx).is_some_and(|view| view.read(cx).on_top)
+}
+
+/// Opens a window. `at` is where it goes.
+fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &mut App) {
+    let Some(first) = things.get(active).or(things.first()).cloned() else { return };
+    let options = app_window_options(first.title.clone(), APP_ID, at, first.least);
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-        let view = make(window, cx).into();
-        cx.new(|cx| OwnFrame {
-            view,
-            _follows: Style::follow_system(window, cx),
-            _place: remember_window(what.key, window, cx),
-            _hub: cx.observe_global::<HubIs>(|_, cx| cx.notify()),
-        })
+        let view = cx.new(|cx| HubWindow::new(on_top, window, cx));
+        let handle = window.window_handle();
+        // Pages ask for it while they are made.
+        cx.global_mut::<Open>().windows.push((handle, view.clone()));
+        view.update(cx, |view, cx| {
+            for thing in things {
+                view.add(thing, None, window, cx);
+            }
+            view.turn_to(active.min(view.tabs.len() - 1), window, cx);
+        });
+        view
     });
     cx.spawn(async move |cx| {
         let opened = opening.await;
         cx.update(|cx| {
+            let then = cx.global_mut::<Open>().opening.remove(&first.key).unwrap_or_default();
             match opened {
                 Ok((handle, _)) => {
-                    cx.default_global::<Own>().0.insert(key, Some(handle));
-                    show_window(handle, cx);
+                    let _ = handle.update(cx, |_, window, cx| {
+                        window.activate_window();
+                        for then in then {
+                            then(window, cx);
+                        }
+                    });
                 }
-                Err(error) => {
-                    tracing::error!(%error, "a window could not be opened");
-                    cx.default_global::<Own>().0.remove(&key);
-                }
+                Err(error) => tracing::error!(%error, "a window could not be opened"),
             }
             save_soon(cx);
         });
@@ -184,19 +547,61 @@ fn open<V: Into<AnyView>>(
     .detach();
 }
 
-/// The same as [`open_window`], under the pointer of somebody who pulled it out of another window.
-pub fn tear_off<V: Into<AnyView>>(
-    what: OwnWindow,
-    at: gpui_kit::Point<Pixels>,
-    make: impl FnOnce(&mut Window, &mut App) -> V + 'static,
-    cx: &mut App,
-) {
-    open(what, Some(at), make, cx);
+fn open_saved(saved: &Saved, cx: &mut App) {
+    let things: Vec<_> = saved.tabs.iter().filter_map(|key| thing(key, cx)).collect();
+    let Some(first) = things.first() else { return };
+    let place = saved.place.and_then(|place| place.bounds(cx)).unwrap_or_else(|| place_for(first, cx));
+    open(things, saved.active, place, saved.on_top, cx);
+}
+
+fn view_of(window: WindowId, cx: &App) -> Option<Entity<HubWindow>> {
+    let windows = &cx.try_global::<Open>()?.windows;
+    windows.iter().find(|(handle, _)| handle.window_id() == window).map(|(_, view)| view.clone())
+}
+
+/// Where something is open. A section counts as open wherever its page is, whatever that shows.
+fn find(thing: &Thing, cx: &App) -> Option<(AnyWindowHandle, Entity<HubWindow>, usize)> {
+    let open = cx.global::<Open>();
+    let is_it = |tab: &Tab| {
+        tab.key == thing.key
+            || (thing.whole && tab.made.whole && !thing.key.contains(':') && section_of(&tab.key) == &*thing.key)
+    };
+    // The one that was used last first.
+    let place = |window: &AnyWindowHandle| open.used.iter().position(|used| used == window);
+    let mut windows: Vec<_> = open.windows.iter().collect();
+    windows.sort_by_key(|(window, _)| std::cmp::Reverse(place(window)));
+    windows.into_iter().find_map(|(window, view)| {
+        let shown = view.read(cx);
+        let at = if is_it(shown.tabs.get(shown.active)?) { shown.active } else { shown.tabs.iter().position(is_it)? };
+        Some((*window, view.clone(), at))
+    })
+}
+
+fn section_of(key: &str) -> &str {
+    key.split(':').next().unwrap_or_default()
 }
 
 /// The window that shows this, if there is one.
 pub fn own_window(key: &str, cx: &App) -> Option<AnyWindowHandle> {
-    cx.try_global::<Own>()?.0.get(key).copied().flatten()
+    let open = cx.try_global::<Open>()?;
+    let shows = |window: &AnyWindowHandle| {
+        open.shows.get(&window.window_id()).is_some_and(|shows| shows.keys.iter().any(|shown| shown == key))
+    };
+    open.windows.iter().map(|(window, _)| *window).find(shows)
+}
+
+/// Whether a window shows this, or anything of a section if it is one.
+pub fn own_section(key: &str, cx: &App) -> bool {
+    let shows = cx.global::<Open>().shows.values().flat_map(|shows| &shows.keys);
+    shows.into_iter().any(|shown| shown == key || (!key.contains(':') && section_of(shown) == key))
+}
+
+/// Calls `then` when windows open or close, or show something else.
+pub fn on_windows_change<V: 'static>(
+    cx: &mut Context<V>,
+    then: impl Fn(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global::<Shown>(then)
 }
 
 /// Brings a window to the front.
@@ -204,19 +609,101 @@ pub fn show_window(window: AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.activate_window())));
 }
 
+/// What a window shows right now, by its key.
+pub fn shown_in(window: WindowId, cx: &App) -> Option<SharedString> {
+    let shows = cx.try_global::<Open>()?.shows.get(&window)?;
+    shows.keys.get(shows.active).cloned()
+}
+
+pub fn tab_count(window: WindowId, cx: &App) -> usize {
+    cx.global::<Open>().shows.get(&window).map_or(0, |shows| shows.keys.len())
+}
+
+/// How many windows there are.
+pub fn window_count(cx: &App) -> usize {
+    cx.global::<Open>().windows.len()
+}
+
 /// Closes all of them, because whoever they are for has left. They come back when that person does.
 pub fn close_own_windows(cx: &mut App) {
     save(cx);
-    let own = std::mem::take(&mut cx.default_global::<Own>().0);
-    for window in own.into_values().flatten() {
+    let open = cx.global_mut::<Open>();
+    open.closed.clear();
+    let windows: Vec<_> = open.windows.drain(..).map(|(window, _)| window).collect();
+    for window in windows {
         cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.remove_window())));
     }
 }
 
-/// What this person had open when they left or closed the app.
-pub fn windows_to_reopen(cx: &mut App) -> Vec<String> {
+/// Opens what this person had open when they left or closed the app. False if that was nothing.
+pub fn reopen_windows(cx: &mut App) -> bool {
     let me = cx.global::<Account>().me.user_id;
-    cx.global_mut::<Places>().open.remove(&me).unwrap_or_default()
+    let windows = cx.global_mut::<Places>().open.remove(&me).unwrap_or_default();
+    for saved in &windows {
+        open_saved(saved, cx);
+    }
+    !windows.is_empty()
+}
+
+/// The names of the sets of windows that this person has.
+pub fn window_sets(cx: &App) -> Vec<SharedString> {
+    let me = cx.global::<Account>().me.user_id;
+    let sets = cx.global::<Places>().sets.get(&me);
+    sets.into_iter().flatten().map(|set| set.name.clone().into()).collect()
+}
+
+/// Remembers the windows that are open now under a name.
+pub fn save_window_set(name: &str, cx: &mut App) {
+    let windows = saved_windows(cx);
+    let me = cx.global::<Account>().me.user_id;
+    let sets = cx.global_mut::<Places>().sets.entry(me).or_default();
+    let set = Set { name: name.to_owned(), windows };
+    match sets.iter_mut().find(|known| known.name == name) {
+        Some(known) => *known = set,
+        None => sets.push(set),
+    }
+    save(cx);
+    cx.refresh_windows();
+}
+
+pub fn forget_window_set(name: &str, cx: &mut App) {
+    let me = cx.global::<Account>().me.user_id;
+    cx.global_mut::<Places>().sets.entry(me).or_default().retain(|set| set.name != name);
+    save(cx);
+    cx.refresh_windows();
+}
+
+/// Opens the windows of a set where they were. Others stay as they are, and those with the same in them give way.
+pub fn open_window_set(name: &str, cx: &mut App) {
+    let me = cx.global::<Account>().me.user_id;
+    let sets = cx.global::<Places>().sets.get(&me);
+    let Some(set) = sets.and_then(|sets| sets.iter().find(|set| set.name == name)).cloned() else { return };
+    let same: Vec<_> = cx
+        .global::<Open>()
+        .windows
+        .iter()
+        .filter(|(_, view)| {
+            let tabs = &view.read(cx).tabs;
+            set.windows.iter().any(|saved| tabs.iter().all(|tab| saved.tabs.iter().any(|key| *key == tab.key)))
+        })
+        .map(|(window, _)| *window)
+        .collect();
+    cx.defer(move |cx| {
+        for window in same {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
+        for saved in &set.windows {
+            open_saved(saved, cx);
+        }
+    });
+}
+
+fn saved_windows(cx: &App) -> Vec<Saved> {
+    let open = cx.global::<Open>();
+    // The one in front comes last, so that it is in front again when they open one after the other.
+    let mut windows: Vec<_> = open.windows.iter().collect();
+    windows.sort_by_key(|(window, _)| open.used.iter().position(|used| used == window));
+    windows.into_iter().map(|(_, view)| view.read(cx).saved()).collect()
 }
 
 fn save_soon(cx: &mut App) {
@@ -233,7 +720,7 @@ fn save(cx: &mut App) {
         return;
     }
     let me = cx.global::<Account>().me.user_id;
-    let open = cx.default_global::<Own>().0.keys().map(ToString::to_string).collect();
+    let open = saved_windows(cx);
     let sides = hub_ui::side_widths(cx);
     let places = cx.global_mut::<Places>();
     places.open.insert(me, open);
@@ -248,21 +735,551 @@ fn save(cx: &mut App) {
     }
 }
 
+/// Writes down where everything is, before the app closes.
+pub fn save_windows(cx: &mut App) {
+    save(cx);
+}
+
 fn file() -> Option<PathBuf> {
     Some(crate::folder()?.join("windows.json"))
 }
 
-struct OwnFrame {
+struct Tab {
+    /// Tells tabs apart that show the same.
+    id: usize,
+    key: SharedString,
+    title: SharedString,
+    icon: Icon,
+    /// What it was made from. It shows something else by now if the key is another one.
+    made: Thing,
     view: AnyView,
-    _follows: [Subscription; 4],
-    _place: Subscription,
-    _hub: Subscription,
+    /// Where somebody was typing in it.
+    focus: Option<FocusHandle>,
 }
 
-impl Render for OwnFrame {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        frame(div().size_full().child(self.view.clone()), window, cx)
+/// A window with things in it. With more than one there is a row of tabs, which is the title bar then.
+struct HubWindow {
+    tabs: Vec<Tab>,
+    active: usize,
+    next: usize,
+    on_top: bool,
+    place: Option<Place>,
+    _follows: [Subscription; 4],
+    _others: [Subscription; 3],
+}
+
+/// A tab under the pointer of somebody.
+struct DraggedTab {
+    icon: Icon,
+    title: SharedString,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(32.))
+            .max_w(px(220.))
+            .px(px(12.))
+            .rounded(style.metrics.control_radius)
+            .bg(c.flyout)
+            .border_1()
+            .border_color(c.control_border)
+            .shadow_md()
+            .font_family(style.text_font.clone())
+            .text_body(&style)
+            .child(self.icon.size(px(16.)).flex_none().text_color(c.text_secondary))
+            .child(div().truncate().child(self.title.clone()))
     }
+}
+
+impl Tab {
+    /// Makes it again, for another window.
+    fn again(&self, cx: &mut App) -> Option<Thing> {
+        if self.key == self.made.key { Some(self.made.clone()) } else { thing(&self.key, cx) }
+    }
+}
+
+impl HubWindow {
+    fn new(on_top: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        show_window_menu(window, cx);
+        if on_top {
+            keep_on_top(true, window);
+        }
+        let moved = cx.observe_window_bounds(window, |this, window, cx| {
+            let place = Place::of(window);
+            this.place = Some(place);
+            let name = kind(&this.shown().key).to_owned();
+            cx.global_mut::<Places>().windows.insert(name, place);
+            save_soon(cx);
+        });
+        Self {
+            tabs: Vec::new(),
+            active: 0,
+            next: 0,
+            on_top,
+            place: Some(Place::of(window)),
+            _follows: Style::follow_system(window, cx),
+            _others: [moved, cx.observe_global::<HubIs>(|_, cx| cx.notify()), follow_window(window, cx)],
+        }
+    }
+
+    fn shown(&self) -> &Tab {
+        &self.tabs[self.active]
+    }
+
+    fn saved(&self) -> Saved {
+        let tabs = self.tabs.iter().map(|tab| tab.key.to_string()).collect();
+        Saved { tabs, active: self.active, place: self.place, on_top: self.on_top }
+    }
+
+    /// Whether there is a row of tabs.
+    fn has_strip(&self) -> bool {
+        self.tabs.len() > 1 || self.tabs.iter().any(|tab| tab.made.tabbed)
+    }
+
+    /// Tells everybody else what it shows: the pages, which ask how much room they have, and the taskbar.
+    fn tell(&self, window: &mut Window, cx: &mut Context<Self>) {
+        set_strip(if self.has_strip() { STRIP } else { px(0.) }, window, cx);
+        set_rail(self.shown().made.rail, window, cx);
+        let shows = Shows { keys: self.tabs.iter().map(|tab| tab.key.clone()).collect(), active: self.active };
+        cx.global_mut::<Open>().shows.insert(window.window_handle().window_id(), shows);
+        cx.set_global(Shown);
+        window.set_window_title(&self.shown().title);
+    }
+
+    /// Puts something in a new tab at a place, or after the one in front, and goes there.
+    fn add(&mut self, thing: Thing, at: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.next;
+        self.next += 1;
+        let handle = window.window_handle().window_id();
+        kept::set_tab(handle, id, cx);
+        let at = at.unwrap_or(self.active + 1).min(self.tabs.len());
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.focus = window.focused(cx);
+        }
+        // The page may say what it shows while it is made, so its place has to be there. It cannot ask this window for
+        // anything then.
+        let view = (thing.make)(window, cx);
+        let (key, title, icon) = (thing.key.clone(), thing.title.clone(), thing.icon);
+        self.tabs.insert(at, Tab { id, key, title, icon, made: thing, view, focus: None });
+        self.active = at;
+        self.tell(window, cx);
+        save_soon(cx);
+        cx.notify();
+    }
+
+    fn turn_to(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if at != self.active {
+            let focus = window.focused(cx);
+            self.shown_mut().focus = focus;
+            self.active = at;
+            if let Some(focus) = self.shown_mut().focus.take() {
+                window.focus(&focus, cx);
+            }
+        }
+        kept::set_tab(window.window_handle().window_id(), self.shown().id, cx);
+        self.tell(window, cx);
+        cx.notify();
+    }
+
+    fn shown_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.active]
+    }
+
+    /// Takes a tab away. The window goes with the last one.
+    fn remove(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let id = window.window_handle().window_id();
+        let gone = self.tabs.remove(at);
+        kept::tab_closed(id, gone.id, cx);
+        if at < self.active || self.active == self.tabs.len() {
+            self.active -= 1;
+        }
+        let active = self.active;
+        self.turn_to(active, window, cx);
+        if let Some(focus) = self.shown_mut().focus.take() {
+            window.focus(&focus, cx);
+        }
+        save_soon(cx);
+    }
+
+    fn close(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.len() == 1 {
+            window.remove_window();
+            return;
+        }
+        was_closed(Saved { tabs: vec![self.tabs[at].key.to_string()], active: 0, place: None, on_top: false }, cx);
+        self.remove(at, window, cx);
+    }
+
+    /// Gives a tab a window of its own. `at` is where somebody let go of it, on the screen.
+    fn pull_out(&mut self, tab: usize, at: Option<Point<Pixels>>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.len() == 1 {
+            return;
+        }
+        let Some(thing) = self.tabs[tab].again(cx) else { return };
+        let here = window.bounds();
+        let place = match at {
+            Some(at) => Bounds { origin: at - point(px(110.), px(18.)), size: here.size },
+            None => beside(here, here.size, cx),
+        };
+        self.remove(tab, window, cx);
+        cx.defer(move |cx| open(vec![thing], 0, WindowBounds::Windowed(place), false, cx));
+    }
+
+    /// Somebody lets go of a tab over the place of another one, or over the end of the row.
+    fn dropped(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((from, id)) = cx.global_mut::<Open>().dragged.take() else { return };
+        if from == window.window_handle().window_id() {
+            let Some(was) = self.tabs.iter().position(|tab| tab.id == id) else { return };
+            let active = self.shown().id;
+            let tab = self.tabs.remove(was);
+            self.tabs.insert(at.min(self.tabs.len()), tab);
+            self.active = self.tabs.iter().position(|tab| tab.id == active).unwrap_or_default();
+            save_soon(cx);
+            cx.notify();
+            return;
+        }
+        let other = cx.global::<Open>().windows.iter().find(|(window, _)| window.window_id() == from).cloned();
+        let Some((other, view)) = other else { return };
+        let here = window.window_handle();
+        // Both windows have to be free for this.
+        cx.defer(move |cx| {
+            let thing = view.update(cx, |view, cx| view.tabs.iter().find(|tab| tab.id == id)?.again(cx));
+            let Some(thing) = thing else { return };
+            let _ = other.update(cx, |_, window, cx| {
+                view.update(cx, |view, cx| match view.tabs.iter().position(|tab| tab.id == id) {
+                    Some(_) if view.tabs.len() == 1 => {
+                        // It goes on in the other window, so there is nothing to bring back.
+                        cx.global_mut::<Open>().windows.retain(|(window, _)| *window != other);
+                        window.remove_window();
+                    }
+                    Some(at) => view.remove(at, window, cx),
+                    None => {}
+                });
+            });
+            let _ = here.update(cx, |_, window, cx| {
+                if let Some(view) = view_of(window.window_handle().window_id(), cx) {
+                    view.update(cx, |view, cx| view.add(thing, Some(at), window, cx));
+                }
+                window.activate_window();
+            });
+        });
+    }
+
+    fn tab_menu(&self, at: usize, place: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let alone = self.tabs.len() == 1;
+        let mut options = vec![(Picked::from("Open once more").icon(Icon::Add), 0)];
+        if !alone {
+            options.push((Picked::from("Move to a new window").icon(Icon::Apart), 1));
+        }
+        options.push((Picked::from("Close").icon(Icon::Close).divided(), 2));
+        if !alone {
+            options.push((Picked::from("Close the others"), 3));
+        }
+        let (options, deeds): (Vec<_>, Vec<_>) = options.into_iter().unzip();
+        let view = cx.entity();
+        let key = self.tabs[at].key.clone();
+        let id = self.tabs[at].id;
+        open_menu(
+            place,
+            options,
+            move |index, window, cx| {
+                let deed = deeds[index];
+                let again = if deed == 0 { thing(&key, cx) } else { None };
+                view.update(cx, |view, cx| {
+                    let Some(at) = view.tabs.iter().position(|tab| tab.id == id) else { return };
+                    match deed {
+                        0 => {
+                            if let Some(again) = again {
+                                view.add(again, Some(at + 1), window, cx);
+                            }
+                        }
+                        1 => view.pull_out(at, None, window, cx),
+                        2 => view.close(at, window, cx),
+                        _ => {
+                            view.turn_to(at, window, cx);
+                            while let Some(other) = view.tabs.iter().position(|tab| tab.id != id) {
+                                view.close(other, window, cx);
+                            }
+                        }
+                    }
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn tab(&self, at: usize, tab: &Tab, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let style = cx.style();
+        let c = style.colors.clone();
+        let is_active = at == self.active;
+        let id = tab.id;
+        let (icon, title) = (tab.icon, tab.title.clone());
+        let group = SharedString::from(format!("tab-{id}"));
+        div()
+            .id(("tab", id))
+            .group(group.clone())
+            .role(Role::Tab)
+            .aria_label(tab.title.clone())
+            .aria_selected(is_active)
+            .occlude()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w(px(64.))
+            .max_w(px(220.))
+            .h(px(32.))
+            .items_center()
+            .gap(px(8.))
+            .pl(px(10.))
+            .pr(px(4.))
+            .rounded_t(px(8.))
+            .text_body(&style)
+            .map(|this| match is_active {
+                true => this.bg(c.pane),
+                false => this.text_color(c.text_secondary).hover(|this| this.bg(c.subtle_hover)),
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    if let Some(at) = this.tabs.iter().position(|tab| tab.id == id) {
+                        this.turn_to(at, window, cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(at) = this.tabs.iter().position(|tab| tab.id == id) {
+                        this.tab_menu(at, event.position, window, cx);
+                    }
+                }),
+            )
+            .on_aux_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
+                if event.is_middle_click()
+                    && let Some(at) = this.tabs.iter().position(|tab| tab.id == id)
+                {
+                    this.close(at, window, cx);
+                }
+            }))
+            .on_drag(TabRef, move |_, _, window, cx| {
+                cx.global_mut::<Open>().dragged = Some((window.window_handle().window_id(), id));
+                let title = title.clone();
+                cx.new(|_| DraggedTab { icon, title })
+            })
+            .drag_over::<TabRef>(move |this, _, _, _| this.bg(c.glow))
+            .on_drop(cx.listener(move |this, _: &TabRef, window, cx| {
+                let at = this.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
+                this.dropped(at, window, cx);
+            }))
+            .child(tab.icon.size(px(16.)).flex_none())
+            .child(div().flex_1().min_w_0().truncate().child(tab.title.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .when(!is_active, |this| this.invisible().group_hover(group, |this| this.visible()))
+                    .child(
+                        div()
+                            .id(("close-tab", id))
+                            .role(Role::Button)
+                            .aria_label("Close")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(24.))
+                            .rounded(px(5.))
+                            .hover(|this| this.bg(style.colors.subtle_pressed))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(at) = this.tabs.iter().position(|tab| tab.id == id) {
+                                    this.close(at, window, cx);
+                                }
+                            }))
+                            .child(Icon::Close.size(px(12.))),
+                    ),
+            )
+    }
+
+    /// Lies over the page while a tab from another window is dragged, so that it can be dropped anywhere.
+    fn place_for_tab(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let style = cx.style();
+        let c = style.colors.clone();
+        div()
+            .id("place-for-tab")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .justify_center()
+            .pt(px(64.))
+            .drag_over::<TabRef>(move |this, _, _, _| this.bg(c.accent.opacity(0.16)))
+            .on_drop(cx.listener(|this, _: &TabRef, window, cx| this.dropped(this.tabs.len(), window, cx)))
+            .child(
+                div()
+                    .h(px(34.))
+                    .flex()
+                    .items_center()
+                    .px(px(16.))
+                    .rounded_full()
+                    .bg(style.colors.flyout)
+                    .border_1()
+                    .border_color(style.colors.control_border)
+                    .shadow_md()
+                    .text_body(&style)
+                    .child("Drop it here to open it in this window"),
+            )
+    }
+
+    /// The row of tabs. It moves the window, like any title bar.
+    fn strip(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let mac = style.platform == hub_ui::Platform::MacOs;
+        let tabs: Vec<_> = self.tabs.iter().enumerate().map(|(at, tab)| self.tab(at, tab, cx)).collect();
+        div()
+            .id("tabs")
+            .relative()
+            .flex()
+            .flex_none()
+            .w_full()
+            .h(STRIP)
+            .bg(c.window)
+            .child(drag_area())
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_end()
+                    .pl(px(if mac { 78. } else { 6. }))
+                    .gap(px(2.))
+                    .children(
+                        window_menu_button(window, cx).map(|menu| div().flex_none().pb(px(4.)).pr(px(4.)).child(menu)),
+                    )
+                    .children(tabs)
+                    .child(
+                        div().flex_none().occlude().pl(px(2.)).pb(px(2.)).child(
+                            Button::icon_only("new-tab", Icon::Add, "New tab")
+                                .on_click(|_, window, cx| new_tab(window, cx)),
+                        ),
+                    )
+                    .child(div().id("after-tabs").flex_1().min_w(px(40.)).h_full().on_drop(cx.listener(
+                        |this, _: &TabRef, window, cx| {
+                            this.dropped(this.tabs.len(), window, cx);
+                        },
+                    ))),
+            )
+            .when(!mac, |this| this.child(window_buttons(&style, window)))
+    }
+}
+
+/// What is dragged when somebody drags a tab.
+struct TabRef;
+
+impl Render for HubWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_strip = self.has_strip();
+        let strip = has_strip.then(|| self.strip(window, cx).into_any_element());
+        let page = self.shown().view.clone();
+        let here = window.window_handle().window_id();
+        let comes = cx.has_active_drag() && cx.global::<Open>().dragged.is_some_and(|(from, _)| from != here);
+        let place = comes.then(|| self.place_for_tab(cx));
+        let content = div().size_full().flex().flex_col().children(strip).child(
+            div().id(("page", self.shown().id)).relative().flex_1().min_h_0().w_full().child(page).children(place),
+        );
+        frame(content, window, cx)
+    }
+}
+
+/// Gpui keeps what is dragged within the window where that began, because only that one hears of the pointer. This passes
+/// it on to our other windows, as if the pointer were theirs, so that they light up and take what is dropped. A tab that
+/// is dropped where no window is gets one of its own.
+fn drags_go_on() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |_, (), window, _| {
+            // What was dragged before is over.
+            window.on_mouse_event(|_: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    cx.global_mut::<Open>().dragged = None;
+                }
+            });
+            window.on_mouse_event(|event: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || !cx.has_active_drag() {
+                    return;
+                }
+                let at = window.bounds().origin + event.position;
+                let under = is_outside(event.position, window).then(|| window_under(at, window, cx)).flatten();
+                let over = under.map(|(other, _)| other);
+                let before = std::mem::replace(&mut cx.global_mut::<Open>().over, over);
+                if let Some(before) = before.filter(|before| Some(*before) != over && *before != window.window_handle())
+                {
+                    leave(before, cx);
+                }
+                if let Some((other, position)) = under {
+                    let event = MouseMoveEvent { position, ..event.clone() };
+                    let _ = other.update(cx, |_, window, cx| {
+                        window.dispatch_event(PlatformInput::MouseMove(event), cx);
+                    });
+                }
+            });
+            window.on_mouse_event(|event: &MouseUpEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || !cx.has_active_drag() || !is_outside(event.position, window) {
+                    return;
+                }
+                let at = window.bounds().origin + event.position;
+                if let Some((other, position)) = window_under(at, window, cx) {
+                    let event = MouseUpEvent { position, ..event.clone() };
+                    let _ = other.update(cx, |_, window, cx| {
+                        window.dispatch_event(PlatformInput::MouseUp(event), cx);
+                    });
+                } else if let Some((from, id)) = cx.global_mut::<Open>().dragged.take()
+                    && let Some(view) = view_of(from, cx)
+                {
+                    window.defer(cx, move |window, cx| {
+                        view.update(cx, |view, cx| {
+                            if let Some(tab) = view.tabs.iter().position(|tab| tab.id == id) {
+                                view.pull_out(tab, Some(at), window, cx);
+                            }
+                        });
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// The pointer goes on without this window, so nothing in it may stay lit.
+fn leave(window: AnyWindowHandle, cx: &mut App) {
+    let _ = window.update(cx, |_, window, cx| {
+        window.dispatch_event(PlatformInput::MouseExited(MouseExitEvent::default()), cx);
+        window.refresh();
+    });
+}
+
+fn is_outside(at: Point<Pixels>, window: &Window) -> bool {
+    let whole = window.viewport_size();
+    at.x < px(0.) || at.y < px(0.) || at.x > whole.width || at.y > whole.height
+}
+
+/// Our window at this place on the screen, and where that is in it. Of several, the one that was used last.
+fn window_under(at: Point<Pixels>, window: &Window, cx: &mut App) -> Option<(AnyWindowHandle, Point<Pixels>)> {
+    let here = window.window_handle();
+    let used = cx.global::<Open>().used.clone();
+    used.into_iter().rev().filter(|other| *other != here).find_map(|other| {
+        let bounds = bounds_of(other, cx)?;
+        bounds.contains(&at).then(|| (other, at - bounds.origin))
+    })
 }
 
 /// What every window has around what it shows: the font, menus, and a line when the hub does not answer.
@@ -294,16 +1311,5 @@ pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::
         .child(div().flex_1().min_h_0().w_full().child(content))
         .children(looking)
         .children(menu_layer(window, cx))
-}
-
-/// What this window shows, if [`open_window`] made it.
-pub fn shown_in(window: WindowId, cx: &App) -> Option<SharedString> {
-    let own = &cx.try_global::<Own>()?.0;
-    let is_it = |handle: &Option<AnyWindowHandle>| handle.is_some_and(|handle| handle.window_id() == window);
-    own.iter().find(|(_, handle)| is_it(handle)).map(|(key, _)| key.clone())
-}
-
-/// Writes down where everything is, before the app closes.
-pub fn save_windows(cx: &mut App) {
-    save(cx);
+        .child(drags_go_on())
 }

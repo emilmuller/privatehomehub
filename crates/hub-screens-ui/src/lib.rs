@@ -3,7 +3,7 @@
 //! The hub says what is to be seen, as [`Part`](hub_client::protocol::screens::Part)s, and this crate gives it the look
 //! of the rest of the app. So nothing the AI makes can look out of place.
 //!
-//! - [`Screens`] knows which ones there are, and [`page`] keeps the ones people have opened.
+//! - [`Screens`] knows which ones there are, and [`thing`] shows one of them.
 //! - `page` is one of them: what it remembers, and what happens when somebody presses something.
 //! - `draw`, `items`, `chart` and `form` draw the parts.
 
@@ -14,13 +14,11 @@ mod items;
 mod page;
 mod paint;
 
-use std::collections::HashMap;
-
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, App, Context, Entity, Window};
-use hub_app::{Loaded, keep, keep_in, on_any_change};
+use gpui_kit::{App, Context, Entity, SharedString, Window, div};
+use hub_app::{Loaded, Thing, close_tab, keep, now_showing, on_any_change};
 use hub_client::protocol::screens::{Glances, Screen};
-use hub_ui::Icon;
+use hub_ui::{Icon, Toolbar, screen};
 use uuid::Uuid;
 
 pub use page::ScreenPage;
@@ -55,6 +53,10 @@ impl Screens {
         self.list.ready().map_or(&[], Vec::as_slice)
     }
 
+    pub fn get(&self, id: Uuid) -> Option<&Screen> {
+        self.list().iter().find(|screen| screen.id == id)
+    }
+
     /// The one that people know by this name.
     pub fn called(&self, name: &str) -> Option<&Screen> {
         self.list().iter().find(|screen| screen.name.to_lowercase() == name.to_lowercase())
@@ -67,23 +69,61 @@ impl Screens {
     }
 }
 
-/// The screens that people opened in a window. Each is still as somebody left it when they come back to it.
-#[derive(Default)]
-struct Pages(HashMap<Uuid, Entity<ScreenPage>>);
+/// What the keys of screens begin with, see [`Thing::key`].
+pub const SCREEN: &str = "screen";
 
-/// The page of one of them, for this window. Empty if there is no such screen.
-pub fn page(id: Uuid, window: &mut Window, cx: &mut App) -> AnyView {
-    let pages = keep_in(window, cx, |_, _| Pages::default());
-    if let Some(page) = pages.read(cx).0.get(&id) {
-        return page.clone().into();
+/// One of them, for a window or a tab. It may still be on its way, because the AI made it only just now.
+pub fn thing(id: Uuid, cx: &mut App) -> Thing {
+    let known = Screens::all(cx).read(cx).get(id).cloned();
+    let (title, icon) = known.map_or(("Screen".into(), icon("")), |screen| name_of(&screen));
+    Thing::new(format!("{SCREEN}:{id}"), title, icon, (720., 680.), move |window, cx| {
+        cx.new(|cx| Shown::new(id, window, cx))
+    })
+}
+
+fn name_of(screen: &Screen) -> (SharedString, Icon) {
+    (screen.name.clone().into(), icon(&screen.icon))
+}
+
+/// A screen in a window, from the moment that it is there until somebody removes it.
+struct Shown {
+    id: Uuid,
+    page: Option<Entity<ScreenPage>>,
+}
+
+impl Shown {
+    fn new(id: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let screens = Screens::all(cx);
+        cx.observe_in(&screens, window, |this, _, window, cx| this.look(window, cx)).detach();
+        let mut this = Self { id, page: None };
+        this.look(window, cx);
+        this
     }
-    let screens = Screens::all(cx);
-    let Some(screen) = screens.read(cx).list().iter().find(|screen| screen.id == id).cloned() else {
-        return cx.new(|_| gpui_kit::Empty).into();
-    };
-    let page = cx.new(|cx| ScreenPage::new(screen, cx));
-    pages.update(cx, |pages, _| pages.0.insert(id, page.clone()));
-    page.into()
+
+    fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let screens = Screens::all(cx);
+        match screens.read(cx).get(self.id).cloned() {
+            Some(screen) => {
+                let (name, icon) = name_of(&screen);
+                now_showing(format!("{SCREEN}:{}", self.id), name, icon, window, cx);
+                if self.page.is_none() {
+                    self.page = Some(cx.new(|cx| ScreenPage::new(screen, cx)));
+                    cx.notify();
+                }
+            }
+            None if self.page.is_some() => close_tab(window, cx),
+            None => {}
+        }
+    }
+}
+
+impl Render for Shown {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match &self.page {
+            Some(page) => page.clone().into_any_element(),
+            None => screen(Toolbar::new(""), div(), cx).into_any_element(),
+        }
+    }
 }
 
 /// The icon of a screen, or one that goes with anything.
