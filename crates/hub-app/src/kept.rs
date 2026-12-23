@@ -83,4 +83,5 @@ pub fn let_go(cx: &mut App) {
     let kept = std::mem::take(&mut cx.default_global::<Kept>().0);
     drop(kept);
     cx.set_global(Badges::default());
+    crate::doing::forget(cx);
 }

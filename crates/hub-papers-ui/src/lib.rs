@@ -26,7 +26,7 @@ pub const PAPERWORK: Section =
         .starts(|cx| drop(keep(cx, Waiting::new)))
         .finds(find)
         .creates("Read a letter", |window, cx| {
-            page::Paperwork::of(window, cx).update(cx, |page, cx| page.choose(cx));
+            page::Paperwork::of(window, cx).update(cx, |page, cx| page.choose(window, cx));
         });
 
 /// Counts the letters that somebody has to look at, for the number on the icon.

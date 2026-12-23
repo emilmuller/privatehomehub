@@ -4,8 +4,8 @@ use gpui_kit::{
     Window, canvas, div, px,
 };
 use hub_app::{
-    Account, Badges, Create, HomeLocation, Loaded, Sign, Thing, go_to, go_to_and, go_to_screen, on_windows_change,
-    open_window, own_section, show,
+    Account, Badges, Create, HomeLocation, Loaded, Sign, Thing, all_doing, go_to, go_to_and, go_to_screen, on_doing,
+    on_windows_change, open_window, own_section, show,
 };
 use hub_chat_ui::AtHand;
 use hub_client::protocol::{PersonSummary, Role};
@@ -13,8 +13,8 @@ use hub_files_ui::{PhotoOfTheDay, choose_picture};
 use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Backdrop, Button, Icon, Launcher, Light, Picked, Profile, StyledText, Tile, Toolbar, glance, glass,
-    menu, motion::Rise, on_photo, open_menu, outlook,
+    ActiveStyle, Backdrop, Busy, Button, Icon, Launcher, Light, Picked, Profile, StyledText, Tile, Toolbar, glance,
+    glass, menu, motion::Rise, on_photo, open_menu, outlook,
 };
 use jiff::ZonedDateTime;
 
@@ -68,6 +68,7 @@ impl Home {
             .copied()
             .filter_map(|section| section.glance.map(|glance| glance(window, cx)))
             .collect();
+        on_doing(cx);
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
         cx.observe_global::<Badges>(|_, cx| cx.notify()).detach();
@@ -338,6 +339,20 @@ impl Home {
     }
 }
 
+/// What goes on while people do other things. There is nothing most of the time.
+fn doing(cx: &App) -> Option<impl IntoElement + use<>> {
+    let all = all_doing(cx);
+    let first = all.first()?;
+    let shares: Vec<f32> = all.iter().filter_map(|doing| doing.share).collect();
+    let share = (!shares.is_empty()).then(|| shares.iter().sum::<f32>() / shares.len() as f32);
+    let ring = Busy::new("busy", format!("{}, {}", first.name, first.words), share);
+    let options = all.iter().map(|doing| Picked::from(doing.name.clone()).note(doing.words.clone())).collect();
+    Some(menu("doing", ring, Anchor::TopRight, options, move |index, _, cx| {
+        let open = all[index].open.clone();
+        open(cx);
+    }))
+}
+
 /// Opens a thing, or one more of it from its menu.
 fn launcher(thing: Thing, create: Option<(&'static str, Create)>, cx: &App) -> Launcher {
     let key = thing.key.clone();
@@ -377,7 +392,8 @@ impl Render for Home {
         let whole = window.viewport_size();
         let is_narrow = whole.width < NARROW;
         let edge = if is_narrow { CLOSE } else { EDGE };
-        let bar = on_photo(Toolbar::new("").bare().right(self.sharing.clone()).right(self.profile(cx)));
+        let bar = Toolbar::new("").bare().right(div().flex().children(doing(cx)));
+        let bar = on_photo(bar.right(self.sharing.clone()).right(self.profile(cx)));
         let glances = self.glances.iter().cloned().map(IntoElement::into_any_element);
         let parts: Vec<_> = glances.chain(self.at_home(cx).map(IntoElement::into_any_element)).collect();
         // In a low window the photo and what there is to open come first.

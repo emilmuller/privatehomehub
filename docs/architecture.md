@@ -16,6 +16,8 @@ flowchart LR
     client --> tls[hub-tls]
     client --> crypto[hub-crypto]
     client --> messenger[hub-messenger]
+    desktop --> sync[hub-sync]
+    sync --> client
     client --> map[hub-map]
     screens --> position[hub-position]
     position --> messenger
@@ -121,11 +123,13 @@ flowchart LR
 | `hub-internet` | Opens addresses on the public internet and never a device at home |
 | `hub-server` | Puts the server together |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
+| `hub-sync` | The files of the hub as a folder of the system: files come when they are opened, and changes go both ways |
 | `hub-import` | Reads what other services hand out and brings it to the hub, on the person's own device |
 | `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls, glass and what is behind it |
 | `hub-earth` | Draws the earth from space, as it is right now |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-map-ui` | A map to put anywhere, with people and places on it |
+| `hub-import-ui` | The page where people bring things along, from files, folders and other systems |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-weather-ui` | The page with the weather |
@@ -271,6 +275,18 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 - **Faces** (`faces.rs` in `hub-vision` and `hub-files`) are found by YuNet and compared by SFace, on the hub. Nobody is recognised until they say so: everybody with an account decides for themselves, the owner for people without one. The hub keeps what a face looks like only for those who said yes, and learns it only from photos in which somebody named them. A face that matches nobody is forgotten at once. What it learns from private photos is used for the same person's private photos and nowhere else. A match is a guess (`confirmed` is false on the tag) until somebody agrees, and a wrong one is not made again. Changing one's mind deletes what was learned and all guesses.
 - `hub-media` makes the previews, in safe Rust, because files come from anywhere: HEIC and AVIF photos as well as all common ones, and the first frame of a video that shows something (H.264, HEVC, AV1). A frame of an HEVC or AV1 video is wrapped as a HEIC or AVIF photo, so one decoder does both. Previews always have ordinary colours (sRGB), also those of HDR videos. Of a video only the parts that are needed are read, still sealed on the disk. A preview that cannot be made is not tried again; WebM and MKV have none yet.
 
+## The files as a folder of the computer
+
+With **Settings**, then **Files on this computer**, everything from Files is a folder in Windows Explorer. It is not a network drive: every file is listed with its size and date, but its content only comes when somebody opens it (the Cloud Files API of Windows, which OneDrive uses too). What is here also opens without the hub. `hub-sync` does it.
+
+- `Tree` (`GET /files/tree`) tells a computer what has changed since a cursor. Changes, uploads and deletions say what the computer had seen last, and the hub refuses them if somebody else was faster.
+- `plan.rs` compares three things: the hub, the disk, and what both had the last time (`books.rs`). It is pure, and says what to do. `engine.rs` does it, and may stop at any point: every step can be done again.
+- What changed on one side goes to the other. If both changed, both stay, one with the name of the person in its own. Something is only deleted for everybody if it still is what this computer knew. If more than a hundred things disappear at once, the hub keeps them until somebody says that it was meant. What is deleted goes to the trash of the hub.
+- What a thing is stands in the file system next to it (`Tag`), so it stays known however it is renamed or moved.
+- `drive.rs` listens to the hub and the disk. A system takes part with three traits: `Show` puts the folder where people look for it, `Shown` is a folder that is there, and `Disk` reads and changes it. Windows is in `windows/`. macOS (File Provider) and Linux (FUSE) would be two more.
+- `cargo test -p hub-sync --features pretend` lets several computers with a disk in memory go through storms of edits, lost connections and power cuts, and looks for anything that was lost. `STORM=<seed>` runs a single one again, and `STORMS=<count>` says how many. `cargo test -p hub-server --test folder` uses a real hub, and on Windows a real folder.
+- `hub-desktop/src/drives.rs` has one folder for each person who wants it. Whoever uses the computer can look into them, so they are only for people who get in without their password there. The folder needs the app, so the app then starts with the computer, without a window. Signing out sends what is left and takes the folder away. What could not be sent stays on the disk, and the app says so.
+
 ## Bringing an old life along
 
 `hub-import` reads what other services hand out when people leave them: Google Photos, Google Calendar and WhatsApp to begin with, and folders full of photos. Another service is another `Reader`. Everything after reading is the same for all of them.
@@ -281,6 +297,8 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 - Everything is private until the person shares it.
 - What belongs to a photo is a `part` below it: the original of an edited one, or the clip of a live photo. It moves, is copied and is deleted with the photo.
 - **Old chats** are not chats of ours, because nobody can prove who wrote what. They can be read and do not go on. The device seals them in pages with a key made from the account key, so only the person's own devices can open them, and neither the hub nor the AI can. Messages are recognised by their minute and text, so exports from different phones, with and without pictures, become one chat.
+
+The page for all of it is in Settings (`hub-import-ui`). What it does goes on whichever page people are on, and after the app was closed. Anything else that takes long can show itself in the same quiet way: `hub_app::now_doing` puts a small ring in the title bar of Home for as long as it goes on, and `done_doing` only tells people who have gone on to something else.
 
 **Staying connected** to another system, such as Immich, is the job of `hub-sources`. It runs on the hub, because that is always on. First it writes down everything the other system has, then it brings over two at a time, so an interruption costs little and one photo that does not work holds up no other. It asks for changes every five minutes, and looks at everything again once a week. It only reads there. A change there arrives here, unless somebody changed the same thing here, and what is deleted there stays here. Another system is another `Service`. Google Photos cannot be one: since 2025, apps may only read what they put there themselves.
 

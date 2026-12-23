@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Focusable, PathPromptOptions, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online};
+use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
+use hub_app::{Account, Loaded, Offer, ask_file, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Field, Icon, IconChoice, Kind, Notice, Picture, StyledText, Tone, close_dialog,
@@ -244,12 +244,9 @@ impl CalendarEditor {
 
     fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.existing.as_ref().map(|calendar| calendar.id) else { return };
-        let options =
-            PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Import".into()) };
-        let picked = cx.prompt_for_paths(options);
+        let picked = ask_file("Bring in events", Some(Offer("Calendar files", &["ics", "ical", "ifb"])), window);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else { return };
-            let Some(path) = paths.into_iter().next() else { return };
+            let Some(path) = picked.await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
                 let session = Account::session(cx);
                 let call = async move {

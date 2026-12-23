@@ -48,6 +48,8 @@ pub struct Section {
     pub open: Open,
     pub owner_only: bool,
     pub setting: bool,
+    /// Whether this system can do it.
+    pub possible: bool,
     pub glance: Option<Open>,
     pub start: Option<fn(&mut App)>,
     pub things: Option<fn(&str, &mut App) -> Option<Thing>>,
@@ -76,6 +78,7 @@ impl Section {
             open,
             owner_only: false,
             setting: false,
+            possible: true,
             glance: None,
             start: None,
             things: None,
@@ -96,6 +99,12 @@ impl Section {
     /// Something to set up once and then forget about. It is listed under Settings.
     pub const fn setting(mut self) -> Self {
         self.setting = true;
+        self
+    }
+
+    /// For what not every system can do.
+    pub const fn if_possible(mut self, possible: bool) -> Self {
+        self.possible = possible;
         self
     }
 
@@ -158,7 +167,7 @@ impl Section {
     }
 
     pub fn is_for_me(&self, cx: &App) -> bool {
-        !self.owner_only || cx.global::<Account>().me.role == Role::Owner
+        self.possible && (!self.owner_only || cx.global::<Account>().me.role == Role::Owner)
     }
 }
 
@@ -203,6 +212,10 @@ pub fn set_badge(section: &'static str, count: usize, cx: &mut App) {
 fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
     cx.update_global::<Destination, _>(|destination, _| destination.0 = Some((goal, then)));
 }
+
+/// The [`Section::id`] of the page where people bring along what they have elsewhere. Pages with nothing in them yet lead
+/// there.
+pub const BRING: &str = "bring";
 
 /// Opens another section, from anywhere in the app.
 pub fn go_to(section: &'static str, cx: &mut App) {

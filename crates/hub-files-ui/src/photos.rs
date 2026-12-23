@@ -12,7 +12,7 @@ use gpui_kit::{
     MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Task, Window, div, point, px, size,
     white,
 };
-use hub_app::{Account, DraggedFiles, Loaded, Section, failure, gone, keep_in, on_change, online, show};
+use hub_app::{Account, BRING, DraggedFiles, Loaded, Section, failure, go_to, gone, keep_in, on_change, online, show};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -1017,6 +1017,10 @@ impl Photos {
             .child(icon.size(px(40.)).text_color(style.colors.text_tertiary))
             .child(div().pt(px(8.)).text_subtitle(&style).child(title))
             .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text))
+            .when(self.showing == Showing::Timeline, |this| {
+                let bring = Button::new("bring", "Bring photos from elsewhere").icon(Icon::Named("package"));
+                this.child(div().pt(px(12.)).child(bring.on_click(|_, _, cx| go_to(BRING, cx))))
+            })
             .into_any_element()
     }
 

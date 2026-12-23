@@ -22,6 +22,28 @@ pub struct Person {
     pub name: String,
     /// Whether they want to get in without their password here.
     pub stays: bool,
+    /// Where their files are to be found in this computer's own folders, if they want that.
+    #[serde(default)]
+    pub folder: Option<Folder>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folder {
+    pub path: PathBuf,
+    #[serde(default)]
+    pub is: FolderIs,
+}
+
+/// Taking a folder away takes a moment. If the app ends meanwhile, it goes the next time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderIs {
+    #[default]
+    Wanted,
+    /// Goes until its owner comes back.
+    Pausing,
+    /// Goes for good.
+    Leaving,
 }
 
 /// A person with what the credential store has for them.
@@ -85,15 +107,16 @@ pub fn everybody(cx: &App) -> Task<Vec<Known>> {
 
 /// Remembers who came in. Next time they need their password, unless they stay.
 pub fn came_in(session: &Session, me: &Me, stays: bool, cx: &App) -> Task<()> {
+    let mut people = people();
+    let known = people.iter().position(|other| other.is(session.hub(), &me.username)).map(|at| people.remove(at));
     let person = Person {
         hub: session.hub().known(),
         username: me.username.clone(),
         id: Some(me.person.id),
         name: me.person.name.clone(),
         stays,
+        folder: known.and_then(|known| known.folder),
     };
-    let mut people = people();
-    people.retain(|other| !other.is(session.hub(), &me.username));
     people.insert(0, person.clone());
     write(&people);
     save(&person, if stays { session.save() } else { session.save().locked() }, cx)
@@ -101,7 +124,7 @@ pub fn came_in(session: &Session, me: &Me, stays: bool, cx: &App) -> Task<()> {
 
 /// How this person wants to come in on this computer. Nothing if they were never remembered.
 pub fn stays(session: &Session) -> Option<bool> {
-    people().iter().find(|person| person.is(session.hub(), session.username())).map(|person| person.stays)
+    known(session).map(|person| person.stays)
 }
 
 /// Changes how this person comes in on this computer.
@@ -116,9 +139,23 @@ pub fn set_stays(session: &Session, stays: bool, cx: &App) -> Task<()> {
     save(&person, if stays { session.save() } else { session.save().locked() }, cx)
 }
 
+/// Writes down where the folder of this person is.
+pub fn set_folder(person: &Person, folder: Option<Folder>) {
+    let mut people = people();
+    if let Some(person) = people.iter_mut().find(|other| other.is_same(person)) {
+        person.folder = folder;
+        write(&people);
+    }
+}
+
+/// The one who is signed in, as this computer knows them.
+pub fn known(session: &Session) -> Option<Person> {
+    people().into_iter().find(|person| person.is(session.hub(), session.username()))
+}
+
 /// From now on this person needs their password here. The hub still knows the device then.
 pub fn lock(session: &Session, cx: &App) -> Task<()> {
-    match people().into_iter().find(|person| person.is(session.hub(), session.username())) {
+    match known(session) {
         Some(person) => save(&person, session.save().locked(), cx),
         None => Task::ready(()),
     }

@@ -3,6 +3,7 @@
 use hub_protocol::Bytes;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{identity::Address, whereabouts::Share};
@@ -54,9 +55,10 @@ pub enum Content {
     },
     /// Asks the others to take this person out of the chat, because nobody can do that to themselves.
     Leave,
-    /// From a newer app.
-    #[serde(other)]
-    Unknown,
+    /// From a newer app, exactly as it came. Whatever reads it once this app is newer too finds all of it, and so do the
+    /// other devices of this person, which get it from the archive.
+    #[serde(untagged)]
+    Unknown(Value),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,8 +158,9 @@ pub enum Event {
         who: Address,
         name: String,
     },
-    #[serde(other)]
-    Unknown,
+    /// From a newer app.
+    #[serde(untagged)]
+    Unknown(Value),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +170,9 @@ pub enum What {
     Happened(Vec<Event>),
     /// A letter this device could not open.
     Unreadable,
+    /// Another device of this person is newer.
+    #[serde(untagged)]
+    Unknown(Value),
 }
 
 /// One letter after it was opened, as a device remembers it and as it lies in the archive.
@@ -178,4 +184,29 @@ pub struct Item {
     pub at: Timestamp,
     pub from: Address,
     pub what: What,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{from_value, json, to_value};
+
+    use super::*;
+
+    #[test]
+    fn what_a_newer_app_said_stays_whole() {
+        for newer in [json!({ "type": "poll", "options": ["Pizza", "Fish"] }), json!({ "type": "text", "text": 5 })] {
+            let content: Content = from_value(newer.clone()).unwrap();
+            assert_eq!(content, Content::Unknown(newer.clone()));
+            assert_eq!(to_value(&content).unwrap(), newer);
+            assert_eq!(to_value(What::Said(content)).unwrap(), json!({ "said": newer }));
+        }
+        let known = json!({ "said": { "type": "text", "text": "Hi" } });
+        assert_eq!(from_value::<What>(known).unwrap(), What::Said("Hi".into()));
+        let events = json!({ "happened": [{ "type": "ai_came" }, { "type": "painted", "color": "red" }] });
+        let what: What = from_value(events.clone()).unwrap();
+        assert!(matches!(&what, What::Happened(all) if all[0] == Event::AiCame));
+        assert_eq!(to_value(&what).unwrap(), events);
+        let newer = json!({ "drawn": { "by": "Leo" } });
+        assert_eq!(from_value::<What>(newer.clone()).unwrap(), What::Unknown(newer));
+    }
 }

@@ -66,7 +66,7 @@ impl HubIdentity {
             .with_protocol_versions(&[&rustls::version::TLS13])?
             .with_no_client_auth()
             .with_single_cert(vec![certificate.der().clone()], key)?;
-        config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        config.alpn_protocols = protocols();
         Ok(config)
     }
 }
@@ -101,7 +101,13 @@ pub fn client_config(trust: Trust) -> Result<ClientConfig, TlsError> {
         .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
     config.enable_sni = false;
+    config.alpn_protocols = protocols();
     Ok(config)
+}
+
+/// HTTP/2 needs only one connection for everything an app does at the same time.
+fn protocols() -> Vec<Vec<u8>> {
+    vec![b"h2".to_vec(), b"http/1.1".to_vec()]
 }
 
 fn provider() -> Arc<CryptoProvider> {

@@ -15,10 +15,13 @@
 //! - [`Section`] is a place to go in the app. Every feature exports one, and [`set_badge`] says that something new is
 //!   there.
 //! - [`nudge`] gets somebody's attention, also when they are busy with something else.
+//! - [`now_doing`] shows quietly how far something is that takes long, while people do other things.
 //! - [`open`] shows a file in the program somebody likes to use for it.
 //! - [`PlaceSearch`] is a field for a place on the map.
 //! - [`words`] says things the way the whole app says them.
 
+mod ask_files;
+mod doing;
 mod dragged;
 mod faces;
 mod facts;
@@ -35,6 +38,8 @@ mod undo;
 mod windows;
 pub mod words;
 
+pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folders};
+pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::DraggedFiles;
 pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather};
@@ -43,10 +48,10 @@ pub use kept::{keep, keep_in, let_go};
 pub use loaded::Loaded;
 pub use news::{HubIs, on_any_change, on_change};
 pub use nudge::{About, Nudge, nudge, nudge_all, nudges, take_back, tell_about, tells_about};
-pub use online::{Online, follow, online};
+pub use online::{Online, follow, online, runtime};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use section::{
-    Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
+    BRING, Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
     set_badge,
 };
 pub use taskbar::OPEN;

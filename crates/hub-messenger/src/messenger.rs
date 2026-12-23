@@ -442,11 +442,14 @@ impl<P: Post> Messenger<P> {
         if here || !is_told {
             self.tell_position().await?;
         }
-        if positions || chats {
+        if chats || contacts {
+            self.read_archive().await?;
+        }
+        // A new device only knows from the archive who shares where they are, so this comes after it.
+        if positions || chats || contacts {
             self.fetch_positions().await?;
         }
         if chats || contacts {
-            self.read_archive().await?;
             self.tidy().await?;
         }
         self.put_away().await

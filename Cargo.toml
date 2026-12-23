@@ -54,6 +54,7 @@ hub-messenger = { path = "crates/hub-messenger" }
 hub-messages-ui = { path = "crates/hub-messages-ui" }
 hub-messages = { path = "crates/hub-messages" }
 hub-import = { path = "crates/hub-import" }
+hub-import-ui = { path = "crates/hub-import-ui" }
 hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
@@ -151,6 +152,7 @@ reqsign-crypto-rustcrypto = "1.0.0"
 process-wrap = { version = "11.1.0", features = ["tokio1"] }
 regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "http2", "stream", "query"] }
+rfd = "0.18.0"
 rten = { version = "0.28.0", default-features = false, features = ["onnx_format", "random"] }
 rten-tensor = "0.28.0"
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "logging"] }

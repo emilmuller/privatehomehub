@@ -5,7 +5,7 @@ use hub_client::protocol::Device;
 use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, page, row, smooth, switch};
 use uuid::Uuid;
 
-use crate::{hub_details::hub_details, remember};
+use crate::{drives, hub_details::hub_details, remember};
 
 pub const DEVICES: Section =
     Section::new("devices", "Your devices", Icon::Devices, |_, cx| cx.new(Devices::new).into()).setting();
@@ -87,7 +87,9 @@ impl Devices {
         let style = cx.style();
         let toggle = cx.listener(|this, stays: &bool, _, cx| {
             this.stays = *stays;
-            remember::set_stays(&Account::session(cx), *stays, cx).detach();
+            let session = Account::session(cx);
+            remember::set_stays(&session, *stays, cx).detach();
+            drives::settle(&session, cx);
             cx.notify();
         });
         let words = if self.stays {

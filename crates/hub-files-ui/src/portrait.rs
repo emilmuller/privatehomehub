@@ -7,10 +7,10 @@ use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, CursorStyle, DevicePixels, Entity, ExternalPaths, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, RenderImage, Role, ScrollEvent,
-    SharedString, Size, Window, black, canvas, div, point, px, size, white,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Role, ScrollEvent, SharedString, Size,
+    Window, black, canvas, div, point, px, size, white,
 };
-use hub_app::{Account, Loaded, failure, online, words};
+use hub_app::{Account, Loaded, PICTURES, ask_file, failure, online, words};
 use hub_client::{
     Error, Session,
     protocol::{Face, FileKind, Person, PreviewSize, WallPhoto},
@@ -84,6 +84,8 @@ struct Chosen {
     source: Source,
     picture: Arc<DynamicImage>,
     shown: Arc<RenderImage>,
+    /// The same out of focus, for where the picture ends before the stage does.
+    haze: Arc<RenderImage>,
     since: Instant,
     cut: Cut,
 }
@@ -211,6 +213,7 @@ impl Choosing {
         cx.on_release(|this, cx| {
             if let Some(chosen) = this.chosen.take() {
                 cx.drop_image(chosen.shown, None);
+                cx.drop_image(chosen.haze, None);
             }
         })
         .detach();
@@ -250,8 +253,9 @@ impl Choosing {
                 let too_large = picture.width().max(picture.height()) > LARGEST;
                 let picture = if too_large { picture.thumbnail(LARGEST, LARGEST) } else { picture };
                 let shown = for_screen(picture.thumbnail(1600, 1600).into_rgba8());
+                let haze = for_screen(picture.thumbnail(48, 48).fast_blur(3.).into_rgba8());
                 let cut = Cut::start(picture.width(), picture.height(), face);
-                Ok((Arc::new(picture), shown, cut))
+                Ok((Arc::new(picture), shown, haze, cut))
             };
             tokio::task::spawn_blocking(open).await.expect("opening a picture does not panic")
         });
@@ -264,10 +268,11 @@ impl Choosing {
                 }
                 this.opening = None;
                 match answer {
-                    Ok((picture, shown, cut)) => {
-                        let chosen = Chosen { source, picture, shown, since: Instant::now(), cut };
+                    Ok((picture, shown, haze, cut)) => {
+                        let chosen = Chosen { source, picture, shown, haze, since: Instant::now(), cut };
                         if let Some(before) = this.chosen.replace(chosen) {
-                            cx.drop_image(before.shown, Some(window));
+                            cx.drop_image(before.shown, Some(&mut *window));
+                            cx.drop_image(before.haze, Some(&mut *window));
                         }
                         this.show_zoom(window, cx);
                     }
@@ -285,16 +290,14 @@ impl Choosing {
     }
 
     fn ask_for_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let asked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
+        let title = if cx.global::<Account>().me.person.id == self.person.id {
+            "Choose your picture".to_owned()
+        } else {
+            format!("Choose a picture of {}", self.person.name)
+        };
+        let asked = ask_file(&title, Some(PICTURES), window);
         cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = asked.await
-                && let Some(path) = paths.into_iter().next()
-            {
+            if let Some(path) = asked.await {
                 let _ = this.update_in(cx, |this, window, cx| this.open(Source::Computer(path), window, cx));
             }
         })
@@ -437,6 +440,7 @@ impl Choosing {
             window.request_animation_frame();
         }
         let cut = chosen.cut;
+        let around = move |stage: Bounds<Pixels>, _: Size<DevicePixels>| Cut { zoom: 1., ..cut }.inside().place(stage);
         let behind = move |stage: Bounds<Pixels>, _: Size<DevicePixels>| cut.place(circle(stage));
         let inside = move |circle: Bounds<Pixels>, _: Size<DevicePixels>| cut.place(circle);
         let this = cx.entity();
@@ -484,6 +488,7 @@ impl Choosing {
             )
             .on_scroll(cx.listener(Self::on_wheel))
             .on_key_down(cx.listener(Self::on_key))
+            .child(framed(chosen.haze.clone(), radius, around).opacity(share))
             .child(framed(chosen.shown.clone(), radius, behind).opacity(share))
             .child(div().absolute().inset_0().rounded(radius).bg(black().opacity(0.58)))
             .child(

@@ -108,12 +108,12 @@ impl Explorer {
             Picked::from("A folder with everything in it").icon(Icon::Upload),
         ];
         let trigger = Button::new("add", "Add").icon(Icon::Add).primary();
-        let add = menu("add-menu", trigger, Anchor::TopRight, options, move |index, _, cx| match index {
+        let add = menu("add-menu", trigger, Anchor::TopRight, options, move |index, window, cx| match index {
             0 => {
                 let _ = page.update(cx, |page, cx| page.make_folder(cx));
             }
-            1 => pick::ask_for(uploads.clone(), target, Wanted::Files, cx),
-            _ => pick::ask_for(uploads.clone(), target, Wanted::Folder, cx),
+            1 => pick::ask_for(uploads.clone(), target, Wanted::Files, window, cx),
+            _ => pick::ask_for(uploads.clone(), target, Wanted::Folder, window, cx),
         });
         toolbar.right(div().px(px(4.)).child(add))
     }

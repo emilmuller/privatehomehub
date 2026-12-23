@@ -38,7 +38,7 @@ mod windows {
     use std::{rc::Rc, sync::Arc};
 
     use gpui_kit::{App, Global};
-    use hub_app::{About, Account, Nudge, nudge};
+    use hub_app::{About, Account, Nudge, nudge, take_back};
     use tokio::sync::mpsc;
     use tray_icon::{
         MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
@@ -124,6 +124,12 @@ mod windows {
                     },
                     cx,
                 );
+                // It is right on top of the icon that it is about, and of no use later.
+                cx.spawn(async |cx| {
+                    cx.background_executor().timer(std::time::Duration::from_secs(8)).await;
+                    cx.update(|cx| take_back("still-here", cx));
+                })
+                .detach();
             }
         })
         .detach();
