@@ -1,7 +1,13 @@
-//! Stands in for `pictures` where this app cannot film or show anything yet. Calls have sound only.
+//! Stands in for `pictures` where this app cannot film or show anything yet. Calls have sound only. Made-up pictures are
+//! only as large as real ones, which is enough to see how much of them gets through.
 
 use std::{
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering::Relaxed},
+        mpsc,
+    },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -10,6 +16,9 @@ use hub_video::Coding;
 use uuid::Uuid;
 
 use crate::{Place, Trouble, Views, engine::Input};
+
+/// So many made-up pictures there are in a second.
+const PACE: u32 = 60;
 
 #[derive(Default)]
 pub struct Showing;
@@ -39,27 +48,50 @@ pub enum Source {
     Pretend,
 }
 
-pub struct Sending;
+pub struct Sending(Arc<AtomicU32>);
 
 impl Sending {
     pub fn start(
         call: Uuid,
         kind: Kind,
         source: Source,
-        _: Instant,
+        joined: Instant,
         _: &[Coding],
         inputs: &mpsc::Sender<Input>,
         _: &Views,
     ) -> Self {
+        let bits = Arc::new(AtomicU32::new(0));
         let trouble = match source {
-            Source::Screen(_) => Trouble::NoScreen,
-            Source::Camera(_) | Source::Pretend => Trouble::NoCamera,
+            Source::Screen(_) => Some(Trouble::NoScreen),
+            Source::Camera(_) => Some(Trouble::NoCamera),
+            Source::Pretend => None,
         };
-        _ = inputs.send(Input::NoPictures(call, kind, trouble));
-        Self
+        match trouble {
+            Some(trouble) => _ = inputs.send(Input::NoPictures(call, kind, trouble)),
+            None => {
+                let (bits, inputs) = (Arc::downgrade(&bits), inputs.clone());
+                thread::spawn(move || {
+                    // As long as a graphics card takes to get ready.
+                    thread::sleep(Duration::from_millis(300));
+                    _ = inputs.send(Input::Wants(call, kind, 12_000_000));
+                    // Ends with the call, or when nobody films any more.
+                    while let Some(bits) = bits.upgrade().map(|bits| bits.load(Relaxed)) {
+                        thread::sleep(Duration::from_secs(1) / PACE);
+                        let picture =
+                            Picture { at: joined.elapsed(), back: 0, data: vec![7; (bits / 8 / PACE) as usize] };
+                        if bits > 0 && inputs.send(Input::Shown(call, kind, picture)).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        }
+        Self(bits)
     }
 
-    pub fn tune(&self, _: u32, _: bool) {}
+    pub fn tune(&self, bits: u32, _: bool) {
+        self.0.store(bits, Relaxed);
+    }
 
     pub fn want_whole(&self) {}
 }

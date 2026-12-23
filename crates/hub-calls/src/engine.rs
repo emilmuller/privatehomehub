@@ -39,6 +39,10 @@ pub enum Input {
     HangUp {
         call: Uuid,
     },
+    /// Lets a call be heard that comes in.
+    Ring {
+        call: Uuid,
+    },
     Speak(bool),
     Film(bool),
     ShareScreen(Option<String>),
@@ -73,6 +77,8 @@ const TELL: Duration = Duration::from_millis(500);
 const PATIENCE: Duration = Duration::from_secs(30);
 /// How much sound may wait before pictures wait for it as well. People do not notice less than that.
 const TOGETHER: Duration = Duration::from_millis(70);
+/// The bits a second a camera is likely to want, until it says so itself.
+const EXPECTED: u32 = 8_000_000;
 
 /// The call this device is in, or is trying to get into.
 struct Going {
@@ -124,6 +130,8 @@ pub struct Engine {
     inputs: mpsc::Sender<Input>,
     views: Views,
     rings: Rings,
+    /// The calls that may be heard while they ring here.
+    loud: Vec<Uuid>,
     going: Option<Going>,
     playing: Playing,
     no_speakers: bool,
@@ -136,7 +144,19 @@ impl Engine {
     pub fn new(setup: Setup, chats: Box<dyn Chats>, inputs: mpsc::Sender<Input>, views: Views) -> Self {
         let rings = Rings::new(setup.account, setup.device);
         let (playing, next_tell) = (Playing::new(), Instant::now());
-        Self { setup, chats, inputs, views, rings, going: None, playing, no_speakers: false, next_tell, punctual: None }
+        Self {
+            setup,
+            chats,
+            inputs,
+            views,
+            rings,
+            loud: Vec::new(),
+            going: None,
+            playing,
+            no_speakers: false,
+            next_tell,
+            punctual: None,
+        }
     }
 
     pub fn run(mut self, received: &mpsc::Receiver<Input>) {
@@ -186,6 +206,7 @@ impl Engine {
                 self.show(now);
             }
             Input::Keys => self.renew(now),
+            Input::Ring { call } => self.loud.push(call),
             Input::Use(devices) => self.use_devices(devices),
             Input::Opened(Opened::Speakers(speakers)) => {
                 self.no_speakers = self.playing.opened(speakers).is_some();
@@ -231,6 +252,9 @@ impl Engine {
                 return None;
             }
         };
+        // The line looks for room as soon as it is there, while the camera still gets ready.
+        let showing = Showing { camera: if video { EXPECTED } else { 0 }, screen: 0 };
+        talk.show(showing);
         let joining = Joining { part, terms: talk.terms(), opens: pictures::opens() };
         let mut saying = Saying::new(now, call, self.setup.pretend);
         saying.open(&self.setup.devices, &self.inputs);
@@ -248,7 +272,7 @@ impl Engine {
             screen: None,
             wants_camera: video,
             wants_screen: None,
-            showing: Showing::default(),
+            showing,
             opening: None,
             connected: false,
             interrupted: None,
@@ -412,6 +436,7 @@ impl Engine {
     fn sound(&mut self, now: Instant) {
         if self.rings.calls().is_empty() {
             self.playing.close();
+            self.loud.clear();
             return;
         }
         if !self.setup.pretend && !self.no_speakers {
@@ -421,7 +446,7 @@ impl Engine {
             // Somebody who talks should see that another one calls, and not hear it over the voice.
             Some(Stage::Calling) => Some(Tone::Calling),
             Some(_) => None,
-            None => Some(Tone::Ringing),
+            None => self.rings.calls().iter().any(|call| self.loud.contains(&call.id)).then_some(Tone::Ringing),
         };
         self.playing.ring(tone.filter(|_| self.playing.is_open()));
         let Some(going) = &mut self.going else { return };
@@ -581,7 +606,10 @@ fn take_part(going: &mut Going, now: Instant, input: Input) -> hub_call::Result<
         Input::Film(on) => {
             going.wants_camera = on;
             if !on {
-                (going.camera, going.showing.camera) = (None, 0);
+                going.camera = None;
+            }
+            if !on || going.camera.is_none() {
+                going.showing.camera = if on { EXPECTED } else { 0 };
                 going.talk.show(going.showing);
             }
         }

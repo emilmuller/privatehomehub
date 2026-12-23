@@ -6155,7 +6155,25 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "hub-calls-ui"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "hub-app",
+ "hub-calls",
+ "hub-client",
+ "hub-ui",
+ "tokio",
+ "tracing",
+ "uuid",
+ "windows 0.62.2",
  "zeroize",
 ]
 
@@ -6587,6 +6605,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "hub-app",
+ "hub-calls-ui",
  "hub-chat-ui",
  "hub-client",
  "hub-elements-ui",

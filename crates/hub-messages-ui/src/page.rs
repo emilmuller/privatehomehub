@@ -375,6 +375,17 @@ impl Messages {
         if let Some(ai) = ai {
             toolbar = toolbar.right(div().pr(px(6.)).child(ai));
         }
+        if hub_calls_ui::can_call(chat) {
+            toolbar = toolbar
+                .right(
+                    Button::icon_only("call", Icon::Named("call"), "Call")
+                        .on_click(move |_, _, cx| hub_calls_ui::call(id, false, cx)),
+                )
+                .right(
+                    Button::icon_only("video-call", Icon::Named("video-call"), "Video call")
+                        .on_click(move |_, _, cx| hub_calls_ui::call(id, true, cx)),
+                );
+        }
         if self.only.is_none() {
             toolbar = toolbar.inner().right(
                 Button::icon_only("apart", Icon::Apart, "Open in its own window")
