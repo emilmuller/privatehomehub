@@ -16,6 +16,8 @@ pub fn on_photo(content: impl IntoElement) -> OnPhoto {
     OnPhoto(content.into_any_element(), |cx| {
         let mut style = Style::clone(&cx.style());
         style.colors = style.colors.on_photo();
+        // Its words are white, so nothing below them may be.
+        style.dark = true;
         Arc::new(style)
     })
 }
