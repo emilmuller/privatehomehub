@@ -55,7 +55,7 @@ pub(crate) fn about(chat: Uuid) -> String {
 
 #[derive(Default)]
 pub(crate) struct Between {
-    /// Only one visit to each chat at a time, and one question about the calls of each home.
+    /// Only one visit to each chat at a time.
     pub(crate) turns: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) queues: Queues,
     /// There may be files to fetch.
@@ -189,23 +189,32 @@ impl Messages {
     }
 
     fn greet_soon(&self, home: Uuid) {
-        let this = self.clone();
-        tokio::spawn(async move {
-            if let Err(error) = this.greet(home).await {
-                tracing::debug!("The chats of another home are not up to date: {error}");
-            }
+        self.learn(home, CONTACTS, move |this| async move { this.meet_people(home).await });
+        self.learn(home, CALLS, move |this| async move { this.learn_calls(home).await });
+        self.learn(home, CHATS, move |this| async move {
+            let greeted = this.greet(home).await;
             // What waits in the apps can go out now.
             this.0.live.tell(To::Everyone, CHATS);
             this.0.between.files.notify_one();
-            if let Err(error) = this.learn_calls(home).await {
-                tracing::debug!("Nobody knows which calls go on in another home: {error}");
-            }
+            greeted
         });
+    }
+
+    fn learn<F>(&self, home: Uuid, what: &str, look: impl Fn(Self) -> F + Send + 'static)
+    where
+        F: Future<Output = Result<()>> + Send,
+    {
+        let this = self.clone();
+        self.0.homes.learn(home, what, move || look(this.clone()));
+    }
+
+    /// Visits a chat that is kept there, until it has worked.
+    fn look_after(&self, home: Uuid, chat: Uuid) {
+        self.learn(home, &about(chat), move |this| async move { this.catch_up(home, chat).await });
     }
 
     /// Anything may have happened since the last time.
     async fn greet(&self, home: Uuid) -> Result<()> {
-        self.meet_people(home).await?;
         let Some(FromHome { key, .. }) = self.connected(home) else { return Ok(()) };
         let there: Vec<(Uuid, i64)> = self.0.homes.get(home, "/chats").await?;
         let here: Vec<(Uuid, i64)> = sqlx::query_as("select id, version from chats where keeper = $1")
@@ -218,8 +227,9 @@ impl Messages {
         let all: Vec<Uuid> = here.iter().copied().chain(new).map(|(chat, _)| chat).collect();
         stream::iter(all)
             .for_each_concurrent(8, async |chat| {
-                if let Err(error) = self.catch_up(home, chat).await {
-                    tracing::debug!("Chat {chat} is not up to date: {error}");
+                // Whatever is wrong with one of them does not hold up the others.
+                if self.catch_up(home, chat).await.is_err() {
+                    self.look_after(home, chat);
                 }
             })
             .await;
@@ -235,23 +245,13 @@ impl Messages {
                 if matches!(keeper, Ok(Some(keeper)) if keeper == home)
                     || matches!(keeper, Err(MessagesError::NotFound))
                 {
-                    if let Err(error) = this.catch_up(home, chat).await {
-                        tracing::debug!("Chat {chat} is not up to date: {error}");
-                    }
+                    this.look_after(home, chat);
                 }
             });
         } else if topic == CALLS {
-            tokio::spawn(async move {
-                if let Err(error) = this.learn_calls(home).await {
-                    tracing::debug!("Nobody knows which calls go on in another home: {error}");
-                }
-            });
+            self.learn(home, CALLS, move |this| async move { this.learn_calls(home).await });
         } else if topic == CONTACTS || topic == PEOPLE {
-            tokio::spawn(async move {
-                if let Err(error) = this.meet_people(home).await {
-                    tracing::debug!("The people of another home cannot be written to: {error}");
-                }
-            });
+            self.learn(home, CONTACTS, move |this| async move { this.meet_people(home).await });
         }
     }
 
@@ -356,10 +356,8 @@ impl Messages {
     pub(crate) fn catch_up_soon(&self, chat: Uuid) {
         let this = self.clone();
         tokio::spawn(async move {
-            if let Ok(Some(keeper)) = this.keeper(chat).await
-                && let Err(error) = this.catch_up(keeper, chat).await
-            {
-                tracing::debug!("Chat {chat} is not up to date: {error}");
+            if let Ok(Some(keeper)) = this.keeper(chat).await {
+                this.look_after(keeper, chat);
             }
         });
     }

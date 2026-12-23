@@ -414,7 +414,7 @@ impl Render for OldTalk {
         };
         let title = chat.title.clone();
         let toolbar = Toolbar::new(chat.title.clone())
-            .lead(div().pr(px(4.)).child(old_face(&chat, px(28.))))
+            .sign(div().pr(px(4.)).child(old_face(&chat, px(28.))))
             .detail(format!("From {}, to look back at", chat.service))
             .right(
                 Button::icon_only("delete-old", Icon::Delete, "Delete this old chat")

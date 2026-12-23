@@ -55,6 +55,8 @@ pub struct Said {
     pub name: String,
     pub at: Timestamp,
     pub text: String,
+    /// Not something they said, but something they did in the chat. The AI knows of it later, and nobody expects an answer.
+    pub is_deed: bool,
 }
 
 /// Something the AI says by itself, such as a reminder it promised.
@@ -389,7 +391,7 @@ async fn should_speak(account: &Account, chat: &Chat, said: &[Said]) -> anyhow::
     if said.iter().any(|said| calls(&said.text, &name)) {
         return Ok(true);
     }
-    if said.is_empty() {
+    if said.iter().all(|said| said.is_deed) {
         return Ok(false);
     }
     let mut recent: Vec<(Option<String>, String, SqlTimestamp)> =
@@ -417,6 +419,11 @@ async fn should_speak(account: &Account, chat: &Chat, said: &[Said]) -> anyhow::
         format!("<chat>\n{recent}\n</chat>\n\nThe last {} messages are new. Should the AI speak?", said.len());
     let speaks = match ask_small(account, &instructions, question).await {
         Ok(decision) => decision.contains("speak"),
+        // The AI itself would hear the same, and nobody called it.
+        Err(error) if is_refused(&error) => {
+            tracing::warn!("The AI stays quiet in a chat: {error:#}");
+            false
+        }
         Err(error) => {
             // The AI itself can still say nothing, and somebody may have asked for something.
             tracing::warn!("Nothing decided whether the AI has something to say: {error:#}");
@@ -445,6 +452,11 @@ pub fn calls(text: &str, name: &str) -> bool {
         part.len() <= name.len() + 1 && part.windows(name.len()).any(|some| some == name)
     };
     is_marked || text.split([',', '.', ':', ';', '!', '?', '…', '–', '—', '\n']).any(is_call)
+}
+
+/// Whether asking again would only be refused again.
+fn is_refused(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(hub_ai::Error::LimitReached | hub_ai::Error::NotAllowed(_)))
 }
 
 /// One word from the model for small jobs.

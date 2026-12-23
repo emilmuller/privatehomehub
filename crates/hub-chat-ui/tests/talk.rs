@@ -117,3 +117,24 @@ fn a_question_takes_the_place_of_its_step_until_it_is_answered() {
     talk.answered(id);
     assert!(matches!(&talk.rows()[..], [Row::Work { .. }, ..]));
 }
+
+#[test]
+fn something_always_says_that_the_ai_is_at_work_and_never_in_another_line() {
+    let mut talk = talk(None);
+    talk.apply(entry(EntryBody::Person { content: words("Is there milk?") }));
+    let thinks = |at: usize, text: &str| AiEvent::Thinking { conversation: ID, at, text: text.into() };
+    talk.apply(thinks(0, "\n\n"));
+    assert!(matches!(&talk.rows()[..], [Row::Person(_), Row::Beginning]));
+    let is_at_work = |talk: &Talk| match &talk.rows()[..] {
+        [Row::Person(_), Row::Work { number: 0, steps }] => steps.last().unwrap().state == StepState::Running,
+        other => panic!("{other:?}"),
+    };
+    talk.apply(entry(EntryBody::Ai { parts: vec![call("a")], interrupted: false, made: None }));
+    assert!(is_at_work(&talk));
+    talk.apply(entry(EntryBody::Result { call: "a".into(), output: "Done".into(), failed: false }));
+    assert!(is_at_work(&talk));
+    talk.apply(thinks(0, "\n\n"));
+    assert!(is_at_work(&talk));
+    talk.apply(writes(0, "There is."));
+    assert!(matches!(&talk.rows()[..], [Row::Person(_), Row::Work { number: 0, .. }, Row::Answer { .. }]));
+}

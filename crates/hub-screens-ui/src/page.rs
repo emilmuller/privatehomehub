@@ -64,7 +64,7 @@ impl ScreenPage {
         };
         let more = Button::icon_only("more", Icon::More, "What can be done with this screen");
         let sign = icon(&self.screen.icon).size(px(16.)).text_color(style.colors.accent_text);
-        let mut toolbar = Toolbar::new(self.screen.name.clone()).lead(div().pr(px(3.)).child(sign));
+        let mut toolbar = Toolbar::new(self.screen.name.clone()).sign(div().pr(px(3.)).child(sign));
         if self.screen.private {
             toolbar = toolbar.detail("Only you");
         }

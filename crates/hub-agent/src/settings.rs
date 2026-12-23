@@ -142,6 +142,12 @@ impl Settings {
         self.model(self.get().small_model.as_deref()).map(|model| Model { effort: Effort::Low, ..model })
     }
 
+    /// Who searches the web for the others: the small one if it can, because there is a lot to read.
+    pub fn searcher(&self) -> Option<Model> {
+        let small = self.small_model().map(|model| Model { effort: Effort::Medium, ..model });
+        small.into_iter().chain(self.model(None)).find(|model| model.web_search)
+    }
+
     /// Where to turn texts into vectors, and the model that does it.
     pub fn embeddings(&self) -> Option<(Endpoint, String)> {
         let settings = self.get();

@@ -162,6 +162,11 @@ pub enum StepState {
 }
 
 impl Step {
+    /// Whether it says nothing about what goes on.
+    pub fn is_vague(&self) -> bool {
+        self.kind == StepKind::Thinking && self.title == THINKING
+    }
+
     /// What it does, or did once it is over.
     pub fn words(&self) -> SharedString {
         match self.state {
@@ -552,8 +557,14 @@ impl Talk {
             rows.push(Row::Person(sending.clone()));
             rows.date();
         }
-        if self.is_working() && self.draft == Draft::default() && !rows.shows_work() {
-            rows.push(Row::Beginning);
+        // There is always a sign that something goes on, and always in the same line.
+        if self.is_working() && self.draft.text.trim().is_empty() && !rows.shows_work() {
+            match rows.all.last() {
+                Some(Row::Work { .. }) => rows.step(thought(SharedString::default(), StepState::Running)),
+                // It is probably done, and the hub says so in a moment.
+                Some(Row::Answer { .. } | Row::Piece(_)) if self.draft == Draft::default() => {}
+                _ => rows.push(Row::Beginning),
+            }
         }
         if let Some(problem) = &self.conversation.problem {
             rows.push(Row::Problem(problem.clone().into()));
@@ -701,12 +712,15 @@ fn piece(part: AiPart) -> Option<Piece> {
     }
 }
 
+/// What a thought is called if nobody knows what it is about.
+const THINKING: &str = "Thinking";
+
 fn thought(text: SharedString, state: StepState) -> Step {
     // Some models only give short titles, which say more than that they think.
-    let is_title = !text.contains('\n') && text.chars().count() <= 80;
+    let is_title = !text.is_empty() && !text.contains('\n') && text.chars().count() <= 80;
     Step {
         kind: StepKind::Thinking,
-        title: if is_title { text.clone() } else { "Thinking".into() },
+        title: if is_title { text.clone() } else { THINKING.into() },
         state,
         call: SharedString::default(),
         input: SharedString::default(),
@@ -737,7 +751,7 @@ impl StepKind {
         match tool {
             "agenda" => Self::Calendar,
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
-            "web_fetch" | "browser_open" | "browser_use" | "browser_look" => Self::Web,
+            "search_web" | "web_fetch" | "browser_open" | "browser_use" | "browser_look" => Self::Web,
             "read_page"
             | "save_page"
             | "remove_page"

@@ -8,7 +8,7 @@ use gpui_kit::{
     MouseMoveEvent, Pixels, Point, SharedString, Size, SpringAnimation, Subscription, WeakEntity, Window, WindowBounds,
     canvas, div, fill, hsla, linear_color_stop, linear_gradient, point, px, size,
 };
-use hub_app::{APP_ID, frame};
+use hub_app::{APP_ID, plain_frame};
 use hub_calls::{CallView, Caller, Ending, Person, Place, Stage, Trouble, cameras, microphones, screens, speakers};
 use hub_ui::{
     ActiveStyle, Avatar, CAN_STAY_ON_TOP, Icon, Picked, Sign, Style, StyledText, TitleBar, app_window_options,
@@ -952,7 +952,7 @@ impl Render for CallWindow {
                     framed("mine", picture, mirror).right(px(if is_small { 10. } else { 16. })).bottom(above)
                 }))
                 .children(self.sharing(view, cx));
-            frame(content, window, cx)
+            plain_frame(content, window, cx)
         })
     }
 }

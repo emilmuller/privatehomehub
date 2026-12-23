@@ -2,7 +2,13 @@
 
 mod common;
 
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 use common::{TestHub, family, form, owner, refusal};
 use hub_client::{
@@ -190,4 +196,61 @@ async fn homes_find_each_other_after_both_were_off() {
 async fn emil_again(hub: &TestHub) -> Session {
     let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
     found.sign_in("Emil", "correct horse").await.unwrap()
+}
+
+#[tokio::test]
+async fn no_news_gets_lost_between_homes() {
+    let (hub, other) = two().await;
+    let (emil, kari) = tokio::join!(owner(&hub), neighbour(&other));
+    let invitation = emil.invite_home(vec![]).await.unwrap();
+    let mut heard = other.running.homes().news();
+    kari.connect_home(invitation.link, vec![]).await.unwrap();
+    let here = is_here(&emil).await;
+    let homes = hub.running.homes();
+
+    // Far more than fits into one go.
+    let mut topics: std::collections::HashSet<String> = (0..350).map(|topic| format!("topic {topic}")).collect();
+    for topic in &topics {
+        homes.tell(here, topic);
+    }
+    let all = async {
+        while !topics.is_empty() {
+            if let HomeNews::Changed(_, topic) = heard.recv().await.unwrap() {
+                topics.remove(&topic);
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), all).await.unwrap();
+
+    // Something fails twice, and is looked at once more because of news in the middle, but never twice at a time.
+    let (busy, looks) = (Arc::new(tokio::sync::Mutex::new(())), Arc::new(AtomicUsize::new(0)));
+    let look = |busy: &Arc<tokio::sync::Mutex<()>>, looks: &Arc<AtomicUsize>| {
+        let (busy, looks) = (busy.clone(), looks.clone());
+        move || {
+            let (busy, looks) = (busy.clone(), looks.clone());
+            async move {
+                let _busy = busy.try_lock().expect("one at a time");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                if looks.fetch_add(1, Ordering::SeqCst) < 2 { Err("not now") } else { Ok(()) }
+            }
+        }
+    };
+    homes.learn(here, "something", look(&busy, &looks));
+    let wait = async |many: usize| {
+        let enough = async {
+            while looks.load(Ordering::SeqCst) < many {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), enough).await.unwrap();
+    };
+    wait(2).await;
+    tokio::time::sleep(Duration::from_millis(520)).await;
+    for _ in 0..5 {
+        homes.learn(here, "something", look(&busy, &looks));
+    }
+    wait(4).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(looks.load(Ordering::SeqCst), 4);
+    tokio::join!(async { hub.running.stop().await.unwrap() }, async { other.running.stop().await.unwrap() });
 }

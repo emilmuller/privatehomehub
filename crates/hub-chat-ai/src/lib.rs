@@ -451,7 +451,7 @@ fn said(message: &Message) -> Option<Said> {
         Body::Text { text, files, answers, .. } => (text, files, answers),
         Body::Location { .. } => {
             let text = "(began to share where they are, live on the map in this chat)".into();
-            return Some(Said { name: message.name.clone(), at: message.at, text });
+            return Some(Said { name: message.name.clone(), at: message.at, text, is_deed: true });
         }
         _ => return None,
     };
@@ -464,7 +464,7 @@ fn said(message: &Message) -> Option<Said> {
     if !text.is_empty() {
         parts.push(text.clone());
     }
-    Some(Said { name: message.name.clone(), at: message.at, text: parts.join("\n") })
+    Some(Said { name: message.name.clone(), at: message.at, text: parts.join("\n"), is_deed: false })
 }
 
 /// The AI has no account in the vault, so its key says who it is.

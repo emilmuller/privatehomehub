@@ -1,7 +1,12 @@
 //! A model that only pretends. It lets the AI of the test home do real things, such as making a packing list, without
 //! an account anywhere. What it says is written down here and depends on words in the question.
 
-use std::{convert::Infallible, net::SocketAddr, time::Duration};
+use std::{
+    convert::Infallible,
+    net::SocketAddr,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
 
 use anyhow::Context;
 use axum::{
@@ -103,11 +108,56 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Waits until it has nothing left to do. Helpers go on after a conversation has answered, and the hub also asks for
+/// chats and letters.
+pub async fn rest(owner: &Session) -> anyhow::Result<()> {
+    // Longer than the hub takes from one request to the next.
+    const QUIET: Duration = Duration::from_secs(2);
+    for _ in 0..60 {
+        let before = Answer::begun();
+        tokio::time::sleep(QUIET).await;
+        let works = owner.ai().conversations().await?.iter().any(|talk| talk.state == ConversationState::Working);
+        if !works && Answer::begun() == before && Answer::under_way() == 0 {
+            return Ok(());
+        }
+    }
+    anyhow::bail!("the pretend AI does not come to rest")
+}
+
+/// An answer that is being written.
+struct Answer;
+
+static BEGUN: AtomicUsize = AtomicUsize::new(0);
+static ENDED: AtomicUsize = AtomicUsize::new(0);
+
+impl Answer {
+    fn begin() -> Self {
+        BEGUN.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+
+    fn begun() -> usize {
+        BEGUN.load(Ordering::SeqCst)
+    }
+
+    fn under_way() -> usize {
+        Self::begun() - ENDED.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        ENDED.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 async fn answer(Json(request): Json<Value>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let under_way = Answer::begin();
     let messages = request["messages"].as_array().map_or(&[][..], Vec::as_slice);
     let say = decide(messages);
     let read = messages.iter().map(text).map(|text| text.len() / 4).sum::<usize>();
     let stream = async_stream::stream! {
+        let _until_the_end = under_way;
         let chunk = |delta: Value| Ok(Event::default().data(json!({ "choices": [{ "delta": delta }] }).to_string()));
         for words in few_words(say.thinking) {
             yield chunk(json!({ "reasoning_content": words }));

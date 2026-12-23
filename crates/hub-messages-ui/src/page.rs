@@ -460,7 +460,7 @@ impl Messages {
         let id = chat.id;
         let about = if self.shows_details { "Hide the details" } else { "About this chat" };
         let mut toolbar =
-            Toolbar::new(chat.title.clone()).lead(div().pr(px(4.)).child(face(chat, px(28.), cx))).detail(words);
+            Toolbar::new(chat.title.clone()).sign(div().pr(px(4.)).child(face(chat, px(28.), cx))).detail(words);
         let now = Timestamp::now();
         let live = chat.messages.iter().rev().filter(
             |message| matches!(&message.body, Body::Location { sharing, .. } if sharing.can_see && !sharing.is_over(now)),

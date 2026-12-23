@@ -754,12 +754,14 @@ impl Transcript {
                             .child(bubble::background(Side::Ai, corners, 0., cx))
                             .child(div().relative().px(px(16.)).py(px(11.)).child(words)),
                     )
-                    .when(!is_writing && self.within.is_none(), |this| {
+                    // There from the start, so that the text does not get narrower when it is done.
+                    .when(self.within.is_none(), |this| {
                         this.child(
                             div()
                                 .flex_none()
                                 .text_color(style.colors.text_secondary)
-                                .when(!copied, |this| this.opacity(0.).group_hover(group, |this| this.opacity(1.)))
+                                .when(!copied, |this| this.opacity(0.))
+                                .when(!copied && !is_writing, |this| this.group_hover(group, |this| this.opacity(1.)))
                                 .child(copy),
                         )
                     }),
@@ -849,7 +851,10 @@ impl Transcript {
         let running = steps.iter().rev().find(|step| step.state == StepState::Running);
         let did = || steps.iter().filter(|step| step.kind != StepKind::Thinking);
         let words: SharedString = match (did().next_back(), did().count()) {
-            _ if running.is_some() => running.map(Step::words).unwrap_or_default(),
+            // What it did last stays there while it thinks, because words that come and go only disturb.
+            (last, _) if running.is_some_and(|step| last.is_none() || !step.is_vague()) => {
+                running.map(Step::words).unwrap_or_default()
+            }
             (None, _) => "Thought about it".into(),
             (Some(last), 1) => last.words(),
             (Some(last), count) => {

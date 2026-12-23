@@ -595,7 +595,8 @@ What a feature gets from `Homes`:
 | `between_homes(app)` in `hub-server` | The routes of features for other homes, under `/v1`. They look like all others and take `FromHome`. |
 | `ask`, `get`, `post` | A request to the hub of another home. Each has a stream of its own, so a large photo holds up nothing, and bodies are streamed in both directions, with `Range`. |
 | `post_later` | The same for what must arrive: it waits on disk while the home is away, in order. It may arrive twice, so it carries an id. |
-| `tell` | Says that something changed. Cheap, merged when it comes quickly, and lost if the home is away. `HomeNews::Came` is the moment to ask for everything again. |
+| `tell` | Says that something changed. Cheap, merged when it comes quickly, and said again until the home has heard it. Lost if the home is away: `HomeNews::Came` is the moment to ask for everything again. |
+| `learn` | Asks how something is now after such news, to keep a copy of it. Never twice at the same time, so an old answer does not replace a newer one, once more if there was news meanwhile, and again if it fails while the home is there. |
 | `flow` | Packets that may get lost, for calls. Both hubs open a flow with the same number. |
 | `share`, `stop_sharing`, `shared`, `may` | What a home may see. |
 

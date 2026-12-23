@@ -28,7 +28,7 @@ mod words;
 pub use data::{look, shape};
 pub use page::known_things;
 pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words};
-pub use web::Web;
+pub use web::{SEARCH, Web};
 pub use words::Words;
 
 use std::{
@@ -237,6 +237,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<screen::RemoveScreen>(),
         hidden::<past::SearchConversations>(),
         hidden::<past::ReadConversation>(),
+        hidden::<web::SearchWeb>(),
         hidden::<web::WebFetch>(),
         hidden::<browser::BrowserOpen>(),
         hidden::<browser::BrowserUse>(),
@@ -289,12 +290,14 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_calendar = tool.name() == <calendar::LookAtAgenda as Job>::NAME;
     let is_reading = OF_THE_FILES.contains(&tool.name());
     let is_notice = tool.name() == <ask::Notify as Job>::NAME;
+    let is_search = tool.name() == <web::SearchWeb as Job>::NAME;
     let is_piece = tool.name() == <piece::Show as Job>::NAME;
     let is_for_one =
         [<hub::UseHub as Job>::NAME, <message::ReadChat as Job>::NAME, <message::SendMessage as Job>::NAME]
             .contains(&tool.name());
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
     tool.is_offered(talk)
+        && (!is_search || account.hub.settings.searcher().is_some())
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_screen || screen::can_build(account, talk.shown.kind))
         && (!(is_calendar || is_reading) || account.chat().is_none_or(|chat| !chat.has_guests()))

@@ -93,6 +93,13 @@ pub struct ToolDefinition {
     pub input: Value,
 }
 
+impl ToolDefinition {
+    /// In characters.
+    pub fn size(&self) -> usize {
+        self.name.len() + self.description.len() + self.input.to_string().len()
+    }
+}
+
 /// Everything the model gets to see.
 ///
 /// Providers remember the beginning of a conversation and charge far less for it, and Claude ties its reasoning to it.
@@ -164,6 +171,14 @@ impl Reply {
         self.parts.iter().filter_map(|p| if let Part::Call(call) = p { Some(call) } else { None })
     }
 
+    /// Whether the provider still has something to do for this answer, such as a search that it did not finish. It goes
+    /// on when nothing but the results of the other calls comes after the answer.
+    pub fn waits_for_provider(&self) -> bool {
+        self.original.as_ref().is_some_and(|original| {
+            original.protocol == Protocol::Claude && crate::claude::unfinished(&original.content).next().is_some()
+        })
+    }
+
     pub(crate) fn original_for(&self, model: &Model) -> Option<&[Value]> {
         let original = self.original.as_ref()?;
         let same = original.model == model.name && original.protocol == model.endpoint.protocol;
@@ -176,6 +191,9 @@ pub struct Original {
     pub protocol: Protocol,
     pub model: String,
     pub content: Vec<Value>,
+    /// Where the provider ran programs for this answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

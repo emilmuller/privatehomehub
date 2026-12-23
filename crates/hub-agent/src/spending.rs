@@ -5,7 +5,7 @@
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex, time::Instant};
 
-use hub_ai::{Client, Error, Model, Piece, Reply, Request, Usage, cost};
+use hub_ai::{Client, Error, Model, Piece, Reply, Request, ToolDefinition, Usage, cost};
 use hub_protocol::ai::AiSpending;
 use jiff::ZonedDateTime;
 
@@ -88,6 +88,10 @@ impl Spending {
             model = model.name,
             tools = request.tools.len(),
             messages = request.messages.len(),
+            // In characters, to see what the tokens go to. What is missing are the provider's own tools.
+            instructions = request.system.len(),
+            tools_size = request.tools.iter().map(ToolDefinition::size).sum::<usize>(),
+            messages_size = request.messages.iter().map(|message| 3 * context::message_tokens(message)).sum::<usize>(),
             read = usage.input,
             remembered = usage.cached,
             written = usage.output,
