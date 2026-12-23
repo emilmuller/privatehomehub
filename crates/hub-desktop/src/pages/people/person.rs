@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, ClipboardItem, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, HomePeople, Loaded, Sign, Thing, failure, online, words::until};
+use hub_app::{Account, HomePeople, Loaded, Sign, Thing, failure, now_showing, online, words::until};
 use hub_calendar_ui::{Birthday, With, birthdays, next_with, set_birthday};
 use hub_client::protocol::{InviteCreated, PersonSummary, Role};
 use hub_files_ui::{Shown, choose_picture, photos_of};
@@ -15,12 +15,15 @@ use uuid::Uuid;
 
 use super::{PEOPLE, TOPICS};
 
+/// The key, the title and the sign of a window about somebody.
+fn known(person: Uuid, cx: &App) -> (String, SharedString, Sign) {
+    let name: SharedString = HomePeople::name(person, cx).unwrap_or(PEOPLE.name).to_owned().into();
+    (format!("{}:{person}", PEOPLE.id), name.clone(), Sign::Face { name, person: Some(person) })
+}
+
 pub fn thing(person: Uuid, cx: &mut App) -> Thing {
-    let name = HomePeople::name(person, cx).unwrap_or(PEOPLE.name).to_owned();
-    let sign = Sign::Face { name: name.clone().into(), person: Some(person) };
-    Thing::new(format!("{}:{person}", PEOPLE.id), name, sign, (620., 780.), move |window, cx| {
-        cx.new(|cx| Person::new(person, window, cx))
-    })
+    let (key, name, sign) = known(person, cx);
+    Thing::new(key, name, sign, (620., 780.), move |window, cx| cx.new(|cx| Person::new(person, window, cx)))
 }
 
 pub fn capital(words: &str) -> String {
@@ -47,6 +50,12 @@ impl Person {
     fn new(id: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
         Loaded::follow(cx, &["people", "calendars"], |this: &mut Self| &mut this.birthdays, birthdays);
+        // Windows come back before the hub has said who is at home, and names change.
+        cx.observe_global_in::<HomePeople>(window, move |_, window, cx| {
+            let (key, name, sign) = known(id, cx);
+            now_showing(key, name, sign, window, cx);
+        })
+        .detach();
         let born = cx.new(|cx| InputState::new(window, cx).placeholder("3 May 2014"));
         cx.subscribe_in(&born, window, |this, _, event: &InputEvent, _, cx| {
             if let InputEvent::PressEnter { .. } = event {
