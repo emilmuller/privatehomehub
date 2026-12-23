@@ -16,8 +16,8 @@ use hub_home::{
     Home, HomeConnection,
     sql::{self, Trouble},
 };
-use hub_protocol::screens::{Doing, Glance, Look};
-use jiff::{Timestamp, tz::TimeZone};
+use hub_protocol::screens::{Dated, Doing, Glance, Look};
+use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use rquickjs::{CatchResultExt, Context, Ctx, Exception, Function, Runtime, context::EvalOptions};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -58,6 +58,8 @@ pub struct Viewer {
 pub enum Task {
     Look,
     Glance,
+    /// What it puts into the calendar from the first to the last day, both included.
+    Calendar(Date, Date),
     Act(Doing),
     /// Does these one after another, looks after each of them, and takes everything back.
     Try(Vec<Attempt>),
@@ -74,6 +76,7 @@ pub struct Result {
     /// One, except for [`Task::Try`], which starts with how things are before.
     pub looks: Vec<Look>,
     pub glance: Option<Glance>,
+    pub dated: Vec<Dated>,
     /// What the apps would leave out without a word. Only [`Task::Try`] looks for it.
     pub doubts: Vec<String>,
 }
@@ -125,6 +128,7 @@ impl<E: Into<Trouble>> From<E> for Failure {
 pub struct Seen {
     pub looks: Vec<Value>,
     pub glance: Option<Value>,
+    pub dated: Option<Value>,
     pub said: Option<String>,
     /// Why the program did not do what somebody asked for, in its own words for them.
     pub refused: Option<String>,
@@ -362,8 +366,14 @@ fn start<'js>(
         let answer: String = evaluate(ctx, "hub", &act)?;
         Ok(serde_json::from_str(&answer).unwrap_or_default())
     };
+    let calendar = |from: Date, to: Date| -> rquickjs::Result<Option<Value>> {
+        let ask = format!("typeof calendar === 'function' ? __hub.calendar(calendar, '{from}', '{to}') : 'null'");
+        let dated: String = evaluate(ctx, "hub", &ask)?;
+        Ok(serde_json::from_str(&dated).ok().filter(|dated: &Value| !dated.is_null()))
+    };
     let mut seen = Seen::default();
     match task {
+        Task::Calendar(from, to) => seen.dated = calendar(*from, *to)?,
         Task::Look => seen.looks.push(look()?),
         Task::Glance => {
             let glance: String = evaluate(ctx, "hub", "typeof glance === 'function' ? __hub.glance(glance) : 'null'")?;
@@ -403,6 +413,9 @@ fn start<'js>(
                     .map_err(|error| Exception::throw_message(ctx, &format!("When {name} is “{value}”: {error}")))?;
                 seen.behind.push(serde_json::from_str(&behind).unwrap_or_default());
             }
+            // Only to see that it works, with days that have something in them.
+            let today = ZonedDateTime::now().date();
+            seen.dated = calendar(today.saturating_sub(1.year()), today.saturating_add(1.year()))?;
             let _: String = evaluate(ctx, "hub", "typeof glance === 'function' ? __hub.glance(glance) : 'null'")?;
         }
     }
@@ -528,6 +541,17 @@ mod tests {
         assert_eq!(found("drop", "Milk"), Some(json!({})));
         assert_eq!(found("tick", "Eggs"), Some(json!({})));
         assert_eq!(found("tick", "Butter"), None);
+    }
+
+    #[test]
+    fn things_with_a_day_go_into_the_calendar() {
+        let code = "const view = () => []; const actions = { move() {} };
+            function calendar(from, to) { return [null, [{ title: from, day: to, time: '17:00', move: 'move' }]] }";
+        let task = Task::Calendar("2026-12-01".parse().unwrap(), "2026-12-31".parse().unwrap());
+        let seen = execute(code, "{}", &task, mpsc::unbounded_channel().0, Arc::default()).unwrap();
+        let dated = check::read(seen, false).unwrap().dated;
+        assert_eq!((dated[0].item.title.as_str(), dated[0].day.to_string()), ("2026-12-01", "2026-12-31".into()));
+        assert!(dated[0].time.is_some_and(|time| time.hour() == 17) && dated[0].to_move.is_some());
     }
 
     #[test]

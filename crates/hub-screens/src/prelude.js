@@ -149,6 +149,10 @@
                 remembered = before;
             }
         },
+        calendar(calendar, from, to) {
+            const all = (calendar(from, to) ?? []).flat(Infinity).filter(Boolean);
+            return JSON.stringify(all.map(thing => with_press(item(thing), 'move')));
+        },
         view: view => JSON.stringify({ parts: tidy(view(remembered)), state: remembered }),
         glance(glance) {
             const seen = glance();

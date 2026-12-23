@@ -55,6 +55,8 @@ pub struct Account {
     /// Computers that are ready to work, with the number of their connections.
     computers: Mutex<HashMap<Uuid, usize>>,
     background: Mutex<Vec<JoinHandle<()>>>,
+    /// Held while something finds its topic, so that the next thing somebody says can follow it there.
+    pub placing: tokio::sync::Mutex<()>,
 }
 
 #[derive(Clone)]
@@ -89,6 +91,7 @@ impl Account {
             drafts: Mutex::default(),
             computers: Mutex::default(),
             background: Mutex::default(),
+            placing: tokio::sync::Mutex::default(),
         });
         lock(&account.background).extend([
             tokio::spawn(timer::run(account.clone(), news)),
