@@ -175,7 +175,7 @@ impl Icon {
         hub_icons::find(name).map(Self::Named)
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Add => "add",
             Self::Album => "album",
@@ -282,7 +282,7 @@ pub struct SizedIcon {
 }
 
 impl SizedIcon {
-    /// Only in the color of the text, wherever it is.
+    /// Only in the color of the text, wherever it is. For icons on a photo, where nothing tells them what is behind them.
     pub fn plain(mut self) -> Self {
         self.plain = true;
         self
@@ -310,7 +310,7 @@ impl Look {
     fn of(is_thing: bool, ink: Hsla, style: &Style) -> Self {
         let c = &style.colors;
         // Text on the ground of the window is dark by day and light by night. Any other is on something with a color.
-        let is_on_ground = if style.dark { ink.l > 0.4 && ink.l < 0.99 } else { ink.l < 0.8 };
+        let is_on_ground = if style.dark { ink.l > 0.4 } else { ink.l < 0.8 };
         let is_enabled = ink != c.text_disabled && ink.a > 0.3;
         let is_quiet = ink.s < 0.3 || ink == c.accent_text;
         match is_thing {
@@ -432,7 +432,29 @@ pub fn logo(size: Pixels) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::{rgb, white};
+
     use super::*;
+    use crate::{Platform, system::Accent};
+
+    #[test]
+    fn colors_go_by_the_ground() {
+        for dark in [false, true] {
+            let style = Style::new(Platform::Windows, dark, Accent::from_one(rgb(0x0067c0).into()), &[]);
+            let c = &style.colors;
+            for ink in [c.text, c.text_secondary, c.text_tertiary, c.accent_text] {
+                assert_eq!(Look::of(true, ink, &style), Look::Own, "{ink:?}, dark: {dark}");
+                assert_eq!(Look::of(false, ink, &style), Look::Two(c.accent_text), "{ink:?}, dark: {dark}");
+            }
+            for ink in [c.on_accent, c.text_disabled] {
+                assert_eq!(Look::of(true, ink, &style), Look::One, "{ink:?}, dark: {dark}");
+            }
+        }
+        assert_eq!(
+            Look::of(true, white(), &Style::new(Platform::Windows, false, Accent::from_one(rgb(0x0067c0).into()), &[])),
+            Look::One
+        );
+    }
 
     #[test]
     fn everything_has_an_icon() {

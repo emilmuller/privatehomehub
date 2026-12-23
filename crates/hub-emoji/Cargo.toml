@@ -1,0 +1,18 @@
+[package]
+name = "hub-emoji"
+description = "Emoji as icons that people choose: pictures, words to find them by, and a guess from a name"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Pictures and words, for apps. The hub only has to know what an emoji is.
+pictures = ["dep:zstd"]
+
+[dependencies]
+emojis.workspace = true
+zstd = { workspace = true, optional = true }
+
+[lints]
+workspace = true

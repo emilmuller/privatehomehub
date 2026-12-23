@@ -230,6 +230,20 @@ pub fn side_item(
     is_here: bool,
     cx: &App,
 ) -> Stateful<Div> {
+    let c = &cx.style().colors;
+    let icon = icon.size(px(16.)).flex_none().text_color(if is_here { c.accent_text } else { c.text_secondary });
+    side_item_with(id, icon, name, count, is_here, cx)
+}
+
+/// The same with anything of 16 pixels in front of the name, such as the icon of a folder.
+pub fn side_item_with(
+    id: impl Into<ElementId>,
+    front: impl IntoElement,
+    name: impl Into<SharedString>,
+    count: Option<SharedString>,
+    is_here: bool,
+    cx: &App,
+) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
     let name = name.into();
@@ -254,7 +268,7 @@ pub fn side_item(
         .when(is_here, |this| {
             this.child(div().absolute().left_0().top(px(8.)).bottom(px(8.)).w(px(3.)).rounded_full().bg(c.accent))
         })
-        .child(icon.size(px(16.)).flex_none().text_color(if is_here { c.accent_text } else { c.text_secondary }))
+        .child(front)
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(count.map(|count| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(count)))
 }

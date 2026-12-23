@@ -196,7 +196,10 @@ impl Conditions {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SunDay {
     /// It can set after midnight, in the weeks around a time when it does not set at all.
-    Rises { rise: Timestamp, set: Timestamp },
+    Rises {
+        rise: Timestamp,
+        set: Timestamp,
+    },
     StaysUp,
     StaysDown,
 }

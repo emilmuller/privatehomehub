@@ -176,6 +176,7 @@ async fn event(world: &World, title: &str, day: Date, from: (i8, i8), minutes: i
         location: String::new(),
         notes: String::new(),
         color: None,
+        icon: None,
         busy: true,
         status: EventStatus::Confirmed,
         reminders: vec![],

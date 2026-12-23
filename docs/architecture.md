@@ -28,6 +28,8 @@ flowchart LR
     backup --> files
     files --> blobs[hub-blobs]
     server --> calendar[hub-calendar]
+    server --> weather[hub-weather]
+    weather --> calendar
     calendar --> dates[hub-dates]
     calendar --> web
     calendar --> internet
@@ -63,6 +65,7 @@ flowchart LR
 | `hub-media` | What photos and videos say about themselves, and previews made from them. |
 | `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading dates in plain English. No I/O. |
 | `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
+| `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it |
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
 | `hub-backup` | Copies the whole hub to other places, repairs damaged files from them, and brings a hub back |
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
@@ -172,7 +175,7 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **Where home is.** The owner says it once. It is kept in `home`, where the AI can read it, and `HomeLocation` has it for the app. To find an address, the hub asks Photon, which searches OpenStreetMap, and only while the owner is looking for it. If Photon doesn't answer, coordinates alone are enough.
 
-**The weather** in the picture is made up from the season, until the owner allows the hub to ask Open-Meteo. The hub then asks at most every 15 minutes, once for all apps, and only names the area in tenths of a degree, which are up to 11 km wide. Whether it may ask is kept in the vault, because the AI could change it in `home`. `HUB_WEATHER=rain cargo desktop` shows any weather without asking, see `hub-ui/src/house/weather.rs`.
+**The weather** comes from Yr, the service of the Norwegian Meteorological Institute, once the owner allows the hub to ask (`hub-weather`). It names a place in hundredths of a degree, about a kilometre, because less is wrong in the mountains and by the sea, and says nothing about the family. All apps and calendars share one answer. It is kept in files, asked for again when Yr says that there is something new, and only while somebody looks at that place. Days that are over stay for a year. Whether it may ask is kept in the vault, because the AI could change it in `home`. A weather calendar is a `Provider` with a place, and there can be any number of them. The sun is worked out in `hub_dates::sun_on` and needs nobody. `cargo test-home --pretend-weather` makes weather up, and `HUB_WEATHER=rain cargo desktop` shows any weather in the picture, see `hub-ui/src/outside/weather.rs`.
 
 ## Finding the hub
 

@@ -155,9 +155,10 @@ impl YourHome {
         let style = cx.style();
         let outside = cx.global::<HomeWeather>().get();
         let words = if outside.allowed && outside.weather.is_none() {
-            "Open-Meteo.com doesn't answer right now. Your hub keeps trying."
+            "Yr doesn't answer right now. Your hub keeps trying."
         } else {
-            "Rain, snow and clouds as they are outside. Your hub asks Open-Meteo.com about the area, never the address."
+            "The forecast, weather calendars, and the sky as it is outside. Your hub asks Yr, the Norwegian weather service, \
+             about the area to about a kilometre, never with your address or name."
         };
         let allow = cx.listener(|this, allowed: &bool, _, cx| {
             let (session, allowed) = (Account::session(cx), *allowed);

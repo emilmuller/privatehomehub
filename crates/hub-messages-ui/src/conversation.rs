@@ -790,7 +790,7 @@ impl Conversation {
             div().child(progress_ring_on(("coming", number(file.id)), px(size * 0.42), ink))
         } else {
             // A triangle looks centred when it is a little to the right.
-            div().pl(px(size * 0.05)).child(Icon::Play.size(px(size * 0.36)).text_color(ink))
+            div().pl(px(size * 0.05)).child(Icon::Play.size(px(size * 0.36)).plain().text_color(ink))
         };
         let time = file.seconds.map(|seconds| {
             div()

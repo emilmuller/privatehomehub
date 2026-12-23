@@ -33,8 +33,7 @@ impl FromStr for Area {
 
     fn from_str(name: &str) -> Result<Self, ()> {
         let (latitude, longitude) = name.split_once('_').ok_or(())?;
-        let area =
-            Self { latitude: latitude.parse().map_err(drop)?, longitude: longitude.parse().map_err(drop)? };
+        let area = Self { latitude: latitude.parse().map_err(drop)?, longitude: longitude.parse().map_err(drop)? };
         (area.latitude.abs() <= 9_000 && area.longitude.abs() <= 18_000).then_some(area).ok_or(())
     }
 }

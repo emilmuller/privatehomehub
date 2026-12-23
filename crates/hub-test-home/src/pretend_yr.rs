@@ -58,7 +58,13 @@ fn entry(time: Timestamp, hours: i64, ahead: f64, latitude: f64, longitude: f64)
     let clouds = (55.0 + 60.0 * wetness).clamp(0.0, 100.0);
     let falls = (wetness - 0.55).max(0.0) * 2.6;
     let light = if (7.0..19.0).contains(&sun) { "day" } else { "night" };
-    let kind = if temperature < 0.0 { "snow" } else if temperature < 1.5 { "sleet" } else { "rain" };
+    let kind = if temperature < 0.0 {
+        "snow"
+    } else if temperature < 1.5 {
+        "sleet"
+    } else {
+        "rain"
+    };
     let symbol = match (falls, clouds) {
         (falls, _) if falls > 1.9 => format!("heavy{kind}"),
         (falls, _) if falls > 0.8 => kind.to_owned(),

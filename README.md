@@ -20,7 +20,7 @@ cargo desktop
 
 The app finds the hub by itself, on the same computer and on others at home, and keeps finding it when its address changes. From elsewhere, use an invitation link or type an address.
 
-On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev` and `libfontconfig-dev`. The server refuses to run as root, because PostgreSQL does.
+On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`, `libfontconfig-dev` and `libgdk-pixbuf-2.0-dev`. The server refuses to run as root, because PostgreSQL does.
 
 ### Keep it on Windows
 

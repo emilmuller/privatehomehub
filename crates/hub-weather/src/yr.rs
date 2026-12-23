@@ -24,9 +24,16 @@ pub struct Yr {
 }
 
 pub enum Answer {
-    New { hours: Vec<WeatherHour>, made_at: Timestamp, last_modified: Option<String>, next: Option<Timestamp> },
+    New {
+        hours: Vec<WeatherHour>,
+        made_at: Timestamp,
+        last_modified: Option<String>,
+        next: Option<Timestamp>,
+    },
     /// Nothing has changed since the last time.
-    Same { next: Option<Timestamp> },
+    Same {
+        next: Option<Timestamp>,
+    },
     /// It does not want to be asked by us, or not so often.
     Refused(StatusCode),
 }
@@ -42,8 +49,7 @@ impl Yr {
     }
 
     pub async fn ask(&self, area: Area, last_modified: Option<&str>) -> reqwest::Result<Answer> {
-        let place =
-            [("lat", format!("{:.2}", area.latitude())), ("lon", format!("{:.2}", area.longitude()))];
+        let place = [("lat", format!("{:.2}", area.latitude())), ("lon", format!("{:.2}", area.longitude()))];
         let mut request = self.http.get(&self.address).query(&place);
         if let Some(last) = last_modified {
             request = request.header(IF_MODIFIED_SINCE, last);
@@ -178,9 +184,10 @@ fn read_symbol(code: &str) -> Option<(Conditions, bool)> {
     let (name, thunder) = name.strip_suffix("andthunder").map_or((name, false), |name| (name, true));
     let (name, showers) = name.strip_suffix("showers").map_or((name, false), |name| (name, true));
     // Two of the names are misspelled, and stay that way because programs rely on them.
-    let name = name.strip_prefix("lights").filter(|rest| matches!(*rest, "sleet" | "snow")).map_or(name, |rest| {
-        if rest == "sleet" { "lightsleet" } else { "lightsnow" }
-    });
+    let name = name
+        .strip_prefix("lights")
+        .filter(|rest| matches!(*rest, "sleet" | "snow"))
+        .map_or(name, |rest| if rest == "sleet" { "lightsleet" } else { "lightsnow" });
     let (name, strength) = if let Some(rest) = name.strip_prefix("light") {
         (rest, Strength::Light)
     } else if let Some(rest) = name.strip_prefix("heavy") {

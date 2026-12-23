@@ -52,6 +52,7 @@ pub struct Section {
     pub start: Option<fn(&mut App)>,
     pub things: Option<fn(&str, &mut App) -> Option<Thing>>,
     pub size: (f32, f32),
+    pub tabbed: bool,
     pub find: Option<Find>,
     pub create: Option<Create>,
 }
@@ -69,6 +70,7 @@ impl Section {
             start: None,
             things: None,
             size: (1080., 740.),
+            tabbed: false,
             find: None,
             create: None,
         }
@@ -113,9 +115,16 @@ impl Section {
         self
     }
 
+    /// People often have several places of it open, so its window has a row of tabs from the start.
+    pub const fn tabbed(mut self) -> Self {
+        self.tabbed = true;
+        self
+    }
+
     /// The whole section, for a window or a tab.
     pub fn thing(&self) -> Thing {
-        Thing::new(self.id, self.name, self.icon, self.size, self.open).whole()
+        let thing = Thing::new(self.id, self.name, self.icon, self.size, self.open).whole();
+        if self.tabbed { thing.tabbed() } else { thing }
     }
 
     /// What the search for everything finds in it.

@@ -13,6 +13,8 @@ pub struct Chosen {
     ids: HashSet<Uuid>,
     /// Shift and a click choose everything from here.
     anchor: Option<Uuid>,
+    /// Where the arrow keys go on from.
+    last: Option<Uuid>,
 }
 
 impl Deref for Chosen {
@@ -28,6 +30,7 @@ impl Chosen {
     pub fn choose(&mut self, index: usize, range: bool, shown: impl IntoIterator<Item = Uuid>) {
         let shown: Vec<Uuid> = shown.into_iter().collect();
         let Some(&id) = shown.get(index) else { return };
+        self.last = Some(id);
         let anchor = self.anchor.filter(|_| range).and_then(|anchor| shown.iter().position(|id| *id == anchor));
         match anchor {
             Some(anchor) => self.ids.extend(&shown[anchor.min(index)..=anchor.max(index)]),
@@ -44,11 +47,22 @@ impl Chosen {
     pub fn only(&mut self, id: Uuid) {
         self.ids = HashSet::from([id]);
         self.anchor = Some(id);
+        self.last = Some(id);
+    }
+
+    /// Chooses exactly what is between where somebody began and this one.
+    pub fn reach(&mut self, index: usize, shown: impl IntoIterator<Item = Uuid>) {
+        let shown: Vec<Uuid> = shown.into_iter().collect();
+        let Some(&id) = shown.get(index) else { return };
+        let anchor = self.anchor.and_then(|anchor| shown.iter().position(|id| *id == anchor)).unwrap_or(index);
+        self.ids = shown[anchor.min(index)..=anchor.max(index)].iter().copied().collect();
+        self.anchor = Some(shown[anchor]);
+        self.last = Some(id);
     }
 
     /// The one that was chosen last.
     pub fn last(&self) -> Option<Uuid> {
-        self.anchor
+        self.last
     }
 
     pub fn choose_all(&mut self, shown: impl IntoIterator<Item = Uuid>) {
@@ -178,5 +192,10 @@ mod tests {
         assert_eq!(chosen.take(), [all[1]]);
         chosen.choose(9, false, shown());
         assert!(chosen.is_empty());
+        // With the keys, going back lets go of what was reached before.
+        chosen.only(all[2]);
+        chosen.reach(5, shown());
+        chosen.reach(1, shown());
+        assert_eq!((chosen.len(), chosen.last()), (2, Some(all[1])));
     }
 }

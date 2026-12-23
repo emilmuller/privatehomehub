@@ -26,7 +26,7 @@ tempfile.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
-zstd = "0.14.5"
+zstd.workspace = true
 
 [lints]
 workspace = true

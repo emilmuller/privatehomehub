@@ -232,6 +232,7 @@ async fn who_has_time(world: &mut World) -> anyhow::Result<()> {
         location: String::new(),
         notes: String::new(),
         color: None,
+        icon: None,
         busy: true,
         status: EventStatus::Confirmed,
         reminders: vec![],

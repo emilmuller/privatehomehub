@@ -109,7 +109,7 @@ impl RenderOnce for Inside {
                 .size(px(24.))
                 .rounded_full()
                 .bg(Hsla { a: 0.62, ..black() })
-                .child(icon.size(px(12.)).text_color(white()))
+                .child(icon.size(px(12.)).plain().text_color(white()))
         };
         div()
             .size_full()

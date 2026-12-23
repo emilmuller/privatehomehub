@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use hub_dates::{Happening, catalogue, day_start, expand, holidays, rule_days, time_zone};
 use hub_protocol::calendar::{
-    Agenda, AgendaRequest, Calendar, CalendarContent, CalendarProblem, EventStatus, Occurrence, When,
+    Agenda, AgendaRequest, Calendar, CalendarContent, CalendarProblem, EventStatus, Look, Occurrence, When,
 };
 use jiff::{
     Timestamp, ToSpan,
@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     CalendarError, Result, Stores, invalid,
+    provide::{Asked, Provided},
     store::{LiveDay, Row, Store},
 };
 
@@ -52,6 +53,8 @@ impl Window {
             moment: None,
             location: String::new(),
             color: None,
+            icon: None,
+            look: Look::Event,
             busy: false,
             status: EventStatus::Confirmed,
             people: vec![],
@@ -60,7 +63,7 @@ impl Window {
     }
 }
 
-pub(crate) async fn agenda(stores: &Stores, request: &AgendaRequest) -> Result<Agenda> {
+pub(crate) async fn agenda(stores: &Stores, user: Option<Uuid>, request: &AgendaRequest) -> Result<Agenda> {
     let window = Window { from: request.from, to: request.to, zone: time_zone(&request.time_zone)? };
     let days = (request.to - request.from).get_days();
     if !(1..=MOST_DAYS).contains(&days) {
@@ -90,6 +93,21 @@ pub(crate) async fn agenda(stores: &Stores, request: &AgendaRequest) -> Result<A
                 agenda.occurrences.extend(
                     found.into_iter().filter_map(|holiday| window.whole_days(id, holiday.local_name, holiday.day, 1)),
                 );
+            }
+            CalendarContent::Provided { by, options } => {
+                let asked = Asked {
+                    user,
+                    options: options.as_object().cloned().unwrap_or_default(),
+                    from: window.from,
+                    to: window.to,
+                    zone: window.zone.clone(),
+                };
+                match stores.providers.days(by, &asked).await {
+                    Ok(found) => {
+                        agenda.occurrences.extend(found.into_iter().filter_map(|found| provided(id, found, &window)));
+                    }
+                    Err(reason) => agenda.problems.push(CalendarProblem { calendar: id, reason }),
+                }
             }
             CalendarContent::Live { view } => match stores.of(calendar.audience).live_days(view).await {
                 Ok(days) => agenda.occurrences.extend(days.iter().flat_map(|day| live_day(id, day, &window))),
@@ -172,11 +190,35 @@ fn occurrence(row: &Row, happening: Happening) -> Occurrence {
         moment: happening.moment,
         location: row.location.clone(),
         color: row.color.clone(),
+        icon: row.icon.clone(),
+        look: Look::Event,
         busy: row.busy,
         status: row.status,
         people: row.people.clone(),
         reminders: row.reminders.clone(),
     }
+}
+
+fn provided(calendar: Uuid, found: Provided, window: &Window) -> Option<Occurrence> {
+    let happening = expand(&found.when, None, window.start(), window.end(), &window.zone).ok()?.into_iter().next()?;
+    Some(Occurrence {
+        calendar,
+        event: found.opens,
+        original: None,
+        title: found.title,
+        when: happening.when,
+        starts_at: happening.starts_at,
+        ends_at: happening.ends_at,
+        moment: found.moment,
+        location: found.location,
+        color: None,
+        icon: found.icon,
+        look: found.look,
+        busy: false,
+        status: EventStatus::Confirmed,
+        people: vec![],
+        reminders: vec![],
+    })
 }
 
 fn special_days(calendar: Uuid, ids: &[String], window: &Window) -> Vec<Occurrence> {
@@ -186,7 +228,7 @@ fn special_days(calendar: Uuid, ids: &[String], window: &Window) -> Vec<Occurren
         let from = window.from.saturating_sub(i32::from(special.days).days());
         rule_days(&special.rule, from, window.to, &window.zone).into_iter().filter_map(|found| {
             let shown = window.whole_days(calendar, special.name().into(), found.day, special.days)?;
-            Some(Occurrence { moment: found.moment, ..shown })
+            Some(Occurrence { moment: found.moment, icon: special.icon().map(Into::into), ..shown })
         })
     });
     found.collect()
@@ -195,7 +237,7 @@ fn special_days(calendar: Uuid, ids: &[String], window: &Window) -> Vec<Occurren
 fn live_day(calendar: Uuid, live: &LiveDay, window: &Window) -> Vec<Occurrence> {
     let show = |day: Date, title: String| {
         let shown = window.whole_days(calendar, title, day, 1)?;
-        Some(Occurrence { event: live.id, ..shown })
+        Some(Occurrence { event: live.id, icon: live.icon.clone(), ..shown })
     };
     if !live.yearly {
         return show(live.day, live.title.clone()).into_iter().collect();

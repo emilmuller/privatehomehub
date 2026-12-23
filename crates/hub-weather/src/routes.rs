@@ -15,7 +15,7 @@ use hub_web::{ApiError, Gate, Owner, SignedIn};
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use crate::{WEATHER, WeatherService};
+use crate::{CALENDARS, WEATHER, WeatherService};
 
 pub fn router<S>() -> Router<S>
 where
@@ -52,6 +52,7 @@ async fn allow(
 ) -> Result<StatusCode, ApiError> {
     vault.allow_weather(allowed).await?;
     live.tell(To::Everyone, WEATHER);
+    live.tell(To::Everyone, CALENDARS);
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -6,8 +6,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent,
-    MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Window, anchored, black, deferred, div, hsla,
-    linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
+    MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Task, Window, anchored, black, canvas, deferred, div,
+    hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
 use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change, online, show, words};
 use hub_client::{
@@ -15,8 +15,8 @@ use hub_client::{
     protocol::{Album, Comment, Face, FileDetails, NewTag, Person, PreviewSize, Space, Tag, WallPhoto},
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Field, Icon, Kind, Picked, Platform, StyledText, TitleBar, details_row, menu_at,
-    page_bounds, progress_ring_on, window_menu_button,
+    ActiveStyle, Avatar, Button, Field, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row,
+    menu_at, on_photo, page_bounds, progress_ring_on, window_menu_button,
 };
 use jiff::tz::TimeZone;
 use uuid::Uuid;
@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::{
     PHOTOS,
     cover::{between, filling, follow, photo},
-    files::as_photo,
+    files::{as_photo, habits::Habits},
     motion::{Glide, Rise, mix, spring},
     photos::out_of_the_trash,
     pick,
@@ -37,6 +37,8 @@ const SHEET: f32 = 320.;
 const STRIP: f32 = 68.;
 const SMALL: f32 = 42.;
 const NEAREST: f32 = 6.;
+/// How long the pointer rests on a full screen before nothing but the photo is there.
+const PATIENCE: Duration = Duration::from_millis(2200);
 
 pub enum ViewerEvent {
     /// Another photo is in view.
@@ -72,6 +74,14 @@ pub struct Viewer {
     turning: Option<(Rise, usize, f32)>,
     along: Glide,
     sheet: Glide,
+    /// 1 when it has the whole screen for itself.
+    full: Glide,
+    /// The buttons and the small photos, which go away on a full screen.
+    tools: Glide,
+    /// Where the pointer was, and the wait until it has rested for long enough.
+    pointer: Option<Point<Pixels>>,
+    resting: Option<Task<()>>,
+    habits: Entity<Habits>,
     zoom: Glide,
     /// How far the photo is moved, while it is larger than the window.
     moved: Point<Pixels>,
@@ -111,6 +121,8 @@ impl Viewer {
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let habits = Habits::of(cx);
+        let about = habits.read(cx).about_photos();
         let mut this = Self {
             alone: false,
             photos,
@@ -124,7 +136,12 @@ impl Viewer {
             closing: None,
             turning: None,
             along: Glide::still(index as f32),
-            sheet: Glide::still(1.),
+            sheet: Glide::still(f32::from(about)),
+            full: Glide::still(f32::from(window.is_fullscreen())),
+            tools: Glide::still(1.),
+            pointer: None,
+            resting: None,
+            habits,
             zoom: Glide::still(1.),
             moved: Point::default(),
             grabbed: None,
@@ -494,12 +511,12 @@ impl Viewer {
 
     fn play_button(&self, middle: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
         const SIZE: f32 = 88.;
-        let ink = hsla(0.07, 0.2, 0.12, 1.);
+        let ink = hsla(0., 0., 0.1, 1.);
         let face = if self.playing {
             div().child(progress_ring_on("coming", px(34.), ink))
         } else {
             // A triangle looks centred when it is a little to the right.
-            div().pl(px(5.)).child(Icon::Play.size(px(32.)).text_color(ink))
+            div().pl(px(5.)).child(Icon::Play.size(px(32.)).plain().text_color(ink))
         };
         div()
             .id("play")
@@ -546,15 +563,17 @@ impl Viewer {
         match event.keystroke.key.as_str() {
             "escape" if self.asked.is_some() => self.asked = None,
             "escape" if writing => window.focus(&self.focus, cx),
+            "escape" if window.is_fullscreen() => window.toggle_fullscreen(),
             "escape" => self.close(cx),
             _ if writing => return,
+            "f" => window.toggle_fullscreen(),
             "left" => self.turn_to(self.index.wrapping_sub(1), cx),
             "space" if self.photos[self.index].video => self.play(cx),
             "right" | "space" => self.turn_to(self.index + 1, cx),
             "home" => self.turn_to(0, cx),
             "end" => self.turn_to(self.photos.len() - 1, cx),
             "delete" => self.trash(cx),
-            "i" => self.toggle_sheet(cx),
+            "i" if !window.is_fullscreen() => self.toggle_sheet(cx),
             "l" => self.love(cx),
             "+" | "=" => self.zoom_by(1.5, None, cx),
             "-" => self.zoom_by(1. / 1.5, None, cx),
@@ -567,7 +586,48 @@ impl Viewer {
     fn toggle_sheet(&mut self, cx: &mut Context<Self>) {
         let to = 1. - self.sheet.target();
         self.sheet.send(to, 260, cx);
+        self.habits.update(cx, |habits, cx| habits.set_about_photos(to == 1., cx));
         cx.notify();
+    }
+
+    /// The pointer moved, so everything is there again for a while.
+    fn wake(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        // Systems also say that it moved when something else moved under it.
+        if self.pointer.replace(pointer) == Some(pointer) {
+            return;
+        }
+        if self.tools.target() < 1. {
+            self.tools.send(1., 160, cx);
+            cx.notify();
+        }
+        self.rest(cx);
+    }
+
+    fn rest(&mut self, cx: &mut Context<Self>) {
+        self.resting = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PATIENCE).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.full.target() == 1. && this.asked.is_none() {
+                    this.tools.send(0., 420, cx);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// Follows the window into the full screen and back, whoever asked for it.
+    fn follow_screen(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let full = f32::from(window.is_fullscreen());
+        if self.full.target() != full {
+            self.full.send(full, 220, cx);
+            self.tools.send(1., 160, cx);
+            self.pointer = None;
+            if full == 1. {
+                self.rest(cx);
+            } else {
+                self.resting = None;
+            }
+        }
     }
 
     /// Zooms so that what is under the pointer stays there. `at` counts from the middle of the photo's room.
@@ -616,7 +676,7 @@ impl Viewer {
                 cx.stop_propagation();
                 on_click(this, window, cx);
             }))
-            .child(icon.size(px(16.)).text_color(white()))
+            .child(icon.size(px(16.)).plain().text_color(white()))
             .into_any_element()
     }
 
@@ -646,7 +706,7 @@ impl Viewer {
             .child(if loved {
                 Icon::Loved.size(px(16.)).text_color(hsla(0.98, 0.9, 0.68, 1.))
             } else {
-                Icon::Heart.size(px(16.)).text_color(white())
+                Icon::Heart.size(px(16.)).plain().text_color(white())
             })
             .when(hearts > 0, |this| this.child(div().text_body(&style).text_color(white()).child(hearts.to_string())));
         let mac = style.platform == Platform::MacOs;
@@ -690,9 +750,24 @@ impl Viewer {
                     .child(Self::glass_button("trash", Icon::Delete, "Move to the trash", cx, |this, _, cx| {
                         this.trash(cx);
                     }))
-                    .child(Self::glass_button("info", Icon::Info, "About this photo", cx, |this, _, cx| {
-                        this.toggle_sheet(cx);
-                    }))
+                    .child(Self::glass_button(
+                        "full",
+                        Icon::Named(if window.is_fullscreen() { "fullscreen-exit" } else { "fullscreen" }),
+                        "Full screen",
+                        cx,
+                        |_, window, _| window.toggle_fullscreen(),
+                    ))
+                    .when(!window.is_fullscreen(), |this| {
+                        let open = self.sheet.target() == 1.;
+                        let said = details.map_or(0, |details| details.comments.len());
+                        let info = Self::glass_button("info", Icon::Info, "About this photo", cx, |this, _, cx| {
+                            this.toggle_sheet(cx);
+                        });
+                        let said = (said > 0 && !open)
+                            .then(|| div().pr(px(9.)).text_body(&style).text_color(white()).child(said.to_string()));
+                        let info = div().flex().items_center().rounded(px(7.)).child(info).children(said);
+                        this.child(info.when(open, |this| this.bg(faint(0.16))))
+                    })
                     .when(!self.alone, |this| {
                         this.child(Self::glass_button("apart", Icon::Apart, "Its own window", cx, |this, _, cx| {
                             this.go_apart(cx);
@@ -737,7 +812,8 @@ impl Viewer {
 
     /// `covered` says how much of a zoomed photo may be behind it, from 0 to 1.
     fn sheet(&self, covered: f32, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
+        // It lies in the dark room of the photo, also by day.
+        let style = style_on_photo(cx);
         let c = &style.colors;
         let me = cx.global::<Account>().me.person.clone();
         let shown = self.details.show(cx, |details| {
@@ -872,18 +948,26 @@ impl Viewer {
             .occlude()
             .w(px(SHEET - 20.))
             .h_full()
-            .rounded(px(24.))
-            // By night the light of the photo falls on it, too.
-            .bg(if style.dark {
-                // Glass over the dark room. Once a photo comes underneath, it has to hide even a white one.
-                Hsla { a: mix(0.075, 0.9, covered), ..hsla(0.07, 0.14, mix(1., 0.11, covered), 1.) }
-            } else {
-                c.flyout
-            })
+            .rounded(px(12.))
+            // Glass, and once a photo comes underneath, it has to hide even a white one.
+            .bg(Hsla { a: mix(0.075, 0.9, covered), ..hsla(0., 0., mix(1., 0.11, covered), 1.) })
             .border_1()
             .border_color(faint(0.09))
             .overflow_y_scroll()
             .p(px(24.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .mt(px(-10.))
+                    .mr(px(-10.))
+                    .pb(px(12.))
+                    .child(div().flex_1().text_subtitle(&style).child("About this photo"))
+                    .child(
+                        Button::icon_only("hide-sheet", Icon::Close, "Hide")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_sheet(cx))),
+                    ),
+            )
             .children(
                 self.trouble
                     .clone()
@@ -896,7 +980,7 @@ impl Viewer {
     }
 
     fn tag(&self, tag: &Tag, cx: &Context<Self>) -> AnyElement {
-        let style = cx.style();
+        let style = style_on_photo(cx);
         let c = &style.colors;
         let id = tag.id;
         div()
@@ -950,13 +1034,13 @@ impl Viewer {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.call(cx, async move |session: Session, file| session.remove_tag(file, id).await);
                     }))
-                    .child(Icon::Close.size(px(12.))),
+                    .child(Icon::Close.size(px(12.)).text_color(c.text_secondary)),
             )
             .into_any_element()
     }
 
     fn comment(&self, comment: &Comment, me: Uuid, cx: &Context<Self>) -> AnyElement {
-        let style = cx.style();
+        let style = style_on_photo(cx);
         let id = comment.id;
         div()
             .id(id)
@@ -1077,7 +1161,7 @@ impl Render for Late {
             Some(viewer) => div().size_full().child(viewer.clone()),
             None => {
                 let bar = TitleBar::new().in_the_dark();
-                div().size_full().flex().flex_col().bg(hsla(0.07, 0.12, 0.05, 1.)).child(bar).children(trouble)
+                div().size_full().flex().flex_col().bg(hsla(0., 0., 0.05, 1.)).child(bar).children(trouble)
             }
         }
     }
@@ -1099,6 +1183,13 @@ fn lovers(hearts: &[Person], me: Uuid) -> String {
     }
 }
 
+/// How things look right on a photo, where the app is dark by day too.
+fn style_on_photo(cx: &App) -> Style {
+    let mut style = Style::clone(&cx.style());
+    style.colors = style.colors.on_photo();
+    style
+}
+
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.closing.is_some_and(|closing| closing.is_over(cx)) {
@@ -1112,17 +1203,24 @@ impl Render for Viewer {
             Some(closing) => 1. - closing.at(window, cx),
             None => self.opening.at(window, cx),
         };
+        self.follow_screen(window, cx);
+        let full = self.full.at(window, cx);
         let style = cx.style();
-        let page = page_bounds(window, cx);
+        // On a full screen it also covers the tabs.
+        let page = match self.full.target() {
+            1. => Bounds::new(Point::default(), window.viewport_size()),
+            _ => page_bounds(window, cx),
+        };
         self.origin = page.origin;
         let whole = page.size;
-        let sheet = self.sheet.at(window, cx);
+        let sheet = self.sheet.at(window, cx) * (1. - full);
         let top = style.metrics.title_bar_height;
         let side = px(SHEET * sheet);
         let room = Bounds::new(
             point(px(12.), top + px(6.)),
             size(whole.width - px(24.) - side, whole.height - top - px(STRIP + 12.)),
         );
+        let room = between(room, Bounds::new(Point::default(), whole), full);
         let zoom = self.zoom.at(window, cx);
         // How much of it may be behind what lies around it.
         let covered = ((zoom - 1.) * 5.).clamp(0., 1.);
@@ -1147,7 +1245,7 @@ impl Render for Viewer {
             Some(from) => between(from, resting, there),
             None => resting,
         };
-        let radius = px(mix(tile::RADIUS.as_f32(), if zoom > 1. { 0. } else { 6. }, there));
+        let radius = px(mix(tile::RADIUS.as_f32(), if zoom > 1. { 0. } else { 6. * (1. - full) }, there));
         let fade = if self.from.is_some() { 1. } else { there };
 
         let mut frames: Vec<AnyElement> = Vec::new();
@@ -1204,7 +1302,22 @@ impl Render for Viewer {
         let grabbing = self.grabbed.is_some();
         let center = room.center();
         let width = (whole.width - side).as_f32() + 20. * sheet;
-        let loose = spring("viewer-controls", 1., window, cx) * there;
+        let tools = self.tools.at(window, cx);
+        let loose = spring("viewer-controls", 1., window, cx) * there * tools;
+        // What cannot be seen should not take clicks.
+        let has_tools = tools > 0.02;
+        let page_of_pointer = cx.entity();
+        // Also over the buttons, which keep the pointer for themselves.
+        let pointer = (full > 0.).then(|| {
+            let hear = move |_, (), window: &mut Window, _: &mut App| {
+                window.on_mouse_event(move |event: &gpui_kit::MouseMoveEvent, phase, _, cx| {
+                    if phase.capture() {
+                        page_of_pointer.update(cx, |this, cx| this.wake(event.position, cx));
+                    }
+                });
+            };
+            canvas(|_, _, _| {}, hear).absolute().size_0()
+        });
         deferred(
             anchored().position(page.origin).child(
                 div()
@@ -1225,9 +1338,9 @@ impl Render for Viewer {
                             .absolute()
                             .inset_0()
                             .opacity(there)
-                            .bg(hsla(0.07, 0.12, 0.05, 1.))
+                            .bg(hsla(0., 0., 0.05, 1.))
                             .children(lights)
-                            .child(div().absolute().inset_0().bg(Hsla { a: 0.5, ..black() })),
+                            .child(div().absolute().inset_0().bg(Hsla { a: mix(0.5, 1., full), ..black() })),
                     )
                     .child(
                         div()
@@ -1249,8 +1362,12 @@ impl Render for Viewer {
                                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
                                     window.focus(&this.focus, cx);
                                     if event.click_count == 2 {
-                                        let by = if this.zoom.target() > 1. { 1. / NEAREST } else { 2.5 };
-                                        this.zoom_by(by, Some(event.position - this.origin - center), cx);
+                                        // Back to all of it, or the whole screen for it.
+                                        if this.zoom.target() > 1. {
+                                            this.zoom_by(1. / NEAREST, None, cx);
+                                        } else {
+                                            window.toggle_fullscreen();
+                                        }
                                     } else if this.zoom.target() > 1. {
                                         this.grabbed = Some(event.position - this.moved);
                                         cx.notify();
@@ -1285,34 +1402,50 @@ impl Render for Viewer {
                     .when(is_video, |this| {
                         this.child(div().opacity(loose * arriving).child(self.play_button(place.center(), cx)))
                     })
-                    .when(covered > 0., |this| {
+                    .children(pointer)
+                    .when(covered.max(full) > 0. && has_tools, |this| {
                         // What is written at the top is white, and so is snow.
-                        this.child(div().absolute().top_0().left_0().right_0().h(px(190.)).opacity(covered * loose).bg(
-                            linear_gradient(
-                                180.,
-                                linear_color_stop(Hsla { a: 0.85, ..black() }, 0.),
-                                linear_color_stop(transparent_black(), 1.),
-                            ),
-                        ))
+                        this.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(190.))
+                                .opacity(covered.max(full) * loose)
+                                .bg(linear_gradient(
+                                    180.,
+                                    linear_color_stop(Hsla { a: 0.85, ..black() }, 0.),
+                                    linear_color_stop(transparent_black(), 1.),
+                                )),
+                        )
                     })
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .opacity(loose)
-                            .child(TitleBar::new().in_the_dark().child(self.bar(window, cx))),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .bottom_0()
-                            .w(px(width))
-                            .opacity(loose)
-                            .child(self.strip(width, window, cx)),
-                    )
+                    .when(has_tools, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .opacity(loose)
+                                .child(TitleBar::new().in_the_dark().child(self.bar(window, cx))),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .bottom_0()
+                                .w(px(width))
+                                .opacity(loose)
+                                .child(self.strip(width, window, cx)),
+                        )
+                    })
+                    .children(self.trouble.clone().filter(|_| sheet < 0.5).map(|words| {
+                        // Otherwise it stands in the sheet.
+                        let words = div().px(px(14.)).py(px(8.)).rounded(px(8.)).bg(style.colors.flyout).child(words);
+                        let words = words.text_body(&style).text_color(style.colors.critical);
+                        div().absolute().bottom(px(STRIP + 14.)).left_0().right_0().flex().justify_center().child(words)
+                    }))
                     .when(sheet > 0.01, |this| {
                         this.child(
                             div()
@@ -1321,7 +1454,7 @@ impl Render for Viewer {
                                 .bottom(px(12.))
                                 .right(px(12. - (1. - sheet * there) * SHEET))
                                 .opacity(there)
-                                .child(self.sheet(covered, cx)),
+                                .child(on_photo(self.sheet(covered, cx))),
                         )
                     })
                     .children(face_menu),

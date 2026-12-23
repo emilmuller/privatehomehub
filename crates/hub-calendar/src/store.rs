@@ -22,6 +22,7 @@ use crate::{CalendarError, Result, follow::Seen, suggest::Before};
 const NEEDED: &[Part] = &[
     ("calendars", "id", "uuid"),
     ("calendars", "color", "text"),
+    ("calendars", "icon", "text"),
     ("calendars", "content", "jsonb"),
     ("calendars", "version", "bigint"),
     ("events", "id", "uuid"),
@@ -37,6 +38,7 @@ const NEEDED: &[Part] = &[
     ("events", "location", "text"),
     ("events", "notes", "text"),
     ("events", "color", "text"),
+    ("events", "icon", "text"),
     ("events", "busy", "boolean"),
     ("events", "status", "text"),
     ("events", "reminders", "ARRAY"),
@@ -86,6 +88,7 @@ pub struct Row {
     pub location: String,
     pub notes: String,
     pub color: Option<String>,
+    pub icon: Option<String>,
     pub busy: bool,
     pub status: EventStatus,
     pub reminders: Vec<i32>,
@@ -116,6 +119,7 @@ impl Row {
             location: String::new(),
             notes: String::new(),
             color: None,
+            icon: None,
             busy: true,
             status: EventStatus::Confirmed,
             reminders: vec![],
@@ -140,6 +144,7 @@ impl Row {
         self.location = details.location;
         self.notes = details.notes;
         self.color = details.color;
+        self.icon = details.icon;
         self.busy = details.busy;
         self.status = details.status;
         self.reminders = details.reminders;
@@ -176,6 +181,7 @@ impl Row {
             location: self.location.clone(),
             notes: self.notes.clone(),
             color: self.color.clone(),
+            icon: self.icon.clone(),
             busy: self.busy,
             status: self.status,
             reminders: self.reminders.clone(),
@@ -221,6 +227,7 @@ struct CalendarRow {
     #[serde(default)]
     description: String,
     color: String,
+    icon: Option<String>,
     content: CalendarContent,
     version: i64,
 }
@@ -233,6 +240,8 @@ pub struct LiveDay {
     pub day: Date,
     #[serde(default)]
     pub yearly: bool,
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 /// Rows the AI wrote in a way nobody can read are left out, but not without a word.
@@ -293,22 +302,23 @@ impl Store {
     }
 
     async fn add_first_calendars(&self) -> Result<()> {
-        let calendar = |name: &str, color: &str, content| CalendarDetails {
+        let calendar = |name: &str, color: &str, icon: Option<&str>, content| CalendarDetails {
             name: name.into(),
             description: String::new(),
             color: color.into(),
+            icon: icon.map(Into::into),
             content,
         };
         match self.audience {
             Audience::Family => {
                 let birthdays = CalendarContent::Live { view: "calendar_birthdays".into() };
-                self.add_calendar(calendar("Family", "#3F7AE0", CalendarContent::Events)).await?;
-                self.add_calendar(calendar("Birthdays", "#D9578C", birthdays)).await?;
+                self.add_calendar(calendar("Family", "#3F7AE0", None, CalendarContent::Events)).await?;
+                self.add_calendar(calendar("Birthdays", "#D9578C", Some("🎂"), birthdays)).await?;
                 let holidays = CalendarContent::Holidays { country: None, region: None };
-                self.add_calendar(calendar("Holidays", "#E5534B", holidays)).await?;
+                self.add_calendar(calendar("Holidays", "#E5534B", Some("🎉"), holidays)).await?;
             }
             Audience::OnlyMe => {
-                self.add_calendar(calendar("Personal", "#7B61D9", CalendarContent::Events)).await?;
+                self.add_calendar(calendar("Personal", "#7B61D9", None, CalendarContent::Events)).await?;
             }
         }
         Ok(())
@@ -323,6 +333,7 @@ impl Store {
                 name: row.name,
                 description: row.description,
                 color: row.color,
+                icon: row.icon,
                 content: row.content,
             },
         }
@@ -348,10 +359,11 @@ impl Store {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         add_entity(&mut tx, id, "calendar", &details.name).await?;
-        sqlx::query("insert into calendars (id, description, color, content) values ($1, $2, $3, $4)")
+        sqlx::query("insert into calendars (id, description, color, icon, content) values ($1, $2, $3, $4, $5)")
             .bind(id)
             .bind(&details.description)
             .bind(&details.color)
+            .bind(&details.icon)
             .bind(Json(&details.content))
             .execute(&mut *tx)
             .await?;
@@ -363,13 +375,14 @@ impl Store {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         let changed = sqlx::query(
-            "update calendars set description = $3, color = $4, content = $5
+            "update calendars set description = $3, color = $4, icon = $5, content = $6
              where id = $1 and version = $2",
         )
         .bind(id)
         .bind(version)
         .bind(&details.description)
         .bind(&details.color)
+        .bind(&details.icon)
         .bind(Json(&details.content))
         .execute(&mut *tx)
         .await?;
@@ -728,9 +741,9 @@ async fn insert(tx: &mut PgConnection, row: &Row) -> Result<()> {
     add_entity(tx, row.id, "event", &row.title).await?;
     sqlx::query(
         "insert into events (id, calendar_id, starts, ends, time_zone, end_time_zone, repeat, skipped, series_id,
-             original, location, notes, color, busy, status, reminders, uid, file, created_by, version)
+             original, location, notes, color, icon, busy, status, reminders, uid, file, created_by, version)
          select id, calendar_id, starts, ends, time_zone, end_time_zone, nullif(repeat, 'null'), skipped, series_id,
-             original, location, notes, color, busy, status, reminders, uid, file, created_by, version
+             original, location, notes, color, icon, busy, status, reminders, uid, file, created_by, version
          from jsonb_populate_record(null::events, $1)",
     )
     .bind(Json(row))
@@ -743,7 +756,7 @@ async fn update(tx: &mut PgConnection, row: &Row) -> Result<()> {
     let changed = sqlx::query(
         "update events e set calendar_id = r.calendar_id, starts = r.starts, ends = r.ends, time_zone = r.time_zone,
              end_time_zone = r.end_time_zone, repeat = nullif(r.repeat, 'null'), skipped = r.skipped,
-             series_id = r.series_id, original = r.original, location = r.location, notes = r.notes, color = r.color,
+             series_id = r.series_id, original = r.original, location = r.location, notes = r.notes, color = r.color, icon = r.icon,
              busy = r.busy, status = r.status, reminders = r.reminders, uid = r.uid, file = r.file
          from jsonb_populate_record(null::events, $1) r
          where e.id = r.id and e.version = r.version",

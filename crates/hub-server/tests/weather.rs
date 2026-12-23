@@ -12,8 +12,15 @@ use axum::{
     routing::get,
 };
 use common::*;
-use hub_client::protocol::{Location, ProblemCode, weather::Sky};
-use jiff::{SignedDuration, Timestamp, Unit};
+use hub_client::{
+    Session,
+    protocol::{
+        Location, ProblemCode,
+        calendar::{AgendaRequest, CalendarContent, Look},
+        weather::Sky,
+    },
+};
+use jiff::{SignedDuration, Timestamp, ToSpan, Unit};
 use serde_json::json;
 
 /// What it was asked: the question and the name of who asked.
@@ -40,6 +47,12 @@ async fn pretend_yr() -> (String, Asked) {
     let app = Router::new().route("/forecast", get(answer)).with_state(asked.clone());
     tokio::spawn(async move { axum::serve(listener, app).await });
     (address, asked)
+}
+
+async fn add(session: &Session, name: &str, options: serde_json::Value) -> uuid::Uuid {
+    let content = CalendarContent::Provided { by: "weather".into(), options };
+    let details = json!({ "audience": "only_me", "name": name, "color": "#3F7AE0", "content": content });
+    session.add_calendar(&serde_json::from_value(details).unwrap()).await.unwrap().id
 }
 
 #[tokio::test]
@@ -73,6 +86,30 @@ async fn the_weather_is_asked_for_once_and_only_when_allowed() {
     let canaries = emil.forecast(Some((28.1, -15.4))).await.unwrap().unwrap();
     assert_eq!(canaries.time_zone, "Atlantic/Canary");
     assert_eq!(emil.forecast(Some((99.0, 0.0))).await.map_err(refusal).unwrap_err(), ProblemCode::BadRequest);
+
+    // Calendars for both places. The one for the holiday only shows the days of it.
+    let today = forecast.hours[1].from.in_tz("Europe/Oslo").unwrap().date();
+    let place = json!({ "address": "Las Palmas", "latitude": 28.1, "longitude": -15.4, "country": "ES" });
+    let holiday = add(&emil, "Las Palmas", json!({ "place": place, "until": today, "sun": true })).await;
+    let at_home = add(&emil, "Weather", json!({})).await;
+    let request = |calendar| AgendaRequest {
+        from: today,
+        to: today.saturating_add(20.days()),
+        time_zone: "Europe/Oslo".into(),
+        calendars: vec![calendar],
+    };
+    let shown = emil.agenda(&request(holiday)).await.unwrap().occurrences;
+    let titles: Vec<_> = shown.iter().map(|shown| (shown.icon.as_deref().unwrap(), shown.look.clone())).collect();
+    assert_eq!(titles.len(), 2, "{shown:?}");
+    assert!(titles.contains(&("🌨", Look::Mark)) && titles.contains(&("🌅", Look::Mark)));
+    let shown = emil.agenda(&request(at_home)).await.unwrap();
+    assert!((2..=4).contains(&shown.occurrences.len()) && shown.problems.is_empty());
+    assert_eq!(shown.occurrences[0].title, "−3° / −3°");
+    assert!(shown.occurrences[0].location.starts_with("Snow, "), "{}", shown.occurrences[0].location);
+    assert_eq!(asked.lock().unwrap().len(), 2);
+    emil.allow_weather(false).await.unwrap();
+    assert!(emil.agenda(&request(at_home)).await.unwrap().problems[0].reason.contains("allow it"));
+    emil.allow_weather(true).await.unwrap();
 
     // What is known survives a restart.
     let hub = hub.restart().await;

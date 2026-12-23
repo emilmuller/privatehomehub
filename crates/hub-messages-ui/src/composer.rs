@@ -444,7 +444,7 @@ impl Composer {
                         cx.stop_propagation();
                         this.drop_file(id, cx);
                     }))
-                    .child(Icon::Close.size(px(12.)).text_color(white())),
+                    .child(Icon::Close.size(px(12.)).plain().text_color(white())),
             )
             .into_any_element()
     }

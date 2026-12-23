@@ -122,6 +122,15 @@ impl Hub {
         )
         .await?;
 
+        let service = config.weather_service.clone().unwrap_or_else(|| hub_weather::YR.into());
+        let weather = WeatherService::open(
+            data.join("weather"),
+            service,
+            databases.home.clone(),
+            databases.vault.clone(),
+            live.clone(),
+        )?;
+        let calendar_providers = hub_calendar::Providers::new(vec![Arc::new(weather.clone())]);
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             safe: secrets.safe()?,
@@ -132,6 +141,7 @@ impl Hub {
             live: live.clone(),
             only_public_web: !config.allow_local_web,
             browser_folder: data.join("browser"),
+            calendar_providers: calendar_providers.clone(),
         })?;
         let messages = Messages::open(
             databases.messages.clone(),
@@ -153,7 +163,7 @@ impl Hub {
         .await?;
         let accounts = databases.vault.owners().await?;
         let backups = Backups::open(
-            data.clone(),
+            data,
             files.clone(),
             vec![Box::new(messages.clone())],
             databases.snapshots(),
@@ -162,10 +172,8 @@ impl Hub {
         )?;
 
         let internet = Internet::new(!config.allow_local_web)?;
-        let service = config.weather_service.clone().unwrap_or_else(|| hub_weather::YR.into());
-        let weather =
-            WeatherService::open(data.join("weather"), service, databases.vault.clone(), live.clone())?;
-        let calendars = Calendars::new(databases.home.clone(), databases.private_homes.clone(), internet);
+        let calendars =
+            Calendars::new(databases.home.clone(), databases.private_homes.clone(), internet, calendar_providers);
 
         let app = App {
             gate: Gate::new(databases.vault.clone()),
