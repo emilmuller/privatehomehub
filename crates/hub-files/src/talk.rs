@@ -30,6 +30,7 @@ impl Files {
             .fetch_all(pool);
         let (albums, hearts, comments, parts) = tokio::try_join!(albums, hearts, comments, parts)?;
         Ok(FileDetails {
+            edited: self.edit_of(id).await?,
             tags: self.tags(viewer, id).await?,
             file,
             parts: parts.into_iter().map(|part| part.show(viewer)).collect(),

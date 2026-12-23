@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures::future::BoxFuture;
 use gpui_kit::base::motion::{MotionReveal, transition};
 use gpui_kit::component::{
     shimmer::ShimmerText,
@@ -16,14 +17,20 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, SharedString, Transformation, Window, div,
+    AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, SharedString, Transformation, Window, div,
     percentage, px, svg,
 };
 use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
-use hub_client::protocol::ai::{
-    AiEvent, Answer, Call, Computer, Conversation, ConversationKind, ConversationState, Made, WaitsFor,
+use hub_client::{
+    Session,
+    protocol::{
+        ai::{
+            AiEvent, Answer, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationKind,
+            ConversationState, Made, NewConversation, NewMessage, Queued, WaitsFor,
+        },
+        screens::{Look, Touch},
+    },
 };
-use hub_client::protocol::ai::{Content, NewConversation, NewMessage, Queued};
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
 use hub_ui::{
     ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, dialog_content, open_beside, paper, smooth,
@@ -37,6 +44,7 @@ use crate::{
     motion::{FOLDING, appear, quick},
     page::Assistant,
     talk::{Built, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn},
+    written::Writings,
 };
 
 /// As wide as lines can be and still be easy to read.
@@ -45,7 +53,28 @@ pub const WIDTH: f32 = 744.;
 /// How long a place that was found is lit up.
 const SHINING: Duration = Duration::from_millis(1600);
 
+/// An answer of the AI in a chat between people. It is drawn like every other one, and only gets what is behind it from
+/// another place.
+pub struct InChat {
+    pub chat: Uuid,
+    /// Says something in the chat, for whoever presses a button.
+    pub ask: Rc<dyn Fn(String, &mut App)>,
+}
+
+/// What went into a step in a chat, and what came out.
+enum Behind {
+    Loading,
+    Known(ChatStep),
+    /// Only for those who are at home where the AI is, and who were in the chat from the beginning.
+    OutOfReach,
+}
+
 pub struct Transcript {
+    within: Option<InChat>,
+    /// The steps that somebody looked into, by their calls. Only [`InChat`], where answers come without them.
+    behind: HashMap<SharedString, Behind>,
+    /// What people said after everything here, when that is in another place.
+    said_after: Option<SharedString>,
     /// None until the hub has given the conversation one.
     pub id: Option<Uuid>,
     talk: Loaded<Talk>,
@@ -57,6 +86,7 @@ pub struct Transcript {
     /// When rows appeared that were not there from the beginning.
     born: HashMap<usize, Instant>,
     texts: HashMap<usize, Entity<TextViewState>>,
+    writings: Writings,
     /// The pieces of answers that were in view, by the calls that made them.
     pieces: HashMap<SharedString, Entity<Live>>,
     opened: HashSet<Fold>,
@@ -167,8 +197,77 @@ impl Transcript {
         this
     }
 
+    /// One answer in a chat between people, finished or still growing.
+    pub fn of_answer(
+        within: InChat,
+        answer: &ChatAnswer,
+        at: Timestamp,
+        is_writing: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::empty(None, Loaded::Loading);
+        this.within = Some(within);
+        this.set_answer(answer, at, is_writing, cx);
+        this
+    }
+
+    pub fn set_answer(&mut self, answer: &ChatAnswer, at: Timestamp, is_writing: bool, cx: &mut Context<Self>) {
+        let mut talk = Talk::of_answer(answer, at, is_writing);
+        for (step, behind) in &self.behind {
+            if let Behind::Known(found) = behind {
+                talk.look_into(step, found);
+            }
+        }
+        let is_first = self.talk.ready().is_none();
+        self.talk = Loaded::Ready(talk);
+        self.arrange(!is_first || is_writing, cx);
+    }
+
+    /// The words that somebody said after all of this. The one who draws it says so, just before drawing.
+    pub fn goes_on_with(&mut self, words: Option<SharedString>) {
+        self.said_after = words;
+    }
+
+    /// Gets what is behind a step.
+    fn look_into(&mut self, step: SharedString, cx: &mut Context<Self>) {
+        let Some(InChat { chat, .. }) = self.within else { return };
+        if step.is_empty() || matches!(self.behind.get(&step), Some(Behind::Loading | Behind::Known(_))) {
+            return;
+        }
+        self.behind.insert(step.clone(), Behind::Loading);
+        let ai = Account::session(cx).ai();
+        let call = step.clone();
+        let answer = online(cx, async move { ai.chat_step(chat, &call).await });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                let behind = match answer {
+                    Ok(found) => {
+                        if let Loaded::Ready(talk) = &mut this.talk {
+                            talk.look_into(&step, &found);
+                        }
+                        // While it is going on there is more to come.
+                        found.output.is_some().then_some(Behind::Known(found))
+                    }
+                    Err(_) => Some(Behind::OutOfReach),
+                };
+                match behind {
+                    Some(behind) => this.behind.insert(step, behind),
+                    None => this.behind.remove(&step),
+                };
+                this.arrange(false, cx);
+                cx.emit(Moved::Rows(0..this.rows.len()));
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
     fn empty(id: Option<Uuid>, talk: Loaded<Talk>) -> Self {
         Self {
+            within: None,
+            behind: HashMap::new(),
+            said_after: None,
             id,
             talk,
             missed: Vec::new(),
@@ -176,6 +275,7 @@ impl Transcript {
             dates: Vec::new(),
             born: HashMap::new(),
             texts: HashMap::new(),
+            writings: Writings::default(),
             pieces: HashMap::new(),
             opened: HashSet::new(),
             folding: None,
@@ -399,6 +499,49 @@ impl Transcript {
         cx.notify();
     }
 
+    /// All of it as one, for a chat where the answer is one of the messages. `reactions` go under the words, in front of
+    /// the line that says which model it was.
+    pub fn whole(
+        &mut self,
+        (opens, closes): (bool, bool),
+        mut reactions: Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_answer = |row: Option<&Row>| matches!(row, Some(Row::Answer { .. }));
+        let is_foot = |row: Option<&Row>| matches!(row, Some(Row::Foot { .. }));
+        let count = self.rows.len();
+        let mut all = Vec::with_capacity(count + 1);
+        for index in 0..count {
+            let before = index.checked_sub(1).and_then(|before| self.rows.get(before));
+            let (this, after) = (self.rows.get(index), self.rows.get(index + 1));
+            let is_end = after.is_none() || is_foot(after);
+            let shape = Shape {
+                opens: if before.is_none() { opens } else { !is_answer(before) },
+                closes: if is_end { closes } else { !is_answer(after) },
+                ends: true,
+                is_past: false,
+            };
+            let gap = match (before, this) {
+                (None, _) => 0.,
+                (_, Some(Row::Foot { .. })) => 2.,
+                (Some(Row::Work { .. }), _) | (_, Some(Row::Work { .. })) => 6.,
+                (Some(Row::Answer { .. }), Some(Row::Answer { .. })) => 3.,
+                _ => 8.,
+            };
+            if is_foot(this) {
+                all.extend(reactions.take());
+            }
+            all.push(div().w_full().pt(px(gap)).child(self.row(index, shape, window, cx)).into_any_element());
+        }
+        all.extend(reactions);
+        if self.is_working() {
+            // The place of the last line, so that nothing moves when the answer is there.
+            all.push(div().h(px(26.)).into_any_element());
+        }
+        div().w_full().flex().flex_col().children(all).into_any_element()
+    }
+
     /// The row that is opening or closing right now, which has another height with every frame.
     pub fn folding(&mut self) -> Option<usize> {
         let (row, since) = self.folding?;
@@ -438,7 +581,7 @@ impl Transcript {
                         Row::Person(said) => Some(said.text.clone()),
                         _ => None,
                     });
-                    let answer = next.or(shape.is_past.then(SharedString::default));
+                    let answer = next.or(self.said_after.clone()).or(shape.is_past.then(SharedString::default));
                     piece.update(cx, |piece, _| piece.answered_with(answer));
                     div().w_full().max_w(px(WIDTH)).py(px(4.)).child(piece).into_any_element()
                 }
@@ -476,23 +619,43 @@ impl Transcript {
         if let Some(piece) = self.pieces.get(&shown.call) {
             return Some(piece.clone());
         }
-        let conversation = self.id?;
         let call = shown.call.clone();
         let this = cx.weak_entity();
+        type Touches = Rc<dyn Fn(Session, Touch) -> BoxFuture<'static, Result<Look, hub_client::Error>>>;
+        type Asks = Rc<dyn Fn(String, &mut App)>;
+        let (touch, ask): (Touches, Asks) = match &self.within {
+            Some(InChat { chat, ask }) => {
+                let chat = *chat;
+                let touch = move |session: Session, touch: Touch| -> BoxFuture<'static, _> {
+                    let call = call.clone();
+                    Box::pin(async move { session.ai().chat_piece(chat, &call, &touch).await })
+                };
+                (Rc::new(touch), ask.clone())
+            }
+            None => {
+                let conversation = self.id?;
+                let touch = move |session: Session, touch: Touch| -> BoxFuture<'static, _> {
+                    let call = call.clone();
+                    Box::pin(async move { session.ai().piece(conversation, &call, &touch).await })
+                };
+                // The conversation simply goes on.
+                let ask = move |words, cx: &mut App| {
+                    let _ = this.update(cx, |this, cx| this.send(vec![Content::Text { text: words }], cx));
+                };
+                (Rc::new(touch), Rc::new(ask))
+            }
+        };
         let program = Program {
             name: format!("What you showed as “{}”", shown.title).into(),
             room: Room::Between,
             is_live: shown.is_live,
-            touch: Rc::new(move |session, touch| {
-                let call = call.clone();
-                Box::pin(async move { session.ai().piece(conversation, &call, &touch).await })
-            }),
-            // The conversation simply goes on.
-            ask: Rc::new(move |words, cx| {
-                let _ = this.update(cx, |this, cx| this.send(vec![Content::Text { text: words }], cx));
-            }),
+            touch,
+            ask,
         };
-        let piece = cx.new(|cx| Live::new(program, cx));
+        let piece = cx.new(|cx| match &shown.look {
+            Some(look) => Live::from_picture(program, (**look).clone(), cx),
+            None => Live::new(program, cx),
+        });
         let call = shown.call.clone();
         cx.observe(&piece, move |this, _, cx| {
             let is_it = |row: &Row| matches!(row, Row::Piece(shown) if shown.call == call);
@@ -524,7 +687,7 @@ impl Transcript {
             }
             None => time.filter(|_| shape.ends).map(IntoElement::into_any_element),
         };
-        let bubble = said_bubble(("said", index as u64), &said, shape, is_faint, cx);
+        let bubble = said_bubble(index as u64, &said, shape, is_faint, &mut self.writings, cx);
         div()
             .w_full()
             .flex()
@@ -591,7 +754,7 @@ impl Transcript {
                             .child(bubble::background(Side::Ai, corners, 0., cx))
                             .child(div().relative().px(px(16.)).py(px(11.)).child(words)),
                     )
-                    .when(!is_writing, |this| {
+                    .when(!is_writing && self.within.is_none(), |this| {
                         this.child(
                             div()
                                 .flex_none()
@@ -619,7 +782,7 @@ impl Transcript {
         let fold = Fold::Turn(number);
         let is_open = self.opened.contains(&fold);
         let openness = transition(
-            SharedString::from(format!("turn-{number}")),
+            SharedString::from(format!("turn-{}-{number}", cx.entity_id())),
             if is_open { 1.0_f32 } else { 0. },
             quick(),
             window,
@@ -695,7 +858,7 @@ impl Transcript {
             }
         };
         let openness = transition(
-            SharedString::from(format!("work-{number}")),
+            SharedString::from(format!("work-{}-{number}", cx.entity_id())),
             if is_open { 1.0_f32 } else { 0. },
             quick(),
             window,
@@ -707,6 +870,10 @@ impl Transcript {
             Icon::Warning.size(px(16.)).text_color(c.waiting_text).into_any_element()
         } else {
             did().next_back().map_or(StepKind::Thinking, |step| step.kind).icon().size(px(16.)).into_any_element()
+        };
+        let alone = match steps {
+            [step] => Some(step.call.clone()),
+            _ => None,
         };
         let line = div()
             .id(("work-line", number))
@@ -721,7 +888,12 @@ impl Transcript {
             .cursor_pointer()
             .hover(|this| this.bg(c.subtle_hover))
             .text_color(c.text_secondary)
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle(fold, index, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(call) = alone.clone() {
+                    this.look_into(call, cx);
+                }
+                this.toggle(fold, index, cx);
+            }))
             .child(front)
             .child(match running {
                 Some(_) => shimmer(words, cx).into_any_element(),
@@ -736,11 +908,19 @@ impl Transcript {
                     .with_transformation(Transformation::rotate(percentage(0.25 * openness))),
             );
         let list = (openness > 0.).then(|| {
-            let all: Vec<AnyElement> = steps
-                .iter()
-                .enumerate()
-                .map(|(place, step)| self.step(index, Fold::Step(number, place), place + 1 == steps.len(), step, cx))
-                .collect();
+            let all: Vec<AnyElement> = match steps {
+                // Its name stands there already.
+                [step] if self.has_more(step) => {
+                    let details = self.details(0, step, cx);
+                    let details = smooth("step-more").children(details);
+                    vec![div().w_full().pl(px(26.)).pb(px(8.)).child(details).into_any_element()]
+                }
+                steps => {
+                    let last = steps.len() - 1;
+                    let all = steps.iter().enumerate();
+                    all.map(|(at, step)| self.step(index, Fold::Step(number, at), at == last, step, cx)).collect()
+                }
+            };
             let list = div().w_full().flex().flex_col().pt(px(6.)).pb(px(4.)).children(all).opacity(openness);
             MotionReveal::new(("work-steps", number), openness, list.into_any_element())
         });
@@ -769,34 +949,24 @@ impl Transcript {
         .detach();
     }
 
-    /// One step, as a point on a line from the first to the last one.
-    fn step(&self, index: usize, fold: Fold, is_last: bool, step: &Step, cx: &mut Context<Self>) -> AnyElement {
+    fn has_more(&self, step: &Step) -> bool {
+        let is_known = !(step.input.is_empty() && step.output.is_empty());
+        // In a chat, what is behind a step comes when somebody wants to see it.
+        step.kind != StepKind::Thinking && (is_known || (self.within.is_some() && !step.call.is_empty()))
+    }
+
+    /// What went into a step and what came out. Nothing while that is on its way.
+    fn details(&self, place: usize, step: &Step, cx: &mut Context<Self>) -> Option<Div> {
         let style = cx.style();
         let c = &style.colors;
-        let is_thought = step.kind == StepKind::Thinking;
-        let place = match fold {
-            Fold::Work(place) | Fold::Step(_, place) | Fold::Turn(place) | Fold::TurnStep(_, place) => place,
-        };
-        let is_open = self.opened.contains(&fold);
-        let has_more = !is_thought && !(step.input.is_empty() && step.output.is_empty());
-        let icon = match step.state {
-            StepState::Running => Light::new(("step-light", place), px(14.)).working(true).into_any_element(),
-            StepState::Failed => Icon::Warning.size(px(14.)).text_color(c.waiting_text).into_any_element(),
-            StepState::Done => step.kind.icon().size(px(14.)).text_color(c.text_tertiary).into_any_element(),
-        };
-        let title = div()
-            .id(("step", place))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .text_body(&style)
-            .text_color(c.text_secondary)
-            .child(step.words())
-            .when(has_more, |this| {
-                this.cursor_pointer()
-                    .hover(|this| this.text_color(c.text))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(fold, index, cx)))
-            });
+        if matches!(self.behind.get(&step.call), Some(Behind::OutOfReach)) {
+            let words = "Only people of the home that this assistant belongs to can look into it, and only if they were \
+                         in this chat from the start.";
+            return Some(div().text_caption(&style).text_color(c.text_tertiary).child(words));
+        }
+        if step.input.is_empty() && step.output.is_empty() {
+            return None;
+        }
         let exact = |name: &'static str, text: &SharedString| {
             (!text.is_empty()).then(|| {
                 div()
@@ -819,12 +989,49 @@ impl Transcript {
                 .kind(Kind::Subtle)
                 .on_click(move |_, window, cx| exactly::open(&step, window, cx))
         };
-        let helper = (step.kind == StepKind::Helper && !step.call.is_empty()).then(|| {
+        let helper = (step.kind == StepKind::Helper && !step.call.is_empty() && self.id.is_some()).then(|| {
             let (call, title) = (step.call.clone(), step.title.clone());
             Button::new(("helper", place), "What the helper did").kind(Kind::Subtle).on_click(
                 cx.listener(move |this, _, window, cx| this.show_helper(call.clone(), title.clone(), window, cx)),
             )
         });
+        let parts = [exact("What it did", &step.input), exact("What came back", &step.output)];
+        let links = div().flex().ml(px(-8.)).child(exactly).children(helper);
+        Some(div().flex().flex_col().gap(px(6.)).children(parts.into_iter().flatten()).child(links))
+    }
+
+    /// One step, as a point on a line from the first to the last one.
+    fn step(&self, index: usize, fold: Fold, is_last: bool, step: &Step, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let is_thought = step.kind == StepKind::Thinking;
+        let place = match fold {
+            Fold::Work(place) | Fold::Step(_, place) | Fold::Turn(place) | Fold::TurnStep(_, place) => place,
+        };
+        let is_open = self.opened.contains(&fold);
+        let has_more = self.has_more(step);
+        let icon = match step.state {
+            StepState::Running => Light::new(("step-light", place), px(14.)).working(true).into_any_element(),
+            StepState::Failed => Icon::Warning.size(px(14.)).text_color(c.waiting_text).into_any_element(),
+            StepState::Done => step.kind.icon().size(px(14.)).text_color(c.text_tertiary).into_any_element(),
+        };
+        let title = div()
+            .id(("step", place))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_body(&style)
+            .text_color(c.text_secondary)
+            .child(step.words())
+            .when(has_more, |this| {
+                this.cursor_pointer().hover(|this| this.text_color(c.text)).on_click({
+                    let call = step.call.clone();
+                    cx.listener(move |this, _, _, cx| {
+                        this.look_into(call.clone(), cx);
+                        this.toggle(fold, index, cx);
+                    })
+                })
+            });
         div()
             .relative()
             .flex()
@@ -858,11 +1065,7 @@ impl Transcript {
                         }
                     })
                     .when(has_more, |this| {
-                        let more = is_open.then(|| {
-                            let parts = [exact("What it did", &step.input), exact("What came back", &step.output)];
-                            let links = div().flex().ml(px(-8.)).child(exactly).children(helper);
-                            div().flex().flex_col().gap(px(6.)).children(parts.into_iter().flatten()).child(links)
-                        });
+                        let more = is_open.then(|| self.details(place, step, cx)).flatten();
                         this.child(smooth(("step-more", place)).in_gap(px(6.)).children(more))
                     }),
             )
@@ -971,12 +1174,14 @@ impl Transcript {
 
 /// What somebody wrote, the way it looks in every chat.
 pub fn said_bubble(
-    id: (&'static str, u64),
+    id: u64,
     said: &Said,
     shape: Shape,
     is_faint: bool,
-    cx: &App,
+    writings: &mut Writings,
+    cx: &mut App,
 ) -> impl IntoElement + use<> {
+    let words = (!said.text.is_empty()).then(|| writings.draw(id, &said.text, cx.style().colors.on_said, true, cx));
     let style = cx.style();
     let ink = style.colors.on_said;
     let pictures = match said.images {
@@ -995,9 +1200,6 @@ pub fn said_bubble(
                 .relative()
                 .px(px(15.))
                 .py(px(9.))
-                .text_size(look::text_size(&style))
-                .line_height(px(22.))
-                .text_color(ink)
                 .children(pictures.map(|words| {
                     div()
                         .flex()
@@ -1008,9 +1210,7 @@ pub fn said_bubble(
                         .child(Icon::Attach.size(px(14.)))
                         .child(words)
                 }))
-                .when(!said.text.is_empty(), |this| {
-                    this.child(gpui_kit::base::SelectableText::new(id, said.text.clone()))
-                }),
+                .children(words),
         )
 }
 

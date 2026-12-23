@@ -2,19 +2,17 @@
 
 use std::{collections::HashSet, time::Duration};
 
-use gpui_kit::base::SelectableText;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FontWeight, HighlightStyle, Hsla, Pixels, Point, Role, SharedString, Window,
-    anchored, deferred, div, px,
+    AnyElement, Context, Entity, FontWeight, Pixels, Point, Role, SharedString, Window, anchored, deferred, div, px,
 };
 use hub_app::{Account, failure, online, open, words::length};
-use hub_chat_ui::{bubble::Side, look};
+use hub_chat_ui::bubble::Side;
 use hub_client::messenger::Attachment;
 use hub_ui::{ActiveStyle, Button, Icon, StyledText, motion::Rise, progress_ring, progress_ring_on};
 use uuid::Uuid;
 
-use crate::{photo, pictures::Pictures, rows::links};
+use crate::{photo, pictures::Pictures};
 
 pub struct Files {
     chat: Uuid,
@@ -362,57 +360,4 @@ fn free_path(folder: &std::path::Path, name: &str) -> std::path::PathBuf {
     let names = (1..).map(|count| if count == 1 { name.clone() } else { format!("{stem} ({count}){ending}") });
     let mut paths = names.map(|name| folder.join(name));
     paths.find(|path| !path.exists()).unwrap_or_else(|| folder.join(name))
-}
-
-/// What somebody wrote, to select, with a button for each page it leads to.
-pub fn written(id: u64, text: &str, ink: Hsla, cx: &App) -> AnyElement {
-    let style = cx.style();
-    let (size, height) = (look::text_size(&style), px(22.));
-    let links = links(text);
-    let shown = HighlightStyle {
-        underline: Some(gpui_kit::UnderlineStyle { thickness: px(1.), color: None, wavy: false }),
-        ..HighlightStyle::default()
-    };
-    let pages: Vec<AnyElement> = links
-        .iter()
-        .take(3)
-        .enumerate()
-        .map(|(index, range)| {
-            let url = text[range.clone()].to_owned();
-            let name = url.split("://").nth(1).unwrap_or(&url).split('/').next().unwrap_or_default().to_owned();
-            div()
-                .id(("page", index))
-                .role(Role::Link)
-                .aria_label(format!("Open {name}"))
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .px(px(10.))
-                .h(px(30.))
-                .rounded(px(10.))
-                .bg(ink.opacity(0.09))
-                .hover(|this| this.bg(ink.opacity(0.16)))
-                .cursor_pointer()
-                .text_size(px(13.))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    cx.open_url(&url);
-                })
-                .child(Icon::Globe.size(px(14.)))
-                .child(name)
-                .into_any_element()
-        })
-        .collect();
-    div()
-        .text_size(size)
-        .line_height(height)
-        .child(
-            SelectableText::new(("words", id), text.to_owned())
-                .in_paint_order()
-                .highlights(links.iter().map(|range| (range.clone(), shown))),
-        )
-        .when(!pages.is_empty(), |this| {
-            this.child(div().flex().flex_wrap().gap(px(6.)).pt(px(7.)).pb(px(3.)).children(pages))
-        })
-        .into_any_element()
 }

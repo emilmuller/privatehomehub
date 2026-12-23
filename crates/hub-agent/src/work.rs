@@ -260,6 +260,7 @@ impl Thread {
         let request = seen.request(&conversation);
         let draft = std::sync::Mutex::new(String::new());
         let is_calling = std::sync::atomic::AtomicBool::new(false);
+        let mut words = None;
         let on_piece = |piece| match piece {
             Piece::Thinking(text) => {
                 account.think(id, text);
@@ -268,7 +269,15 @@ impl Thread {
                 crate::account::lock(&draft).push_str(&text);
                 account.write(id, text);
             }
-            Piece::Call(_) => is_calling.store(true, std::sync::atomic::Ordering::Relaxed),
+            Piece::Call(name) => {
+                is_calling.store(true, std::sync::atomic::Ordering::Relaxed);
+                words = (name == tools::SHOW).then(tools::Words::default);
+            }
+            Piece::Input(bit) => {
+                if let Some(text) = words.as_mut().and_then(|words| words.hear(&bit)) {
+                    account.write(id, text);
+                }
+            }
         };
         let began = Instant::now();
         let made = |usage: Usage| Made {

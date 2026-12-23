@@ -38,6 +38,7 @@ use crate::{
     quick::{Quick, QuickEvent},
     sky::Days,
     tasks::{self, done},
+    ticks::Ticks,
     tint::Tint,
     words,
     world::Elsewhere,
@@ -67,7 +68,6 @@ const VIEW_NAMES: &[&str] = &["Day", "Week", "Month", "Agenda"];
 struct Kept {
     user: Uuid,
     view: View,
-    hidden: HashSet<Uuid>,
     only: Option<Uuid>,
 }
 
@@ -108,8 +108,9 @@ pub struct CalendarPage {
     pub calendars: Arc<Vec<Calendar>>,
     pub people: Arc<Vec<Person>>,
     pub occurrences: Arc<Vec<Occurrence>>,
-    /// Calendars somebody switched off.
-    pub hidden: HashSet<Uuid>,
+    /// The calendars that are switched on.
+    ticks: Entity<Ticks>,
+    ticked: HashSet<Uuid>,
     /// Shows a single calendar, usually one that combines others.
     pub only: Option<Uuid>,
     /// The month the small calendar shows.
@@ -234,6 +235,12 @@ impl CalendarPage {
             }
         });
         let day = now.date();
+        let ticks = Ticks::of(cx);
+        cx.observe(&ticks, |this: &mut Self, _, cx| {
+            this.look_at_ticks(cx);
+            cx.notify();
+        })
+        .detach();
         let mut page = Self {
             view: kept.view,
             day,
@@ -243,7 +250,8 @@ impl CalendarPage {
             calendars: Arc::default(),
             people: Arc::default(),
             occurrences: Arc::default(),
-            hidden: kept.hidden,
+            ticks,
+            ticked: HashSet::new(),
             only: kept.only,
             small: day.first_of_month(),
             hours,
@@ -329,6 +337,7 @@ impl CalendarPage {
                 match answer {
                     Ok((calendars, people)) => {
                         this.calendars = Arc::new(calendars);
+                        this.look_at_ticks(cx);
                         this.people = Arc::new(people.into_iter().map(|person| person.person).collect());
                         if this.only.is_some_and(|only| this.calendar(only).is_none()) {
                             this.only = None;
@@ -384,10 +393,22 @@ impl CalendarPage {
         self.calendars.iter().find(|calendar| calendar.id == id)
     }
 
+    fn look_at_ticks(&mut self, cx: &App) {
+        let ticks = self.ticks.read(cx);
+        self.ticked = self.calendars.iter().filter(|it| ticks.is_on(it)).map(|it| it.id).collect();
+    }
+
+    /// Switches a calendar on or off. Picking among all calendars ends looking at a single one.
+    pub fn tick_calendar(&mut self, calendar: Uuid, cx: &mut Context<Self>) {
+        self.only = None;
+        let on = !self.ticked.contains(&calendar);
+        self.ticks.update(cx, |ticks, cx| ticks.set(calendar, on, cx));
+    }
+
     /// The calendars whose events are shown.
     pub fn shown(&self) -> HashSet<Uuid> {
         let Some(only) = self.only else {
-            return self.calendars.iter().map(|calendar| calendar.id).filter(|id| !self.hidden.contains(id)).collect();
+            return self.ticked.clone();
         };
         let (mut found, mut open) = (HashSet::new(), vec![only]);
         while let Some(id) = open.pop() {
@@ -451,7 +472,7 @@ impl CalendarPage {
 
     pub fn keep(&self, cx: &mut Context<Self>) {
         let user = cx.global::<Account>().me.user_id;
-        cx.set_global(Kept { user, view: self.view, hidden: self.hidden.clone(), only: self.only });
+        cx.set_global(Kept { user, view: self.view, only: self.only });
     }
 
     pub fn go(&mut self, day: Date, cx: &mut Context<Self>) {

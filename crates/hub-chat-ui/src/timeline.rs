@@ -27,6 +27,7 @@ use crate::{
     news::beginning,
     talk::{Row, Said, said},
     transcript::{self, Moved, Shape, Transcript, said_bubble, under},
+    written::Writings,
 };
 
 pub struct Timeline {
@@ -39,6 +40,7 @@ pub struct Timeline {
     notes: Vec<Note>,
     /// Said here, and not yet in one of the topics.
     pending: Vec<Pending>,
+    writings: Writings,
     said: u64,
     /// There are topics that are not loaded, and everything before this could have gaps.
     gaps_before: Option<Timestamp>,
@@ -118,6 +120,7 @@ impl Timeline {
             transcripts: Vec::new(),
             notes: Vec::new(),
             pending: Vec::new(),
+            writings: Writings::default(),
             said: 0,
             gaps_before: None,
             items: Vec::new(),
@@ -509,7 +512,7 @@ impl Timeline {
     }
 
     /// Words on their way, and a sign that the AI has begun.
-    fn waiting(&self, number: u64, shape: Shape, is_last: bool, cx: &Context<Self>) -> AnyElement {
+    fn waiting(&mut self, number: u64, shape: Shape, is_last: bool, cx: &mut Context<Self>) -> AnyElement {
         let Some(one) = self.pending.iter().find(|one| one.number == number) else { return div().into_any_element() };
         let style = cx.style();
         let c = &style.colors;
@@ -540,7 +543,7 @@ impl Timeline {
             .flex()
             .flex_col()
             .items_end()
-            .child(said_bubble(("pending", number), &one.said, shape, !is_failed, cx))
+            .child(said_bubble(number, &one.said, shape, !is_failed, &mut self.writings, cx))
             .children(trouble)
             .when(is_last && !is_failed, |this| {
                 let light = Light::new("listening", px(16.)).working(true);

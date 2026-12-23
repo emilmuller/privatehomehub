@@ -14,7 +14,7 @@ const MOST_PASSAGES: usize = 12;
 const AT_ONCE: usize = 24_000;
 
 /// Who looks at the files: the person, or a chat, which only gets to see what belongs to everybody at home.
-async fn viewer(work: &Work) -> Result<Viewer, Failure> {
+pub(super) async fn viewer(work: &Work) -> Result<Viewer, Failure> {
     let files = &work.account.hub.files;
     Ok(match &work.account.works_for {
         WorksFor::Person { user, person } => files.viewer(*user, *person, false).await?,
@@ -23,15 +23,18 @@ async fn viewer(work: &Work) -> Result<Viewer, Failure> {
     })
 }
 
-fn about(file: &File, zone: &jiff::tz::TimeZone) -> String {
+/// What the AI needs to know to talk about a file and to use it.
+pub(super) fn about(file: &File, zone: &jiff::tz::TimeZone) -> String {
     let kind = match file.kind {
         FileKind::Photo => "photo",
         FileKind::Video => "video",
+        FileKind::Folder => "folder",
         _ => "file",
     };
     let whose = if file.space == Space::Private { "private" } else { "home" };
     let day = zone.to_datetime(file.taken_at).date();
-    format!("“{}” ({kind} in {whose}, from {day}, id {})", file.name, file.id)
+    let taken = if file.location.is_empty() { String::new() } else { format!(", taken in {}", file.location) };
+    format!("“{}” ({kind} in {whose}, from {day}{taken}, id {})", file.name, file.id)
 }
 
 /// Where in a document something is.

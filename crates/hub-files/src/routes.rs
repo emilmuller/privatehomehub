@@ -13,9 +13,9 @@ use axum::{
     routing::{get, post, put},
 };
 use hub_protocol::{
-    Album, Bytes, ChangeFile, Comment, Deed, Destination, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
-    HomePhotos, InPhotos, KeepsOrder, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PhotoSort, Photos,
-    PreviewSize, Rename, Role, Seen, Space, Tag, Tree, UploadState, WallPhoto,
+    Album, Bytes, ChangeFile, Comment, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found,
+    HomeChoice, HomePhotos, InPhotos, KeepsOrder, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PhotoSort,
+    Photos, PreviewSize, Rename, Role, Seen, Space, Tag, Tree, UploadState, WallPhoto,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -48,6 +48,7 @@ where
         .route("/files/{id}/motion", get(motion))
         .route("/files/{id}/preview/{size}", get(preview))
         .route("/files/{id}/details", get(details))
+        .route("/files/{id}/edit", put(edit))
         .route("/files/{id}/comments", post(add_comment))
         .route("/files/{id}/comments/{comment}", axum::routing::delete(remove_comment))
         .route("/files/{id}/heart", put(add_heart).delete(remove_heart))
@@ -134,6 +135,10 @@ async fn copy(As(files, me): As, Path(id): Path<Uuid>, body: Sent<Destination>) 
 
 async fn file(As(files, me): As, Path(id): Path<Uuid>) -> Reply<File> {
     Ok(Json(files.file(&me, id).await?))
+}
+
+async fn edit(As(files, me): As, Path(id): Path<Uuid>, body: Sent<Edit>) -> Reply<File> {
+    Ok(Json(files.edit(&me, id, body?.0).await?))
 }
 
 async fn details(As(files, me): As, Path(id): Path<Uuid>) -> Reply<FileDetails> {

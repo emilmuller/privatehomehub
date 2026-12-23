@@ -43,6 +43,12 @@ pub enum Set {
     /// Questions whose answer is written in a file, or nowhere.
     Papers,
     HeldOutPapers,
+    /// Things that people could do in the app themselves.
+    Acts,
+    HeldOutActs,
+    /// Photos and files to find, share and put in order.
+    Library,
+    HeldOutLibrary,
     All,
 }
 
@@ -55,6 +61,10 @@ pub enum Place {
     Topics,
     /// The assistant, with papers to look into.
     Papers,
+    /// The assistant, doing what people do in the app.
+    Acts,
+    /// The assistant, with photos and files to put in order.
+    Library,
 }
 
 impl Set {
@@ -68,6 +78,10 @@ impl Set {
             Self::HeldOutTopics => place == Place::Topics && task.held_out,
             Self::Papers => place == Place::Papers && !task.held_out,
             Self::HeldOutPapers => place == Place::Papers && task.held_out,
+            Self::Acts => place == Place::Acts && !task.held_out,
+            Self::HeldOutActs => place == Place::Acts && task.held_out,
+            Self::Library => place == Place::Library && !task.held_out,
+            Self::HeldOutLibrary => place == Place::Library && task.held_out,
             Self::All => true,
         }
     }
@@ -157,6 +171,7 @@ async fn packing_list(world: &mut World) -> anyhow::Result<()> {
         tables.join(", "),
     );
     let answer = world.ask("What do we have to take along?").await?;
+    let answer = format!("{answer}\n{}", world.shown);
     let all = ["sleeping bags", "torches", "matches"].into_iter().all(|item| says(&answer, item));
     world.check_saw("knows the whole list", all, answer);
     Ok(())

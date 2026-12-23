@@ -79,6 +79,7 @@ fn piece(event: &BetaMessageStreamEvent) -> Option<Piece> {
         "content_block_start" if event["content_block"]["type"] == "thinking" => Some(Piece::Thinking("\n\n".into())),
         "content_block_delta" => match delta["type"].as_str()? {
             "text_delta" => text("text").map(Piece::Text),
+            "input_json_delta" => text("partial_json").map(Piece::Input),
             "thinking_delta" => text("thinking").map(Piece::Thinking),
             _ => None,
         },

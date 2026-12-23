@@ -140,7 +140,7 @@ fn to_ordinary_colours(picture: &mut RgbImage, profile: &[u8]) -> Result<(), mox
 }
 
 /// JPEG has no transparency.
-fn on_white(picture: DynamicImage) -> DynamicImage {
+pub(crate) fn on_white(picture: DynamicImage) -> DynamicImage {
     if !picture.color().has_alpha() {
         return if picture.color().has_color() { picture.to_rgb8().into() } else { picture.to_luma8().into() };
     }

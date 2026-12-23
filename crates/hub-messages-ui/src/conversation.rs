@@ -4,14 +4,12 @@ mod location;
 
 use std::{
     collections::{HashMap, HashSet},
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use gpui_kit::component::{
-    message_scroller::{MessageScroller, MessageScrollerState},
-    text::{TextView, TextViewState},
-};
+use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Entity, ExternalPaths, Focusable, FontWeight, ListAlignment, MouseButton,
@@ -20,16 +18,17 @@ use gpui_kit::{
 };
 use hub_app::{Account, DraggedFiles, HomeAssistant, failure, online};
 use hub_chat_ui::{
+    InChat, Moved, Transcript,
     bubble::{self, Side, WIDTH},
     days::between,
-    look,
     motion::appear,
+    written::Writings,
 };
 use hub_client::{
     Source,
     messenger::{Body, ChatKind, ChatView, Content, Delivery, Message, Quote},
+    protocol::ai::ChatAnswer,
 };
-use hub_elements_ui::{ready, with_figures};
 use hub_map_ui::MapView;
 use hub_ui::{
     ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, colors_of, glass, motion::Rise,
@@ -44,7 +43,7 @@ use crate::{
     how_long::HowLong,
     places::Places,
     rows::{self, QUICK, Row, Said, Writer, call_in_words, first_name, in_short, is_only_emoji, rows},
-    sent::{Files, number, written},
+    sent::{Files, number},
 };
 
 pub const FACE: Pixels = px(32.);
@@ -63,8 +62,10 @@ pub struct Conversation {
     /// When rows appeared that were not there from the beginning.
     born: HashMap<Key, Instant>,
     scroller: Entity<MessageScrollerState>,
-    /// What the AI said, laid out.
-    texts: HashMap<Uuid, Entity<TextViewState>>,
+    /// What the AI said, or is saying.
+    answers: HashMap<Uuid, (Entity<Transcript>, Subscription)>,
+    /// What people wrote.
+    writings: Writings,
     /// The small maps with those who share where they are, by the id of the share.
     maps: HashMap<Uuid, Entity<MapView>>,
     /// The share that gets another end at the moment.
@@ -129,7 +130,8 @@ impl Conversation {
             rows: Vec::new(),
             born: HashMap::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom)),
-            texts: HashMap::new(),
+            answers: HashMap::new(),
+            writings: Writings::default(),
             maps: HashMap::new(),
             changing: None,
             new_after: None,
@@ -172,10 +174,11 @@ impl Conversation {
             return;
         }
         for row in &new[start..new_end] {
-            if let Some(Message { id, body: Body::Text { text, .. }, .. }) = row.message()
-                && let Some(state) = self.texts.get(id)
+            if let Some(message) = row.message()
+                && let Some((transcript, _)) = self.answers.get(&message.id)
+                && let Some(answer) = answer_in(message)
             {
-                state.update(cx, |state, cx| state.set_text(text, cx));
+                transcript.update(cx, |this, cx| this.set_answer(&answer, message.at, message.number.is_none(), cx));
             }
         }
         if !is_first {
@@ -198,6 +201,45 @@ impl Conversation {
         });
         self.keep_locations(cx);
         cx.notify();
+    }
+
+    /// Everything the AI said in one message, drawn like in its own chat.
+    fn answer_of(&mut self, message: &Message, cx: &mut Context<Self>) -> Option<Entity<Transcript>> {
+        if let Some((transcript, _)) = self.answers.get(&message.id) {
+            return Some(transcript.clone());
+        }
+        let answer = answer_in(message)?;
+        let (this, id) = (cx.weak_entity(), message.id);
+        // Whoever presses a button in an answer says something, and wants to see what comes of it.
+        let ask = move |words: String, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.chats.read(cx).say(this.id, words.as_str());
+                this.new_after = None;
+                this.arrange(cx);
+                this.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+            });
+        };
+        let within = InChat { chat: self.id, ask: Rc::new(ask) };
+        let transcript = cx.new(|cx| Transcript::of_answer(within, &answer, message.at, message.number.is_none(), cx));
+        let changes = cx.subscribe(&transcript, move |this, _, moved, cx| {
+            match moved {
+                // What was clicked stays where it is.
+                Moved::Hold => this.scroller.update(cx, |scroller, cx| {
+                    scroller.scroll_to_offset(scroller.logical_scroll_top(), cx);
+                }),
+                _ => this.measure(id, cx),
+            }
+            cx.notify();
+        });
+        self.answers.insert(message.id, (transcript.clone(), changes));
+        Some(transcript)
+    }
+
+    /// The list measures a message once, so it has to hear when one has another height.
+    fn measure(&self, message: Uuid, cx: &mut Context<Self>) {
+        if let Some(place) = rows::find(&self.rows, message) {
+            self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(place..place + 1, cx));
+        }
     }
 
     /// Tells the others how far this person has read, as long as they are looking at the newest messages.
@@ -337,6 +379,13 @@ impl Conversation {
             Row::Day(day) => between(day, cx),
             Row::New => new_line(cx),
             Row::Happened(words) => aside(words, cx),
+            Row::Said(said) if answer_in(&said.message).is_some() => {
+                let next = self.rows[index + 1..].iter().find_map(|row| match &row.message()?.body {
+                    Body::Text { text, answer: None, .. } => Some(SharedString::from(text.clone())),
+                    _ => None,
+                });
+                self.answered(&said, next, window, cx)
+            }
             Row::Said(said) => self.said(&said, window, cx),
             Row::Writing(writers) => self.writing(&writers, window, cx),
         };
@@ -384,6 +433,83 @@ impl Conversation {
                     .child(div().min_w_0().child(secret)),
             )
             .into_any_element()
+    }
+
+    /// Something the AI said. `next` is what somebody wrote after it.
+    fn answered(
+        &mut self,
+        said: &Said,
+        next: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let style = cx.style();
+        let message = &said.message;
+        let id = number(message.id);
+        let Some(transcript) = self.answer_of(message, cx) else { return div().into_any_element() };
+        let (reactions, answers) = match &message.body {
+            Body::Text { reactions, answers, .. } => (reactions.as_slice(), answers.as_ref()),
+            _ => (&[][..], None),
+        };
+        let reactions = (!reactions.is_empty()).then(|| self.reactions(message, reactions, cx));
+        let quote = answers.map(|quote| self.quote(quote, id, Side::Ai, cx));
+        let whole = transcript.update(cx, |this, cx| {
+            this.goes_on_with(next);
+            this.whole((said.opens, said.closes), reactions, window, cx)
+        });
+        let group = SharedString::from(format!("said-{id}"));
+        let tools = self.tools(message, group.clone(), cx);
+        let open = {
+            let message = message.clone();
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_popup(&message, event.position, false, cx);
+            })
+        };
+        let lit = self.lit(message.id, window);
+        let name = said.is_named.then(|| {
+            div()
+                .h(px(22.))
+                .pl(px(16.))
+                .text_caption(&style)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(style.colors.accent_text)
+                .child(first_name(&message.name).to_owned())
+        });
+        let is_growing = message.number.is_none();
+        // At the beginning, so that it stays where it is while the answer grows.
+        let face = div()
+            .flex_none()
+            .w(FACE)
+            .when(said.is_named, |this| this.pt(px(22.)))
+            .when(said.opens, |this| this.child(ai_face(id, FACE, is_growing, cx)));
+        let words = div()
+            .id(("answer-of", id))
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .max_w(px(bubble::WIDEST + 60.))
+            .on_mouse_down(MouseButton::Right, open)
+            .when(lit > 0., |this| {
+                let glow = style.colors.selected.opacity(lit);
+                this.child(div().absolute().inset(px(-8.)).rounded(px(18.)).bg(glow))
+            })
+            .children(quote.map(|quote| div().max_w(px(420.)).ml(px(-6.)).pb(px(6.)).child(quote)))
+            .child(whole);
+        let line = div().group(group).w_full().flex().items_center().gap(px(6.)).child(words).child(tools);
+        let column = div().flex_1().min_w_0().flex().flex_col().children(name).child(line);
+        div().w_full().flex().items_start().gap(px(10.)).child(face).child(column).into_any_element()
+    }
+
+    /// How much a message shines that somebody was led to.
+    fn lit(&self, message: Uuid, window: &Window) -> f32 {
+        match self.shining {
+            Some((shining, since)) if shining == message && since.elapsed() < SHINING => {
+                window.request_animation_frame();
+                1. - since.elapsed().as_secs_f32() / SHINING.as_secs_f32()
+            }
+            _ => 0.,
+        }
     }
 
     fn said(&mut self, said: &Said, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -488,13 +614,7 @@ impl Conversation {
         let message = &said.message;
         let id = number(message.id);
         let corners = bubble::corners(side, said.opens, said.closes);
-        let lit = match self.shining {
-            Some((shining, since)) if shining == message.id && since.elapsed() < SHINING => {
-                window.request_animation_frame();
-                1. - since.elapsed().as_secs_f32() / SHINING.as_secs_f32()
-            }
-            _ => 0.,
-        };
+        let lit = self.lit(message.id, window);
         let ink = if side == Side::Mine { c.on_said } else { c.text };
         let open = {
             let message = message.clone();
@@ -582,7 +702,7 @@ impl Conversation {
         let room = self.room;
         let files = self.files.update(cx, |all, cx| all.of(files, id, side, room, window, cx));
         let quote = answers.as_ref().map(|quote| self.quote(quote, id, side, cx));
-        let words = has_words.then(|| self.words(message, text, ink, cx));
+        let words = has_words.then(|| self.writings.draw(id, text, ink, side == Side::Mine, cx));
         frame
             .relative()
             .on_click(love)
@@ -598,23 +718,6 @@ impl Conversation {
                 }),
             ))
             .into_any_element()
-    }
-
-    fn words(&mut self, message: &Message, text: &str, ink: gpui_kit::Hsla, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let (size, height) = (look::text_size(&style), px(22.));
-        if message.is_ai {
-            let state =
-                self.texts.entry(message.id).or_insert_with(|| cx.new(|cx| TextViewState::markdown(&ready(text), cx)));
-            return with_figures(TextView::new(state))
-                .selectable(true)
-                .style(look::markdown(&style, cx))
-                .text_size(size)
-                .line_height(height)
-                .text_color(ink)
-                .into_any_element();
-        }
-        written(number(message.id), text, ink, cx)
     }
 
     fn quote(&self, quote: &Quote, id: u64, side: Side, cx: &mut Context<Self>) -> AnyElement {
@@ -906,6 +1009,15 @@ impl Conversation {
     }
 }
 
+/// What the AI said in a message. Before it could show anything, that was only words.
+fn answer_in(message: &Message) -> Option<Arc<ChatAnswer>> {
+    match &message.body {
+        Body::Text { answer: Some(answer), .. } => Some(answer.clone()),
+        Body::Text { text, .. } if message.is_ai => Some(Arc::new(ChatAnswer::from(text.clone()))),
+        _ => None,
+    }
+}
+
 pub fn aside(words: SharedString, cx: &App) -> AnyElement {
     let style = cx.style();
     let words = div().text_caption(&style).text_color(style.colors.text_tertiary).text_center().child(words);
@@ -934,6 +1046,18 @@ impl Render for Conversation {
         self.look(window, cx);
         self.born.retain(|_, since| since.elapsed() < Duration::from_secs(1));
         let this = cx.entity();
+        // This cannot be done while the list draws its rows.
+        let folding: Vec<Uuid> = self
+            .answers
+            .iter()
+            .filter_map(|(id, (transcript, _))| {
+                transcript.update(cx, |transcript, _| transcript.folding()).map(|_| *id)
+            })
+            .collect();
+        for message in folding {
+            self.measure(message, cx);
+            window.request_animation_frame();
+        }
         let popup = self.popup(window, cx);
         let (viewer, trouble) = self.files.update(cx, |files, cx| (files.viewer(window, cx), files.trouble(cx)));
         let bottom = match self.is_gone() {

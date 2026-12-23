@@ -36,6 +36,7 @@ pub(crate) struct Item {
     pub taken_at: SqlTimestamp,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
+    pub location: Option<String>,
     pub has_preview: bool,
     pub glimpse: Option<Vec<u8>>,
     pub inside: Option<i64>,
@@ -44,6 +45,8 @@ pub(crate) struct Item {
     pub motion_at: Option<i64>,
     pub motion_len: Option<i64>,
     pub motion: Option<Uuid>,
+    /// Turned or cropped here.
+    pub edited: bool,
     /// The best one of those that are nearly equal to it.
     pub stack: Option<Uuid>,
     pub uploaded_by: Uuid,
@@ -56,8 +59,9 @@ macro_rules! items {
     ($rest:literal) => {
         concat!(
             "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, i.width, i.height, i.seconds,
-                    i.taken_at, i.latitude, i.longitude, i.uploaded_by, i.added_at, i.trashed_at,
+                    i.taken_at, i.latitude, i.longitude, i.location, i.uploaded_by, i.added_at, i.trashed_at,
                     i.out_of_photos, i.motion_at, i.motion_len, i.motion, i.stack,
+                    i.edit is not null as edited,
                     p.source is not null as has_preview, p.glimpse,
                     case when i.kind = 'folder' then
                         (select count(*) from items c where c.parent = i.id and c.trashed_at is not distinct from i.trashed_at)
@@ -111,11 +115,13 @@ impl Item {
             seconds: self.seconds,
             taken_at: self.taken_at.to_jiff(),
             place: self.latitude.zip(self.longitude),
+            location: self.location.unwrap_or_default(),
             has_preview: self.has_preview,
             glimpse: self.glimpse.map(Into::into),
             inside: self.inside.map(|n| n as u64),
             keep_out_of_photos: self.out_of_photos,
-            moves: self.motion.is_some() || self.motion_at.is_some(),
+            // The video shows it as it was taken.
+            moves: !self.edited && (self.motion.is_some() || self.motion_at.is_some()),
             motion: self.motion,
             uploaded_by: self.uploaded_by,
             added_at: self.added_at.to_jiff(),
@@ -360,13 +366,14 @@ impl Files {
         sqlx::query(
             "with copies as (select * from unnest($1::uuid[], $2::uuid[]) as c (old, new))
              insert into items (id, audience, parent, kind, name, mime, blob, width, height, seconds, taken_at,
-                                latitude, longitude, uploaded_by, out_of_photos, live_name, motion_at, motion_len)
+                                latitude, longitude, uploaded_by, out_of_photos, live_name, motion_at, motion_len,
+                                edit, edited_from)
              select c.new, $3, case when i.id = $4 then $5 else p.new end, i.kind,
                     case when i.id = $4 then $6 else i.name end, i.mime,
                     (select there.id from blobs here join blobs there on there.content = here.content
                      where here.id = i.blob and there.audience = $3),
                     i.width, i.height, i.seconds, i.taken_at, i.latitude, i.longitude, $7, i.out_of_photos,
-                    i.live_name, i.motion_at, i.motion_len
+                    i.live_name, i.motion_at, i.motion_len, i.edit, i.edited_from
              from copies c join items i on i.id = c.old left join copies p on p.old = i.parent",
         )
         .bind(&old)

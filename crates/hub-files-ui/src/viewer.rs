@@ -1,6 +1,10 @@
 //! One photo, as large as the window. It grows out of its place on the wall and goes back there.
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -12,11 +16,13 @@ use gpui_kit::{
 use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change, online, show, words};
 use hub_client::{
     Error, Session,
-    protocol::{Album, Comment, Face, FileDetails, HomeShows, NewTag, Person, PreviewSize, Space, Tag, WallPhoto},
+    protocol::{
+        Album, Comment, Face, File, FileDetails, HomeShows, NewTag, Person, PreviewSize, Space, Tag, WallPhoto,
+    },
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Field, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row,
-    menu_at, on_photo, open_menu, page_bounds, progress_ring_on, window_menu_button,
+    menu_at, on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
 };
 use jiff::tz::TimeZone;
 use uuid::Uuid;
@@ -24,6 +30,7 @@ use uuid::Uuid;
 use crate::{
     PHOTOS,
     cover::{between, filling, follow, photo},
+    edit::{Editor, EditorEvent},
     files::{as_photo, habits::Habits},
     motion::{Glide, Rise, mix, spring},
     on_home::show_on_home,
@@ -75,6 +82,7 @@ pub struct Viewer {
     details: Loaded<FileDetails>,
     /// The details are still those of the photo before.
     stale: bool,
+    opened: Instant,
     opening: Rise,
     from: Option<Bounds<Pixels>>,
     closing: Option<Rise>,
@@ -105,6 +113,8 @@ pub struct Viewer {
     /// A face somebody clicked, and where.
     asked: Option<(Spot, Point<Pixels>)>,
     trouble: Option<SharedString>,
+    /// Lies over everything while somebody turns or crops the photo.
+    editor: Option<Entity<Editor>>,
     /// Where the page is in the window. All places here are counted from there.
     origin: Point<Pixels>,
     pictures: Entity<Pictures>,
@@ -120,7 +130,7 @@ impl Viewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let comment = cx.new(|cx| InputState::new(window, cx).placeholder("Say something nice"));
+        let comment = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&comment, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => this.say(window, cx),
             InputEvent::Change => cx.notify(),
@@ -140,6 +150,7 @@ impl Viewer {
             albums: Loaded::Loading,
             details: Loaded::Loading,
             stale: false,
+            opened: Instant::now(),
             opening: Rise::now(300),
             from: from.map(|from| from - page_bounds(window, cx).origin),
             closing: None,
@@ -155,6 +166,7 @@ impl Viewer {
             moved: Point::default(),
             grabbed: None,
             comment,
+            editor: None,
             busy: false,
             playing: false,
             faces: None,
@@ -230,7 +242,10 @@ impl Viewer {
                 if this.current() == id {
                     this.stale = false;
                     match answer {
-                        Ok(details) => this.details = Loaded::Ready(details),
+                        Ok(details) => {
+                            this.follow_edit(&details.file, cx);
+                            this.details = Loaded::Ready(details);
+                        }
                         Err(error) => this.trouble = Some(failure(&error, cx)),
                     }
                     cx.notify();
@@ -627,6 +642,48 @@ impl Viewer {
         cx.notify();
     }
 
+    /// Turns or crops the photo.
+    fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(details) = self.details.ready().filter(|_| !self.stale && !self.photos[self.index].video) else {
+            return;
+        };
+        let (photo, edited) = (self.current(), details.edited);
+        let editor = cx.new(|cx| Editor::new(photo, edited, window, cx));
+        cx.subscribe_in(&editor, window, move |this, _, event: &EditorEvent, window, cx| {
+            if let EditorEvent::Saved(file, previews) = event {
+                this.pictures.update(cx, |pictures, cx| {
+                    for (size, image) in previews {
+                        pictures.exchange(photo, *size, image.clone(), cx);
+                    }
+                });
+                this.follow_edit(file, cx);
+                this.zoom = Glide::still(1.);
+                this.faces = None;
+                this.load(cx);
+            }
+            this.editor = None;
+            window.focus(&this.focus, cx);
+            cx.notify();
+        })
+        .detach();
+        self.editor = Some(editor);
+        cx.notify();
+    }
+
+    /// Somebody may have turned or cropped the photo, here or somewhere else.
+    fn follow_edit(&mut self, file: &File, cx: &mut Context<Self>) {
+        let Some(new) = as_photo(file) else { return };
+        let Some(at) = self.photos.iter().position(|photo| photo.id == new.id) else { return };
+        let old = &self.photos[at];
+        if (old.width, old.height, &old.glimpse) == (new.width, new.height, &new.glimpse) || new.glimpse.is_none() {
+            return;
+        }
+        let changed = WallPhoto { alike: old.alike, ..new };
+        let id = changed.id;
+        Arc::make_mut(&mut self.photos)[at] = changed;
+        self.pictures.update(cx, |pictures, cx| pictures.renew(id, cx));
+    }
+
     fn say(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.comment.read(cx).value().trim().to_owned();
         if !text.is_empty() && !self.busy {
@@ -748,6 +805,11 @@ impl Viewer {
             let look: Does = |this, _, cx| this.show_alike(cx);
             all.push((Picked::from("Show what is nearly the same").icon(Icon::Named("copy")), look));
         }
+        if !self.photos[self.index].video {
+            all.push((Picked::from("Turn and crop").icon(Icon::Named("crop")), |this, window, cx| {
+                this.edit(window, cx)
+            }));
+        }
         all.push((Picked::from("Save a copy").icon(Icon::Download), |this, _, cx| this.save(cx)));
         if !self.alone {
             all.push((Picked::from("Open in its own window").icon(Icon::Apart), |this, _, cx| this.go_apart(cx)));
@@ -794,6 +856,7 @@ impl Viewer {
             "delete" => self.trash(cx),
             "i" if !window.is_fullscreen() => self.toggle_sheet(cx),
             "l" => self.love(cx),
+            "e" => self.edit(window, cx),
             "+" | "=" => self.zoom_by(1.5, None, cx),
             "-" => self.zoom_by(1. / 1.5, None, cx),
             _ => return,
@@ -984,6 +1047,13 @@ impl Viewer {
                         );
                         this.child(div().rounded(px(7.)).when(moving, |this| this.bg(faint(0.16))).child(button))
                     })
+                    .when(!photo.video, |this| {
+                        let edit =
+                            Self::glass_button("edit", Icon::Named("crop"), "Turn and crop", cx, |this, window, cx| {
+                                this.edit(window, cx)
+                            });
+                        this.child(edit)
+                    })
                     .child(heart)
                     .child(Self::glass_button("save", Icon::Download, "Save a copy", cx, |this, _, cx| this.save(cx)))
                     .child(Self::glass_button("trash", Icon::Delete, "Move to the trash", cx, |this, _, cx| {
@@ -1118,6 +1188,7 @@ impl Viewer {
                     },
                 ),
                 ("Length", file.seconds.map(words::length).unwrap_or_default()),
+                ("Where", file.location.clone()),
                 ("Who sees it", if private { "Only you".into() } else { "Everyone at home".to_owned() }),
             ];
             div()
@@ -1128,18 +1199,20 @@ impl Viewer {
                     div()
                         .child(part(if self.photos[self.index].video { "In this video" } else { "In this photo" }))
                         .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap(px(8.))
-                                .children(details.tags.iter().map(|tag| self.tag(tag, cx))),
+                            smooth("tags").child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(8.))
+                                    .children(details.tags.iter().map(|tag| self.tag(tag, cx))),
+                            ),
                         )
                         .child(div().mt(px(6.)).ml(px(-10.)).flex().flex_wrap().child(add_person).children(as_mine)),
                 )
                 .child(
                     div()
                         .child(part("Albums"))
-                        .children(albums.map(|album| {
+                        .child(smooth("albums").children(albums.map(|album| {
                             div()
                                 .flex()
                                 .items_center()
@@ -1148,31 +1221,36 @@ impl Viewer {
                                 .text_body(&style)
                                 .child(Icon::Album.size(px(16.)).text_color(c.accent_text))
                                 .child(album.name.clone())
-                        }))
+                        })))
                         .child(div().mt(px(6.)).ml(px(-10.)).flex().child(add_album)),
                 )
                 .child(
                     div()
                         .child(part("What people say"))
-                        .when(!details.hearts.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .pb(px(14.))
-                                    .text_body(&style)
-                                    .child(Icon::Loved.size(px(16.)).text_color(hsla(0.98, 0.75, 0.62, 1.)))
-                                    .child(div().flex_1().child(lovers(&details.hearts, me.id))),
-                            )
-                        })
-                        .children(details.comments.iter().map(|comment| self.comment(comment, me.id, cx)))
+                        .child(
+                            smooth("said")
+                                .children((!details.hearts.is_empty()).then(|| {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .pb(px(14.))
+                                        .text_body(&style)
+                                        .child(Icon::Loved.size(px(16.)).text_color(hsla(0.98, 0.75, 0.62, 1.)))
+                                        .child(div().flex_1().child(lovers(&details.hearts, me.id)))
+                                }))
+                                .children(details.comments.iter().map(|comment| self.comment(comment, me.id, cx))),
+                        )
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .child(div().flex_1().child(Field::new(&self.comment, "Comment").bare()))
+                                .child(
+                                    div().flex_1().child(
+                                        Field::new(&self.comment, "Comment").bare().on_photo("Say something nice"),
+                                    ),
+                                )
                                 .child(
                                     Button::icon_only("say", Icon::Send, "Send")
                                         .disabled(self.comment.read(cx).value().trim().is_empty())
@@ -1215,10 +1293,12 @@ impl Viewer {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_sheet(cx))),
                     ),
             )
-            .children(
-                self.trouble
-                    .clone()
-                    .map(|words| div().pb(px(16.)).text_body(&style).text_color(c.critical).child(words)),
+            .child(
+                smooth("trouble").children(
+                    self.trouble
+                        .clone()
+                        .map(|words| div().pb(px(16.)).text_body(&style).text_color(c.critical).child(words)),
+                ),
             )
             .child(div().when(self.stale, |this| this.opacity(0.4)).child(shown))
             // Nothing can be done to the photo before by accident.
@@ -1610,6 +1690,10 @@ impl Render for Viewer {
                                 MouseButton::Left,
                                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
                                     window.focus(&this.focus, cx);
+                                    // Somebody who opened it with two clicks meant nothing else with the second.
+                                    if this.opened.elapsed() < Duration::from_millis(500) {
+                                        return;
+                                    }
                                     if event.click_count == 2 {
                                         // Back to all of it, or the whole screen for it.
                                         if this.zoom.target() > 1. {
@@ -1725,7 +1809,8 @@ impl Render for Viewer {
                                 .child(on_photo(self.sheet(covered, cx))),
                         )
                     })
-                    .children(face_menu),
+                    .children(face_menu)
+                    .children(self.editor.clone()),
             ),
         )
         .with_priority(1)

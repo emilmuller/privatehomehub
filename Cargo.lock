@@ -6339,6 +6339,7 @@ dependencies = [
  "jiff 1.1.1",
  "serde_json",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -6373,6 +6374,7 @@ dependencies = [
  "hub-sockets",
  "hub-sound",
  "hub-video",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
@@ -6392,6 +6394,7 @@ dependencies = [
  "hub-calls",
  "hub-client",
  "hub-ui",
+ "serde_json",
  "tokio",
  "tracing",
  "uuid",
@@ -6424,6 +6427,7 @@ name = "hub-chat-ui"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "futures",
  "gpui-kit",
  "hub-app",
  "hub-client",
@@ -6953,6 +6957,7 @@ dependencies = [
  "hayro",
  "hub-ai",
  "hub-calendar",
+ "hub-dates",
  "hub-emoji",
  "hub-files",
  "hub-home",
@@ -7142,6 +7147,7 @@ dependencies = [
  "gethostname",
  "hub-accounts",
  "hub-agent",
+ "hub-ai",
  "hub-apps",
  "hub-atlas",
  "hub-backup",

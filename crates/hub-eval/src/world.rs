@@ -18,6 +18,7 @@ use hub_client::{
             AiPart, Answer, Content, ConversationDetails, ConversationState, EntryBody, NewConversation, NewMessage,
             WaitsFor,
         },
+        screens::Touch,
     },
 };
 use hub_server::{Config, Hub};
@@ -52,6 +53,8 @@ pub struct World {
     /// What the AI asked permission for, which it always gets, and the ones it asked because it did not know something.
     pub asked: Vec<String>,
     pub questions: Vec<String>,
+    /// What the last answer shows besides its words.
+    pub shown: String,
     /// What the AI did before its last answer, for whoever judges it.
     did: Vec<String>,
     /// Where the pages of [`World::page`] are.
@@ -116,6 +119,7 @@ impl World {
             checks: Vec::new(),
             asked: Vec::new(),
             questions: Vec::new(),
+            shown: String::new(),
             did: Vec::new(),
             site,
             web,
@@ -177,6 +181,7 @@ impl World {
             match details.conversation.state {
                 ConversationState::Idle if details.queued.is_empty() => {
                     self.did = actions(&details);
+                    self.shown = self.pieces(&details).await?;
                     return Ok(last_answer(&details));
                 }
                 ConversationState::Failed => {
@@ -202,6 +207,28 @@ impl World {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+    }
+
+    /// The pieces of the last answer, as people see them.
+    async fn pieces(&self, details: &ConversationDetails) -> anyhow::Result<String> {
+        let mut shown = String::new();
+        for entry in details.entries.iter().rev() {
+            let parts = match &entry.body {
+                EntryBody::Person { .. } => break,
+                EntryBody::Ai { parts, .. } => parts,
+                _ => continue,
+            };
+            for part in parts {
+                if let AiPart::Call { id, name, .. } = part
+                    && name == "show"
+                    // One that did not work was not shown.
+                    && let Ok(look) = self.emil.ai().piece(details.conversation.id, id, &Touch::default()).await
+                {
+                    shown += &format!("{look:?}\n");
+                }
+            }
+        }
+        Ok(shown)
     }
 
     // Looking
@@ -443,7 +470,7 @@ fn actions(details: &ConversationDetails) -> Vec<String> {
         AiPart::Call { name, input, .. } => Some((name, input.to_string())),
         _ => None,
     });
-    calls.map(|(name, input)| format!("- {name} {}", input.chars().take(600).collect::<String>())).collect()
+    calls.map(|(name, input)| format!("- {name} {}", input.chars().take(4000).collect::<String>())).collect()
 }
 
 async fn tables(connection: &mut PgConnection) -> anyhow::Result<HashMap<String, Vec<Value>>> {

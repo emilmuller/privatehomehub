@@ -7,6 +7,7 @@
 mod access;
 mod albums;
 mod drive;
+mod edits;
 mod error;
 mod faces;
 mod fold;
@@ -18,6 +19,7 @@ mod meanings;
 mod news;
 mod on_calendar;
 mod order;
+mod places;
 mod previews;
 mod routes;
 mod search;
@@ -44,6 +46,7 @@ pub use drive::{AREA, outside_router};
 pub use error::{FilesError, Result};
 pub use order::{Diary, DiaryDay};
 pub use routes::router;
+pub use search::Only;
 pub use texts::{FileText, Passage, Passages, TextPage};
 
 /// Everything about files. Cheap to clone.
@@ -134,6 +137,7 @@ impl Files {
             repeat("Making previews", 10 * MINUTE, &self.0.new_pictures, || async {
                 // Only pictures wait for a preview, and everything new comes past here.
                 self.0.new_texts.notify_one();
+                self.name_places().await?;
                 self.make_previews().await?;
                 self.measure_pictures().await
             }),

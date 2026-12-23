@@ -38,6 +38,7 @@ flowchart LR
     server --> papers[hub-papers]
     papers --> calendar
     papers --> files
+    papers --> dates
     desktop --> papersui[hub-papers-ui]
     papersui --> calendarui
     calendarui --> filesui
@@ -332,7 +333,7 @@ The page for all of it is in Settings (`hub-import-ui`). What it does goes on wh
 
 **Holidays** are in `hub-dates/data`, packed by country, for a little over ten years. `tools/update_holidays.py` writes them from the open source library `holidays`. Where a state publishes a list that says something else, the list goes into `tools/official_holidays.json` and wins. Ready-made calendars that no library has, such as flag days, are rules in `ready_made.json`, each with its source.
 
-**Photos in the calendar** (`hub-files/src/on_calendar.rs`) are the best of each day: loved ones, sharp ones and those with people the family knows, without receipts and screenshots. Whoever looks sees the photos they may see anyway, also in a calendar for the whole family. For many days a few of each are enough, and somebody who asks for a single day gets all of them.
+**Photos in the calendar** (`hub-files/src/on_calendar.rs`) are the best of each day: loved ones, sharp ones and those with people the family knows, without receipts and screenshots. Whoever looks sees the photos they may see anyway, also in a calendar for the whole family. For many days a few of each are enough, and somebody who asks for a single day gets all of them. The calendar is in everybody's list, but switched off until they tick it. A photo only fills a day of the month that has nothing else on; otherwise it is a small square beside the date. What somebody has ticked stays on their computer (`ticks.rs`).
 
 **Connected calendars** (`hub-calendar/src/outside`). The accounts of a person are in the safe (`hub-accounts`), and so is which calendar here belongs to which address there. It is in no database, because the AI and the rest of the family could otherwise point somebody's account at another calendar.
 
@@ -468,6 +469,8 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 **A group without an admin** goes to whoever has been in it for the longest time. Every device works that out by itself and refuses any other choice.
 
 **Later.** An `Address` names a home and an account, and so do the certificates of devices, so people of other homes can become members once hubs can pass letters to each other: one hub gives the order, the others fetch. 
+
+What the AI says in a chat grows in front of everybody. Until it is finished it travels as signals: each one has all of it so far, replaces the one before on the hub, and is only believed from the member who is the AI. The finished letter has the same id and takes its place, so nothing moves. The answer has its words, the names of its steps, what it shows and which model it was. What went into a step and came out stays on the hub of the AI, and only those members of that home get it who were in the chat from the start. One view (`Transcript` in `hub-chat-ui`) draws answers in both kinds of chats.
 
 ## Calls
 

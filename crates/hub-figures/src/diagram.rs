@@ -183,6 +183,7 @@ mod tests {
     #[test]
     fn all_common_kinds_can_be_drawn() {
         for source in [
+            "graph LR\n  Home --> School --> Football --> Home",
             "flowchart TD\nA[Start] --> B{Sure?}\nB -->|yes| C((Done))\nsubgraph Later\nC --> D\nend",
             "sequenceDiagram\nBob->>Hub: When?\nHub-->>Bob: At ten\nNote over Hub: Looks it up",
             "gantt\ntitle Kitchen\ndateFormat YYYY-MM-DD\nsection Before\nOrder :a1, 2026-01-05, 10d\nPaint :after a1, 4d",

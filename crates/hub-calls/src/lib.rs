@@ -33,6 +33,7 @@ pub use hub_call::{
     ring::{Ending, From, Giving, Stage},
 };
 pub use hub_video::Image;
+use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -85,7 +86,8 @@ pub struct Entered {
 }
 
 /// Which microphone, speakers and camera to use. `None` is the usual one.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Devices {
     pub microphone: Option<String>,
     pub speakers: Option<String>,

@@ -29,7 +29,7 @@ pub fn entry(entry: &Entry) -> Option<Shown> {
             _ => EntryBody::Notice { text: text.clone(), report: None },
         },
         Body::Ai { reply, made } => EntryBody::Ai {
-            parts: reply.parts.iter().map(part).collect(),
+            parts: reply.parts.iter().flat_map(|one| said(one).into_iter().chain([part(one)])).collect(),
             interrupted: reply.stop == Stop::Interrupted,
             made: made.clone(),
         },
@@ -39,6 +39,12 @@ pub fn entry(entry: &Entry) -> Option<Shown> {
         Body::Summary { text, .. } => EntryBody::Summary { text: text.clone() },
     };
     Some(Shown { id: entry.id, created_at: entry.created_at, body })
+}
+
+/// What the AI says inside of a call looks as if it had said it before.
+fn said(part: &Part) -> Option<AiPart> {
+    let Part::Call(call) = part else { return None };
+    Some(AiPart::Text { text: tools::shown_words(&call.name, &call.input)?.into() })
 }
 
 fn part(part: &Part) -> AiPart {

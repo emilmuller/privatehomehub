@@ -59,7 +59,10 @@ pub async fn reply(
                 name.push_str(piece);
                 on_piece(Piece::Call(piece.into()));
             }
-            input.push_str(call["function"]["arguments"].as_str().unwrap_or_default());
+            if let Some(piece) = call["function"]["arguments"].as_str().filter(|piece| !piece.is_empty()) {
+                input.push_str(piece);
+                on_piece(Piece::Input(piece.into()));
+            }
         }
     }
 

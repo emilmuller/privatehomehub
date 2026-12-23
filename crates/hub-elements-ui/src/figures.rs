@@ -209,7 +209,8 @@ impl Diagram {
     }
 
     fn fit(&mut self, width: Pixels, cx: &mut Context<Self>) {
-        if self.width != Some(width) {
+        // Not before it has a place.
+        if width > px(1.) && self.width != Some(width) {
             self.width = Some(width);
             if let Some(shown) = &self.shown
                 && (self.detail(&shown.figure) / shown.scale - 1.).abs() > 0.02

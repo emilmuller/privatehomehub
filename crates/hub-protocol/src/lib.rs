@@ -8,6 +8,7 @@ pub mod apps;
 mod bytes;
 pub mod calendar;
 pub mod chats;
+mod edit;
 mod files;
 mod home_photos;
 pub mod homes;
@@ -25,6 +26,7 @@ mod storage;
 pub mod weather;
 
 pub use bytes::Bytes;
+pub use edit::{Crop, Edit, MOST_TILT};
 pub use files::*;
 pub use home_photos::*;
 pub use key::HubKey;

@@ -9,7 +9,7 @@ use hub_client::{
     Error, Session,
     protocol::{Deed, DeedKind, KeepsOrder, Space},
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, switch};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, smooth, switch};
 use uuid::Uuid;
 
 use crate::{
@@ -191,7 +191,9 @@ impl Order {
                  and names, but no photo.",
             ))
             .child(self.switches(cx).pt(px(16.)).pb(px(6.)))
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)))
+            .child(smooth("trouble").children(
+                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)),
+            ))
             .children(deeds)
             .when(nothing, |this| {
                 this.child(

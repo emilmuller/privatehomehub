@@ -15,7 +15,7 @@ use hub_ui::{
 
 use crate::{Calls, Other, window::waves};
 
-const WIDTH: Pixels = px(368.);
+const WIDTH: Pixels = px(400.);
 const HEIGHT: Pixels = px(104.);
 /// From the edges of the screen.
 const AWAY: Pixels = px(8.);
@@ -88,10 +88,9 @@ impl Render for Ringing {
         let c = &style.colors;
         let other = self.other.clone();
         let kind = if self.call.video { "Video call" } else { "Voice call" };
-        let words = match &other.group {
-            Some(group) => format!("{kind} · {group}"),
-            None => kind.to_owned(),
-        };
+        // In a group, the name matters more. What kind of call it is, the picture in front says.
+        let words = other.group.clone().unwrap_or_else(|| kind.to_owned());
+        let sign = Icon::Named(if self.call.video { "video-call" } else { "call" }).size(px(14.)).plain();
         let id = self.call.id;
         let answer = |video: bool| {
             cx.listener(move |this, _: &gpui_kit::ClickEvent, _, cx| {
@@ -133,7 +132,16 @@ impl Render for Ringing {
                                     .text_color(c.text)
                                     .child(other.name),
                             )
-                            .child(div().truncate().text_caption(&style).text_color(c.text_secondary).child(words)),
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .text_caption(&style)
+                                    .text_color(c.text_secondary)
+                                    .child(sign.text_color(c.text_secondary))
+                                    .child(div().min_w_0().truncate().child(words)),
+                            ),
                     )
                     .child(round("no", Icon::Named("hang-up"), "Decline", RED, px(42.)).on_click(decline))
                     .when(self.call.video, |this| {
