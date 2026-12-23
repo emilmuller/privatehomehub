@@ -62,6 +62,7 @@ impl Reader for WhatsApp {
                 continue;
             }
             let Ok(text) = bundle.text(id) else {
+                taken.take(id);
                 things.trouble(entry, "It cannot be read");
                 continue;
             };
@@ -75,6 +76,7 @@ impl Reader for WhatsApp {
                 .collect();
             let Some(chat) = read(&text, &title(entry), &beside, hints) else {
                 if name == "_chat.txt" {
+                    taken.take(id);
                     things.trouble(entry, "This chat is written in a way that is not known yet");
                 }
                 continue;

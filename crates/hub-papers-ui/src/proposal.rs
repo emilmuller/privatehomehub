@@ -80,7 +80,7 @@ impl Paperwork {
                 )
             });
         Card::new()
-            .child(self.what(&proposal.what, cx))
+            .child(self.what(proposal, cx))
             .children(quote)
             .children(doubt)
             .children(already)
@@ -134,12 +134,15 @@ impl Paperwork {
     }
 
     /// The day like a page of a calendar, and next to it what is on.
-    fn what(&self, what: &Suggested, cx: &App) -> Div {
+    fn what(&self, proposal: &Proposal, cx: &App) -> Div {
+        let what = &proposal.what;
         let style = cx.style();
         let c = &style.colors;
         let today = ZonedDateTime::now().date();
         let (date, words, notes) = match what {
-            Suggested::Event(details) => (Some(details.when.start().date()), about(details, today), &*details.notes),
+            Suggested::Event(details) => {
+                (Some(details.when.start().date()), about(details, proposal.repeats.as_deref(), today), &*details.notes)
+            }
             Suggested::Reminder(details) => {
                 let last = day(details.when.start().date(), today);
                 (Some(details.when.start().date()), vec![format!("To do by {}", lower(&last))], &*details.notes)
@@ -218,13 +221,12 @@ impl Paperwork {
 }
 
 /// When and where, a line for each.
-fn about(details: &EventDetails, today: Date) -> Vec<String> {
+fn about(details: &EventDetails, repeats: Option<&str>, today: Date) -> Vec<String> {
     let mut lines = vec![when(&details.when, today)];
-    if details.repeat.is_some() {
-        let first = details.when.start().date();
+    if let Some(repeats) = repeats {
         let time = matches!(details.when, When::Times { .. });
-        lines[0] = format!("{}{}", if time { "First time " } else { "First on " }, lower(&when(&details.when, today)));
-        lines.push(format!("Then again on {}s", first.strftime("%A")));
+        lines[0] = format!("{}{}", if time { "First time " } else { "First on " }, lower(&lines[0]));
+        lines.push(repeats.to_owned());
     }
     if !details.location.is_empty() {
         lines.push(details.location.clone());
