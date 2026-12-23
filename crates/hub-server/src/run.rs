@@ -5,11 +5,15 @@ use crate::{Config, Hub, control::Control, write_private};
 /// Says why the hub is not there, for an app on the same computer. Nobody reads the log of a program without a window.
 const TROUBLE_FILE: &str = "trouble.txt";
 
-/// Runs a hub until the system, the user or an update wants it to stop. `started` hears when it is ready.
+/// Runs a hub until the system, the user or an update wants it to stop. `started` hears when it is ready. Does nothing
+/// when the same hub is running already, so starting it twice is fine.
 pub async fn run(config: &Config, started: impl FnOnce(&Hub)) -> anyhow::Result<()> {
     let data = config.data()?;
     std::fs::create_dir_all(&data)?;
-    let control = Control::open(&data).await?;
+    let Some(control) = Control::open(&data).await? else {
+        tracing::info!("This hub is already running");
+        return Ok(());
+    };
     let trouble = data.join(TROUBLE_FILE);
     let _ = std::fs::remove_file(&trouble);
     let hub = match Hub::start(config).await {

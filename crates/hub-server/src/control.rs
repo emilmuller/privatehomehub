@@ -10,19 +10,23 @@ use interprocess::local_socket::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const STOP: u8 = b's';
-const RUNNING: &str = "this hub is already running";
 
 /// There is only one for every hub, so it also keeps two programs from running the same one.
 pub struct Control(Listener);
 
 impl Control {
-    pub async fn open(data: &Path) -> anyhow::Result<Self> {
-        anyhow::ensure!(Stream::connect(name(data)?).await.is_err(), RUNNING);
+    /// `None` when this hub is running already.
+    pub async fn open(data: &Path) -> anyhow::Result<Option<Self>> {
+        if Stream::connect(name(data)?).await.is_ok() {
+            return Ok(None);
+        }
         let options = ListenerOptions::new().name(name(data)?);
         // A hub that ended suddenly leaves its file behind.
         #[cfg(unix)]
         let options = options.try_overwrite(true);
-        Ok(Self(options.create_tokio().context(RUNNING)?))
+        Ok(Some(Self(
+            options.create_tokio().context("another program is in the place where the hub can be told to stop")?,
+        )))
     }
 
     /// Waits until somebody asks. They see that the hub has stopped when what this returns goes away.
