@@ -397,6 +397,7 @@ Two people talk directly from device to device, so what they say never makes a d
 - *Compressing with the graphics card only.* Not everybody has one that can. The order is graphics card, then the processor with fewer pictures.
 - *All calls through the hub.* Simpler, but a hub is a small computer, and it would add delay to every call. Only groups go through it, because a device cannot send its picture seven times. The hub passes on and never opens or compresses anything.
 - *Asking for a whole new picture whenever something is lost.* Whole pictures are big, so this made bad lines worse: 15 pauses in half a minute on bad Wi-Fi. With pictures that nothing builds on there is one at most.
+- *Leaving it to WebRTC to ask for lost pieces.* It remembers a hundred packets, which is a twentieth of a second of a good picture. `pieces` asks by itself now, over a lane of its own, and on bad Wi-Fi there are no pauses left.
 - *Beginning with a lot, because homes have fast networks.* On a phone it filled the line, and the voice was late for half a minute. Now only devices in the same network begin fast.
 - *Resending lost pieces of the voice.* Over a long way they arrive when it is too late and make NetEQ wait for the next ones too: 142 ms instead of 84. It now depends on how long the way is.
 - *Two noise filters in a row.* Windows and headsets have their own. Sound is asked for raw where the system allows it.

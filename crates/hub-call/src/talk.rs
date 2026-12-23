@@ -16,7 +16,7 @@ use crate::{
     budget::{Budget, Showing, Split},
     keys::{CallKey, Kind, Label, Opener, Part, Sealer, Stream},
     line::{FIRST_GUESS, Lane, Line, Step, Terms},
-    pieces::{self, Gathering},
+    pieces::{self, Gathering, Missing, Sent},
     voice::{Hearing, Listener, Packet, Speaker},
 };
 
@@ -52,6 +52,11 @@ pub enum Event {
 /// Pictures count in 90,000ths of a second, as everywhere in WebRTC.
 const PICTURES: u64 = 90_000;
 
+struct Showed {
+    sealer: Sealer,
+    sent: Sent,
+}
+
 struct Watching {
     opener: Opener,
     gathering: Gathering,
@@ -72,7 +77,7 @@ pub struct Talk {
     connected: bool,
     speaker: Speaker,
     voice: Sealer,
-    showing: BTreeMap<Kind, Sealer>,
+    showing: BTreeMap<Kind, Showed>,
     other: Option<Other>,
     budget: Budget,
     split: Split,
@@ -87,7 +92,7 @@ const CHANGING: Duration = Duration::from_secs(3);
 const SOON: Duration = Duration::from_millis(30);
 
 const fn lane(kind: Kind) -> Lane {
-    Lane { whose: 0, kind }
+    Lane { whose: 0, kind, again: false }
 }
 
 impl Talk {
@@ -97,8 +102,12 @@ impl Talk {
         let split = budget.split();
         let mut line = Line::new(now, places, calls);
         for kind in Kind::ALL {
-            line.open(lane(kind));
-            line.expect(lane(kind));
+            for lane in [false, true].map(|again| Lane { again, ..lane(kind) }) {
+                if !(lane.again && kind.is_sound()) {
+                    line.open(lane);
+                    line.expect(lane);
+                }
+            }
         }
         line.want(budget.wanted());
         Ok(Self {
@@ -136,7 +145,7 @@ impl Talk {
     /// Somebody came to the chat or left it.
     pub fn renew(&mut self, now: Instant, key: CallKey) {
         self.voice.renew(&key);
-        self.showing.values_mut().for_each(|sealer| sealer.renew(&key));
+        self.showing.values_mut().for_each(|showed| showed.sealer.renew(&key));
         if let Some(other) = &mut self.other {
             other.voice.renew(&key);
             other.watching.values_mut().for_each(|watching| watching.opener.renew(&key));
@@ -179,13 +188,26 @@ impl Talk {
         }
         let time = (picture.at.as_micros() as u64 * PICTURES / 1_000_000) as u32;
         let stream = Stream { part: self.me, kind };
-        let sealer = self.showing.entry(kind).or_insert_with(|| Sealer::new(stream, &self.key));
-        let (number, sealed) = sealer.seal(&picture.data, Label { time, back: picture.back })?;
-        let mut cut = pieces::cut(number, picture.back, &sealed).peekable();
-        while let Some(piece) = cut.next() {
-            self.line.send(now, lane(kind), time, cut.peek().is_none(), piece);
+        let new = || Showed { sealer: Sealer::new(stream, &self.key), sent: Sent::default() };
+        let showed = self.showing.entry(kind).or_insert_with(new);
+        let (number, sealed) = showed.sealer.seal(&picture.data, Label { time, back: picture.back })?;
+        let pieces: Vec<_> = pieces::cut(number, picture.back, &sealed).collect();
+        for (index, piece) in pieces.iter().enumerate() {
+            self.line.send(now, lane(kind), time, index + 1 == pieces.len(), piece.clone());
         }
+        showed.sent.keep(now, number, time, pieces);
         Ok(())
+    }
+
+    /// Sends pieces that got lost once more.
+    fn send_again(&mut self, now: Instant, lane: Lane, missing: Vec<Missing>) {
+        let Some(showed) = self.showing.get(&lane.kind) else { return };
+        for missing in missing {
+            let (time, pieces) = showed.sent.again(missing);
+            for piece in pieces {
+                self.line.send(now, Lane { again: true, ..lane }, time, false, piece.clone());
+            }
+        }
     }
 
     pub fn arrived(&mut self, now: Instant, from: SocketAddr, to: SocketAddr, data: &[u8]) -> Result<()> {
@@ -245,6 +267,7 @@ impl Talk {
                     return Ok(Event::Interrupted);
                 }
                 Step::Arrived { lane, time, data } => self.unpack(now, lane.kind, time, &data),
+                Step::Wanted(lane, missing) => self.send_again(now, lane, missing),
                 Step::Room(bits) => self.budget.room(bits),
                 Step::Health(health) => {
                     self.budget.health(health);
@@ -278,10 +301,10 @@ impl Talk {
         }
     }
 
-    /// How long to wait for the rest of a picture: enough to ask for a lost piece twice, and short enough that nobody
+    /// How long to wait for the rest of a picture: enough to ask for a lost piece three times, and short enough that nobody
     /// waits long for a new beginning.
     fn patience(&self) -> Duration {
-        (self.budget.round_trip() * 5 / 2 + Duration::from_millis(30)).min(Duration::from_millis(400))
+        (self.budget.round_trip() * 4 + Duration::from_millis(60)).min(Duration::from_millis(500))
     }
 
     fn pictures(&mut self, now: Instant) -> Option<Event> {
@@ -297,6 +320,10 @@ impl Talk {
                     }
                     _ => watching.gathering.broken(),
                 }
+            }
+            let missing = watching.gathering.missing(now, self.budget.round_trip());
+            if !missing.is_empty() {
+                self.line.ask_for(lane(kind), &missing);
             }
             if watching.gathering.should_ask(now, again) {
                 self.line.ask_for_whole(lane(kind));

@@ -1,7 +1,7 @@
 //! Pictures are too big for one packet, so they travel in pieces, and come back together in order.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -10,6 +10,9 @@ pub const PIECE: usize = 1150;
 
 /// How long to wait for a picture that nothing builds on, when the one after it is there.
 const MOMENT: Duration = Duration::from_millis(8);
+
+/// Packets that overtake each other are not lost.
+const SHUFFLE: Duration = Duration::from_millis(3);
 
 /// How far back the picture is that this one builds on, the number of the picture, the number of the piece and how many there are.
 const HEAD: usize = 7;
@@ -45,13 +48,81 @@ pub struct Sealed {
     pub data: Vec<u8>,
 }
 
+/// A piece that did not arrive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Missing {
+    picture: u16,
+    /// None when nothing of the picture arrived, so nobody knows how many pieces it has.
+    piece: Option<u16>,
+}
+
+/// What stands for all pieces of a picture. No picture has that many.
+const ALL: u16 = u16::MAX;
+
+impl Missing {
+    /// How many fit into one packet.
+    pub const MOST: usize = 200;
+
+    pub fn write(all: &[Self]) -> Vec<u8> {
+        all.iter().flat_map(|one| [one.picture, one.piece.unwrap_or(ALL)]).flat_map(u16::to_be_bytes).collect()
+    }
+
+    pub fn read(data: &[u8]) -> impl Iterator<Item = Self> {
+        data.as_chunks::<4>().0.iter().map(|&[p1, p2, n1, n2]| {
+            let piece = u16::from_be_bytes([n1, n2]);
+            Self { picture: u16::from_be_bytes([p1, p2]), piece: (piece != ALL).then_some(piece) }
+        })
+    }
+}
+
+/// What was sent a short time ago, in case somebody misses it.
+#[derive(Default)]
+pub struct Sent {
+    pictures: VecDeque<(Instant, u16, u32, Vec<Vec<u8>>)>,
+}
+
+impl Sent {
+    pub fn keep(&mut self, now: Instant, number: u32, time: u32, pieces: Vec<Vec<u8>>) {
+        while self.pictures.front().is_some_and(|(at, ..)| now > *at + Duration::from_secs(1)) {
+            self.pictures.pop_front();
+        }
+        self.pictures.push_back((now, number as u16, time, pieces));
+    }
+
+    /// The time of the picture and the pieces.
+    pub fn again(&self, missing: Missing) -> (u32, &[Vec<u8>]) {
+        let Some((_, _, time, pieces)) = self.pictures.iter().rev().find(|(_, number, ..)| *number == missing.picture)
+        else {
+            return (0, &[]);
+        };
+        let which = missing.piece.map(usize::from).map_or(0..pieces.len(), |piece| piece..piece + 1);
+        (*time, pieces.get(which).unwrap_or_default())
+    }
+}
+
 struct Unfinished {
     back: u8,
     time: u32,
-    pieces: Vec<Option<Vec<u8>>>,
+    /// Empty as long as nothing of the picture arrived.
+    pieces: Vec<Piece>,
     missing: usize,
     since: Instant,
+    /// When something of it arrived last.
+    touched: Instant,
     finished: Option<Instant>,
+    asked: Option<Instant>,
+}
+
+#[derive(Clone, Default)]
+struct Piece {
+    data: Option<Vec<u8>>,
+    asked: Option<Instant>,
+}
+
+impl Unfinished {
+    fn unknown(now: Instant) -> Self {
+        Self { back: 0, time: 0, pieces: Vec::new(), missing: 1, since: now, touched: now, finished: None, asked: None }
+    }
 }
 
 /// Puts pictures together and gives them out in order.
@@ -84,20 +155,22 @@ impl Gathering {
         if index >= count || chunk.len() > PIECE - HEAD || old {
             return;
         }
+        // What was skipped is missing, or a little late.
+        for skipped in newest.max(number.saturating_sub(MOST as u32)) + 1..number {
+            self.pictures.entry(skipped).or_insert_with(|| Unfinished::unknown(now));
+        }
         self.newest = self.newest.max(Some(number));
-        let picture = self.pictures.entry(number).or_insert_with(|| Unfinished {
-            back,
-            time,
-            pieces: vec![None; count],
-            missing: count,
-            since: now,
-            finished: None,
-        });
+        let picture = self.pictures.entry(number).or_insert_with(|| Unfinished::unknown(now));
+        if picture.pieces.is_empty() {
+            (picture.back, picture.time, picture.missing) = (back, time, count);
+            picture.pieces = vec![Piece::default(); count];
+        }
         if (picture.back, picture.time, picture.pieces.len()) != (back, time, count) {
             return;
         }
-        if picture.pieces[index].is_none() {
-            picture.pieces[index] = Some(chunk.to_vec());
+        picture.touched = now;
+        if picture.pieces[index].data.is_none() {
+            picture.pieces[index].data = Some(chunk.to_vec());
             picture.missing -= 1;
             if picture.missing == 0 {
                 picture.finished = Some(now);
@@ -129,7 +202,7 @@ impl Gathering {
         self.given = self.given.split_off(&number.saturating_sub(u32::from(u8::MAX)));
         self.lost = false;
         self.asked = None;
-        let data = picture.pieces.into_iter().flatten().flatten().collect();
+        let data = picture.pieces.into_iter().filter_map(|piece| piece.data).flatten().collect();
         Some(Sealed { number: number as u16, back: picture.back, time: picture.time, data })
     }
 
@@ -140,8 +213,48 @@ impl Gathering {
         self.lost = true;
     }
 
+    /// What to ask for again. Nothing is asked for twice before the answer can be here.
+    pub fn missing(&mut self, now: Instant, round_trip: Duration) -> Vec<Missing> {
+        let mut all = Vec::new();
+        // Once the pictures after it are useless anyway, only a new beginning helps.
+        if self.lost {
+            return all;
+        }
+        let again = round_trip * 5 / 4 + MOMENT;
+        for (number, picture) in self.pictures.iter_mut().filter(|(_, picture)| picture.finished.is_none()) {
+            let mut ask = |asked: &mut Option<Instant>, piece| {
+                if all.len() < Missing::MOST && asked.is_none_or(|asked| now >= asked + again) {
+                    *asked = Some(now);
+                    all.push(Missing { picture: *number as u16, piece });
+                }
+            };
+            let quiet = now >= picture.touched + SHUFFLE;
+            if picture.pieces.is_empty() {
+                if quiet {
+                    ask(&mut picture.asked, None);
+                }
+                continue;
+            }
+            // The last pieces of the newest picture may still be on their way.
+            let end = match picture.pieces.iter().rposition(|piece| piece.data.is_some()) {
+                Some(last) if self.newest == Some(*number) => last,
+                _ => picture.pieces.len(),
+            };
+            let end = if quiet { end } else { end.saturating_sub(8) };
+            for (index, piece) in picture.pieces[..end].iter_mut().enumerate() {
+                if piece.data.is_none() {
+                    ask(&mut piece.asked, Some(index as u16));
+                }
+            }
+        }
+        all
+    }
+
     /// When to look again, if nothing arrives.
     pub fn wake(&self, now: Instant, patience: Duration) -> Option<Instant> {
+        if !self.lost && self.pictures.values().any(|picture| picture.finished.is_none()) {
+            return Some(now + SHUFFLE);
+        }
         let late = self.pictures.values().next().filter(|_| !self.lost).map(|oldest| oldest.since + patience);
         let ready = self.pictures.values().filter_map(|picture| picture.finished).map(|ready| ready + MOMENT);
         late.into_iter().chain(ready).filter(|at| *at > now).min()
@@ -218,6 +331,31 @@ mod tests {
         assert_eq!(numbers(&mut gathering, now), [0]);
         assert_eq!(numbers(&mut gathering, now + MOMENT), [2, 3]);
         assert!(!gathering.should_ask(now + PATIENCE, PATIENCE));
+    }
+
+    #[test]
+    fn asks_for_what_is_missing_and_gets_it() {
+        let (mut gathering, mut sent, now) = (Gathering::default(), Sent::default(), Instant::now());
+        for number in 0..4_u32 {
+            let pieces = picture(number, number.min(1) as u8);
+            for (index, piece) in pieces.iter().enumerate() {
+                if number != 2 && (number, index) != (1, 1) {
+                    gathering.arrived(now, number, piece);
+                }
+            }
+            sent.keep(now, number, number, pieces);
+        }
+        assert_eq!(numbers(&mut gathering, now), [0]);
+        let later = now + SHUFFLE;
+        let missing = gathering.missing(later, PATIENCE);
+        let expected = [(1, Some(1)), (2, None)].map(|(picture, piece)| Missing { picture, piece });
+        assert_eq!(missing, expected);
+        assert!(gathering.missing(later, PATIENCE).is_empty());
+        for missing in Missing::read(&Missing::write(&missing)) {
+            let (time, pieces) = sent.again(missing);
+            pieces.iter().for_each(|piece| gathering.arrived(later, time, piece));
+        }
+        assert_eq!(numbers(&mut gathering, later), [1, 2, 3]);
     }
 
     #[test]

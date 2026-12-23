@@ -5,7 +5,7 @@
 //! the buffers of routers, which is what makes calls late.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     net::{IpAddr, SocketAddr},
     time::{Duration, Instant},
 };
@@ -22,7 +22,7 @@ use str0m::{
     rtp::{RtpWrite, SeqNo, Ssrc},
 };
 
-use crate::{CallError, Result, keys::Kind};
+use crate::{CallError, Result, keys::Kind, pieces::Missing};
 
 /// What two devices tell each other before they can connect. It travels as a signal in the chat: sealed for its members
 /// and signed, so nobody else can answer in the name of a device.
@@ -40,26 +40,29 @@ pub struct Terms {
 pub struct Lane {
     pub whose: u16,
     pub kind: Kind,
+    /// Pieces of pictures that got lost the first time have a lane of their own, so they do not wait behind others.
+    pub again: bool,
 }
 
 impl Lane {
     fn mid(self) -> Mid {
-        Mid::from(format!("{}-{}", self.whose, self.kind as u8).as_str())
+        Mid::from(format!("{}-{}{}", self.whose, self.kind as u8, u8::from(self.again)).as_str())
     }
 
-    /// The same on both sides. Each lane has two: one for packets and one for those that are sent again.
+    /// The same on both sides. Each lane has two: one for packets and one for padding and what is sent again.
     fn ssrc(self) -> Ssrc {
-        Ssrc::from((1 + u32::from(self.whose)) << 8 | (self.kind as u32) << 1)
+        let whose = 1 + u32::from(self.whose);
+        Ssrc::from(whose << 8 | (self.kind as u32) << 2 | u32::from(self.again) << 1)
     }
 
-    fn again(self) -> Ssrc {
+    fn second(self) -> Ssrc {
         Ssrc::from(*self.ssrc() | 1)
     }
 
     fn of(ssrc: Ssrc) -> Option<Self> {
         let whose = u16::try_from((*ssrc >> 8).checked_sub(1)?).ok()?;
-        let kind = Kind::ALL.into_iter().find(|kind| *kind as u32 == (*ssrc & 0xff) >> 1)?;
-        Some(Self { whose, kind })
+        let kind = Kind::ALL.into_iter().find(|kind| *kind as u32 == (*ssrc & 0xff) >> 2)?;
+        Some(Self { whose, kind, again: *ssrc & 2 != 0 })
     }
 }
 
@@ -84,6 +87,8 @@ pub enum Step {
     Room(u32),
     /// Somebody needs a picture that they can begin with.
     WholeWanted(Lane),
+    /// Somebody misses these pieces.
+    Wanted(Lane, Vec<Missing>),
     Health(Health),
 }
 
@@ -124,6 +129,7 @@ pub struct Line {
     receiving: BTreeSet<Lane>,
     numbers: BTreeMap<Lane, SeqNo>,
     places: Vec<SocketAddr>,
+    steps: VecDeque<Step>,
 }
 
 impl Line {
@@ -162,6 +168,7 @@ impl Line {
             receiving: BTreeSet::new(),
             numbers: BTreeMap::new(),
             places: places.to_vec(),
+            steps: VecDeque::new(),
         }
     }
 
@@ -204,7 +211,10 @@ impl Line {
         if self.receiving.insert(lane) {
             self.declare(lane);
             let mut direct = self.rtc.direct_api();
-            direct.expect_stream_rx(lane.ssrc(), Some(lane.again()), lane.mid(), None);
+            let stream = direct.expect_stream_rx(lane.ssrc(), Some(lane.second()), lane.mid(), None);
+            // WebRTC only remembers the last hundred packets, which is a twentieth of a second for good pictures. So
+            // `pieces` finds out what is missing by itself, and knows better what is still worth asking for.
+            stream.suppress_nack(!lane.kind.is_sound());
         }
     }
 
@@ -212,7 +222,7 @@ impl Line {
         if self.sending.insert(lane) {
             self.declare(lane);
             let mut direct = self.rtc.direct_api();
-            let stream = direct.declare_stream_tx(lane.ssrc(), Some(lane.again()), lane.mid(), None);
+            let stream = direct.declare_stream_tx(lane.ssrc(), Some(lane.second()), lane.mid(), None);
             let kept = if lane.kind.is_sound() { 100 } else { 4000 };
             // A line that loses a lot needs a lot sent again. The estimate of what fits through counts that in.
             stream.set_rtx_cache(kept, Duration::from_secs(1), Some(0.5));
@@ -237,7 +247,12 @@ impl Line {
         }
     }
 
-    /// Whether to ask again for what got lost. Only makes sense when that is quick enough to still be of use.
+    /// Asks for pieces of pictures that did not arrive.
+    pub fn ask_for(&mut self, lane: Lane, missing: &[Missing]) {
+        self.rtc.direct_api().send_app_specific_feedback(lane.ssrc(), lane.ssrc(), Missing::write(missing));
+    }
+
+    /// Whether to ask again for lost sound. Only makes sense when that is quick enough to still be of use.
     pub fn ask_again(&mut self, lane: Lane, ask: bool) {
         if let Some(stream) = self.rtc.direct_api().stream_rx(&lane.ssrc()) {
             stream.suppress_nack(!ask);
@@ -268,16 +283,32 @@ impl Line {
         let input = Input::Receive(now, packet);
         if self.rtc.accepts(&input) {
             self.rtc.handle_input(input)?;
+            self.settle()?;
         }
         Ok(())
     }
 
     pub fn tick(&mut self, now: Instant) -> Result<()> {
-        Ok(self.rtc.handle_input(Input::Timeout(now))?)
+        self.rtc.handle_input(Input::Timeout(now))?;
+        self.settle()
+    }
+
+    /// WebRTC forgets what one input led to when the next comes, so all of it is put aside at once.
+    fn settle(&mut self) -> Result<()> {
+        loop {
+            match self.poll()? {
+                Step::Wait(_) => return Ok(()),
+                step => self.steps.push_back(step),
+            }
+        }
     }
 
     /// What to do next. Has to be asked again until it says [`Step::Wait`].
     pub fn step(&mut self) -> Result<Step> {
+        self.steps.pop_front().map_or_else(|| self.poll(), Ok)
+    }
+
+    fn poll(&mut self) -> Result<Step> {
         loop {
             let event = match self.rtc.poll_output()? {
                 Output::Timeout(until) => return Ok(Step::Wait(until)),
@@ -302,6 +333,10 @@ impl Line {
                 Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
                     Step::Room(estimate.as_u64().min(u64::from(u32::MAX)) as u32)
                 }
+                Event::AppSpecificFeedback(asked) => match Lane::of(asked.media_ssrc) {
+                    Some(lane) => Step::Wanted(lane, Missing::read(&asked.payload).collect()),
+                    None => continue,
+                },
                 Event::KeyframeRequest(request) => match self.sending.iter().find(|lane| lane.mid() == request.mid) {
                     Some(lane) => Step::WholeWanted(*lane),
                     None => continue,

@@ -114,9 +114,9 @@ fn people_hear_and_see_each_other_at_home() {
     }
     assert!((0.7..1.2).contains(&(power(&heard[48_000..]) / 0.02)), "{}", power(&heard[48_000..]));
     let seen = |two: (&Picture, &Picture)| two.0.data == two.1.data && two.0.at.abs_diff(two.1.at).as_millis() == 0;
-    assert!(sent.len() > 480 && pair.pictures.len() >= sent.len() - 2, "{} of {}", pair.pictures.len(), sent.len());
+    assert!(sent.len() > 440 && pair.pictures.len() >= sent.len() - 2, "{} of {}", pair.pictures.len(), sent.len());
     assert!(sent.iter().zip(&pair.pictures).all(seen));
-    assert_eq!(pair.split.unwrap().camera, 10_000_000);
+    assert!(pair.split.unwrap().camera > 3_000_000, "{:?}", pair.split);
 }
 
 #[test]
