@@ -26,7 +26,7 @@ use crate::{
 
 const KINDS: [(&str, &str, Icon); 5] = [
     ("Events", "For things you and the family add", Icon::Calendar),
-    ("From elsewhere", "iCloud, Google, a school", Icon::Link),
+    ("Elsewhere", "iCloud, Google, a school", Icon::Link),
     ("Combined", "Several calendars seen as one", Icon::Eye),
     ("Holidays", "The public holidays of a country", Icon::Globe),
     ("Special days", "The moon, feasts and seasons", Icon::Moon),
