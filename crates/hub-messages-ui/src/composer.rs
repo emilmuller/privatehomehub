@@ -10,10 +10,9 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, BoxShadow, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, Img, PathPromptOptions, Pixels, RenderImage, Role, SharedString, Subscription, Window, div, img, px,
-    relative, white,
+    Focusable, Img, Pixels, RenderImage, Role, SharedString, Subscription, Window, div, img, px, relative, white,
 };
-use hub_app::{Account, failure, online};
+use hub_app::{Account, ask_files, failure, online};
 use hub_chat_ui::{look, motion::quick};
 use hub_client::{
     Prepared, Source,
@@ -270,11 +269,9 @@ impl Composer {
     }
 
     fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let options = PathPromptOptions { files: true, directories: false, multiple: true, prompt: None };
-        let chosen = cx.prompt_for_paths(options);
+        let chosen = ask_files("Send files", None, window);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else { return };
-            let sources = paths.into_iter().map(Source::File).collect();
+            let sources = chosen.await.into_iter().map(Source::File).collect();
             let _ = this.update_in(cx, |this, window, cx| this.add(sources, window, cx));
         })
         .detach();

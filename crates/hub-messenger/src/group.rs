@@ -29,6 +29,7 @@ use openmls_traits::{
     types::SignatureScheme,
 };
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::{
     Error,
@@ -55,7 +56,15 @@ pub struct Device {
     signer: DeviceSigner,
     public_key: Vec<u8>,
     groups: HashMap<Uuid, MlsGroup>,
+    /// The keys to signals from before the last change of each group, which may still be on their way.
+    before: HashMap<Uuid, (u64, Secret)>,
 }
+
+/// Something only the devices of one epoch know.
+pub type Secret = Zeroizing<[u8; 32]>;
+
+const SIGNALS: &str = "private home hub signals v1";
+const CALLS: &str = "private home hub calls v1";
 
 struct DeviceSigner(Vec<u8>);
 
@@ -116,6 +125,7 @@ impl Device {
             signer: DeviceSigner(private_key),
             public_key,
             groups: HashMap::new(),
+            before: HashMap::new(),
         })
     }
 
@@ -135,6 +145,52 @@ impl Device {
                 place.insert(group.ok_or(Error::NotInChat)?)
             }
         })
+    }
+
+    /// A key that every device in the chat works out for itself, for as long as the group stays as it is.
+    fn secret(&mut self, chat: Uuid, purpose: &str, context: &[u8]) -> Result<(u64, Secret), Error> {
+        self.group(chat)?;
+        let group = self.groups.get(&chat).ok_or(Error::NotInChat)?;
+        let secret = group.export_secret(self.provider.crypto(), purpose, context, 32).map_err(broken)?;
+        let secret = secret.as_slice().try_into().map_err(|_| Error::Keys)?;
+        Ok((group.epoch().as_u64(), Zeroizing::new(secret)))
+    }
+
+    /// The key to a call in this chat, and the epoch it belongs to.
+    pub fn call_key(&mut self, chat: Uuid, call: Uuid) -> Result<(u64, Secret), Error> {
+        self.secret(chat, CALLS, call.as_bytes())
+    }
+
+    pub fn signal_key(&mut self, chat: Uuid) -> Result<(u64, Secret), Error> {
+        self.secret(chat, SIGNALS, chat.as_bytes())
+    }
+
+    /// The same for an epoch that may have ended a moment ago.
+    pub fn signal_key_of(&mut self, chat: Uuid, epoch: u64) -> Result<Secret, Error> {
+        let (now, secret) = self.signal_key(chat)?;
+        if now == epoch {
+            return Ok(secret);
+        }
+        let before = self.before.get(&chat).filter(|(before, _)| *before == epoch);
+        before.map(|(_, secret)| secret.clone()).ok_or(Error::Forged("something from another time"))
+    }
+
+    /// Right before the group changes.
+    fn remember_signal_key(&mut self, chat: Uuid) {
+        if let Ok(secret) = self.signal_key(chat) {
+            self.before.insert(chat, secret);
+        }
+    }
+
+    /// Whose device this is, and its public key.
+    pub fn sender(&mut self, chat: Uuid, device: Uuid) -> Result<(Address, Vec<u8>), Error> {
+        for leaf in self.group(chat)?.members() {
+            let certificate = certificate(leaf.credential.serialized_content())?;
+            if certificate.device == device {
+                return Ok((certificate.address, leaf.signature_key));
+            }
+        }
+        Err(Error::NotInChat)
     }
 
     pub fn is_in(&mut self, chat: Uuid) -> bool {
@@ -323,7 +379,7 @@ impl Device {
 
     /// The hub took the change that was prepared.
     pub fn confirm(&mut self, chat: Uuid) -> Result<(), Error> {
-        self.group(chat)?;
+        self.remember_signal_key(chat);
         let Self { provider, groups, .. } = self;
         groups.get_mut(&chat).ok_or(Error::NotInChat)?.merge_pending_commit(&*provider).map_err(broken)
     }
@@ -358,6 +414,7 @@ impl Device {
     /// Opens a letter from another device and takes over what it changes. `leaving` are members who want to go.
     pub fn open(&mut self, chat: Uuid, data: &[u8], leaving: &[Address]) -> Result<Opened, Error> {
         let before = self.state(chat)?;
+        let signal_key = self.signal_key(chat)?;
         let Self { provider, groups, .. } = self;
         let group = groups.get_mut(&chat).ok_or(Error::NotInChat)?;
         let message = MlsMessageIn::tls_deserialize_exact(data).map_err(broken)?;
@@ -394,6 +451,7 @@ impl Device {
             check_device(&after, leaf.credential.serialized_content(), &leaf.signature_key)?;
         }
         group.merge_staged_commit(&*provider, *staged).map_err(broken)?;
+        self.before.insert(chat, signal_key);
         Ok(Opened::Changed { by: author.address, before: before.into() })
     }
 

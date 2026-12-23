@@ -148,9 +148,12 @@ impl Sealer {
     }
 }
 
+/// People rarely come and go faster than keys are forgotten.
+const MOST_KEYS: usize = 4;
+
 pub struct Opener {
     stream: Stream,
-    /// The newest is last. The one before still opens what was on the way when somebody came or went.
+    /// The newest is last. Earlier ones still open what comes from devices that do not have the newest yet.
     keys: VecDeque<(u8, LessSafeKey)>,
     seen: Seen,
 }
@@ -162,7 +165,7 @@ impl Opener {
 
     pub fn renew(&mut self, key: &CallKey) {
         self.keys.push_back((key.epoch, key.of(&self.stream)));
-        while self.keys.len() > 2 {
+        while self.keys.len() > MOST_KEYS {
             self.keys.pop_front();
         }
     }

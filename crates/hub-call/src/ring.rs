@@ -14,6 +14,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use hub_video::Coding;
+
 use crate::{keys::Part, line::Terms};
 
 /// Somebody's device in a call.
@@ -21,6 +23,17 @@ use crate::{keys::Part, line::Terms};
 pub struct Joining {
     pub part: Part,
     pub terms: Terms,
+    /// The ways of compressing pictures that this device can open.
+    #[serde(default)]
+    pub opens: Vec<Coding>,
+}
+
+/// What a device lets the others hear and see. Without it, nobody could tell a camera that is off from a bad line.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Giving {
+    pub voice: bool,
+    pub camera: bool,
+    pub screen: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +59,8 @@ pub enum Says {
     /// One of the devices of somebody says no for all of them.
     Decline,
     HangUp,
+    /// Said again whenever it changes.
+    Giving(Giving),
     /// From a newer app.
     #[serde(other)]
     Unknown,
@@ -101,6 +116,8 @@ pub struct Call {
     caller: Option<Joining>,
     /// The device at the other end, once it is clear which one.
     with: Option<Uuid>,
+    /// What the other side lets this one hear and see.
+    pub theirs: Giving,
 }
 
 /// What has to happen because of something.
@@ -114,6 +131,10 @@ pub enum Act {
     Agree {
         call: Uuid,
         theirs: Joining,
+    },
+    /// Both called each other at the same moment. Answer this one, as if the person had done it.
+    Meet {
+        call: Uuid,
     },
     /// The call is over. Everything that belongs to it stops.
     End {
@@ -166,13 +187,23 @@ impl Rings {
     }
 
     /// Calls everybody in a chat. Whatever this device was doing ends.
-    pub fn call(&mut self, now: Instant, chat: Uuid, video: bool, joining: Joining) -> (Uuid, Vec<Act>) {
+    pub fn call(&mut self, now: Instant, id: Uuid, chat: Uuid, video: bool, joining: Joining) -> Vec<Act> {
         let mut acts: Vec<Act> = self.active().map(|call| call.id).map_or(Vec::new(), |id| self.hang_up(now, id));
-        let id = Uuid::new_v4();
         let (by, stage) = (self.account, Stage::Calling);
-        self.calls.push(Call { id, chat, by, mine: true, video, stage, since: now, caller: None, with: None });
+        self.calls.push(Call {
+            id,
+            chat,
+            by,
+            mine: true,
+            video,
+            stage,
+            since: now,
+            caller: None,
+            with: None,
+            theirs: Giving::default(),
+        });
         acts.push(Act::Send { chat, signal: Signal { call: id, says: Says::Ring { video, joining } } });
-        (id, acts)
+        acts
     }
 
     /// The person picks up here.
@@ -180,7 +211,14 @@ impl Rings {
         if !self.calls.iter().any(|call| call.id == id && call.stage == Stage::Ringing) {
             return Vec::new();
         }
-        let mut acts: Vec<Act> = self.active().map(|call| call.id).map_or(Vec::new(), |id| self.hang_up(now, id));
+        let chat = self.calls.iter().find(|call| call.id == id).map(|call| call.chat);
+        let meets = |call: &Call| call.stage == Stage::Calling && Some(call.chat) == chat;
+        let mut acts = match self.active().map(|call| (call.id, meets(call))) {
+            // The other side has never heard of that one, because it called too.
+            Some((mine, true)) => self.end(now, mine, Ending::Elsewhere).into_iter().collect(),
+            Some((other, false)) => self.hang_up(now, other),
+            None => Vec::new(),
+        };
         if let Some(call) = self.calls.iter_mut().find(|call| call.id == id)
             && let Some(theirs) = call.caller.take()
         {
@@ -216,6 +254,13 @@ impl Rings {
         }
         let id = signal.call;
         let is_mine = from.account == self.account;
+        // Both sides see both calls, and both take the one with the smaller number.
+        let mine = self.calls.iter().find(|call| call.mine && call.chat == from.chat && call.stage == Stage::Calling);
+        let mine = mine.filter(|_| matches!(signal.says, Says::Ring { .. }) && !is_mine).map(|call| call.id);
+        if mine.is_some_and(|mine| mine < id) {
+            return Vec::new();
+        }
+        let meets = mine.is_some();
         let Some(call) = self.calls.iter_mut().find(|call| call.id == id) else {
             // Somebody who calls from another device of theirs does not want to be called here.
             if let Says::Ring { video, joining } = signal.says
@@ -231,9 +276,10 @@ impl Rings {
                     since: now,
                     caller: Some(joining),
                     with: Some(from.device),
+                    theirs: Giving::default(),
                 });
             }
-            return Vec::new();
+            return meets.then_some(Act::Meet { call: id }).into_iter().collect();
         };
         // Members of other chats cannot end a call, even if they learned its number.
         if call.chat != from.chat {
@@ -255,6 +301,10 @@ impl Rings {
             Says::Decline if is_mine && call.stage == Stage::Ringing => Ending::Elsewhere,
             Says::Decline if call.mine && call.stage == Stage::Calling => Ending::Declined,
             Says::HangUp if is_partner => Self::how_it_was(call, now),
+            Says::Giving(giving) if is_partner => {
+                call.theirs = giving;
+                return Vec::new();
+            }
             _ => return Vec::new(),
         };
         self.end(now, id, ending).into_iter().collect()
@@ -297,7 +347,7 @@ mod tests {
 
     fn joining() -> Joining {
         let line = &mut Line::new(Instant::now(), &[], true);
-        Joining { part: crate::keys::new_part(), terms: line.terms() }
+        Joining { part: crate::keys::new_part(), terms: line.terms(), opens: vec![Coding::H264] }
     }
 
     fn signals(acts: &[Act]) -> Vec<Signal> {
@@ -345,7 +395,8 @@ mod tests {
     fn one_device_answers_and_the_other_stops_ringing() {
         let (mut devices, now) = (home(), Instant::now());
         let chat = devices[0].from.chat;
-        let (id, acts) = devices[0].rings.call(now, chat, true, joining());
+        let id = Uuid::new_v4();
+        let acts = devices[0].rings.call(now, id, chat, true, joining());
         spread(&mut devices, 0, acts);
         assert!(devices[1..].iter().all(|device| device.rings.calls()[0].stage == Stage::Ringing));
 
@@ -369,7 +420,8 @@ mod tests {
     fn two_devices_that_answer_at_once() {
         let (mut devices, now) = (home(), Instant::now());
         let chat = devices[0].from.chat;
-        let (id, acts) = devices[0].rings.call(now, chat, false, joining());
+        let id = Uuid::new_v4();
+        let acts = devices[0].rings.call(now, id, chat, false, joining());
         spread(&mut devices, 0, acts);
         let first = devices[1].rings.answer(now, id, joining());
         let second = devices[2].rings.answer(now, id, joining());
@@ -385,7 +437,8 @@ mod tests {
     fn says_no_for_all_devices() {
         let (mut devices, now) = (home(), Instant::now());
         let chat = devices[0].from.chat;
-        let (id, acts) = devices[0].rings.call(now, chat, false, joining());
+        let id = Uuid::new_v4();
+        let acts = devices[0].rings.call(now, id, chat, false, joining());
         spread(&mut devices, 0, acts);
         let acts = devices[2].rings.hang_up(now, id);
         let happened = spread(&mut devices, 2, acts);
@@ -400,7 +453,8 @@ mod tests {
     fn stops_ringing_by_itself_and_never_again() {
         let (mut devices, now) = (home(), Instant::now());
         let chat = devices[0].from.chat;
-        let (_, acts) = devices[0].rings.call(now, chat, false, joining());
+        let id = Uuid::new_v4();
+        let acts = devices[0].rings.call(now, id, chat, false, joining());
         let ring = signals(&acts);
         spread(&mut devices, 0, acts);
         let later = Instant::now() + RINGS;
@@ -417,7 +471,8 @@ mod tests {
         let (mut devices, now) = (home(), Instant::now());
         let chat = devices[0].from.chat;
         devices.push(device(chat, Uuid::new_v4()));
-        let (id, acts) = devices[0].rings.call(now, chat, false, joining());
+        let id = Uuid::new_v4();
+        let acts = devices[0].rings.call(now, id, chat, false, joining());
         spread(&mut devices, 0, acts);
         let acts = devices[1].rings.answer(now, id, joining());
         spread(&mut devices, 1, acts);
@@ -426,5 +481,35 @@ mod tests {
         assert!(devices[0].rings.hear(now, stranger, hang_up.clone()).is_empty());
         let elsewhere = From { chat: Uuid::new_v4(), ..devices[1].from };
         assert!(devices[0].rings.hear(now, elsewhere, hang_up).is_empty());
+    }
+
+    #[test]
+    fn two_people_who_call_each_other_at_once_just_talk() {
+        let (mut devices, now) = (home(), Instant::now());
+        let chat = devices[0].from.chat;
+        let ids = [Uuid::from_u128(1), Uuid::from_u128(2)];
+        for turned in [false, true] {
+            let mine = ids[usize::from(turned)];
+            let first = devices[0].rings.call(now, mine, chat, false, joining());
+            let second = devices[1].rings.call(now, ids[usize::from(!turned)], chat, true, joining());
+            let mut happened = spread(&mut devices, 0, first);
+            happened.extend(spread(&mut devices, 1, second));
+            let met: Vec<_> = happened.iter().filter(|(_, act)| matches!(act, Act::Meet { .. })).cloned().collect();
+            let who = usize::from(!turned);
+            assert_eq!(met, [(who, Act::Meet { call: ids[0] })]);
+            let acts = devices[who].rings.answer(now, ids[0], joining());
+            spread(&mut devices, who, acts);
+            for device in &devices[..2] {
+                assert_eq!(device.rings.active().map(|call| call.id), Some(ids[0]));
+                assert_eq!(device.rings.calls().len(), 1);
+            }
+            let acts = devices[0].rings.hang_up(now, ids[0]);
+            spread(&mut devices, 0, acts);
+            // Fresh ones for the second round.
+            devices = devices
+                .into_iter()
+                .map(|it| Device { rings: Rings::new(it.from.account, it.from.device), ..it })
+                .collect();
+        }
     }
 }

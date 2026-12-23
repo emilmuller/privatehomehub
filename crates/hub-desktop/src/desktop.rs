@@ -8,7 +8,7 @@ use hub_ui::{
 };
 
 use crate::{
-    desk,
+    desk, drives,
     home::Home,
     look,
     remember::{self, Person},
@@ -80,6 +80,7 @@ impl Desktop {
         match going {
             Going::Inside(account) => {
                 account.clone().enter(cx);
+                drives::settle(&account.session, cx);
                 desk::come_in(cx);
                 self.backdrop.update(cx, |backdrop, _| backdrop.come_down());
                 set_night(false, cx);
@@ -114,15 +115,18 @@ impl Desktop {
     }
 
     /// Makes room for somebody else. Whoever wants to be asked for their password is signed out.
-    fn step_aside(cx: &Context<Self>) -> Task<()> {
+    fn step_aside(cx: &mut Context<Self>) -> Task<()> {
         if remember::stays(&Account::session(cx)) == Some(true) { Task::ready(()) } else { Self::sign_out(cx) }
     }
 
-    fn sign_out(cx: &Context<Self>) -> Task<()> {
+    fn sign_out(cx: &mut Context<Self>) -> Task<()> {
         let session = Account::session(cx);
         let locked = remember::lock(&session, cx);
+        // The last files still have to get there.
+        let folder = drives::leave(&session, cx);
         // The hub forgets this device. Without a connection it still may not be used again from here.
         online(cx, async move {
+            folder.await;
             if let Err(error) = session.sign_out().await {
                 tracing::warn!(%error, "the hub did not hear that this device signed out");
             }

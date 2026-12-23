@@ -29,6 +29,8 @@ where
         .route("/chats/archive", get(archive).post(put_away))
         .route("/chats/positions", get(positions))
         .route("/chats/{id}/positions/{share}", put(put_position).delete(end_position))
+        .route("/chats/signals", get(signals))
+        .route("/chats/{id}/signals", post(signal))
         .route("/old-chats", get(old_chats))
         .route("/old-chats/{id}", post(begin_old_chat).put(cover_old_chat).delete(delete_old_chat))
         .route("/old-chats/{id}/pages/{page}", get(old_page).put(put_old_page))
@@ -135,6 +137,24 @@ async fn end_position(
     Path((chat, share)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode> {
     messages.end_position(sender(&me), chat, share).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn signals(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Query(After { after }): Query<After>,
+) -> Result<Json<Vec<SealedSignal>>> {
+    Ok(Json(messages.signals(sender(&me), after).await?))
+}
+
+async fn signal(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path(chat): Path<Uuid>,
+    Body(new): Body<NewSignal>,
+) -> Result<StatusCode> {
+    messages.signal(sender(&me), chat, &new).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

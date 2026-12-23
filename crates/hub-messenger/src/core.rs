@@ -20,8 +20,9 @@ use crate::{
     Error,
     content::{Content, Event, Item, What},
     envelope::{self, Purpose},
-    group::{Changed, Device, Opened, is_signed_by, new_device_keys},
+    group::{Changed, Device, Opened, Secret, is_signed_by, new_device_keys},
     identity::{Address, Certificate},
+    signals::{Heard, Signals},
     state::{ChatKind, ChatState, Member, MemberRole},
     store::Store,
     view::{self, ChatView, Names, View},
@@ -117,6 +118,7 @@ pub struct Core {
     views: HashMap<Uuid, Arc<ChatView>>,
     shares: HashMap<Uuid, Shares>,
     positions: Positions,
+    signals: Signals,
     /// Chats whose view has to be made anew.
     stale: HashSet<Uuid>,
 }
@@ -150,6 +152,7 @@ impl Core {
             views: HashMap::new(),
             shares: HashMap::new(),
             positions: Positions::default(),
+            signals: Signals::default(),
             store,
         };
         for item in core.store.items()? {
@@ -377,6 +380,37 @@ impl Core {
             return Ok(None);
         }
         self.positions.open(&self.device, &known, sealed)
+    }
+
+    // Right now
+
+    /// Whether the hub knows the group as this device has it.
+    fn is_settled(&mut self, chat: Uuid) -> bool {
+        self.device.is_in(chat)
+            && self.rows.get(&chat).is_some_and(|row| !row.gone && row.start.is_none() && row.joining.is_none())
+    }
+
+    pub fn seal_signal(&mut self, chat: Uuid, data: &[u8]) -> Result<NewSignal, Error> {
+        if !self.is_settled(chat) {
+            return Err(Error::NotInChat);
+        }
+        self.signals.seal(&mut self.device, chat, data)
+    }
+
+    pub fn open_signal(&mut self, sealed: &SealedSignal) -> Result<Heard, Error> {
+        self.signals.open(&mut self.device, sealed)
+    }
+
+    /// Whether this device has yet to hear of the change after which the signal was sent.
+    pub fn is_ahead(&mut self, sealed: &SealedSignal) -> bool {
+        !self.is_settled(sealed.chat) || self.device.epoch(sealed.chat).is_ok_and(|epoch| epoch < sealed.epoch)
+    }
+
+    pub fn call_key(&mut self, chat: Uuid, call: Uuid) -> Result<(u64, Secret), Error> {
+        if !self.is_settled(chat) {
+            return Err(Error::NotInChat);
+        }
+        self.device.call_key(chat, call)
     }
 
     // What the hub says

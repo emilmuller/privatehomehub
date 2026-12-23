@@ -3,7 +3,7 @@
 
 use gpui_kit::SharedString;
 use hub_chat_ui::days::day_name;
-use hub_client::messenger::{Address, Body, ChatKind, ChatView, Delivery, Event, Message};
+use hub_client::messenger::{Address, Body, CallEnd, ChatKind, ChatView, Delivery, Event, Message};
 use jiff::{SignedDuration, ZonedDateTime, tz::TimeZone};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
@@ -185,10 +185,34 @@ pub fn in_short(message: &Message) -> String {
         },
         Body::Text { text, .. } => text.split_whitespace().collect::<Vec<_>>().join(" "),
         Body::Location { .. } => "📍 Live location".into(),
+        Body::Call { .. } => call_in_words(message).unwrap_or_default(),
         Body::TakenBack => "Took a message back".into(),
         Body::Unreadable => "A message this app cannot read".into(),
         Body::Event(_) => String::new(),
     }
+}
+
+/// What a call that is over was like, for whoever looks. `None` for something else than a call.
+pub fn call_in_words(message: &Message) -> Option<String> {
+    let Body::Call { video, end } = message.body else { return None };
+    let kind = if video { "video call" } else { "call" };
+    let words = match (end, message.is_mine) {
+        (CallEnd::Talked { seconds }, _) => {
+            let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+            let lasted = match (hours, minutes) {
+                (0, 0) => format!("{seconds} s"),
+                (0, _) => format!("{minutes} min"),
+                _ => format!("{hours} h {minutes} min"),
+            };
+            return Some(format!("{} · {lasted}", if video { "📹 Video call" } else { "📞 Call" }));
+        }
+        (CallEnd::Missed, false) => format!("Missed {kind}"),
+        (CallEnd::Missed, true) => "No answer".into(),
+        (CallEnd::Declined, false) => format!("You said no to a {kind}"),
+        (CallEnd::Declined, true) => format!("Your {kind} was declined"),
+        (CallEnd::Failed, _) => format!("The {kind} did not get through"),
+    };
+    Some(format!("📞 {words}"))
 }
 
 /// For answering without words.

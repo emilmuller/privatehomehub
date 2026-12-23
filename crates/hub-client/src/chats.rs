@@ -114,6 +114,15 @@ impl Post for HubPost {
         self.0.tell(Method::DELETE, &format!("/chats/{chat}/positions/{share}"), &()).await
     }
 
+    async fn signals(&self, after: i64) -> Result<Vec<SealedSignal>, PostError> {
+        let response = self.0.send(Method::GET, "/chats/signals", |request| request.query(&[("after", after)])).await;
+        crate::hub::read(response.map_err(problem)?).await.map_err(problem)
+    }
+
+    async fn signal(&self, chat: Uuid, signal: &NewSignal) -> Result<(), PostError> {
+        self.0.tell(Method::POST, &format!("/chats/{chat}/signals"), signal).await
+    }
+
     async fn archive(&self, after: i64) -> Result<ArchivePage, PostError> {
         let response = self.0.send(Method::GET, "/chats/archive", |request| request.query(&[("after", after)])).await;
         crate::hub::read(response.map_err(problem)?).await.map_err(problem)

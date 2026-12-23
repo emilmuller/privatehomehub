@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use hub_calendar::{Calendars, Viewer};
 use hub_protocol::{
     calendar::{AgendaRequest, EventDetails, Occurrence, When},
-    papers::{ProposalState, Suggested},
+    papers::Suggested,
 };
 use jiff::{ToSpan, tz::TimeZone};
 
@@ -18,9 +18,7 @@ pub struct Already(Vec<Occurrence>);
 
 fn details(proposal: &ProposalRow) -> Option<&EventDetails> {
     match &proposal.what.0 {
-        Suggested::Event(details) | Suggested::Reminder(details) if proposal.state() == ProposalState::Waiting => {
-            Some(details)
-        }
+        Suggested::Event(details) | Suggested::Reminder(details) if proposal.is_open() => Some(details),
         _ => None,
     }
 }

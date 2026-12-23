@@ -268,6 +268,11 @@ fn client(trust: Trust) -> Result<Client, Error> {
         .no_proxy() // The hub is at home. A proxy would only be in the way, or in the middle.
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(6))
+        // Everything goes through one connection. Notice soon when it is gone, such as after the computer slept, and
+        // let nothing hold up the rest because it is read slowly.
+        .http2_keep_alive_interval(Duration::from_secs(10))
+        .http2_keep_alive_timeout(Duration::from_secs(5))
+        .http2_initial_connection_window_size(16 << 20)
         .build()
         .map_err(|_| Error::Protocol)
 }

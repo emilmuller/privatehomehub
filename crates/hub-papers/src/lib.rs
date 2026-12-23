@@ -342,20 +342,27 @@ impl Papers {
     pub async fn accept(&self, reader: Reader, paper: Uuid, accepted: Vec<Accept>) -> Result<Paper> {
         let store = self.store(reader).await?;
         let row = store.paper(paper).await?.ok_or(PapersError::NotFound)?;
+        // All of them first, so that nobody takes what comes into the calendar now for something that was there before.
+        let mut wanted = Vec::new();
         for Accept { proposal, changed } in accepted {
             let known = self.proposal(&store, paper, proposal).await?;
-            if !store.take(proposal).await? {
-                continue;
-            }
-            let what = changed.unwrap_or(known.what.0);
+            wanted.push((proposal, changed.unwrap_or(known.what.0)));
+        }
+        let ids: Vec<_> = wanted.iter().map(|(proposal, _)| *proposal).collect();
+        let taken = store.take(&ids).await?;
+        let (mut added, mut result) = (Vec::new(), Ok(()));
+        for (proposal, what) in wanted.into_iter().filter(|(proposal, _)| taken.contains(proposal)) {
             match self.add(reader, &row, &what).await {
-                Ok(thing) => store.added(proposal, &what, thing).await?,
+                Ok(thing) => added.push((proposal, what, thing)),
                 Err(error) => {
-                    store.set_waiting(proposal).await?;
-                    return Err(error);
+                    result = Err(error);
+                    break;
                 }
             }
         }
+        // Also after a failure, because some may be in the calendar by then.
+        store.settle(&taken, &added).await?;
+        result?;
         self.paper(reader, paper).await
     }
 

@@ -11,6 +11,7 @@ mod files;
 mod old_chats;
 mod positions;
 mod routes;
+mod signals;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -49,6 +50,7 @@ struct Inner {
     live: Live,
     files: Files,
     positions: positions::Positions,
+    signals: signals::Signals,
 }
 
 /// The device that asks.
@@ -61,7 +63,15 @@ pub struct Sender {
 impl Messages {
     pub async fn open(pool: PgPool, vault: Vault, home: Home, live: Live, files: Files) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
-        Ok(Self(Arc::new(Inner { pool, vault, home, live, files, positions: Default::default() })))
+        Ok(Self(Arc::new(Inner {
+            pool,
+            vault,
+            home,
+            live,
+            files,
+            positions: Default::default(),
+            signals: Default::default(),
+        })))
     }
 
     /// Throws away what everybody has, for as long as the hub runs.
@@ -450,6 +460,19 @@ impl Messages {
     pub async fn writing(&self, me: Sender, chat: Uuid) -> Result<()> {
         self.require_member(me, chat).await?;
         self.tell_chat(chat, &Writing { chat, account: me.account }.topic()).await
+    }
+
+    /// The current epoch of a chat this person is in.
+    async fn epoch(&self, me: Sender, chat: Uuid) -> Result<u64> {
+        let epoch: Option<i64> = sqlx::query_scalar(
+            "select epoch from chats c where id = $1
+                 and exists (select from members m where m.chat = c.id and m.account = $2)",
+        )
+        .bind(chat)
+        .bind(me.account)
+        .fetch_optional(&self.0.pool)
+        .await?;
+        epoch.map(|epoch| epoch as u64).ok_or(MessagesError::NotFound)
     }
 
     async fn tell_chat(&self, chat: Uuid, topic: &str) -> Result<()> {

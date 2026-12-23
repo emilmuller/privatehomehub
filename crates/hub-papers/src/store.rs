@@ -86,6 +86,11 @@ impl ProposalRow {
             _ => ProposalState::Waiting,
         }
     }
+
+    /// Whether somebody still has to decide, and has not just done so.
+    pub fn is_open(&self) -> bool {
+        self.state == "waiting"
+    }
 }
 
 macro_rules! papers {
@@ -234,20 +239,34 @@ impl Store {
         Ok(tx.commit().await?)
     }
 
-    /// Takes a waiting proposal, so that pressing twice adds it once. False if it does not wait any more.
-    pub async fn take(&self, proposal: Uuid) -> Result<bool> {
-        let query = sqlx::query("update paper_proposals set state = 'adding' where id = $1 and state = 'waiting'");
-        Ok(query.bind(proposal).execute(&mut *self.connection().await?).await?.rows_affected() == 1)
+    /// Takes those that still wait, so that pressing twice adds them once. All at the same moment, because everybody who
+    /// looks at the paper sees every step.
+    pub async fn take(&self, proposals: &[Uuid]) -> Result<Vec<Uuid>> {
+        let query = sqlx::query_scalar(
+            "update paper_proposals set state = 'adding' where id = any($1) and state = 'waiting' returning id",
+        );
+        Ok(query.bind(proposals).fetch_all(&mut *self.connection().await?).await?)
     }
 
-    pub async fn added(&self, proposal: Uuid, what: &Suggested, thing: Uuid) -> Result<()> {
-        sqlx::query("update paper_proposals set state = 'added', what = $2, thing = $3, doubt = null where id = $1")
+    /// Says what became of those that were taken. The others wait again.
+    pub async fn settle(&self, taken: &[Uuid], added: &[(Uuid, Suggested, Uuid)]) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        for (proposal, what, thing) in added {
+            sqlx::query(
+                "update paper_proposals set state = 'added', what = $2, thing = $3, doubt = null where id = $1",
+            )
             .bind(proposal)
             .bind(Json(what))
             .bind(thing)
-            .execute(&mut *self.connection().await?)
+            .execute(&mut *tx)
             .await?;
-        Ok(())
+        }
+        sqlx::query("update paper_proposals set state = 'waiting' where id = any($1) and state = 'adding'")
+            .bind(taken)
+            .execute(&mut *tx)
+            .await?;
+        Ok(tx.commit().await?)
     }
 
     pub async fn set_waiting(&self, proposal: Uuid) -> Result<()> {

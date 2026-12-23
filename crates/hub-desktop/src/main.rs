@@ -3,6 +3,7 @@
 mod commands;
 mod desk;
 mod desktop;
+mod drives;
 mod home;
 mod hub_details;
 mod locate;
@@ -59,6 +60,7 @@ fn main() {
         search::init(cx);
         window_menu::init(cx);
         tray::init(cx);
+        drives::init(cx);
         only.listen(cx);
         let Some(key) = open else { return desk::wait_quietly(cx) };
         cx.activate(true);
