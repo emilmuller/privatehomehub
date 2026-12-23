@@ -16,7 +16,7 @@ use futures::StreamExt;
 use hub_client::{Error, Session};
 use tokio::{runtime::Handle, sync::mpsc::UnboundedSender, task::AbortHandle};
 
-use super::lock;
+use super::{Label, lock};
 use crate::place::{Node, Tag};
 
 /// Windows takes content in pieces that begin at multiples of this.
@@ -105,13 +105,19 @@ async fn fetch(
 
 impl SyncFilter for Answers {
     fn fetch_data(&self, request: Request, ticket: ticket::FetchData, info: info::FetchData) -> CResult<()> {
-        let tag: Tag = str::from_utf8(request.file_blob())
-            .ok()
-            .and_then(|tag| tag.parse().ok())
-            .ok_or(CloudErrorKind::InvalidRequest)?;
+        let tag = Label::read(request.file_blob()).ok_or(CloudErrorKind::InvalidRequest)?.tag;
         let (needed, more, size) = (info.required_file_range(), info.optional_file_range(), request.file_size());
         let ahead = if more.contains(&needed.end) { more.end.min(needed.start + AHEAD) } else { needed.end };
         let range = needed.start..needed.end.max(ahead).min(size);
+        tracing::debug!(
+            path = %request.path().display(),
+            by = ?request.process().map(|process| process.name()),
+            is_wished = info.explicit_hydration(),
+            ?needed,
+            ?more,
+            ?range,
+            "Windows asks for content"
+        );
         let (session, file, fetching) = (self.session.clone(), request.file_id(), self.fetching.clone());
         // Nothing can be said about it before it is in the list.
         let mut list = lock(&self.fetching);

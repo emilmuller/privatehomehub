@@ -395,7 +395,11 @@ async fn like_any_other_folder_in_windows() {
 
     // Programs save into a new file, and put it where the old one was.
     fs::write(root.join("letter.docx"), b"first").unwrap();
-    one.settled().await;
+    let start = Instant::now();
+    while !on_hub(&emil).await.contains(&"letter.docx".into()) {
+        assert!(start.elapsed() < SOON, "it is not sent");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let before = on_hub(&emil).await;
     fs::write(root.join("~wrl.tmp"), b"second").unwrap();
     fs::rename(root.join("letter.docx"), root.join("~old.tmp")).unwrap();

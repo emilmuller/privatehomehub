@@ -88,8 +88,34 @@ fn time(time: SystemTime) -> FileTime {
     FileTime::try_from(time).ok().filter(|time| *time > FileTime::UNIX_EPOCH).unwrap_or(FileTime::UNIX_EPOCH)
 }
 
-fn tag_of(info: Option<&PlaceholderInfo>) -> Option<Tag> {
-    str::from_utf8(info?.blob()).ok()?.parse().ok()
+/// What Windows keeps for us with a file: what it is, and how long its content is on the hub.
+struct Label {
+    tag: Tag,
+    size: u64,
+}
+
+impl Label {
+    fn read(bytes: &[u8]) -> Option<Self> {
+        let (tag, size) = str::from_utf8(bytes).ok()?.split_once(' ')?;
+        Some(Self { tag: tag.parse().ok()?, size: size.parse().ok()? })
+    }
+
+    fn of(info: Option<&PlaceholderInfo>) -> Option<Self> {
+        Self::read(info?.blob())
+    }
+
+    fn write(&self) -> Vec<u8> {
+        format!("{} {}", self.tag, self.size).into_bytes()
+    }
+}
+
+/// Whether a file still has the content that the hub had. Windows forgets that it is in sync when it gets another name.
+/// If something is missing in it and nobody wrote to the rest, that is all that happened. Of a file that is here as a
+/// whole nobody knows without reading it.
+fn is_as_it_came(info: Option<&PlaceholderInfo>, size: u64) -> bool {
+    let (Some(info), Some(label)) = (info, Label::of(info)) else { return false };
+    let is_missing_some = u64::try_from(info.on_disk_data_size()).is_ok_and(|here| here < size);
+    info.is_in_sync() || (is_missing_some && info.modified_data_size() == 0 && label.size == size)
 }
 
 /// Uses what belongs to somebody else as a file for a moment.
@@ -156,13 +182,19 @@ impl WindowsDisk {
         let is_dir = seen.attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
         let path = folder.join(&seen.name);
         let info = Self::peek(&path)?.info().map_err(plain)?;
-        let tag = tag_of(info.as_ref());
+        let tag = Label::of(info.as_ref()).map(|label| label.tag);
         let in_sync = info.as_ref().is_some_and(PlaceholderInfo::is_in_sync);
+        let changed = !is_dir && !is_as_it_came(info.as_ref(), seen.size);
         if is_dir && tag.is_some() && !in_sync {
             // Windows forgets it when something in a folder changes, and then Explorer says that it waits for us.
             let held = Placeholder::options().write_access().open(&path);
             if let Err(error) = held.and_then(|mut held| held.mark_in_sync(true, None).map(drop)) {
                 tracing::debug!(%error, "a folder looks as if it waits");
+            }
+        } else if !is_dir && !in_sync && !changed {
+            // While somebody has it open it waits a little longer.
+            if let Err(error) = self.settle(&path) {
+                tracing::debug!(%error, "a file looks as if it waits");
             }
         }
         let entry = Entry {
@@ -170,13 +202,23 @@ impl WindowsDisk {
             is_dir,
             key: seen.key,
             tag,
-            changed: !is_dir && !in_sync,
+            changed,
             whole: seen.is_whole(),
             size: seen.size,
             modified: seen.modified,
         };
         lock(&self.known).insert(seen.key, (seen.changed, entry.clone()));
         Ok(entry)
+    }
+
+    /// Says that a file with a new name is in sync, if it is.
+    fn settle(&self, path: &Path) -> io::Result<()> {
+        let mut held = self.hold(path, false)?;
+        let size = as_file(&held, |file| Ok(file.metadata()?.len()))?;
+        if is_as_it_came(held.info().map_err(plain)?.as_ref(), size) {
+            held.mark_in_sync(true, None).map_err(plain)?;
+        }
+        Ok(())
     }
 
     fn hydrate(path: &Path) -> io::Result<()> {
@@ -228,7 +270,7 @@ impl Disk for WindowsDisk {
             .metadata(Metadata::directory().created(now).written(now).changed(now).accessed(now))
             .has_no_children()
             .mark_in_sync()
-            .blob(tag.to_string().into_bytes());
+            .blob(Label { tag: *tag, size: 0 }.write());
         new.create(folder).map(drop).map_err(plain)
     }
 
@@ -238,7 +280,7 @@ impl Disk for WindowsDisk {
             PlaceholderCreateInfo::new(OsStr::new(name))
                 .metadata(Metadata::file().size(facts.size).created(then).written(then).changed(then).accessed(then))
                 .mark_in_sync()
-                .blob(tag.to_string().into_bytes())
+                .blob(Label { tag: *tag, size: facts.size }.write())
         };
         let mut new: Vec<_> = files.iter().map(new).collect();
         // Each one says for itself whether it worked.
@@ -249,8 +291,12 @@ impl Disk for WindowsDisk {
     fn renew(&self, at: &Rel, tag: &Tag, facts: Facts) -> io::Result<()> {
         let mut held = self.hold(&self.at(at), false)?;
         let info = held.info().map_err(plain)?;
-        if tag_of(info.as_ref()).is_none() || !info.as_ref().is_some_and(PlaceholderInfo::is_in_sync) {
+        let size = as_file(&held, |file| Ok(file.metadata()?.len()))?;
+        if !is_as_it_came(info.as_ref(), size) {
             return Err(changed());
+        }
+        if !info.as_ref().is_some_and(PlaceholderInfo::is_in_sync) {
+            held.mark_in_sync(true, None).map_err(plain)?;
         }
         // Windows does not let go of what somebody wants to keep. So for a moment nobody does, and then it is fetched
         // again.
@@ -259,7 +305,7 @@ impl Disk for WindowsDisk {
             held.mark_pin(PinState::Unspecified, PinOptions::default()).map_err(plain)?;
         }
         let then = time(facts.modified);
-        let blob = tag.to_string().into_bytes();
+        let blob = Label { tag: *tag, size: facts.size }.write();
         let new = UpdateOptions::default()
             .metadata(Metadata::file().size(facts.size).written(then).changed(then))
             .blob(&blob)
@@ -282,8 +328,13 @@ impl Disk for WindowsDisk {
             Some(version) => Some(as_file(&held, version_of)? == version),
             None => is_dir.then_some(true),
         };
-        let blob = tag.to_string().into_bytes();
-        if held.info().map_err(plain)?.is_none() {
+        let info = held.info().map_err(plain)?;
+        let size = as_file(&held, |file| Ok(file.metadata()?.len()))?;
+        // How long the content of the hub is only stays known if it is the same one.
+        let before = Label::of(info.as_ref()).filter(|label| label.tag.content == tag.content).map(|label| label.size);
+        let size = if same == Some(true) { size } else { before.unwrap_or(u64::MAX) };
+        let blob = Label { tag: *tag, size }.write();
+        if info.is_none() {
             let new = ConvertOptions::default().blob(blob);
             let new = if same == Some(true) { new.mark_in_sync() } else { new };
             held.convert_to_placeholder(new, None).map_err(plain)?;
@@ -328,8 +379,8 @@ impl Disk for WindowsDisk {
         options.share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0);
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
         let file = Placeholder::from(options.open(self.at(at))?);
-        let info = file.info().map_err(plain)?;
-        if tag_of(info.as_ref()).is_none() || !info.is_some_and(|info| info.is_in_sync()) {
+        let size = as_file(&file, |file| Ok(file.metadata()?.len()))?;
+        if !is_as_it_came(file.info().map_err(plain)?.as_ref(), size) {
             return Err(changed());
         }
         let file = File::try_from(file).map_err(plain)?;

@@ -7,7 +7,7 @@
 use std::{fs, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui_kit::{App, Global, Task};
-use hub_app::{About, Account, Nudge, go_to, nudge, online, runtime, take_back, test_account};
+use hub_app::{About, Account, Nudge, go_to, nudge, online, runtime, take_back};
 use hub_client::{SavedSession, Session};
 use hub_sync::drive::{Drive, Going, Now, Place};
 
@@ -25,6 +25,8 @@ impl Global for Drives {}
 
 struct One {
     person: Person,
+    /// The sign-in with which it works.
+    saved: SavedSession,
     /// Missing until the hub was found.
     drive: Option<Drive>,
     now: Now,
@@ -50,7 +52,7 @@ pub fn init(cx: &mut App) {
                     }
                     // Somebody else may have signed in meanwhile, and started theirs.
                     (Some(_), Some(saved)) if person.stays && place_of(&person, cx).is_none() => {
-                        start(person, None, saved, cx);
+                        start(person, None, saved, None, cx);
                         starts::with_the_computer(true);
                     }
                     _ => {}
@@ -116,14 +118,17 @@ pub fn settle(session: &Session, cx: &mut App) {
     if folder.is == FolderIs::Pausing {
         remember::set_folder(&person, Some(Folder { is: FolderIs::Wanted, ..folder }));
     }
+    let saved = session.save();
+    let mut before = None;
     if let Some(at) = running {
-        if cx.global::<Drives>().0[at].now.going != Going::SignedOut {
+        let one = &cx.global::<Drives>().0[at];
+        if one.saved.is_same(&saved) && one.now.going != Going::SignedOut {
             return;
         }
-        // It goes on with the new way in.
-        cx.global_mut::<Drives>().0.remove(at);
+        // The hub does not accept the sign-in before this one any more.
+        before = cx.global_mut::<Drives>().0.remove(at).drive;
     }
-    start(person, Some(session.clone()), session.save(), cx);
+    start(person, Some(session.clone()), saved, before, cx);
     starts::with_the_computer(true);
 }
 
@@ -196,13 +201,17 @@ fn put_away(person: &Person, cx: &App) -> Task<bool> {
     Task::ready(true)
 }
 
-fn start(person: Person, session: Option<Session>, saved: SavedSession, cx: &mut App) {
-    let who = person.clone();
+/// Goes on where the one `before` stopped.
+fn start(person: Person, session: Option<Session>, saved: SavedSession, before: Option<Drive>, cx: &mut App) {
+    let (who, with) = (person.clone(), saved.clone());
     let follow = cx.spawn(async move |cx| {
+        if let Some(before) = before {
+            before.stop().await;
+        }
         let session = match session {
             Some(session) => session,
             None => {
-                let find = cx.update(|cx| online(cx, find(saved)));
+                let find = cx.update(|cx| online(cx, find(with)));
                 match find.await {
                     Some(session) => session,
                     None => return,
@@ -225,7 +234,7 @@ fn start(person: Person, session: Option<Session>, saved: SavedSession, cx: &mut
             }
         }
     });
-    cx.global_mut::<Drives>().0.push(One { person, drive: None, now: Now::default(), _follow: follow });
+    cx.global_mut::<Drives>().0.push(One { person, saved, drive: None, now: Now::default(), _follow: follow });
 }
 
 /// The hub may be switched off when the computer starts, or somewhere else.
@@ -254,31 +263,30 @@ fn begin(_: Session, person: &Person, cx: &App) -> Option<Drive> {
 
 fn place(person: &Person) -> Option<Place> {
     let id = person.id?;
-    let is_only = remember::people().iter().filter(|person| person.folder.is_some()).count() < 2;
-    let hub = &person.hub.name;
+    let path = person.folder.as_ref()?.path.clone();
     let program = std::env::current_exe().ok()?;
     Some(Place {
         person: id,
-        path: person.folder.as_ref()?.path.clone(),
-        name: if is_only { hub.clone() } else { format!("{hub}, {}", person.first_name()) },
+        name: path.file_name()?.to_str()?.into(),
+        path,
         icon: format!("{},0", program.display()),
         books: hub_app::folder()?.join("folders").join(id.simple().to_string()),
         who: person.first_name().into(),
     })
 }
 
-/// A folder of its own in the one with everything of this person, such as `C:\Users\Emil\Home Hub`.
+/// A folder of its own in the one with everything of this person, called like their home.
 fn free_path(person: &Person) -> Option<PathBuf> {
     let home = dirs::home_dir()?;
-    let name = if test_account().is_some() { "Home Hub test" } else { "Home Hub" };
+    let name = hub_app::open::safe_name(&person.hub.name);
     let taken: Vec<_> = remember::people()
         .into_iter()
         .filter(|other| !other.is_same(person))
         .filter_map(|other| Some(other.folder?.path))
         .collect();
     let first = hub_app::open::safe_name(person.first_name());
-    let names = [name.to_owned(), format!("{name} {first}")];
-    let numbered = (2..).map(|number| format!("{name} {first} {number}"));
+    let names = [name.clone(), format!("{name}, {first}")];
+    let numbered = (2..).map(|number| format!("{name}, {first} {number}"));
     names.into_iter().chain(numbered).map(|name| home.join(name)).find(|path| {
         let is_free = match fs::read_dir(path) {
             Ok(mut inside) => inside.next().is_none(),
