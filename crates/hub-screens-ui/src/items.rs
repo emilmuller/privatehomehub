@@ -386,7 +386,7 @@ fn front(item: &Item, done: bool, style: &Style) -> Option<AnyElement> {
             .bg(item
                 .color
                 .map_or(c.subtle_hover, |color| paint(color, style).opacity(if style.dark { 0.24 } else { 0.15 })))
-            .child(icon(name).size(px(17.)).text_color(tint))
+            .child(icon(name).size(px(16.)).text_color(tint))
             .into_any_element()
     } else {
         let color = paint(item.color?, style);

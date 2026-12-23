@@ -1255,7 +1255,7 @@ impl Render for Carried {
                 .border_1()
                 .border_color(style.colors.glow_border)
                 .shadow_lg()
-                .child(icon.size(px(17.)).text_color(style.colors.accent_text))
+                .child(icon.size(px(16.)).text_color(style.colors.accent_text))
                 .child(div().text_strong(&style).truncate().child(name)),
         )
     }

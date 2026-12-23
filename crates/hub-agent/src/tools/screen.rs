@@ -101,7 +101,7 @@ pub struct SaveInput {
     place: Place,
     #[serde(default)]
     rename_to: Option<String>,
-    /// The name of a Lucide icon, such as "shopping-cart". Needed for a new one.
+    /// The name of an icon from the guide, such as "basket". Needed for a new one.
     #[serde(default)]
     icon: Option<String>,
     /// What it is for, in one sentence. Needed for a new one.

@@ -12,7 +12,7 @@ use hub_client::{
 use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, page, row};
 use uuid::Uuid;
 
-pub const RESTORE_POINTS: Section = Section::new("restore-points", "Restore points", Icon::History, |window, cx| {
+pub const RESTORE_POINTS: Section = Section::new("restore-points", "Restore points", Icon::Clock, |window, cx| {
     cx.new(|cx| RestorePoints::new(window, cx)).into()
 })
 .for_owners()

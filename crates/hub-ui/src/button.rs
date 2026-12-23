@@ -151,7 +151,7 @@ impl RenderOnce for Button {
         let front: Option<AnyElement> = if self.busy {
             Some(progress_ring_on("busy", px(16.), text).into_any_element())
         } else {
-            self.icon.map(|icon| icon.size(px(if only_icon { 17. } else { 15. })).into_any_element())
+            self.icon.map(|icon| icon.size(px(16.)).into_any_element())
         };
 
         let focus = (!self.disabled).then(|| KeyboardFocus::of(&self.id, window, cx));

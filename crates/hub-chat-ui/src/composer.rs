@@ -226,7 +226,7 @@ impl Composer {
                         cx.stop_propagation();
                         cx.emit(Said::WorkIn(None));
                     }))
-                    .child(Icon::Close.size(px(9.))),
+                    .child(Icon::Close.size(px(12.))),
             )
     }
 
@@ -258,7 +258,7 @@ impl Composer {
             })
             .child(div().absolute().inset_0().rounded_full().opacity(strength).bg(style.colors.accent))
             .child(div().absolute().inset_0().flex().items_center().justify_center().opacity(1. - square).child(
-                Icon::Up.size(px(17.)).text_color(if is_ready {
+                Icon::Up.size(px(16.)).text_color(if is_ready {
                     style.colors.on_accent
                 } else {
                     style.colors.text_disabled
@@ -333,7 +333,7 @@ impl Render for Composer {
                             this.pictures.remove(index);
                             cx.notify();
                         }))
-                        .child(Icon::Close.size(px(10.))),
+                        .child(Icon::Close.size(px(12.))),
                 )
         });
         let pictures: Vec<_> = pictures.collect();

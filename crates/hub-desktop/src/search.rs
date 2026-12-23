@@ -262,7 +262,7 @@ impl Finder {
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.take(index, window, cx)))
-            .child(hit.icon.size(px(17.)).flex_none().text_color(hit.color.unwrap_or(c.text_secondary)))
+            .child(hit.icon.size(px(16.)).flex_none().text_color(hit.color.unwrap_or(c.text_secondary)))
             .child(div().flex_1().min_w_0().truncate().text_body(&style).child(hit.title.clone()))
             .child(
                 div()
@@ -375,7 +375,7 @@ impl Render for Finder {
                     .border_b_1()
                     .border_color(c.divider)
                     .gap(px(12.))
-                    .child(Icon::Search.size(px(18.)).flex_none().text_color(c.text_secondary))
+                    .child(Icon::Search.size(px(16.)).flex_none().text_color(c.text_secondary))
                     .child(
                         Input::new(&self.words)
                             .appearance(false)

@@ -186,7 +186,7 @@ impl RenderOnce for Notice {
             .border_1()
             .border_color(color.opacity(0.22))
             .bg(background)
-            .child(icon.size(px(17.)).mt(px(1.5)).text_color(color))
+            .child(icon.size(px(16.)).mt(px(1.5)).text_color(color))
             .child(
                 div()
                     .flex()
@@ -207,7 +207,7 @@ pub fn progress_ring(id: impl Into<ElementId>, size: Pixels, cx: &App) -> impl I
 }
 
 pub fn progress_ring_on(id: impl Into<ElementId>, size: Pixels, color: Hsla) -> impl IntoElement {
-    svg().path("icons/loader-circle.svg").flex_none().size(size).text_color(color).with_animation(
+    svg().path("icons/wait.svg").flex_none().size(size).text_color(color).with_animation(
         id,
         Animation::new(Duration::from_millis(900)).repeat(),
         |ring, turn| ring.with_transformation(Transformation::rotate(percentage(turn))),
@@ -284,7 +284,7 @@ impl RenderOnce for Door {
                         });
                     })
                     .on_click(move |event, window, cx| on_click(event, window, cx))
-                    .child(Icon::ChevronRight.size(px(18.)).text_color(c.text_secondary))
+                    .child(Icon::ChevronRight.size(px(16.)).text_color(c.text_secondary))
                     .children(focus.ring(radius, &style))
             })
             .warm(&self.id, lit, move |this, light| {

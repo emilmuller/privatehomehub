@@ -179,7 +179,7 @@ fn tile_name(icon: Icon, name: impl Into<SharedString>, cx: &App) -> impl IntoEl
         .items_center()
         .gap(px(9.))
         .pb(px(16.))
-        .child(icon.size(px(17.)).text_color(style.colors.accent_text))
+        .child(icon.size(px(16.)).text_color(style.colors.accent_text))
         .child(div().text_strong(&style).truncate().child(name.into()))
 }
 

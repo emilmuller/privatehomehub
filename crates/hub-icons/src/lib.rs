@@ -1,0 +1,102 @@
+//! Our own icons. `drawings.txt` describes them on a grid of 24 by 24, and this draws one for an exact number of pixels on
+//! the screen: edges and lines lie on whole pixels, and details that do not fit are left out. An icon that is only scaled
+//! is blurred at most sizes.
+//!
+//! There are two kinds. Things, such as a calendar, are painted in full color. Actions, such as going back, are lines in
+//! the color of the text, with a detail in the accent color. Each can also be drawn in one color, for example on a button
+//! that has a color itself.
+//!
+//! The hub knows them too, because the AI chooses icons for the screens that it makes.
+
+mod draw;
+mod read;
+
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::LazyLock,
+};
+
+use read::{Icon, Icons, Paint};
+
+/// What to draw of an icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Layer {
+    /// Everything, in its own colors. Only for things.
+    Colors,
+    /// Everything as one shape, for one color of your choice.
+    Shape,
+    /// The lines of an action that take the color of the text.
+    Ink,
+    /// The lines of an action that take the accent color. They belong on top of [`Self::Ink`].
+    Accent,
+}
+
+static ICONS: LazyLock<Icons> = LazyLock::new(|| read::icons(include_str!("drawings.txt")));
+
+/// Our own name of an icon, for that name or for another word that means it, such as `shopping-cart` for `cart`.
+pub fn find(word: &str) -> Option<&'static str> {
+    ICONS.words.get(word).copied()
+}
+
+/// All names, in the order of the alphabet.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    ICONS.icons.keys().copied()
+}
+
+fn icon(name: &str) -> Option<&'static Icon> {
+    ICONS.icons.get(find(name)?)
+}
+
+/// Whether it has colors of its own.
+pub fn is_thing(name: &str) -> bool {
+    icon(name).is_some_and(|icon| icon.shapes.iter().any(|shape| matches!(shape.paint, Paint::Color(_))))
+}
+
+/// Names of icons that share a word with this one, the closest first.
+pub fn similar(word: &str) -> Vec<&'static str> {
+    let parts =
+        |word: &str| word.split('-').filter(|part| part.len() > 2).map(str::to_lowercase).collect::<BTreeSet<_>>();
+    let wanted = parts(word);
+    let mut best = HashMap::<&'static str, usize>::new();
+    for (known, name) in &ICONS.words {
+        let known = parts(known);
+        let same = known.intersection(&wanted).count();
+        if same > 0 {
+            let score = same * 10 - known.len().min(9);
+            best.entry(name).and_modify(|best| *best = score.max(*best)).or_insert(score);
+        }
+    }
+    let mut best: Vec<_> = best.into_iter().collect();
+    best.sort_by_key(|(name, score)| (usize::MAX - score, *name));
+    best.into_iter().map(|(name, _)| name).collect()
+}
+
+/// Draws an icon as an SVG that is this many pixels wide and high on the screen. None if there is no such icon.
+pub fn svg(name: &str, pixels: u32, layer: Layer) -> Option<String> {
+    Some(draw::svg(icon(name)?, &ICONS.colors, pixels.max(1), layer))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn draws_every_icon_at_every_size() {
+        for name in names() {
+            for pixels in 8..=128 {
+                for layer in [Layer::Colors, Layer::Shape, Layer::Ink, Layer::Accent] {
+                    let svg = svg(name, pixels, layer).unwrap();
+                    assert!(!svg.contains("NaN") && !svg.contains("inf"), "{name} at {pixels}: {svg}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn finds_icons_by_other_words() {
+        assert_eq!(find("shopping-cart"), Some("cart"));
+        assert_eq!(find("cart"), Some("cart"));
+        assert_eq!(find("nothing-like-it"), None);
+        assert!(similar("shopping-trolley").contains(&"cart"));
+    }
+}

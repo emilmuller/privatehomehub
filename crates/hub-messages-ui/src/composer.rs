@@ -318,7 +318,7 @@ impl Composer {
                 progress_ring_on("leaves-soon", px(18.), c.on_accent).into_any_element()
             } else {
                 let color = if is_ready { c.on_accent } else { c.text_disabled };
-                icon.size(px(17.)).text_color(color).into_any_element()
+                icon.size(px(16.)).text_color(color).into_any_element()
             }))
     }
 
@@ -444,7 +444,7 @@ impl Composer {
                         cx.stop_propagation();
                         this.drop_file(id, cx);
                     }))
-                    .child(Icon::Close.size(px(11.)).text_color(white())),
+                    .child(Icon::Close.size(px(12.)).text_color(white())),
             )
             .into_any_element()
     }

@@ -319,7 +319,7 @@ impl Setup {
                                     .bg(c.glow)
                                     .border_1()
                                     .border_color(c.glow_border)
-                                    .child(source.icon().size(px(19.)).text_color(c.accent_text)),
+                                    .child(source.icon().size(px(20.)).text_color(c.accent_text)),
                             )
                             .child(div().pb(px(6.)).text_subtitle(&style).child(source.name()))
                             .child(div().text_body(&style).text_color(c.text_secondary).child(source.about()))
@@ -363,7 +363,7 @@ impl Setup {
                     Source::Home => "An AI at home",
                     _ => source.name(),
                 }))
-                .child(source.icon().size(px(19.)).text_color(c.accent_text)),
+                .child(source.icon().size(px(20.)).text_color(c.accent_text)),
         );
         // What was typed has done its job once there is an answer.
         card = match source.keys() {
@@ -444,7 +444,7 @@ impl Setup {
                                 .gap(px(8.))
                                 .text_strong(&style)
                                 .text_color(c.success)
-                                .child(Icon::Success.size(px(17.)))
+                                .child(Icon::Success.size(px(16.)))
                                 .child(match &connected.provider.address {
                                     Some(address) => format!("{} answers at {address}", connected.provider.name),
                                     None => format!("{} knows your key", connected.provider.name),

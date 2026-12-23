@@ -463,7 +463,7 @@ impl Assistant {
                     this.say(vec![Content::Text { text: words.into() }], cx);
                     this.write(window, cx);
                 }))
-                .child(icon.size(px(15.)).text_color(c.accent_text))
+                .child(icon.size(px(16.)).text_color(c.accent_text))
                 .child(name)
         }))
     }

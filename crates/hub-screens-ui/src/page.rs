@@ -234,7 +234,7 @@ impl ScreenPage {
             });
         };
         let more = Button::icon_only("more", Icon::More, "What can be done with this screen");
-        let sign = icon(&self.screen.icon).size(px(17.)).text_color(style.colors.accent_text);
+        let sign = icon(&self.screen.icon).size(px(16.)).text_color(style.colors.accent_text);
         let mut toolbar = Toolbar::new(self.screen.name.clone()).lead(div().pr(px(3.)).child(sign));
         if self.screen.private {
             toolbar = toolbar.detail("Only you");
@@ -277,7 +277,7 @@ impl ScreenPage {
             .border_color(c.card_border)
             .shadow_lg()
             .text_body(&style)
-            .child(icon.size(px(17.)).text_color(color))
+            .child(icon.size(px(16.)).text_color(color))
             .child(div().min_w_0().child(said.words.clone()))
             .rise_for(Duration::from_millis(260), 18., ("said", self.sayings), 0);
         Some(div().absolute().left_0().right_0().bottom(px(24.)).flex().justify_center().child(pill))

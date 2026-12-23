@@ -204,7 +204,7 @@ impl RenderOnce for Portrait {
                 .bg(c.flyout)
                 .border_1()
                 .border_color(c.card_border)
-                .child(icon.size(px(13.)).text_color(color))
+                .child(icon.size(px(12.)).text_color(color))
         };
         // Lamplight behind the face of whoever the pointer is over.
         let glow = c.accent;

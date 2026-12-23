@@ -9,6 +9,7 @@ flowchart LR
     desktop[hub-desktop] --> screens[screens of features]
     screens --> app[hub-app]
     app --> ui[hub-ui]
+    ui --> icons[hub-icons]
     app --> client[hub-client]
     client --> tls[hub-tls]
     client --> crypto[hub-crypto]
@@ -67,6 +68,7 @@ flowchart LR
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
 | `hub-ai` | One way to talk to every AI model: Claude, OpenAI and models at home. Knows nothing about people or data. |
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
+| `hub-icons` | Our own icons, and draws them for an exact number of pixels |
 | `hub-screens` | Screens that the AI builds: runs their programs and says what is to be seen |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
 | `hub-messenger` | One device's part in chats: encryption, what it remembers, keeping up. Used by apps and by the AI of the home. |
@@ -159,6 +161,8 @@ The same line of news tells the app whether the hub is there. The hub says somet
 **Without a window** the app goes on, so that reminders and messages still come. On Windows there is an icon by the clock (`tray.rs`), on a Mac the Dock. On Linux the app ends with its last window. Opening the app again shows the one that runs (`single.rs`).
 
 **The look.** The window looks out on the home: the house, under the sky that is outside right now, at the place where the family lives. Sunrise, dusk, the moon and the season follow from the date and the coordinates, so it is summer in Sydney when it is winter in Oslo, and there is no snow in Singapore. Everything is drawn with vectors and gradients in `hub-ui/src/house`, so it is sharp at every size. Home shows it. Everywhere else it only gives the strip on the left its light, and the page fills the rest of the window. `hub-ui` holds the colours, sizes, fonts, controls and the movement. No other crate defines its own.
+
+**The icons** are our own (`hub-icons`). `drawings.txt` describes them on a grid of 24 by 24, a few words for each shape, and the program draws each one for the number of pixels it gets on this screen: edges and lines lie on whole pixels, and details that do not fit are left out. So they are as sharp at 150 % as at 100 %. Things, such as a calendar, are painted in full color. Actions, such as going back, are lines in the color of the text with a detail in the accent color. On a button that has a color itself both turn into one shape in one color, without anybody asking for it. A new icon is a few lines in `drawings.txt`, and `cargo run -p hub-icons --example sheet -- /tmp/icons.png 16,24,48 calendar` shows it. The hub uses the same list, so the AI knows which icons it can give the screens it makes.
 
 **Movement** answers at once and never makes anybody wait. What follows the pointer is a spring, so that it can change its mind halfway. If the system is set to show no animations, there are none.
 

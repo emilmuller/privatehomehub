@@ -694,7 +694,7 @@ impl Transcript {
             div()
                 .flex()
                 .gap(px(12.))
-                .child(icon.size(px(18.)).mt(px(2.)).text_color(c.accent_text))
+                .child(icon.size(px(16.)).mt(px(2.)).text_color(c.accent_text))
                 .child(div().flex_1().min_w_0().text_strong(&style).line_height(px(22.)).child(question))
         };
         let radius = style.metrics.card_radius;
@@ -896,7 +896,7 @@ fn screen_card(index: usize, built: Built, cx: &App) -> impl IntoElement + use<>
                 .bg(c.glow)
                 .border_1()
                 .border_color(c.glow_border)
-                .child(Icon::Named("layout-grid").size(px(19.)).text_color(c.accent_text)),
+                .child(Icon::Named("layout-grid").size(px(20.)).text_color(c.accent_text)),
         )
         .child(
             div()

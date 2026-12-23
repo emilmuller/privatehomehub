@@ -222,7 +222,7 @@ impl Assistant {
                         .text_center()
                         .text_body(&style)
                         .text_color(style.colors.text_tertiary)
-                        .child(Icon::Search.size(px(22.)))
+                        .child(Icon::Search.size(px(20.)))
                         .child("Nothing found. Try another word."),
                 )
             })
@@ -324,7 +324,7 @@ impl Assistant {
                 Some(div().size(px(8.)).rounded_full().bg(c.waiting).into_any_element())
             }
             ConversationState::Idle if conversation.archived => {
-                Some(Icon::Archive.size(px(13.)).text_color(c.text_tertiary).into_any_element())
+                Some(Icon::Archive.size(px(12.)).text_color(c.text_tertiary).into_any_element())
             }
             ConversationState::Idle => None,
         };

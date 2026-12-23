@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::services::{SERVICES, Service};
 
 pub const BACKUPS: Section =
-    Section::new("backups", "Storage", Icon::Shield, |_, cx| cx.new(BackupsPage::new).into()).setting().for_owners();
+    Section::new("backups", "Storage", Icon::Server, |_, cx| cx.new(BackupsPage::new).into()).setting().for_owners();
 
 struct BackupsPage {
     overview: Loaded<BackupOverview>,
@@ -427,7 +427,7 @@ impl BackupsPage {
             .flex()
             .items_center()
             .gap(px(16.))
-            .child(Icon::Key.size(px(22.)).text_color(c.accent_text))
+            .child(Icon::Key.size(px(20.)).text_color(c.accent_text))
             .child(
                 div()
                     .flex_1()
@@ -669,7 +669,7 @@ impl Render for HomeForm {
         let c = style.colors.clone();
         let choice = |n: usize, icon: Icon, title: &'static str, text: &'static str| {
             option(("home", n), false, &style)
-                .child(icon.size(px(22.)).text_color(c.text_secondary))
+                .child(icon.size(px(20.)).text_color(c.text_secondary))
                 .child(
                     div()
                         .flex_1()
@@ -831,7 +831,7 @@ impl DiskForm {
                         cx.notify();
                     }
                 }))
-                .child(Icon::Folder.size(px(22.)).text_color(c.text_secondary))
+                .child(Icon::Folder.size(px(20.)).text_color(c.text_secondary))
                 .child(
                     div().flex_1().min_w_0().child(div().text_strong(&style).child("Another folder")).child(
                         div().text_caption(&style).child("On a network drive, or one that another program copies"),
@@ -881,7 +881,7 @@ impl Render for DiskForm {
                             this.chosen = Some(Spot::Disk(index));
                             cx.notify();
                         }))
-                        .child(Icon::Disk.size(px(22.)).text_color(c.text_secondary))
+                        .child(Icon::Disk.size(px(20.)).text_color(c.text_secondary))
                         .child(
                             div()
                                 .flex_1()
@@ -889,7 +889,7 @@ impl Render for DiskForm {
                                 .child(div().text_strong(&style).child(disk.name.clone()))
                                 .child(div().text_caption(&style).child(text)),
                         )
-                        .when(disk.holds_the_hub, |this| this.child(Icon::Warning.size(px(17.)).text_color(c.caution)))
+                        .when(disk.holds_the_hub, |this| this.child(Icon::Warning.size(px(16.)).text_color(c.caution)))
                 });
                 let rows: Vec<_> = rows.collect();
                 div()

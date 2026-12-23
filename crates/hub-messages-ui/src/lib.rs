@@ -26,7 +26,7 @@ use hub_ui::Icon;
 
 /// Stays open while people go to other places in the app, so that half a sentence is still there later.
 pub const MESSAGES: Section =
-    Section::new("messages", "Messages", Icon::Comment, |window, cx| page::Messages::of(window, cx).into())
+    Section::new("messages", "Messages", Icon::Named("messages"), |window, cx| page::Messages::of(window, cx).into())
         .size(980., 720.)
         .things(page::thing)
         .finds(page::find_everywhere)

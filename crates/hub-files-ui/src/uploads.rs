@@ -395,7 +395,7 @@ pub fn drop_zone(
                     let paths = paths.paths().to_vec();
                     uploads.update(cx, |uploads, cx| uploads.add(paths, target, pictures, cx));
                 })
-                .child(icon.size(px(44.)).text_color(c.accent_text))
+                .child(icon.size(px(40.)).text_color(c.accent_text))
                 .child(div().text_title(&style).child(title))
                 .child(div().text_body(&style).text_color(c.text_secondary).child(text)),
         )

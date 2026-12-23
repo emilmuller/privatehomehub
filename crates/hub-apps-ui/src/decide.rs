@@ -241,7 +241,7 @@ impl Decide {
                                 .items_center()
                                 .gap(px(6.))
                                 .text_caption(&style)
-                                .child(icon.size(px(13.)))
+                                .child(icon.size(px(12.)))
                                 .child(words),
                         )
                         .children(elsewhere.map(|words| div().text_caption(&style).child(words))),
@@ -382,7 +382,7 @@ fn choice(icon: Icon, name: &str, about: &str, control: AnyElement, first: bool,
         .px(px(14.))
         .py(px(12.))
         .when(!first, |this| this.border_t_1().border_color(style.colors.divider))
-        .child(icon.size(px(18.)).text_color(style.colors.accent_text))
+        .child(icon.size(px(16.)).text_color(style.colors.accent_text))
         .child(
             div()
                 .flex()

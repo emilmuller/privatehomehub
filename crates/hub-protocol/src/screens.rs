@@ -15,7 +15,7 @@ use uuid::Uuid;
 pub struct Screen {
     pub id: Uuid,
     pub name: String,
-    /// The name of an icon by Lucide, such as `shopping-cart`.
+    /// The name of an icon in `hub-icons`, such as `basket`.
     pub icon: String,
     /// What it is for, in one sentence.
     pub about: String,

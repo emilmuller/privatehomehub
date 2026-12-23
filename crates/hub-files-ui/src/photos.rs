@@ -1194,7 +1194,7 @@ impl Photos {
                 .bg(c.glow)
                 .border_1()
                 .border_color(c.glow_border)
-                .child(Icon::Person.size(px(26.)).text_color(c.accent_text))
+                .child(Icon::Person.size(px(24.)).text_color(c.accent_text))
                 .child(
                     div()
                         .flex_1()

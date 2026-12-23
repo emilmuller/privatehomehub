@@ -187,7 +187,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
         .border_2()
         .border_color(tint.solid)
         .bg(if on { tint.solid } else { transparent_black() })
-        .when(on, |this| this.child(Icon::Check.size(px(11.)).text_color(tint.on_solid)));
+        .when(on, |this| this.child(Icon::Check.size(px(12.)).text_color(tint.on_solid)));
     let edited = calendar.clone();
     div()
         .id(SharedString::from(format!("row-{id}")))

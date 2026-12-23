@@ -1,15 +1,14 @@
-use std::{
-    borrow::Cow,
-    collections::HashMap,
-    sync::{LazyLock, Mutex},
-};
+use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
 use gpui_kit::{
-    App, AssetSource, IntoElement, Pixels, Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window,
-    assets::AllAssets, px, svg,
+    AnyElement, App, AssetSource, Global, Hsla, IntoElement, Pixels, Refineable, RenderImage, RenderOnce, SharedString,
+    StyleRefinement, Styled, Window, div, img, prelude::*, px, svg,
 };
+use hub_icons::Layer;
 
-/// Icons by meaning, drawn by Lucide. [`Assets`] gives them thinner lines, and fills the ones that end in `.filled`.
+use crate::{ActiveStyle, Style};
+
+/// Icons by meaning. `hub-icons` draws them, and says which are things in full color and which are actions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Add,
@@ -87,108 +86,180 @@ pub enum Icon {
     Video,
     Warning,
     Window,
-    /// Any other, by the name that Lucide gives it. Made with [`Icon::named`].
+    /// Any other, by its name in `hub-icons`. For names that are only known while the app runs there is [`Icon::named`].
     Named(&'static str),
 }
 
 impl Icon {
-    /// For icons that are chosen while the app runs. None if nobody has drawn it.
+    #[cfg(test)]
+    const ALL: &[Self] = &[
+        Self::Add,
+        Self::Album,
+        Self::Apart,
+        Self::Archive,
+        Self::Attach,
+        Self::Back,
+        Self::Bell,
+        Self::Book,
+        Self::Cake,
+        Self::Calendar,
+        Self::Check,
+        Self::ChevronDown,
+        Self::ChevronLeft,
+        Self::ChevronRight,
+        Self::ChevronUp,
+        Self::Chip,
+        Self::Clock,
+        Self::Close,
+        Self::Cloud,
+        Self::Comment,
+        Self::Compose,
+        Self::Copy,
+        Self::Delete,
+        Self::Devices,
+        Self::Disk,
+        Self::Download,
+        Self::Edit,
+        Self::Error,
+        Self::Eye,
+        Self::File,
+        Self::Folder,
+        Self::Forward,
+        Self::Globe,
+        Self::Heart,
+        Self::History,
+        Self::Home,
+        Self::Idea,
+        Self::Info,
+        Self::Key,
+        Self::Laptop,
+        Self::Link,
+        Self::Lock,
+        Self::Loved,
+        Self::Moon,
+        Self::More,
+        Self::MoreUpDown,
+        Self::Notes,
+        Self::Panel,
+        Self::People,
+        Self::Person,
+        Self::PersonAdd,
+        Self::Phone,
+        Self::Photos,
+        Self::Place,
+        Self::Play,
+        Self::Power,
+        Self::Refresh,
+        Self::Repeat,
+        Self::Reply,
+        Self::Search,
+        Self::Send,
+        Self::Up,
+        Self::Server,
+        Self::Settings,
+        Self::Shield,
+        Self::SignOut,
+        Self::Smile,
+        Self::Sparkle,
+        Self::Success,
+        Self::Table,
+        Self::Undo,
+        Self::Upload,
+        Self::Video,
+        Self::Window,
+        Self::Warning,
+    ];
+
+    /// For icons that are chosen while the app runs, also by other words than their name. None if nobody has drawn it.
     pub fn named(name: &str) -> Option<Self> {
-        static KNOWN: LazyLock<Mutex<HashMap<String, Option<Icon>>>> = LazyLock::new(Mutex::default);
-        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(icon) = known.get(name) {
-            return *icon;
-        }
-        let exists = AllAssets.load(&format!("icons/{name}.svg")).is_ok_and(|file| file.is_some());
-        // There are only so many files, so this does not grow forever.
-        let icon = exists.then(|| Self::Named(Box::leak(name.to_owned().into_boxed_str())));
-        known.insert(name.to_owned(), icon);
-        icon
+        hub_icons::find(name).map(Self::Named)
     }
 
-    fn lucide(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
-            Self::Add => "plus",
-            Self::Album => "library-big",
-            Self::Apart => "square-arrow-out-up-right",
+            Self::Add => "add",
+            Self::Album => "album",
+            Self::Apart => "apart",
             Self::Archive => "archive",
-            Self::Attach => "image",
-            Self::Back => "arrow-left",
+            Self::Attach => "attach",
+            Self::Back => "back",
             Self::Bell => "bell",
-            Self::Book => "book-open",
+            Self::Book => "book",
             Self::Cake => "cake",
-            Self::Calendar => "calendar-days",
+            Self::Calendar => "calendar",
             Self::Check => "check",
             Self::ChevronDown => "chevron-down",
             Self::ChevronLeft => "chevron-left",
             Self::ChevronRight => "chevron-right",
             Self::ChevronUp => "chevron-up",
-            Self::Chip => "cpu",
-            Self::Clock => "clock",
-            Self::Close => "x",
+            Self::Chip => "chip",
+            Self::Clock => "recent",
+            Self::Close => "close",
             Self::Cloud => "cloud",
-            Self::Comment => "message-circle",
-            Self::Compose => "square-pen",
+            Self::Comment => "comment",
+            Self::Compose => "compose",
             Self::Copy => "copy",
-            Self::Delete => "trash",
-            Self::Devices => "monitor-smartphone",
-            Self::Disk => "hard-drive",
+            Self::Delete => "delete",
+            Self::Devices => "devices",
+            Self::Disk => "disk",
             Self::Download => "download",
-            Self::Edit => "pencil",
-            Self::Error => "circle-x",
+            Self::Edit => "edit",
+            Self::Error => "error",
             Self::Eye => "eye",
             Self::File => "file",
             Self::Folder => "folder",
-            Self::Forward => "arrow-right",
+            Self::Forward => "forward",
             Self::Globe => "globe",
-            Self::Heart => "heart",
-            Self::History => "rotate-ccw-clock",
-            Self::Home => "house",
-            Self::Idea => "lightbulb",
+            Self::Heart => "heart-line",
+            Self::History => "history",
+            Self::Home => "home",
+            Self::Idea => "idea",
             Self::Info => "info",
-            Self::Key => "key-round",
+            Self::Key => "key",
             Self::Laptop => "laptop",
             Self::Link => "link",
             Self::Lock => "lock",
-            Self::Loved => "heart.filled",
+            Self::Loved => "heart",
             Self::Moon => "moon",
-            Self::More => "ellipsis",
-            Self::MoreUpDown => "chevrons-up-down",
-            Self::Notes => "text-align-start",
-            Self::Panel => "panel-left",
-            Self::People => "users",
-            Self::Person => "user-round",
-            Self::PersonAdd => "user-round-plus",
-            Self::Phone => "smartphone",
-            Self::Photos => "images",
-            Self::Place => "map-pin",
-            Self::Play => "play.filled",
+            Self::More => "more",
+            Self::MoreUpDown => "more-up-down",
+            Self::Notes => "notes",
+            Self::Panel => "panel",
+            Self::People => "people",
+            Self::Person => "person",
+            Self::PersonAdd => "person-add",
+            Self::Phone => "phone",
+            Self::Photos => "photos",
+            Self::Place => "place",
+            Self::Play => "play",
             Self::Power => "power",
-            Self::Refresh => "refresh-cw",
+            Self::Refresh => "refresh",
             Self::Repeat => "repeat",
             Self::Reply => "reply",
             Self::Search => "search",
-            Self::Send => "send-horizontal",
-            Self::Up => "arrow-up",
+            Self::Send => "send",
+            Self::Up => "up",
             Self::Server => "server",
             Self::Settings => "settings",
-            Self::Shield => "shield-check",
-            Self::SignOut => "log-out",
-            Self::Smile => "face-slightly-smiling",
-            Self::Sparkle => "sparkles",
-            Self::Success => "circle-check",
-            Self::Table => "table-2",
-            Self::Undo => "undo-2",
+            Self::Shield => "shield",
+            Self::SignOut => "sign-out",
+            Self::Smile => "smile",
+            Self::Sparkle => "assistant",
+            Self::Success => "success",
+            Self::Table => "table",
+            Self::Undo => "undo",
             Self::Upload => "upload",
             Self::Video => "video",
-            Self::Window => "app-window",
-            Self::Warning => "triangle-alert",
+            Self::Window => "window",
+            Self::Warning => "warning",
             Self::Named(name) => name,
         }
     }
 
+    /// Icons are drawn for exactly this size. Those next to words are 16, and 12, 20, 24, 32 and 40 are there for other
+    /// places. With only these, all icons in the app belong together.
     pub fn size(self, size: Pixels) -> SizedIcon {
-        SizedIcon { icon: self, size, style: StyleRefinement::default() }
+        SizedIcon { icon: self, size, plain: false, style: StyleRefinement::default() }
     }
 }
 
@@ -200,11 +271,22 @@ impl IntoElement for Icon {
     }
 }
 
+/// Things show their own colors, and actions take the color of the text with a detail in the accent color. On a ground
+/// that has a color itself, both are drawn in the color of the text alone.
 #[derive(IntoElement)]
 pub struct SizedIcon {
     icon: Icon,
     size: Pixels,
+    plain: bool,
     style: StyleRefinement,
+}
+
+impl SizedIcon {
+    /// Only in the color of the text, wherever it is.
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
+        self
+    }
 }
 
 impl Styled for SizedIcon {
@@ -213,50 +295,149 @@ impl Styled for SizedIcon {
     }
 }
 
-impl RenderOnce for SizedIcon {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        let color = self.style.text.color.unwrap_or_else(|| window.text_style().color);
-        let mut icon = svg().path(format!("icons/{}.svg", self.icon.lucide())).flex_none();
-        icon.style().refine(&self.style);
-        icon.size(self.size).text_color(color)
+/// How an icon is colored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Look {
+    /// In the colors of the thing.
+    Own,
+    /// Lines in the color of the text, details in this one.
+    Two(Hsla),
+    One,
+}
+
+impl Look {
+    /// `ink` is the color of the text there, which tells what kind of place it is.
+    fn of(is_thing: bool, ink: Hsla, style: &Style) -> Self {
+        let c = &style.colors;
+        // Text on the ground of the window is dark by day and light by night. Any other is on something with a color.
+        let is_on_ground = if style.dark { ink.l > 0.4 && ink.l < 0.99 } else { ink.l < 0.8 };
+        let is_enabled = ink != c.text_disabled && ink.a > 0.3;
+        let is_quiet = ink.s < 0.3 || ink == c.accent_text;
+        match is_thing {
+            _ if !is_on_ground || !is_enabled => Self::One,
+            true => Self::Own,
+            false if is_quiet => Self::Two(c.accent_text),
+            false => Self::One,
+        }
     }
 }
 
-/// Everything that is drawn from a file.
+impl RenderOnce for SizedIcon {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { icon, size, plain, mut style } = self;
+        let ink = style.text.color.take().unwrap_or_else(|| window.text_style().color);
+        let scale = window.scale_factor();
+        let pixels = (f32::from(size) * scale).round() as u32;
+        let (name, is_thing) = (icon.name(), hub_icons::is_thing(icon.name()));
+        let look = if plain { Look::One } else { Look::of(is_thing, ink, &cx.style()) };
+        // Exactly as many pixels as it was drawn for, even where the size would end between two.
+        let exact = px(pixels as f32 / scale);
+        let part = |layer, color| {
+            svg().path(path(name, pixels, layer)).absolute().inset_0().size(exact).text_color(color).into_any_element()
+        };
+        let parts: Vec<AnyElement> = match look {
+            _ if pixels == 0 => Vec::new(),
+            Look::Own => {
+                painted(name, pixels, cx).map(|image| img(image).size(exact).into_any_element()).into_iter().collect()
+            }
+            Look::Two(accent) => vec![part(Layer::Ink, ink), part(Layer::Accent, accent)],
+            Look::One => vec![part(Layer::Shape, ink)],
+        };
+        let mut place = div().flex_none().relative();
+        place.style().refine(&style);
+        place.size(size).children(parts)
+    }
+}
+
+/// What was painted already. It stays, because an app only shows so many icons in so many sizes.
+#[derive(Default)]
+struct Painted(HashMap<(&'static str, u32), Arc<RenderImage>>);
+
+impl Global for Painted {}
+
+/// A thing in its own colors. It is painted at once, so that it never appears later than what is around it.
+fn painted(name: &'static str, pixels: u32, cx: &mut App) -> Option<Arc<RenderImage>> {
+    if let Some(image) = cx.default_global::<Painted>().0.get(&(name, pixels)) {
+        return Some(image.clone());
+    }
+    let svg = hub_icons::svg(name, pixels, Layer::Colors)?;
+    let image = match cx.svg_renderer().render_single_frame(svg.as_bytes(), 1.) {
+        Ok(image) => image,
+        Err(error) => {
+            tracing::error!(name, %error, "an icon cannot be painted");
+            return None;
+        }
+    };
+    cx.default_global::<Painted>().0.insert((name, pixels), image.clone());
+    Some(image)
+}
+
+/// Where [`Assets`] finds a part of an icon.
+fn path(name: &str, pixels: u32, layer: Layer) -> SharedString {
+    let layer = match layer {
+        Layer::Ink => "ink",
+        Layer::Accent => "accent",
+        Layer::Shape | Layer::Colors => "shape",
+    };
+    format!("icons/{layer}/{pixels}/{name}.svg").into()
+}
+
+/// Everything that is drawn from a file. Besides the paths of [`path`] there is `icons/<name>.svg`, which the controls of
+/// others ask for: an icon in one color, for any size.
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
-        let filled = path.ends_with(".filled.svg");
-        let file = AllAssets.load(&path.replace(".filled.svg", ".svg"))?;
-        if !path.starts_with("icons/") {
-            return Ok(file);
-        }
-        // Lucide draws with lines of 2. Thinner ones go better with the rest.
-        Ok(file.map(|svg| match str::from_utf8(&svg) {
-            Ok(svg) => {
-                let mut svg = svg.replace(r#"stroke-width="2""#, r#"stroke-width="1.6""#);
-                if filled {
-                    svg = svg.replacen(r#"fill="none""#, r#"fill="currentColor""#, 1);
-                }
-                Cow::Owned(svg.into_bytes())
+        let Some(path) = path.strip_prefix("icons/").and_then(|path| path.strip_suffix(".svg")) else {
+            return Ok(None);
+        };
+        let parts: Vec<_> = path.split('/').collect();
+        let svg = match parts.as_slice() {
+            [layer, pixels, name] => {
+                let layer = match *layer {
+                    "ink" => Layer::Ink,
+                    "accent" => Layer::Accent,
+                    _ => Layer::Shape,
+                };
+                hub_icons::svg(name, pixels.parse()?, layer)
             }
-            Err(_) => svg,
-        }))
+            [name] => hub_icons::svg(name, 24, Layer::Shape),
+            _ => None,
+        };
+        Ok(svg.map(|svg| Cow::Owned(svg.into_bytes())))
     }
 
-    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
-        AllAssets.list(path)
+    fn list(&self, _: &str) -> gpui_kit::Result<Vec<SharedString>> {
+        Ok(hub_icons::names().map(|name| format!("icons/{name}.svg").into()).collect())
+    }
+}
+
+/// The app's own icon.
+#[derive(IntoElement)]
+struct Logo(Pixels);
+
+impl RenderOnce for Logo {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let pixels = (f32::from(self.0) * scale).round().max(1.) as u32;
+        let image = painted("homehub", pixels, cx).map(|image| img(image).size(px(pixels as f32 / scale)));
+        div().flex_none().size(self.0).children(image)
     }
 }
 
 /// The app's own icon.
 pub fn logo(size: Pixels) -> impl IntoElement {
-    use std::sync::{Arc, LazyLock};
+    Logo(size)
+}
 
-    use gpui_kit::{Image, ImageFormat, img};
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    static LOGO: LazyLock<Arc<Image>> =
-        LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("icon.svg").to_vec())));
-    img(LOGO.clone()).flex_none().size(size)
+    #[test]
+    fn everything_has_an_icon() {
+        for icon in Icon::ALL {
+            assert!(hub_icons::find(icon.name()).is_some(), "nobody has drawn {icon:?}");
+        }
+    }
 }

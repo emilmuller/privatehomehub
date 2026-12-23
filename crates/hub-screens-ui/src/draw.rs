@@ -121,7 +121,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                             .flex()
                             .items_center()
                             .gap(px(9.))
-                            .children(name.as_ref().map(|name| icon(name).size(px(17.)).text_color(tint)))
+                            .children(name.as_ref().map(|name| icon(name).size(px(16.)).text_color(tint)))
                             .child(
                                 div()
                                     .flex_1()
@@ -234,7 +234,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .children(name.map(|name| icon(name).size(px(18.)).text_color(tint)))
+                .children(name.map(|name| icon(name).size(px(16.)).text_color(tint)))
                 .child(div().flex_1().min_w_0().text_strong(&style).child(title.unwrap_or_default().to_owned()))
         });
         let content = div().flex().flex_col().w_full().gap(px(14.)).children(head).children(inside);

@@ -204,7 +204,7 @@ impl Render for Card {
             .rounded(px(13.))
             .bg(color.opacity(if style.dark { 0.26 } else { 0.16 }))
             .text_color(color)
-            .child(self.nudge.icon.size(px(21.)));
+            .child(self.nudge.icon.size(px(20.)));
         let card = div()
             .id("nudge")
             .role(Role::Alert)

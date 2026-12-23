@@ -614,7 +614,7 @@ impl Viewer {
                 cx.stop_propagation();
                 on_click(this, window, cx);
             }))
-            .child(icon.size(px(17.)).text_color(white()))
+            .child(icon.size(px(16.)).text_color(white()))
             .into_any_element()
     }
 
@@ -642,9 +642,9 @@ impl Viewer {
             .hover(|this| this.bg(faint(0.14)))
             .on_click(cx.listener(|this, _, _, cx| this.love(cx)))
             .child(if loved {
-                Icon::Loved.size(px(17.)).text_color(hsla(0.98, 0.9, 0.68, 1.))
+                Icon::Loved.size(px(16.)).text_color(hsla(0.98, 0.9, 0.68, 1.))
             } else {
-                Icon::Heart.size(px(17.)).text_color(white())
+                Icon::Heart.size(px(16.)).text_color(white())
             })
             .when(hearts > 0, |this| this.child(div().text_body(&style).text_color(white()).child(hearts.to_string())));
         let mac = style.platform == Platform::MacOs;
@@ -837,7 +837,7 @@ impl Viewer {
                                     .gap(px(8.))
                                     .pb(px(14.))
                                     .text_body(&style)
-                                    .child(Icon::Loved.size(px(15.)).text_color(hsla(0.98, 0.75, 0.62, 1.)))
+                                    .child(Icon::Loved.size(px(16.)).text_color(hsla(0.98, 0.75, 0.62, 1.)))
                                     .child(div().flex_1().child(lovers(&details.hearts, me.id))),
                             )
                         })

@@ -47,7 +47,7 @@ pub fn photo(
         .bg(c.subtle_hover)
         .children(layers.into_iter().rev().map(|(image, share)| filling(image, radius).opacity(share)))
         .when(has_failed, |this| {
-            this.flex().items_center().justify_center().child(Icon::Attach.size(px(26.)).text_color(c.text_tertiary))
+            this.flex().items_center().justify_center().child(Icon::Attach.size(px(24.)).text_color(c.text_tertiary))
         })
         .into_any_element()
 }

@@ -432,7 +432,7 @@ impl Mind {
                     vec![back.into_any_element()]
                 };
                 let why = if version.why.is_empty() { "Written" } else { &version.why };
-                let front = Icon::History.size(px(18.)).text_color(c.text_tertiary);
+                let front = Icon::History.size(px(16.)).text_color(c.text_tertiary);
                 row(front, why.to_owned(), capital(&ago(version.page.changed_at)), actions, index == 0, cx)
             });
             Card::new().flush().children(rows.collect::<Vec<_>>()).into_any_element()
@@ -561,7 +561,7 @@ fn nothing(icon: Icon, title: &'static str, text: &'static str, cx: &Context<Min
     let style = cx.style();
     let words = div().flex().flex_col().items_center().gap(px(6.)).py(px(28.)).px(px(24.)).text_center();
     let words = words
-        .child(icon.size(px(28.)).text_color(style.colors.accent_text).mb(px(6.)))
+        .child(icon.size(px(24.)).text_color(style.colors.accent_text).mb(px(6.)))
         .child(div().text_strong(&style).child(title))
         .child(div().max_w(px(460.)).text_body(&style).text_color(style.colors.text_secondary).child(text));
     Card::new().child(words).into_any_element()

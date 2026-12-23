@@ -340,7 +340,7 @@ impl CalendarEditor {
                     }
                     cx.notify();
                 }))
-                .child(icon.size(px(18.)).text_color(if picked { c.accent_text } else { c.text_secondary }))
+                .child(icon.size(px(16.)).text_color(if picked { c.accent_text } else { c.text_secondary }))
                 .child(div().text_strong(&style).child(*name))
                 .child(div().text_caption(&style).child(*about))
                 .into_any_element()

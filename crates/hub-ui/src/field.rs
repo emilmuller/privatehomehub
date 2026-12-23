@@ -116,7 +116,7 @@ impl RenderOnce for Field {
             .on_click(move |_, window, cx| state.update(cx, |state, cx| state.focus(window, cx)))
             .children(
                 self.icon
-                    .map(|icon| icon.size(px(15.)).text_color(if focused { c.accent_text } else { c.text_secondary })),
+                    .map(|icon| icon.size(px(16.)).text_color(if focused { c.accent_text } else { c.text_secondary })),
             )
             .child(div().flex().items_center().flex_1().min_w_0().h_full().child(input))
             .warm(&id, focused || failed, move |this, t| {

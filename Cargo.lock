@@ -365,7 +365,7 @@ dependencies = [
  "hyper",
  "js-sys",
  "percent-encoding",
- "reqwest 0.13.5",
+ "reqwest",
  "rustls",
  "send_wrapper",
  "serde",
@@ -4359,13 +4359,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55fdd445b22974572102383c9d6ece249fb9344f78f90094412903b1aa06f984"
 dependencies = [
- "anyhow",
  "gpui-fast",
- "log",
- "reqwest 0.12.28",
- "rust-embed",
- "wasm-bindgen",
- "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -5332,7 +5326,7 @@ dependencies = [
  "hub-web",
  "jiff 1.1.1",
  "jiff-sqlx",
- "reqwest 0.13.5",
+ "reqwest",
  "rmcp",
  "rquickjs",
  "schemars",
@@ -5355,7 +5349,7 @@ dependencies = [
  "axum",
  "eventsource-stream",
  "futures",
- "reqwest 0.13.5",
+ "reqwest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -5395,7 +5389,7 @@ dependencies = [
  "hub-vault",
  "hub-web",
  "jiff 1.1.1",
- "reqwest 0.13.5",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
@@ -5456,7 +5450,7 @@ dependencies = [
  "reqsign-aws-v4",
  "reqsign-core",
  "reqsign-crypto-rustcrypto",
- "reqwest 0.13.5",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",
@@ -5500,7 +5494,7 @@ dependencies = [
  "hub-protocol",
  "hub-web",
  "jiff 1.1.1",
- "reqwest 0.13.5",
+ "reqwest",
  "serde",
  "serde_json",
  "sqlx",
@@ -5576,7 +5570,7 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "mdns-sd",
- "reqwest 0.13.5",
+ "reqwest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -5749,10 +5743,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-icons"
+version = "0.1.0"
+dependencies = [
+ "resvg",
+]
+
+[[package]]
 name = "hub-internet"
 version = "0.1.0"
 dependencies = [
- "reqwest 0.13.5",
+ "reqwest",
  "tokio",
 ]
 
@@ -5875,7 +5876,7 @@ dependencies = [
  "aws-lc-rs",
  "data-encoding",
  "liblzma",
- "reqwest 0.13.5",
+ "reqwest",
  "sqlx",
  "tar",
  "tempfile",
@@ -5922,6 +5923,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "hub-home",
+ "hub-icons",
  "hub-protocol",
  "hub-web",
  "jiff 1.1.1",
@@ -5993,7 +5995,7 @@ dependencies = [
  "interprocess",
  "jiff 1.1.1",
  "mdns-sd",
- "reqwest 0.13.5",
+ "reqwest",
  "serde",
  "serde_json",
  "sqlx",
@@ -6020,7 +6022,7 @@ dependencies = [
  "hub-client",
  "hub-server",
  "jiff 1.1.1",
- "reqwest 0.13.5",
+ "reqwest",
  "serde_json",
  "tokio",
  "tracing",
@@ -6045,6 +6047,7 @@ name = "hub-ui"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "hub-icons",
  "image",
  "jiff 1.1.1",
  "raw-window-handle",
@@ -6079,7 +6082,7 @@ dependencies = [
  "futures",
  "image",
  "rayon",
- "reqwest 0.13.5",
+ "reqwest",
  "rten",
  "rten-tensor",
  "serde",
@@ -6153,7 +6156,6 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls",
- "rustls-native-certs",
  "tokio",
  "tokio-rustls",
  "tower-service",
@@ -8657,7 +8659,7 @@ dependencies = [
  "futures",
  "http",
  "opendal-core",
- "reqwest 0.13.5",
+ "reqwest",
  "serde",
 ]
 
@@ -10248,51 +10250,6 @@ dependencies = [
 
 [[package]]
 name = "reqwest"
-version = "0.12.28"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "encoding_rs",
- "futures-core",
- "futures-util",
- "h2",
- "http",
- "http-body",
- "http-body-util",
- "hyper",
- "hyper-rustls",
- "hyper-util",
- "js-sys",
- "log",
- "mime",
- "mime_guess",
- "percent-encoding",
- "pin-project-lite",
- "quinn",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "serde_urlencoded",
- "sync_wrapper",
- "tokio",
- "tokio-rustls",
- "tokio-util",
- "tower",
- "tower-http 0.6.11",
- "tower-service",
- "url",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wasm-streams 0.4.2",
- "web-sys",
-]
-
-[[package]]
-name = "reqwest"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
@@ -10329,7 +10286,7 @@ dependencies = [
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "wasm-streams 0.5.0",
+ "wasm-streams",
  "web-sys",
 ]
 
@@ -10619,43 +10576,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rust-embed"
-version = "8.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e98f580cf7a2863aeb6827800283f52cbe6fb3f3bb7c1843783f903c16dcb8ad"
-dependencies = [
- "rust-embed-impl",
- "rust-embed-utils",
- "walkdir",
-]
-
-[[package]]
-name = "rust-embed-impl"
-version = "8.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a93e2f69cf224a6c7df7509aa5ba4a23f56828ee41b040e92ac8762371eb9ba7"
-dependencies = [
- "mime_guess",
- "proc-macro2",
- "quote",
- "rust-embed-utils",
- "shellexpand",
- "syn 2.0.119",
- "walkdir",
-]
-
-[[package]]
-name = "rust-embed-utils"
-version = "8.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "915e33dccbe7deb2b8a342dc4c517503fe85e0230ddbae40a4fb0220493dad9b"
-dependencies = [
- "globset",
- "sha2 0.11.3",
- "walkdir",
-]
-
-[[package]]
 name = "rust-i18n"
 version = "4.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10777,7 +10697,6 @@ dependencies = [
  "aws-lc-rs",
  "log",
  "once_cell",
- "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",
@@ -11253,15 +11172,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
 dependencies = [
  "lazy_static",
-]
-
-[[package]]
-name = "shellexpand"
-version = "3.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32824fab5e16e6c4d86dc1ba84489390419a39f97699852b66480bb87d297ed8"
-dependencies = [
- "dirs 6.0.0",
 ]
 
 [[package]]
@@ -13122,19 +13032,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "wasm-streams"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15053d8d85c7eccdbefef60f06769760a563c7f0a9d6902a13d35c7800b0ad65"
-dependencies = [
- "futures-util",
- "js-sys",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
 ]
 
 [[package]]

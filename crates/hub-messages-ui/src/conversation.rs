@@ -420,7 +420,7 @@ impl Conversation {
                     .gap(px(7.))
                     .text_caption(&style)
                     .text_color(c.text_tertiary)
-                    .child(div().flex_none().pt(px(2.)).child(Icon::Lock.size(px(13.))))
+                    .child(div().flex_none().pt(px(2.)).child(Icon::Lock.size(px(12.))))
                     .child(div().min_w_0().child(secret)),
             )
             .into_any_element()
@@ -861,7 +861,7 @@ impl Conversation {
             }))
             .child(match is_saving {
                 true => progress_ring(("saving", number(file.id)), px(22.), cx).into_any_element(),
-                false => icon.size(px(22.)).into_any_element(),
+                false => icon.size(px(20.)).into_any_element(),
             })
             .child(
                 div()
@@ -1050,7 +1050,7 @@ impl Conversation {
                     .text_color(c.text_secondary)
                     .hover(|this| this.bg(c.subtle_hover))
                     .on_click(cx.listener(|this, _, window, cx| this.show_all_emoji(window, cx)))
-                    .child(Icon::Add.size(px(18.))),
+                    .child(Icon::Add.size(px(16.))),
             )
             .into_any_element();
 

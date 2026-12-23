@@ -4,7 +4,7 @@ use gpui_kit::{
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, div, point, px, rgb,
 };
 
-use crate::{ActiveStyle, Platform, Style, StyledText, frame::is_at_top};
+use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::is_at_top};
 
 /// Takes away the shadow that Windows puts around the whole of a window, also where nothing is drawn. For small ones that
 /// float on the screen and draw a shadow of their own.
@@ -305,7 +305,7 @@ fn fluent_button(
             Some(font) => {
                 this.font_family(font.clone()).text_size(px(10.)).font_weight(FontWeight::NORMAL).child(glyph)
             }
-            None => this.child(lucide(control, px(12.), color)),
+            None => this.child(glyph_of(control, px(12.), color)),
         })
 }
 
@@ -321,15 +321,15 @@ fn round_button(
         .bg(style.colors.control)
         .hover(|this| this.bg(style.colors.control_hover))
         .active(|this| this.bg(style.colors.control_pressed))
-        .child(lucide(control, px(14.), color))
+        .child(glyph_of(control, px(14.), color))
 }
 
-fn lucide(control: Control, size: Pixels, color: Hsla) -> impl IntoElement {
+fn glyph_of(control: Control, size: Pixels, color: Hsla) -> impl IntoElement {
     let name = match control {
         Control::Minimize => "minus",
-        Control::Maximize => "square",
-        Control::Restore => "copy",
-        Control::Close => "x",
+        Control::Maximize => "maximize",
+        Control::Restore => "window-restore",
+        Control::Close => "close",
     };
-    gpui_kit::svg().path(format!("icons/{name}.svg")).size(size).text_color(color)
+    Icon::Named(name).size(size).plain().text_color(color)
 }

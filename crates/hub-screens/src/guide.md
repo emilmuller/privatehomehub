@@ -12,9 +12,9 @@ function view(state) {
             ? list(open.map(i => ({
                 title: i.name, person: i.buyer, checked: false, check: act("tick", { id: i.id, done: true }),
                 press: dialog([field("name", "Name", { value: i.name })], act("rename", { id: i.id }), { title: "Change" }),
-                buttons: [button("Remove", act("remove", { id: i.id }), { icon: "trash" })],
+                buttons: [button("Remove", act("remove", { id: i.id }), { icon: "delete" })],
             })))
-            : empty("Nothing to buy", { icon: "shopping-basket", text: "Add what you need, and everybody sees it." }),
+            : empty("Nothing to buy", { icon: "basket", text: "Add what you need, and everybody sees it." }),
         done.length && list(done.map(i => ({ title: i.name, checked: true, check: act("tick", { id: i.id, done: false }) })), { title: "In the basket" }),
     ];
 }
@@ -62,7 +62,9 @@ function glance() {
 ## What a press does
 `act("name", { … }, { confirm: "Delete it for good?" })` runs an action. `dialog([fields], act(…), { title, button })` opens a form, for adding with many details and for changing. `set({ … })` changes the state. `screen("Name")` opens another screen. `ask("…")` hands a task to the AI, such as "Suggest three dinners with what is in the pantry".
 
-Colours: red, orange, yellow, green, teal, blue, purple, pink, gray. Icons: names from Lucide, such as "shopping-cart".
+Colours: red, orange, yellow, green, teal, blue, purple, pink, gray.
+
+Icons: home, messages, comment, assistant, calendar, photos, picture, album, files, folder, people, person, money, chores, basket, cart, settings, search-place, screen, info, success, warning, error, bell, lock, unlock, key, shield, star, pin, heart, idea, recent, bin, archive, phone, laptop, computer, devices, tablet, disk, server, chip, video, camera, tv, printer, router, headphones, microphone, battery, globe, link-place, sun, moon, weather, cloud, rain, storm, snow, wind, umbrella, temperature, fire, water, energy, plug, leaf, plant, flower, tree, christmas-tree, mountain, beach, tent, paw, bone, fish, bird, food, cooking, coffee, wine, beer, pizza, apple, carrot, egg, milk, bread, ice-cream, cookie, baby, school, backpack, bed, sofa, bath, laundry, fridge, door, cleaning, clothes, shoes, gift, cake, party, balloon, candle, smile, hand, health, medicine, doctor, vaccine, tooth, glasses, training, ball, trophy, game, puzzle, art, music, guitar, ticket, target, rocket, place, map, compass, car, bus, train, bike, plane, boat, fuel, suitcase, truck, road, flag, coins, bank, banknote, card, receipt, tag, percent, chart, growth, loss, pie, calculator, work, building, store, mail, mail-open, call-place, package, tools, paint-roller, alarm, hourglass, notes, book, newspaper, wish, robot, security-camera, vote, file. These are painted in full colour. For buttons there are also lines such as add, edit, delete, check, close, search, send, download, share, link, undo, refresh, copy, play.
 
 ## What makes a screen good
 - It does the one thing people come for right away: what matters is on top, adding something takes one field and one press. Rare things go into a dialog.
