@@ -134,7 +134,9 @@ impl Hub {
             databases.vault.clone(),
             live.clone(),
         )?;
-        let calendar_providers = hub_calendar::Providers::new(vec![Arc::new(weather.clone())]);
+        let screens = Screens::new(databases.home.clone(), databases.private_homes.clone());
+        let calendar_providers =
+            hub_calendar::Providers::new(vec![Arc::new(screens.clone()), Arc::new(weather.clone())]);
         // Only one, because each writes all of it.
         let safe = secrets.safe()?;
         let agents = Agents::new(hub_agent::Setup {
@@ -202,7 +204,7 @@ impl Hub {
             files: files.clone(),
             backups: backups.clone(),
             calendars: calendars.clone(),
-            screens: Screens::new(databases.home.clone(), databases.private_homes.clone()),
+            screens: screens.clone(),
             agents: agents.clone(),
             messages: messages.clone(),
             papers: papers.clone(),

@@ -102,7 +102,8 @@ flowchart LR
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
 | `hub-messages-ui` | The screens for chats between people. `rows` works out what stands where and draws nothing. |
-| `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos and files come from the crates they belong to. |
+| `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos and files come from the crates they belong to. Also puts diagrams and formulas into any text. |
+| `hub-figures` | Draws diagrams from Mermaid and formulas from LaTeX as SVG, without a browser and in the colours it is given. Knows nothing of the desktop, so that phones can use it. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
 | `hub-apps-ui` | The screen for connected apps |
 | `hub-desktop` | The desktop app |

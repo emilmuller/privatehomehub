@@ -26,6 +26,7 @@ where
     Router::new()
         .route("/calendars", get(calendars).post(add_calendar))
         .route("/calendars/{id}", put(change_calendar).delete(delete_calendar))
+        .route("/calendars/{id}/touch", post(touch))
         .route("/calendars/{id}/export", get(export))
         .route("/calendars/{id}/import", post(import).layer(DefaultBodyLimit::max(LARGEST_FILE)))
         .route("/calendar/bring", post(bring).layer(DefaultBodyLimit::max(LARGEST_FILE)))
@@ -109,6 +110,16 @@ async fn calendars(State(calendars): State<Calendars>, me: SignedIn) -> Result<J
 
 async fn providers(State(calendars): State<Calendars>, me: SignedIn) -> Json<Vec<ProviderAbout>> {
     Json(calendars.providers(viewer(&me)).await)
+}
+
+async fn touch(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(touch): Body<TouchProvided>,
+) -> Result<StatusCode> {
+    calendars.touch(viewer(&me), id, touch).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn add_calendar(

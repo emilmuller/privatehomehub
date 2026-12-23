@@ -14,13 +14,13 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Global,
-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role,
-    SharedString, Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, div, point, px, size,
+    AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Global, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, SharedString,
+    Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, div, point, px, size,
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Faces, Icon, Light, Picked, Style, StyledText, app_window_options, drag_area,
-    face_icon, forget_window, has_material, keep_on_top, menu_layer, open_menu, set_rail, set_strip, set_window_face,
+    ActiveStyle, Button, Faces, Icon, Light, Picked, Sign, Style, StyledText, app_window_options, drag_area, face_icon,
+    forget_window, has_material, keep_on_top, menu_layer, open_menu, set_corner, set_rail, set_strip, set_window_face,
     set_window_icon, show_window_menu, window_buttons, window_menu_button,
 };
 use serde::{Deserialize, Serialize};
@@ -37,32 +37,6 @@ const CLOSED: usize = 20;
 
 type Make = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
-
-/// The small picture of what a window or a tab shows: in the title, on the taskbar, and where windows are listed.
-#[derive(Clone, PartialEq)]
-pub enum Sign {
-    Icon(Icon),
-    /// A person or a group. The picture is that of the person.
-    Face {
-        name: SharedString,
-        person: Option<Uuid>,
-    },
-}
-
-impl From<Icon> for Sign {
-    fn from(icon: Icon) -> Self {
-        Self::Icon(icon)
-    }
-}
-
-impl Sign {
-    pub fn small(&self) -> AnyElement {
-        match self {
-            Self::Icon(icon) => icon.size(px(16.)).flex_none().into_any_element(),
-            Self::Face { name, person } => Avatar::new(name.clone()).of(*person).size(px(18.)).into_any_element(),
-        }
-    }
-}
 
 /// Something that a window or a tab can show.
 #[derive(Clone)]
@@ -960,8 +934,12 @@ impl HubWindow {
         let Tab { key, sign, .. } = self.shown();
         // Screens that the AI made have nothing in common but that.
         let whole = section_of(key);
-        let whole = if thing(whole, cx).is_some() { whole.to_owned() } else { key.to_string() };
+        let of_whole = thing(whole, cx).map(|whole| whole.sign);
+        let whole = if of_whole.is_some() { whole.to_owned() } else { key.to_string() };
         let now = (sign.clone(), SharedString::from(whole), window.scale_factor());
+        // Tabs have their own signs, so the corner of the window says what they all are.
+        let corner = of_whole.filter(|_| self.has_strip()).unwrap_or_else(|| now.0.clone());
+        set_corner(corner, window, cx);
         if self.signed.as_ref() == Some(&now) {
             return;
         }

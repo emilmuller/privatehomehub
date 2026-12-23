@@ -13,17 +13,19 @@ use std::{
 };
 
 use hub_client::{
-    Error,
+    Error, Session,
     protocol::{
         ChangeFile, Destination, File, FileKind, NewFolder, NewUpload, Problem, ProblemCode, Seen, Space, Tree,
         TreeItem,
     },
 };
 use jiff::Timestamp;
+use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
 use crate::{
-    disk::{Disk, Entry, Facts, Rel, Version, join},
+    disk::{Disk, Entry, Facts, Rel, Version, clear, join},
+    drive::{self, Place},
     engine::Remote,
     place::{Node, Print, Tag, is_litter},
 };
@@ -654,5 +656,37 @@ impl Remote for PretendHub {
             shelves.contents.insert(print, content);
             Ok(file)
         })
+    }
+}
+
+// The folder
+
+/// Shows a disk in memory to a [`crate::drive::Drive`].
+pub struct Pretend {
+    pub disk: Arc<PretendDisk>,
+    /// Where to say that somebody did something with the disk.
+    pub news: Arc<Mutex<Option<UnboundedSender<Option<String>>>>>,
+}
+
+pub struct Shown(Arc<PretendDisk>);
+
+impl drive::Show for Pretend {
+    type Shown = Shown;
+
+    fn show(&self, _: &Place, _: &Session, news: UnboundedSender<Option<String>>) -> io::Result<Shown> {
+        *lock(&self.news) = Some(news);
+        Ok(Shown(self.disk.clone()))
+    }
+
+    fn take_away(&self, _: &Place, shown: Shown) -> io::Result<bool> {
+        clear(&*shown.0, "")
+    }
+}
+
+impl drive::Shown for Shown {
+    type Disk = PretendDisk;
+
+    fn disk(&self) -> Arc<PretendDisk> {
+        self.0.clone()
     }
 }

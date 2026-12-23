@@ -37,7 +37,11 @@ impl From<PrivateHome> for Space {
 /// Who the AI works for. A chat between people is like an account of its own: it has its own books and its own private
 /// database, and what belongs to one of the people in it is out of reach.
 pub enum WorksFor {
-    Person(Uuid),
+    Person {
+        /// The account, which decides what is within reach.
+        user: Uuid,
+        person: Uuid,
+    },
     Chat(Arc<Chat>),
 }
 
@@ -104,7 +108,7 @@ impl Account {
     pub fn chat(&self) -> Option<&Arc<Chat>> {
         match &self.works_for {
             WorksFor::Chat(chat) => Some(chat),
-            WorksFor::Person(_) => None,
+            WorksFor::Person { .. } => None,
         }
     }
 

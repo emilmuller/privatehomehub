@@ -49,7 +49,7 @@ use crate::{
     place::{Tag, is_litter},
 };
 
-pub use root::{Mounted, Root};
+pub use root::Explorer;
 
 /// What Windows is asked to do with the content of a file, by the menu in Explorer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

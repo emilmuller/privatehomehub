@@ -179,7 +179,7 @@ impl Agents {
                 let books = Books::open(self.0.databases.open("chats", user).await?).await?;
                 let private = self.0.private_homes.open(user).await?;
                 let news = self.0.live.listen(user);
-                let person = WorksFor::Person(person);
+                let person = WorksFor::Person { user, person };
                 let account = Account::new(person, self.0.shared.clone(), books, private.into(), news);
                 account.resume().await?;
                 anyhow::Ok(account)

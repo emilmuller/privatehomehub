@@ -86,6 +86,8 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
         "How much electricity do we use?",
         "When is Leo's dentist appointment?",
         "What should we do this weekend?",
+        "The boiler hums. What should I check?",
+        "How is the monthly payment of our loan worked out?",
     ] {
         let id = ai.start(&NewConversation::default()).await?.id;
         ai.say(id, question).await?;
@@ -165,6 +167,8 @@ fn decide(messages: &[Value]) -> Say {
             () if about("birthday") => "Planning a birthday",
             () if about("packing") => "Packing for the cabin",
             () if about("electricity") => "Our electricity",
+            () if about("boiler") => "The boiler that hums",
+            () if about("loan") => "What the loan costs",
             () if about("photos") => "Photos of us",
             () if about("dentist") => "Leo's dentist appointment",
             () if about("keep an eye") => "Things to keep an eye on",
@@ -195,6 +199,12 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("folder") {
         return folder(turn);
+    }
+    if about("boiler") {
+        return Say { text: BOILER, ..Say::default() };
+    }
+    if about("loan") {
+        return Say { text: LOAN, ..Say::default() };
     }
     if about("weekend") {
         return weekend(turn);
@@ -467,9 +477,41 @@ const HELLO: &str = "Hello! I'm only **pretending** to be an AI, so that you can
     - *How much electricity do we use?*, for a chart\n\
     - *When is Leo's dentist appointment?*, for an event you can change right here\n\
     - *What should we do this weekend?*, for a plan with choices\n\
+    - *The boiler hums. What should I check?*, for a diagram\n\
+    - *How is the payment of our loan worked out?*, for formulas\n\
     - *Show me some photos*, for photos\n\
     - *Plan Leo's birthday*, and I'll ask you a question\n\
     - *Share my secret*, and I'll need your permission";
+
+const BOILER: &str = r#"Mostly it is air in the pipes or too little pressure. Go through it in this order:
+
+```mermaid
+flowchart TD
+    A[The boiler hums] --> B{Is the pressure<br/>under 1 bar?}
+    B -->|Yes| C[Fill it up to 1.5 bar]
+    B -->|No| D[Let the air out of the radiators]
+    C --> E{Does it still hum?}
+    D --> E
+    E -->|No| F([Done])
+    E -->|Yes| G[Call the plumber]
+```
+
+If you smell gas, leave the house first and call from outside."#;
+
+const LOAN: &str = r#"The bank uses a fixed payment, so you pay the same every month while the part that is interest shrinks. With the loan \(L\), the monthly rate \(r\) and \(n\) months it is
+
+$$M = L \cdot \frac{r(1+r)^n}{(1+r)^n - 1}$$
+
+For 3 000 000 kr at 5.1 % a year over 25 years, \(r = \frac{0.051}{12} = 0.00425\) and \(n = 25 \times 12 = 300\):
+
+\[
+\begin{aligned}
+M &= 3\,000\,000 \cdot \frac{0.00425 \cdot 1.00425^{300}}{1.00425^{300} - 1} \\
+  &\approx 17\,713 \text{ kr}
+\end{aligned}
+\]
+
+One more thing: a fee of $5 and another of $10 are not formulas."#;
 
 const WEEKEND: &str = "It's just before Christmas, and everybody is at home. The light is lovely until about three, \
     so I would go outside on Saturday and bake on Sunday. This is what you have already, and what I would add:";

@@ -23,7 +23,7 @@ use hub_client::protocol::ai::{
     AiEvent, Answer, Call, Computer, Conversation, ConversationKind, ConversationState, WaitsFor,
 };
 use hub_client::protocol::ai::{Content, NewConversation, NewMessage};
-use hub_elements_ui::{Live, Program, Room};
+use hub_elements_ui::{Live, Program, Room, ready, with_figures};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, paper};
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -348,7 +348,7 @@ impl Transcript {
             if let Row::Answer { number, text, .. } = row
                 && let Some(state) = self.texts.get(number)
             {
-                state.update(cx, |state, cx| state.set_text(text, cx));
+                state.update(cx, |state, cx| state.set_text(&ready(text), cx));
             }
         }
         if is_live {
@@ -532,8 +532,9 @@ impl Transcript {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let style = cx.style();
-        let state = self.texts.entry(number).or_insert_with(|| cx.new(|cx| TextViewState::markdown(&text, cx))).clone();
-        let words = TextView::new(&state)
+        let state =
+            self.texts.entry(number).or_insert_with(|| cx.new(|cx| TextViewState::markdown(&ready(&text), cx))).clone();
+        let words = with_figures(TextView::new(&state))
             .selectable(true)
             .stream_fade(is_writing)
             .style(look::markdown(&style, cx))

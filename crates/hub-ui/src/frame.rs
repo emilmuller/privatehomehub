@@ -14,7 +14,7 @@ use gpui_kit::{
     size,
 };
 
-use crate::{ActiveStyle, Icon, Platform, StyledText, logo, window::window_buttons};
+use crate::{ActiveStyle, Icon, Platform, Sign, StyledText, logo, window::window_buttons};
 
 /// What a window has around its page.
 #[derive(Default, Clone, Copy)]
@@ -28,6 +28,17 @@ struct Around {
 
 #[derive(Default)]
 struct Windows(HashMap<WindowId, Around>);
+
+/// What the windows show, for their corners.
+#[derive(Default)]
+struct Corners(HashMap<WindowId, Sign>);
+
+impl Global for Corners {}
+
+/// Puts a sign on the button in the corner of a window, instead of the one of the app.
+pub fn set_corner(sign: Sign, window: &Window, cx: &mut App) {
+    cx.default_global::<Corners>().0.insert(window.window_handle().window_id(), sign);
+}
 
 impl Global for Windows {}
 
@@ -53,6 +64,7 @@ pub fn set_rail(width: Pixels, window: &Window, cx: &mut App) {
 /// Forgets a window that is closed.
 pub fn forget_window(window: WindowId, cx: &mut App) {
     cx.default_global::<Windows>().0.remove(&window);
+    cx.default_global::<Corners>().0.remove(&window);
 }
 
 /// What the button in the corner of the windows does. The app sets it.
@@ -68,6 +80,7 @@ pub fn show_window_menu(window: &Window, cx: &mut App) {
 /// The button with the menu of the app, for the corner of a window that has one.
 pub fn window_menu_button(window: &Window, cx: &App) -> Option<AnyElement> {
     let menu = cx.try_global::<WindowMenu>().filter(|_| around(window, cx).has_menu)?.0;
+    let corner = cx.try_global::<Corners>().and_then(|corners| corners.0.get(&window.window_handle().window_id()));
     let style = cx.style();
     let c = &style.colors;
     let button = div()
@@ -84,7 +97,10 @@ pub fn window_menu_button(window: &Window, cx: &App) -> Option<AnyElement> {
         .hover(|this| this.bg(c.subtle_hover))
         .active(|this| this.bg(c.subtle_pressed))
         .on_click(move |event, window, cx| menu(event.position() + point(px(-12.), px(16.)), window, cx))
-        .child(logo(px(20.)));
+        .child(match corner {
+            Some(sign) => sign.size(px(20.)),
+            None => logo(px(20.)).into_any_element(),
+        });
     Some(button.into_any_element())
 }
 
