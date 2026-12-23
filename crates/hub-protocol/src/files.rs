@@ -202,6 +202,15 @@ pub struct NewTag {
     pub face: Option<Face>,
 }
 
+/// Whether somebody is recognised in new photos. Nobody is until somebody says yes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FaceChoice {
+    pub person: Uuid,
+    pub recognised: bool,
+    /// Whether whoever asks can change it: everybody for themselves, and the owner for those without an account.
+    pub may_decide: bool,
+}
+
 /// Where a face is, as shares of the photo's width and height between 0 and 1.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Face {

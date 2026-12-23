@@ -21,6 +21,10 @@ pub enum FilesError {
     #[error(transparent)]
     Vision(#[from] hub_vision::VisionError),
     #[error(transparent)]
+    Vault(#[from] hub_vault::VaultError),
+    #[error(transparent)]
+    Crashed(#[from] tokio::task::JoinError),
+    #[error(transparent)]
     Picture(#[from] image::ImageError),
 }
 

@@ -4,7 +4,7 @@ use std::{collections::HashSet, path::PathBuf, time::Duration};
 
 use futures::TryStreamExt;
 use hub_protocol::{Found, Space};
-use hub_vision::{Kind, Vector, Vision};
+use hub_vision::{Faces, Kind, Vector, Vision};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
@@ -18,14 +18,15 @@ const MOST: usize = 200;
 /// The model that looks at pictures. It is only downloaded once there is a picture.
 pub(crate) struct Eyes {
     /// `None` if the hub should not look at pictures.
-    folder: Option<PathBuf>,
+    pub folder: Option<PathBuf>,
     kind: &'static Kind,
     vision: OnceCell<Vision>,
+    pub faces: OnceCell<Faces>,
 }
 
 impl Eyes {
     pub fn new(folder: Option<PathBuf>) -> Self {
-        Self { folder, kind: Kind::for_this_computer(), vision: OnceCell::new() }
+        Self { folder, kind: Kind::for_this_computer(), vision: OnceCell::new(), faces: OnceCell::new() }
     }
 
     /// Somebody opens the photos, and may search them next.

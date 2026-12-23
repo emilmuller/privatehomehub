@@ -179,12 +179,27 @@ impl Files {
         .bind(viewer.user)
         .fetch_one(&self.0.pool)
         .await?;
+        sqlx::query("delete from not_them where item = $1 and person = $2")
+            .bind(item)
+            .bind(tag.person)
+            .execute(&self.0.pool)
+            .await?;
+        self.0.new_faces.notify_one();
         Ok(row.show())
     }
 
+    /// Also the answer to a wrong guess, which is not made again.
     pub async fn remove_tag(&self, viewer: &Viewer, item: Uuid, tag: Uuid) -> Result<()> {
         self.item(viewer, item).await?;
-        sqlx::query("delete from tags where id = $1 and item = $2").bind(tag).bind(item).execute(&self.0.pool).await?;
+        sqlx::query(
+            "with gone as (delete from tags where id = $1 and item = $2 returning item, person, home)
+             insert into not_them (item, person) select item, person from gone where home is null
+             on conflict do nothing",
+        )
+        .bind(tag)
+        .bind(item)
+        .execute(&self.0.pool)
+        .await?;
         Ok(())
     }
 

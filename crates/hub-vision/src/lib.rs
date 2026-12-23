@@ -4,6 +4,7 @@
 //! the closer the two lists are. That is all it takes to find photos of anything in any language, without anyone
 //! having to tag them. Nothing leaves the hub: only the model is downloaded, once.
 
+mod faces;
 mod model;
 mod tokenizer;
 mod vector;
@@ -21,6 +22,7 @@ use image::{DynamicImage, imageops::FilterType};
 use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 use tokio::io::AsyncWriteExt;
 
+pub use faces::{Faces, Seen};
 use model::{ImageTower, TextTower};
 pub use vector::Vector;
 use weights::Weights;
@@ -35,6 +37,8 @@ pub enum VisionError {
     Download(#[from] reqwest::Error),
     #[error("{0} is damaged or not what it should be")]
     Damaged(&'static str),
+    #[error("the model for faces cannot be used: {0}")]
+    Faces(String),
     #[error("the model crashed")]
     Crashed(#[from] tokio::task::JoinError),
 }

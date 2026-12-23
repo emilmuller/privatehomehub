@@ -12,7 +12,9 @@ data-encoding.workspace = true
 futures.workspace = true
 image.workspace = true
 rayon = "1.12"
-reqwest = { workspace = true, features = ["stream"] }
+reqwest = { workspace = true, features = ["rustls", "stream", "system-proxy"] }
+rten.workspace = true
+rten-tensor.workspace = true
 sysinfo = { workspace = true, features = ["system"] }
 thiserror.workspace = true
 tokio.workspace = true

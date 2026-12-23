@@ -9,7 +9,8 @@ use futures::StreamExt;
 use hub_client::{
     Session,
     protocol::{
-        ChangeFile, Changed, Destination, Face, FileKind, NewAlbum, NewFolder, NewTag, PreviewSize, ProblemCode, Space,
+        ChangeFile, Changed, Destination, Face, FaceChoice, FileKind, NewAlbum, NewFolder, NewTag, Person, PreviewSize,
+        ProblemCode, Space,
     },
 };
 
@@ -307,6 +308,83 @@ async fn finding_photos_by_what_they_show() {
         );
     }
     assert!(ids(&anna, "a birthday cake").await.is_empty());
+    hub.running.stop().await.unwrap();
+}
+
+/// Nobody is recognised who did not say so, and nothing is left when they change their mind.
+#[tokio::test]
+#[ignore = "needs HUB_TEST_VISION, a folder with the models, and in `photos` those of the test in hub-vision"]
+async fn recognising_those_who_want_it() {
+    let photos = std::path::PathBuf::from(std::env::var_os("HUB_TEST_VISION").unwrap()).join("photos");
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let people = emil.people().await.unwrap();
+    let annas_person = people.iter().find(|it| it.person.name == "Anna").unwrap().person.clone();
+    let child = emil.add_person("Leo").await.unwrap();
+    let upload = async |name: &str, space| {
+        let photo = anna.upload(&photos.join(name), space, None, |_| ()).await.unwrap().id;
+        while !anna.file(photo).await.unwrap().has_preview {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        photo
+    };
+    let first = upload("obama.jpg", Space::Household).await;
+    let second = upload("obama2.jpg", Space::Household).await;
+    let group = upload("t1.jpg", Space::Household).await;
+    let secret = upload("biden.jpg", Space::Private).await;
+    assert_eq!(anna.faces(group).await.unwrap().len(), 6);
+    assert!(emil.faces(secret).await.is_err());
+
+    // Everybody decides for themselves, and the owner for a child.
+    assert_eq!(refusal(emil.recognise(annas_person.id, true).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(anna.recognise(child.id, true).await.unwrap_err()), ProblemCode::NotAllowed);
+    let choice = |all: Vec<FaceChoice>, id| all.into_iter().find(|it| it.person == id).unwrap();
+    let before = choice(anna.face_choices().await.unwrap(), annas_person.id);
+    assert_eq!((before.recognised, before.may_decide), (false, true));
+
+    let tag = |person: &Person, face| NewTag { person: person.id, home: None, name: person.name.clone(), face };
+    let guesses = async |photo| {
+        let tags = anna.tags(photo).await.unwrap().into_iter().filter(|tag| !tag.confirmed);
+        tags.map(|tag| tag.tag.person).collect::<Vec<_>>()
+    };
+    let settled = || tokio::time::sleep(Duration::from_secs(4));
+    // Without a yes, a tag teaches nothing.
+    anna.add_tag(first, &tag(&annas_person, None)).await.unwrap();
+    settled().await;
+    assert!(guesses(second).await.is_empty());
+
+    anna.recognise(annas_person.id, true).await.unwrap();
+    settled().await;
+    assert_eq!(guesses(second).await, [annas_person.id]);
+    assert!(guesses(group).await.is_empty() && guesses(secret).await.is_empty());
+    // It found out where the face is that somebody only gave a name.
+    assert!(anna.tags(first).await.unwrap()[0].tag.face.is_some());
+
+    // Private photos only teach about private ones.
+    emil.recognise(child.id, true).await.unwrap();
+    let face = anna.faces(secret).await.unwrap()[0];
+    anna.add_tag(secret, &tag(&child, Some(face))).await.unwrap();
+    let shared = upload("biden.jpg", Space::Household).await;
+    settled().await;
+    assert!(guesses(shared).await.is_empty());
+
+    // A wrong guess is not made again.
+    let wrong = anna.tags(second).await.unwrap()[0].id;
+    anna.remove_tag(second, wrong).await.unwrap();
+    anna.add_tag(shared, &tag(&child, None)).await.unwrap();
+    settled().await;
+    assert!(guesses(second).await.is_empty());
+
+    let third = upload("obama3.jpg", Space::Household).await;
+    settled().await;
+    assert_eq!(guesses(third).await, [annas_person.id]);
+    anna.recognise(annas_person.id, false).await.unwrap();
+    assert!(guesses(third).await.is_empty());
+    let last = upload("obama_partial_face.jpg", Space::Household).await;
+    settled().await;
+    assert!(guesses(last).await.is_empty());
+    // What people said themselves stays.
+    assert_eq!(anna.tags(first).await.unwrap().len(), 1);
     hub.running.stop().await.unwrap();
 }
 
