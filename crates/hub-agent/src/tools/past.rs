@@ -103,7 +103,7 @@ impl Job for ReadConversation {
             let text = match &entry.body {
                 Body::Person { content, .. } => format!("Person: {}", text_of(content)),
                 Body::Notice { text, .. } => format!("Hub: {text}"),
-                Body::Ai { reply } => {
+                Body::Ai { reply, .. } => {
                     let calls = reply.calls().map(|call| format!("\n[{}]", title(&call.name, &call.input)));
                     format!("You: {}{}", reply.text(), calls.collect::<String>())
                 }

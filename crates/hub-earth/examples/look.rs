@@ -33,10 +33,17 @@ fn main() -> Result<()> {
     };
     let shot = Shot { size: (size.0.parse()?, size.1.parse()?), moment: moment.parse()?, camera, life: 40. };
     let started = Instant::now();
-    let mut earth = Earth::new(shot.moment)?;
+    let mut earth = Earth::new(shot.moment, None)?;
     let ready = started.elapsed();
     let Picture { size: (width, height), bytes, stride } = earth.draw(&shot)?;
-    println!("ready after {ready:?}, drawn after {:?}", started.elapsed() - ready);
+    let first = started.elapsed() - ready;
+    let mut fastest = first;
+    for _ in 0..6 {
+        let started = Instant::now();
+        earth.draw(&shot)?;
+        fastest = fastest.min(started.elapsed());
+    }
+    println!("ready after {ready:.0?}, the first picture after {first:.0?}, and later ones after {fastest:.1?}");
     RgbaImage::from_fn(width, height, |x, y| {
         let at = (y * stride + x * 4) as usize;
         Rgba([bytes[at + 2], bytes[at + 1], bytes[at], 255])

@@ -176,6 +176,8 @@ pub struct Portrait {
     note: Option<SharedString>,
     locked: bool,
     busy: bool,
+    /// What a click opened is still there.
+    open: bool,
     on_click: OnClick,
     on_remove: Option<OnClick>,
 }
@@ -196,13 +198,10 @@ impl Portrait {
         Self::with(id, Who::Person(name.into(), call.into()), on_click)
     }
 
-    /// An empty place for whoever is not here yet.
-    pub fn empty(
-        id: impl Into<ElementId>,
-        label: impl Into<SharedString>,
-        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        Self::with(id, Who::Somebody(label.into()), on_click)
+    /// An empty place for whoever is not here yet, for a [`flyout`](crate::flyout) that asks who it is, or
+    /// [`on_click`](Self::on_click).
+    pub fn empty(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self::with(id, Who::Somebody(label.into()), |_, _, _| ())
     }
 
     fn with(
@@ -211,7 +210,22 @@ impl Portrait {
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         let on_click = Rc::new(on_click);
-        Self { id: id.into(), who, person: None, note: None, locked: false, busy: false, on_click, on_remove: None }
+        Self {
+            id: id.into(),
+            who,
+            person: None,
+            note: None,
+            locked: false,
+            busy: false,
+            open: false,
+            on_click,
+            on_remove: None,
+        }
+    }
+
+    pub fn on_click(mut self, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Rc::new(on_click);
+        self
     }
 
     /// Whose picture it is, see [`Avatar::of`].
@@ -244,6 +258,17 @@ impl Portrait {
     }
 }
 
+impl Selectable for Portrait {
+    fn selected(mut self, selected: bool) -> Self {
+        self.open = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.open
+    }
+}
+
 impl RenderOnce for Portrait {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         const FACE: Pixels = px(76.);
@@ -253,7 +278,7 @@ impl RenderOnce for Portrait {
         let radius = style.metrics.card_radius;
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let hovered = hovered(&self.id, window, cx);
-        let lit = *hovered.read(cx) || self.busy;
+        let lit = *hovered.read(cx) || self.busy || self.open;
         let removes = self.on_remove.is_some();
         let on_click = self.on_remove.unwrap_or(self.on_click);
 
