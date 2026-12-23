@@ -1,12 +1,16 @@
+use std::{collections::HashSet, sync::Arc};
+
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, ExternalPaths, Hsla, Pixels, Window, div, px, relative};
 use hub_app::{Loaded, go_to, keep, words};
 use hub_client::protocol::sources::{SOURCES, Source};
+use hub_files_ui::show_only;
 use hub_import::{GUIDES, Guide, Outcome, Progress, State};
 use hub_ui::{
     ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, motion::Rise, page, paper, progress_ring, row,
     smooth,
 };
+use uuid::Uuid;
 
 use crate::{
     BRING, connect, found, guide,
@@ -164,12 +168,17 @@ impl Bring {
             .into_any_element()
     }
 
-    fn done(&self, outcome: &Outcome, cx: &Context<Self>) -> AnyElement {
+    fn done(&self, outcome: &Outcome, photos: &Arc<HashSet<Uuid>>, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let mut places = Vec::new();
+        if outcome.photos > 0 {
+            let photos = photos.clone();
+            let open = Button::new("photos", "See your photos").primary();
+            // The newest ones may be others.
+            places.push(open.on_click(move |_, _, cx| show_only("What you brought along", photos.clone(), cx)));
+        }
         for (has, name, section) in [
-            (outcome.photos > 0, "See your photos", "photos"),
             (outcome.events > 0, "See your calendar", "calendar"),
             (outcome.messages > 0, "See your chats", "messages"),
         ] {
@@ -251,7 +260,7 @@ impl Render for Bring {
             }
             Now::Found { found, choices, albums } => (found::show(found, choices, *albums, &self.importer, cx), false),
             Now::Going(progress) => (self.going(progress, cx), false),
-            Now::Done(outcome) => (self.done(outcome, cx), false),
+            Now::Done { outcome, photos } => (self.done(outcome, photos, cx), false),
             Now::Lost(paths) => {
                 let names: Vec<_> = paths.iter().take(3).map(|path| path.display().to_string()).collect();
                 let forget = self.importer.clone();

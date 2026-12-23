@@ -13,8 +13,8 @@ use gpui_kit::{
     white,
 };
 use hub_app::{
-    Account, BRING, DraggedFiles, Loaded, Section, can_undo, failure, go_to, gone, keep_in, on_change, online, show,
-    words,
+    Account, BRING, DraggedFiles, Loaded, Section, can_undo, failure, go_to, go_to_and, gone, keep_in, on_change,
+    online, show, words,
 };
 use hub_client::{
     Error, Session,
@@ -56,6 +56,14 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
 .size(1180., 780.)
 .things(viewer::thing);
 
+/// Opens the photos, but only some of them, with a name for what they are.
+pub fn show_only(name: &'static str, photos: Arc<HashSet<Uuid>>, cx: &mut App) {
+    let show = move |window: &mut Window, cx: &mut App| {
+        keep_in(window, cx, Photos::new).update(cx, |page, cx| page.go(Showing::Only(name.into(), photos), window, cx));
+    };
+    go_to_and(PHOTOS.id, show, cx);
+}
+
 const EDGE: f32 = 16.;
 /// Room for the years on the right.
 const RAIL: f32 = 56.;
@@ -73,6 +81,8 @@ enum Showing {
     /// From some years ago, around this day.
     Memory(i16),
     Found(SharedString),
+    /// The ones that another part of the app wants to show, and what it calls them.
+    Only(SharedString, Arc<HashSet<Uuid>>),
     /// Screenshots or papers.
     Apart(PhotoSort),
     /// What the hub did to keep all of this in order.
@@ -270,6 +280,9 @@ impl Photos {
             Showing::Memory(year) => {
                 let today = jiff::ZonedDateTime::now().date();
                 self.shown = Some(Arc::new(around(&wall, today, year).to_vec()));
+            }
+            Showing::Only(_, ids) => {
+                self.shown = Some(Arc::new(wall.iter().filter(|photo| ids.contains(&photo.id)).cloned().collect()));
             }
             Showing::Album(album) => self.fetch(cx, async move |session: Session| {
                 let mut files: Vec<File> = Vec::new();
@@ -786,6 +799,19 @@ impl Photos {
                 (format!("“{text}”").into(), rest.into())
             }
             Showing::Found(text) => (format!("“{text}”").into(), count),
+            Showing::Only(name, ids) => {
+                let shown = self.shown.as_ref().map_or(0, |shown| shown.len());
+                let count = match ids.len().saturating_sub(shown) {
+                    0 => count,
+                    // Only the best of several is on the wall, and no screenshots or papers.
+                    others => format!(
+                        "{count}. {} not shown here, such as screenshots",
+                        words::many(others, "more is", "more are")
+                    )
+                    .into(),
+                };
+                (name.clone(), count)
+            }
         }
     }
 

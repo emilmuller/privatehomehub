@@ -42,6 +42,7 @@ async fn bring(session: &Session, folder: &Path, paths: &[&PathBuf], choices: Ch
     assert_eq!(found.things.unreadable, []);
     let import = Import::new(session.clone(), found, choices, folder).unwrap();
     let outcome = import.run().await.unwrap();
+    assert_eq!(import.photos().len(), outcome.photos);
     assert!(unfinished(folder).is_none());
     outcome
 }

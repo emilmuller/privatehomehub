@@ -6,7 +6,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -104,6 +104,7 @@ pub struct Import {
     choices: Choices,
     journal: Arc<Journal>,
     progress: watch::Sender<Progress>,
+    photos: Mutex<HashSet<Uuid>>,
 }
 
 /// Does something again while the hub is out of reach.
@@ -141,12 +142,24 @@ impl Import {
             },
             ..Progress::default()
         };
-        Ok(Self { session, found: Arc::new(found), choices, journal, progress: watch::Sender::new(start) })
+        Ok(Self {
+            session,
+            found: Arc::new(found),
+            choices,
+            journal,
+            progress: watch::Sender::new(start),
+            photos: Mutex::default(),
+        })
     }
 
     /// How far it is, now and whenever that changes.
     pub fn progress(&self) -> watch::Receiver<Progress> {
         self.progress.subscribe()
+    }
+
+    /// The photos and videos that are here now, whether they came just now or before.
+    pub fn photos(&self) -> HashSet<Uuid> {
+        self.photos.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     fn tell(&self, change: impl FnOnce(&mut Progress)) {
@@ -302,11 +315,8 @@ impl Import {
         let mut parts = vec![entries[photo.file].key.as_str(), photo.name.as_str(), history.as_str()];
         parts.extend(photo.parts.iter().map(|part| entries[*part].key.as_str()));
         let key = short(&parts);
-        if self.journal.is_done(&key) {
-            self.tell(|progress| {
-                progress.photos.done += 1;
-                progress.outcome.photos += 1;
-            });
+        if let Some(file) = self.journal.came(&key) {
+            self.count(Some(file));
             return Ok(());
         }
         self.tell(|progress| progress.now.clone_from(&photo.name));
@@ -321,8 +331,19 @@ impl Import {
                 is_whole &= self.note(name, brought)?.is_some();
             }
         }
-        if is_whole {
-            self.journal.set_done(&key);
+        if let Some(file) = brought
+            && is_whole
+        {
+            self.journal.set_came(&key, file);
+        }
+        self.count(brought);
+        Ok(())
+    }
+
+    /// One more photo is through: it is here, somebody has deleted it here, or it did not work.
+    fn count(&self, brought: Option<Option<Uuid>>) {
+        if let Some(Some(file)) = brought {
+            self.photos.lock().unwrap_or_else(PoisonError::into_inner).insert(file);
         }
         self.tell(|progress| {
             progress.photos.done += 1;
@@ -332,7 +353,6 @@ impl Import {
                 None => {}
             }
         });
-        Ok(())
     }
 
     /// Brings one file, unless it is there already. `None` if somebody deleted it here.

@@ -6583,6 +6583,7 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-files-ui",
  "hub-import",
  "hub-ui",
  "jiff 1.1.1",
