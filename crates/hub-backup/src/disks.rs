@@ -1,13 +1,25 @@
 //! The disks of the computer, for an owner who does not know what a path is.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use hub_protocol::Disk;
 use sysinfo::Disks;
 
+use crate::settings::mark;
+
 const FOLDER: &str = "Private Home Hub backup";
 /// Smaller ones belong to the computer itself, such as the one it starts from.
 const SMALLEST: u64 = 4_000_000_000;
+
+/// Where in `folder` a backup goes: into a folder of its own, so that it never mixes with what is there already.
+pub fn own_folder(folder: &Path) -> PathBuf {
+    let is_empty = || std::fs::read_dir(folder).is_ok_and(|mut inside| inside.next().is_none());
+    if folder.ends_with(FOLDER) || mark(folder).is_some() || is_empty() {
+        folder.to_owned()
+    } else {
+        folder.join(FOLDER)
+    }
+}
 
 /// Where the disk that holds `path` begins.
 fn disk_of<'a>(all: &'a Disks, path: &Path) -> Option<&'a Path> {
@@ -67,6 +79,16 @@ fn is_part_of_the_system(place: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_backup_never_mixes_with_other_files() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(super::own_folder(folder.path()), folder.path());
+        std::fs::write(folder.path().join("taxes.pdf"), "").unwrap();
+        let own = folder.path().join(super::FOLDER);
+        assert_eq!(super::own_folder(folder.path()), own);
+        assert_eq!(super::own_folder(&own), own);
+    }
+
     #[test]
     fn the_disk_of_the_hub_is_known() {
         let here = std::env::current_dir().unwrap();

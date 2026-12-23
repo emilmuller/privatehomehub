@@ -124,8 +124,9 @@ impl Backups {
     /// Adds a place after making sure that it works and does not hold the backup of another hub.
     pub async fn add(&self, new: NewBackup) -> anyhow::Result<Backup> {
         let mut target = Target::new(clean_name(&new.name)?, new.place);
-        if let PlaceConfig::Folder(folder) = &target.place {
+        if let PlaceConfig::Folder(folder) = &mut target.place {
             ensure!(folder.path.is_absolute(), "Please give the whole path of the folder");
+            folder.path = disks::own_folder(&folder.path);
             ensure!(!folder.path.starts_with(&self.0.data), "That is the disk folder the hub itself uses");
             // A place that already holds this hub's backup keeps being the same place.
             tokio::fs::create_dir_all(&folder.path).await.context("The hub may not write there")?;

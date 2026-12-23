@@ -4,7 +4,7 @@ use std::{collections::HashSet, path::PathBuf, time::Duration};
 
 use futures::TryStreamExt;
 use hub_protocol::{Found, Space};
-use hub_vision::{SIGLIP2_BASE, Vector, Vision};
+use hub_vision::{Kind, Vector, Vision};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
@@ -19,12 +19,24 @@ const MOST: usize = 200;
 pub(crate) struct Eyes {
     /// `None` if the hub should not look at pictures.
     folder: Option<PathBuf>,
+    kind: &'static Kind,
     vision: OnceCell<Vision>,
 }
 
 impl Eyes {
     pub fn new(folder: Option<PathBuf>) -> Self {
-        Self { folder, vision: OnceCell::new() }
+        Self { folder, kind: Kind::for_this_computer(), vision: OnceCell::new() }
+    }
+
+    /// Somebody opens the photos, and may search them next.
+    pub fn wake(&self) {
+        if let Some(vision) = self.vision.get().cloned() {
+            tokio::spawn(async move {
+                if let Err(error) = vision.expect_text().await {
+                    tracing::warn!("The model for searching photos cannot be loaded: {error}");
+                }
+            });
+        }
     }
 
     pub fn rest(&self) {
@@ -47,12 +59,23 @@ impl Files {
                    and not exists (select from meanings m where m.source = p.source and m.model = $1)
                  order by b.added_at desc limit 1",
             )
-            .bind(SIGLIP2_BASE.name)
+            .bind(self.0.eyes.kind.name)
             .bind(&failed)
             .fetch_optional(&self.0.pool)
             .await?;
-            let Some((source, preview, audience)) = next else { return Ok(()) };
-            let vision = self.0.eyes.vision.get_or_try_init(|| Vision::open(&SIGLIP2_BASE, folder)).await?;
+            let open = || self.0.eyes.vision.get_or_try_init(|| Vision::open(self.0.eyes.kind, folder));
+            let Some((source, preview, audience)) = next else {
+                // After a start there may be nothing new to see, but still something to search.
+                let any: bool = sqlx::query_scalar("select exists (select from meanings where model = $1)")
+                    .bind(self.0.eyes.kind.name)
+                    .fetch_one(&self.0.pool)
+                    .await?;
+                if any {
+                    open().await?;
+                }
+                return Ok(());
+            };
+            let vision = open().await?;
             let vector = match self.look(vision, &preview, audience).await {
                 Ok(vector) => vector.to_bytes(),
                 Err(FilesError::Picture(error)) => {
@@ -71,7 +94,7 @@ impl Files {
                  on conflict do nothing",
             )
             .bind(source)
-            .bind(SIGLIP2_BASE.name)
+            .bind(self.0.eyes.kind.name)
             .bind(vector)
             .execute(&self.0.pool)
             .await?;
@@ -131,7 +154,7 @@ impl Files {
         )
         .bind(&audiences)
         .bind(&words)
-        .bind(SIGLIP2_BASE.name)
+        .bind(self.0.eyes.kind.name)
         .bind(persons)
         .bind(groups)
         .bind(people.len() as i64)
@@ -143,7 +166,7 @@ impl Files {
                 _ => 0.0,
             };
             // Without people, what a picture shows is the only reason left, so it has to be a good one.
-            if named || !people.is_empty() || similarity >= SIGLIP2_BASE.relevant {
+            if named || !people.is_empty() || similarity >= self.0.eyes.kind.relevant {
                 found.push((id, named, similarity));
             }
         }
@@ -169,7 +192,7 @@ impl Files {
                        and not exists (select from meanings m where m.source = i.blob and m.model = $2)",
                 )
                 .bind(&audiences)
-                .bind(SIGLIP2_BASE.name)
+                .bind(self.0.eyes.kind.name)
                 .fetch_one(&self.0.pool)
                 .await?
             }
