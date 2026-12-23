@@ -88,17 +88,9 @@ impl World {
         })
         .await?;
         let link = hub.setup_link.clone().context("the hub has no setup link")?;
-        let sign_up = |username: &str, name: &str| SignUp {
-            username: username.into(),
-            name: name.into(),
-            password: "correct horse battery".into(),
-            hub_name: None,
-        };
         let owner = SignUp { hub_name: Some("The Müllers".into()), ..sign_up("emil", "Emil Müller") };
         let emil = FoundHub::from_link(&link).await?.sign_up(&link, owner).await?;
-        let anna = emil.add_person("Anna").await?;
-        let link: HubLink = emil.invite(anna.id).await?.link.parse()?;
-        let anna = FoundHub::from_link(&link).await?.sign_up(&link, sign_up("anna", "Anna Müller")).await?;
+        let anna = invite(&emil, "anna", "Anna Müller").await?;
         emil.ai().change_settings(&models.settings).await?;
 
         let web = Arc::<Mutex<Web>>::default();
@@ -122,6 +114,16 @@ impl World {
             judge_price: models.judge_price,
             judged: Usage::default(),
         })
+    }
+
+    /// Somebody else comes to live here.
+    pub async fn move_in(&self, username: &str, name: &str) -> anyhow::Result<Session> {
+        invite(&self.emil, username, name).await
+    }
+
+    /// For what the apps of these people keep.
+    pub fn folder(&self) -> &Path {
+        self.folder.path()
     }
 
     pub async fn stop(self) {
@@ -299,10 +301,18 @@ impl World {
     /// All conversations as text, and what they cost.
     pub async fn conversations(&self, price: &Price) -> anyhow::Result<(String, Steps, f64)> {
         let (mut text, mut steps) = (String::new(), Steps::default());
+        let mut people = HashMap::new();
         for (person, session) in [("Emil", &self.emil), ("Anna", &self.anna)] {
-            let user = session.me().await?.user_id;
-            let name = format!("chats_{}", &user.simple().to_string()[18..]);
-            // Whoever never talked to the AI has no such database.
+            people.insert(format!("chats_{}", &session.me().await?.user_id.simple().to_string()[18..]), person);
+        }
+        // Whoever talked to the AI has such a database, and so has every chat that it is a member of.
+        let mut names: Vec<String> = std::fs::read_dir(self.folder.path().join("secrets"))?
+            .filter_map(|file| Some(file.ok()?.file_name().to_str()?.strip_prefix("database-")?.to_owned()))
+            .filter(|name| name.starts_with("chats_"))
+            .collect();
+        names.sort();
+        for name in names {
+            let person = people.get(&name).copied().unwrap_or("In a chat");
             let Ok(mut books) = self.connect(&name, &name).await else { continue };
             let entries = sqlx::query_as::<_, (Uuid, String, String, sqlx::types::Json<Value>)>(
                 "select c.id, c.kind || ' \"' || c.title || '\"', e.kind, e.body
@@ -347,6 +357,16 @@ impl World {
         }
         bail!("the database {database} stays closed")
     }
+}
+
+fn sign_up(username: &str, name: &str) -> SignUp {
+    SignUp { username: username.into(), name: name.into(), password: "correct horse battery".into(), hub_name: None }
+}
+
+async fn invite(owner: &Session, username: &str, name: &str) -> anyhow::Result<Session> {
+    let person = owner.add_person(name.split(' ').next().unwrap_or(name)).await?;
+    let link: HubLink = owner.invite(person.id).await?.link.parse()?;
+    Ok(FoundHub::from_link(&link).await?.sign_up(&link, sign_up(username, name)).await?)
 }
 
 async fn serve(State(web): State<Arc<Mutex<Web>>>, uri: Uri) -> Result<Html<String>, axum::http::StatusCode> {

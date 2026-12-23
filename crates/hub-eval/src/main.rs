@@ -5,7 +5,9 @@
 //! tasks only now and then: they show whether a change helps in general or only with the tasks it was made for.
 
 mod model;
+#[macro_use]
 mod tasks;
+mod chats;
 mod world;
 
 use std::{
@@ -24,7 +26,7 @@ use serde::Serialize;
 
 use crate::{
     model::{ModelArgs, Price},
-    tasks::{Set, Task},
+    tasks::{Place, Set, Task},
     world::{Check, World},
 };
 
@@ -86,13 +88,14 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_env_filter("error").init();
     let args = Args::parse();
     let models = Arc::new(args.model.read()?);
-    let chosen: Vec<_> = tasks::ALL
-        .iter()
-        .filter(|task| match args.tasks.as_slice() {
-            [] => args.set.has(task),
+    let everyday = tasks::ALL.iter().map(|task| (Place::Assistant, task));
+    let chosen: Vec<_> = everyday
+        .chain(chats::ALL.iter().map(|task| (Place::Chat, task)))
+        .filter(|(place, task)| match args.tasks.as_slice() {
+            [] => args.set.has(*place, task),
             names => names.iter().any(|name| task.name.contains(name.as_str())),
         })
-        .flat_map(|task| std::iter::repeat_n(task, args.times))
+        .flat_map(|(_, task)| std::iter::repeat_n(task, args.times))
         .collect();
     let folder = args.out.join(jiff::ZonedDateTime::now().strftime("%Y-%m-%d_%H-%M-%S").to_string());
     std::fs::create_dir_all(&folder).with_context(|| format!("cannot write to {}", folder.display()))?;

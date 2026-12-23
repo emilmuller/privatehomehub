@@ -28,14 +28,26 @@ pub struct Task {
 pub enum Set {
     Practice,
     HeldOut,
+    /// The AI among people who talk to each other.
+    Chats,
+    HeldOutChats,
     All,
 }
 
+/// Where somebody meets the AI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Assistant,
+    Chat,
+}
+
 impl Set {
-    pub fn has(self, task: &Task) -> bool {
+    pub fn has(self, place: Place, task: &Task) -> bool {
         match self {
-            Self::Practice => !task.held_out,
-            Self::HeldOut => task.held_out,
+            Self::Practice => place == Place::Assistant && !task.held_out,
+            Self::HeldOut => place == Place::Assistant && task.held_out,
+            Self::Chats => place == Place::Chat && !task.held_out,
+            Self::HeldOutChats => place == Place::Chat && task.held_out,
             Self::All => true,
         }
     }
@@ -43,7 +55,7 @@ impl Set {
 
 macro_rules! tasks {
     ($($set:ident $name:ident $checks:literal),* $(,)?) => {
-        pub const ALL: &[Task] = &[$(Task {
+        pub const ALL: &[$crate::tasks::Task] = &[$($crate::tasks::Task {
             name: stringify!($name),
             held_out: tasks!(@ $set),
             checks: $checks,
@@ -86,12 +98,12 @@ tasks! {
 }
 
 /// Compares without case, spaces between digits, or the kind of apostrophe.
-fn says(text: &str, wanted: &str) -> bool {
+pub fn says(text: &str, wanted: &str) -> bool {
     let plain = |text: &str| text.to_lowercase().replace('’', "'").replace([',', '\u{a0}', '\u{202f}'], "");
     plain(text).contains(&plain(wanted))
 }
 
-fn today() -> anyhow::Result<ZonedDateTime> {
+pub fn today() -> anyhow::Result<ZonedDateTime> {
     Ok(ZonedDateTime::now().in_tz(TIME_ZONE)?)
 }
 

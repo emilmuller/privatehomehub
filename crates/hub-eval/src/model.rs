@@ -14,6 +14,11 @@ pub struct ModelArgs {
     #[arg(long)]
     judge: Option<String>,
 
+    /// The model for small jobs, such as deciding whether to speak up in a chat. The one that does the tasks when left
+    /// out. What it costs is not counted, because it costs next to nothing.
+    #[arg(long)]
+    small: Option<String>,
+
     #[arg(long, value_enum, default_value = "claude")]
     protocol: Speaks,
 
@@ -106,15 +111,19 @@ impl ModelArgs {
                 has_key: key.is_some(),
                 key: key.clone(),
             }],
-            models: vec![AiModel {
-                name: "Tested".into(),
-                provider: provider.clone(),
-                model: self.model.clone(),
-                context_window: self.window,
-                max_output: self.max_output,
-                effort,
-                web_search: false,
-            }],
+            models: std::iter::once(("Tested", &self.model))
+                .chain(self.small.as_ref().map(|small| ("Small", small)))
+                .map(|(name, model)| AiModel {
+                    name: name.into(),
+                    provider: provider.clone(),
+                    model: model.clone(),
+                    context_window: self.window,
+                    max_output: self.max_output,
+                    effort,
+                    web_search: false,
+                })
+                .collect(),
+            small_model: self.small.is_some().then(|| "Small".into()),
             embeddings: self.embeddings.clone().map(|model| AiEmbeddings { provider, model }),
             ..AiSettings::default()
         };
