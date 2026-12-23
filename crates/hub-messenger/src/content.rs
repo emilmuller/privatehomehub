@@ -47,11 +47,30 @@ pub enum Content {
     LocationEnds {
         share: Uuid,
     },
+    /// A call that is over. The device that called says so.
+    Call {
+        video: bool,
+        end: CallEnd,
+    },
     /// Asks the others to take this person out of the chat, because nobody can do that to themselves.
     Leave,
     /// From a newer app.
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CallEnd {
+    Talked {
+        seconds: u32,
+    },
+    /// Nobody answered.
+    Missed,
+    Declined,
+    /// Somebody answered, but the devices could not reach each other.
+    #[serde(other)]
+    Failed,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

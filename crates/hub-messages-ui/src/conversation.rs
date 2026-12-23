@@ -46,7 +46,7 @@ use crate::{
     how_long::HowLong,
     photo,
     pictures::Pictures,
-    rows::{self, QUICK, Row, Said, Writer, first_name, in_short, is_only_emoji, links, rows},
+    rows::{self, QUICK, Row, Said, Writer, call_in_words, first_name, in_short, is_only_emoji, links, rows},
 };
 
 const FACE: Pixels = px(32.);
@@ -581,6 +581,17 @@ impl Conversation {
                     .into_any_element();
             }
             Body::Text { text, edited, answers, files, .. } => (text, *edited, answers, files),
+            Body::Call { .. } => {
+                return frame
+                    .relative()
+                    .child(bubble::background(side, corners, lit, cx))
+                    .px(px(14.))
+                    .py(px(8.))
+                    .text_body(&style)
+                    .text_color(ink)
+                    .child(div().relative().child(call_in_words(message).unwrap_or_default()))
+                    .into_any_element();
+            }
             body => {
                 let words = match body {
                     Body::TakenBack if message.is_mine => "You took this back",

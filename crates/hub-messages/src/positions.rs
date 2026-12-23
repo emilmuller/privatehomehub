@@ -115,15 +115,7 @@ impl Messages {
         if position.data.0.len() > LARGEST || for_ai.is_some_and(is_large) {
             return Err(MessagesError::BadRequest("That is too large for a position"));
         }
-        let epoch: Option<i64> = sqlx::query_scalar(
-            "select epoch from chats c where id = $1
-                 and exists (select from members m where m.chat = c.id and m.account = $2)",
-        )
-        .bind(chat)
-        .bind(me.account)
-        .fetch_optional(&self.0.pool)
-        .await?;
-        if epoch.ok_or(MessagesError::NotFound)? as u64 != position.epoch {
+        if self.epoch(me, chat).await? != position.epoch {
             // Somebody may have left, who has the key to this position.
             return Err(MessagesError::Conflict);
         }

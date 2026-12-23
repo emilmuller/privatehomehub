@@ -11,11 +11,14 @@ use std::{
 use common::{TestHub, family, form};
 use hub_client::{
     Chats, Error, Hub as FoundHub, Session,
-    messenger::{Body, ChatKind, ChatView, Content, Delivery, Event, MemberRole, Position, Sharing, Text, View, Wish},
+    messenger::{
+        Body, CallEnd, ChatKind, ChatView, Content, Delivery, Event, Heard, MemberRole, Position, Sharing, Text, View,
+        Wish,
+    },
     protocol::{
         Bytes, HubLink, ProblemCode,
         ai::*,
-        chats::{Chat, Contact, NewPosition, SealedPosition},
+        chats::{Chat, Contact, NewPosition, NewSignal, SealedPosition, SealedSignal},
     },
 };
 use uuid::Uuid;
@@ -555,6 +558,69 @@ async fn files_are_only_for_the_chat() {
     emil.session.take_back_chat_file(chat, sent.id).await.unwrap();
     assert!(anna.session.chat_file(chat, &sent).await.is_err());
     drop((emil, anna));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saying_something_right_now() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let emil = Person::open(&emil, folder.path()).await;
+    let anna = Person::open(&anna, folder.path()).await;
+    emil.knows(2).await;
+    let hears = async |heard: &mut tokio::sync::broadcast::Receiver<Heard>, data: &[u8]| {
+        let next = tokio::time::timeout(Duration::from_secs(20), heard.recv()).await.expect("heard nothing").unwrap();
+        assert_eq!(next.data, data);
+        next
+    };
+    let (mut at_emil, mut at_anna) = (emil.chats.signals(), anna.chats.signals());
+
+    // Right after a chat begins, before anybody has come in.
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.account], false).unwrap();
+    emil.chats.say(chat, "Can I call?").unwrap();
+    anna.reads(chat, "Can I call?").await;
+    emil.chats.signal(chat, b"ring").await.unwrap();
+    assert_eq!(hears(&mut at_anna, b"ring").await.from, emil.chats.me());
+    let start = std::time::Instant::now();
+    anna.chats.signal(chat, b"hello").await.unwrap();
+    let heard = hears(&mut at_emil, b"hello").await;
+    println!("It took {:?}", start.elapsed());
+    assert_eq!((heard.chat, heard.from), (chat, anna.chats.me()));
+
+    // Both have the same key to a call, and another one for each call.
+    let call = Uuid::new_v4();
+    let key = emil.chats.call_key(chat, call).unwrap();
+    assert_eq!(key, anna.chats.call_key(chat, call).unwrap());
+    assert_ne!(key, anna.chats.call_key(chat, Uuid::new_v4()).unwrap());
+
+    // The hub brings one back, pretends that it is from somebody else, or takes one from outside.
+    let old: Vec<SealedSignal> = emil.session.get("/chats/signals").await.unwrap();
+    let send = async |session: &Session, signal: &SealedSignal| {
+        let new = NewSignal { epoch: signal.epoch, data: signal.data.clone() };
+        let path = format!("/chats/{chat}/signals");
+        session.send(reqwest::Method::POST, &path, |request| request.json(&new)).await.map(drop)
+    };
+    send(&anna.session, &old[0]).await.unwrap();
+    send(&emil.session, &old[0]).await.unwrap();
+
+    // Another device comes in, so everybody has new keys. It hears what is said from then on.
+    let tablet = another_device(&hub, "anna", "battery staple").await;
+    let tablet = Person::open(&tablet, folder.path()).await;
+    let mut at_tablet = tablet.chats.signals();
+    tablet.reads(chat, "Can I call?").await;
+    emil.chats.signal(chat, b"again").await.unwrap();
+    hears(&mut at_anna, b"again").await;
+    hears(&mut at_tablet, b"again").await;
+    tablet.chats.signal(chat, b"here").await.unwrap();
+    assert_eq!(hears(&mut at_anna, b"here").await.device, hears(&mut at_emil, b"here").await.device);
+    assert_ne!(emil.chats.call_key(chat, call).unwrap(), key);
+
+    let end = CallEnd::Talked { seconds: 83 };
+    emil.chats.say(chat, Content::Call { video: true, end }).unwrap();
+    let is_call = |body: &Body| *body == Body::Call { video: true, end };
+    anna.sees("the call", |view| view.chat(chat)?.messages.iter().any(|it| is_call(&it.body)).then_some(())).await;
+    drop((emil, anna, tablet));
     hub.running.stop().await.unwrap();
 }
 

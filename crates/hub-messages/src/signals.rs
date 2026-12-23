@@ -1,0 +1,65 @@
+//! Signals between devices, such as those that make a call ring. The hub cannot open them, passes them on at once, and
+//! has them in memory for a minute, for devices that were away for a moment.
+
+use std::{
+    collections::{HashSet, VecDeque},
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+use hub_protocol::chats::{NewSignal, SIGNALS, SealedSignal};
+use jiff::Timestamp;
+use uuid::Uuid;
+
+use crate::{Messages, MessagesError, Result, Sender};
+
+const KEEP: Duration = Duration::from_secs(60);
+const LARGEST: usize = 64 * 1024;
+/// How many one person can send in a minute. A call needs about five.
+const MOST: usize = 300;
+
+/// In the order in which they came.
+pub(crate) type Signals = Mutex<VecDeque<(Instant, SealedSignal)>>;
+
+impl Messages {
+    /// Everything after `number` in the chats of this person, but not what this device said itself.
+    pub async fn signals(&self, me: Sender, number: i64) -> Result<Vec<SealedSignal>> {
+        let chats: Vec<Uuid> = sqlx::query_scalar("select chat from members where account = $1")
+            .bind(me.account)
+            .fetch_all(&self.0.pool)
+            .await?;
+        let chats: HashSet<Uuid> = chats.into_iter().collect();
+        let kept = self.0.signals.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_news = |signal: &&SealedSignal| {
+            signal.number > number && signal.device != me.device && chats.contains(&signal.chat)
+        };
+        let fresh = kept.iter().filter(|(at, _)| at.elapsed() < KEEP).map(|(_, signal)| signal);
+        Ok(fresh.filter(is_news).cloned().collect())
+    }
+
+    pub async fn signal(&self, me: Sender, chat: Uuid, new: &NewSignal) -> Result<()> {
+        if new.data.0.len() > LARGEST {
+            return Err(MessagesError::BadRequest("That is too large for a signal"));
+        }
+        if self.epoch(me, chat).await? != new.epoch {
+            // Whoever sends it does not know yet who is in the chat.
+            return Err(MessagesError::Conflict);
+        }
+        {
+            let mut kept = self.0.signals.lock().unwrap_or_else(PoisonError::into_inner);
+            while kept.front().is_some_and(|(at, _)| at.elapsed() >= KEEP) {
+                kept.pop_front();
+            }
+            if kept.iter().filter(|(_, signal)| signal.account == me.account).count() >= MOST {
+                return Err(MessagesError::BadRequest("Too many signals"));
+            }
+            // Goes on counting up when the hub starts again.
+            let last = kept.back().map_or(0, |(_, signal)| signal.number);
+            let number = Timestamp::now().as_microsecond().max(last + 1);
+            let Sender { account, device } = me;
+            let signal = SealedSignal { number, chat, account, device, epoch: new.epoch, data: new.data.clone() };
+            kept.push_back((Instant::now(), signal));
+        }
+        self.tell_chat(chat, SIGNALS).await
+    }
+}

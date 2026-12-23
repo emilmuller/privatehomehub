@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::{
     Win32::{Graphics::Direct3D11::ID3D11Texture2D, Media::MediaFoundation::*},
@@ -12,6 +12,9 @@ use super::{
     take_list, video_type,
 };
 use crate::{Coding, Compressed, Gpu, Result, Shape, VideoError};
+
+/// How long to wait for a picture. Then it comes together with the next one.
+const LONGEST: Duration = Duration::from_millis(8);
 
 /// Makes compressed pictures big again. Use it on one thread.
 pub struct Opener {
@@ -101,6 +104,7 @@ impl Opener {
 
     pub fn open(&mut self, picture: &Compressed) -> Result<Option<Texture>> {
         self.put(&picture.data, picture.at)?;
+        let started = Instant::now();
         let (mut last, mut changes) = (None, 0);
         // SAFETY: asks until nothing is left. Only the newest picture counts.
         unsafe {
@@ -118,6 +122,10 @@ impl Opener {
                         // The transform may use the texture again once nobody holds the sample.
                         texture.held = Some(sample);
                         last = Some(texture);
+                    }
+                    // Some work in a thread of their own, and are done a moment later.
+                    Output::Nothing if last.is_none() && started.elapsed() < LONGEST => {
+                        std::thread::sleep(Duration::from_micros(500));
                     }
                     Output::Nothing => return Ok(last),
                     // Pictures have another size from now on, or another frame around the same size.

@@ -39,6 +39,9 @@ pub trait Post: Send + Sync + 'static {
     fn put_position(&self, chat: Uuid, share: Uuid, position: &NewPosition) -> impl Future<Output = Result<()>> + Send;
     /// The hub forgets it and takes no other for this share.
     fn end_position(&self, chat: Uuid, share: Uuid) -> impl Future<Output = Result<()>> + Send;
+    /// What other devices have said in the last minute, after this number.
+    fn signals(&self, after: i64) -> impl Future<Output = Result<Vec<SealedSignal>>> + Send;
+    fn signal(&self, chat: Uuid, signal: &NewSignal) -> impl Future<Output = Result<()>> + Send;
     fn archive(&self, after: i64) -> impl Future<Output = Result<ArchivePage>> + Send;
     fn put_away(&self, items: &[Archived]) -> impl Future<Output = Result<()>> + Send;
 }
