@@ -25,7 +25,7 @@ pub fn sign(name: &str, size: Pixels) -> impl IntoElement {
             gpui_kit::linear_color_stop(deep, 1.),
         ))
         .text_color(gpui_kit::white())
-        .child(Icon::Home.size(size * 0.5))
+        .child(Icon::Home.size(size * 0.5).plain())
 }
 
 /// The icon and the name of a part of the hub that homes share something of.
