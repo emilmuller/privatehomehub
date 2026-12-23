@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.ps1 text eol=crlf
 *.png binary
+# Letters are measured byte by byte the same everywhere.
+crates/hub-papers/letters/made/* -text
