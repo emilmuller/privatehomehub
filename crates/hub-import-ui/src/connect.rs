@@ -133,7 +133,12 @@ fn how_it_is(source: &Source) -> String {
     };
     match &source.state {
         _ if source.paused => format!("Paused. {here}"),
-        SourceState::Trouble { why } => format!("{}. The hub tries again by itself. {here}", words::capital(why)),
+        SourceState::Trouble { why } => {
+            // Some of them are questions.
+            let why = words::capital(why);
+            let end = if why.ends_with(['.', '?', '!']) { "" } else { "." };
+            format!("{why}{end} The hub tries again by itself. {here}")
+        }
         SourceState::Working if source.waiting > 0 => {
             format!("{here}, {} to go", words::many(source.waiting as usize, "more", "more"))
         }
