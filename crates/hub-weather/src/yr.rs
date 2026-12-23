@@ -278,5 +278,7 @@ mod tests {
         assert_eq!(after(Some(now)), 10);
         assert_eq!(after(Some(now + SignedDuration::from_mins(31))), 31);
         assert_eq!(after(None), 30);
+        // The way it says so.
+        assert_eq!(rfc2822::parse("Wed, 23 Dec 2026 10:00:00 GMT").unwrap().timestamp(), now);
     }
 }

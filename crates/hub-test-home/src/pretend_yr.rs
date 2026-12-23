@@ -10,7 +10,7 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
-use jiff::{SignedDuration, Timestamp, Unit, fmt::rfc2822};
+use jiff::{SignedDuration, Timestamp, Unit, fmt::rfc2822::DateTimePrinter};
 use serde_json::{Value, json};
 
 /// Runs for as long as the test home does. Returns its address.
@@ -24,11 +24,8 @@ pub async fn start() -> anyhow::Result<String> {
 async fn answer(Query(place): Query<std::collections::HashMap<String, f64>>) -> impl IntoResponse {
     let degrees = |name| place.get(name).copied().unwrap_or_default();
     let now = Timestamp::now();
-    let headers = [
-        (EXPIRES, rfc2822::to_string(&(now + SignedDuration::from_mins(30)).to_zoned(jiff::tz::TimeZone::UTC))),
-        (LAST_MODIFIED, rfc2822::to_string(&now.to_zoned(jiff::tz::TimeZone::UTC))),
-    ];
-    let headers = headers.map(|(name, text)| (name, text.unwrap_or_default()));
+    let as_header = |at: &Timestamp| DateTimePrinter::new().timestamp_to_rfc9110_string(at).unwrap_or_default();
+    let headers = [(EXPIRES, as_header(&(now + SignedDuration::from_mins(30)))), (LAST_MODIFIED, as_header(&now))];
     (headers, Json(forecast(now, degrees("lat"), degrees("lon"))))
 }
 
