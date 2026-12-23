@@ -57,9 +57,7 @@ impl Aspect {
         match self {
             Self::Title => *name == Property::Summary,
             // Where it is on a map would be wrong now.
-            Self::Place => {
-                matches!(name, Property::Location | Property::Geo) || is("X-APPLE-STRUCTURED-LOCATION")
-            }
+            Self::Place => matches!(name, Property::Location | Property::Geo) || is("X-APPLE-STRUCTURED-LOCATION"),
             Self::Notes => *name == Property::Description || is("X-ALT-DESC"),
             Self::Status => *name == Property::Status,
             Self::Busy => *name == Property::Transp || is("X-MICROSOFT-CDO-BUSYSTATUS"),
@@ -120,7 +118,8 @@ impl Part {
         let stamp = other.component.entries.iter().filter(|entry| entry.name == Property::Dtstamp);
         self.component.entries.extend(stamp.cloned());
         if aspects.contains(&Aspect::Time) {
-            let before = self.component.property(&Property::Sequence).and_then(|entry| entry.values.first()?.as_integer());
+            let before =
+                self.component.property(&Property::Sequence).and_then(|entry| entry.values.first()?.as_integer());
             self.component.entries.retain(|entry| entry.name != Property::Sequence);
             self.component.add_sequence(before.unwrap_or(0) + 1);
         }

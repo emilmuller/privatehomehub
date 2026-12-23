@@ -37,6 +37,9 @@ pub enum Set {
     /// The AI among people who talk to each other.
     Chats,
     HeldOutChats,
+    /// Whether the hub finds out what something is about.
+    Topics,
+    HeldOutTopics,
     All,
 }
 
@@ -45,6 +48,8 @@ pub enum Set {
 pub enum Place {
     Assistant,
     Chat,
+    /// The one long chat with the AI, without saying what it is about.
+    Topics,
 }
 
 impl Set {
@@ -54,6 +59,8 @@ impl Set {
             Self::HeldOut => place == Place::Assistant && task.held_out,
             Self::Chats => place == Place::Chat && !task.held_out,
             Self::HeldOutChats => place == Place::Chat && task.held_out,
+            Self::Topics => place == Place::Topics && !task.held_out,
+            Self::HeldOutTopics => place == Place::Topics && task.held_out,
             Self::All => true,
         }
     }

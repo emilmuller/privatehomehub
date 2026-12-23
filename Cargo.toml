@@ -21,6 +21,7 @@ hub-crypto = { path = "crates/hub-crypto" }
 hub-tls = { path = "crates/hub-tls" }
 hub-postgres = { path = "crates/hub-postgres" }
 hub-weather = { path = "crates/hub-weather" }
+hub-weather-ui = { path = "crates/hub-weather-ui" }
 hub-vault = { path = "crates/hub-vault" }
 hub-icons = { path = "crates/hub-icons" }
 hub-emoji = { path = "crates/hub-emoji" }

@@ -7,7 +7,7 @@ use axum::{
 };
 use hub_dates::{holidays, time_zone};
 use hub_protocol::{
-    ProblemCode,
+    Location, ProblemCode,
     accounts::{NewAccount, Service},
     calendar::*,
 };
@@ -51,6 +51,8 @@ where
         .route("/calendar/accounts/{id}", delete(remove_account))
         .route("/calendar/accounts/{id}/calendars", post(connect))
         .route("/calendar/countries", get(countries))
+        .route("/calendar/places", get(world_places).post(add_world_place))
+        .route("/calendar/places/{id}", delete(remove_world_place))
         .route("/people/{id}/birthday", put(set_birthday))
 }
 
@@ -321,6 +323,28 @@ async fn show_preview(
 async fn list_special_days(_: SignedIn, Query(place): Query<Place>) -> Result<Json<Vec<SpecialDay>>> {
     let zone = place.zone()?;
     Ok(Json(special_days(zone.to_datetime(Timestamp::now()).date(), &zone)))
+}
+
+async fn world_places(State(calendars): State<Calendars>, me: SignedIn) -> Result<Json<Vec<WorldPlace>>> {
+    Ok(Json(calendars.world_places(viewer(&me)).await?))
+}
+
+async fn add_world_place(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Body(location): Body<Location>,
+) -> Result<StatusCode> {
+    calendars.add_world_place(viewer(&me), location).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_world_place(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode> {
+    calendars.remove_world_place(viewer(&me), id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn countries(_: SignedIn) -> Json<Vec<Country>> {

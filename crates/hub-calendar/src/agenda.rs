@@ -81,10 +81,12 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
         let id = calendar.id;
         match &calendar.details.content {
             CalendarContent::Combined { .. } => {}
-            CalendarContent::Events | CalendarContent::Followed { .. } | CalendarContent::Connected { .. } => match calendar.audience {
-                hub_protocol::calendar::Audience::Family => family.push(id),
-                hub_protocol::calendar::Audience::OnlyMe => private.push(id),
-            },
+            CalendarContent::Events | CalendarContent::Followed { .. } | CalendarContent::Connected { .. } => {
+                match calendar.audience {
+                    hub_protocol::calendar::Audience::Family => family.push(id),
+                    hub_protocol::calendar::Audience::OnlyMe => private.push(id),
+                }
+            }
             CalendarContent::SpecialDays { days } => agenda.occurrences.extend(special_days(id, days, &window)),
             CalendarContent::Holidays { country, region } => {
                 let country = match country {

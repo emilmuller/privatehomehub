@@ -26,6 +26,16 @@ fn build() -> anyhow::Result<Build> {
     Ok(Build { platform, sha256 })
 }
 
+/// Maven Central, and the copy of it that Google keeps for whoever Maven Central is too busy for.
+const SITES: [&str; 2] =
+    ["https://repo1.maven.org/maven2", "https://maven-central.storage-download.googleapis.com/maven2"];
+
+async fn download(client: &reqwest::Client, url: &str) -> anyhow::Result<Vec<u8>> {
+    let reply = client.get(url).send().await.and_then(|reply| reply.error_for_status());
+    let reply = reply.with_context(|| format!("PostgreSQL could not be downloaded from {url}"))?;
+    Ok(reply.bytes().await.context("the PostgreSQL download was interrupted")?.into())
+}
+
 /// Makes sure PostgreSQL is on disk and returns its folder.
 pub(crate) async fn ensure_installed(root: &Path) -> anyhow::Result<PathBuf> {
     let home = root.join(VERSION);
@@ -34,19 +44,19 @@ pub(crate) async fn ensure_installed(root: &Path) -> anyhow::Result<PathBuf> {
     }
     let build = build()?;
     let name = format!("embedded-postgres-binaries-{}", build.platform);
-    let url = format!("https://repo1.maven.org/maven2/io/zonky/test/postgres/{name}/{VERSION}/{name}-{VERSION}.jar");
+    let path = format!("io/zonky/test/postgres/{name}/{VERSION}/{name}-{VERSION}.jar");
     tracing::info!("Downloading PostgreSQL {VERSION}. This happens only once.");
     // Maven Central refuses programs that do not say what they are.
     let client = reqwest::Client::builder().user_agent("PrivateHomeHub").build()?;
-    let archive = client
-        .get(&url)
-        .send()
-        .await
-        .and_then(|reply| reply.error_for_status())
-        .with_context(|| format!("PostgreSQL could not be downloaded from {url}"))?
-        .bytes()
-        .await
-        .context("the PostgreSQL download was interrupted")?;
+    let mut archive = Err(anyhow::anyhow!("there is nowhere to get PostgreSQL from"));
+    for site in SITES {
+        archive = download(&client, &format!("{site}/{path}")).await;
+        match &archive {
+            Ok(_) => break,
+            Err(error) => tracing::warn!("{error:#}"),
+        }
+    }
+    let archive = archive?;
     let found = HEXLOWER.encode(digest::digest(&digest::SHA256, &archive).as_ref());
     ensure!(found == build.sha256, "the PostgreSQL download does not have the expected fingerprint, so it was refused");
 
