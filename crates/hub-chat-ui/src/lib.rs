@@ -1,17 +1,20 @@
 //! The screens for talking to the hub's AI.
 //!
 //! - [`talk`] turns what the hub sends into what people see. It draws nothing, so it can be tested without a window.
-//! - `transcript` draws one conversation, `composer` is where people write, and `page` puts everything together.
-//! - `list` is every conversation, and how to find, rename and delete one.
+//! - `transcript` draws one topic, `timeline` puts all of them into one chat, and `composer` is where people write.
+//! - `page` is that chat with everything around it, and `topics` what stands beside it.
+//! - `jobs` is what the AI does by itself, `news` what it says without being asked, and `mind` what it knows and may do.
 //! - `glance` is what Home says about it.
 //! - `hands` is how the AI works in folders on this computer.
-//! - `news` is what the AI wants somebody to know, and `mind` shows what it does, knows and may do.
 //! - `setup` is where the owner chooses the AI of the home.
+//! - [`bubble`] and [`days`] are what all chats look like, also those between people.
 
+pub mod bubble;
 mod composer;
+pub mod days;
 mod glance;
 mod hands;
-mod list;
+mod jobs;
 pub mod look;
 mod mind;
 pub mod motion;
@@ -21,6 +24,7 @@ mod page;
 mod setup;
 pub mod talk;
 mod timeline;
+mod topics;
 mod transcript;
 
 use gpui_kit::App;
@@ -28,24 +32,22 @@ use hub_app::{Section, go_to_and};
 use hub_ui::Icon;
 
 pub use glance::AtHand;
-use page::Assistant;
+pub use mind::MIND;
+pub use page::{Assistant, Back, ComeForward};
 
-/// Stays as it is while people go to other places in the app, so that nothing is loaded twice.
+/// One of the chats in Messages, so it has no window of its own. Only its topics can have one.
 pub const ASSISTANT: Section =
     Section::new("assistant", "Assistant", Icon::Sparkle, |window, cx| Assistant::of(window, cx).into())
+        .within("messages", |window, cx| Assistant::of(window, cx).update(cx, Assistant::show_all))
         .starts(|cx| {
             hands::start(cx);
             // It hears of news for as long as somebody is signed in, whatever windows are open.
             Assistant::listening(cx);
         })
-        .size(1000., 760.)
         .things(page::thing)
-        .finds(list::find_everywhere)
-        .creates("New conversation", |window, cx| {
-            Assistant::of(window, cx).update(cx, |assistant, cx| assistant.start_new(window, cx));
-        });
+        .finds(topics::find_everywhere);
 
-/// Asks the AI in a new conversation, from anywhere in the app, and shows it.
+/// Asks the AI from anywhere in the app, and shows the answer.
 pub fn ask(words: String, cx: &mut App) {
     go_to_and(
         ASSISTANT.id,

@@ -2,11 +2,10 @@
 //!
 //! - `chats` keeps up with the hub, wherever in the app people are.
 //! - [`rows`] turns a chat into the lines people see. It draws nothing, so it can be tested without a window.
-//! - `conversation` draws one chat, `bubble` what its messages are written on, `composer` where people write.
+//! - `conversation` draws one chat, `composer` where people write.
 //! - `page` puts everything together, with `details` on the right and `start` for new chats.
 //! - `glance` is what Home shows.
 
-mod bubble;
 mod chats;
 mod composer;
 mod conversation;

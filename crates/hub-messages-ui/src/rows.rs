@@ -2,8 +2,9 @@
 //! nothing, so it can be tested without a window.
 
 use gpui_kit::SharedString;
+use hub_chat_ui::days::day_name;
 use hub_client::messenger::{Address, Body, ChatKind, ChatView, Delivery, Event, Message};
-use jiff::{SignedDuration, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
+use jiff::{SignedDuration, ZonedDateTime, tz::TimeZone};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
@@ -134,37 +135,6 @@ fn is_said(message: &Message) -> bool {
 
 fn is_same_day(a: jiff::Timestamp, b: jiff::Timestamp, zone: &TimeZone) -> bool {
     a.to_zoned_datetime(zone.clone()).date() == b.to_zoned_datetime(zone.clone()).date()
-}
-
-fn day_name(day: Date, today: Date) -> String {
-    if day == today {
-        "Today".into()
-    } else if day == today.saturating_sub(1.day()) {
-        "Yesterday".into()
-    } else if day < today && day > today.saturating_sub(7.days()) {
-        day.strftime("%A").to_string()
-    } else if day.year() == today.year() {
-        day.strftime("%A %-d %B").to_string()
-    } else {
-        day.strftime("%-d %B %Y").to_string()
-    }
-}
-
-/// When something was, as short as it can be, for lists.
-pub fn short_time(at: jiff::Timestamp, now: &ZonedDateTime) -> String {
-    let then = at.to_zoned_datetime(now.time_zone().clone());
-    let (day, today) = (then.date(), now.date());
-    if day == today {
-        then.strftime("%H:%M").to_string()
-    } else if day == today.saturating_sub(1.day()) {
-        "Yesterday".into()
-    } else if day > today.saturating_sub(7.days()) {
-        day.strftime("%A").to_string()
-    } else if day.year() == today.year() {
-        day.strftime("%-d %b").to_string()
-    } else {
-        day.strftime("%-d %b %Y").to_string()
-    }
 }
 
 /// Says what happened to the chat.

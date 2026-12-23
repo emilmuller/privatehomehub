@@ -55,6 +55,16 @@ pub struct Section {
     pub tabbed: bool,
     pub find: Option<Find>,
     pub create: Option<Create>,
+    pub within: Option<Within>,
+}
+
+/// Where a section is that has no window of its own.
+#[derive(Clone, Copy)]
+pub struct Within {
+    /// [`Section::id`] of the one it is a part of.
+    pub section: &'static str,
+    /// Shows it there.
+    pub enter: fn(&mut Window, &mut App),
 }
 
 impl Section {
@@ -73,6 +83,7 @@ impl Section {
             tabbed: false,
             find: None,
             create: None,
+            within: None,
         }
     }
 
@@ -136,6 +147,13 @@ impl Section {
     /// Makes something new in it, such as an event. `name` says what, and Ctrl+N does it.
     pub const fn creates(mut self, name: &'static str, make: fn(&mut Window, &mut App)) -> Self {
         self.create = Some(Create { name, make });
+        self
+    }
+
+    /// A part of another section, which is where [`go_to`] leads. Home does not list it, and what is new in it counts
+    /// there.
+    pub const fn within(mut self, section: &'static str, enter: fn(&mut Window, &mut App)) -> Self {
+        self.within = Some(Within { section, enter });
         self
     }
 
