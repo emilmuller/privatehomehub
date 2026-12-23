@@ -1,10 +1,10 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt, Context, Entity, Subscription, Task, Window, div, px};
+use gpui_kit::{Animation, AnimationExt, Context, Entity, Subscription, Task, Window, div};
 use hub_app::{Account, HomeLocation, HubIs, follow_window, frame, online, remember_window};
 use hub_ui::{
     Backdrop, Style,
     motion::{ARRIVE, PAGE, Rise, settle},
-    show_window_menu,
+    set_night, show_window_menu,
 };
 
 use crate::{
@@ -54,6 +54,14 @@ impl Desktop {
         } else {
             let welcome = cx.new(|cx| Welcome::new(Arrival::Start, Task::ready(()), window, cx));
             cx.subscribe_in(&welcome, window, Self::go).detach();
+            // Whoever stays signed in is inside before they would see any of it.
+            cx.observe_in(&welcome, window, |this, welcome, window, cx| {
+                if !welcome.read(cx).is_looking() && matches!(this.stage, Stage::Welcome(_)) {
+                    this.backdrop.update(cx, |backdrop, cx| backdrop.show_earth(window, cx));
+                }
+            })
+            .detach();
+            set_night(true, cx);
             Stage::Welcome(welcome)
         };
         Self { backdrop, stage, behind_us: None, _subscriptions: subscriptions }
@@ -73,6 +81,8 @@ impl Desktop {
             Going::Inside(account) => {
                 account.clone().enter(cx);
                 desk::come_in(cx);
+                self.backdrop.update(cx, |backdrop, _| backdrop.come_down());
+                set_night(false, cx);
                 let home = Self::home(&self.backdrop, window, cx);
                 if let Stage::Welcome(welcome) = std::mem::replace(&mut self.stage, Stage::Inside(home)) {
                     self.behind_us = Some(welcome);
@@ -124,14 +134,11 @@ impl Desktop {
     /// Back to the door. `ready` is done when whoever leaves has put their things away.
     pub fn to_the_door(&mut self, arrival: Arrival, ready: Task<()>, window: &mut Window, cx: &mut Context<Self>) {
         window.set_window_title(crate::NAME);
+        set_night(true, cx);
         let welcome = cx.new(|cx| Welcome::new(arrival, ready, window, cx));
         cx.subscribe_in(&welcome, window, Self::go).detach();
         self.stage = Stage::Welcome(welcome);
-        self.backdrop.update(cx, |backdrop, cx| {
-            // The photos of whoever was here are nobody else's business.
-            backdrop.show(None, window, cx);
-            backdrop.end_above(px(0.), window, cx);
-        });
+        self.backdrop.update(cx, |backdrop, cx| backdrop.leave(window, cx));
         cx.notify();
     }
 }

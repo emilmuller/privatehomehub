@@ -6,7 +6,7 @@ use axum::{
 };
 use hub_protocol::{
     Destination,
-    papers::{Accept, NewPaper, Paper},
+    papers::{Accept, NewPaper, Page, Paper},
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use uuid::Uuid;
@@ -23,6 +23,7 @@ where
         .route("/papers", get(papers).post(hand_in))
         .route("/papers/place", post(place))
         .route("/papers/{id}", get(paper).delete(remove))
+        .route("/papers/{id}/pages", get(pages))
         .route("/papers/{id}/again", post(read_again))
         .route("/papers/{id}/share", post(share))
         .route("/papers/{id}/accept", post(accept))
@@ -67,6 +68,10 @@ async fn hand_in(
 
 async fn paper(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Paper> {
     Ok(Json(papers.paper(reader(&me), id).await?))
+}
+
+async fn pages(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Vec<Page>> {
+    Ok(Json(papers.pages(reader(&me), id).await?))
 }
 
 async fn remove(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {

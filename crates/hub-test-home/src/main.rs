@@ -9,6 +9,7 @@ mod calendar;
 mod chats;
 mod family;
 mod files;
+mod letters;
 mod photos;
 mod pretend_ai;
 mod pretend_yr;
@@ -114,6 +115,7 @@ async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
     pretend_ai::connect(&family.bob).await?;
     chats::fill(family, data).await?;
     files::add(family, &data.join("papers")).await?;
+    letters::hand_in(family, &data.join("letters")).await?;
     pretend_ai::move_in(&family.bob).await
 }
 

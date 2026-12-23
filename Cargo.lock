@@ -6101,6 +6101,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-files-ui",
  "hub-messages-ui",
+ "hub-papers-ui",
  "hub-screens-ui",
  "hub-ui",
  "interprocess",
@@ -6443,6 +6444,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-papers-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-calendar-ui",
+ "hub-client",
+ "hub-media",
+ "hub-ui",
+ "jiff 1.1.1",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "hub-postgres"
 version = "0.1.0"
 dependencies = [
@@ -6693,6 +6709,7 @@ dependencies = [
  "file_icon_provider",
  "futures",
  "gpui-kit",
+ "hub-earth",
  "hub-emoji",
  "hub-icons",
  "image",

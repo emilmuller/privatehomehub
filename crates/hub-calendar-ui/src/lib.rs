@@ -33,6 +33,8 @@ use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_ui::Icon;
 pub use person::{Birthday, With, birthdays, next_with, set_birthday};
+pub use tint::Tint;
+pub use words::{day, when};
 
 /// The tables on the hub that decide what a calendar shows. A change in one of them is on the screen right away.
 const TOPICS: &[&str] = &["calendars", "events", "entities", "links", "people", "places", "followed_calendars"];

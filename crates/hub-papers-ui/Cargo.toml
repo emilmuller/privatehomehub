@@ -1,0 +1,21 @@
+[package]
+name = "hub-papers-ui"
+description = "The screens for letters, invoices and invitations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+hub-app.workspace = true
+hub-calendar-ui.workspace = true
+hub-client.workspace = true
+hub-media.workspace = true
+hub-ui.workspace = true
+jiff.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

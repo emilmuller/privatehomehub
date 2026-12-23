@@ -1,12 +1,12 @@
 use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState, DateTime as Picked};
-use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
-    ActiveStyle, Asked, Avatar, Button, Choice, DateField, Field, Icon, IconChoice, Kind, Notice, StyledText, Tone,
-    close_dialog, date_state, dialog_buttons, dialog_content, open_beside, region, switch,
+    ActiveStyle, Asked, Avatar, Button, Choice, DateField, Field, Icon, IconChoice, Kind, LongField, Notice,
+    StyledText, Tone, close_dialog, date_state, dialog_buttons, dialog_content, open_beside, region, switch,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -628,7 +628,7 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(div().text_body(&style).child("Who"))
+            .child(div().text_label(&style).child("Who"))
             .child(div().flex().flex_wrap().gap(px(8.)).children(chips))
             .into_any_element()
     }
@@ -703,14 +703,7 @@ impl Editor {
             )
             .child(self.people(cx))
             .child(Field::new(&self.location, "Place").icon(Icon::Place))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(div().text_body(&style).child("Notes"))
-                    .child(Textarea::new(&self.notes).h(px(76.)).bg(style.colors.field).aria_label("Notes")),
-            )
+            .child(LongField::new(&self.notes, "Notes"))
             .into_any_element()
     }
 

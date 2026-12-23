@@ -53,7 +53,8 @@ pub struct Form {
     pub sender: String,
     /// What it says, in one or two short sentences, in its own language.
     pub summary: String,
-    /// The date it was written on.
+    /// The date of the letter or invoice itself. Always fill it in if there is one, because "within 14 days" counts
+    /// from it.
     #[serde(default)]
     pub written: Option<Day>,
     pub things: Vec<Thing>,
@@ -72,6 +73,7 @@ pub struct Thing {
     /// Such as "18:00", on a clock with 24 hours.
     #[serde(default)]
     pub starts: Option<String>,
+    /// When it is over, in the same way. Always fill it in if the letter says so, also for "ca. kl. 14" or "back by 2".
     #[serde(default)]
     pub ends: Option<String>,
     /// 1 if it takes place every week on the same weekday, 2 for every other week. `day` is then the first time.
