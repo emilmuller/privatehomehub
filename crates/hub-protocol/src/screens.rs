@@ -1,4 +1,5 @@
-//! Screens that the AI made, for whatever a home wants to keep track of.
+//! What the AI makes for people to look at and use: screens, for whatever a home wants to keep track of, and the smaller
+//! pieces that it puts into its answers.
 //!
 //! The hub runs the program of a screen and sends what is to be seen as [`Part`]s. The app draws them with its own
 //! controls and tells the hub what somebody did. So a new screen is in every app the moment it is made, and looks at
@@ -6,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use jiff::civil::Date;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -82,7 +84,7 @@ pub enum Act {
     Set(Map<String, Value>),
     /// Opens a form in front of the screen.
     Form(Box<Form>),
-    /// Asks the AI in a new conversation.
+    /// Asks the AI: in a new conversation, or in the one it is part of. What was typed into a form is added.
     Ask(String),
     /// Opens another screen by its name.
     Screen(String),
@@ -220,6 +222,50 @@ pub enum Part {
         button: Option<Button>,
     },
     Divider,
+    /// An event of the calendar as it is now. People open and change it like everywhere else.
+    Event {
+        id: Uuid,
+        /// Which one, if it repeats. The next one when left out.
+        #[serde(default)]
+        day: Option<Date>,
+    },
+    /// What is on in the calendar between two days, both included.
+    Agenda {
+        from: Date,
+        #[serde(default)]
+        until: Option<Date>,
+        /// Only these. All that the person sees when empty.
+        #[serde(default)]
+        calendars: Vec<Uuid>,
+        /// Only what has this in its title or place.
+        #[serde(default)]
+        text: Option<String>,
+    },
+    /// Photos and videos from the family's collection: these, or whatever is found for some words.
+    Photos {
+        #[serde(default)]
+        ids: Vec<Uuid>,
+        #[serde(default)]
+        search: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
+    },
+    /// Other files, in the same way.
+    Files {
+        #[serde(default)]
+        ids: Vec<Uuid>,
+        #[serde(default)]
+        search: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
+    },
+    /// A picture made of lines and shapes, for what no other part can show.
+    Drawing {
+        svg: String,
+        /// What is to be seen, for people who do not see it.
+        #[serde(default)]
+        about: String,
+    },
     /// Made for a newer app than this one.
     #[serde(other)]
     Unknown,
@@ -333,7 +379,7 @@ pub struct Form {
     /// The words on the button.
     #[serde(default)]
     pub button: Option<String>,
-    /// Has to be [`Act::Run`].
+    /// [`Act::Run`], or [`Act::Ask`] to give the answers to the AI.
     pub done: Act,
 }
 

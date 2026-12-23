@@ -16,6 +16,7 @@ use hub_protocol::{
         ConversationKind, Found, Memory, NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack,
         PageName, PageVersion, Permission, Placed, Queued, Schedule, ScheduleChange, WaitsFor,
     },
+    screens,
 };
 use hub_web::{ApiError, Gate, Owner, SignedIn};
 use jiff_sqlx::Timestamp as SqlTimestamp;
@@ -27,7 +28,7 @@ use crate::{
     Agents,
     account::{self, Account},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
-    context, mcp, pages, search, settings, show, tidy, timer,
+    context, mcp, pages, search, settings, show, tidy, timer, tools,
     topics::{self, Place},
     work,
 };
@@ -54,6 +55,7 @@ where
         .route("/events", get(events))
         .route("/conversations", get(conversations).post(start))
         .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
+        .route("/conversations/{id}/pieces/{call}", post(touch_piece))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
         .route("/queued/{id}", delete(take_back))
@@ -380,6 +382,18 @@ async fn take_back(mine: Mine, Path(id): Path<Uuid>) -> Reply<Queued> {
     Ok(Json(Queued { id, content: content.0 }))
 }
 
+/// Shows a piece of an answer as it is now, after doing something with it if there is something to do.
+async fn touch_piece(
+    mine: Mine,
+    Path((id, call)): Path<(Uuid, String)>,
+    touch: Sent<screens::Touch>,
+) -> Reply<screens::Look> {
+    let Json(touch) = touch.map_err(ApiError::from)?;
+    let input = mine.account.books.call_input(id, "show", &call).await?.ok_or_else(ApiError::not_found)?;
+    let look = tools::touch(&mine.account, &input, touch).await?;
+    Ok(Json(look.ok_or_else(ApiError::not_found)?))
+}
+
 /// Stops the work. Messages the AI has not seen yet come back, so that the app can offer them again.
 async fn stop(mine: Mine, Path(id): Path<Uuid>) -> Reply<Vec<Queued>> {
     mine.talk(id).await?;
@@ -401,7 +415,7 @@ async fn go_on(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
     let books = &mine.account.books;
     if books.run(id).await?.is_none() {
         let path = books.path(talk.head).await?;
-        if matches!(context::last_said(&path), Some(Body::Ai { .. }) | None) {
+        if matches!(context::last_said(&path), Some(Body::Ai { .. }) | None) || tools::is_end(&path) {
             let letter = NewLetter::notice(Origin::Person, "Go on where you stopped.".into(), false);
             Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
         } else if let Err(error) = books.start_run(id, Origin::Person).await {

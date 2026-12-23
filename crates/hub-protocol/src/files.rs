@@ -51,6 +51,9 @@ pub struct File {
     /// How many things are in a folder, not counting what is in the folders inside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inside: Option<u64>,
+    /// See [`NewFolder::keep_out_of_photos`]. Only says something about this folder, not about those around it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_out_of_photos: bool,
     pub uploaded_by: Uuid,
     pub added_at: Timestamp,
     pub trashed_at: Option<Timestamp>,
@@ -61,6 +64,10 @@ pub struct NewFolder {
     pub space: Space,
     pub parent: Option<Uuid>,
     pub name: String,
+    /// Photos in it, and in the folders inside it, are kept for other reasons than to look at them, such as letters.
+    /// They are not among the photos or on Home, and nobody is recognised in them. Files and the search have them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_out_of_photos: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,6 +101,9 @@ pub struct ChangeFile {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub move_to: Option<Destination>,
+    /// Only for folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_out_of_photos: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

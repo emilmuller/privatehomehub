@@ -88,6 +88,17 @@ fn one(part: &Part, depth: usize, into: &mut String) {
             line(&format!("nothing here: {title}{} {button}", titled(text)), depth, into);
         }
         Part::Divider => line("---", depth, into),
+        Part::Event { id, day } => {
+            let day = day.map(|day| format!(" on {day}")).unwrap_or_default();
+            line(&format!("the event {id}{day}"), depth, into);
+        }
+        Part::Agenda { from, until, text, .. } => {
+            let until = until.filter(|until| until != from).map(|until| format!(" to {until}")).unwrap_or_default();
+            line(&format!("the calendar for {from}{until}{}", titled(text)), depth, into);
+        }
+        Part::Photos { ids, search, title } => line(&things("photos", ids.len(), search, title), depth, into),
+        Part::Files { ids, search, title } => line(&things("files", ids.len(), search, title), depth, into),
+        Part::Drawing { about, .. } => line(&format!("drawing: {about}"), depth, into),
         Part::Unknown => line("(unknown)", depth, into),
     }
 }
@@ -128,6 +139,14 @@ fn values<'a>(series: &Series, labels: impl Iterator<Item = &'a str>) -> String 
     }
     let name = if series.name.is_empty() { String::new() } else { format!("{}: ", series.name) };
     format!("{name}{}", shown.join(", "))
+}
+
+fn things(what: &str, count: usize, search: &Option<String>, title: &Option<String>) -> String {
+    let title = title.as_ref().map(|title| format!(" “{title}”")).unwrap_or_default();
+    match search {
+        Some(words) => format!("{what}{title} found for “{words}”"),
+        None => format!("{count} {what}{title}"),
+    }
 }
 
 fn pressable(button: &Button) -> String {

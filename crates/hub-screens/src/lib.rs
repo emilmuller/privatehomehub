@@ -26,7 +26,10 @@ use serde_json::Map;
 use uuid::Uuid;
 
 /// How the AI learns to build them.
-pub const GUIDE: &str = include_str!("guide.md");
+pub const GUIDE: &str = concat!(include_str!("guide.md"), "\n", include_str!("parts.md"));
+
+/// What a program can use. This is all it takes for something small.
+pub const PARTS: &str = include_str!("parts.md");
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScreenError {
@@ -78,6 +81,24 @@ pub async fn furnish(home: &Home) -> Result<(), HomeError> {
     let mut connection = home.connection().await?;
     sqlx::raw_sql(include_str!("screens.sql")).execute(&mut *connection).await?;
     home.announce_new_tables(&mut connection).await
+}
+
+/// What every home has from the first day: a plain list of what has to be done. From then on it belongs to the family
+/// and the AI, who may change it or throw it out like any other screen, so it is never put back.
+pub async fn move_in(home: &Home) -> Result<(), ScreenError> {
+    const NAME: &str = "Chores";
+    furnish(home).await?;
+    let mut connection = home.connection().await?;
+    let query = "select exists (select 1 from screens where name = $1)";
+    if sqlx::query_scalar(query).bind(NAME).fetch_one(&mut *connection).await? {
+        return Ok(());
+    }
+    sqlx::raw_sql(include_str!("chores.sql")).execute(&mut *connection).await?;
+    home.announce_new_tables(&mut connection).await?;
+    drop(connection);
+    let (about, code) = ("What has to be done at home", include_str!("chores.js"));
+    let why = "Every home begins with it";
+    save(home, &Change { screen: Uuid::now_v7(), name: NAME, icon: "chores", about, code, why }).await
 }
 
 /// The screens in one database, the oldest first, so that they keep their places.

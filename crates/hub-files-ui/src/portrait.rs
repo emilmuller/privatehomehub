@@ -576,6 +576,7 @@ impl Render for Choosing {
         let zoom = self.chosen.is_some().then(|| {
             Slider::new(&self.zoom)
                 .bg(cx.style().colors.accent)
+                .text_color(white())
                 .disabled(self.saving)
                 .accessibility_label("How close the picture is")
         });

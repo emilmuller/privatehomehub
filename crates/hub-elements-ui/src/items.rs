@@ -3,23 +3,23 @@
 use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Stateful, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, EntityId, FontWeight, SharedString, Stateful, Window, div, px};
 use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Column, Item, Tag};
 use hub_ui::{ActiveStyle, Avatar, Button, Style, StyledText, Tick, motion::Rise};
 use serde_json::{Map, Value};
-use uuid::Uuid;
 
 use crate::{
     draw::Draw,
     icon,
-    page::ScreenPage,
+    live::Live,
     paint::{ink, paint},
 };
 
 /// Something on its way from one column to another.
 struct Dragged {
-    screen: Uuid,
+    /// The program it is part of.
+    live: EntityId,
     with: Map<String, Value>,
 }
 
@@ -271,15 +271,15 @@ impl Draw<'_, '_, '_> {
             });
         let inside = match column.drop.clone() {
             Some(drop) => {
-                let (screen, glow) = (self.page.screen.id, c.selected);
+                let (live, glow) = (self.cx.entity_id(), c.selected);
                 inside
                     .drag_over::<Dragged>(
                         move |this, dragged, _, _| {
-                            if dragged.screen == screen { this.bg(glow) } else { this }
+                            if dragged.live == live { this.bg(glow) } else { this }
                         },
                     )
-                    .on_drop(self.cx.listener(move |page: &mut ScreenPage, dragged: &Dragged, window, cx| {
-                        if dragged.screen == screen {
+                    .on_drop(self.cx.listener(move |page: &mut Live, dragged: &Dragged, window, cx| {
+                        if dragged.live == live {
                             page.press(&drop, dragged.with.clone(), window, cx);
                         }
                     }))
@@ -342,8 +342,8 @@ impl Draw<'_, '_, '_> {
             .children(foot);
         let card = match item.drag.clone() {
             Some(with) => {
-                let (screen, title) = (self.page.screen.id, SharedString::from(item.title.clone()));
-                card.cursor_grab().on_drag(Dragged { screen, with }, move |_, _, _, cx: &mut App| {
+                let (live, title) = (self.cx.entity_id(), SharedString::from(item.title.clone()));
+                card.cursor_grab().on_drag(Dragged { live, with }, move |_, _, _, cx: &mut App| {
                     let title = title.clone();
                     cx.new(|_| Ghost(title))
                 })

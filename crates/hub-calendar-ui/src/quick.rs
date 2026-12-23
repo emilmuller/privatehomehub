@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -20,7 +20,7 @@ pub enum QuickEvent {
 /// Adds an event from a sentence. What it understands is shown while you type.
 pub struct Quick {
     text: Entity<InputState>,
-    calendars: Rc<Vec<Calendar>>,
+    calendars: Arc<Vec<Calendar>>,
     /// Where events go, if somebody picked one.
     calendar: Option<Uuid>,
     draft: Option<EventDraft>,
@@ -40,10 +40,10 @@ impl Quick {
             _ => {}
         })
         .detach();
-        Self { text, calendars: Rc::default(), calendar: None, draft: None, asked: 0, saving: false, trouble: None }
+        Self { text, calendars: Arc::default(), calendar: None, draft: None, asked: 0, saving: false, trouble: None }
     }
 
-    pub fn set_calendars(&mut self, calendars: Rc<Vec<Calendar>>, _: TimeZone, cx: &mut Context<Self>) {
+    pub fn set_calendars(&mut self, calendars: Arc<Vec<Calendar>>, _: TimeZone, cx: &mut Context<Self>) {
         self.calendars = calendars;
         cx.notify();
     }

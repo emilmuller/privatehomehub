@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::screens::{Act, Button as ButtonPart, Color, Part, Size, TableColumn, TableRow};
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Segmented, Style, StyledText, Tile,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, Style, StyledText, Tile, Tone,
     motion::{GLIDE, Rise},
     paper,
 };
@@ -21,34 +21,34 @@ use serde_json::Map;
 
 use crate::{
     chart,
+    drawing::Drawing,
     form::FormView,
     icon,
-    page::{ScreenPage, too_new},
+    live::{Live, Room},
     paint::{ink, paint},
 };
 
 /// Draws the parts of one screen. Knows where it is among them, so that everything keeps its identity from one look
 /// to the next: what was there stays put, and what is new moves in.
 pub struct Draw<'a, 'b, 'c> {
-    pub page: &'a mut ScreenPage,
+    pub page: &'a mut Live,
     pub window: &'a mut Window,
-    pub cx: &'b mut Context<'c, ScreenPage>,
+    pub cx: &'b mut Context<'c, Live>,
     pub style: Arc<Style>,
     /// Whether this is on a surface already. Glass on glass looks like a mistake.
     pub on_card: bool,
 }
 
-const GAP: f32 = 18.;
-
 impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
-    pub fn new(page: &'a mut ScreenPage, window: &'a mut Window, cx: &'b mut Context<'c, ScreenPage>) -> Self {
+    pub fn new(page: &'a mut Live, window: &'a mut Window, cx: &'b mut Context<'c, Live>) -> Self {
         let style = cx.style();
         Self { page, window, cx, style, on_card: false }
     }
 
-    /// The whole screen.
-    pub fn page(&mut self, parts: &[Part]) -> AnyElement {
-        div().flex().flex_col().w_full().gap(px(GAP)).children(self.parts(parts, "")).into_any_element()
+    /// Everything there is.
+    pub fn all(&mut self, parts: &[Part]) -> AnyElement {
+        let gap = if self.page.room() == Room::Page { 18. } else { 12. };
+        div().flex().flex_col().w_full().gap(px(gap)).children(self.parts(parts, "")).into_any_element()
     }
 
     fn parts(&mut self, parts: &[Part], path: &str) -> Vec<AnyElement> {
@@ -196,6 +196,27 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                     .into_any_element()
             }
             Part::Divider => div().w_full().h(px(1.)).bg(c.divider).into_any_element(),
+            Part::Drawing { svg, about } => {
+                let drawing = match self.page.drawings.get(path) {
+                    Some((same, drawing)) if same == svg => drawing.clone(),
+                    _ => {
+                        let drawing = self.cx.new(|_| Drawing::new(svg, about));
+                        self.page.drawings.insert(path.to_owned(), (svg.clone(), drawing.clone()));
+                        drawing
+                    }
+                };
+                self.surface(drawing, path)
+            }
+            Part::Event { .. } | Part::Agenda { .. } | Part::Photos { .. } | Part::Files { .. } => {
+                match self.page.own(path, part, self.window, self.cx) {
+                    // Photos are enough by themselves. Everything else is on paper.
+                    Some(view) if self.on_card || matches!(part, Part::Photos { .. }) => {
+                        div().w_full().child(view).into_any_element()
+                    }
+                    Some(view) => Card::new().flush().child(view).into_any_element(),
+                    None => too_new(),
+                }
+            }
             Part::Unknown => too_new(),
         }
     }
@@ -343,6 +364,11 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
     }
 }
 
+/// For a part that a newer hub made and this app cannot draw.
+fn too_new() -> AnyElement {
+    Notice::new(Tone::Info, "Update the app to see this part").into_any_element()
+}
+
 fn kind_of(part: &Part) -> &'static str {
     match part {
         Part::Text { .. } => "text",
@@ -362,6 +388,11 @@ fn kind_of(part: &Part) -> &'static str {
         Part::Search { .. } => "search",
         Part::Empty { .. } => "empty",
         Part::Divider => "divider",
+        Part::Event { .. } => "event",
+        Part::Agenda { .. } => "agenda",
+        Part::Photos { .. } => "photos",
+        Part::Files { .. } => "files",
+        Part::Drawing { .. } => "drawing",
         Part::Unknown => "unknown",
     }
 }

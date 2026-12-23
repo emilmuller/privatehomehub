@@ -175,6 +175,10 @@ impl Hub {
         let calendars =
             Calendars::new(databases.home.clone(), databases.private_homes.clone(), internet, calendar_providers);
 
+        if let Err(error) = hub_screens::move_in(&databases.home).await {
+            tracing::warn!(%error, "the home begins without its list of chores");
+        }
+
         let app = App {
             gate: Gate::new(databases.vault.clone()),
             vault: databases.vault.clone(),

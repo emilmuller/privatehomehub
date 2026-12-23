@@ -1,0 +1,124 @@
+//! Pieces of an answer that people can use: a chart, a list to tick off, an event, a form, a few choices.
+//!
+//! A piece is a small screen inside of the conversation, see `hub-screens`. Its program stays in the conversation as the
+//! input of the call that made it, and runs again whenever somebody looks, so what it shows is always what is so now.
+
+use hub_protocol::{
+    ai::ConversationKind,
+    screens::{Look, Touch},
+};
+use hub_screens::{PARTS, Reach, Task, Viewer, outline};
+use jiff::tz::TimeZone;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+use super::{Failure, Job, Output, Place, Request, Work, screen, sharing};
+use crate::{
+    account::Account,
+    books::{Body, Entry, Talk},
+};
+
+/// What the AI hears when there is nothing left to say. The hub does not ask it again then.
+const COMPLETE: &str = "It is in the conversation now. This was the end of your answer.";
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ShowInput {
+    /// What it shows, in a few words for people, such as "What to pack for the cabin".
+    title: String,
+    /// The database that sql works with. home also for what needs none. A private one can also read home with
+    /// family_sql.
+    place: Place,
+    code: String,
+    /// True if your answer ends here, which it usually does. You are not asked again then, so say what you have to say
+    /// before.
+    last: bool,
+}
+
+pub struct Show;
+
+impl Job for Show {
+    type Input = ShowInput;
+    const NAME: &'static str = "show";
+    const ABOUT: &'static str = include_str!("piece.md");
+
+    fn about() -> String {
+        format!("{}\n{PARTS}", Self::ABOUT)
+    }
+
+    fn title(input: &Self::Input) -> String {
+        input.title.clone()
+    }
+
+    /// Only where people see it. Helpers report to the AI.
+    fn is_offered(talk: &Talk) -> bool {
+        matches!(talk.shown.kind, ConversationKind::Chat | ConversationKind::Task)
+    }
+
+    async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        // Looking changes nothing. A press could carry something private into the home, whatever the button says.
+        if input.place == Place::Private || !input.code.contains("actions") {
+            return Ok(None);
+        }
+        let question = format!("Let “{}” change what the whole family sees?", input.title);
+        Ok(sharing(work, &question, input.code.clone()))
+    }
+
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        let account = &work.account;
+        let viewer = screen::viewer(account).await?;
+        let (reach, task) = (screen::reach(account, input.place), Task::Try(vec![]));
+        let private = input.place == Place::Private;
+        if private {
+            // Also what goes wrong can tell something.
+            work.mark_private().await?;
+        }
+        let ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), task).await?;
+        if ran.doubts.is_empty() && input.last {
+            return Ok(Output { text: COMPLETE.into(), private });
+        }
+        let look = ran.looks.first().map(outline).unwrap_or_default();
+        let mut text = format!("It is in the conversation now:\n{look}");
+        if !ran.doubts.is_empty() {
+            text = format!(
+                "It was not shown, because something is wrong:\n- {}\n\nWhat it would show:\n{look}",
+                ran.doubts.join("\n- ")
+            );
+            return Err(Failure(text));
+        }
+        Ok(Output { text, private })
+    }
+}
+
+/// Runs a piece for whoever looks at the conversation it is in.
+pub async fn touch(account: &Account, input: &Value, touch: Touch) -> Result<Option<Look>, hub_screens::ScreenError> {
+    let Ok(input) = ShowInput::deserialize(input) else { return Ok(None) };
+    let reach: Reach<'_> = screen::reach(account, input.place);
+    let mut viewer: Viewer =
+        screen::viewer(account).await.map_err(|failure| hub_screens::ScreenError::Broken(failure.0))?;
+    if let Some(zone) = touch.time_zone.and_then(|zone| TimeZone::get(&zone).ok()) {
+        viewer.zone = zone;
+    }
+    let task = touch.act.map_or(Task::Look, Task::Act);
+    Ok(hub_screens::run(reach, &input.code, &viewer, touch.state, task).await?.looks.pop())
+}
+
+/// Whether the AI ended its answer with a piece, so that there is nothing to ask it.
+pub fn is_end(path: &[Entry]) -> bool {
+    let mut ended = false;
+    for entry in path.iter().rev() {
+        match &entry.body {
+            Body::Result { output, failed: false, .. } if output == COMPLETE => ended = true,
+            // Something else was looked up or went wrong at the same time.
+            Body::Result { .. } | Body::Person { .. } | Body::Notice { .. } => return false,
+            Body::Ai { .. } => return ended,
+            Body::Setup { .. } | Body::Background { .. } | Body::Summary { .. } => {}
+        }
+    }
+    false
+}
+
+/// What a call shows, in words, for search and for whoever cannot see it.
+pub fn title<'a>(name: &str, input: &'a Value) -> Option<&'a str> {
+    if name == Show::NAME { input["title"].as_str() } else { None }
+}

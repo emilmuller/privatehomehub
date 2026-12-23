@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, SharedString, WeakEntity, Window, div, px,
 };
-use hub_client::protocol::screens::{Field, FieldKind, Form};
+use hub_client::protocol::screens::{Act, Field, FieldKind, Form};
 use hub_ui::{
     ActiveStyle, Button, Card, Choice, DateField, Icon, Notice, StyledText, Tone, close_dialog, date_state,
     dialog_buttons, dialog_content, switch,
@@ -16,14 +16,16 @@ use hub_ui::{
 use jiff::civil::{Date, Time};
 use serde_json::{Map, Value};
 
-use crate::page::ScreenPage;
+use crate::live::Live;
 
 pub struct FormView {
     form: Form,
     in_dialog: bool,
     fields: Vec<Entry>,
-    page: WeakEntity<ScreenPage>,
+    page: WeakEntity<Live>,
     trouble: Option<SharedString>,
+    /// The AI has the answers. They stay to be seen, because the conversation goes on below.
+    is_told: bool,
 }
 
 /// What somebody has put into a field.
@@ -47,11 +49,11 @@ impl FormView {
     pub fn new(
         form: Form,
         in_dialog: bool,
-        page: WeakEntity<ScreenPage>,
+        page: WeakEntity<Live>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self { form, in_dialog, fields: Vec::new(), page, trouble: None };
+        let mut this = Self { form, in_dialog, fields: Vec::new(), page, trouble: None, is_told: false };
         this.start(window, cx);
         this
     }
@@ -68,6 +70,7 @@ impl FormView {
         let mut before: Vec<Option<(Field, Entry)>> =
             std::mem::take(&mut self.form.fields).into_iter().zip(self.fields.drain(..)).map(Some).collect();
         self.form = form.clone();
+        self.is_told = false;
         self.fields = form
             .fields
             .iter()
@@ -139,15 +142,33 @@ impl FormView {
         Ok(values)
     }
 
+    /// The AI reads the answers like a person would, under the words that stand over the fields.
+    fn in_words(&self, values: Map<String, Value>) -> Map<String, Value> {
+        let named = values.into_iter().map(|(name, value)| {
+            let Some(field) = self.form.fields.iter().find(|field| field.name == name) else { return (name, value) };
+            let picked = field.options.iter().find(|option| value.as_str() == Some(&option.value));
+            let value = picked.map_or(value, |option| option.label.clone().into());
+            (if field.label.is_empty() { name } else { field.label.clone() }, value)
+        });
+        named.collect()
+    }
+
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_told {
+            return;
+        }
         match self.values(cx) {
             Err(trouble) => self.trouble = Some(trouble.into()),
             Ok(values) => {
                 self.trouble = None;
                 let done = self.form.done.clone();
+                let tells = matches!(done, Act::Ask(_));
+                let values = if tells { self.in_words(values) } else { values };
                 let _ = self.page.update(cx, |page, cx| page.press(&done, values, window, cx));
                 if self.in_dialog {
                     close_dialog(window, cx);
+                } else if tells {
+                    self.is_told = true;
                 } else {
                     // Ready for the next one, with the hands still on the keyboard.
                     self.start(window, cx);
@@ -234,8 +255,20 @@ impl FormView {
     }
 
     fn button(&self, cx: &mut Context<Self>) -> Button {
-        let words = self.form.button.clone().unwrap_or_else(|| if self.in_dialog { "Save" } else { "Add" }.into());
-        Button::new("done", words).on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+        let words = self.form.button.clone().unwrap_or_else(|| {
+            if self.in_dialog {
+                "Save"
+            } else if matches!(self.form.done, Act::Ask(_)) {
+                "Send"
+            } else {
+                "Add"
+            }
+            .into()
+        });
+        let words = if self.is_told { "Sent".into() } else { words };
+        Button::new("done", words)
+            .disabled(self.is_told)
+            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
     }
 }
 
