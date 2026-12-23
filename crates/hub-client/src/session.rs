@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use hub_crypto::{account::AccountKey, device::DeviceKey};
 use hub_protocol::{
     AllowWeather, Bytes, Device, HubKey, InviteCreated, Location, Me, NewHubName, NewPerson, NewRestorePoint, Outside,
-    Person, PersonSummary, ProblemCode, RestorePoint, SignedIn,
+    Person, PersonSummary, ProblemCode, RestorePoint, SignedIn, StartByItself,
 };
 use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -178,6 +178,16 @@ impl Session {
     pub async fn find_locations(&self, words: &str) -> Result<Vec<Location>, Error> {
         let query = [("search", words)];
         read(self.send(Method::GET, "/locations", |request| request.query(&query)).await?).await
+    }
+
+    /// Whether the hub starts with its computer. Only the owner may know, and `None` means that it cannot.
+    pub async fn starts_by_itself(&self) -> Result<Option<StartByItself>, Error> {
+        self.get("/hub/start-by-itself").await
+    }
+
+    pub async fn start_by_itself(&self, on: bool) -> Result<(), Error> {
+        let setting = StartByItself { on };
+        self.send(Method::PUT, "/hub/start-by-itself", |request| request.json(&setting)).await.map(drop)
     }
 
     pub async fn rename_hub(&self, name: &str) -> Result<(), Error> {

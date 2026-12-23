@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui_kit::{Context, EventEmitter, SharedString, Task, Window};
 use hub_app::{
-    Account, follow, online,
+    Account, TestAccount, follow, online, test_account,
     words::{capital, explain},
 };
 use hub_client::{
@@ -126,16 +126,18 @@ impl Welcome {
 
     fn arrive_by(&mut self, arrival: Arrival, window: &mut Window, cx: &mut Context<Self>) {
         let last = self.people.first().map(|known| known.person.hub.clone());
-        if let (Arrival::Start, Some((username, password))) = (&arrival, test_account()) {
+        if let (Arrival::Start, Some(TestAccount { username, password, hub })) = (&arrival, test_account()) {
             let known = self.people.iter().find(|known| known.person.username == username);
             let saved = known.and_then(|known| known.saved.clone());
             let start = async move {
-                match find_out(last).await {
-                    Start::SignIn(hub) => match sign_in(&hub, saved, &username, &password).await {
-                        Ok((session, me)) => Start::Inside(session, me),
-                        Err(_) => Start::SignIn(hub),
-                    },
-                    other => other,
+                let hub = match (Hub::find(&hub).await, last) {
+                    (Ok(hub), _) => hub,
+                    (Err(error), Some(last)) => return Start::Unreachable(Again::Hub(last), error),
+                    (Err(_), None) => return Start::Find,
+                };
+                match sign_in(&hub, saved, &username, &password).await {
+                    Ok((session, me)) => Start::Inside(session, me),
+                    Err(_) => Start::SignIn(hub),
                 }
             };
             return self.look(start, window, cx);
@@ -600,10 +602,4 @@ impl Welcome {
             _ => None,
         }
     }
-}
-
-/// Saves developers from typing: `HOMEHUB_SIGN_IN=bob:123` signs in at the start. Not in the app that people get.
-fn test_account() -> Option<(String, String)> {
-    let who = std::env::var("HOMEHUB_SIGN_IN").ok().filter(|_| cfg!(debug_assertions))?;
-    who.split_once(':').map(|(username, password)| (username.to_owned(), password.to_owned()))
 }

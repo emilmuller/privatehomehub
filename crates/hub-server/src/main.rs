@@ -1,10 +1,9 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
-use auto_launch::{AutoLaunchBuilder, LinuxLaunchMode, WindowsEnableMode};
 use clap::{Parser, Subcommand};
 use hub_protocol::{Folder, PlaceConfig};
-use hub_server::{Config, Maintenance};
+use hub_server::{Config, Maintenance, StartByItself};
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 
@@ -98,30 +97,17 @@ async fn stop(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Starts the program without a window that is next to this one.
 fn start_by_itself(config: &Config, on: bool) -> anyhow::Result<()> {
-    let program =
-        std::env::current_exe()?.with_file_name(format!("homehub-background{}", std::env::consts::EXE_SUFFIX));
-    let program = program.to_str().context("this program is in a folder with an unusual name")?;
-    let mut arguments = Vec::new();
-    if config.data.is_some() {
-        arguments = vec!["--data".to_owned(), config.data()?.to_string_lossy().into_owned()];
-    }
-    let entry = AutoLaunchBuilder::new()
-        .set_app_name("PrivateHomeHub")
-        .set_app_path(program)
-        .set_args(&arguments)
-        .set_windows_enable_mode(WindowsEnableMode::CurrentUser)
-        .set_linux_launch_mode(LinuxLaunchMode::Systemd)
-        .build()?;
-    if on {
-        anyhow::ensure!(std::path::Path::new(program).exists(), "{program} is missing");
-        entry.enable()?;
-        println!("The hub now starts when you sign in to this computer.");
-    } else {
-        entry.disable()?;
-        println!("The hub no longer starts by itself.");
-    }
+    let hub = StartByItself::of(config)?.context("homehub-background is missing, or the hub uses another database")?;
+    hub.set(on)?;
+    println!(
+        "{}",
+        if on {
+            "The hub now starts when you sign in to this computer."
+        } else {
+            "The hub no longer starts by itself."
+        }
+    );
     Ok(())
 }
 

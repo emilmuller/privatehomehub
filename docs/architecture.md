@@ -172,7 +172,9 @@ On Windows the app asks Windows for the hubs it knows of instead of listening it
 
 ## Keeping the hub running
 
-`homehub-background` is the hub without a window. `homehub-server start-by-itself on` starts it when the user signs in to the computer, and `homehub-server stop` asks the running one to stop properly, over a pipe that only the same user can open. `scripts/install.ps1` uses both to put a new version in place.
+`homehub-background` is the hub without a window. `homehub-server start-by-itself on` starts it when the user signs in to the computer, with the settings it is given at that moment, and the owner has a switch for that in the app, and `homehub-server stop` asks the running one to stop properly, over a pipe that only the same user can open. `scripts/install.ps1` uses both to put a new version in place.
+
+`homehub-test-home` listens on ports of its own (7444, and 7481 for other apps), so it can run next to a real hub. An app started with `HOMEHUB_SIGN_IN` goes there and keeps its files in a folder of its own.
 
 Only one hub can use a data folder. If the last one was killed, the next one finds its PostgreSQL still running, stops it and starts its own.
 

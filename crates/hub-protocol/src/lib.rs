@@ -25,12 +25,14 @@ pub use link::{HubLink, LinkError};
 pub use live::Changed;
 pub use messages::*;
 pub use names::{NameError, clean_name, normalize_password, normalize_username};
-pub use place::{AllowWeather, Location, NewHubName, Outside, Weather};
+pub use place::{AllowWeather, Location, NewHubName, Outside, StartByItself, Weather};
 pub use problem::{Problem, ProblemCode};
 pub use storage::*;
 
 /// Port a hub listens on unless it is told otherwise.
 pub const DEFAULT_PORT: u16 = 7443;
+/// Where the hub for trying things out listens, next to a real one.
+pub const TEST_HOME_PORT: u16 = 7444;
 
 /// By this name hubs tell other devices on the same network that they are there (DNS-SD, RFC 6763).
 pub const NEARBY: &str = "_privatehomehub._tcp";

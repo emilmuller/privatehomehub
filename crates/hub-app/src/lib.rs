@@ -33,7 +33,10 @@ pub use online::{Online, follow, online};
 pub use section::{Badges, Destination, Goal, Section, go_to, go_to_screen, go_to_screen_called, set_badge};
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString, Window};
-use hub_client::{Error, Session, protocol::Me};
+use hub_client::{
+    Error, Session,
+    protocol::{Me, TEST_HOME_PORT},
+};
 
 /// Who is signed in, for as long as the main part of the app is open.
 #[derive(Clone)]
@@ -79,10 +82,30 @@ pub fn init(cx: &mut App) {
     news::init(cx);
 }
 
+/// Who to sign in at the start, to try things out: `HOMEHUB_SIGN_IN=bob:123` is Bob in the test home on this computer,
+/// and `bob:123@192.168.1.20` is somebody elsewhere. Such an app keeps its files apart from the real one. Not in the app
+/// that people get.
+pub struct TestAccount {
+    pub username: String,
+    pub password: String,
+    pub hub: String,
+}
+
+pub fn test_account() -> Option<TestAccount> {
+    let who = std::env::var("HOMEHUB_SIGN_IN").ok().filter(|_| cfg!(debug_assertions))?;
+    let (username, rest) = who.split_once(':')?;
+    let test_home = format!("127.0.0.1:{TEST_HOME_PORT}");
+    let (password, hub) = rest.split_once('@').unwrap_or((rest, &test_home));
+    Some(TestAccount { username: username.into(), password: password.into(), hub: hub.into() })
+}
+
 /// Where the app keeps its own files.
 pub fn folder() -> Option<std::path::PathBuf> {
     match std::env::var_os("HOMEHUB_APP_DATA") {
         Some(folder) => Some(folder.into()),
-        None => Some(dirs::data_local_dir()?.join("PrivateHomeHub").join("app")),
+        None => {
+            let name = if test_account().is_some() { "test-app" } else { "app" };
+            Some(dirs::data_local_dir()?.join("PrivateHomeHub").join(name))
+        }
     }
 }

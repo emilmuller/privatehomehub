@@ -73,4 +73,37 @@ impl Config {
             None => Ok(dirs::data_local_dir().context("please set --data")?.join("PrivateHomeHub").join("server")),
         }
     }
+
+    /// What to start a hub with so that it gets the same settings. `None` with a database of its own, because the
+    /// password for that should not be written down where every program can read it.
+    pub(crate) fn arguments(&self) -> anyhow::Result<Option<Vec<String>>> {
+        let Self {
+            data,
+            listen,
+            addresses,
+            unlisted,
+            apps_listen,
+            apps_addresses,
+            database_url,
+            postgres_programs,
+            models,
+            no_photo_search,
+            allow_local_web,
+        } = self;
+        if database_url.is_some() {
+            return Ok(None);
+        }
+        let mut arguments = vec![format!("--listen={listen}"), format!("--apps-listen={apps_listen}")];
+        for (name, folder) in [("data", data), ("postgres-programs", postgres_programs), ("models", models)] {
+            if let Some(folder) = folder {
+                arguments.push(format!("--{name}={}", std::path::absolute(folder)?.display()));
+            }
+        }
+        arguments.extend(addresses.iter().map(|address| format!("--address={address}")));
+        arguments.extend(apps_addresses.iter().map(|address| format!("--apps-address={address}")));
+        let switches =
+            [("unlisted", unlisted), ("no-photo-search", no_photo_search), ("allow-local-web", allow_local_web)];
+        arguments.extend(switches.iter().filter(|(_, on)| **on).map(|(name, _)| format!("--{name}")));
+        Ok(Some(arguments))
+    }
 }
