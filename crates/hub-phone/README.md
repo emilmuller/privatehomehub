@@ -19,3 +19,10 @@ Emil stopped this on 2026-12-23. The Windows app guides everything else and is n
 - `hub-messages-ui` uses those two. This was not compiled after its last fix.
 
 **Checked so far about photos on iOS.** Apps can set favorites, change albums and delete photos through PhotoKit's change requests. Since iOS 26.1, PhotoKit can upload photos in the background with an extension. Not found out yet: whether that works with a hub at home that has its own certificate and wants every request signed. The core cannot upload photos yet.
+
+**What the hub expects about photos that move** (from the thread that builds the storage, on main since 20053c8, not tried from here):
+
+- iPhone: upload both halves of a Live Photo unchanged, the photo and the .mov, into the same space and folder, in any order. The hub pairs them by the content identifier Apple writes into both.
+- Android: upload the one file unchanged. The hub finds the video inside. Never convert or strip anything.
+- `WallPhoto.moves` says that a photo moves, `GET /files/{id}/motion` gives the video (with ranges), and `DELETE /files/{id}?whole=true` moves both halves to the trash.
+- `WallPhoto.alike` says how many nearly equal photos are behind one, and `GET /files/{id}/alike` lists them.
