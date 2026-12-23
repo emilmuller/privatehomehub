@@ -3,8 +3,8 @@ use gpui_kit::{AnyElement, App, Context, SharedString, WeakEntity, Window, div, 
 use hub_app::{Account, Loaded, failure, gone, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_beside, open_dialog,
-    region,
+    ActiveStyle, Button, Icon, Kind, Notice, Picture, StyledText, Tone, close_dialog, dialog_buttons, open_beside,
+    open_dialog, region,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -149,6 +149,9 @@ impl Details {
 impl Render for Details {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let facts = self.facts(cx);
+        let calendar = self.known.calendars.iter().find(|calendar| calendar.id == self.occurrence.calendar);
+        let icon = self.occurrence.icon.as_ref().or_else(|| calendar?.details.icon.as_ref());
+        let icon = icon.map(|icon| Picture::new(icon).size(px(52.)));
         let buttons = if self.deleting {
             let labels = ["Only this one", "This and later ones", "All of them"];
             which("Which ones should go?", labels, Kind::Danger, self.busy, cx, |this, scope, window, cx| {
@@ -182,6 +185,7 @@ impl Render for Details {
             .flex()
             .flex_col()
             .gap(px(14.))
+            .children(icon)
             .children(facts)
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(buttons)

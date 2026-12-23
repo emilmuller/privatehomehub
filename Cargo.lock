@@ -3762,6 +3762,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "glam"
+version = "0.34.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b93da4f759d49f7398a60c73c09a2a417115ca8056950037a3a7a8fa236ae73c"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
 name = "glib"
 version = "0.22.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5759,6 +5768,7 @@ dependencies = [
  "hub-protocol",
  "hub-ui",
  "jiff 1.1.1",
+ "serde_json",
  "tokio",
  "uuid",
 ]
@@ -5899,6 +5909,20 @@ dependencies = [
  "tray-icon",
  "uuid",
  "zxcvbn",
+]
+
+[[package]]
+name = "hub-earth"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "glam",
+ "image",
+ "jiff 1.1.1",
+ "jpeg-encoder",
+ "pollster 1.0.3",
+ "wgpu",
 ]
 
 [[package]]
@@ -6345,6 +6369,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-sync"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "data-encoding",
+ "futures",
+ "hub-client",
+ "jiff 1.1.1",
+ "redb",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "hub-test-home"
 version = "0.1.0"
 dependencies = [
@@ -6386,6 +6430,7 @@ dependencies = [
  "file_icon_provider",
  "futures",
  "gpui-kit",
+ "hub-emoji",
  "hub-icons",
  "image",
  "jiff 1.1.1",
@@ -7179,6 +7224,12 @@ dependencies = [
  "getrandom 0.4.4",
  "libc",
 ]
+
+[[package]]
+name = "jpeg-encoder"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
 
 [[package]]
 name = "js-sys"

@@ -177,7 +177,7 @@ impl RenderOnce for Choice {
         div()
             .flex()
             .flex_col()
-            .gap(px(7.))
+            .gap(px(5.))
             .map(|this| match self.width {
                 Some(width) => this.w(width).flex_none(),
                 None => this.w_full(),
@@ -662,11 +662,18 @@ pub fn date_state(with_time: bool, window: &mut Window, cx: &mut App) -> Entity<
 pub struct DateField {
     state: Entity<DatePickerState>,
     label: SharedString,
+    without: Option<SharedString>,
 }
 
 impl DateField {
     pub fn new(state: &Entity<DatePickerState>, label: impl Into<SharedString>) -> Self {
-        Self { state: state.clone(), label: label.into() }
+        Self { state: state.clone(), label: label.into(), without: None }
+    }
+
+    /// There does not have to be a day. `without` says what that means, such as `Always`.
+    pub fn optional(mut self, without: impl Into<SharedString>) -> Self {
+        self.without = Some(without.into());
+        self
     }
 }
 
@@ -679,7 +686,7 @@ impl RenderOnce for DateField {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .gap(px(7.))
+            .gap(px(5.))
             .child(div().text_body(&style).font_weight(FontWeight::MEDIUM).child(self.label.clone()))
             .child(
                 div()
@@ -692,7 +699,12 @@ impl RenderOnce for DateField {
                     .border_color(c.field_edge)
                     .bg(c.field)
                     .hover(|this| this.bg(c.control_hover))
-                    .child(DatePicker::new(&self.state).appearance(false).accessibility_label(self.label)),
+                    .child(
+                        DatePicker::new(&self.state)
+                            .appearance(false)
+                            .accessibility_label(self.label)
+                            .when_some(self.without, |this, words| this.placeholder(words).cleanable(true)),
+                    ),
             )
     }
 }

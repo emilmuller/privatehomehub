@@ -7,13 +7,13 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, Role,
-    SharedString, Subscription, Task, Window, div, px,
+    SharedString, Subscription, Task, Window, div, px, relative,
 };
 use hub_app::{Hit, Sign, Thing, go_to_and, keep_in, now_showing, own_window, show};
 use hub_chat_ui::motion::{quick, smooth};
 use hub_client::messenger::{Body, ChatView, MemberRole};
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Light, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge,
+    ActiveStyle, Button, Edge, Field, Icon, Light, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge, horizon,
     motion::Rise, open_menu, page_width, progress_ring, screen, side, side_title, side_width,
 };
 use jiff::ZonedDateTime;
@@ -405,6 +405,8 @@ impl Messages {
             .flex_col()
             .items_center()
             .justify_center()
+            .children(horizon(cx))
+            .pb(relative(0.12))
             .child(div().relative().text_title(&style).child("Who do you want to talk to?"))
             .child(
                 div()
