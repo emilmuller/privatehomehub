@@ -929,6 +929,11 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
     assert_eq!(chores.name, "Chores");
     let look = anna.screen(chores.id, &doing("add", json!({ "name": "Take out the bins" }))).await.unwrap();
     assert_eq!(titles(&look), [("Take out the bins".to_owned(), Some(false))]);
+    let Part::List { items, .. } = &look.parts[1] else { panic!("{look:?}") };
+    let Some(Act::Run { with, .. }) = &items[0].check else { panic!("{look:?}") };
+    anna.screen(chores.id, &doing("move", json!({ "id": with["id"], "day": "2026-12-24" }))).await.unwrap();
+    let look = anna.screen(chores.id, &doing("tick", with.clone().into())).await.unwrap();
+    assert_eq!(titles(&look), [("Take out the bins".to_owned(), Some(true))]);
     let id = screens[0].id;
     let look = anna.screen(id, &doing("add", json!({ "name": "'); drop table packing; --" }))).await.unwrap();
     assert_eq!(titles(&look), [("'); drop table packing; --".to_owned(), Some(false))]);
