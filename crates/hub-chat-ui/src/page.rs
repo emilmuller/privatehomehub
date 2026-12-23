@@ -413,6 +413,11 @@ impl Assistant {
         cx.notify();
     }
 
+    /// Loads the chat before somebody looks at it, so that it is there at once.
+    pub fn get_ready(&mut self, cx: &mut Context<Self>) {
+        self.chat(cx);
+    }
+
     /// The whole chat. It is made when somebody looks at it for the first time.
     fn chat(&mut self, cx: &mut Context<Self>) -> Entity<Timeline> {
         if let Some(chat) = &self.chat {

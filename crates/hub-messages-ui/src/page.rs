@@ -62,8 +62,6 @@ pub struct Messages {
     shows_details: bool,
     /// There is only room for the list, so chats open in windows next to it.
     is_narrow: bool,
-    /// Counts what was opened, so that each one moves into view.
-    visit: usize,
     _changes: Vec<Subscription>,
 }
 
@@ -85,10 +83,9 @@ impl Messages {
         let assistant = only.is_none().then(|| Assistant::of(window, cx));
         if let Some(assistant) = &assistant {
             changes.push(cx.observe(assistant, |_, _, cx| cx.notify()));
+            assistant.update(cx, |assistant, cx| assistant.get_ready(cx));
             changes.push(cx.subscribe(assistant, |this, _, _: &ComeForward, cx| {
-                if !std::mem::replace(&mut this.is_with_assistant, true) {
-                    this.visit += 1;
-                }
+                this.is_with_assistant = true;
                 cx.notify();
             }));
         }
@@ -105,7 +102,6 @@ impl Messages {
             search,
             shows_details: false,
             is_narrow: page_width(window, cx) < NARROW,
-            visit: 0,
             _changes: changes,
         };
         if let Some(only) = only {
@@ -144,9 +140,6 @@ impl Messages {
             }
         };
         conversation.read(cx).composer.clone().update(cx, |composer, cx| composer.focus(window, cx));
-        if !is_open || self.is_with_assistant {
-            self.visit += 1;
-        }
         self.is_with_assistant = false;
         self.open = Some(conversation);
         cx.notify();
@@ -170,13 +163,10 @@ impl Messages {
             }
             return;
         }
-        let was_with_assistant = std::mem::take(&mut self.is_with_assistant);
+        self.is_with_assistant = false;
         let is_open = self.old.as_ref().is_some_and(|old| old.read(cx).id == id);
         if !is_open {
             self.old = Some(cx.new(|cx| OldTalk::new(id, true, cx)));
-        }
-        if !is_open || was_with_assistant {
-            self.visit += 1;
         }
         cx.notify();
     }
@@ -849,7 +839,7 @@ impl Render for Messages {
                 assistant.stand(is_in_front, !is_narrow, Some(back).filter(|_| is_narrow));
             });
             if self.is_with_assistant {
-                let chat = div().flex_1().min_w_0().h_full().child(assistant.clone()).rise(("visit", self.visit), 0);
+                let chat = div().flex_1().min_w_0().h_full().child(assistant.clone());
                 let list = (!is_narrow).then(|| self.list(window, cx));
                 return div().size_full().flex().children(list).child(chat);
             }
@@ -863,7 +853,7 @@ impl Render for Messages {
         if let Some(old) = &self.old {
             let room = page_width(window, cx) - px(side_width("chats-list", LIST_WIDTH, cx));
             old.update(cx, |old, _| old.room = room);
-            let old = div().size_full().child(old.clone()).rise(("visit", self.visit), 0);
+            let old = div().size_full().child(old.clone());
             return div()
                 .size_full()
                 .flex()
@@ -879,7 +869,7 @@ impl Render for Messages {
 
         let (toolbar, middle) = match (&chat, &self.open) {
             (Some(chat), Some(open)) => {
-                let middle = div().size_full().child(open.clone()).rise(("visit", self.visit), 0).into_any_element();
+                let middle = div().size_full().child(open.clone()).into_any_element();
                 (self.header(chat, cx), middle)
             }
             _ => {
