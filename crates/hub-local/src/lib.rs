@@ -213,6 +213,18 @@ mod tests {
             let refused = does(&folders, &folder, "read_file", json!({ "path": path })).await.unwrap_err();
             assert!(refused.contains("outside"), "{refused}");
         }
+
+        // Somebody may choose a folder with a whole hub in it.
+        std::fs::create_dir_all(folder.join("apps/server/secrets")).unwrap();
+        std::fs::write(folder.join("apps/server/secrets/identity"), "secret of the hub").unwrap();
+        let list = does(&folders, &folder, "list_files", json!({ "depth": 9 })).await.unwrap();
+        assert!(list.contains("apps/") && !list.contains("server"), "{list}");
+        let found = does(&folders, &folder, "search_files", json!({ "pattern": "of the hub" })).await.unwrap();
+        assert_eq!(found, "Nothing was found");
+        let path = json!({ "path": "apps/server/secrets/identity" });
+        assert!(does(&folders, &folder, "read_file", path).await.unwrap_err().contains("hub itself"));
+        let new = json!({ "path": "apps/server/new", "text": "x" });
+        assert!(does(&folders, &folder, "write_file", new).await.unwrap_err().contains("hub itself"));
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(place.path(), folder.join("out")).unwrap();

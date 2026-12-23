@@ -38,6 +38,7 @@ hub-chat-ai.workspace = true
 hub-messages.workspace = true
 hub-postgres.workspace = true
 hub-protocol.workspace = true
+hub-safe.workspace = true
 hub-screens.workspace = true
 hub-tls.workspace = true
 hub-vault.workspace = true

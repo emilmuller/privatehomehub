@@ -52,6 +52,7 @@ flowchart LR
 |---|---|
 | `hub-protocol` | Messages between app and hub, invitation links, rules for names. No I/O. |
 | `hub-crypto` | Sign-in protocol, device keys, account key |
+| `hub-safe` | Keys and passwords that people gave the hub for other services, sealed |
 | `hub-tls` | The hub's identity and encrypted connections pinned to it |
 | `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
 | `hub-vault` | Accounts, devices, links to set up, join or recover |
@@ -359,6 +360,15 @@ New encryption has to follow the same rule: ML-KEM next to a classic method for 
 **Links** to set up, join or recover contain the hub's identity and a random secret. They work once.
 
 **Devices** have a P-256 key each and sign every request (DPoP, RFC 9449) over the method, the address, the session token and a nonce from the hub. The body is not covered: TLS protects it, and large uploads could not be streamed otherwise. Signing out deletes the device on the hub.
+
+**The safe** (`hub-safe`, in `secrets/safe`) holds what people entered for other services, such as the key of an AI. New features that need a login somewhere get it as `Safe` in their setup and pick a beginning for their names, such as `ai/`.
+
+- Each secret is sealed with the key of the safe and bound to its name. On Windows, that key is protected with the Data Protection API for the user that the hub runs as. On other systems it is still a file that only this user can read, and the hub says so in its log.
+- On Windows, this protects against a copied disk or folder and against other users of the computer. It does not protect against a program that runs as the same user as the hub.
+- The AI has no tool that reads the safe. Its work with files on a computer (`hub-local`) never enters the data folder of a hub. A command that a person allows it to run there is a program like any other and could.
+- Snapshots contain the key of the safe sealed with the recovery key, so a hub that is brought back on another computer has everything.
+- A safe that does not open is reported and never thrown away. Entering a key again begins a new one and sets the old one aside.
+- The hub's own keys, such as `files` and `backup`, are not in the safe yet. Backups made before there was a safe can contain an `ai.json` with an AI key as text, sealed like the rest of the snapshot.
 
 **The account key** is random, made on the first device, and stored on the hub encrypted with a key that follows from the password. End-to-end encrypted messages and private data will build on it. Recovering an account creates a new one, because nobody else could decrypt the old one.
 

@@ -15,6 +15,7 @@ hub-files.workspace = true
 hub-live.workspace = true
 hub-postgres.workspace = true
 hub-protocol.workspace = true
+hub-safe.workspace = true
 hub-web.workspace = true
 jiff.workspace = true
 serde.workspace = true

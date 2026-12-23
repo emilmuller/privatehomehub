@@ -20,6 +20,7 @@ hub-internet.workspace = true
 hub-live.workspace = true
 hub-postgres.workspace = true
 hub-protocol.workspace = true
+hub-safe.workspace = true
 hub-screens.workspace = true
 hub-web.workspace = true
 jiff.workspace = true
@@ -36,6 +37,10 @@ tokio.workspace = true
 tokio-stream.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+hub-blobs.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

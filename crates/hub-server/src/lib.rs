@@ -123,6 +123,7 @@ impl Hub {
 
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
+            safe: secrets.safe()?,
             home: databases.home.clone(),
             restore_points: databases.restore_points.clone(),
             databases: databases.accounts.clone(),

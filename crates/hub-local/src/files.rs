@@ -41,8 +41,17 @@ fn inside(folder: &Path, path: &str) -> Result<PathBuf, String> {
     if !place.starts_with(&root) {
         return Err(outside());
     }
+    if place.ancestors().any(is_of_a_hub) {
+        return Err(format!("{path} belongs to the hub itself. Nobody can look in there this way"));
+    }
     place.extend(missing.into_iter().rev());
     Ok(place)
+}
+
+/// Whether a hub keeps its data in this folder. It holds everybody's data and the keys to it, so the AI never gets in
+/// there, whoever runs the hub and wherever it is.
+pub fn is_of_a_hub(folder: &Path) -> bool {
+    folder.join("secrets/identity").exists()
 }
 
 /// For changes. What git runs by itself is in its own folder, so writing there would be a way around the permission for
@@ -65,7 +74,7 @@ fn walk(place: &Path) -> WalkBuilder {
     walk.hidden(false)
         .require_git(false)
         .sort_by_file_path(Path::cmp)
-        .filter_entry(|entry| entry.file_name() != ".git");
+        .filter_entry(|entry| entry.file_name() != ".git" && !is_of_a_hub(entry.path()));
     walk
 }
 
