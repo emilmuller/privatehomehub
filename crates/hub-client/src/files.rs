@@ -2,8 +2,8 @@ use std::{ops::Range, path::Path, time::Duration};
 
 use bytes::Bytes;
 use hub_protocol::{
-    Album, ChangeFile, Comment, Face, File, FileDetails, Found, InPhotos, NewAlbum, NewComment, NewFolder, NewTag,
-    NewUpload, PreviewSize, Space, Tag, UploadState, WallPhoto,
+    Album, ChangeFile, Comment, Destination, Face, File, FileDetails, FolderPlace, Found, InPhotos, NewAlbum,
+    NewComment, NewFolder, NewTag, NewUpload, PreviewSize, Space, Tag, UploadState, WallPhoto,
 };
 use jiff::Timestamp;
 use reqwest::{Method, header::RANGE};
@@ -62,6 +62,21 @@ impl Session {
 
     pub async fn create_folder(&self, folder: &NewFolder) -> Result<File, Error> {
         self.post("/folders", folder).await
+    }
+
+    /// All folders there are, in no order.
+    pub async fn folders(&self) -> Result<Vec<FolderPlace>, Error> {
+        self.get("/folders").await
+    }
+
+    /// The files that came last, wherever they are.
+    pub async fn recent(&self) -> Result<Vec<File>, Error> {
+        self.get("/files/recent").await
+    }
+
+    /// Copies a file, or a folder with everything in it. The copy gets a number if there is something of its name.
+    pub async fn copy_file(&self, id: Uuid, to: Destination) -> Result<File, Error> {
+        self.post(&format!("/files/{id}/copy"), &to).await
     }
 
     /// Renames or moves a file or folder, also between the household and private files.

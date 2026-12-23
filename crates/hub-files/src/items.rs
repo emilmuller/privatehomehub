@@ -1,7 +1,7 @@
-use std::ops::Range;
+use std::{collections::HashSet, ops::Range};
 
 use hub_blobs::{BlobId, ByteStream};
-use hub_protocol::{ChangeFile, Destination, File, FileKind, NewFolder, PreviewSize, Space, WallPhoto};
+use hub_protocol::{ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Space, WallPhoto};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::PgConnection;
@@ -125,6 +125,33 @@ impl Files {
         .bind(parent)
         .bind(PAGE)
         .bind(after.max(0))
+        .fetch_all(&self.0.pool)
+        .await?;
+        Ok(items.into_iter().map(|item| item.show(viewer)).collect())
+    }
+
+    /// Every folder there is, without what is in them.
+    pub async fn folders(&self, viewer: &Viewer) -> Result<Vec<FolderPlace>> {
+        let rows: Vec<(Uuid, Uuid, Option<Uuid>, String)> = sqlx::query_as(
+            "select id, audience, parent, name from items
+             where audience = any($1) and kind = 'folder' and trashed_at is null",
+        )
+        .bind(viewer.audiences())
+        .fetch_all(&self.0.pool)
+        .await?;
+        let place = |(id, audience, parent, name)| FolderPlace { id, space: viewer.space(audience), parent, name };
+        Ok(rows.into_iter().map(place).collect())
+    }
+
+    /// The files that came last. Photos have a wall of their own.
+    pub async fn recent(&self, viewer: &Viewer) -> Result<Vec<File>> {
+        let items: Vec<Item> = sqlx::query_as(items!(
+            "where i.audience = any($1) and i.trashed_at is null and i.kind <> 'folder'
+               and (i.parent is not null or i.kind = 'file')
+             order by i.added_at desc, i.id desc limit $2"
+        ))
+        .bind(viewer.audiences())
+        .bind(PAGE)
         .fetch_all(&self.0.pool)
         .await?;
         Ok(items.into_iter().map(|item| item.show(viewer)).collect())
@@ -332,6 +359,24 @@ impl Files {
         old.iter().position(|old| *old == id).map(|at| new[at]).ok_or(FilesError::NotFound)
     }
 
+    /// The same under its own name, or with a number after it if that is taken.
+    pub async fn copy_beside(&self, viewer: &Viewer, id: Uuid, to: Destination) -> Result<File> {
+        let item = self.item(viewer, id).await?;
+        if item.trashed_at.is_some() {
+            return Err(FilesError::NotFound);
+        }
+        let taken: Vec<String> = sqlx::query_scalar(
+            "select lower(name) from items where audience = $1 and parent is not distinct from $2 and trashed_at is null",
+        )
+        .bind(viewer.audience(to.space))
+        .bind(to.parent)
+        .fetch_all(&self.0.pool)
+        .await?;
+        let name = free_name(&item.name, item.kind == "folder", &taken.into_iter().collect());
+        let copy = self.copy(viewer, id, to, &name).await?;
+        self.file(viewer, copy).await
+    }
+
     async fn copy_to_audience(&self, blob: &[u8], from: Uuid, to: Uuid) -> Result<()> {
         let kept = sqlx::query(
             "update blobs there set keep_until = now() + interval '1 day' from blobs here
@@ -470,6 +515,24 @@ pub(crate) fn preview_name(size: PreviewSize) -> &'static str {
     }
 }
 
+/// `Letter (2).pdf` if there is a `Letter.pdf`. `taken` is in small letters.
+fn free_name(name: &str, folder: bool, taken: &HashSet<String>) -> String {
+    let (stem, ending) = match name.rfind('.') {
+        Some(dot) if dot > 0 && !folder => name.split_at(dot),
+        _ => (name, ""),
+    };
+    let numbered = (2..).map(|n| {
+        let number = format!(" ({n})");
+        // Names have a longest length, so a very long one gives up its end for the number.
+        let room = 255usize.saturating_sub(number.len() + ending.len());
+        format!("{}{number}{ending}", stem[..stem.floor_char_boundary(room)].trim_end())
+    });
+    std::iter::once(name.to_owned())
+        .chain(numbered)
+        .find(|name| !taken.contains(&name.to_lowercase()))
+        .unwrap_or_else(|| name.to_owned())
+}
+
 /// A name every system can store, because apps save files under it.
 pub(crate) fn clean_file_name(name: &str) -> Result<String> {
     let name: String = name.chars().map(|c| if r#"/\:*?"<>|"#.contains(c) { '_' } else { c }).collect();
@@ -483,4 +546,21 @@ pub(crate) fn clean_file_name(name: &str) -> Result<String> {
         return Err(FilesError::BadRequest("The name needs a letter or a number".into()));
     }
     Ok(name.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_gets_a_number() {
+        let taken = ["letter.pdf", "letter (2).pdf", "v1.2", ".env"].map(String::from).into();
+        assert_eq!(free_name("Other.pdf", false, &taken), "Other.pdf");
+        assert_eq!(free_name("Letter.pdf", false, &taken), "Letter (3).pdf");
+        assert_eq!(free_name("v1.2", true, &taken), "v1.2 (2)");
+        assert_eq!(free_name(".env", false, &taken), ".env (2)");
+        let long = format!("{}.txt", "ä".repeat(125));
+        let copy = free_name(&long, false, &[long.clone()].into());
+        assert!(copy.len() <= 255 && copy.ends_with("ä (2).txt"));
+    }
 }

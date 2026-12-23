@@ -102,6 +102,15 @@ pub struct Destination {
     pub parent: Option<Uuid>,
 }
 
+/// A folder among all others, to show them as a tree and to find the way to one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderPlace {
+    pub id: Uuid,
+    pub space: Space,
+    pub parent: Option<Uuid>,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PreviewSize {

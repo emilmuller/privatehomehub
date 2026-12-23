@@ -231,6 +231,50 @@ async fn private_files_do_not_exist_for_others() {
     hub.running.stop().await.unwrap();
 }
 
+#[tokio::test]
+async fn copying_and_the_tree_of_folders() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let folder = |space, name: &str, parent| NewFolder { space, parent, name: name.into() };
+    let bills = emil.create_folder(&folder(Space::Household, "Bills", None)).await.unwrap();
+    let old = emil.create_folder(&folder(Space::Household, "Old", Some(bills.id))).await.unwrap();
+    let path = write(device.path(), "Water.pdf", b"3 euro");
+    let water = emil.upload(&path, Space::Household, Some(old.id), |_| {}).await.unwrap();
+
+    let to = |space, parent| Destination { space, parent };
+    let second = emil.copy_file(water.id, to(Space::Household, Some(old.id))).await.unwrap();
+    assert_eq!((second.name.as_str(), second.parent), ("Water (2).pdf", Some(old.id)));
+    // A folder can be copied into itself, and to where only Anna sees it.
+    let inner = emil.copy_file(bills.id, to(Space::Household, Some(bills.id))).await.unwrap();
+    assert_eq!((inner.name.as_str(), inner.inside), ("Bills", Some(1)));
+    let mine = anna.copy_file(bills.id, to(Space::Private, None)).await.unwrap();
+    assert_eq!(
+        (mine.space, mine.inside, mine.uploaded_by),
+        (Space::Private, Some(2), anna.me().await.unwrap().user_id)
+    );
+    let recent = anna.recent().await.unwrap();
+    assert_eq!((recent.len(), recent[0].space), (8, Space::Private));
+    assert_eq!(anna.content(recent[0].id, 0..u64::MAX).await.unwrap(), b"3 euro"[..]);
+
+    // Emil hears nothing of Anna's.
+    let folders =
+        |all: Vec<hub_client::protocol::FolderPlace>| all.iter().filter(|it| it.space == Space::Private).count();
+    assert_eq!(folders(anna.folders().await.unwrap()), 4);
+    assert_eq!(folders(emil.folders().await.unwrap()), 0);
+    assert_eq!(emil.folders().await.unwrap().len(), 4);
+    assert_eq!(emil.recent().await.unwrap().len(), 4);
+    let theirs = emil.copy_file(mine.id, to(Space::Private, None)).await.unwrap_err();
+    assert_eq!(refusal(theirs), ProblemCode::NotFound);
+
+    // What is in the trash is in neither.
+    emil.move_to_trash(bills.id).await.unwrap();
+    assert!(emil.folders().await.unwrap().is_empty() && emil.recent().await.unwrap().is_empty());
+    let gone = emil.copy_file(water.id, to(Space::Household, None)).await.unwrap_err();
+    assert_eq!(refusal(gone), ProblemCode::NotFound);
+    hub.running.stop().await.unwrap();
+}
+
 async fn ids(session: &Session, text: &str) -> Vec<uuid::Uuid> {
     session.search(None, text).await.unwrap().files.into_iter().map(|file| file.id).collect()
 }

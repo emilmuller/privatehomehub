@@ -13,8 +13,8 @@ use axum::{
     routing::{get, post, put},
 };
 use hub_protocol::{
-    Album, ChangeFile, Comment, Face, File, FileDetails, Found, InPhotos, NewAlbum, NewComment, NewFolder, NewTag,
-    NewUpload, PreviewSize, Role, Space, Tag, UploadState, WallPhoto,
+    Album, ChangeFile, Comment, Destination, Face, File, FileDetails, FolderPlace, Found, InPhotos, NewAlbum,
+    NewComment, NewFolder, NewTag, NewUpload, PreviewSize, Role, Space, Tag, UploadState, WallPhoto,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::Timestamp;
@@ -40,6 +40,8 @@ where
     Router::new()
         .route("/files", get(list))
         .route("/files/{id}", get(file).patch(change).delete(move_to_trash))
+        .route("/files/recent", get(recent))
+        .route("/files/{id}/copy", post(copy))
         .route("/files/{id}/content", get(content))
         .route("/files/{id}/preview/{size}", get(preview))
         .route("/files/{id}/details", get(details))
@@ -51,7 +53,7 @@ where
         .route("/files/{id}/faces", get(faces))
         .route("/photos/people", get(people_in_photos))
         .route("/people/{id}/face", put(recognise).delete(forget_face))
-        .route("/folders", post(create_folder))
+        .route("/folders", get(folders).post(create_folder))
         .route("/photos", get(photos))
         .route("/photos/wall", get(wall))
         .route("/search", get(search))
@@ -96,6 +98,18 @@ struct ListQuery {
 
 async fn list(As(files, me): As, Query(q): Query<ListQuery>) -> Reply<Vec<File>> {
     Ok(Json(files.list(&me, q.space, q.parent, q.after).await?))
+}
+
+async fn folders(As(files, me): As) -> Reply<Vec<FolderPlace>> {
+    Ok(Json(files.folders(&me).await?))
+}
+
+async fn recent(As(files, me): As) -> Reply<Vec<File>> {
+    Ok(Json(files.recent(&me).await?))
+}
+
+async fn copy(As(files, me): As, Path(id): Path<Uuid>, body: Sent<Destination>) -> Reply<File> {
+    Ok(Json(files.copy_beside(&me, id, body?.0).await?))
 }
 
 async fn file(As(files, me): As, Path(id): Path<Uuid>) -> Reply<File> {
