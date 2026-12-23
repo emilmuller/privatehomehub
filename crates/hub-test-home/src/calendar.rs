@@ -3,6 +3,7 @@
 use hub_client::{
     Session,
     protocol::{
+        Location,
         calendar::*,
         screens::{Doing, Touch},
     },
@@ -97,6 +98,13 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     plan(alice, work, WORK).await?;
     plan(bob, named(bob, "Personal").await?, BOB_PERSONAL).await?;
     plan(alice, named(alice, "Personal").await?, ALICE_PERSONAL).await?;
+    let jaipur = Location {
+        address: "Jaipur, Rajasthan, India".into(),
+        latitude: 26.9155,
+        longitude: 75.819,
+        country: Some("IN".into()),
+    };
+    bob.add_world_place(&jaipur).await?;
     chores(bob).await
 }
 

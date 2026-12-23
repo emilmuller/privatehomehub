@@ -12,12 +12,12 @@ use std::{
 };
 
 use bytes::Bytes;
+pub use reqwest::{self, Method};
 use reqwest::{
     Client, ClientBuilder, Response, Url,
     dns::{Addrs, Name, Resolve, Resolving},
     header::{AUTHORIZATION, HeaderMap, HeaderValue, LOCATION},
 };
-pub use reqwest::{self, Method};
 
 /// Opens addresses that people or the AI came up with.
 #[derive(Clone)]
@@ -48,7 +48,9 @@ impl fmt::Display for Problem {
             Self::NotPublic(problem) => problem.fmt(f),
             Self::Unreachable(cause) => write!(f, "The page cannot be reached: {cause}"),
             Self::Circles => f.write_str("The page sends its visitors around in circles"),
-            Self::NotPrivate => f.write_str("The address has to begin with https://, so that nobody can read the password"),
+            Self::NotPrivate => {
+                f.write_str("The address has to begin with https://, so that nobody can read the password")
+            }
             Self::ElsewhereWithKey => {
                 f.write_str("This address leads to another service. Enter the address of that one instead")
             }

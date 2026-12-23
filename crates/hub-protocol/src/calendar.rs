@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::accounts::{Account, Service};
+use crate::{
+    Location,
+    accounts::{Account, Service},
+};
 
 /// Who can see a calendar and everything in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -531,6 +534,17 @@ impl Look {
     pub fn is_event(&self) -> bool {
         *self == Self::Event
     }
+}
+
+/// A place elsewhere whose time and daylight somebody sees next to their own hours.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorldPlace {
+    pub id: Uuid,
+    /// Such as `Jaipur`.
+    pub name: String,
+    pub location: Location,
+    /// Such as `Asia/Kolkata`.
+    pub time_zone: String,
 }
 
 /// A part of the hub that can fill a calendar, and what there is to choose about it.
