@@ -7,7 +7,9 @@ use common::{TestHub, family, refusal};
 use futures::TryStreamExt;
 use hub_client::{
     Error, Session, fingerprint,
-    protocol::{ChangeFile, Destination, File, NewFolder, NewUpload, ProblemCode, Replaces, Seen, Space, Tree},
+    protocol::{
+        ChangeFile, Destination, File, NewFolder, NewUpload, ProblemCode, Replaces, Seen, Space, Tree, TreeItem,
+    },
 };
 
 fn print(content: &[u8]) -> hub_client::protocol::Bytes {
@@ -39,7 +41,9 @@ fn new(name: &str, content: &[u8], replaces: Option<Replaces>) -> NewUpload {
 async fn names(session: &Session, tree: &Tree) -> (Vec<String>, usize) {
     let new = session.tree(Some(&tree.cursor)).await.unwrap();
     assert!(!new.complete);
-    let mut names: Vec<_> = new.items.into_iter().map(|item| item.name).collect();
+    // While the hub does other things it may say something again, but then it is still the same.
+    let is_new = |item: &TreeItem| !tree.items.iter().any(|old| (old.id, old.revision) == (item.id, item.revision));
+    let mut names: Vec<_> = new.items.into_iter().filter(is_new).map(|item| item.name).collect();
     names.sort();
     (names, new.gone.len())
 }

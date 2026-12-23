@@ -1,0 +1,181 @@
+//! What this computer remembers between two starts: what the hub has, and how everything was when both were the same.
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
+
+use hub_client::protocol::{Tree, TreeItem};
+use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    place::{Node, Spot, Tag},
+    plan::Placed,
+};
+
+const ITEMS: TableDefinition<u128, &[u8]> = TableDefinition::new("items");
+const PLACED: TableDefinition<&str, &[u8]> = TableDefinition::new("placed");
+const FACTS: TableDefinition<&str, &str> = TableDefinition::new("facts");
+
+#[derive(Debug, thiserror::Error)]
+#[error("what this computer remembers about the files cannot be read or written: {0}")]
+pub struct BooksError(String);
+
+macro_rules! from {
+    ($($error:ty),*) => {
+        $(impl From<$error> for BooksError {
+            fn from(error: $error) -> Self {
+                Self(error.to_string())
+            }
+        })*
+    };
+}
+from!(
+    redb::DatabaseError,
+    redb::TransactionError,
+    redb::TableError,
+    redb::StorageError,
+    redb::CommitError,
+    serde_json::Error
+);
+
+type Result<T> = std::result::Result<T, BooksError>;
+
+#[derive(Serialize, Deserialize)]
+struct Row {
+    parent: String,
+    name: String,
+    revision: u64,
+    /// The whole tag, because it knows how to write a content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tag: Option<String>,
+}
+
+pub struct Books {
+    file: Database,
+    pub items: HashMap<Uuid, TreeItem>,
+    pub placed: HashMap<Node, Placed>,
+    pub cursor: Option<String>,
+}
+
+impl Books {
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::read(Database::create(path)?)
+    }
+
+    fn read(file: Database) -> Result<Self> {
+        let write = file.begin_write()?;
+        write.open_table(ITEMS)?;
+        write.open_table(PLACED)?;
+        write.open_table(FACTS)?;
+        write.commit()?;
+        let read = file.begin_read()?;
+        let mut items = HashMap::new();
+        for row in read.open_table(ITEMS)?.iter()? {
+            let (id, item) = row?;
+            items.insert(Uuid::from_u128(id.value()), serde_json::from_slice(item.value())?);
+        }
+        let mut placed = HashMap::new();
+        for row in read.open_table(PLACED)?.iter()? {
+            let (node, row) = row?;
+            let row: Row = serde_json::from_slice(row.value())?;
+            let bad = |()| BooksError("a row makes no sense".into());
+            let content = row.tag.map(|tag| tag.parse::<Tag>()).transpose().map_err(bad)?.and_then(|tag| tag.content);
+            let spot = Spot { parent: row.parent.parse().map_err(bad)?, name: row.name };
+            placed.insert(node.value().parse().map_err(bad)?, Placed { spot, revision: row.revision, content });
+        }
+        let cursor = read.open_table(FACTS)?.get("cursor")?.map(|cursor| cursor.value().to_owned());
+        Ok(Self { file, items, placed, cursor })
+    }
+
+    /// Takes over what the hub said. Returns what vanished without a word, because the hub is another one now or was put
+    /// back from a backup.
+    pub fn learn(&mut self, tree: Tree) -> Result<Vec<Uuid>> {
+        let mut gone = tree.gone;
+        let mut lost = Vec::new();
+        if tree.complete {
+            let there: HashSet<Uuid> = tree.items.iter().map(|item| item.id).collect();
+            lost.extend(self.items.keys().filter(|id| !there.contains(id)));
+            gone.extend(&lost);
+        }
+        let write = self.file.begin_write()?;
+        {
+            let mut table = write.open_table(ITEMS)?;
+            for id in &gone {
+                table.remove(id.as_u128())?;
+            }
+            for item in &tree.items {
+                table.insert(item.id.as_u128(), serde_json::to_vec(item)?.as_slice())?;
+            }
+            write.open_table(FACTS)?.insert("cursor", tree.cursor.as_str())?;
+        }
+        write.commit()?;
+        for id in gone {
+            self.items.remove(&id);
+        }
+        self.items.extend(tree.items.into_iter().map(|item| (item.id, item)));
+        self.cursor = Some(tree.cursor);
+        Ok(lost)
+    }
+
+    pub fn note(&mut self, settled: Vec<(Node, Placed)>, forgotten: &[Node]) -> Result<()> {
+        if settled.is_empty() && forgotten.is_empty() {
+            return Ok(());
+        }
+        let write = self.file.begin_write()?;
+        {
+            let mut table = write.open_table(PLACED)?;
+            for node in forgotten {
+                table.remove(node.to_string().as_str())?;
+            }
+            for (node, placed) in &settled {
+                let tag = placed.content.map(|content| Tag { node: *node, content: Some(content) }.to_string());
+                let spot = &placed.spot;
+                let row =
+                    Row { parent: spot.parent.to_string(), name: spot.name.clone(), revision: placed.revision, tag };
+                table.insert(node.to_string().as_str(), serde_json::to_vec(&row)?.as_slice())?;
+            }
+        }
+        write.commit()?;
+        for node in forgotten {
+            self.placed.remove(node);
+        }
+        self.placed.extend(settled);
+        Ok(())
+    }
+
+    #[cfg(feature = "pretend")]
+    pub fn in_memory(bytes: std::sync::Arc<redb::backends::InMemoryBackend>) -> Result<Self> {
+        Self::read(Database::builder().create_with_backend(Shared(bytes))?)
+    }
+}
+
+/// Lets a test open the same books again after something crashed.
+#[cfg(feature = "pretend")]
+#[derive(Debug)]
+struct Shared(std::sync::Arc<redb::backends::InMemoryBackend>);
+
+#[cfg(feature = "pretend")]
+impl redb::StorageBackend for Shared {
+    fn len(&self) -> std::result::Result<u64, redb::BackendError> {
+        self.0.len()
+    }
+
+    fn read(&self, offset: u64, out: &mut [u8]) -> std::result::Result<(), redb::BackendError> {
+        self.0.read(offset, out)
+    }
+
+    fn set_len(&self, len: u64) -> std::result::Result<(), redb::BackendError> {
+        self.0.set_len(len)
+    }
+
+    fn sync_data(&self) -> std::result::Result<(), redb::BackendError> {
+        self.0.sync_data()
+    }
+
+    fn write(&self, offset: u64, data: &[u8]) -> std::result::Result<(), redb::BackendError> {
+        self.0.write(offset, data)
+    }
+}

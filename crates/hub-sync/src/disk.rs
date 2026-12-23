@@ -1,0 +1,87 @@
+//! What the rules need from a disk. Each system has its own way to show files that are not there yet.
+
+use std::{io, time::SystemTime};
+
+use crate::place::Tag;
+
+/// A path below the folder, with `/` between the names. The folder itself is empty.
+pub type Rel = str;
+
+/// Something on the disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub is_dir: bool,
+    /// Stays the same when it is renamed or moved, for as long as it exists.
+    pub key: u64,
+    /// `None` for what a person or a program put there and the hub does not know yet.
+    pub tag: Option<Tag>,
+    /// Somebody changed the content since the hub had the same.
+    pub changed: bool,
+    /// Whether all of the content is on this computer.
+    pub whole: bool,
+    pub size: u64,
+    pub modified: SystemTime,
+}
+
+/// Tells whether a file is still what it was when it was opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Version {
+    /// Another file may be at the same place by now.
+    pub key: u64,
+    /// Is another one after each change of the content.
+    pub change: i64,
+}
+
+/// What is known about a file whose content is still on the hub.
+#[derive(Debug, Clone, Copy)]
+pub struct Facts {
+    pub size: u64,
+    pub modified: SystemTime,
+}
+
+/// Nothing here replaces or removes what somebody changed. If something is in the way, it fails and is tried again.
+pub trait Disk: Send + Sync + 'static {
+    fn list(&self, folder: &Rel) -> io::Result<Vec<Entry>>;
+
+    fn make_folder(&self, at: &Rel, tag: &Tag) -> io::Result<()>;
+
+    /// Shows files that come from the hub when somebody opens them.
+    fn make_files(&self, folder: &Rel, files: &[(String, Tag, Facts)]) -> Vec<io::Result<()>>;
+
+    /// The hub has a newer content. Fails if the one on the disk was changed or is in use.
+    fn renew(&self, at: &Rel, tag: &Tag, facts: Facts) -> io::Result<()>;
+
+    /// Writes on something what it is. If it still is the version given, the hub has the same content. Without a
+    /// version it stays as it is in that respect.
+    fn put_tag(&self, at: &Rel, tag: &Tag, same_as: Option<Version>) -> io::Result<()>;
+
+    /// Makes it something that the hub does not know.
+    fn take_tag(&self, at: &Rel) -> io::Result<()>;
+
+    /// Fails if there is something already.
+    fn rename(&self, from: &Rel, to: &Rel) -> io::Result<()>;
+
+    /// Fails if somebody changed it.
+    fn remove_file(&self, at: &Rel) -> io::Result<()>;
+
+    /// Fails if there is anything in it but what the system put there.
+    fn remove_folder(&self, at: &Rel) -> io::Result<()>;
+
+    /// To read all of a file. Fails while another program is still writing it.
+    fn open(&self, at: &Rel) -> io::Result<(std::fs::File, Version)>;
+
+    fn version(&self, at: &Rel) -> io::Result<Version>;
+}
+
+pub fn join(folder: &Rel, name: &str) -> String {
+    if folder.is_empty() { name.into() } else { format!("{folder}/{name}") }
+}
+
+pub fn parent(path: &Rel) -> &Rel {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+pub fn name(path: &Rel) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
+}
