@@ -193,6 +193,8 @@ async fn serve(visit: Visit, tls: TlsAcceptor, router: Router) {
     let service = service_fn(move |request: Request<Incoming>| {
         let mut request = request.map(Body::new);
         request.extensions_mut().insert(ConnectInfo(from));
+        // For calls, whose packets come next to the requests.
+        request.extensions_mut().insert(visit.flows.clone());
         let answer = router.clone().oneshot(request);
         async move { Ok::<_, Infallible>(answer.await.unwrap_or_else(|never| match never {})) }
     });

@@ -6,10 +6,8 @@ use std::{
 };
 
 use bytes::{Bytes, BytesMut};
-use hub_protocol::HubKey;
+use iroh::endpoint::Connection;
 use tokio::sync::mpsc;
-
-use crate::Bridge;
 
 /// Packets of one flow that wait here. Whoever is further behind than this loses some.
 const MOST_WAITING: usize = 512;
@@ -24,11 +22,15 @@ const WHOLE: u8 = 0;
 const FIRST: u8 = 1;
 const SECOND: u8 = 2;
 
-type Key = (HubKey, u64);
+/// Who is at the other end, and the number of the flow.
+type Key = ([u8; 32], u64);
 
-/// Where packets go when they arrive.
-#[derive(Default)]
-pub(crate) struct Flows(Mutex<HashMap<Key, Receiving>>);
+/// The connection to the other end at this moment, if there is one.
+type Line = Arc<dyn Fn() -> Option<Connection> + Send + Sync>;
+
+/// All flows of an endpoint. Cheap to clone.
+#[derive(Clone, Default)]
+pub struct Flows(Arc<Mutex<HashMap<Key, Receiving>>>);
 
 struct Receiving {
     packets: mpsc::Sender<Bytes>,
@@ -55,7 +57,20 @@ impl Receiving {
 }
 
 impl Flows {
-    pub fn arrived(&self, from: HubKey, mut packet: Bytes) {
+    /// Those with somebody. `line` finds the connection to send on. It is asked for every packet, because a connection
+    /// may break and come back.
+    pub fn with(&self, who: [u8; 32], line: impl Fn() -> Option<Connection> + Send + Sync + 'static) -> FlowsWith {
+        FlowsWith { flows: self.clone(), who, line: Arc::new(line) }
+    }
+
+    /// Gives everything on that comes over a connection, until it ends. `from` is what flows know the other end by.
+    pub async fn follow(&self, from: [u8; 32], connection: &Connection) {
+        while let Ok(packet) = connection.read_datagram().await {
+            self.arrived(from, packet);
+        }
+    }
+
+    fn arrived(&self, from: [u8; 32], mut packet: Bytes) {
         if packet.len() < HEAD {
             return;
         }
@@ -78,30 +93,43 @@ impl Flows {
     }
 }
 
-/// Packets between two hubs that belong together, such as those of one call. It lives on when the connection breaks and
-/// comes back. Both hubs open it with the same number, which one of them made up and told the other in a request.
+/// The flows with one other end. Cheap to clone.
+#[derive(Clone)]
+pub struct FlowsWith {
+    flows: Flows,
+    who: [u8; 32],
+    line: Line,
+}
+
+impl FlowsWith {
+    pub fn open(&self, number: u64) -> Flow {
+        let (sender, packets) = mpsc::channel(MOST_WAITING);
+        let key = (self.who, number);
+        let receiving = Receiving { packets: sender, halves: VecDeque::new() };
+        self.flows.0.lock().unwrap_or_else(PoisonError::into_inner).insert(key, receiving);
+        let sender = FlowSender { line: self.line.clone(), number, halves: Arc::default() };
+        Flow { sender, packets, flows: self.flows.clone(), key }
+    }
+}
+
+/// Packets between two ends that belong together, such as those of one call. It lives on when the connection breaks and
+/// comes back. Both open it with the same number, which one of them made up and told the other in a request.
 pub struct Flow {
     sender: FlowSender,
     packets: mpsc::Receiver<Bytes>,
+    flows: Flows,
+    key: Key,
 }
 
 /// The half that sends. Cheap to clone.
 #[derive(Clone)]
 pub struct FlowSender {
-    bridge: Bridge,
-    key: Key,
+    line: Line,
+    number: u64,
     halves: Arc<Mutex<u16>>,
 }
 
 impl Flow {
-    pub(crate) fn open(bridge: Bridge, home: HubKey, number: u64) -> Self {
-        let (sender, packets) = mpsc::channel(MOST_WAITING);
-        let key = (home, number);
-        let receiving = Receiving { packets: sender, halves: VecDeque::new() };
-        bridge.flows().0.lock().unwrap_or_else(PoisonError::into_inner).insert(key, receiving);
-        Self { sender: FlowSender { bridge, key, halves: Arc::default() }, packets }
-    }
-
     pub fn send(&self, packet: &[u8]) -> bool {
         self.sender.send(packet)
     }
@@ -119,9 +147,9 @@ impl Flow {
 impl Drop for Flow {
     fn drop(&mut self) {
         self.packets.close();
-        let mut flows = self.sender.bridge.flows().0.lock().unwrap_or_else(PoisonError::into_inner);
-        if flows.get(&self.sender.key).is_some_and(|receiving| receiving.packets.is_closed()) {
-            flows.remove(&self.sender.key);
+        let mut flows = self.flows.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if flows.get(&self.key).is_some_and(|receiving| receiving.packets.is_closed()) {
+            flows.remove(&self.key);
         }
     }
 }
@@ -129,9 +157,9 @@ impl Drop for Flow {
 impl FlowSender {
     /// Never waits. `false` if there is no connection at the moment or the packet is far too large.
     pub fn send(&self, packet: &[u8]) -> bool {
-        let Some(connection) = self.bridge.connection(self.key.0) else { return false };
+        let Some(connection) = (self.line)() else { return false };
         let Some(most) = connection.max_datagram_size() else { return false };
-        let number = self.key.1.to_be_bytes();
+        let number = self.number.to_be_bytes();
         if HEAD + packet.len() <= most {
             return connection.send_datagram([&number[..], &[WHOLE], packet].concat().into()).is_ok();
         }

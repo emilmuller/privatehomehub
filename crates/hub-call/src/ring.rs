@@ -66,6 +66,9 @@ pub enum Says {
     Taken {
         by: Uuid,
     },
+    /// The devices do not reach each other, or this one knows that they will not. So it goes to the hub now, and the
+    /// other one should come there too. Can be the answer to a call, and can be said in the middle of one.
+    AtHub,
     /// One of the devices of somebody says no for all of them.
     Decline,
     HangUp,
@@ -137,6 +140,8 @@ pub struct Call {
     pub group: bool,
     /// Whether this person called the only other one in the chat. Then it is over when that one does not want to.
     pub only_two: bool,
+    /// Both know of it already, so the hub does not have to let it ring.
+    met: bool,
     /// The line to the other device or to the hub works.
     connected: bool,
     /// The devices of the others. Between two people there is one, once it is clear which.
@@ -189,6 +194,10 @@ pub enum Act {
     Meet {
         call: Uuid,
     },
+    /// Go on through the hub, because the devices do not reach each other.
+    GoToHub {
+        call: Uuid,
+    },
     /// The call is over. Everything that belongs to it stops.
     End {
         call: Call,
@@ -200,6 +209,8 @@ pub enum Act {
 pub const RINGS: Duration = Duration::from_secs(45);
 /// How long two devices look for a way to each other.
 const CONNECTS: Duration = Duration::from_secs(20);
+/// After this long, they do it through the hub. At home it takes a small part of a second.
+const DIRECTLY: Duration = Duration::from_secs(3);
 
 pub struct Rings {
     account: Uuid,
@@ -270,9 +281,10 @@ impl Rings {
         }
         let Some(call) = self.calls.iter_mut().find(|call| call.id == id) else { return Vec::new() };
         call.id = really;
+        let rings = is_first && !std::mem::replace(&mut call.met, true);
         let (chat, video) = (call.chat, call.video);
         let mut acts = Vec::new();
-        if is_first {
+        if rings {
             acts.push(self.ring(chat, really, Says::Ring { video, joining: None }));
         } else if call.stage == Stage::Calling {
             // Somebody was faster, or the others talk already.
@@ -317,6 +329,7 @@ impl Rings {
             caller: None,
             group,
             only_two: false,
+            met: false,
             connected: false,
             others: Vec::new(),
         });
@@ -325,18 +338,8 @@ impl Rings {
 
     /// The person picks up here.
     pub fn answer(&mut self, now: Instant, id: Uuid, joining: Joining) -> Vec<Act> {
-        if !self.calls.iter().any(|call| call.id == id && call.stage == Stage::Ringing) {
-            return Vec::new();
-        }
-        let chat = self.calls.iter().find(|call| call.id == id).map(|call| call.chat);
-        let meets = |call: &Call| call.stage == Stage::Calling && Some(call.chat) == chat;
-        let mut acts = match self.active().map(|call| (call.id, meets(call))) {
-            // The other side has never heard of that one, because it called too.
-            Some((mine, true)) => self.end(now, mine, Ending::Elsewhere).into_iter().collect(),
-            Some((other, false)) => self.hang_up(now, other),
-            None => Vec::new(),
-        };
-        if let Some(call) = self.calls.iter_mut().find(|call| call.id == id)
+        let mut acts = self.make_room(now, id);
+        if let Some(call) = self.calls.iter_mut().find(|call| call.id == id && call.stage == Stage::Ringing)
             && let Some(theirs) = call.caller.take()
         {
             (call.stage, call.since) = (Stage::Connecting, now);
@@ -344,6 +347,41 @@ impl Rings {
             acts.push(Act::Agree { call: id, theirs });
         }
         acts
+    }
+
+    /// The same on a device that knows it can only be reached through the hub. It has to go there next.
+    pub fn answer_at_hub(&mut self, now: Instant, id: Uuid) -> Vec<Act> {
+        let mut acts = self.make_room(now, id);
+        if let Some(call) = self.calls.iter_mut().find(|call| call.id == id && call.stage == Stage::Ringing) {
+            (call.stage, call.since) = (Stage::Connecting, now);
+            call.go_to_hub();
+            acts.push(Act::Send { chat: call.chat, signal: Signal { call: id, says: Says::AtHub } });
+        }
+        acts
+    }
+
+    /// Two devices that talk directly, or try to, do not reach each other. They go on through the hub.
+    pub fn go_to_hub(&mut self, id: Uuid) -> Vec<Act> {
+        let talks = |call: &&mut Call| matches!(call.stage, Stage::Connecting | Stage::Talking { .. });
+        let call = self.calls.iter_mut().find(|call| call.id == id && !call.group).filter(talks);
+        let Some(call) = call else { return Vec::new() };
+        call.go_to_hub();
+        vec![Act::Send { chat: call.chat, signal: Signal { call: id, says: Says::AtHub } }, Act::GoToHub { call: id }]
+    }
+
+    /// Ends what this device does when the person picks up another call.
+    fn make_room(&mut self, now: Instant, id: Uuid) -> Vec<Act> {
+        if !self.calls.iter().any(|call| call.id == id && call.stage == Stage::Ringing) {
+            return Vec::new();
+        }
+        let chat = self.calls.iter().find(|call| call.id == id).map(|call| call.chat);
+        let meets = |call: &Call| call.stage == Stage::Calling && Some(call.chat) == chat;
+        match self.active().map(|call| (call.id, meets(call))) {
+            // The other side has never heard of that one, because it called too.
+            Some((mine, true)) => self.end(now, mine, Ending::Elsewhere).into_iter().collect(),
+            Some((other, false)) => self.hang_up(now, other),
+            None => Vec::new(),
+        }
     }
 
     /// The person goes into the call of a group that rings here. The hub is asked next, see [`Rings::joined`].
@@ -415,6 +453,7 @@ impl Rings {
                     since: now,
                     group: joining.is_none(),
                     only_two: false,
+                    met: false,
                     connected: false,
                     others: vec![Other::new(from, joining.as_ref())],
                     caller: joining,
@@ -441,7 +480,18 @@ impl Rings {
                 let chat = call.chat;
                 return vec![Act::Agree { call: id, theirs: joining }, Act::Send { chat, signal: taken }];
             }
-            Says::Answer { .. } if is_mine && call.stage == Stage::Ringing => Ending::Elsewhere,
+            Says::AtHub if call.mine && call.stage == Stage::Calling => {
+                (call.stage, call.since) = (Stage::Connecting, now);
+                call.others = vec![Other::new(from, None)];
+                call.go_to_hub();
+                let taken = Signal { call: id, says: Says::Taken { by: from.device } };
+                return vec![Act::Send { chat: call.chat, signal: taken }, Act::GoToHub { call: id }];
+            }
+            Says::AtHub if is_partner && matches!(call.stage, Stage::Connecting | Stage::Talking { .. }) => {
+                call.go_to_hub();
+                return vec![Act::GoToHub { call: id }];
+            }
+            Says::Answer { .. } | Says::AtHub if is_mine && call.stage == Stage::Ringing => Ending::Elsewhere,
             Says::Taken { by } if is_partner && by != self.device => Ending::Elsewhere,
             Says::Decline if is_mine && call.stage == Stage::Ringing => Ending::Elsewhere,
             Says::Decline if call.mine && call.stage == Stage::Calling => Ending::Declined,
@@ -462,6 +512,10 @@ impl Rings {
         let ending = match says {
             // Another device of this person does it for all of them.
             Says::Here { .. } | Says::Decline if from.account == self.account && rings_here => Ending::Elsewhere,
+            // Two devices of the other person picked up, and the caller took the other one.
+            Says::Taken { by } if by != self.device && call.others.iter().any(|other| other.device == from.device) => {
+                Ending::Elsewhere
+            }
             Says::Decline if call.only_two && call.stage == Stage::Calling => Ending::Declined,
             Says::Here { here: Here { part, giving, opens }, answers } => {
                 let other = Other { account: from.account, device: from.device, part: Some(part), giving, opens };
@@ -505,7 +559,9 @@ impl Rings {
             Stage::Talking { .. } => false,
         };
         let late: Vec<_> = self.calls.iter().filter(is_late).map(|call| (call.id, call.stage)).collect();
-        let mut acts = Vec::new();
+        let is_stuck = |call: &&Call| call.stage == Stage::Connecting && !call.group && now >= call.since + DIRECTLY;
+        let stuck: Vec<Uuid> = self.calls.iter().filter(is_stuck).map(|call| call.id).collect();
+        let mut acts: Vec<Act> = stuck.into_iter().flat_map(|id| self.go_to_hub(id)).collect();
         for (id, stage) in late {
             if stage == Stage::Ringing {
                 acts.extend(self.end(now, id, Ending::Missed));
@@ -518,6 +574,14 @@ impl Rings {
 }
 
 impl Call {
+    /// Goes on as the calls of groups do.
+    fn go_to_hub(&mut self) {
+        (self.group, self.met, self.connected, self.caller) = (true, true, false, None);
+        self.only_two = self.mine;
+        // They say it again there.
+        self.others.iter_mut().for_each(|other| other.part = None);
+    }
+
     /// Somebody can be heard as soon as the line works and there is somebody.
     fn talk(&mut self, now: Instant) {
         let is_ready = match self.stage {

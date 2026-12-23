@@ -30,6 +30,7 @@ struct Room {
     hub: Option<(hub_relay::Calls, Runtime)>,
     /// Those who are in another home, and what their hub does for them.
     away: Mutex<HashMap<Uuid, Option<Arc<Passing>>>>,
+    only_two: bool,
 }
 
 fn address(account: Uuid) -> Address {
@@ -37,6 +38,11 @@ fn address(account: Uuid) -> Address {
 }
 
 impl Room {
+    /// Two people who have a hub, but only use it when they have to.
+    fn two() -> Self {
+        Self { only_two: true, ..Self::group() }
+    }
+
     fn group() -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_time().build().unwrap();
         // Nobody has to hear who comes and goes.
@@ -71,14 +77,18 @@ impl Chats for Chat {
     }
 
     fn is_group(&self, _: Uuid) -> bool {
-        self.room.hub.is_some()
+        self.room.hub.is_some() && !self.room.only_two
+    }
+
+    fn is_away(&self) -> bool {
+        self.room.only_two && self.room.away.lock().unwrap().contains_key(&self.account)
     }
 
     fn enter(&self, entering: Entering, answer: Box<dyn FnOnce(Option<Entered>) + Send>) {
         let (calls, runtime) = self.room.hub.as_ref().unwrap();
         let (calls, account, device, room) = (calls.clone(), self.account, self.device, self.room.clone());
         runtime.spawn(async move {
-            let Entering { chat, call, video, part, terms } = entering;
+            let Entering { chat, call, video, part, terms, .. } = entering;
             let joining = Joining { chat, call, video, who: address(account), device, part, terms };
             let is_away = room.away.lock().unwrap().contains_key(&account);
             let joined = if is_away {
@@ -92,7 +102,7 @@ impl Chats for Chat {
                 let device_terms = joining.terms.clone();
                 let (mut joined, afar) = calls.join_from_afar(joining, way(back)).await.unwrap();
                 joined.terms = passing.agree(&device_terms, joined.terms).unwrap();
-                let passes = passing.clone();
+                let passes = Arc::downgrade(&passing);
                 tokio::spawn(async move {
                     while let Some((due, packet)) = arrives.recv().await {
                         tokio::time::sleep_until(due.into()).await;
@@ -102,6 +112,7 @@ impl Chats for Chat {
                 tokio::spawn(async move {
                     while let Some((due, packet)) = returns.recv().await {
                         tokio::time::sleep_until(due.into()).await;
+                        let Some(passes) = passes.upgrade() else { return };
                         passes.arrived(&packet);
                     }
                 });
@@ -119,7 +130,8 @@ impl Chats for Chat {
         let (calls, runtime) = self.room.hub.as_ref().unwrap();
         let (calls, account, device, room) = (calls.clone(), self.account, self.device, self.room.clone());
         runtime.spawn(async move {
-            if let Some(Left { was_last: true, lasted }) = calls.leave(chat, address(account), device).await {
+            let left = calls.leave(chat, address(account), device).await;
+            if let Some(Left { was_last: true, lasted }) = left.filter(|_| !room.only_two) {
                 let ending = lasted.map_or(Ending::Missed, |lasted| Ending::Done { lasted });
                 room.over.lock().unwrap().push((account, ending));
             }
@@ -316,4 +328,69 @@ fn two_homes_talk_through_both_hubs() {
     assert!(far >= BETWEEN * 2 && far < BETWEEN * 4, "{far:?}");
     let ports = room.away.lock().unwrap().values().filter(|passing| passing.is_some()).count();
     assert_eq!(ports, 2);
+}
+
+fn hears_one(calls: &[CallView]) -> bool {
+    is_talking(calls) && calls[0].others.len() == 1 && calls[0].others[0].speaks && !calls[0].interrupted
+}
+
+#[test]
+fn somebody_who_is_not_at_home_picks_up() {
+    let room = Arc::new(Room::two());
+    let (anna, bob, chat) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    room.away.lock().unwrap().insert(bob, None);
+    let (at_anna, at_bob, bobs_tablet) = (device(&room, anna), device(&room, bob), device(&room, bob));
+    at_anna.call(chat, true);
+    let ringing = |calls: &[CallView]| calls.len() == 1 && calls[0].stage == Stage::Ringing;
+    let call = sees(&at_bob, "that it rings", ringing)[0].id;
+    sees(&bobs_tablet, "that it rings", ringing);
+    let start = Instant::now();
+    at_bob.answer(call, true);
+    for caller in [&at_anna, &at_bob] {
+        assert!(!sees(caller, "the other one", hears_one)[0].group);
+    }
+    println!("They hear each other {:?} after answering", start.elapsed());
+    sees(&bobs_tablet, "that it stops ringing", <[_]>::is_empty);
+    std::thread::sleep(Duration::from_secs(1));
+    at_bob.hang_up(call);
+    sees(&at_anna, "the end", <[_]>::is_empty);
+    let over = room.over.lock().unwrap().clone();
+    assert!(matches!(over[..], [(who, Ending::Done { .. })] if who == anna), "{over:?}");
+}
+
+#[test]
+fn a_call_goes_on_when_somebody_leaves_the_house() {
+    let room = Arc::new(Room::two());
+    let (anna, bob, chat) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (at_anna, at_bob) = (device(&room, anna), device(&room, bob));
+    at_anna.call(chat, true);
+    let call = sees(&at_bob, "that it rings", |calls| calls.len() == 1)[0].id;
+    at_bob.answer(call, true);
+    let since = |caller: &Caller| match sees(caller, "the other one", hears_one)[0].stage {
+        Stage::Talking { since } => since,
+        _ => unreachable!(),
+    };
+    let began = [&at_anna, &at_bob].map(since);
+
+    // Bob's device notices that it is somewhere else.
+    room.away.lock().unwrap().insert(bob, None);
+    let start = Instant::now();
+    at_bob.moved();
+    sees(&at_bob, "that it looks for a way", |calls| calls[0].interrupted);
+    let still = [&at_anna, &at_bob].map(since);
+    println!("They hear each other again after {:?}", start.elapsed());
+    assert_eq!(began, still, "it is the same call");
+
+    // Now the way through the hub breaks, and nobody says so.
+    std::thread::sleep(Duration::from_secs(1));
+    room.away.lock().unwrap().insert(bob, None);
+    let start = Instant::now();
+    sees(&at_bob, "that the line is gone", |calls| calls[0].interrupted);
+    println!("Bob's device knows after {:?}", start.elapsed());
+    let still = [&at_anna, &at_bob].map(since);
+    println!("They hear each other again after {:?}", start.elapsed());
+    assert_eq!(began, still, "it is the same call");
+    assert!(room.over.lock().unwrap().is_empty());
+    at_anna.hang_up(call);
+    sees(&at_bob, "the end", <[_]>::is_empty);
 }

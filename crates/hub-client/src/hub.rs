@@ -1,5 +1,6 @@
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
+use hub_away::Flow;
 use hub_crypto::{
     account::AccountKey,
     away::AwayKey,
@@ -13,6 +14,7 @@ use hub_protocol::{
 use hub_tls::{LearnedKey, Trust};
 use reqwest::Response;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tokio::sync::watch;
 
 use crate::{
     Error, SavedSession, Session,
@@ -95,6 +97,21 @@ impl Hub {
 
     pub fn info(&self) -> &HubInfo {
         &self.info
+    }
+
+    /// Packets that may get lost, to the hub and back, while this device is not at home.
+    pub fn flow(&self, number: u64) -> Option<Flow> {
+        self.road.flow(number)
+    }
+
+    /// Rings when the hub is reached another way than before, at home or from elsewhere.
+    pub fn turned(&self) -> watch::Receiver<()> {
+        self.road.turned()
+    }
+
+    /// Whether this device is not at home.
+    pub fn is_away(&self) -> bool {
+        self.road.is_away()
     }
 
     pub fn key(&self) -> HubKey {

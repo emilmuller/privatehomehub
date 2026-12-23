@@ -64,6 +64,12 @@ impl Speaker {
         Ok(this)
     }
 
+    /// Goes on as if this much sound had been said already.
+    pub fn after(mut self, samples: u32) -> Self {
+        self.time = samples;
+        self
+    }
+
     /// Changes how sound is sent, from the next packet on.
     pub fn tune(&mut self, way: Way) -> Result<()> {
         self.encoder.set_bits(way.bits)?;

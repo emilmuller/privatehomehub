@@ -4,6 +4,7 @@ use std::{
 };
 
 use hub_protocol::Place;
+use hub_reach::{Flow, Flows};
 use iroh::{
     Endpoint,
     endpoint::{Connection, ConnectionError, VarInt},
@@ -18,6 +19,9 @@ use tokio::{
 use crate::{AwayError, GOODBYE, NOT_KNOWN, PATIENCE, PROTOCOL, Reach, Result, Stream, transport};
 
 const PIECE: usize = 64 * 1024;
+
+/// There is only one other end here, wherever it is.
+const HUB: [u8; 32] = [0; 32];
 
 /// The device's end: an address on this device that leads to the hub.
 ///
@@ -36,6 +40,7 @@ struct Line {
     /// Rings when the hub is somewhere else.
     moved: Notify,
     connection: tokio::sync::Mutex<Option<Connection>>,
+    flows: Flows,
 }
 
 impl Way {
@@ -48,6 +53,7 @@ impl Way {
             place: Mutex::new(place),
             moved: Notify::new(),
             connection: tokio::sync::Mutex::default(),
+            flows: Flows::default(),
         });
         line.connection().await?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.map_err(AwayError::setup)?;
@@ -70,6 +76,18 @@ impl Way {
         if is_news {
             self.line.moved.notify_waiters();
         }
+    }
+
+    /// Packets that may get lost, to the hub and back. The hub opens the same number, see [`crate::Visit`]. The way
+    /// stays open for as long as somebody has the flow.
+    pub fn flow(self: &Arc<Self>, number: u64) -> Flow {
+        let way = self.clone();
+        let line = move || {
+            // While it is made anew, packets get lost.
+            let kept = way.line.connection.try_lock().ok()?;
+            kept.clone().filter(|connection| connection.close_reason().is_none())
+        };
+        self.line.flows.with(HUB, line).open(number)
     }
 
     /// Makes sure that the hub is still at the other end.
@@ -130,6 +148,8 @@ impl Line {
                 connection = connecting => {
                     let Ok(Ok(connection)) = connection else { return Err(AwayError::Unreachable) };
                     *kept = Some(connection.clone());
+                    let (flows, followed) = (self.flows.clone(), connection.clone());
+                    tokio::spawn(async move { flows.follow(HUB, &followed).await });
                     return Ok(connection);
                 }
                 // Nobody will answer at the old place.

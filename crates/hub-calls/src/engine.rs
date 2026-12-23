@@ -51,7 +51,8 @@ pub enum Input {
     // From the chats
     Heard(From, Signal),
     Keys,
-    /// What the hub says about going into the call of a group. `None` if it did not work.
+    Moved,
+    /// What the hub says about going into a call there, by the number of the try. `None` if it did not work.
     Entered(Uuid, Option<Entered>),
     // From the threads of a call. Each says for which one, because the last one may be over.
     Arrived {
@@ -77,6 +78,9 @@ const SELDOM: Duration = Duration::from_millis(20);
 const TELL: Duration = Duration::from_millis(500);
 /// How long two devices look for each other again after the line broke.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// After this long without a line, it is worth trying another way, and again after each of those pauses.
+const ANEW: Duration = Duration::from_secs(1);
+const NEXT_TRY: Duration = Duration::from_secs(5);
 /// How much sound may wait before pictures wait for it as well. People do not notice less than that.
 const TOGETHER: Duration = Duration::from_millis(70);
 /// How long nobody else is in the call of a group before it ends.
@@ -92,7 +96,7 @@ struct Going {
     chat: Uuid,
     epoch: u64,
     video: bool,
-    /// Set in a group, where everybody talks through the hub.
+    /// Set in a group and wherever else everybody talks through the hub.
     group: Option<Group>,
     part: Part,
     talk: Talk,
@@ -115,6 +119,8 @@ struct Going {
     agreed: bool,
     connected: bool,
     interrupted: Option<Instant>,
+    /// When to try another way, if the line does not come back.
+    next_try: Instant,
     told: Giving,
     /// The seats of those who say something at the moment.
     speaking: Vec<u16>,
@@ -127,6 +133,8 @@ struct Group {
     is_in: bool,
     /// Since when nobody else is.
     alone: Option<Instant>,
+    /// The last time this device asked to be let in. What the hub said to earlier ones does not matter any more.
+    asked: Uuid,
 }
 
 impl Going {
@@ -238,7 +246,8 @@ impl Engine {
                 self.show(now);
             }
             Input::Keys => self.renew(now),
-            Input::Entered(token, entered) => self.entered(now, token, entered),
+            Input::Moved => self.moved(now),
+            Input::Entered(asked, entered) => self.entered(now, asked, entered),
             Input::Ring { call } => self.loud.push(call),
             Input::Use(devices) => self.use_devices(devices),
             Input::Opened(Opened::Speakers(speakers)) => {
@@ -270,15 +279,19 @@ impl Engine {
 
     // Beginning and ending
 
+    fn open_sockets(&self) -> Sockets {
+        let inputs = self.inputs.clone();
+        let arrived = move |from, to, data| inputs.send(Input::Arrived { from, to, data }).is_ok();
+        Sockets::open(self.setup.places.as_deref(), arrived)
+    }
+
     /// Gets everything ready that a call needs, and says how to reach this device.
     fn prepare(&mut self, now: Instant, call: Uuid, chat: Uuid, video: bool, calls: bool) -> Option<(Going, Joining)> {
         let Some((epoch, secret)) = self.chats.key(chat, call) else {
             tracing::warn!("There is no key for a call in {chat}");
             return None;
         };
-        let inputs = self.inputs.clone();
-        let arrived = move |from, to, data| inputs.send(Input::Arrived { from, to, data }).is_ok();
-        let sockets = Sockets::open(self.setup.places.as_deref(), arrived);
+        let sockets = self.open_sockets();
         let part: Part = new_part();
         let mut talk = match Talk::new(now, part, CallKey::new(epoch, *secret), &sockets.places(), calls) {
             Ok(talk) => talk,
@@ -318,6 +331,7 @@ impl Engine {
             agreed: false,
             connected: false,
             interrupted: None,
+            next_try: now,
             told: Giving::default(),
             trouble: Vec::new(),
         };
@@ -346,9 +360,10 @@ impl Engine {
         let ringing = self.rings.calls().iter().find(|it| it.id == call && it.stage == Stage::Ringing);
         let Some((chat, group)) = ringing.map(|call| (call.chat, call.group)) else { return };
         // It is always the device that begins to look for the hub.
-        let Some((going, joining)) = self.prepare(now, call, chat, video, group) else { return };
-        if group {
-            let acts = self.rings.answer_group(now, call);
+        let at_hub = group || self.chats.is_away();
+        let Some((going, joining)) = self.prepare(now, call, chat, video, at_hub) else { return };
+        if at_hub {
+            let acts = if group { self.rings.answer_group(now, call) } else { self.rings.answer_at_hub(now, call) };
             self.act(now, acts);
             return self.enter(now, going, joining);
         }
@@ -358,21 +373,80 @@ impl Engine {
         self.show(now);
     }
 
-    /// Asks the hub to let this device into the call of a group.
-    fn enter(&mut self, now: Instant, mut going: Going, joining: Joining) {
-        going.group = Some(Group::default());
-        let (token, inputs) = (going.token, self.inputs.clone());
-        let terms = serde_json::to_value(&joining.terms).expect("plain data");
-        let entering = Entering { chat: going.chat, call: going.call, video: going.video, part: joining.part, terms };
+    /// Begins a call that goes through the hub.
+    fn enter(&mut self, now: Instant, going: Going, joining: Joining) {
         self.replace(going);
-        self.chats.enter(entering, Box::new(move |entered| _ = inputs.send(Input::Entered(token, entered))));
+        self.ask_hub(joining, false);
         self.show(now);
     }
 
-    fn entered(&mut self, now: Instant, token: Uuid, entered: Option<Entered>) {
-        let Some(going) = self.going.as_mut().filter(|going| going.token == token) else {
+    /// Asks the hub to let this device into the call.
+    fn ask_hub(&mut self, joining: Joining, again: bool) {
+        let Some(going) = &mut self.going else { return };
+        let (asked, inputs) = (Uuid::new_v4(), self.inputs.clone());
+        let is_in = going.group.as_ref().is_some_and(|group| group.is_in);
+        going.group = Some(Group { is_in, alone: None, asked });
+        let terms = serde_json::to_value(&joining.terms).expect("plain data");
+        let (chat, call, video) = (going.chat, going.call, going.video);
+        let entering = Entering { chat, call, video, part: joining.part, terms, again };
+        self.chats.enter(entering, Box::new(move |entered| _ = inputs.send(Input::Entered(asked, entered))));
+    }
+
+    /// Makes a new line for the call that goes on, and leaves sound and pictures as they are.
+    fn renew_line(&mut self, now: Instant) -> Option<Joining> {
+        let sockets = self.open_sockets();
+        let going = self.going.as_mut()?;
+        let part = new_part();
+        let talk = going.talk.again(now, part, &sockets.places(), true);
+        let mut talk = talk.inspect_err(|error| tracing::error!("There cannot be another line: {error}")).ok()?;
+        talk.show(going.showing);
+        let joining = Joining { part, terms: talk.terms(), opens: pictures::opens() };
+        (going.part, going.talk, going.sockets) = (part, talk, sockets);
+        if going.connected {
+            going.interrupted.get_or_insert(now);
+        }
+        (going.agreed, going.connected, going.told) = (false, false, Giving::default());
+        going.sitting.clear();
+        going.openings.clear();
+        going.speaking.clear();
+        going.next_try = now + NEXT_TRY;
+        Some(joining)
+    }
+
+    /// The line is gone, or never came. Looks for another one, which always leads through the hub.
+    fn try_anew(&mut self, now: Instant) {
+        let Some(going) = &mut self.going else { return };
+        going.next_try = now + NEXT_TRY;
+        if going.group.is_none() {
+            let acts = self.rings.go_to_hub(going.call);
+            return self.act(now, acts);
+        }
+        tracing::info!("A call looks for another way to the hub");
+        if let Some(joining) = self.renew_line(now) {
+            self.ask_hub(joining, true);
+        }
+    }
+
+    /// This device is somewhere else than before. What led home from there does not work any more, and that takes a
+    /// while to notice.
+    fn moved(&mut self, now: Instant) {
+        let is_away = self.chats.is_away();
+        let Some(going) = &mut self.going else { return };
+        if (is_away || going.interrupted.is_some()) && going.agreed {
+            going.interrupted.get_or_insert(now);
+            self.try_anew(now);
+            self.show(now);
+        }
+    }
+
+    fn entered(&mut self, now: Instant, asked: Uuid, entered: Option<Entered>) {
+        let is_in = |going: &&mut Going| going.group.as_ref().is_some_and(|group| group.asked == asked);
+        let Some(going) = self.going.as_mut().filter(is_in) else {
             // The person hung up before the hub answered.
-            if let Some(Entered { chat, .. }) = entered {
+            let stays = |chat| self.going.as_ref().is_some_and(|going| going.chat == chat && going.group.is_some());
+            if let Some(Entered { chat, .. }) = entered
+                && !stays(chat)
+            {
                 self.chats.leave(chat, false);
             }
             return;
@@ -380,6 +454,10 @@ impl Engine {
         let agreed = entered.and_then(|it| Some((it.call, it.is_first, serde_json::from_value(it.terms).ok()?)));
         let before = going.call;
         let Some((call, is_first, terms)) = agreed else {
+            if going.interrupted.is_some() {
+                // The hub may be back in a moment.
+                return;
+            }
             let acts = self.rings.not_joined(now, before);
             self.act(now, acts);
             return self.show(now);
@@ -390,7 +468,7 @@ impl Engine {
             tracing::warn!("The hub cannot be reached: {error}");
         }
         (going.agreed, going.until) = (true, now);
-        going.group = Some(Group { is_in: true, alone: None });
+        going.group = Some(Group { is_in: true, alone: None, asked });
         if call != before
             && let Some((epoch, secret)) = self.chats.key(going.chat, call)
         {
@@ -473,6 +551,13 @@ impl Engine {
                     let video = self.going.as_ref().is_some_and(|going| going.wants_camera);
                     self.answer(now, call, video);
                 }
+                Act::GoToHub { call } if self.going_in(call).is_some() => {
+                    tracing::info!("A call goes on through the hub");
+                    if let Some(joining) = self.renew_line(now) {
+                        self.ask_hub(joining, true);
+                    }
+                }
+                Act::GoToHub { .. } => {}
                 Act::Introduce { call, answers } if self.going_in(call).is_some() => self.introduce(answers),
                 Act::Introduce { .. } => {}
                 Act::End { call, ending } => self.end(&call, ending),
@@ -560,6 +645,10 @@ impl Engine {
             self.show(now);
         }
         self.sound(now);
+        let is_due = |going: &Going| going.interrupted.is_some() && now >= going.next_try;
+        if self.going.as_ref().is_some_and(is_due) {
+            self.try_anew(now);
+        }
         if let Some(call) = self.step(now) {
             self.hang_up(now, call);
         }
@@ -615,6 +704,10 @@ impl Engine {
     /// Moves the call on. Returns it if it cannot go on.
     fn step(&mut self, now: Instant) -> Option<Uuid> {
         let going = self.going.as_mut()?;
+        let is_lost = going.interrupted.is_some_and(|since| now >= since + PATIENCE);
+        if is_lost {
+            return Some(going.call);
+        }
         // Before anybody has answered, there is nobody to look for.
         if !going.agreed {
             return None;
@@ -647,7 +740,9 @@ impl Engine {
                         Kind::PICTURES.into_iter().for_each(|kind| sending.want_whole(kind));
                     }
                 }
-                Event::Interrupted => (going.interrupted, changed) = (going.interrupted.or(Some(now)), true),
+                Event::Interrupted => {
+                    (going.interrupted, going.next_try, changed) = (going.interrupted.or(Some(now)), now + ANEW, true);
+                }
                 Event::Seats => (seats, changed) = (true, true),
                 Event::Picture(seat, kind, picture) => {
                     let waits = Duration::from_millis(going.talk.hearing(seat).waits.into());
@@ -671,7 +766,6 @@ impl Engine {
                 sending.tune(kind, bits, room, height);
             }
         }
-        let is_lost = going.interrupted.is_some_and(|since| now >= since + PATIENCE);
         let call = going.call;
         if let Some(group) = &mut going.group {
             going.talk.wish(self.views.wish(going.talk.others().map(|(seat, _)| seat)));
@@ -689,7 +783,7 @@ impl Engine {
         if changed {
             self.show(now);
         }
-        is_lost.then_some(call)
+        None
     }
 
     /// Says what others get to hear and see, whenever that changes.

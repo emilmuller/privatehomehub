@@ -6381,6 +6381,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-call-in"
+version = "0.1.0"
+dependencies = [
+ "hub-calls",
+ "hub-client",
+ "hub-relay",
+ "tokio",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "hub-calls"
 version = "0.1.0"
 dependencies = [
@@ -6409,6 +6422,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "hub-app",
+ "hub-call-in",
  "hub-calls",
  "hub-client",
  "hub-ui",
@@ -6417,7 +6431,6 @@ dependencies = [
  "tracing",
  "uuid",
  "windows 0.62.2",
- "zeroize",
 ]
 
 [[package]]
@@ -6917,6 +6930,7 @@ dependencies = [
  "hub-homes",
  "hub-live",
  "hub-protocol",
+ "hub-reach",
  "hub-relay",
  "hub-vault",
  "hub-web",
@@ -7101,6 +7115,7 @@ dependencies = [
 name = "hub-reach"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "hub-protocol",
  "iroh",
  "rustls",
@@ -7218,6 +7233,7 @@ dependencies = [
  "hub-blobs",
  "hub-browser",
  "hub-calendar",
+ "hub-call-in",
  "hub-calls",
  "hub-chat-ai",
  "hub-client",

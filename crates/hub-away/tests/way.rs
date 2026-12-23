@@ -7,7 +7,7 @@ use std::{
 };
 
 use futures::{FutureExt, future::BoxFuture};
-use hub_away::{AwayError, DeviceName, Door, Porter, Reach, Visit, Way};
+use hub_away::{AwayError, DeviceName, Door, Flow, Porter, Reach, Visit, Way};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -120,4 +120,30 @@ async fn it_finds_the_hub_again_after_a_restart() {
     assert_ne!(door.place().addresses[0].port(), port);
     way.leads_to(door.place());
     assert_eq!(says(&way, b"there you are").await.unwrap(), b"there you are");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn packets_go_both_ways() {
+    let known = Known::default();
+    known.0.lock().unwrap().insert(*iroh::SecretKey::from_bytes(&DEVICE).public().as_bytes());
+    let (door, mut visits) = Door::open(&HUB, Reach::ThisComputer { port: 0 }, Arc::new(known)).await.unwrap();
+    let way = Arc::new(Way::open(&DEVICE, door.place()).await.unwrap());
+    let mut mine = way.flow(7);
+    let mut asks = TcpStream::connect(way.address()).await.unwrap();
+    asks.write_all(b"let me in").await.unwrap();
+    let visit = visits.recv().await.unwrap();
+    let mut theirs = visit.flows.open(7);
+
+    // The second one does not fit into one packet of the network.
+    for packet in [vec![1; 900], vec![2; 1400]] {
+        assert!(mine.send(&packet));
+        assert_eq!(soon(&mut theirs).await, packet);
+        assert!(theirs.send(&packet));
+        assert_eq!(soon(&mut mine).await, packet);
+    }
+}
+
+async fn soon(flow: &mut Flow) -> Vec<u8> {
+    let packet = tokio::time::timeout(Duration::from_secs(5), flow.receive()).await.expect("nothing came");
+    packet.unwrap().into()
 }

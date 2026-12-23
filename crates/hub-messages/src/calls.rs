@@ -10,11 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_homes::{Flow, FromHome};
+use hub_homes::FromHome;
 use hub_protocol::{
     HubKey,
     chats::{CALLS, GoingCall, JoinCall, JoinedCall, LeftCall},
 };
+use hub_reach::{Flow, FlowsWith};
 use hub_relay::{Joining, Passing, RelayError, Way};
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -82,26 +83,82 @@ async fn bring(mut flow: Flow, arrived: impl Fn(&[u8])) {
     }
 }
 
+/// What is between a device of this home and a call that another hub keeps.
+enum Between {
+    /// At home. These are its terms.
+    Sockets(Passing, serde_json::Value),
+    Way(Flow),
+}
+
+async fn pass_on(device: Between, hub: Flow) {
+    match device {
+        Between::Sockets(passing, _) => bring(hub, |packet| passing.arrived(packet)).await,
+        Between::Way(device) => {
+            let (to_device, to_hub) = (device.sender(), hub.sender());
+            tokio::select! {
+                () = bring(hub, |packet| _ = to_device.send(packet)) => {}
+                () = bring(device, |packet| _ = to_hub.send(packet)) => {}
+            }
+        }
+    }
+}
+
 impl Messages {
-    /// Lets this device into the call of a chat, and begins one if there is none.
-    pub async fn join_call(&self, me: Sender, chat: Uuid, join: JoinCall) -> Result<JoinedCall> {
+    /// Lets this device into the call of a chat, and begins one if there is none. `away` is there for a device that is
+    /// not at home.
+    pub async fn join_call(
+        &self,
+        me: Sender,
+        chat: Uuid,
+        join: JoinCall,
+        away: Option<FlowsWith>,
+    ) -> Result<JoinedCall> {
         // Whoever is not in the chat could not open anything, but should not even know who talks.
         self.require_member(me, chat).await?;
-        match self.keeper(chat).await? {
-            Some(keeper) => self.join_there(keeper, me, chat, join).await,
-            None => Ok(answer(self.0.calls.join(joining(me, chat, join)?).await?)),
+        let device = match (join.flow, away) {
+            (Some(number), Some(away)) => Some(away.open(number)),
+            (None, _) => None,
+            (Some(_), None) => return Err(MessagesError::bad("This device is at home")),
+        };
+        match (self.keeper(chat).await?, device) {
+            (None, None) => Ok(answer(self.0.calls.join(joining(me, chat, join)?).await?)),
+            (None, Some(device)) => self.join_through(device, me, chat, join).await,
+            (Some(keeper), device) => self.join_there(keeper, me, chat, join, device).await,
         }
     }
 
-    async fn join_there(&self, keeper: Uuid, me: Sender, chat: Uuid, join: JoinCall) -> Result<JoinedCall> {
+    /// Lets a device into a call here that this hub only reaches through `flow`.
+    async fn join_through(&self, flow: Flow, who: Sender, chat: Uuid, join: JoinCall) -> Result<JoinedCall> {
+        let (joined, afar) = self.0.calls.join_from_afar(joining(who, chat, join)?, way_through(&flow)).await?;
+        tokio::spawn(bring(flow, move |packet| afar.arrived(packet)));
+        Ok(answer(joined))
+    }
+
+    /// Lets a device of this home into a call that another hub keeps. `device` is there when it is not at home itself.
+    async fn join_there(
+        &self,
+        keeper: Uuid,
+        me: Sender,
+        chat: Uuid,
+        join: JoinCall,
+        device: Option<Flow>,
+    ) -> Result<JoinedCall> {
         let number = Uuid::new_v4().as_u64_pair().0;
         let flow = self.0.homes.flow(keeper, number)?;
-        let passing = Passing::open(None, way_through(&flow));
-        let device = join.terms.clone();
-        let join = JoinCall { terms: Passing::hide(&device)?, ..join };
+        let between = match device {
+            // It has hidden where it is, and does with the packets what this hub would do.
+            Some(device) => Between::Way(device),
+            None => Between::Sockets(Passing::open(None, way_through(&flow)), join.terms.clone()),
+        };
+        let join = match &between {
+            Between::Way(_) => JoinCall { flow: None, ..join },
+            Between::Sockets(_, device) => JoinCall { terms: Passing::hide(device)?, ..join },
+        };
         let asks = By { by: me, what: FarJoin { flow: number, join } };
         let mut joined: JoinedCall = self.0.homes.post(keeper, &format!("/chats/{chat}/call"), &asks).await?;
-        joined.terms = passing.agree(&device, joined.terms)?;
+        if let Between::Sockets(passing, device) = &between {
+            joined.terms = passing.agree(device, joined.terms)?;
+        }
 
         let (stop, stopped) = oneshot::channel();
         // Ends the way that the device had before, if it lost it.
@@ -110,7 +167,7 @@ impl Messages {
         tokio::spawn(async move {
             tokio::select! {
                 _ = stopped => {}
-                () = bring(flow, |packet| passing.arrived(packet)) => {}
+                () = pass_on(between, flow) => {}
             }
             lock(&this.0.far_calls.ways).retain(|_, way| !way.is_closed());
         });
@@ -121,10 +178,7 @@ impl Messages {
     pub(crate) async fn join_from(&self, home: &FromHome, by: Sender, chat: Uuid, join: FarJoin) -> Result<JoinedCall> {
         self.require_member(by, chat).await?;
         let FarJoin { flow, join } = join;
-        let flow = self.0.homes.flow(home.id, flow)?;
-        let (joined, afar) = self.0.calls.join_from_afar(joining(by, chat, join)?, way_through(&flow)).await?;
-        tokio::spawn(bring(flow, move |packet| afar.arrived(packet)));
-        Ok(answer(joined))
+        self.join_through(self.0.homes.flow(home.id, flow)?, by, chat, join).await
     }
 
     pub async fn leave_call(&self, me: Sender, chat: Uuid) -> Result<LeftCall> {

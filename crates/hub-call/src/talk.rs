@@ -201,6 +201,19 @@ impl Talk {
         })
     }
 
+    /// Begins to connect anew, over other addresses or to somebody else, with the same clock as before. So whoever
+    /// records sound and pictures does not have to notice. `me` has to be a new part, because it is counted from zero
+    /// what is sealed for it.
+    pub fn again(&self, now: Instant, me: Part, places: &[SocketAddr], calls: bool) -> Result<Self> {
+        debug_assert_ne!(me, self.me);
+        let key = self.next_key.as_ref().map_or(&self.key, |(_, key)| key).clone();
+        let mut talk = Self::new(now, me, key, places, calls)?;
+        talk.joined = self.joined;
+        let said = (now - self.joined).as_millis() as u64 * hub_sound::RATE as u64 / 1000;
+        talk.speaker = talk.speaker.after(said as u32);
+        Ok(talk)
+    }
+
     pub fn terms(&mut self) -> Terms {
         self.line.terms()
     }

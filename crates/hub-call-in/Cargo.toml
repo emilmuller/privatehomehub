@@ -1,0 +1,19 @@
+[package]
+name = "hub-call-in"
+description = "Takes a device into the calls of its hub, at home and elsewhere"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hub-calls.workspace = true
+hub-client.workspace = true
+hub-relay.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true
