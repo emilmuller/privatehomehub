@@ -1,30 +1,33 @@
-//! The conversations on the left: finding one, giving it another name, putting it away and deleting it.
+//! What there is to know about the chat with the assistant, on its right side: the topics in it, how to find one, and
+//! what the assistant does by itself.
 
 use std::{ops::Range, rc::Rc, time::Duration};
 
-use gpui_kit::base::motion::transition;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, HighlightStyle, MouseButton, MouseDownEvent, Pixels, Point,
     SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, Hit, Loaded, failure, go_to_and, online, own_window, show};
+use hub_app::{Account, Hit, Loaded, failure, go_to, go_to_and, online, own_window, show};
 use hub_client::protocol::ai::{Conversation, ConversationChange, ConversationKind, ConversationState, Found};
-use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Light, Picked, StyledText, Sure, open_menu, side, side_title, side_width,
-};
-use jiff::{ToSpan, ZonedDateTime, tz::TimeZone};
+use hub_ui::{ActiveStyle, Button, Field, Icon, Light, Picked, StyledText, Sure, open_menu, side_heading, side_item};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
     ASSISTANT,
-    mind::{Mind, Wish},
-    motion::smooth,
+    days::short_time,
+    jobs,
+    mind::MIND,
     page::{Assistant, thing_of, window_of},
 };
 
-const LIST_WIDTH: f32 = 256.;
+pub const ABOUT_WIDTH: f32 = 272.;
+
+/// Chats between people are sealed, and this one cannot be. It says so where the others say that they are.
+const WHO_READS: &str =
+    "Nobody else at home can read this. The hub and the AI model you chose read it, so that they can answer.";
 
 /// How long nobody types before the hub is asked. Titles are searched here and at once.
 const PAUSE: Duration = Duration::from_millis(140);
@@ -52,40 +55,45 @@ impl Finder {
 }
 
 impl Assistant {
-    pub(crate) fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn about(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let field = self.find_field(window, cx);
         let words = self.finder.words(cx);
         let lines = if words.is_empty() { self.all_lines(cx) } else { self.found_lines(&words, cx) };
-        let whole = side_width("conversations-list", LIST_WIDTH, cx);
-        let shown = transition("list", if self.shows_list { 1.0_f32 } else { 0. }, smooth(), window, cx);
-        let new = Button::icon_only("new", Icon::Compose, "New conversation")
-            .on_click(cx.listener(|this, _, window, cx| this.start_new(window, cx)));
-        let content = div()
-            .size_full()
+        // A few are quicker to look through than to search.
+        let is_long = self.topics().count() > 9;
+        let running = self.jobs(cx).read(cx).running();
+        let style = cx.style();
+        let c = &style.colors;
+        let count = (running > 0).then(|| running.to_string().into());
+        let jobs = side_item("jobs", Icon::Clock, jobs::NAME, count, false, cx)
+            .on_click(cx.listener(|this, _, _, cx| this.show_jobs(cx)));
+        let knows = side_item("knows", Icon::Book, "What I know about you", None, false, cx)
+            .on_click(|_, _, cx| go_to(MIND.id, cx));
+        div()
+            .w(px(ABOUT_WIDTH))
+            .h_full()
             .flex()
             .flex_col()
-            .child(side_title(ASSISTANT.name, new, window, cx))
-            .child(div().flex_none().px(px(10.)).pb(px(6.)).child(field))
+            .bg(c.side)
+            .border_l_1()
+            .border_color(c.divider)
+            .child(div().flex_none().flex().flex_col().gap(px(2.)).px(px(8.)).pt(px(10.)).child(jobs).child(knows))
+            .child(side_heading("Topics", cx).px(px(18.)))
+            .children(is_long.then(|| div().flex_none().px(px(10.)).pb(px(6.)).child(field)))
+            .child(div().id("topics").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pb(px(10.)).child(lines))
             .child(
                 div()
-                    .id("conversations")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(6.))
-                    .pb(px(10.))
-                    .when(words.is_empty(), |this| this.children(self.news_list(cx)))
-                    .child(lines),
+                    .flex_none()
+                    .flex()
+                    .gap(px(8.))
+                    .p(px(14.))
+                    .border_t_1()
+                    .border_color(c.divider)
+                    .text_caption(&style)
+                    .text_color(c.text_tertiary)
+                    .child(div().flex_none().pt(px(2.)).child(Icon::Info.size(px(12.))))
+                    .child(div().min_w_0().child(WHO_READS)),
             )
-            .child(self.behind(cx));
-        // It keeps its width while it moves away, so that no word jumps to another line.
-        let list = div().w(px(whole)).h_full().child(side("conversations-list", Edge::Left, LIST_WIDTH, content, cx));
-        div()
-            .flex_none()
-            .w(px(whole * shown))
-            .h_full()
-            .when(shown < 1., |this| this.overflow_hidden())
-            .child(list)
             .into_any_element()
     }
 
@@ -106,7 +114,7 @@ impl Assistant {
             });
             (field, changes)
         });
-        Field::new(field, "Search in conversations").bare().icon(Icon::Search)
+        Field::new(field, "Search in what was said").bare().icon(Icon::Search)
     }
 
     /// Asks the hub what was said with these words or about the same thing.
@@ -157,31 +165,20 @@ impl Assistant {
     }
 
     fn selected(&self, cx: &Context<Self>) -> Option<Uuid> {
-        self.open.as_ref().filter(|_| self.mind.is_none()).and_then(|open| open.read(cx).id)
+        self.open.as_ref().filter(|_| !self.shows_jobs).and_then(|open| open.read(cx).id)
     }
 
     fn all_lines(&self, cx: &mut Context<Self>) -> AnyElement {
         let selected = self.selected(cx);
-        self.conversations.show(cx, |all| {
-            let visible = |conversation: &&Conversation| !conversation.archived;
-            let of = |kind| move |conversation: &&Conversation| conversation.kind == kind;
-            let mut lines: Vec<AnyElement> = Vec::new();
-            let mut heading = None;
-            for conversation in all.iter().filter(visible).filter(of(ConversationKind::Task)).take(6) {
-                if heading.replace("On its own").is_none() {
-                    lines.push(self.heading("On its own", cx).into_any_element());
-                }
-                lines.push(self.line(conversation, selected, cx));
+        let style = cx.style();
+        self.conversations.show(cx, |_| {
+            let mut topics = self.topics().peekable();
+            if topics.peek().is_none() {
+                let words = "Whatever you talk about is sorted into topics here, so that you can find it again.";
+                return div().px(px(10.)).py(px(4.)).text_caption(&style).child(words).into_any_element();
             }
-            let now = ZonedDateTime::now();
-            for conversation in all.iter().filter(visible).filter(of(ConversationKind::Chat)) {
-                let group = age(&conversation.updated_at.to_zoned_datetime(TimeZone::system()), &now);
-                if heading.replace(group) != Some(group) {
-                    lines.push(self.heading(group, cx).into_any_element());
-                }
-                lines.push(self.line(conversation, selected, cx));
-            }
-            div().flex().flex_col().gap(px(2.)).children(lines).into_any_element()
+            let lines: Vec<_> = topics.map(|topic| self.line(topic, selected, cx)).collect();
+            div().flex().flex_col().gap(px(1.)).children(lines).into_any_element()
         })
     }
 
@@ -258,43 +255,6 @@ impl Assistant {
             .into_any_element()
     }
 
-    /// The way to everything about the AI itself.
-    fn behind(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
-        let c = &style.colors;
-        div().flex_none().p(px(6.)).border_t_1().border_color(c.divider).child(
-            div()
-                .id("behind")
-                .role(gpui_kit::Role::Button)
-                .aria_label("Behind the scenes")
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .h(px(32.))
-                .px(px(10.))
-                .rounded(style.metrics.control_radius)
-                .cursor_pointer()
-                .text_body(&style)
-                .map(|this| match self.mind.is_some() {
-                    true => this.bg(c.selected).text_color(c.text),
-                    false => this.text_color(c.text_secondary).hover(|this| this.bg(c.subtle_hover)),
-                })
-                .on_click(cx.listener(|this, _, window, cx| this.look_behind(window, cx)))
-                .child(Icon::Idea.size(px(16.)).text_color(c.accent_text))
-                .child("Behind the scenes"),
-        )
-    }
-
-    fn look_behind(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mind = cx.new(|cx| Mind::new(window, cx));
-        cx.subscribe(&mind, |this, _, wish, cx| match wish {
-            Wish::Conversation(id) => this.show(*id, cx),
-        })
-        .detach();
-        self.mind = Some(mind);
-        cx.notify();
-    }
-
     fn heading(&self, words: &'static str, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         div()
@@ -322,13 +282,11 @@ impl Assistant {
             ConversationState::Failed => {
                 Some(Icon::Warning.size(px(12.)).text_color(c.waiting_text).into_any_element())
             }
-            ConversationState::Idle if self.has_news(id) => {
-                Some(div().size(px(8.)).rounded_full().bg(c.waiting).into_any_element())
+            ConversationState::Idle => {
+                let at = short_time(conversation.updated_at, &ZonedDateTime::now());
+                let at = div().text_caption(&style).text_size(px(11.)).text_color(c.text_tertiary).child(at);
+                Some(at.into_any_element())
             }
-            ConversationState::Idle if conversation.archived => {
-                Some(Icon::Archive.size(px(12.)).text_color(c.text_tertiary).into_any_element())
-            }
-            ConversationState::Idle => None,
         };
         let group = SharedString::from(format!("line-{id}"));
         let more = Button::icon_only(("more", id.as_u128() as u64), Icon::More, "More").on_click(cx.listener(
@@ -391,13 +349,10 @@ impl Assistant {
     fn open_menu(&self, id: Uuid, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let all = self.conversations.ready().map(Vec::as_slice).unwrap_or_default();
         let Some(conversation) = all.iter().find(|conversation| conversation.id == id) else { return };
-        let is_away = conversation.archived;
-        let away = if is_away { "Bring back" } else { "Put away" };
         let options = vec![
             Picked::from("Open in its own window").icon(Icon::Apart),
             Picked::from("Rename").icon(Icon::Edit).divided(),
-            Picked::from(away).icon(if is_away { Icon::Undo } else { Icon::Archive }),
-            Picked::from("Delete").icon(Icon::Delete).divided(),
+            Picked::from("Delete").icon(Icon::Delete),
         ];
         let (name, this) = (title(&conversation.title), cx.weak_entity());
         let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
@@ -405,7 +360,6 @@ impl Assistant {
             let _ = this.update(cx, |this, cx| match index {
                 0 => this.open_apart(id, cx),
                 1 => this.rename(id, window, cx),
-                2 => this.put_away(id, !is_away, cx),
                 _ => this.delete(id, name, window, cx),
             });
         };
@@ -455,17 +409,6 @@ impl Assistant {
         }
     }
 
-    fn put_away(&mut self, id: Uuid, is_away: bool, cx: &mut Context<Self>) {
-        if is_away && self.open.as_ref().is_some_and(|open| open.read(cx).id == Some(id)) {
-            self.open = None;
-        }
-        if let Some(conversation) = self.known_line(id) {
-            conversation.archived = is_away;
-        }
-        self.change(id, ConversationChange { archived: Some(is_away), ..Default::default() }, cx);
-        cx.notify();
-    }
-
     fn delete(&mut self, id: Uuid, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let delete = move |cx: &mut gpui_kit::App| {
@@ -482,9 +425,10 @@ impl Assistant {
             });
         };
         let words = format!(
-            "“{name}” is deleted for good, with what is planned in it. What the AI made or remembered there stays."
+            "Everything you said about “{name}” is deleted for good, with what is planned in it. What the assistant made \
+             or remembered there stays."
         );
-        Sure::ask("Delete this conversation?", words, "Delete", "Keep it", delete, window, cx);
+        Sure::ask("Delete this topic?", words, "Delete", "Keep it", delete, window, cx);
     }
 }
 
@@ -512,7 +456,7 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     let mut known = Vec::new();
     for conversation in listening.read(cx).named(&words).take(4) {
         known.push(conversation.id);
-        hits.push(hit(&conversation.title, "Conversation with the AI".into(), show(conversation.id, None)));
+        hits.push(hit(&conversation.title, "Topic with the assistant".into(), show(conversation.id, None)));
     }
     let ai = Account::session(cx).ai();
     let asked = words.join(" ");
@@ -531,24 +475,8 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
 
 fn title(title: &str) -> SharedString {
     match title.trim() {
-        "" => "New conversation".into(),
+        "" => "New topic".into(),
         title => title.to_owned().into(),
-    }
-}
-
-/// The heading a conversation of this age stands under.
-fn age(then: &ZonedDateTime, now: &ZonedDateTime) -> &'static str {
-    let (then, today) = (then.date(), now.date());
-    if then >= today {
-        "Today"
-    } else if then >= today.saturating_sub(1.day()) {
-        "Yesterday"
-    } else if then >= today.saturating_sub(7.days()) {
-        "The last week"
-    } else if then >= today.saturating_sub(31.days()) {
-        "The last month"
-    } else {
-        "Earlier"
     }
 }
 

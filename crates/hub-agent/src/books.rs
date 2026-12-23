@@ -286,6 +286,7 @@ struct NotificationRow {
     title: String,
     text: String,
     urgent: bool,
+    repeats: bool,
     read: bool,
     created_at: SqlTimestamp,
 }
@@ -297,6 +298,7 @@ impl From<NotificationRow> for Notification {
             title: row.title,
             text: row.text,
             urgent: row.urgent,
+            repeats: row.repeats,
             conversation: row.conversation_id,
             created_at: row.created_at.to_jiff(),
             read: row.read,
@@ -675,15 +677,23 @@ impl Books {
         Ok(rows.into_iter().map(Notification::from).collect())
     }
 
-    pub async fn notify(&self, talk: Option<Uuid>, title: &str, text: &str, urgent: bool) -> Result<Notification> {
+    pub async fn notify(
+        &self,
+        talk: Option<Uuid>,
+        title: &str,
+        text: &str,
+        urgent: bool,
+        repeats: bool,
+    ) -> Result<Notification> {
         let row: NotificationRow = sqlx::query_as(
-            "insert into notifications (conversation_id, title, text, urgent) values ($1, $2, $3, $4)
+            "insert into notifications (conversation_id, title, text, urgent, repeats) values ($1, $2, $3, $4, $5)
              returning *, false as read",
         )
         .bind(talk)
         .bind(title)
         .bind(text)
         .bind(urgent)
+        .bind(repeats)
         .fetch_one(&self.pool)
         .await?;
         Ok(row.into())

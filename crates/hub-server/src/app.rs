@@ -12,7 +12,7 @@ use hub_backup::Backups;
 use hub_calendar::Calendars;
 use hub_crypto::password::PasswordServer;
 use hub_files::Files;
-use hub_home::{Home, RestorePoints};
+use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_live::Live;
 use hub_messages::Messages;
 use hub_papers::Papers;
@@ -35,6 +35,7 @@ pub struct App {
     pub gate: Gate,
     pub vault: Vault,
     pub home: Home,
+    pub private_homes: PrivateHomes,
     pub restore_points: RestorePoints,
     pub files: Files,
     pub backups: Backups,
