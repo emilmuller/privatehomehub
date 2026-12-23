@@ -54,7 +54,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(main_key!("k"), Search, None),
         KeyBinding::new(main_key!(","), OpenSettings, None),
         KeyBinding::new(main_key!("w"), CloseWindow, None),
-        KeyBinding::new(main_key!("shift-o"), OpenApart, None),
+        KeyBinding::new(main_key!("shift-d"), OpenApart, None),
         KeyBinding::new("alt-left", GoBack, None),
         KeyBinding::new("alt-right", GoForward, None),
         KeyBinding::new(main_key!("n"), Create, None),

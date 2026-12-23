@@ -56,7 +56,7 @@ pub use style::{
     ActiveStyle, Appearance, Colors, Metrics, Platform, Style, StyledText, home_place, outlook, set_place, set_weather,
 };
 pub use tick::Tick;
-pub use window::{TitleBar, app_window_options, let_others_come_to_front, remove_system_shadow};
+pub use window::{TitleBar, app_window_options, let_others_come_to_front, remove_system_shadow, see_through};
 
 use gpui_kit::App;
 

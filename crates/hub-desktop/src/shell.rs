@@ -288,7 +288,7 @@ impl Shell {
         let place = self.place;
         let options = vec![
             Picked::from("New window").icon(Icon::Window).keys(keys("Ctrl+Shift+N")),
-            Picked::from("Move this to its own window").icon(Icon::Apart).keys(keys("Ctrl+Shift+O")),
+            Picked::from("Move this to its own window").icon(Icon::Apart).keys(keys("Ctrl+Shift+D")),
             Picked::from("Search everything").icon(Icon::Search).keys(keys("Ctrl+K")).divided(),
             Picked::from("Settings").icon(Icon::Settings).keys(keys("Ctrl+,")),
             Picked::from("Close the app").icon(Icon::Power).divided(),

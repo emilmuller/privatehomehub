@@ -38,6 +38,18 @@ pub fn remove_system_shadow(window: &Window) {
     let _ = window;
 }
 
+/// Lets the screen be seen where a window draws nothing. The root of every window with controls in it paints a background.
+pub fn see_through(window: &mut Window, cx: &mut App) {
+    window.defer(cx, |window, cx| {
+        if let Some(Some(root)) = window.root::<gpui_kit::base::Root>() {
+            root.update(cx, |root, cx| {
+                root.style().background = Some(gpui_kit::transparent_black().into());
+                cx.notify();
+            });
+        }
+    });
+}
+
 /// Lets a program that runs already bring its window to the front, which Windows allows only to the one in use.
 pub fn let_others_come_to_front() {
     #[cfg(target_os = "windows")]

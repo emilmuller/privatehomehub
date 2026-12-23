@@ -14,7 +14,7 @@ use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_glass,
     motion::{PAGE, settle},
-    remove_system_shadow,
+    remove_system_shadow, see_through,
 };
 
 use crate::{commands::keys, desk, shell::SECTIONS};
@@ -82,6 +82,7 @@ pub fn open(cx: &mut App) {
         };
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             remove_system_shadow(window);
+            see_through(window, cx);
             cx.new(|cx| Finder::new(from, window, cx))
         });
         cx.spawn(async move |cx| match opening.await {
@@ -329,7 +330,7 @@ fn known(cx: &mut App) -> Vec<Hit> {
             desk::open_apart(place, None, cx);
         }
     };
-    known.push(hit(Icon::Apart, "Move this to its own window".into(), keys("Ctrl+Shift+O").into(), Rc::new(apart)));
+    known.push(hit(Icon::Apart, "Move this to its own window".into(), keys("Ctrl+Shift+D").into(), Rc::new(apart)));
     known
 }
 
@@ -386,7 +387,8 @@ impl Render for Finder {
                             .focus_bordered(false)
                             .aria_label("Search everything")
                             .px(px(0.))
-                            .text_size(px(17.)),
+                            .text_size(px(17.))
+                            .line_height(px(26.)),
                     ),
             )
             .child(
