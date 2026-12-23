@@ -18,6 +18,9 @@ flowchart LR
     server[hub-server] --> web[hub-web]
     server --> tls
     server --> messages[hub-messages]
+    server --> papers[hub-papers]
+    papers --> calendar
+    papers --> files
     server --> chatai[hub-chat-ai]
     chatai --> messages
     chatai --> messenger
@@ -73,6 +76,7 @@ flowchart LR
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
 | `hub-icons` | Our own icons, and draws them for an exact number of pixels |
 | `hub-screens` | Screens that the AI builds: runs their programs and says what is to be seen |
+| `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
 | `hub-messenger` | One device's part in chats: encryption, what it remembers, keeping up. Used by apps and by the AI of the home. |
 | `hub-chat-ai` | The AI as a member of chats: its own keys and device, when it listens, what it says |
@@ -249,6 +253,19 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 **Typed events** go through `hub_dates::read`. How well it understands them is a score: `tests/phrases` has everyday phrases with the right answers, and the test fails if the score drops. Before improving it, add new phrases to `held_back.txt` and see how many are right at first sight. That number is the honest one.
 
 **Dates are checked against published ones** in the tests of `hub-dates`. Feasts that depend on somebody seeing the moon are marked as approximate. `tools/update_holidays.py` renews the holidays of all countries, which reach to 2036.
+
+## Paperwork
+
+Somebody hands in photos, a file or an email, and `hub-papers` proposes events, reminders and chores. Nothing is added before that person says yes, and everything that was added can be taken back.
+
+- `letter` makes pictures and text out of files, because not every model reads PDFs: photos, PDFs page by page, Word files, saved emails with what is attached to them.
+- `form` is the only tool the model gets. A letter comes from a stranger and may try to give orders, and a form with mistakes in it is the worst that can come of it.
+- `settle` works out which day is meant. The model copies "Thursday 14 January" or "week 8", and code finds the year and notices a weekday that does not fit. `pay` does the same for account numbers and KIDs, which have a check digit. What does not add up is shown as a doubt next to the proposal.
+- `understand` puts this together, and an invoice becomes a reminder with its amount. Nothing is paid.
+
+The originals are ordinary files in a private folder, and the paper and its proposals are in the private database of whoever handed it in. After sharing, the originals are files of the household, and the events in the family's calendars are linked to them. `already` compares with the calendars somebody can see, because both parents get the same letter.
+
+`crates/hub-papers/letters` has made-up letters with what should come out of them, and `cargo run -p hub-papers --example score` measures how often it does. Half of them are only for checking (`--held-out`), so do not look at them while improving the instructions.
 
 ## The AI
 
