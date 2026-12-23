@@ -9,8 +9,8 @@ use futures::StreamExt;
 use hub_client::{
     Session,
     protocol::{
-        ChangeFile, Changed, Destination, Face, FileKind, InPhotos, NewAlbum, NewFolder, NewTag, Person, PreviewSize,
-        ProblemCode, Space,
+        ChangeFile, Changed, Destination, Face, FileKind, HomeChanges, HomeChoice, HomeShows, InPhotos, NewAlbum,
+        NewFolder, NewTag, Person, PreviewSize, ProblemCode, Space,
     },
 };
 
@@ -479,4 +479,92 @@ async fn videos_and_photos_of_phones_have_previews() {
         assert_eq!((preview.width(), preview.height()), size, "{}", file.name);
         assert_eq!((file.width, file.height), (Some(size.0), Some(size.1)));
     }
+}
+
+/// A wide landscape with a calm sky, or with a lot going on where the words of Home are.
+fn landscape(seed: u8, calm: bool) -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(1500, 900, |x, y| {
+        let busy = if calm { y > 500 } else { y <= 500 };
+        let stripes = (x / 15 + y / 15) % 2 == 0;
+        image::Rgb(if busy && stripes { [200, seed, 40] } else { [60, 90, 120] })
+    });
+    let mut png = Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    png.into_inner()
+}
+
+#[tokio::test]
+async fn photos_for_home() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let (mut news, album) = (emil.changes(), NewAlbum { space: Space::Private, name: "Mine".into() });
+    let mut add = Vec::new();
+    for (name, content, space) in [
+        ("busy.png", landscape(1, false), Space::Household),
+        ("calm.png", landscape(2, true), Space::Household),
+        ("Screenshot 1.png", landscape(3, true), Space::Household),
+        ("upright.jpg", photo(4), Space::Household),
+        ("secret.png", landscape(5, true), Space::Private),
+    ] {
+        let path = write(device.path(), name, &content);
+        // Photos taken in the same moment are one for Home.
+        let days = add.len() as i64 * 3 + 100;
+        let taken = std::time::SystemTime::now() - Duration::from_secs(days as u64 * 86_400);
+        std::fs::File::open(&path).unwrap().set_modified(taken).unwrap();
+        add.push(with_preview(&emil, emil.upload(&path, space, None, |_| ()).await.unwrap().id).await.id);
+    }
+    let [busy, calm, _, upright, secret] = add[..] else { panic!() };
+    let ids = async |session: &Session| -> Vec<uuid::Uuid> {
+        session.home_photos().await.unwrap().photos.iter().map(|it| it.photo.id).collect()
+    };
+    let sorted = |mut ids: Vec<uuid::Uuid>| {
+        ids.sort();
+        ids
+    };
+
+    // What everyone at home may see, and nothing that is private, upright or a picture of a screen.
+    assert_eq!(emil.home_photos().await.unwrap().choice, HomeChoice::default());
+    for session in [&emil, &anna] {
+        assert_eq!(sorted(ids(session).await), sorted(vec![busy, calm]));
+    }
+    // Measuring takes a moment. Then the calm one always wins.
+    for _ in 0..100 {
+        if ids(&emil).await == [calm, busy] && ids(&anna).await == [calm, busy] {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(ids(&anna).await, [calm, busy]);
+
+    // Each decides for themselves.
+    assert_eq!(news.next().await, Some(Changed::EVERYTHING));
+    emil.never_on_home(calm, true).await.unwrap();
+    assert!(hears(&mut news, "home_photos").await);
+    assert_eq!((ids(&emil).await, ids(&anna).await), (vec![busy], vec![calm, busy]));
+
+    // An album of one's own, also a private one. While it is empty, the mix is there.
+    let album = emil.create_album(&album).await.unwrap();
+    let choice = HomeChoice { shows: HomeShows::Album(album.id), changes: HomeChanges::Hourly };
+    emil.set_home_photos(&choice).await.unwrap();
+    assert_eq!(ids(&emil).await, [busy]);
+    emil.add_to_album(album.id, secret).await.unwrap();
+    let home = emil.home_photos().await.unwrap();
+    assert_eq!((home.choice, home.photos.len(), home.photos[0].photo.id), (choice, 1, secret));
+    assert_eq!(refusal(anna.set_home_photos(&choice).await.unwrap_err()), ProblemCode::NotFound);
+
+    // One photo that stays, whatever it looks like. Choosing it also takes back that it should never be there.
+    let one = |id| HomeChoice { shows: HomeShows::Photo(id), changes: HomeChanges::Daily };
+    emil.set_home_photos(&one(upright)).await.unwrap();
+    assert_eq!(ids(&emil).await, [upright]);
+    emil.set_home_photos(&one(calm)).await.unwrap();
+    assert_eq!(ids(&emil).await, [calm]);
+    assert_eq!(refusal(anna.set_home_photos(&one(secret)).await.unwrap_err()), ProblemCode::NotFound);
+    anna.move_to_trash(calm).await.unwrap();
+    assert_eq!(ids(&emil).await, [busy]);
+    anna.bring_back(calm).await.unwrap();
+    assert_eq!(ids(&emil).await, [calm]);
+    emil.never_on_home(calm, true).await.unwrap();
+    let home = emil.home_photos().await.unwrap();
+    assert_eq!((home.choice.shows, home.photos.len()), (HomeShows::Mix, 1));
 }
