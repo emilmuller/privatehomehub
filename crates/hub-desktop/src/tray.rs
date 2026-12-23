@@ -6,10 +6,26 @@ use gpui_kit::{App, QuitMode};
 
 #[cfg(target_os = "windows")]
 pub fn init(cx: &mut App) {
-    match windows::show(cx) {
-        Ok(()) => cx.set_quit_mode(QuitMode::Explicit),
-        Err(error) => tracing::warn!(%error, "there is no icon by the clock"),
+    let show = |cx: &mut App| {
+        let shown = windows::show(cx).inspect_err(|error| tracing::warn!(%error, "there is no icon by the clock"));
+        if shown.is_ok() {
+            cx.set_quit_mode(QuitMode::Explicit);
+        }
+        shown.is_ok()
+    };
+    if show(cx) {
+        return;
     }
+    // Right after somebody signed in to the computer, there may be no taskbar yet.
+    cx.spawn(async move |cx| {
+        for _ in 0..12 {
+            cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
+            if cx.update(show) {
+                return;
+            }
+        }
+    })
+    .detach();
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -19,11 +35,10 @@ pub fn init(cx: &mut App) {
 
 #[cfg(target_os = "windows")]
 mod windows {
-    use std::{rc::Rc, sync::Arc, time::Duration};
+    use std::{rc::Rc, sync::Arc};
 
     use gpui_kit::{App, Global};
     use hub_app::{About, Account, Nudge, nudge};
-    use hub_ui::Icon;
     use tokio::sync::mpsc;
     use tray_icon::{
         MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,

@@ -11,6 +11,7 @@ name = "homehub"
 path = "src/main.rs"
 
 [dependencies]
+auto-launch.workspace = true
 dirs.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true

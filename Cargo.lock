@@ -6110,6 +6110,7 @@ dependencies = [
 name = "hub-desktop"
 version = "0.1.0"
 dependencies = [
+ "auto-launch",
  "dirs 7.0.0",
  "embed-resource",
  "gpui-kit",
