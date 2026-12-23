@@ -393,7 +393,7 @@ pub struct ComputerResult {
 }
 
 /// Something that happens by itself, later or again and again.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Schedule {
     pub id: Uuid,
     pub title: String,
@@ -420,7 +420,7 @@ pub enum When {
     Cron(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Watch {
     WebPage(String),
@@ -428,6 +428,28 @@ pub enum Watch {
     Home(String),
     /// A query on the person's private data.
     Private(String),
+    /// Somebody who shares where they are.
+    Person(PersonWatch),
+}
+
+/// Somebody comes near a place, or leaves it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersonWatch {
+    pub person: Uuid,
+    pub name: String,
+    /// What people call the place.
+    pub place: String,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub metres: f64,
+    pub when: Passing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Passing {
+    Comes,
+    Leaves,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

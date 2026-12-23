@@ -15,10 +15,14 @@ use hub_chat_ui::Assistant;
 use hub_client::{
     Chats as Client, Error, Session,
     messenger::{
-        Address, Body, ChatKind, ChatView, Content, Error as ChatError, MemberRole, MemberView, Message, View, Wish,
+        Address, Body, ChatKind, ChatView, Content, Error as ChatError, MemberRole, MemberView, Message, Position,
+        Sharing, View, Wish,
     },
     protocol::chats::Writing,
 };
+use hub_position::{Found, Problem};
+use jiff::Timestamp;
+use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 
 use crate::{
@@ -28,6 +32,12 @@ use crate::{
     rows::{Writer, first_name, in_short},
 };
 
+/// How often it says how long somebody still shares where they are.
+const TICK: Duration = Duration::from_secs(10);
+
+/// After this it asks the system again where it is, when it did not say.
+const LOOK_AGAIN: Duration = Duration::from_secs(5);
+
 /// How long the chats take to catch up once the hub answers. Whatever comes until then was said earlier, and the numbers
 /// on the left are enough for it.
 const CATCH_UP: Duration = Duration::from_secs(3);
@@ -36,6 +46,11 @@ pub struct Chats {
     client: Option<Client>,
     view: View,
     writing: HashMap<Writing, Instant>,
+    /// Where everybody is who shares it, by the id of the share.
+    positions: HashMap<Uuid, Position>,
+    /// Why this device does not know where it is, although somebody shares that from here.
+    lost: Option<Problem>,
+    is_ticking: bool,
     /// Since when the hub answers.
     online_since: Option<Instant>,
     /// The newest message in each chat that somebody was told about in the corner of the screen.
@@ -50,6 +65,8 @@ pub struct Chats {
 enum News {
     View(View),
     Writing(HashMap<Writing, Instant>),
+    Positions(HashMap<Uuid, Position>),
+    Lost(Option<Problem>),
 }
 
 impl Chats {
@@ -89,6 +106,9 @@ impl Chats {
             client: None,
             view: View::default(),
             writing: HashMap::new(),
+            positions: HashMap::new(),
+            lost: None,
+            is_ticking: false,
             online_since: None,
             told: HashMap::new(),
             knows: false,
@@ -107,8 +127,11 @@ impl Chats {
                 view.chats.iter().for_each(|chat| self.tell_about(chat, cx));
                 self.view = view;
                 self.knows = true;
+                self.tick(cx);
                 self.count(cx);
             }
+            News::Positions(positions) => self.positions = positions,
+            News::Lost(problem) => self.lost = problem,
             News::Writing(writing) => {
                 self.writing = writing;
                 if let Some(last) = self.writing.values().max() {
@@ -123,6 +146,23 @@ impl Chats {
             }
         }
         cx.notify();
+    }
+
+    /// Time goes on while somebody shares where they are, also when nothing else happens.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.is_ticking || self.view.sharing(Timestamp::now()).next().is_none() {
+            return;
+        }
+        self.is_ticking = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TICK).await;
+            this.update(cx, |this, cx| {
+                this.is_ticking = false;
+                this.tick(cx);
+                cx.notify();
+            })
+        })
+        .detach();
     }
 
     /// The assistant is one of the chats, also in how much is new.
@@ -212,6 +252,23 @@ impl Chats {
         members.map(writer).collect()
     }
 
+    /// Where whoever shares this is, or was last.
+    pub fn position(&self, share: Uuid) -> Option<Position> {
+        self.positions.get(&share).copied()
+    }
+
+    /// Why this device cannot say where it is.
+    pub fn lost(&self) -> Option<Problem> {
+        self.lost
+    }
+
+    /// What this person shares at the moment, from any device.
+    pub fn shared_by_me(&self) -> Vec<Sharing> {
+        let me = self.me();
+        let all = self.view.sharing(Timestamp::now()).map(|(_, _, sharing)| sharing);
+        all.filter(|sharing| Some(sharing.from) == me).cloned().collect()
+    }
+
     pub fn safety_number(&self, account: Uuid) -> Option<String> {
         self.client.as_ref()?.safety_number(account)
     }
@@ -247,6 +304,26 @@ impl Chats {
 
     pub fn read(&self, chat: Uuid, number: i64) {
         self.act(|client| client.read(chat, number));
+    }
+
+    pub fn share_location(&self, chat: Uuid, until: Option<Timestamp>, with_ai: bool) {
+        self.act(|client| client.share_location(chat, until, with_ai));
+    }
+
+    pub fn share_location_until(&self, sharing: &Sharing, until: Option<Timestamp>) {
+        self.act(|client| client.share_location_until(sharing.chat, sharing.id, until));
+    }
+
+    pub fn share_location_with(&self, sharing: &Sharing, people: &[Uuid]) {
+        self.act(|client| client.share_location_with(sharing.chat, sharing.id, people));
+    }
+
+    pub fn share_location_with_ai(&self, sharing: &Sharing, with_ai: bool) {
+        self.act(|client| client.share_location_with_ai(sharing.chat, sharing.id, with_ai));
+    }
+
+    pub fn stop_sharing_location(&self, sharing: &Sharing) {
+        self.act(|client| client.stop_sharing_location(sharing.chat, sharing.id));
     }
 
     /// May be called with every key.
@@ -306,8 +383,61 @@ async fn open(session: Session) -> Result<Client, Error> {
 fn keep_up(session: Session, client: Client) -> impl Stream<Item = News> + Send + 'static {
     let views = changes(client.view()).map(News::View);
     let writing = changes(client.writing()).map(News::Writing);
+    let positions = changes(client.positions()).map(News::Positions);
+    let lost = say_where(client.clone()).map(News::Lost);
     let work = stream::once(async move { session.keep_up(&client).await }).filter_map(async |()| None);
-    stream::select(stream::select(views, writing), work)
+    stream::select(stream::select(stream::select(views, writing), stream::select(positions, lost)), work)
+}
+
+/// Tells the chats where this device is, for as long as somebody shares that from here and not a moment longer. Says why
+/// when it cannot.
+fn say_where(client: Client) -> impl Stream<Item = Option<Problem>> + Send + 'static {
+    let looking: Option<UnboundedReceiver<Found>> = None;
+    let start = (client.view(), client, looking, None);
+    stream::unfold(start, async |(mut view, client, mut looking, before)| {
+        loop {
+            let now = Timestamp::now();
+            let ends: Vec<Option<Timestamp>> = {
+                let view = view.borrow_and_update();
+                let from_here = view.sharing(now).filter(|(_, _, sharing)| sharing.is_from_here);
+                from_here.map(|(_, _, sharing)| sharing.until).collect()
+            };
+            if ends.is_empty() {
+                looking = None;
+                if before.is_some() {
+                    return Some((None, (view, client, looking, None)));
+                }
+                view.changed().await.ok()?;
+                continue;
+            }
+            let found = looking.get_or_insert_with(hub_position::follow);
+            let end = ends.into_iter().flatten().min();
+            let rest = end.map_or(Duration::MAX, |end| end.duration_since(now).unsigned_abs());
+            let problem = tokio::select! {
+                changed = view.changed() => {
+                    changed.ok()?;
+                    continue;
+                }
+                () = tokio::time::sleep(rest) => continue,
+                place = found.recv() => match place {
+                    Some(Ok(position)) => {
+                        client.be_at(position);
+                        None
+                    }
+                    Some(Err(problem)) => Some(problem),
+                    // It gave up, and has said why. Somebody may allow it in the meantime.
+                    None => {
+                        looking = None;
+                        tokio::time::sleep(LOOK_AGAIN).await;
+                        continue;
+                    }
+                },
+            };
+            if problem != before {
+                return Some((problem, (view, client, looking, problem)));
+            }
+        }
+    })
 }
 
 fn changes<T: Clone + Send + Sync + 'static>(

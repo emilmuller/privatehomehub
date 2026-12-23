@@ -18,6 +18,7 @@ mod schedule;
 mod screen;
 mod script;
 mod web;
+mod whereabouts;
 
 pub use data::{look, shape};
 pub use page::known_things;
@@ -206,6 +207,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<data::Query>(),
         hidden::<data::ChangeData>(),
         hidden::<calendar::LookAtAgenda>(),
+        hidden::<whereabouts::WhereAreThey>(),
         hidden::<memory::Remember>(),
         hidden::<memory::Recall>(),
         hidden::<memory::Forget>(),

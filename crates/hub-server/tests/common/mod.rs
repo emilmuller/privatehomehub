@@ -71,6 +71,8 @@ pub fn config(data: &Path, listen: &str) -> Config {
         no_photo_search: std::env::var_os("HUB_TEST_VISION").is_none(),
         allow_local_web: true,
         weather_service: None,
+        // No test needs a map, and the real one is large.
+        map: Some("http://127.0.0.1:9/no.pmtiles".into()),
     }
 }
 

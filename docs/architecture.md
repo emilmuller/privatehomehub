@@ -16,6 +16,12 @@ flowchart LR
     client --> tls[hub-tls]
     client --> crypto[hub-crypto]
     client --> messenger[hub-messenger]
+    client --> map[hub-map]
+    screens --> position[hub-position]
+    position --> messenger
+    screens --> mapui[hub-map-ui]
+    mapui --> app
+    mapui --> map
     messenger --> crypto
     call[hub-call] --> sound[hub-sound]
     server[hub-server] --> web[hub-web]
@@ -32,6 +38,9 @@ flowchart LR
     chatai --> agent
     messages --> web
     server --> files[hub-files]
+    server --> atlas[hub-atlas]
+    agent --> atlas
+    atlas --> map
     server --> backup[hub-backup]
     backup --> files
     files --> blobs[hub-blobs]
@@ -80,6 +89,8 @@ flowchart LR
 | `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading dates in plain English. No I/O. |
 | `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
 | `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it |
+| `hub-map` | Reads the map, says in words where something is, and draws it. No I/O. |
+| `hub-atlas` | Gets the parts of the map that somebody looks at, and keeps them for the home |
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
 | `hub-backup` | Copies the whole hub to other places, repairs damaged files from them, and brings a hub back |
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
@@ -93,6 +104,7 @@ flowchart LR
 | `hub-call` | Calls: carries voices and pictures over good and bad networks, sealed from end to end. No I/O. |
 | `hub-messenger` | One device's part in chats: encryption, what it remembers, keeping up. Used by apps and by the AI of the home. |
 | `hub-chat-ai` | The AI as a member of chats: its own keys and device, when it listens, what it says |
+| `hub-position` | Where this device is, as its system knows it |
 | `hub-live` | Tells every open app what has changed, the moment it does |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
@@ -105,12 +117,13 @@ flowchart LR
 | `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls, glass and what is behind it |
 | `hub-earth` | Draws the earth from space, as it is right now |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
+| `hub-map-ui` | A map to put anywhere, with people and places on it |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-weather-ui` | The page with the weather |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
-| `hub-messages-ui` | The screens for chats between people. `rows` works out what stands where and draws nothing. |
+| `hub-messages-ui` | The screens for chats between people, and the map with those who share where they are. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos and files come from the crates they belong to. Also puts diagrams and formulas into any text. |
 | `hub-figures` | Draws diagrams from Mermaid and formulas from LaTeX as SVG, without a browser and in the colours it is given. Knows nothing of the desktop, so that phones can use it. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
@@ -388,6 +401,17 @@ The originals are ordinary files in a private folder, and the paper and its prop
 **Files** of a chat are sealed by the app in pieces of 1 MiB, with a key that travels inside the message. Each piece knows its number and whether it is the last, so none can be swapped or left out. The hub keeps them in the same store as everybody's own files, so they get the same backups and move along when the store does, but sealed with a key of their own (`chat-files`), and only gives them to members. A message brings the shape of a picture and a tiny blur of it along, so that nothing jumps when the picture arrives.
 
 **The AI in a chat** (`hub-chat-ai`) is a member with an account key and a device of its own, which run on the hub. Everybody sees it among the members and can send it away. Chats without it stay closed to the hub.
+
+**Sharing where somebody is.** That it begins, for how long and who sees it are letters. The positions are not, because letters stay in the archive and nobody needs a record of where they have been. Each share has a key of its own, sealed for everybody who was in the chat. Positions are sealed with it, signed by the device that shares, and the hub keeps only the newest one, in memory.
+
+- Whoever comes into the chat later sees nothing until the person who shares lets them. When somebody leaves, there is a new key before the next position.
+- Only the device that began a share says where it is. Any device of the same person can stop it.
+- The app asks the system where it is only while something is shared from there (`say_where`). `HUB_POSITION=59.9139,10.7522` or `HUB_POSITION="walk 59.9139,10.7522"` makes a position up.
+- The hub sees that somebody shares something in a chat, until when and how often a position comes, but not where it is, unless the AI may know.
+
+**What the AI knows about it.** With each position goes a second one, sealed for the AI of the home, unless the person has switched that off. Everybody in the chat sees whether it is on. The AI keeps the newest in memory (`hub-agent/src/whereabouts.rs`), and its tool `whereabouts` only answers about shares that everybody it is working for can see themselves. The tool says places and distances instead of coordinates, and makes the conversation private. A schedule can wait for somebody to come near a place or leave it, and ends with the share.
+
+**The map** is OpenStreetMap, as Protomaps publishes it. `hub-atlas` reads only the parts that are needed from one large file on the internet, and in pieces so large (a whole town) that they do not tell where in it somebody is. All apps get them from the hub. The app draws them itself, in its own colours (`hub-map`).
 
 **A group without an admin** goes to whoever has been in it for the longest time. Every device works that out by itself and refuses any other choice.
 

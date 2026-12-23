@@ -99,7 +99,7 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
             || matches!(rows.last(), Some(Row::New));
         let closes = !together(messages.get(index + 1));
         let delivery = match &message.body {
-            Body::Text { delivery, .. } if message.is_mine => Some(*delivery),
+            Body::Text { delivery, .. } | Body::Location { delivery, .. } if message.is_mine => Some(*delivery),
             _ => None,
         };
         // Only the newest one says how far it has come, unless something is wrong with an earlier one.
@@ -184,6 +184,7 @@ pub fn in_short(message: &Message) -> String {
             files => format!("📎 {} files", files.len()),
         },
         Body::Text { text, .. } => text.split_whitespace().collect::<Vec<_>>().join(" "),
+        Body::Location { .. } => "📍 Live location".into(),
         Body::TakenBack => "Took a message back".into(),
         Body::Unreadable => "A message this app cannot read".into(),
         Body::Event(_) => String::new(),

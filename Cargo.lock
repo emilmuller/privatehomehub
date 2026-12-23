@@ -5871,12 +5871,14 @@ dependencies = [
  "futures",
  "htmd",
  "hub-ai",
+ "hub-atlas",
  "hub-blobs",
  "hub-browser",
  "hub-calendar",
  "hub-home",
  "hub-internet",
  "hub-live",
+ "hub-map",
  "hub-postgres",
  "hub-protocol",
  "hub-safe",
@@ -5965,6 +5967,23 @@ dependencies = [
  "hub-client",
  "hub-ui",
  "uuid",
+]
+
+[[package]]
+name = "hub-atlas"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "bytes",
+ "flate2",
+ "futures",
+ "hub-map",
+ "hub-web",
+ "reqwest",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -6123,6 +6142,7 @@ dependencies = [
  "hub-agent",
  "hub-crypto",
  "hub-live",
+ "hub-map",
  "hub-messages",
  "hub-messenger",
  "hub-protocol",
@@ -6161,6 +6181,7 @@ dependencies = [
  "futures",
  "gethostname",
  "hub-crypto",
+ "hub-map",
  "hub-media",
  "hub-messenger",
  "hub-protocol",
@@ -6466,6 +6487,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-map"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "image",
+ "thiserror 2.0.21",
+ "tiny-skia",
+ "ttf-parser",
+]
+
+[[package]]
+name = "hub-map-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-map",
+ "hub-ui",
+ "image",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "hub-media"
 version = "0.1.0"
 dependencies = [
@@ -6519,6 +6565,8 @@ dependencies = [
  "hub-chat-ui",
  "hub-client",
  "hub-elements-ui",
+ "hub-map-ui",
+ "hub-position",
  "hub-ui",
  "image",
  "jiff 1.1.1",
@@ -6600,6 +6648,18 @@ dependencies = [
  "jiff 1.1.1",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "hub-position"
+version = "0.1.0"
+dependencies = [
+ "hub-messenger",
+ "jiff 1.1.1",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -6707,6 +6767,7 @@ dependencies = [
  "hub-accounts",
  "hub-agent",
  "hub-apps",
+ "hub-atlas",
  "hub-backup",
  "hub-blobs",
  "hub-browser",

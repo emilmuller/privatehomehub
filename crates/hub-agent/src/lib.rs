@@ -20,11 +20,13 @@ mod tidy;
 mod timer;
 mod tools;
 mod topics;
+mod whereabouts;
 mod work;
 
 pub use chat::{Member, Room, Said, Spoken, calls};
 pub use mcp::AREA;
 pub use routes::{outside_router, router};
+pub use whereabouts::Located;
 
 use std::{
     collections::HashMap,
@@ -36,6 +38,7 @@ use std::{
 };
 
 use hub_ai::{Message, Model, Piece, Reply, Request, ToolDefinition};
+use hub_atlas::Atlas;
 use hub_browser::Browsers;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_live::Live;
@@ -49,6 +52,7 @@ use books::Books;
 use settings::Settings;
 use spending::Spending;
 use tools::Web;
+use whereabouts::Whereabouts;
 
 /// What the harness needs from the hub.
 pub struct Setup {
@@ -68,6 +72,8 @@ pub struct Setup {
     pub browser_folder: PathBuf,
     /// The parts of the hub that fill calendars.
     pub calendar_providers: hub_calendar::Providers,
+    /// Says in words where something is.
+    pub atlas: Atlas,
 }
 
 /// What the work for all accounts has in common.
@@ -78,6 +84,8 @@ pub struct Shared {
     browsers: Browsers,
     home: Space,
     calendar_providers: hub_calendar::Providers,
+    atlas: Atlas,
+    whereabouts: Whereabouts,
     stopping: AtomicBool,
 }
 
@@ -131,6 +139,8 @@ impl Agents {
             browsers: Browsers::new(setup.browser_folder, setup.only_public_web),
             home: Space { home: setup.home, restore_points: setup.restore_points },
             calendar_providers: setup.calendar_providers,
+            atlas: setup.atlas,
+            whereabouts: Whereabouts::new(),
             stopping: AtomicBool::new(false),
         };
         Ok(Self(Arc::new(Inner {
@@ -159,6 +169,11 @@ impl Agents {
                 tracing::error!("The AI cannot go on with the work for an account: {error:#}");
             }
         }
+    }
+
+    /// Everybody who shares where they are and lets the AI know, whenever that changes.
+    pub fn set_whereabouts(&self, all: Vec<Located>) {
+        self.0.shared.whereabouts.set(all);
     }
 
     /// Asks the model of the hub once, for a part of the hub that needs something understood. The model sees nothing but

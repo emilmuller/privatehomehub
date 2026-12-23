@@ -75,8 +75,8 @@ pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
 pub use region::{Region, region};
 pub use sign::Sign;
 pub use style::{
-    ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, home_place, outlook, set_night, set_place,
-    set_weather,
+    ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, font_for_pictures, home_place, outlook, set_night,
+    set_place, set_weather,
 };
 pub use system::has_material;
 pub use taskbar::{TaskbarGroup, set_taskbar_group};
