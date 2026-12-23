@@ -5991,6 +5991,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "axum-server",
+ "blake3",
  "clap",
  "data-encoding",
  "dirs 7.0.0",

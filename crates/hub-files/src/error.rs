@@ -12,6 +12,9 @@ pub enum FilesError {
     NotAllowed(&'static str),
     #[error("{0}")]
     BadRequest(String),
+    /// It is not what the person saw any more, so what they did to it might destroy what somebody else did.
+    #[error("somebody else changed it in the meantime")]
+    Conflict,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -40,6 +43,7 @@ impl From<FilesError> for ApiError {
         match error {
             FilesError::NotFound => Self::not_found(),
             FilesError::NotAllowed(why) => Self::new(ProblemCode::NotAllowed, why),
+            FilesError::Conflict => Self::new(ProblemCode::Conflict, "Somebody else changed it in the meantime"),
             FilesError::BadRequest(why) => Self::bad_request(why),
             FilesError::Storage(error @ (Storage::Mismatch { .. } | Storage::WrongOffset { .. })) => {
                 Self::bad_request(error.to_string())
