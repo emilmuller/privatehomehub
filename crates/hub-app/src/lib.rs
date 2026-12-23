@@ -19,6 +19,7 @@
 //! - [`PlaceSearch`] is a field for a place on the map.
 //! - [`words`] says things the way the whole app says them.
 
+mod ask_files;
 mod dragged;
 mod faces;
 mod facts;
@@ -35,6 +36,7 @@ mod undo;
 mod windows;
 pub mod words;
 
+pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folders};
 pub use dragged::DraggedFiles;
 pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather};

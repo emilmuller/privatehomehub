@@ -39,8 +39,8 @@ pub async fn find_out(last: Option<KnownHub>) -> Start {
     if let Some(new) = new_here().await {
         return new;
     }
-    // Perhaps the hub runs on this very computer.
-    match tokio::time::timeout(Duration::from_millis(1500), Hub::find("localhost")).await {
+    // Perhaps the hub runs on this very computer. If it takes its time, it turns up among those on the network.
+    match tokio::time::timeout(Duration::from_millis(400), Hub::find("localhost")).await {
         Ok(Ok(hub)) if hub.info().claimed => Start::SignIn(hub),
         _ => Start::Find,
     }

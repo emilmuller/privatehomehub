@@ -1,23 +1,25 @@
 //! Small menus that several places share.
 
+use std::{path::PathBuf, pin::Pin};
+
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, ElementId, Entity, PathPromptOptions, Window};
-use hub_app::{Account, failure, online};
+use gpui_kit::{Anchor, App, Context, ElementId, Entity, Window};
+use hub_app::{Account, ask_files, ask_folders, failure, online};
 use hub_client::protocol::{Album, NewAlbum, Person, Space};
 use hub_ui::{Button, Icon, Kind, Picked, close_dialog, menu};
 pub use hub_ui::{NameForm, ask_name};
 use uuid::Uuid;
 
-use crate::uploads::{Target, Uploads};
+use crate::uploads::{PHOTOS, Target, Uploads};
 
 /// Asks for files and who may see them.
 pub fn upload_button(uploads: Entity<Uploads>) -> impl IntoElement {
     let trigger = Button::new("upload", "Add photos").icon(Icon::Upload).primary();
     let options =
         vec![Picked::from("For everyone at home").icon(Icon::People), Picked::from("Only for me").icon(Icon::Lock)];
-    menu("upload-menu", trigger, Anchor::TopRight, options, move |index, _, cx| {
+    menu("upload-menu", trigger, Anchor::TopRight, options, move |index, window, cx| {
         let space = if index == 0 { Space::Household } else { Space::Private };
-        ask_for(uploads.clone(), Target { space, folder: None }, Wanted::Photos, cx);
+        ask_for(uploads.clone(), Target { space, folder: None }, Wanted::Photos, window, cx);
     })
 }
 
@@ -28,15 +30,15 @@ pub enum Wanted {
     Folder,
 }
 
-pub fn ask_for(uploads: Entity<Uploads>, target: Target, wanted: Wanted, cx: &mut App) {
-    let asked = cx.prompt_for_paths(PathPromptOptions {
-        files: wanted != Wanted::Folder,
-        directories: wanted == Wanted::Folder,
-        multiple: true,
-        prompt: Some("Bring home".into()),
-    });
+pub fn ask_for(uploads: Entity<Uploads>, target: Target, wanted: Wanted, window: &Window, cx: &mut App) {
+    let asked: Pin<Box<dyn Future<Output = Vec<PathBuf>>>> = match wanted {
+        Wanted::Photos => Box::pin(ask_files("Bring home photos and videos", Some(PHOTOS), window)),
+        Wanted::Files => Box::pin(ask_files("Bring home files", None, window)),
+        Wanted::Folder => Box::pin(ask_folders("Bring home folders", window)),
+    };
     cx.spawn(async move |cx| {
-        if let Ok(Ok(Some(paths))) = asked.await {
+        let paths = asked.await;
+        if !paths.is_empty() {
             uploads.update(cx, |uploads, cx| uploads.add(paths, target, wanted == Wanted::Photos, cx));
         }
     })

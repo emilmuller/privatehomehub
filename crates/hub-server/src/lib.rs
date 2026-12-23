@@ -236,7 +236,10 @@ impl Hub {
         let handle = Handle::new();
         let tls = RustlsConfig::from_config(Arc::new(identity.server_config()?));
         let outside = axum_server::from_tcp(apps_listener)?.handle(handle.clone()).serve(outside);
-        let server = axum_server::from_tcp_rustls(listener, tls)?.handle(handle.clone()).serve(service);
+        let mut server = axum_server::from_tcp_rustls(listener, tls)?.handle(handle.clone());
+        // An app has one connection for everything, so something large that has to wait must not hold up the rest.
+        server.http_builder().http2().initial_connection_window_size(8 << 20);
+        let server = server.serve(service);
 
         let sign = if config.unlisted || address.ip().is_loopback() {
             None

@@ -13,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Div, Entity, ExternalPaths, Global, Hsla, SharedString, Stateful, Window, div, px, relative,
 };
-use hub_app::{Account, failure, online};
+use hub_app::{Account, Offer, failure, online};
 use hub_client::{
     Session,
     protocol::{NewFolder, Space},
@@ -207,13 +207,16 @@ impl Uploads {
     }
 }
 
-const PICTURES: [&str; 20] = [
-    "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif", "dng", "mp4", "m4v", "mov",
-    "mkv", "webm", "3gp", "avi", "jfif",
-];
+pub const PHOTOS: Offer = Offer(
+    "Photos and videos",
+    &[
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif", "dng", "mp4", "m4v", "mov",
+        "mkv", "webm", "3gp", "avi", "jfif",
+    ],
+);
 
 fn is_picture(path: &Path) -> bool {
-    path.extension().is_some_and(|ending| PICTURES.iter().any(|known| ending.eq_ignore_ascii_case(known)))
+    path.extension().is_some_and(|ending| PHOTOS.1.iter().any(|known| ending.eq_ignore_ascii_case(known)))
 }
 
 fn is_hidden(path: &Path) -> bool {

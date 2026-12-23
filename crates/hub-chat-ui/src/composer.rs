@@ -13,7 +13,7 @@ use gpui_kit::{
     Anchor, AnyElement, ClipboardEntry, ClipboardItem, Context, EventEmitter, ExternalPaths, Focusable, Image,
     PathPromptOptions, Pixels, Role, SharedString, Subscription, Window, div, img, px, white,
 };
-use hub_app::{Account, DraggedFiles};
+use hub_app::{Account, DraggedFiles, Offer, ask_files};
 use hub_client::protocol::ai::{Computer, Content};
 use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, menu, well};
 
@@ -105,11 +105,11 @@ impl Composer {
         found
     }
 
-    fn choose_pictures(&mut self, cx: &mut Context<Self>) {
-        let options = PathPromptOptions { files: true, directories: false, multiple: true, prompt: None };
-        let chosen = cx.prompt_for_paths(options);
+    fn choose_pictures(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let offer = Offer("Pictures", &["jpg", "jpeg", "png", "gif", "webp"]);
+        let chosen = ask_files("Show pictures", Some(offer), window);
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let paths = chosen.await;
             let _ = this.update(cx, |this, cx| this.add_pictures(paths, cx));
         })
         .detach();
@@ -174,7 +174,7 @@ impl Composer {
         let trigger = Button::icon_only("more", Icon::Add, "Add pictures, or a folder to work in");
         menu("more", trigger, Anchor::BottomLeft, options, move |index, window, cx| {
             let _ = this.update(cx, |this, cx| match index.checked_sub(1).map(|index| known.get(index)) {
-                None => this.choose_pictures(cx),
+                None => this.choose_pictures(window, cx),
                 Some(Some(folder)) => cx.emit(Said::WorkIn(Some(folder.clone()))),
                 Some(None) => this.choose_folder(cx),
             });
