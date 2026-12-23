@@ -16,11 +16,7 @@ use hub_protocol::{HubKey, homes::PEOPLE};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
-use crate::{
-    FromHome, HomeNews, Homes, HomesError, Porter, Result,
-    door::{Changes, Resident},
-    json,
-};
+use crate::{FromHome, HomeNews, Homes, HomesError, Porter, Result, door::Resident, json, learn::MOST_TOPICS};
 
 /// Looks after what nobody noticed.
 const ROUND: Duration = Duration::from_secs(60);
@@ -122,7 +118,12 @@ impl Homes {
                     }
                 }
                 Ok(News::Moved) => self.introduce_everywhere(),
-                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Lagged(_)) => {
+                    self.changed();
+                    for home in self.connected().into_iter().filter(|home| self.is_here(home.id)) {
+                        tokio::spawn(self.clone().came(home.key));
+                    }
+                }
                 Err(RecvError::Closed) => return,
             }
         }
@@ -134,7 +135,7 @@ impl Homes {
         _ = self.0.store.seen(home.id).await;
         self.changed();
         self.introduce(&home).await;
-        self.learn_people(&home).await;
+        self.learn_people(&home);
         _ = self.0.news.send(HomeNews::Came(home.id));
         self.deliver(home.id);
     }
@@ -196,39 +197,21 @@ impl Homes {
 
     // What changes
 
-    pub(crate) async fn tell_all(self, home: Uuid) {
-        loop {
-            let topics = {
-                let mut telling = self.0.telling.lock().unwrap_or_else(PoisonError::into_inner);
-                match telling.get_mut(&home) {
-                    Some(topics) if !topics.is_empty() => std::mem::take(topics),
-                    _ => return drop(telling.remove(&home)),
-                }
-            };
-            let changes = Changes { topics: topics.into_iter().collect() };
-            // Whoever is away asks again for everything when they are back.
-            if let Err(error) = self.post::<()>(home, "/changed", &changes).await
-                && !error.is_away()
-            {
-                tracing::debug!(%error, "another home did not hear of a change");
-            }
-        }
-    }
-
     pub(crate) fn heard(&self, home: &FromHome, topics: Vec<String>) {
-        for topic in topics.into_iter().filter(|topic| topic.len() <= 100).take(100) {
+        for topic in topics.into_iter().filter(|topic| topic.len() <= 100).take(MOST_TOPICS) {
             if topic == PEOPLE {
-                let (homes, home) = (self.clone(), home.clone());
-                tokio::spawn(async move { homes.learn_people(&home).await });
+                self.learn_people(home);
             }
             _ = self.0.news.send(HomeNews::Changed(home.id, topic));
         }
     }
 
-    async fn learn_people(&self, home: &FromHome) {
-        if let Err(error) = self.try_learn_people(home).await {
-            tracing::debug!(%error, "it is not known who can be found in another home");
-        }
+    fn learn_people(&self, home: &FromHome) {
+        let (homes, from) = (self.clone(), home.clone());
+        self.learn(home.id, PEOPLE, move || {
+            let (homes, from) = (homes.clone(), from.clone());
+            async move { homes.try_learn_people(&from).await }
+        });
     }
 
     async fn try_learn_people(&self, home: &FromHome) -> Result<()> {

@@ -355,11 +355,11 @@ impl Files {
         let mut homes: Vec<Uuid> = self.0.homes.connected().iter().map(|home| home.id).collect();
         loop {
             for home in homes.drain(..).filter(|home| self.0.homes.is_here(*home)) {
-                match self.learn_albums(home).await {
-                    Ok(()) => {}
-                    Err(FilesError::Homes(error)) if error.is_away() => {}
-                    Err(error) => tracing::warn!(%error, "cannot tell what another home shares"),
-                }
+                let files = self.clone();
+                self.0.homes.learn(home, AREA, move || {
+                    let files = files.clone();
+                    async move { files.learn_albums(home).await }
+                });
             }
             match news.recv().await {
                 Ok(HomeNews::Came(home)) => homes.push(home),

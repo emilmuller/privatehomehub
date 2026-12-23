@@ -15,11 +15,13 @@
 //! - [`Homes::post_later`] for what has to arrive one day, in order,
 //! - [`Homes::tell`] to say that something changed, like `hub_live` does for apps,
 //! - [`Homes::news`] to hear when homes come, go and change something,
+//! - [`Homes::learn`] to look at what changed there, and keep a copy that is always right in the end,
 //! - [`Homes::flow`] for packets that may get lost, for calls.
 //!
 //! The hub only goes out into the internet while it is connected with somebody or has an open invitation.
 
 mod door;
+mod learn;
 mod routes;
 mod store;
 mod work;
@@ -58,7 +60,7 @@ use hub_vault::Vault;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Serialize, de::DeserializeOwned};
 use sqlx::PgPool;
-use tokio::sync::broadcast;
+use tokio::sync::{Notify, broadcast};
 use uuid::Uuid;
 
 pub use door::{FromHome, between_homes};
@@ -112,7 +114,7 @@ pub type Result<T, E = HomesError> = std::result::Result<T, E>;
 /// What happens with other homes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HomeNews {
-    /// There is a connection now, and anything may have changed there since the last one.
+    /// There is a connection now, and anything may have changed there since the last one. Can be said twice.
     Came(Uuid),
     Went(Uuid),
     /// Something with this topic changed there.
@@ -166,6 +168,8 @@ struct Inner {
     known: RwLock<HashMap<HubKey, FromHome>>,
     news: broadcast::Sender<HomeNews>,
     telling: Mutex<HashMap<Uuid, BTreeSet<String>>>,
+    /// What somebody looks at in other homes right now, and how to have them look once more.
+    learning: Mutex<HashMap<(Uuid, String), Arc<Notify>>>,
     /// Homes that somebody brings the waiting requests to, and whether there are more by now.
     delivering: Mutex<HashMap<Uuid, bool>>,
 }
@@ -229,6 +233,7 @@ impl Homes {
             known: RwLock::default(),
             news: broadcast::channel(1024).0,
             telling: Mutex::default(),
+            learning: Mutex::default(),
             delivering: Mutex::default(),
         }));
         homes.remember().await?;
@@ -332,17 +337,6 @@ impl Homes {
         self.0.store.wait(home, path, &serde_json::to_vec(body).expect("plain data")).await?;
         self.deliver(home);
         Ok(())
-    }
-
-    /// Tells another home that something changed, if it is there. Costs next to nothing, however often it is called: what
-    /// comes while the last one is on its way becomes one.
-    pub fn tell(&self, home: Uuid, topic: &str) {
-        let mut telling = self.0.telling.lock().unwrap_or_else(PoisonError::into_inner);
-        let is_busy = telling.contains_key(&home);
-        telling.entry(home).or_default().insert(topic.into());
-        if !is_busy {
-            tokio::spawn(self.clone().tell_all(home));
-        }
     }
 
     /// Packets that may get lost. Both hubs open the flow with the same number.
