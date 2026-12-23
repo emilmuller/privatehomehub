@@ -147,12 +147,7 @@ fn plan(calendar: Uuid, stored: Vec<Row>, read: Vec<Row>, marks: &HashMap<String
 }
 
 /// `elsewhere` are events that get here on their own already, so that a copy would show them twice.
-async fn take_in(
-    store: &Store,
-    calendar: Uuid,
-    file: ics::File,
-    elsewhere: &HashSet<String>,
-) -> Result<Imported> {
+async fn take_in(store: &Store, calendar: Uuid, file: ics::File, elsewhere: &HashSet<String>) -> Result<Imported> {
     let ics::File { rows, mut skipped, .. } = file;
     let mut read = vec![];
     for row in rows {
@@ -163,7 +158,8 @@ async fn take_in(
         }
     }
     let events = read.len();
-    let read = grouped(read).into_iter().filter(|(name, _)| !elsewhere.contains(name)).flat_map(|(_, rows)| rows).collect();
+    let read =
+        grouped(read).into_iter().filter(|(name, _)| !elsewhere.contains(name)).flat_map(|(_, rows)| rows).collect();
     let plan = plan(calendar, store.events_of(calendar).await?, read, &store.marks(calendar).await?);
     store.take_in(calendar, plan.changes, &plan.marks).await?;
     Ok(Imported { calendar: Some(calendar), events, new: plan.new, skipped })

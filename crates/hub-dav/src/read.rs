@@ -30,7 +30,8 @@ impl<'a> Said<'a> {
     }
 
     pub fn is_a(&self, namespace: &str, kind: &str) -> bool {
-        self.property(DAV, "resourcetype").is_some_and(|types| types.children().any(|t| t.has_tag_name((namespace, kind))))
+        self.property(DAV, "resourcetype")
+            .is_some_and(|types| types.children().any(|t| t.has_tag_name((namespace, kind))))
     }
 }
 

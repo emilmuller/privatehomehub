@@ -20,8 +20,8 @@ mod undo;
 pub use provide::{Answer, Asked, Provided, Provider, Providers, Touched};
 pub use routes::{AREA, outside_router, router};
 
-use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
 use hub_accounts::Accounts;
+use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
 use hub_home::{Home, HomeError, PrivateHomes};
 use hub_internet::Internet;
 use hub_live::Live;
@@ -269,7 +269,9 @@ impl Calendars {
         let (details, found) = self.read_first(Some(&calendar), edit.details).await?;
         self.check_provider(&details.content)?;
         let store = stores.of(calendar.audience);
-        if matches!(calendar.details.content, CalendarContent::Connected { .. }) && details.content != calendar.details.content {
+        if matches!(calendar.details.content, CalendarContent::Connected { .. })
+            && details.content != calendar.details.content
+        {
             self.disconnect(id).await?;
         }
         let calendar = store.change_calendar(id, edit.version, check_calendar(details)?).await?;
