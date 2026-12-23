@@ -6660,6 +6660,7 @@ dependencies = [
  "hub-blobs",
  "hub-calendar",
  "hub-home",
+ "hub-homes",
  "hub-live",
  "hub-media",
  "hub-places",

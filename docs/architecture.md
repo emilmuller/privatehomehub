@@ -573,6 +573,11 @@ People of another home have an id here that this hub gave them, so an id from el
 - People were to compare emoji. A number of 80 bits is less cute, and nobody can find a second key for it.
 - Each feature was to have its own list of what is shared. Then nobody can see in one place what another home may see, or end all of it at once.
 
+**Albums** (`hub-files/src/elsewhere.rs`) stay where they are. The other home gets the list, keeps it, and asks again when it hears that something changed. Every photo has an id of its own there, and `/files/{id}/content` and all the other routes for looking at files fetch it from the other home, also in parts, so apps hardly notice the difference. Only a person copies something. Changing it, or saying something about it, is not possible yet.
+
+- Phones write into every photo where it was taken, which is often where somebody lives. The list leaves that out, and `hub-media/src/unplaced.rs` overwrites it in the file while it is sent. Nothing moves, so any part of a video can still be sent on its own. In videos everything goes that is neither picture nor sound, because cameras have many ways to write down where they went.
+- Formats in which nobody can tell are only shown small. So are PNG files that say where they are from, because their checksums would not be right any more.
+
 `cargo test-home --friends` starts a second home on the same computer, connected with the first. Test homes only ever look for others on the same computer (`--homes-only-here`).
 
 ## Backups

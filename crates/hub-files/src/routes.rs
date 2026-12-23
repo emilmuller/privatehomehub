@@ -3,7 +3,7 @@ use std::ops::Range;
 use axum::{
     Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, State, rejection::JsonRejection},
     http::{
         HeaderMap, HeaderValue, StatusCode,
         header::{ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE},
@@ -12,6 +12,8 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
+use hub_blobs::ByteStream;
+use hub_homes::{FromHome, Homes};
 use hub_protocol::{
     Album, Bytes, ChangeFile, Comment, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found,
     HomeChoice, HomePhotos, InPhotos, KeepsOrder, Location, NewAlbum, NewComment, NewFolder, NewTag, NewUpload,
@@ -22,7 +24,10 @@ use jiff::{Timestamp, civil::Date};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{Files, Viewer};
+use crate::{
+    Files, FilesError, Viewer,
+    elsewhere::{Lent, LentPhoto, Want},
+};
 
 type Reply<T> = Result<Json<T>, ApiError>;
 type Sent<T> = Result<Json<T>, JsonRejection>;
@@ -80,6 +85,7 @@ where
         .route("/uploads/{id}/finish", post(finish_upload))
         .route("/albums", get(albums).post(create_album))
         .route("/albums/{id}", get(album).patch(rename_album).delete(delete_album))
+        .route("/albums/{id}/homes/{home}", put(share_album).delete(stop_sharing_album))
         .route("/albums/{id}/files/{file}", put(add_to_album).delete(remove_from_album))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .merge(sending)
@@ -338,24 +344,31 @@ async fn content(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let file = files.file(&me, id).await?;
-    send(&files, &me, id, 0..file.size, &file.mime, q.of.as_ref().map(AsRef::as_ref), &headers).await
+    if file.home.is_some() {
+        return Ok(files.fetch(id, Want::Content, &headers).await?);
+    }
+    let of = q.of.as_ref().map(AsRef::as_ref);
+    send(&file.mime, 0..file.size, &headers, |range| files.content(&me, id, range, of)).await
 }
 
 async fn motion(As(files, me): As, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Response, ApiError> {
-    let motion = files.motion(&me, id).await?;
-    send(&files, &me, motion.item, motion.within, &motion.mime, None, &headers).await
+    let motion = match files.motion(&me, id).await {
+        Err(FilesError::NotFound) => return Ok(files.fetch(id, Want::Motion, &headers).await?),
+        motion => motion?,
+    };
+    send(&motion.mime, motion.within, &headers, |range| files.content(&me, motion.item, range, None)).await
 }
 
 /// Sends what is `within` the content of a file, or the range of it that was asked for.
-async fn send(
-    files: &Files,
-    me: &Viewer,
-    id: Uuid,
-    within: Range<u64>,
+async fn send<F>(
     kind: &str,
-    of: Option<&[u8]>,
+    within: Range<u64>,
     headers: &HeaderMap,
-) -> Result<Response, ApiError> {
+    read: impl FnOnce(Range<u64>) -> F,
+) -> Result<Response, ApiError>
+where
+    F: Future<Output = crate::Result<ByteStream>>,
+{
     let size = within.end - within.start;
     let asked = headers.get(RANGE).and_then(|range| range.to_str().ok());
     let range = match asked.map(|range| parse_range(range, size)) {
@@ -367,7 +380,7 @@ async fn send(
         Some(Asked::Everything) | None => None,
     };
     let sent = range.clone().unwrap_or(0..size);
-    let body = files.content(me, id, within.start + sent.start..within.start + sent.end, of).await?;
+    let body = read(within.start + sent.start..within.start + sent.end).await?;
 
     let mut response = Body::from_stream(body).into_response();
     let headers = response.headers_mut();
@@ -408,22 +421,87 @@ fn parse_range(text: &str, size: u64) -> Asked {
     if range.start < range.end { Asked::Part(range) } else { Asked::Outside }
 }
 
-async fn preview(
-    As(files, me): As,
-    Path((id, size)): Path<(Uuid, PreviewSize)>,
-) -> Result<impl IntoResponse, ApiError> {
-    let body = files.preview(&me, id, size).await?;
+async fn preview(As(files, me): As, Path((id, size)): Path<(Uuid, PreviewSize)>) -> Result<Response, ApiError> {
+    match files.preview(&me, id, size).await {
+        Err(FilesError::NotFound) => Ok(files.fetch(id, Want::Preview(size), &HeaderMap::new()).await?),
+        body => Ok(picture(body?)),
+    }
+}
+
+fn picture(body: ByteStream) -> Response {
     let headers = [
         (CONTENT_TYPE, HeaderValue::from_static("image/jpeg")),
         (CACHE_CONTROL, HeaderValue::from_static("private, max-age=86400")),
     ];
-    Ok((headers, Body::from_stream(body)))
+    (headers, Body::from_stream(body)).into_response()
+}
+
+// For other homes
+
+/// What hubs of other homes can ask for under `/v1`. They only ever see albums that somebody shared with them.
+pub fn between_homes<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    Files: FromRef<S>,
+    Homes: FromRef<S>,
+{
+    Router::new()
+        .route("/albums", get(lent))
+        .route("/albums/{id}", get(lent_photos))
+        .route("/albums/{id}/files/{file}/content", get(lent_content))
+        .route("/albums/{id}/files/{file}/motion", get(lent_motion))
+        .route("/albums/{id}/files/{file}/preview/{size}", get(lent_preview))
+}
+
+async fn lent(State(files): State<Files>, home: FromHome) -> Reply<Vec<Lent>> {
+    Ok(Json(files.lent(home.id).await?))
+}
+
+async fn lent_photos(
+    State(files): State<Files>,
+    home: FromHome,
+    Path(album): Path<Uuid>,
+    Query(q): Query<AfterQuery>,
+) -> Reply<Vec<LentPhoto>> {
+    Ok(Json(files.lent_photos(home.id, album, q.after).await?))
+}
+
+async fn lent_content(
+    State(files): State<Files>,
+    home: FromHome,
+    Path((album, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let (guest, file) = files.lent_photo(home.id, album, id).await?;
+    send(&file.mime, 0..file.size, &headers, |range| files.unplaced(&guest, id, range)).await
+}
+
+async fn lent_motion(
+    State(files): State<Files>,
+    home: FromHome,
+    Path((album, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let (guest, _) = files.lent_photo(home.id, album, id).await?;
+    let motion = files.motion(&guest, id).await?;
+    send(&motion.mime, motion.within, &headers, |range| files.unplaced(&guest, motion.item, range)).await
+}
+
+async fn lent_preview(
+    State(files): State<Files>,
+    home: FromHome,
+    Path((album, id, size)): Path<(Uuid, Uuid, PreviewSize)>,
+) -> Result<Response, ApiError> {
+    let (guest, _) = files.lent_photo(home.id, album, id).await?;
+    Ok(picture(files.preview(&guest, id, size).await?))
 }
 
 // Albums and tags
 
 async fn albums(As(files, me): As) -> Reply<Vec<Album>> {
-    Ok(Json(files.albums(&me).await?))
+    let mut albums = files.albums(&me).await?;
+    albums.extend(files.albums_elsewhere().await?);
+    Ok(Json(albums))
 }
 
 async fn create_album(As(files, me): As, body: Sent<NewAlbum>) -> Reply<Album> {
@@ -432,6 +510,19 @@ async fn create_album(As(files, me): As, body: Sent<NewAlbum>) -> Reply<Album> {
 
 async fn album(As(files, me): As, Path(id): Path<Uuid>, Query(q): Query<AfterQuery>) -> Reply<Vec<File>> {
     Ok(Json(files.album(&me, id, q.after).await?))
+}
+
+async fn share_album(As(files, me): As, Path((album, home)): Path<(Uuid, Uuid)>) -> Result<StatusCode, ApiError> {
+    files.share_album(&me, album, home).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn stop_sharing_album(
+    As(files, me): As,
+    Path((album, home)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, ApiError> {
+    files.stop_sharing_album(&me, album, home).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn rename_album(As(files, me): As, Path(id): Path<Uuid>, body: Sent<Rename>) -> Result<StatusCode, ApiError> {

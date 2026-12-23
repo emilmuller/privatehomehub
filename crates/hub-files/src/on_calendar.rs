@@ -182,6 +182,7 @@ impl Row {
             glimpse: Some(self.glimpse.into()),
             moves: self.moves,
             alike: 0,
+            away: false,
         }
     }
 }

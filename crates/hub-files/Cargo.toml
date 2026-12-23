@@ -16,6 +16,7 @@ futures.workspace = true
 hub-blobs.workspace = true
 hub-calendar.workspace = true
 hub-home.workspace = true
+hub-homes.workspace = true
 hub-live.workspace = true
 hub-places.workspace = true
 hub-media.workspace = true

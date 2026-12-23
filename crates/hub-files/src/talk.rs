@@ -15,6 +15,9 @@ const LONGEST: usize = 2000;
 impl Files {
     pub async fn details(&self, viewer: &Viewer, id: Uuid) -> Result<FileDetails> {
         let file = self.file(viewer, id).await?;
+        if file.home.is_some() {
+            return Ok(FileDetails::only(file));
+        }
         let pool = &self.0.pool;
         let albums = sqlx::query_scalar("select album from album_items where item = $1").bind(id).fetch_all(pool);
         let hearts = sqlx::query_as::<_, (Uuid, String)>("select person, name from hearts where item = $1 order by at")

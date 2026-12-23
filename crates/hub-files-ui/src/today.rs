@@ -202,7 +202,13 @@ impl PhotoOfTheDay {
     }
 
     fn albums(&self) -> Vec<Album> {
-        self.albums.ready().into_iter().flatten().filter(|album| album.count > 0).cloned().collect()
+        self.albums
+            .ready()
+            .into_iter()
+            .flatten()
+            .filter(|album| album.count > 0 && album.home.is_none())
+            .cloned()
+            .collect()
     }
 
     /// Everything there is to do with the photo, behind one button right on it.

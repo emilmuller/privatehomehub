@@ -57,10 +57,12 @@ impl Files {
             .into_iter()
             .map(|row| Album {
                 id: row.id,
+                home: None,
                 space: viewer.space(row.audience),
                 name: row.name,
                 count: row.count as u64,
                 cover: row.cover,
+                front: None,
             })
             .collect())
     }
@@ -75,7 +77,7 @@ impl Files {
                 .fetch_one(&self.0.pool)
                 .await?;
         self.home_changed();
-        Ok(Album { id, space: album.space, name, count: 0, cover: None })
+        Ok(Album { id, home: None, space: album.space, name, count: 0, cover: None, front: None })
     }
 
     pub(crate) async fn album_audience(&self, viewer: &Viewer, album: Uuid) -> Result<Uuid> {
@@ -108,8 +110,15 @@ impl Files {
 
     /// Without photos that are nearly equal to a better one in it.
     pub async fn album(&self, viewer: &Viewer, album: Uuid, after: i64) -> Result<Vec<File>> {
+        match self.items_of_album(viewer, album, after).await {
+            Err(FilesError::NotFound) => self.album_elsewhere(album, after).await,
+            items => Ok(items?.into_iter().map(|item| item.show(viewer)).collect()),
+        }
+    }
+
+    pub(crate) async fn items_of_album(&self, viewer: &Viewer, album: Uuid, after: i64) -> Result<Vec<Item>> {
         self.album_audience(viewer, album).await?;
-        let items: Vec<Item> = sqlx::query_as(items!(
+        Ok(sqlx::query_as(items!(
             "join album_items ai on ai.item = i.id where ai.album = $1 and i.trashed_at is null
                and (i.stack is null or i.stack = i.id
                     or not exists (select from album_items best where best.album = $1 and best.item = i.stack))
@@ -119,8 +128,7 @@ impl Files {
         .bind(PAGE)
         .bind(after.max(0))
         .fetch_all(&self.0.pool)
-        .await?;
-        Ok(items.into_iter().map(|item| item.show(viewer)).collect())
+        .await?)
     }
 
     pub async fn add_to_album(&self, viewer: &Viewer, album: Uuid, item: Uuid) -> Result<()> {

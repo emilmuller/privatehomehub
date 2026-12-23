@@ -15,6 +15,11 @@ pub struct Viewer {
 }
 
 impl Viewer {
+    /// Somebody from another home, who only sees what belongs to this audience.
+    pub(crate) fn guest(audience: Uuid) -> Self {
+        Self { user: Uuid::nil(), person: Uuid::nil(), is_owner: false, household: audience, private: audience }
+    }
+
     pub(crate) fn audience(&self, space: Space) -> Uuid {
         match space {
             Space::Household => self.household,

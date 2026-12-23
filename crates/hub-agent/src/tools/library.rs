@@ -213,6 +213,12 @@ impl Job for BrowseFiles {
                     (album.space, format!("“{}” ({count}, {}, id {})", album.name, whose(album.space), album.id))
                 });
                 rows.extend(albums);
+                rows.extend(files.albums_elsewhere().await?.into_iter().map(|album| {
+                    let count = many(album.count as usize, "photo");
+                    let home = album.home.map(|home| home.name).unwrap_or_default();
+                    let whose = format!("shared by the home “{home}”, nothing in it can be changed");
+                    (Space::Household, format!("“{}” ({count}, {whose}, id {})", album.name, album.id))
+                }));
             }
             Part::Folders => {
                 let folders = files.folders(&viewer).await?;

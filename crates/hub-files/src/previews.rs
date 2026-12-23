@@ -112,7 +112,7 @@ impl Files {
 
 /// Reads a sealed file here and there, for things that wait while they read. A long video never has to be opened as a
 /// whole, or lie around unsealed.
-struct BlobReader {
+pub(crate) struct BlobReader {
     files: Files,
     id: BlobId,
     key: Key,
@@ -128,7 +128,7 @@ const PIECE: u64 = 1 << 20;
 
 impl BlobReader {
     /// Must be called where Tokio runs, and used where waiting is fine.
-    fn new(files: Files, id: BlobId, key: Key, len: u64) -> Self {
+    pub fn new(files: Files, id: BlobId, key: Key, len: u64) -> Self {
         Self { files, id, key, len, at: 0, piece: Vec::new(), from: 0, runtime: Handle::current() }
     }
 

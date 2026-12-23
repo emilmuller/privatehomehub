@@ -7,6 +7,7 @@ mod edit;
 mod element;
 mod files;
 mod film;
+mod lend;
 mod library;
 mod motion;
 mod moving;

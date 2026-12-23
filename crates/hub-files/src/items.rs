@@ -98,6 +98,7 @@ impl Item {
     pub fn show(self, viewer: &Viewer) -> File {
         File {
             id: self.id,
+            home: None,
             space: viewer.space(self.audience),
             parent: self.parent,
             kind: match self.kind.as_str() {
@@ -141,7 +142,10 @@ impl Files {
     }
 
     pub async fn file(&self, viewer: &Viewer, id: Uuid) -> Result<File> {
-        Ok(self.item(viewer, id).await?.show(viewer))
+        match self.item(viewer, id).await {
+            Err(FilesError::NotFound) => self.file_elsewhere(id).await,
+            item => Ok(item?.show(viewer)),
+        }
     }
 
     /// What is in a folder, folders first. Photos and videos that are in no folder are left out at the top: there can be
@@ -392,7 +396,10 @@ impl Files {
 
     /// The same under its own name, or with a number after it if that is taken.
     pub async fn copy_beside(&self, viewer: &Viewer, id: Uuid, to: Destination) -> Result<File> {
-        let item = self.item(viewer, id).await?;
+        let item = match self.item(viewer, id).await {
+            Err(FilesError::NotFound) => return self.copy_from_elsewhere(viewer, id, to).await,
+            item => item?,
+        };
         if item.trashed_at.is_some() {
             return Err(FilesError::NotFound);
         }

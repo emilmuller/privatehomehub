@@ -378,6 +378,22 @@ pub static DEEDS: &[Deed] = &[
         "Lets somebody of this home be found from another one, with name and picture, or not any more.",
     ),
     deed(
+        "photos.share_album",
+        "PUT",
+        "/albums/{album}/homes/{home}",
+        Final,
+        "{ album: string, home: string }",
+        "Lets another home see an album, with everything that is added later, but not where photos were taken. homes.list knows the homes.",
+    ),
+    deed(
+        "photos.stop_sharing_album",
+        "DELETE",
+        "/albums/{album}/homes/{home}",
+        Shared,
+        "{ album: string, home: string }",
+        "Takes back that another home may see an album.",
+    ),
+    deed(
         "homes.stop_sharing",
         "DELETE",
         "/homes/{home}/shares/{share}",

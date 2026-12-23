@@ -57,6 +57,7 @@ impl Row {
             glimpse: self.glimpse.map(Into::into),
             moves: self.moves,
             alike: self.alike.max(0) as u32,
+            away: false,
         }
     }
 }

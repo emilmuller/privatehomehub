@@ -131,12 +131,23 @@ impl Hub {
         let setup_link = prepare_setup(&databases, &about).await?;
 
         let store = hub_backup::open_store(&data).await?;
+        let homes = Homes::open(
+            databases.homes.clone(),
+            databases.vault.clone(),
+            databases.home.clone(),
+            live.clone(),
+            secrets.identity()?,
+            secrets.bridge()?,
+            config.how_far(address.port()),
+        )
+        .await?;
         let files = Files::open(
             databases.files.clone(),
             databases.vault.clone(),
             store,
             secrets.files_key()?,
             databases.home.clone(),
+            homes.clone(),
             databases.private_homes.clone(),
             databases.restore_points.clone(),
             hub_files::Models {
@@ -186,16 +197,6 @@ impl Hub {
             providers: calendar_providers.clone(),
             agents: agents.clone(),
         }));
-        let homes = Homes::open(
-            databases.homes.clone(),
-            databases.vault.clone(),
-            databases.home.clone(),
-            live.clone(),
-            secrets.identity()?,
-            secrets.bridge()?,
-            config.how_far(address.port()),
-        )
-        .await?;
         let messages = Messages::open(
             databases.messages.clone(),
             databases.vault.clone(),
