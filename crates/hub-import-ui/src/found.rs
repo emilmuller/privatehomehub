@@ -5,7 +5,7 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, div, px};
 use hub_app::words;
 use hub_import::{Chat, Choices, Found, Unreadable};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, motion::Rise, row, switch,
+    ActiveStyle, Button, Card, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, motion::Rise, row, smooth, switch,
 };
 
 use crate::importer::{Importer, ask};
@@ -84,7 +84,7 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
                         .disabled(nothing)
                         .on_click(move |_, _, cx| start.update(cx, |importer, cx| importer.start(cx))),
                 )
-                .child(Button::new("more", "Add more files").large().on_click(|_, _, cx| ask(false, cx)))
+                .child(Button::new("more", "Add more files").large().on_click(|_, window, cx| ask(false, window, cx)))
                 .child(
                     Button::new("not-now", "Not now")
                         .large()
@@ -158,7 +158,11 @@ fn photos(found: &Found, choices: &Choices, albums: usize, rows: &mut Rows) {
     let on = !choices.without_photos;
     rows.add(Icon::Photos, count, text, None, Some((on, Box::new(|choices, on| choices.without_photos = !on))));
     let has_folders = albums == 0 && found.paths.iter().any(|path| path.is_dir());
-    if on && has_folders {
+    if !has_folders {
+        return;
+    }
+    let mut folders = None;
+    if on {
         rows.add(
             Icon::Album,
             "Make an album of each folder",
@@ -166,7 +170,9 @@ fn photos(found: &Found, choices: &Choices, albums: usize, rows: &mut Rows) {
             None,
             Some((choices.folders_as_albums, Box::new(|choices, on| choices.folders_as_albums = on))),
         );
+        folders = rows.all.pop();
     }
+    rows.all.push(smooth("folders").children(folders).into_any_element());
 }
 
 /// Only asks if the export does not say it.
@@ -208,7 +214,7 @@ fn missing(parts: &[u32]) -> Option<AnyElement> {
     };
     let text =
         "The export came in several files. Add the rest too, or some photos come without their dates and albums.";
-    let add = Button::new("add-parts", "Add files").on_click(|_, _, cx| ask(false, cx));
+    let add = Button::new("add-parts", "Add files").on_click(|_, window, cx| ask(false, window, cx));
     Some(Notice::new(Tone::Caution, title).text(text).child(div().flex().pt(px(6.)).child(add)).into_any_element())
 }
 

@@ -1,11 +1,11 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, ExternalPaths, Hsla, Window, div, px, relative};
+use gpui_kit::{AnyElement, Context, Entity, ExternalPaths, Hsla, Pixels, Window, div, px, relative};
 use hub_app::{Loaded, go_to, keep, words};
 use hub_client::protocol::sources::{SOURCES, Source};
 use hub_import::{GUIDES, Guide, Outcome, Progress, State};
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, horizon, motion::Rise, page, paper, progress_ring,
-    row,
+    ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, motion::Rise, page, paper, progress_ring, row,
+    smooth,
 };
 
 use crate::{
@@ -15,6 +15,9 @@ use crate::{
 
 /// The guide for whatever has no guide of its own. The place to drop things says all of it.
 const ANYTHING: &str = "files";
+
+/// Between the parts of the page.
+const GAP: Pixels = px(16.);
 
 pub struct Bring {
     importer: Entity<Importer>,
@@ -46,8 +49,17 @@ impl Bring {
             .flex()
             .gap(px(8.))
             .pt(px(10.))
-            .child(Button::new("files", "Choose files").primary().icon(Icon::File).on_click(|_, _, cx| ask(false, cx)))
-            .child(Button::new("folder", "Choose a folder").icon(Icon::Folder).on_click(|_, _, cx| ask(true, cx)));
+            .child(
+                Button::new("files", "Choose files")
+                    .primary()
+                    .icon(Icon::File)
+                    .on_click(|_, window, cx| ask(false, window, cx)),
+            )
+            .child(
+                Button::new("folder", "Choose a folder")
+                    .icon(Icon::Folder)
+                    .on_click(|_, window, cx| ask(true, window, cx)),
+            );
         div()
             .relative()
             .rounded(radius)
@@ -71,7 +83,7 @@ impl Bring {
                         let paths = paths.paths().to_vec();
                         importer.update(cx, |importer, cx| importer.add(paths, cx));
                     })
-                    .child(Icon::Download.size(px(38.)).text_color(c.accent_text))
+                    .child(BRING.icon.size(px(48.)))
                     .child(div().pt(px(6.)).text_title(&style).child("Drop it here"))
                     .child(div().max_w(px(500.)).text_center().text_body(&style).text_color(c.text_secondary).child(
                         "Folders full of photos, zip files just as you downloaded them, calendars and chats. \
@@ -262,18 +274,18 @@ impl Render for Bring {
         let body = div()
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(GAP)
             .text_color(style.colors.text)
-            .children(trouble)
-            .child(files)
-            .children(connections)
-            .when(is_calm, |this| this.child(self.services(cx)));
-        div().relative().size_full().when(is_calm, |this| this.children(horizon(cx))).child(page(
+            .child(smooth("trouble").in_gap(GAP).children(trouble))
+            .child(smooth("files").child(files))
+            .child(smooth("connections").in_gap(GAP).children(connections))
+            .child(smooth("services").in_gap(GAP).children(is_calm.then(|| self.services(cx))));
+        page(
             "bring",
             BRING.name,
             "Photos, calendars and chats from where you kept them until now. They are only yours, until you share them.",
             body,
             cx,
-        ))
+        )
     }
 }

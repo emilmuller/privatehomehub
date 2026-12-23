@@ -2,9 +2,11 @@
 
 use std::{path::PathBuf, pin::pin, rc::Rc, time::Duration};
 
-use futures::Stream;
-use gpui_kit::{App, Context, PathPromptOptions, SharedString, Task};
-use hub_app::{Account, Doing, done_doing, failure, folder, follow, go_to, keep, now_doing, online, words};
+use futures::{FutureExt, Stream};
+use gpui_kit::{App, Context, SharedString, Task, Window};
+use hub_app::{
+    Account, Doing, ask_files, ask_folders, done_doing, failure, folder, follow, go_to, keep, now_doing, online, words,
+};
 use hub_client::Error;
 use hub_import::{Choices, Found, Hints, Import, Outcome, Progress, State, Unfinished, give_up, look, unfinished};
 use jiff::ZonedDateTime;
@@ -225,16 +227,16 @@ fn hints(cx: &App) -> Hints {
 }
 
 /// Asks for files, or for folders, and looks at them.
-pub fn ask(folders: bool, cx: &mut App) {
-    let asked = cx.prompt_for_paths(PathPromptOptions {
-        files: !folders,
-        directories: folders,
-        multiple: true,
-        prompt: Some("Bring along".into()),
-    });
+pub fn ask(folders: bool, window: &Window, cx: &mut App) {
+    let title = "What do you want to bring along?";
+    let asked = match folders {
+        true => ask_folders(title, window).boxed_local(),
+        false => ask_files(title, None, window).boxed_local(),
+    };
     let importer = keep(cx, Importer::new);
     cx.spawn(async move |cx| {
-        if let Ok(Ok(Some(paths))) = asked.await {
+        let paths = asked.await;
+        if !paths.is_empty() {
             importer.update(cx, |importer, cx| importer.add(paths, cx));
         }
     })

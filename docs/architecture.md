@@ -121,6 +121,7 @@ flowchart LR
 | `hub-earth` | Draws the earth from space, as it is right now |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-map-ui` | A map to put anywhere, with people and places on it |
+| `hub-import-ui` | The page where people bring things along, from files, folders and other systems |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-weather-ui` | The page with the weather |
@@ -288,6 +289,8 @@ With **Settings**, then **Files on this computer**, everything from Files is a f
 - Everything is private until the person shares it.
 - What belongs to a photo is a `part` below it: the original of an edited one, or the clip of a live photo. It moves, is copied and is deleted with the photo.
 - **Old chats** are not chats of ours, because nobody can prove who wrote what. They can be read and do not go on. The device seals them in pages with a key made from the account key, so only the person's own devices can open them, and neither the hub nor the AI can. Messages are recognised by their minute and text, so exports from different phones, with and without pictures, become one chat.
+
+The page for all of it is in Settings (`hub-import-ui`). What it does goes on whichever page people are on, and after the app was closed. Anything else that takes long can show itself in the same quiet way: `hub_app::now_doing` puts a small ring in the title bar of Home for as long as it goes on, and `done_doing` only tells people who have gone on to something else.
 
 **Staying connected** to another system, such as Immich, is the job of `hub-sources`. It runs on the hub, because that is always on. First it writes down everything the other system has, then it brings over two at a time, so an interruption costs little and one photo that does not work holds up no other. It asks for changes every five minutes, and looks at everything again once a week. It only reads there. A change there arrives here, unless somebody changed the same thing here, and what is deleted there stays here. Another system is another `Service`. Google Photos cannot be one: since 2025, apps may only read what they put there themselves.
 

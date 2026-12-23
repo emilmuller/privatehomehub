@@ -32,7 +32,7 @@ impl Render for Steps {
         div().flex().flex_col().gap(px(10.)).child(dialog_content(words, window, cx)).child(dialog_buttons(
             Button::new("choose", "Choose the files").primary().on_click(|_, window, cx| {
                 close_dialog(window, cx);
-                ask(false, cx);
+                ask(false, window, cx);
             }),
             Button::new("later", "Later").on_click(|_, window, cx| close_dialog(window, cx)),
             site,

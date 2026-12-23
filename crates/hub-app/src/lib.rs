@@ -51,7 +51,7 @@ pub use nudge::{About, Nudge, nudge, nudge_all, nudges, take_back, tell_about, t
 pub use online::{Online, follow, online, runtime};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use section::{
-    Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
+    BRING, Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
     set_badge,
 };
 pub use taskbar::OPEN;

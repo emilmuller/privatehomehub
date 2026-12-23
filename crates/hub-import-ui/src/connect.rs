@@ -10,7 +10,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, menu, open_dialog, progress_ring, row, switch,
+    dialog_content, menu, open_dialog, progress_ring, row, smooth, switch,
 };
 use uuid::Uuid;
 
@@ -37,8 +37,8 @@ impl Bring {
             sources.iter().enumerate().map(|(index, source)| self.connection(source, index == 0, cx)).collect();
         let trouble = self.connections.trouble.clone();
         let trouble = trouble.map(|words| Notice::new(Tone::Critical, "That did not work").text(words));
-        let connections =
-            div().flex().flex_col().gap(px(16.)).children(trouble).child(Card::new().flush().children(rows));
+        let trouble = smooth("connection-trouble").in_gap(px(16.)).children(trouble);
+        let connections = div().flex().flex_col().gap(px(16.)).child(trouble).child(Card::new().flush().children(rows));
         Some(connections.into_any_element())
     }
 
@@ -270,9 +270,9 @@ impl Render for Form {
             .flex_col()
             .gap(px(12.))
             .child(dialog_content(fields, window, cx))
-            .children(
+            .child(smooth("trouble").in_gap(px(12.)).children(
                 self.trouble.clone().map(|words| Notice::new(Tone::Critical, "This does not work yet").text(words)),
-            )
+            ))
             .child(dialog_buttons(
                 Button::new("connect", if is_new { "Connect" } else { "Use this key" })
                     .primary()

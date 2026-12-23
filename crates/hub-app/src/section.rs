@@ -213,6 +213,10 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
     cx.update_global::<Destination, _>(|destination, _| destination.0 = Some((goal, then)));
 }
 
+/// The [`Section::id`] of the page where people bring along what they have elsewhere. Pages with nothing in them yet lead
+/// there.
+pub const BRING: &str = "bring";
+
 /// Opens another section, from anywhere in the app.
 pub fn go_to(section: &'static str, cx: &mut App) {
     go(Goal::Section(section), None, cx);
