@@ -5,6 +5,7 @@ use hub_blobs::{Catalogue, Error, Key};
 use hub_protocol::PlaceConfig;
 
 use crate::{
+    main_place::MainPlace,
     settings::{Settings, mark},
     snapshot,
 };
@@ -13,7 +14,7 @@ use crate::{
 /// snapshot it used, which is the time it was made.
 ///
 /// This brings back the databases and secrets, which is quick. The files follow once the hub runs, because it notices
-/// that they are missing.
+/// that they are missing. If they were kept with a service, they are still there.
 pub async fn recover(data: &Path, place: PlaceConfig, key: Key) -> anyhow::Result<String> {
     for name in ["secrets", "postgres"] {
         ensure!(!data.join(name).exists(), "{} already holds a hub", data.display());
@@ -41,6 +42,7 @@ pub async fn recover(data: &Path, place: PlaceConfig, key: Key) -> anyhow::Resul
         target.place = place;
     }
     settings.save(&unpacked)?;
+    MainPlace::forget_missing_disks(&unpacked)?;
     // The secrets come last: without them, starting this over is still possible.
     for name in ["postgres", "secrets"] {
         if unpacked.join(name).exists() {

@@ -137,9 +137,41 @@ pub struct BackupState {
     pub waiting: u64,
 }
 
+/// Where the files themselves are, which all copies are made from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FilesHome {
+    pub name: String,
+    /// What to show about the place, without anything secret.
+    pub place: String,
+    /// In the hub's own folder, as from the start.
+    pub own: bool,
+    pub on_a_disk: bool,
+    /// Some files are still on their way here.
+    pub moving: Option<Moving>,
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Moving {
+    /// The name of the place they come from.
+    pub from: String,
+    /// In bytes, like `total`.
+    pub done: u64,
+    pub total: u64,
+}
+
+/// Another place for the files themselves.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MoveFiles {
+    pub name: String,
+    /// `None` is the hub's own folder.
+    pub place: Option<PlaceConfig>,
+}
+
 /// How the hub's own storage and all its copies are doing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BackupOverview {
+    pub home: FilesHome,
     pub running: bool,
     pub files: u64,
     pub bytes: u64,
@@ -170,6 +202,8 @@ pub struct Disk {
     pub name: String,
     /// The folder on it that a backup would go into.
     pub folder: PathBuf,
+    /// The one that the files themselves would go into.
+    pub files: PathBuf,
     pub bytes: u64,
     pub free: u64,
     /// Can be unplugged.

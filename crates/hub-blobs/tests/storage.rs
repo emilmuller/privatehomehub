@@ -243,3 +243,82 @@ async fn main_storage_on_s3() {
     assert!(!cloud.contains(&direct.id).await.unwrap());
     assert_eq!(std::fs::read_dir(dir.path().join("scratch")).unwrap().count(), 0);
 }
+
+/// Moves a store with everything in it while others go on using it.
+async fn moving_story(new: &PlaceConfig, dir: &Path) {
+    let old = folder(&dir.join("old"));
+    std::fs::create_dir(dir.join("old")).unwrap();
+    let open = async |config: &PlaceConfig, leaving: Option<&PlaceConfig>| {
+        Store::open_main(config, leaving, dir.join("scratch"), dir.join("cache")).await.unwrap()
+    };
+    let main = open(&old, None).await;
+    let key = Key::generate().unwrap();
+    let photos: Vec<_> = (0..12).map(|n| bytes(n, 200_000 + usize::from(n) * 1000)).collect();
+    let mut ids = Vec::new();
+    for photo in &photos {
+        ids.push(main.put(&key, stream(photo)).await.unwrap().id);
+    }
+    damage(&dir.join("old"), &ids[3]);
+
+    // An upload that is slow enough to begin before the move and to end during it.
+    let late = bytes(50, 300_000);
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let slow = {
+        let (main, key, late) = (main.clone(), key.clone(), late.clone());
+        tokio::spawn(async move {
+            let rest = futures::stream::once(async move {
+                receiver.await.unwrap();
+                Ok(Bytes::copy_from_slice(&late[100_000..]))
+            });
+            let first = Bytes::copy_from_slice(&bytes(50, 300_000)[..100_000]);
+            main.put(&key, futures::stream::iter([Ok(first)]).chain(rest).boxed()).await.unwrap().id
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    main.move_to(new).await.unwrap();
+    assert_eq!(collect(main.read(&ids[0], &key, 0..u64::MAX).await.unwrap()).await.unwrap(), photos[0]);
+    let early = main.put(&key, stream(&bytes(60, 5000))).await.unwrap().id;
+    main.delete(&ids[1]).await.unwrap();
+    assert_eq!(main.list().await.unwrap().len(), 12);
+
+    let carrying = {
+        let main = main.clone();
+        tokio::spawn(async move { main.carry_over(|_| ()).await })
+    };
+    sender.send(()).unwrap();
+    let late_id = slow.await.unwrap();
+    assert_eq!(carrying.await.unwrap().unwrap(), 1);
+
+    // Only the damaged one is left behind.
+    assert_eq!(open(&old, None).await.list().await.unwrap().iter().map(|it| it.0).collect::<Vec<_>>(), [ids[3]]);
+    let main = open(new, None).await;
+    assert_eq!(main.list().await.unwrap().len(), 12);
+    assert!(!main.contains(&ids[1]).await.unwrap() && !main.contains(&ids[3]).await.unwrap());
+    for (id, content) in [(ids[0], &photos[0]), (ids[11], &photos[11]), (early, &bytes(60, 5000)), (late_id, &late)] {
+        assert_eq!(&collect(main.read(&id, &key, 0..u64::MAX).await.unwrap()).await.unwrap(), content);
+        assert_eq!(main.check(&id).await.unwrap(), Health::Good);
+    }
+
+    // It can turn around before everything has arrived, also after a restart.
+    main.move_to(&old).await.unwrap();
+    let main = open(new, Some(&old)).await;
+    assert_eq!(main.carry_over(|_| ()).await.unwrap(), 1);
+    assert_eq!(main.list().await.unwrap().len(), 12);
+
+    main.tidy_cache(400_000).await.unwrap();
+    assert!(collect(main.read(&ids[0], &key, 0..u64::MAX).await.unwrap()).await.is_ok());
+}
+
+#[tokio::test]
+async fn moving_to_another_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    moving_story(&folder(&dir.path().join("new")), dir.path()).await;
+}
+
+#[tokio::test]
+#[ignore = "needs an S3 simulator"]
+async fn moving_to_s3() {
+    let dir = tempfile::tempdir().unwrap();
+    moving_story(&PlaceConfig::S3(simulator("moving", None)), dir.path()).await;
+}

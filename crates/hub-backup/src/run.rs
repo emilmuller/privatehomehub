@@ -16,6 +16,10 @@ const CHECK_DAYS: i64 = 30;
 /// database, the backup of a photo is worth nothing.
 const SNAPSHOT_AGE: SignedDuration = SignedDuration::from_hours(6);
 
+/// How much of what is normally far away may lie on the hub's disk, in bytes. Enough for the previews of some 30,000
+/// photos.
+const CACHE: u64 = 10_000_000_000;
+
 /// What this run knows about the files at home.
 struct Home<'a> {
     store: &'a Store,
@@ -34,14 +38,21 @@ impl Home<'_> {
 
 impl Backups {
     pub(crate) async fn run(&self) -> anyhow::Result<()> {
+        self.ensure_main_connected()?;
         let targets = self.settings().targets.clone();
         let files = &self.0.files;
         let today = Timestamp::now().as_second() / (24 * 60 * 60);
-        let due = (self.settings().checked_on != today).then_some(today % CHECK_DAYS);
+        let is_new_day = self.settings().checked_on != today;
+        // Services look after what they keep, and charge for reading it.
+        let due = (is_new_day && files.store().is_on_a_disk()).then_some(today % CHECK_DAYS);
 
         // What is deleted during this run is dealt with in the next one.
         let mut home = Home { store: files.store(), inventory: self.inventory().await?, broken: BTreeSet::new(), due };
         let present: HashSet<BlobId> = home.store.list().await?.into_iter().map(|(id, _)| id).collect();
+        // Its disk was not connected when it was deleted.
+        for id in home.inventory.deleted.iter().filter(|id| present.contains(id)) {
+            home.store.delete(id).await?;
+        }
         for Candidate { id, .. } in &home.inventory.blobs {
             if !present.contains(id) || (home.is_due(id) && home.store.check(id).await? != Health::Good) {
                 home.broken.insert(*id);
@@ -95,6 +106,7 @@ impl Backups {
             self.0.live.tell(hub_live::To::Everyone, crate::TOPIC);
         }
         files.redo_previews(&present).await?;
+        files.store().tidy_cache(CACHE).await?;
         Ok(())
     }
 

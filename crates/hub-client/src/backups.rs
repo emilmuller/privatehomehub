@@ -1,4 +1,4 @@
-use hub_protocol::{Backup, BackupOverview, Disk, NewBackup, Offer, RecoveryKey};
+use hub_protocol::{Backup, BackupOverview, Disk, MoveFiles, NewBackup, Offer, RecoveryKey};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -8,6 +8,16 @@ use crate::{Error, Session};
 impl Session {
     pub async fn backups(&self) -> Result<BackupOverview, Error> {
         self.get("/backups").await
+    }
+
+    /// Keeps the files themselves in another place from now on. Everybody can go on using them while they move.
+    pub async fn move_files(&self, to: &MoveFiles) -> Result<(), Error> {
+        self.send(Method::PUT, "/backups/home", |request| request.json(to)).await.map(drop)
+    }
+
+    /// Calls off a move that is not over yet. What has arrived goes back.
+    pub async fn turn_files_around(&self) -> Result<(), Error> {
+        self.send(Method::DELETE, "/backups/home", |request| request).await.map(drop)
     }
 
     /// Adds a place and starts copying. The hub tries it first, so a wrong password or path comes back as an error.

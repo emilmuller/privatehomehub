@@ -8,7 +8,7 @@ use common::{TestHub, family, refusal};
 use hub_client::{
     Session,
     messenger::{ChatKind, View},
-    protocol::{BackupOverview, Folder, NewBackup, NewFolder, PlaceConfig, ProblemCode, Space},
+    protocol::{BackupOverview, Folder, MoveFiles, NewBackup, NewFolder, PlaceConfig, ProblemCode, Space},
 };
 use hub_server::{Config, Hub};
 use uuid::Uuid;
@@ -143,4 +143,75 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     let folder = NewFolder { space: Space::Private, parent: None, name: "New".into() };
     anna.create_folder(&folder).await.unwrap();
     running.stop().await.unwrap();
+}
+
+async fn moved(owner: &Session) -> BackupOverview {
+    for _ in 0..300 {
+        let overview = owner.backups().await.unwrap();
+        if overview.home.moving.is_none() {
+            return overview;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the files do not arrive");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn all_files_move_to_another_disk_and_back() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for n in 0..5 {
+        let path = device.path().join(format!("{n}.txt"));
+        std::fs::write(&path, format!("content {n} ").repeat(20_000)).unwrap();
+        files.push(anna.upload(&path, Space::Private, None, |_| ()).await.unwrap().id);
+    }
+    let home = emil.backups().await.unwrap().home;
+    assert!(home.own && home.on_a_disk && home.moving.is_none());
+
+    let disk = tempfile::tempdir().unwrap();
+    let place = |path: &Path| Some(PlaceConfig::Folder(Folder { path: path.into() }));
+    let to = |path: &Path| MoveFiles { name: "Large disk".into(), place: place(path) };
+    assert_eq!(refusal(anna.move_files(&to(disk.path())).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert!(emil.move_files(&to(&hub.folder.path().join("files"))).await.is_err());
+    assert!(emil.move_files(&MoveFiles { name: "Here".into(), place: None }).await.is_err());
+    emil.move_files(&to(disk.path())).await.unwrap();
+    // Nobody has to wait for it.
+    assert_eq!(anna.content(files[4], 0..9).await.unwrap(), "content 4");
+    let overview = moved(&emil).await;
+    assert_eq!((overview.home.name.as_str(), overview.home.own, overview.home.problem), ("Large disk", false, None));
+    let there = disk.path().join("Private Home Hub files");
+    assert_eq!(blobs(&there.join("blobs")).len(), 5);
+    assert_eq!(blobs(&hub.folder.path().join("files/blobs")).len(), 0);
+    assert!(emil.add_backup(&NewBackup { name: "Copy".into(), place: place(&there).unwrap() }).await.is_err());
+
+    // After a restart it is still there, and a disk that is not connected is not an empty one.
+    let address = hub.running.address;
+    let TestHub { config, running, folder } = hub;
+    running.stop().await.unwrap();
+    let away = disk.path().join("away");
+    std::fs::rename(&there, &away).unwrap();
+    let config = Config { listen: address, ..config };
+    let running = Hub::start(&config).await.unwrap();
+    assert!(finished(&emil).await.home.problem.is_some());
+    assert!(anna.content(files[0], 0..9).await.is_err());
+    let path = device.path().join("0.txt");
+    assert!(anna.upload(&path, Space::Household, None, |_| ()).await.is_err());
+    assert!(!there.exists());
+    std::fs::rename(&away, &there).unwrap();
+    emil.run_backups().await.unwrap();
+    let overview = finished(&emil).await;
+    assert_eq!((overview.home.problem, overview.lost), (None, 0));
+    assert_eq!(anna.content(files[0], 0..9).await.unwrap(), "content 0");
+
+    emil.move_files(&MoveFiles { name: String::new(), place: None }).await.unwrap();
+    assert!(moved(&emil).await.home.own);
+    // The empty folder goes a moment after the last file.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let left: Vec<_> = std::fs::read_dir(&there).into_iter().flatten().flatten().map(|it| it.path()).collect();
+    assert!(!there.exists(), "{left:?} {:?}", blobs(&there));
+    assert_eq!(anna.content(files[3], 0..9).await.unwrap(), "content 3");
+    running.stop().await.unwrap();
+    drop(folder);
 }

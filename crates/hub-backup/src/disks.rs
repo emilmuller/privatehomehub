@@ -8,6 +8,8 @@ use sysinfo::Disks;
 use crate::settings::mark;
 
 const FOLDER: &str = "Private Home Hub backup";
+/// For the files themselves.
+pub const FILES: &str = "Private Home Hub files";
 /// Smaller ones belong to the computer itself, such as the one it starts from.
 const SMALLEST: u64 = 4_000_000_000;
 
@@ -37,6 +39,13 @@ pub fn on_the_same_disk(one: &Path, other: &Path) -> anyhow::Result<bool> {
     Ok(disk_of(&all, one) == disk_of(&all, other))
 }
 
+/// How much still fits next to `folder`.
+pub fn free(folder: &Path) -> anyhow::Result<Option<u64>> {
+    let all = Disks::new_with_refreshed_list()?;
+    let place = disk_of(&all, folder);
+    Ok(all.iter().find(|disk| Some(disk.mount_point()) == place).map(|disk| disk.available_space()))
+}
+
 /// The best place first. `data` is where the hub is.
 pub fn disks(data: &Path) -> anyhow::Result<Vec<Disk>> {
     let all = Disks::new_with_refreshed_list()?;
@@ -56,10 +65,12 @@ pub fn disks(data: &Path) -> anyhow::Result<Vec<Disk>> {
             // On other systems the name is a device, and the folder has the name that people gave it.
             _ => place.file_name().map_or("This computer".into(), |name| name.to_string_lossy().into_owned()),
         };
+        // The hub may write next to its own folder, but often not at the top of the disk it is on.
+        let base = if holds_the_hub { data.parent().unwrap_or(place) } else { place };
         found.push(Disk {
             name,
-            // The hub may write next to its own folder, but often not at the top of the disk it is on.
-            folder: if holds_the_hub { data.parent().unwrap_or(place) } else { place }.join(FOLDER),
+            folder: base.join(FOLDER),
+            files: base.join(FILES),
             bytes: disk.total_space(),
             free: disk.available_space(),
             removable: disk.is_removable(),

@@ -23,7 +23,7 @@ use axum_server::{Handle, tls_rustls::RustlsConfig};
 use hub_agent::Agents;
 use hub_apps::{Apps, Door};
 use hub_backup::Backups;
-use hub_blobs::{Folder, PlaceConfig, Store};
+use hub_blobs::PlaceConfig;
 use hub_calendar::Calendars;
 use hub_chat_ai::ChatAi;
 use hub_files::Files;
@@ -107,9 +107,7 @@ impl Hub {
         });
         let setup_link = prepare_setup(&databases, &about).await?;
 
-        // Main storage is the hub's own disk. The settings for other places come with their screen in the app.
-        let place = PlaceConfig::Folder(Folder { path: data.join("files") });
-        let store = Store::open(&place, data.join("uploads")).await?;
+        let store = hub_backup::open_store(&data).await?;
         let files = Files::open(
             databases.files.clone(),
             databases.vault.clone(),

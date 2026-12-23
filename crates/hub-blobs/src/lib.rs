@@ -41,5 +41,5 @@ pub use id::BlobId;
 pub use key::Key;
 pub use ledger::{Inventory, Ledger};
 pub use place::ByteStream;
-pub use store::{Health, Store, Stored};
+pub use store::{Health, Moved, Store, Stored};
 pub use thaw::{Speed, Thaw};

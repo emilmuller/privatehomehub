@@ -238,6 +238,33 @@ pub(crate) async fn publish(root: &Path, from: &Path, to: &str) -> Result<()> {
     .await
 }
 
+/// Deletes the oldest files in a folder of blobs until no more than `most` bytes are left.
+pub(crate) async fn thin_out(root: PathBuf, most: u64) -> Result<()> {
+    blocking(move || {
+        let mut files = Vec::new();
+        let Ok(folders) = std::fs::read_dir(root.join("blobs")) else { return Ok(()) };
+        for folder in folders {
+            for file in std::fs::read_dir(folder?.path())? {
+                let file = file?;
+                // Gone in the meantime is fine.
+                let Ok(meta) = file.metadata() else { continue };
+                files.push((meta.modified()?, meta.len(), file.path()));
+            }
+        }
+        files.sort();
+        let mut bytes: u64 = files.iter().map(|(_, len, _)| len).sum();
+        for (_, len, path) in files {
+            if bytes <= most {
+                break;
+            }
+            let _ = std::fs::remove_file(path);
+            bytes -= len;
+        }
+        Ok(())
+    })
+    .await
+}
+
 pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(f).await.map_err(std::io::Error::other)?
 }

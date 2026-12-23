@@ -5151,6 +5151,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "futures",
  "hub-blobs",
  "hub-files",
  "hub-live",
