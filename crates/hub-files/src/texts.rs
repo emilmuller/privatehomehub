@@ -114,7 +114,7 @@ impl Files {
             )
             .bind(TRIES)
             .bind(hub_reader::VERSION)
-            .bind(self.0.eyes.folder.is_some())
+            .bind(self.0.eyes.reading_folder.is_some())
             .fetch_optional(&self.0.pool)
             .await?;
             let Some(job) = job else { return Ok(()) };
@@ -171,7 +171,7 @@ impl Files {
         // Most documents need no eyes, and those cost memory.
         let (reading, name, mime, content) = tokio::task::spawn_blocking(move || read(None)).await?;
         let reading = reading?;
-        let Some(folder) = self.0.eyes.folder.as_ref().filter(|_| reading.unseen) else { return Ok(reading) };
+        let Some(folder) = self.0.eyes.reading_folder.as_ref().filter(|_| reading.unseen) else { return Ok(reading) };
         let words = words.get_or_try_init(|| Words::open(folder)).await?.clone();
         let read = move || hub_reader::read(&name, &mime, &content, Some(&words));
         Ok(tokio::task::spawn_blocking(read).await??)

@@ -69,8 +69,16 @@ struct Inner {
     busy: std::sync::Mutex<HashSet<Uuid>>,
 }
 
+/// The models that look at pictures. Each is downloaded once there is something to look at.
+pub struct Models {
+    pub folder: PathBuf,
+    /// Find pictures by what they show, and people in them.
+    pub search: bool,
+    /// Read what is written in them.
+    pub read: bool,
+}
+
 impl Files {
-    /// `models` is where the model that looks at pictures is kept. Without it, files are only found by their names.
     #[allow(clippy::too_many_arguments)]
     pub async fn open(
         pool: PgPool,
@@ -80,7 +88,7 @@ impl Files {
         home: Home,
         private_homes: PrivateHomes,
         restore_points: RestorePoints,
-        models: Option<PathBuf>,
+        models: Models,
         live: Live,
     ) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;

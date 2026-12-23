@@ -13,7 +13,7 @@ use hub_ai::{Message, Price, Reply, Request, Usage};
 use hub_client::{
     Hub as FoundHub, Session, SignUp,
     protocol::{
-        HubLink, Location,
+        HubLink, Location, Space,
         ai::{
             AiPart, Answer, Content, ConversationDetails, ConversationState, EntryBody, NewConversation, NewMessage,
             WaitsFor,
@@ -82,8 +82,10 @@ impl World {
             apps_addresses: vec![],
             database_url: None,
             postgres_programs: Some(programs.into()),
-            models: None,
+            // The one for reading pictures is small, and shared by all hubs.
+            models: Some(models.at_home.clone()),
             no_photo_search: true,
+            no_photo_reading: false,
             allow_local_web: true,
             weather_service: None,
             sign_in_service: None,
@@ -304,6 +306,35 @@ impl World {
         self.web.lock().unwrap_or_else(|e| e.into_inner()).visits.clone()
     }
 
+    // Files
+
+    /// Puts a file into the hub and waits until the hub has read it, which `word` shows.
+    pub async fn give(
+        &self,
+        who: &Session,
+        name: &str,
+        content: &[u8],
+        space: Space,
+        word: &str,
+    ) -> anyhow::Result<Uuid> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join(name);
+        std::fs::write(&path, content)?;
+        let id = who.upload(&path, space, None, |_| {}).await?.id;
+        for _ in 0..600 {
+            if who.search(None, word).await?.files.iter().any(|file| file.id == id) {
+                return Ok(id);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("{name} was not read")
+    }
+
+    /// Whether the AI used this tool for the last answer, with this in what it asked for.
+    pub fn used(&self, tool: &str, with: &str) -> bool {
+        self.did.iter().any(|did| did.starts_with(&format!("- {tool} ")) && did.contains(with))
+    }
+
     // Afterwards
 
     pub fn judging(&self) -> f64 {
@@ -410,7 +441,7 @@ fn actions(details: &ConversationDetails) -> Vec<String> {
         AiPart::Call { name, input, .. } => Some((name, input.to_string())),
         _ => None,
     });
-    calls.map(|(name, input)| format!("- {name} {}", input.chars().take(300).collect::<String>())).collect()
+    calls.map(|(name, input)| format!("- {name} {}", input.chars().take(600).collect::<String>())).collect()
 }
 
 async fn tables(connection: &mut PgConnection) -> anyhow::Result<HashMap<String, Vec<Value>>> {

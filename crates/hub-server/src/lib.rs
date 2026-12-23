@@ -124,7 +124,11 @@ impl Hub {
             databases.home.clone(),
             databases.private_homes.clone(),
             databases.restore_points.clone(),
-            (!config.no_photo_search).then(|| config.models.clone().unwrap_or_else(|| data.join("models"))),
+            hub_files::Models {
+                folder: config.models.clone().unwrap_or_else(|| data.join("models")),
+                search: !config.no_photo_search,
+                read: !config.no_photo_reading,
+            },
             live.clone(),
         )
         .await?;

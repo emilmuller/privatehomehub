@@ -60,6 +60,10 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_NO_PHOTO_SEARCH", global = true)]
     pub no_photo_search: bool,
 
+    /// Do not read what is written in photos and scans. Documents that contain text are still read.
+    #[arg(long, env = "HOMEHUB_NO_PHOTO_READING", global = true)]
+    pub no_photo_reading: bool,
+
     /// Let the AI open web pages of this computer and of other devices at home. Off by default, because a web page
     /// could otherwise trick it into using them.
     #[arg(long, env = "HOMEHUB_ALLOW_LOCAL_WEB", global = true)]
@@ -101,6 +105,7 @@ impl Config {
             postgres_programs,
             models,
             no_photo_search,
+            no_photo_reading,
             allow_local_web,
             weather_service,
             sign_in_service,
@@ -120,8 +125,12 @@ impl Config {
         arguments.extend(weather_service.iter().map(|address| format!("--weather-service={address}")));
         arguments.extend(sign_in_service.iter().map(|address| format!("--sign-in-service={address}")));
         arguments.extend(map.iter().map(|address| format!("--map={address}")));
-        let switches =
-            [("unlisted", unlisted), ("no-photo-search", no_photo_search), ("allow-local-web", allow_local_web)];
+        let switches = [
+            ("unlisted", unlisted),
+            ("no-photo-search", no_photo_search),
+            ("no-photo-reading", no_photo_reading),
+            ("allow-local-web", allow_local_web),
+        ];
         arguments.extend(switches.iter().filter(|(_, on)| **on).map(|(name, _)| format!("--{name}")));
         Ok(Some(arguments))
     }

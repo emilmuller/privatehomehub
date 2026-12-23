@@ -14,7 +14,7 @@ use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::{
-    Files, FilesError, Result, Viewer,
+    Files, FilesError, Models, Result, Viewer,
     fold::Folded,
     items::{Item, blob_id, items},
     meanings::Meanings,
@@ -28,6 +28,8 @@ const SORTED: i64 = 5000;
 pub(crate) struct Eyes {
     /// `None` if the hub should not look at pictures.
     pub folder: Option<PathBuf>,
+    /// `None` if it should not read what is written in them.
+    pub reading_folder: Option<PathBuf>,
     pub kind: &'static Kind,
     vision: OnceCell<Vision>,
     pub faces: OnceCell<Faces>,
@@ -37,9 +39,10 @@ pub(crate) struct Eyes {
 }
 
 impl Eyes {
-    pub fn new(folder: Option<PathBuf>) -> Self {
+    pub fn new(models: Models) -> Self {
         Self {
-            folder,
+            folder: models.search.then(|| models.folder.clone()),
+            reading_folder: models.read.then_some(models.folder),
             kind: Kind::for_this_computer(),
             vision: OnceCell::new(),
             faces: OnceCell::new(),
