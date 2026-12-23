@@ -13,9 +13,9 @@ use axum::{
     routing::{get, post, put},
 };
 use hub_protocol::{
-    Album, ChangeFile, Comment, Destination, Face, File, FileDetails, FolderPlace, Found, HomeChoice, HomePhotos,
-    InPhotos, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PreviewSize, Role, Space, Tag, UploadState,
-    WallPhoto,
+    Album, Bytes, ChangeFile, Comment, Destination, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
+    HomePhotos, InPhotos, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PreviewSize, Role, Seen, Space, Tag,
+    Tree, UploadState, WallPhoto,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -42,6 +42,7 @@ where
         .route("/files", get(list))
         .route("/files/{id}", get(file).patch(change).delete(move_to_trash))
         .route("/files/recent", get(recent))
+        .route("/files/tree", get(tree))
         .route("/files/{id}/copy", post(copy))
         .route("/files/{id}/content", get(content))
         .route("/files/{id}/preview/{size}", get(preview))
@@ -111,6 +112,15 @@ async fn recent(As(files, me): As) -> Reply<Vec<File>> {
     Ok(Json(files.recent(&me).await?))
 }
 
+#[derive(Deserialize)]
+struct TreeQuery {
+    since: Option<String>,
+}
+
+async fn tree(As(files, me): As, Query(q): Query<TreeQuery>) -> Reply<Tree> {
+    Ok(Json(files.tree(&me, q.since.as_deref()).await?))
+}
+
 async fn copy(As(files, me): As, Path(id): Path<Uuid>, body: Sent<Destination>) -> Reply<File> {
     Ok(Json(files.copy_beside(&me, id, body?.0).await?))
 }
@@ -146,8 +156,19 @@ async fn change(As(files, me): As, Path(id): Path<Uuid>, body: Sent<ChangeFile>)
     Ok(Json(files.change(&me, id, body?.0).await?))
 }
 
-async fn move_to_trash(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    files.move_to_trash(&me, id).await?;
+#[derive(Deserialize)]
+struct TrashQuery {
+    things: Option<u64>,
+    latest: Option<u64>,
+}
+
+async fn move_to_trash(
+    As(files, me): As,
+    Path(id): Path<Uuid>,
+    Query(q): Query<TrashQuery>,
+) -> Result<StatusCode, ApiError> {
+    let seen = q.things.zip(q.latest).map(|(things, latest)| Seen { things, latest });
+    files.move_to_trash(&me, id, seen).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -266,7 +287,17 @@ async fn cancel_upload(As(files, me): As, Path(id): Path<Uuid>) -> Result<Status
 
 // Content
 
-async fn content(As(files, me): As, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Response, ApiError> {
+#[derive(Deserialize)]
+struct ContentQuery {
+    of: Option<Bytes>,
+}
+
+async fn content(
+    As(files, me): As,
+    Path(id): Path<Uuid>,
+    Query(q): Query<ContentQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let file = files.file(&me, id).await?;
     let asked = headers.get(RANGE).and_then(|range| range.to_str().ok());
     let range = match asked.map(|range| parse_range(range, file.size)) {
@@ -278,7 +309,7 @@ async fn content(As(files, me): As, Path(id): Path<Uuid>, headers: HeaderMap) ->
         Some(Asked::Everything) | None => None,
     };
     let sent = range.clone().unwrap_or(0..file.size);
-    let body = files.content(&me, id, sent.clone()).await?;
+    let body = files.content(&me, id, sent.clone(), q.of.as_ref().map(AsRef::as_ref)).await?;
 
     let mut response = Body::from_stream(body).into_response();
     let headers = response.headers_mut();
