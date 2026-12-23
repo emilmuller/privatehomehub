@@ -110,6 +110,7 @@ impl Hub {
         let store = Store::open(&place, data.join("uploads")).await?;
         let files = Files::open(
             databases.files.clone(),
+            databases.vault.clone(),
             store,
             secrets.files_key()?,
             databases.home.clone(),

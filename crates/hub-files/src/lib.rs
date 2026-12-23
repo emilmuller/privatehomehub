@@ -8,6 +8,7 @@ mod access;
 mod albums;
 mod drive;
 mod error;
+mod faces;
 mod homes;
 mod items;
 mod news;
@@ -24,6 +25,7 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 use hub_blobs::{Key, Store};
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_live::Live;
+use hub_vault::Vault;
 use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -40,6 +42,7 @@ pub struct Files(Arc<Inner>);
 struct Inner {
     pool: PgPool,
     live: Live,
+    vault: Vault,
     store: Store,
     /// Seals the keys of all audiences. It lies with the hub's other secrets, not in the database.
     key: Key,
@@ -49,6 +52,7 @@ struct Inner {
     eyes: search::Eyes,
     new_pictures: Notify,
     new_previews: Notify,
+    new_faces: Notify,
     home_changed: Notify,
     drive: drive::Shared,
     /// Uploads that are receiving or finishing right now, because two requests must not write to one file.
@@ -60,6 +64,7 @@ impl Files {
     #[allow(clippy::too_many_arguments)]
     pub async fn open(
         pool: PgPool,
+        vault: Vault,
         store: Store,
         key: Key,
         home: Home,
@@ -72,6 +77,7 @@ impl Files {
         Ok(Self(Arc::new(Inner {
             pool,
             live,
+            vault,
             store,
             key,
             home,
@@ -80,6 +86,7 @@ impl Files {
             eyes: search::Eyes::new(models),
             new_pictures: Notify::new(),
             new_previews: Notify::new(),
+            new_faces: Notify::new(),
             home_changed: Notify::new(),
             drive: Default::default(),
             busy: Default::default(),
@@ -97,6 +104,7 @@ impl Files {
                 self.0.eyes.rest();
                 self.look_at_pictures()
             }),
+            repeat("Recognising people", 10 * MINUTE, &self.0.new_faces, || self.recognise_people()),
             repeat("Updating the home databases", MINUTE, &self.0.home_changed, || self.update_homes()),
             repeat("Emptying the trash", 60 * MINUTE, &never, || self.sweep()),
         );

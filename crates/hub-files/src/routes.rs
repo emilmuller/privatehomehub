@@ -13,8 +13,8 @@ use axum::{
     routing::{get, post, put},
 };
 use hub_protocol::{
-    Album, ChangeFile, Comment, File, FileDetails, Found, NewAlbum, NewComment, NewFolder, NewTag, NewUpload,
-    PreviewSize, Role, Space, Tag, UploadState, WallPhoto,
+    Album, ChangeFile, Comment, Face, FaceChoice, File, FileDetails, Found, NewAlbum, NewComment, NewFolder, NewTag,
+    NewUpload, PreviewSize, Role, Space, Tag, UploadState, WallPhoto,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::Timestamp;
@@ -48,6 +48,9 @@ where
         .route("/files/{id}/heart", put(add_heart).delete(remove_heart))
         .route("/files/{id}/tags", get(tags).post(add_tag))
         .route("/files/{id}/tags/{tag}", axum::routing::delete(remove_tag))
+        .route("/files/{id}/faces", get(faces))
+        .route("/people/faces", get(face_choices))
+        .route("/people/{id}/face", put(recognise).delete(forget_face))
         .route("/folders", post(create_folder))
         .route("/photos", get(photos))
         .route("/photos/wall", get(wall))
@@ -325,6 +328,24 @@ async fn add_tag(As(files, me): As, Path(id): Path<Uuid>, body: Sent<NewTag>) ->
 
 async fn remove_tag(As(files, me): As, Path((id, tag)): Path<(Uuid, Uuid)>) -> Result<StatusCode, ApiError> {
     files.remove_tag(&me, id, tag).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn faces(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Vec<Face>> {
+    Ok(Json(files.faces(&me, id).await?))
+}
+
+async fn face_choices(As(files, me): As) -> Reply<Vec<FaceChoice>> {
+    Ok(Json(files.face_choices(&me).await?))
+}
+
+async fn recognise(As(files, me): As, Path(person): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.recognise(&me, person, true).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn forget_face(As(files, me): As, Path(person): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.recognise(&me, person, false).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -2,8 +2,8 @@ use std::{ops::Range, path::Path, time::Duration};
 
 use bytes::Bytes;
 use hub_protocol::{
-    Album, ChangeFile, Comment, File, FileDetails, Found, NewAlbum, NewComment, NewFolder, NewTag, NewUpload,
-    PreviewSize, Space, Tag, UploadState, WallPhoto,
+    Album, ChangeFile, Comment, Face, FaceChoice, File, FileDetails, Found, NewAlbum, NewComment, NewFolder, NewTag,
+    NewUpload, PreviewSize, Space, Tag, UploadState, WallPhoto,
 };
 use jiff::Timestamp;
 use reqwest::{Method, header::RANGE};
@@ -253,6 +253,20 @@ impl Session {
 
     pub async fn remove_tag(&self, file: Uuid, tag: Uuid) -> Result<(), Error> {
         self.simple(Method::DELETE, format!("/files/{file}/tags/{tag}")).await
+    }
+
+    /// Where faces are in a photo. Says nothing about whose they are.
+    pub async fn faces(&self, file: Uuid) -> Result<Vec<Face>, Error> {
+        self.get(&format!("/files/{file}/faces")).await
+    }
+
+    pub async fn face_choices(&self) -> Result<Vec<FaceChoice>, Error> {
+        self.get("/people/faces").await
+    }
+
+    /// Says for somebody whether they want to be recognised in new photos.
+    pub async fn recognise(&self, person: Uuid, yes: bool) -> Result<(), Error> {
+        self.simple(if yes { Method::PUT } else { Method::DELETE }, format!("/people/{person}/face")).await
     }
 
     async fn simple(&self, method: Method, path: String) -> Result<(), Error> {
