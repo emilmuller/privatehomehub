@@ -798,6 +798,10 @@ impl Photos {
                 .on_click(cx.listener(move |this, _, window, cx| this.go(back.clone(), window, cx)));
             toolbar = toolbar.lead(div().ml(px(-8.)).occlude().child(back));
         }
+        // What comes and goes stands first, so that nothing else moves with it.
+        if let Some(recognition) = self.recognition(cx) {
+            toolbar = toolbar.right(div().pr(px(8.)).child(recognition));
+        }
         if let Showing::Album(id) = self.showing
             && let Some(album) = self.album(id).filter(|album| album.home.is_none())
         {
@@ -806,18 +810,15 @@ impl Photos {
             let share = share.on_click(move |_, window, cx| lend::ask(id, name.clone(), window, cx));
             toolbar = toolbar.right(share);
         }
-        if let Some(recognition) = self.recognition(cx) {
-            toolbar = toolbar.right(div().pr(px(8.)).child(recognition));
-        }
         if self.is_wall() && room > px(720.) {
             let zoom = |id, icon, name, by| {
                 Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.resize_rows(by, cx)))
             };
-            if self.shown.as_ref().is_some_and(|shown| can_show(shown)) {
-                let slides = Button::icon_only("slides", Icon::Named("play"), "Slideshow")
-                    .on_click(cx.listener(|this, _, window, cx| this.show_slides(window, cx)));
-                toolbar = toolbar.right(slides);
-            }
+            // Always there, because the photos come later than the buttons.
+            let slides = Button::icon_only("slides", Icon::Named("play"), "Slideshow")
+                .disabled(self.shown.as_ref().is_some_and(|shown| !can_show(shown)))
+                .on_click(cx.listener(|this, _, window, cx| this.show_slides(window, cx)));
+            toolbar = toolbar.right(slides);
             toolbar = toolbar.right(zoom("smaller", Icon::Named("zoom-out"), "Smaller", -1)).right(zoom(
                 "larger",
                 Icon::Named("zoom-in"),
