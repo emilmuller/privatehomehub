@@ -7,7 +7,7 @@ use gpui_kit::{AnyElement, AnyView, ClickEvent, Context, Div, FontWeight, Role, 
 use hub_app::Loaded;
 use hub_client::{
     Error, Session,
-    protocol::{ProblemCode, calendar::*, screens::Part},
+    protocol::{Person, ProblemCode, calendar::*, screens::Part},
 };
 use hub_elements_ui::Live;
 use hub_ui::{ActiveStyle, Icon, Style, StyledText, region};
@@ -142,8 +142,12 @@ impl Seen {
                 .child(icon.size(px(14.)).flex_none())
                 .child(div().min_w_0().truncate().child(words))
         };
-        let people = occurrence.people.iter().filter_map(|who| self.known.name(who.person)).take(5);
-        let people: Vec<String> = people.collect();
+        let people = occurrence
+            .people
+            .iter()
+            .filter_map(|who| self.known.people.iter().find(|one| one.id == who.person))
+            .take(5);
+        let people: Vec<Person> = people.cloned().collect();
         pressable("event", &occurrence.title, style)
             .on_click(self.open(occurrence))
             .flex()
@@ -173,7 +177,7 @@ impl Seen {
                         self.repeats.as_ref().map(|repeats| line(Icon::Named("refresh"), repeats.clone().into())),
                     ),
             )
-            .when(!people.is_empty(), |this| this.child(div().flex_none().child(faces(people))))
+            .when(!people.is_empty(), |this| this.child(div().flex_none().child(faces(&people))))
             .into_any_element()
     }
 
