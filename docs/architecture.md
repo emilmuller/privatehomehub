@@ -62,6 +62,8 @@ flowchart LR
     accounts --> safe[hub-safe]
     dates --> protocol
     files --> vision[hub-vision]
+    files --> reader[hub-reader]
+    reader --> vision
     files --> web
     server --> agent[hub-agent]
     server --> apps[hub-apps]
@@ -104,6 +106,7 @@ flowchart LR
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
 | `hub-icons` | Our own icons, and draws them for an exact number of pixels |
 | `hub-screens` | Screens that the AI builds: runs their programs and says what is to be seen |
+| `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
 | `hub-sound` | Clean sound: takes out echo and noise, and makes everybody equally loud |
@@ -262,6 +265,8 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 - Bundles are rewritten from the copy at home, never by reading the archive, because reading is what costs money there.
 
 `hub-files` gives those bytes names and decides who may see them. Its database `files` is only for the server and never rolled back.
+
+What is written in documents, scans and photos is read once in the background (`texts.rs`), a file at a time and with breaks, because a hub can be a small device. Texts are compared in simple small letters, and found by the groups of three letters in them, so a word within a longer word counts. The search of the app and the AI's `find_text` and `read_document` both go through the `Viewer`.
 
 - Everything belongs to one audience: the household or a single user. Every query is limited to the two audiences of the person asking. Somebody else's private file answers like one that does not exist, also to the owner of the hub.
 - Every file and album has a row in `entities` with the same id, so everything can link to it: household ones in `home`, private ones in the owner's private database, never the other way round, because everyone's AI reads `home`. Triggers in `files` note what those rows should be, and the hub brings the home databases up to date. That also works after going back to a restore point.

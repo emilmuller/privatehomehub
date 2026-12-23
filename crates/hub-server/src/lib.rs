@@ -154,6 +154,7 @@ impl Hub {
             only_public_web: !config.allow_local_web,
             browser_folder: data.join("browser"),
             calendar_providers: calendar_providers.clone(),
+            files: files.clone(),
             atlas: atlas.clone(),
         })?;
         let messages = Messages::open(

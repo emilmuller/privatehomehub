@@ -101,6 +101,7 @@ impl Files {
         tx.commit().await?;
         self.0.new_previews.notify_one();
         self.0.new_faces.notify_one();
+        self.0.new_texts.notify_one();
         Ok(saved)
     }
 }

@@ -1,4 +1,4 @@
-//! Finds files by what they are called, who is in them and what they show.
+//! Finds files by what they are called, who is in them, what is written in them and what they show.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     Files, FilesError, Result, Viewer,
+    fold::Folded,
     items::{Item, blob_id, items},
     meanings::Meanings,
 };
@@ -132,7 +133,7 @@ impl Files {
         Ok(vision.picture(image::load_from_memory(&content)?).await?)
     }
 
-    /// The best matches first: everything whose name, folder, albums and people contain all words, then pictures that
+    /// The best matches first: everything whose name, folder, albums, people and text contain all words, then pictures that
     /// show what the text describes. If it names people, such as in "Anna on the beach", all of them must be tagged.
     pub async fn search(&self, viewer: &Viewer, space: Option<Space>, text: &str) -> Result<Found> {
         let audiences = match space {
@@ -163,7 +164,14 @@ impl Files {
             })
         };
 
-        // Whose name, folder, albums and people contain all words.
+        let mut written: (Vec<i64>, Vec<Vec<u8>>) = Default::default();
+        for (n, word) in (1..).zip(&words) {
+            for source in self.with_word(&audiences, &Folded::new(word).text).await? {
+                written.0.push(n);
+                written.1.push(source);
+            }
+        }
+        // Whose name, folder, albums, people and text contain all words.
         let named = sqlx::query_as(
             "with words as (select * from unnest($2::text[]) with ordinality words (word, n)),
              said as (
@@ -178,6 +186,9 @@ impl Files {
                  join album_items ai on ai.album = a.id
                  union
                  select w.n, t.item from words w join tags t on strpos(lower(t.name), w.word) > 0
+                 union
+                 select w.n, i.id from unnest($4::bigint[], $5::bytea[]) w (n, source) join items i on i.blob = w.source
+                 where i.audience = any($1) and i.trashed_at is null
              )
              select i.id, i.blob, true
              from (select id from said group by id having count(*) = cardinality($2)) all_said
@@ -188,6 +199,8 @@ impl Files {
         .bind(&audiences)
         .bind(&words)
         .bind(SORTED)
+        .bind(written.0)
+        .bind(written.1)
         .fetch_all(&self.0.pool);
         let named = async { Ok::<Vec<(Uuid, Option<Vec<u8>>, bool)>, FilesError>(named.await?) };
         // The model takes the most time, so the database looks for names meanwhile.

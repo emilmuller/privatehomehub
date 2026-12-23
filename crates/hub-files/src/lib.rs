@@ -9,6 +9,7 @@ mod albums;
 mod drive;
 mod error;
 mod faces;
+mod fold;
 mod history;
 mod home_photos;
 mod homes;
@@ -20,6 +21,7 @@ mod routes;
 mod search;
 mod sweep;
 mod talk;
+mod texts;
 mod tree;
 mod upkeep;
 mod uploads;
@@ -39,6 +41,7 @@ pub use access::Viewer;
 pub use drive::{AREA, outside_router};
 pub use error::{FilesError, Result};
 pub use routes::router;
+pub use texts::{FileText, Passage, Passages, TextPage};
 
 /// Everything about files. Cheap to clone.
 #[derive(Clone)]
@@ -58,6 +61,7 @@ struct Inner {
     new_pictures: Notify,
     new_previews: Notify,
     new_faces: Notify,
+    new_texts: Notify,
     home_changed: Notify,
     drive: drive::Shared,
     /// Uploads that are receiving or finishing right now, because two requests must not write to one file.
@@ -92,6 +96,7 @@ impl Files {
             new_pictures: Notify::new(),
             new_previews: Notify::new(),
             new_faces: Notify::new(),
+            new_texts: Notify::new(),
             home_changed: Notify::new(),
             drive: Default::default(),
             busy: Default::default(),
@@ -105,6 +110,8 @@ impl Files {
         tokio::join!(
             news::pass_on(&self.0.pool, &self.0.live),
             repeat("Making previews", 10 * MINUTE, &self.0.new_pictures, || async {
+                // Only pictures wait for a preview, and everything new comes past here.
+                self.0.new_texts.notify_one();
                 self.make_previews().await?;
                 self.measure_pictures().await
             }),
@@ -113,6 +120,7 @@ impl Files {
                 self.look_at_pictures()
             }),
             repeat("Recognising people", 10 * MINUTE, &self.0.new_faces, || self.recognise_people()),
+            repeat("Reading files", 10 * MINUTE, &self.0.new_texts, || self.read_texts()),
             repeat("Updating the home databases", MINUTE, &self.0.home_changed, || self.update_homes()),
             repeat("Emptying the trash", 60 * MINUTE, &never, || self.sweep()),
         );

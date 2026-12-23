@@ -18,6 +18,7 @@ hub-home.workspace = true
 hub-live.workspace = true
 hub-media.workspace = true
 hub-protocol.workspace = true
+hub-reader.workspace = true
 hub-vault.workspace = true
 hub-vision.workspace = true
 hub-web.workspace = true
