@@ -78,12 +78,18 @@ impl Live {
 
     /// Everything that changes from now on and that this account may know of.
     pub fn listen(&self, user: Uuid) -> Listening {
-        Listening { user, news: self.0.subscribe(), heard: None }
+        Listening { user: Some(user), news: self.0.subscribe(), heard: None }
+    }
+
+    /// Everything that changes from now on, for a part of the hub that works for everybody.
+    pub fn listen_for_all(&self) -> Listening {
+        Listening { user: None, news: self.0.subscribe(), heard: None }
     }
 }
 
 pub struct Listening {
-    user: Uuid,
+    /// `None` hears everything.
+    user: Option<Uuid>,
     news: broadcast::Receiver<(To, Topic)>,
     /// Not told yet.
     heard: Option<Changed>,
@@ -113,7 +119,7 @@ impl Listening {
     }
 
     fn hear(&mut self, to: To, topic: Topic) {
-        if !to.includes(self.user) {
+        if self.user.is_some_and(|user| !to.includes(user)) {
             return;
         }
         match (topic, self.heard.get_or_insert_with(|| Changed::Topics(BTreeSet::new()))) {

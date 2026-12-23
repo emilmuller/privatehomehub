@@ -42,6 +42,8 @@ flowchart LR
     calendar --> dates[hub-dates]
     calendar --> web
     calendar --> internet
+    calendar --> accounts[hub-accounts]
+    accounts --> safe[hub-safe]
     dates --> protocol
     files --> vision[hub-vision]
     files --> web
@@ -65,6 +67,7 @@ flowchart LR
 | `hub-protocol` | Messages between app and hub, invitation links, rules for names. No I/O. |
 | `hub-crypto` | Sign-in protocol, device keys, account key |
 | `hub-safe` | Keys and passwords that people gave the hub for other services, sealed |
+| `hub-accounts` | The accounts people have at other services, which services there are, and what each account is used for |
 | `hub-tls` | The hub's identity and encrypted connections pinned to it |
 | `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
 | `hub-vault` | Accounts, devices, links to set up, join or recover, and the pictures people chose for themselves |
@@ -265,9 +268,20 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 
 - `events`: what people and the AI put there.
 - `followed`: rows in the same table, which `follow` keeps in line with a calendar file on the internet. It looks every hour, asks only for changes, and events keep their ids, so that what people connected to them stays.
+- `connected`: rows in the same table again, which `outside` keeps in line with a calendar in somebody's account at another service, both ways.
 - `combined`: everything in some other calendars. Each app user only gets what they may see of them.
 - `special_days` and `holidays`: days that `hub-dates` works out. Nothing is stored.
 - `live`: a view in the database whose name starts with `calendar_`, with the columns `id`, `title`, `day` and optionally `yearly`. This is how anything with a date gets on the calendar, and birthdays are only the first example. The AI can add another one by creating a view. A view that breaks is reported, and the other calendars still show.
+
+**Connected calendars** (`hub-calendar/src/outside`). The accounts of a person are in the safe (`hub-accounts`), and so is which calendar here belongs to which address there. It is in no database, because the AI and the rest of the family could otherwise point somebody's account at another calendar.
+
+- For each event the hub remembers the file as it was when both sides last agreed (`connected_events`). So it knows who changed what, and merges the title, the place, the time and so on one by one. If both sides changed the same, the hub's version wins.
+- A change rewrites only the lines of the file that say something else now. Guests, video links and everything the hub does not know stay as the other service wrote them. Nothing is overwritten that changed there in the meantime (`If-Match`).
+- A change here goes out at once, whoever made it, because the worker listens to the same news as the apps. Changes there are fetched every two minutes, and every half minute while somebody looks at that calendar.
+- When most events of a calendar disappear here at once, they come back instead of being deleted there. What the other service refuses stays here and is reported as a problem of that calendar. A wrong password is not tried again and again.
+- Events that came in through an import and turn out to live in a connected calendar are there only once.
+- Logins only go to the service they belong to, over an encrypted connection. Neither links nor accounts can lead the hub to devices at home, which `hub-internet` sees to.
+- Another service is a line in `hub-accounts/src/services.rs` if it speaks CalDAV.
 
 **Taking something back.** An app makes up a name for a change it sends (`undo`), and can take the change back with it for ten minutes. The hub keeps what was there before in memory only, for the account that made the change, and refuses if somebody changed the same events since.
 

@@ -81,7 +81,7 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
         let id = calendar.id;
         match &calendar.details.content {
             CalendarContent::Combined { .. } => {}
-            CalendarContent::Events | CalendarContent::Followed { .. } => match calendar.audience {
+            CalendarContent::Events | CalendarContent::Followed { .. } | CalendarContent::Connected { .. } => match calendar.audience {
                 hub_protocol::calendar::Audience::Family => family.push(id),
                 hub_protocol::calendar::Audience::OnlyMe => private.push(id),
             },
@@ -161,6 +161,20 @@ async fn events(store: &Store, calendars: &[Uuid], window: &Window, agenda: &mut
     let (from, to) = (window.from.saturating_sub(1.day()), window.to.saturating_add(1.day()));
     let rows = store.events_between(calendars, from, to).await?;
     let replaced: HashSet<(Uuid, DateTime)> = store.replaced(calendars).await?.into_iter().collect();
+    put_on(rows, &replaced, window, agenda)
+}
+
+/// What happens in the time an agenda is for, of events that are not stored anywhere.
+pub(crate) fn of_rows(rows: Vec<Row>, request: &AgendaRequest) -> Result<Vec<Occurrence>> {
+    let window = Window { from: request.from, to: request.to, zone: time_zone(&request.time_zone)? };
+    let replaced = rows.iter().filter_map(|row| row.series_id.zip(row.original)).collect();
+    let mut agenda = Agenda::default();
+    put_on(rows, &replaced, &window, &mut agenda)?;
+    agenda.occurrences.sort_by_key(|occurrence| occurrence.starts_at);
+    Ok(agenda.occurrences)
+}
+
+fn put_on(rows: Vec<Row>, replaced: &HashSet<(Uuid, DateTime)>, window: &Window, agenda: &mut Agenda) -> Result<()> {
     for row in rows {
         match expand(&row.when(), row.repeat.as_ref(), window.start(), window.end(), &window.zone) {
             Ok(found) => {

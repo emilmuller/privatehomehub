@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 hub-protocol = { path = "crates/hub-protocol" }
+hub-accounts = { path = "crates/hub-accounts" }
 hub-calendar = { path = "crates/hub-calendar" }
 hub-calendar-ui = { path = "crates/hub-calendar-ui" }
 hub-dates = { path = "crates/hub-dates" }
@@ -122,6 +123,7 @@ openmls_libcrux_crypto = { version = "0.5.0", features = ["draft-ietf-mls-pq-cip
 openmls_memory_storage = "0.7.0"
 openmls_traits = "0.7.0"
 percent-encoding = "2.3"
+psl = "2.1.283"
 pollster = "1.0.3"
 redb = "5.0.1"
 regex-lite = "0.1.9"

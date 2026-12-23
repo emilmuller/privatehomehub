@@ -27,6 +27,7 @@ gethostname.workspace = true
 hub-backup.workspace = true
 hub-blobs.workspace = true
 hub-calendar.workspace = true
+hub-accounts.workspace = true
 hub-agent.workspace = true
 hub-apps.workspace = true
 hub-crypto.workspace = true

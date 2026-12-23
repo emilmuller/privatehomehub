@@ -91,7 +91,7 @@ impl Known {
     /// Whether people can change what is in it.
     pub fn is_editable(&self, occurrence: &Occurrence) -> bool {
         occurrence.event.is_some()
-            && self.calendar(occurrence.calendar).is_some_and(|c| c.details.content == CalendarContent::Events)
+            && self.calendar(occurrence.calendar).is_some_and(|c| c.details.content.can_change())
     }
 }
 
@@ -474,7 +474,7 @@ impl CalendarPage {
 
     /// Where a new event goes: the first shown calendar of the family that takes events.
     pub fn default_calendar(&self) -> Option<Uuid> {
-        let takes_events = |calendar: &&Calendar| calendar.details.content == CalendarContent::Events;
+        let takes_events = |calendar: &&Calendar| calendar.details.content.can_change();
         let shown = self.shown();
         let mut all = self.calendars.iter().filter(takes_events);
         all.clone().find(|calendar| shown.contains(&calendar.id)).or_else(|| all.next()).map(|calendar| calendar.id)
