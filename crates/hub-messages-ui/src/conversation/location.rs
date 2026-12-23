@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, Context, FontWeight, SharedString, div, px};
+use gpui_kit::{Anchor, AnyElement, Context, FontWeight, Role, SharedString, div, px};
 use hub_app::HomeAssistant;
 use hub_chat_ui::bubble::Side;
 use hub_client::messenger::{Body, ChatView, MemberRole, Message, Sharing};
-use hub_map_ui::{MapEvent, MapView};
+use hub_map_ui::{LABEL, MapEvent, MapView};
 use hub_position::Problem;
 use hub_ui::{ActiveStyle, Button, Icon, Light, Link, Picked, flyout, menu, on_photo};
 use jiff::{Timestamp, ZonedDateTime};
@@ -45,6 +45,7 @@ impl Conversation {
             let somebody = Somebody::new(&message, &sharing, Some(position));
             let map = self.maps.entry(sharing.id).or_insert_with(|| {
                 let map = cx.new(|cx| MapView::new(cx).still().rounded(px(11.)));
+                map.update(cx, |map, _| map.set_covered(0., LABEL));
                 let account = sharing.from.account;
                 cx.subscribe(&map, move |_, _, event, cx| {
                     if matches!(event, MapEvent::Opened) {
@@ -167,6 +168,9 @@ impl Conversation {
             })
         });
         div()
+            .id(("live-location", number(sharing.id)))
+            .role(Role::Group)
+            .aria_label(format!("{whose}. {more}. {}", left(sharing.until, &now)))
             .w(px(WIDTH))
             .max_w_full()
             .p(px(4.))

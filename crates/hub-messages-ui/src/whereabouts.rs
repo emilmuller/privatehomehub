@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString, Subscription, Task, Window, div, px};
 use hub_app::{Hit, HomeLocation, go_to, go_to_and, keep_in, words};
 use hub_client::messenger::{Message, Position, Sharing};
-use hub_map_ui::{Looks, MapEvent, MapView, Marker, Pieces, Spot};
+use hub_map_ui::{Looks, MapEvent, MapView, Marker, Pieces, SURE, Spot};
 use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, Toolbar, glass, page_width, screen, smooth};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -93,19 +93,27 @@ impl Somebody {
         };
         let home =
             home(cx).is_some_and(|home| home.distance(spot) < AT_HOME + position.accuracy.unwrap_or(0.).min(100.));
-        let place =
-            if home { Some("At home".into()) } else { Pieces::of(cx).update(cx, |pieces, cx| pieces.name(spot, cx)) };
+        // Computers often only know it from the Wi-Fi around them.
+        let unsure = position.accuracy.unwrap_or(0.);
+        let place = match home {
+            true if unsure < SURE => Some("At home".into()),
+            true => Some("Near home".into()),
+            false => Pieces::of(cx).update(cx, |pieces, cx| pieces.name(spot, unsure, cx)),
+        };
         let speed = position.speed.filter(|speed| *speed > ON_THE_WAY && !self.is_old());
         let more = match speed {
             Some(speed) => Some(format!("{:.0} km/h", speed * 3.6)),
             None => self.is_old().then(|| format!("seen {}", words::ago(position.at))),
         };
-        match (place, more) {
-            (Some(place), Some(more)) => format!("{place} · {more}").into(),
-            (Some(place), None) => place,
-            (None, Some(more)) => words::capital(&more).into(),
+        let within = (unsure >= SURE).then(|| match unsure {
+            ..950. => format!("within {:.0} m", (unsure / 100.).ceil() * 100.),
+            _ => format!("within {:.0} km", (unsure / 1000.).ceil()),
+        });
+        let parts: Vec<String> = place.map(String::from).into_iter().chain(within).chain(more).collect();
+        match parts.is_empty() {
             // The map still looks up what the place is called.
-            (None, None) => "Live".into(),
+            true => "Live".into(),
+            false => words::capital(&parts.join(" · ")).into(),
         }
     }
 
@@ -234,7 +242,7 @@ impl Whereabouts {
             .items_center()
             .gap(px(11.))
             .p(px(9.))
-            .rounded(px(15.))
+            .rounded(style.metrics.control_radius)
             .when(is_led, |this| this.bg(c.selected))
             .when(!is_led, |this| this.hover(|this| this.bg(c.subtle_hover)))
             .cursor_pointer()
@@ -295,9 +303,9 @@ impl Render for Whereabouts {
         if lines.is_empty() {
             lines.push(self.nobody(cx));
         }
-        let radius = px(22.);
+        let radius = cx.style().metrics.card_radius;
         let width = (page_width(window, cx) - px(28.)).min(px(316.));
-        self.map.update(cx, |map, _| map.set_covered((width + px(28.)).as_f32()));
+        self.map.update(cx, |map, _| map.set_covered((width + px(28.)).as_f32(), 0.));
         let list = div()
             .absolute()
             .top(px(14.))
@@ -313,7 +321,7 @@ impl Render for Whereabouts {
                     .relative()
                     .max_h(px(420.))
                     .overflow_y_scroll()
-                    .p(px(7.))
+                    .p(px(5.))
                     .child(smooth("lines").children(lines)),
             );
         let body = div().relative().size_full().overflow_hidden().child(self.map.clone()).child(list);

@@ -82,8 +82,9 @@ impl Atlas {
         tokio::spawn(async move { this.fetch(piece, false).await }).await?
     }
 
-    /// Says in words where something is, such as `Storgata, Grønland`. Looks at the map here, so nobody is asked.
-    pub async fn describe(&self, spot: Spot) -> Option<String> {
+    /// Says in words where something is, such as `Storgata, Grønland`. Looks at the map here, so nobody is asked. `unsure` is how many
+    /// metres away from there it may be.
+    pub async fn describe(&self, spot: Spot, unsure: f64) -> Option<String> {
         let tile = Tile::at(spot.on_map(), Tile::CLOSEST);
         let map = Map::default();
         // Far from every town, the names are only on the maps with less detail.
@@ -94,7 +95,7 @@ impl Atlas {
                 Err(error) => tracing::debug!("A piece of the map is missing: {error:#}"),
             }
         }
-        tokio::task::spawn_blocking(move || hub_map::describe(&map, spot)).await.ok()?
+        tokio::task::spawn_blocking(move || hub_map::describe(&map, spot, unsure)).await.ok()?
     }
 
     async fn fetch(&self, piece: Piece, again: bool) -> anyhow::Result<Bytes> {

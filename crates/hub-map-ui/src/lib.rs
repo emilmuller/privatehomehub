@@ -11,7 +11,8 @@ mod marker;
 mod pieces;
 mod view;
 
-pub use hub_map::Spot;
+pub use camera::LABEL;
+pub use hub_map::{SURE, Spot};
 pub use marker::{Looks, Marker};
 pub use pieces::Pieces;
 pub use view::{MapEvent, MapView};

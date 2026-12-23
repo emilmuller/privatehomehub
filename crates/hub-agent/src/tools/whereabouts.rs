@@ -1,6 +1,6 @@
 //! Where people are who share it with whoever the AI works for.
 
-use hub_map::Spot;
+use hub_map::{SURE, Spot};
 use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -68,7 +68,7 @@ impl Job for WhereAreThey {
         let lines = futures::future::join_all(all.iter().map(async |shared| {
             let Located { name, spot, accuracy, speed, at, until, .. } = shared;
             let mut parts = Vec::new();
-            parts.extend(account.hub.atlas.describe(*spot).await);
+            parts.extend(account.hub.atlas.describe(*spot, accuracy.unwrap_or(0.)).await);
             if let Some((place, from)) = &from {
                 parts.push(format!("{} from {place} as the crow flies", distance(spot.distance(*from))));
             }
@@ -78,7 +78,7 @@ impl Job for WhereAreThey {
                 Some(_) => parts.push("not moving".into()),
                 None => {}
             }
-            if let Some(accuracy) = accuracy.filter(|accuracy| *accuracy > 200.) {
+            if let Some(accuracy) = accuracy.filter(|accuracy| *accuracy >= SURE) {
                 parts.push(format!("give or take {}", distance(accuracy)));
             }
             let age = now.duration_since(*at).as_secs().max(0);
