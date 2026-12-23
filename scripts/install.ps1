@@ -4,20 +4,25 @@ Installs Private Home Hub for the current Windows user, or updates it. No admini
 
 .DESCRIPTION
 Builds the app and the hub from this folder, puts them in %LOCALAPPDATA%\Programs\PrivateHomeHub, adds the app to the
-Start menu, and starts the hub whenever you sign in to Windows. The data of the hub is somewhere else and stays as it is.
+Start menu, and starts the hub whenever you sign in to Windows. An update leaves that the way it is set in the app. The
+data of the hub is somewhere else and stays as it is.
 
 .PARAMETER AppOnly
 For a computer that uses a hub that runs on another one.
 
+.PARAMETER NoAutomaticStart
+The hub does not start with Windows. It can be switched on later in the app, under Settings, Your home.
+
 .PARAMETER Remove
 Takes the programs away again. The data stays in %LOCALAPPDATA%\PrivateHomeHub.
 #>
-param([switch]$AppOnly, [switch]$Remove)
+param([switch]$AppOnly, [switch]$NoAutomaticStart, [switch]$Remove)
 
 $ErrorActionPreference = 'Stop'
 $programs = Join-Path $env:LOCALAPPDATA 'Programs\PrivateHomeHub'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Private Home Hub.lnk'
 $server = Join-Path $programs 'homehub-server.exe'
+$isUpdate = Test-Path $server
 
 function Invoke-Program([string]$path, [string[]]$arguments) {
     & $path @arguments
@@ -61,7 +66,8 @@ $link.Description = 'Your home, on your own computer'
 $link.Save()
 
 if (-not $AppOnly) {
-    Invoke-Program $server @('start-by-itself', 'on')
+    if ($NoAutomaticStart) { Invoke-Program $server @('start-by-itself', 'off') }
+    elseif (-not $isUpdate) { Invoke-Program $server @('start-by-itself', 'on') }
     Start-Process (Join-Path $programs 'homehub-background.exe')
 }
 Start-Process (Join-Path $programs 'homehub.exe')
