@@ -5,8 +5,9 @@
 
 use std::{fs, io, path::PathBuf};
 
+use futures::StreamExt;
 use gpui_kit::{App, Task};
-use hub_app::forget_face;
+use hub_app::{Account, forget_face};
 use hub_client::{Hub, KnownHub, SavedSession, Session, protocol::Me};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -134,9 +135,29 @@ pub fn set_stays(session: &Session, stays: bool, cx: &App) -> Task<()> {
         return Task::ready(());
     };
     person.stays = stays;
+    person.hub = session.hub().known();
     let person = person.clone();
     write(&people);
     save(&person, if stays { session.save() } else { session.save().locked() }, cx)
+}
+
+/// Writes down what the app learns about where the hub is, for as long as the one who came in is there.
+pub fn keep_up(cx: &App) {
+    let session = Account::session(cx);
+    let mut learned = Box::pin(session.worth_saving());
+    cx.spawn(async move |cx| {
+        while learned.next().await.is_some() {
+            let written = cx.update(|cx| {
+                let is_in = Account::is_in(cx) && Account::session(cx).save().is_same(&session.save());
+                is_in.then(|| stays(&session).map_or(Task::ready(()), |stays| set_stays(&session, stays, cx)))
+            });
+            match written {
+                Some(written) => written.await,
+                None => return,
+            }
+        }
+    })
+    .detach();
 }
 
 /// Writes down where the folder of this person is.

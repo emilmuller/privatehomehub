@@ -39,7 +39,7 @@ struct Line {
 }
 
 impl Way {
-    /// Goes to the hub. `secret` is the one of this device, whose [name](crate::name_of) the hub has to know.
+    /// Goes to the hub. `secret` is the one of this device, and the hub has to know the public half.
     pub async fn open(secret: &[u8; 32], place: Place) -> Result<Self> {
         let endpoint =
             hub_reach::bind(secret, &Reach::to(&place), PROTOCOL, transport()).await.map_err(AwayError::setup)?;

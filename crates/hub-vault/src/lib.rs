@@ -4,12 +4,14 @@
 //! older versions of it can be brought back, and neither may ever affect who can sign in.
 
 mod apps;
+mod away;
 mod carers;
 mod pictures;
 
 pub use apps::{AppOfUser, NewConnection, Tokens};
 
 use hub_crypto::{
+    away::AwayKey,
     device::DevicePublicKey,
     secret::{hash_secret, new_secret},
 };
@@ -90,6 +92,8 @@ pub struct NewDevice<'a> {
     pub name: &'a str,
     pub platform: &'a str,
     pub key: &'a DevicePublicKey,
+    /// What the network layer calls it when it is not at home.
+    pub away: Option<[u8; 32]>,
 }
 
 impl Vault {
@@ -172,8 +176,8 @@ impl Vault {
         let secret = new_secret();
         let expires_at = Timestamp::now() + SignedDuration::from_hours(hours);
         sqlx::query(
-            "insert into links (secret_hash, purpose, user_id, person_id, role, created_by, expires_at)
-             values ($1, $2, $3, $4, $5, $6, $7)",
+            "insert into links (secret_hash, purpose, user_id, person_id, role, created_by, expires_at, endpoint)
+             values ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(hash_secret(&secret).as_slice())
         .bind(purpose_text(purpose))
@@ -182,6 +186,7 @@ impl Vault {
         .bind(role_text(role))
         .bind(created_by)
         .bind(expires_at.to_sqlx())
+        .bind(AwayKey::of_link(&secret).name().as_slice())
         .execute(&self.pool)
         .await?;
         Ok((secret, expires_at))
@@ -230,6 +235,7 @@ impl Vault {
             .await?;
             // Whoever had the old password may still be signed in somewhere, or have let an app in.
             sqlx::query("delete from devices where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
+            sqlx::query("delete from known_devices where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
             sqlx::query("delete from apps where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
         } else {
             sqlx::query(
@@ -409,16 +415,26 @@ impl Vault {
             .collect())
     }
 
-    /// Signs out one of the user's own devices.
-    pub async fn sign_out(&self, user_id: Uuid, device_id: Uuid) -> Result<()> {
+    /// Signs out one of the devices of whoever uses `by`.
+    ///
+    /// Another one than that may be lost or stolen, so it does not get to the door from outside any more either.
+    pub async fn sign_out(&self, by: &SignedInDevice, device_id: Uuid) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        let name: Option<String> =
-            sqlx::query_scalar("delete from devices where id = $1 and user_id = $2 returning name")
+        let device: Option<(String, Vec<u8>)> =
+            sqlx::query_as("delete from devices where id = $1 and user_id = $2 returning name, key_thumbprint")
                 .bind(device_id)
-                .bind(user_id)
+                .bind(by.user_id)
                 .fetch_optional(&mut *tx)
                 .await?;
-        event(&mut tx, user_id, "sign-out", &name.ok_or(VaultError::NotFound)?).await?;
+        let (name, key_thumbprint) = device.ok_or(VaultError::NotFound)?;
+        if device_id != by.device_id {
+            sqlx::query("delete from known_devices where user_id = $1 and key_thumbprint = $2")
+                .bind(by.user_id)
+                .bind(key_thumbprint)
+                .execute(&mut *tx)
+                .await?;
+        }
+        event(&mut tx, by.user_id, "sign-out", &name).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -442,6 +458,9 @@ async fn sign_in(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, device: NewD
     .bind(hash_secret(&token).as_slice())
     .execute(&mut **tx)
     .await?;
+    if let Some(endpoint) = device.away {
+        away::goes_by(tx, user_id, &device.key.thumbprint(), &endpoint).await?;
+    }
     Ok(token)
 }
 

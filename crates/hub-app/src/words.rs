@@ -7,7 +7,8 @@ use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 pub fn explain(error: &Error) -> SharedString {
     match error {
         Error::Unreachable => {
-            "Your hub doesn't answer. Check that it is switched on and that you are on your home network."
+            "Your hub doesn't answer. Check that it is switched on and that this device is online. Away from home it \
+             only answers if its owner allowed that."
         }
         Error::NotTheHub => {
             "Another computer answered instead of your hub, so the app stopped. If somebody reinstalled the hub, ask \

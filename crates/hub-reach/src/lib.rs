@@ -157,11 +157,6 @@ pub fn address(place: &Place) -> Option<EndpointAddr> {
     Some(EndpointAddr::from_parts(id, relays.take(MOST).chain(addresses.take(MOST))))
 }
 
-/// What others will call an endpoint with this secret.
-pub fn name_of(secret: &[u8; 32]) -> [u8; 32] {
-    *SecretKey::from_bytes(secret).public().as_bytes()
-}
-
 /// An address that stands for an endpoint, wherever it is, for what wants to tell callers apart by their address.
 pub fn stand_in(endpoint: &[u8; 32]) -> SocketAddr {
     let mut ip = [0xfd; 16];

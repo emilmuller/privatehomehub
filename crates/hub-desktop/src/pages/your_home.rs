@@ -4,7 +4,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Section, failure, online};
 use hub_client::{
     Error,
-    protocol::{Role, StartByItself, clean_name},
+    protocol::{AWAY, Role, StartByItself, clean_name},
 };
 use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{
@@ -23,6 +23,8 @@ pub struct YourHome {
     saving: bool,
     /// Whether the hub starts with its computer. The owner knows, if the hub can do that at all.
     starts: Loaded<Option<StartByItself>>,
+    /// Whether devices find the hub when they are not at home. The owner decides that.
+    from_anywhere: Loaded<bool>,
     trouble: Option<SharedString>,
     photo: Entity<PhotoOfTheDay>,
 }
@@ -47,10 +49,16 @@ impl YourHome {
                 |this: &mut Self| &mut this.starts,
                 |session| async move { session.starts_by_itself().await },
             );
+            Loaded::follow(
+                cx,
+                &[AWAY],
+                |this: &mut Self| &mut this.from_anywhere,
+                |session| async move { session.is_open_from_anywhere().await },
+            );
         }
         let photo = cx.new(PhotoOfTheDay::new);
         cx.observe(&photo, |_, _, cx| cx.notify()).detach();
-        Self { name, saving: false, starts: Loaded::Loading, trouble: None, photo }
+        Self { name, saving: false, starts: Loaded::Loading, from_anywhere: Loaded::Loading, trouble: None, photo }
     }
 
     /// The new name, if there is one.
@@ -122,7 +130,32 @@ impl YourHome {
                 cx,
             ))
             .when(owner && known, |this| this.child(self.weather(cx)))
+            .children(self.from_anywhere.ready().map(|on| self.from_anywhere(*on, cx)))
             .children(self.starts.ready().copied().flatten().map(|starts| self.starts_by_itself(starts.on, cx)))
+    }
+
+    fn from_anywhere(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let turn = cx.listener(|this, on: &bool, _, cx| {
+            let (session, on) = (Account::session(cx), *on);
+            this.change(async move { session.open_from_anywhere(on).await }, cx);
+        });
+        let words = if on {
+            "Every device that somebody signed in on finds your hub from anywhere, and so does whoever you invite. \
+             Nobody else gets to its door. Relays on the internet help them find each other and cannot read anything."
+        } else {
+            "Your hub only answers at home. Switch this on to use the app from anywhere, and to invite people who live \
+             elsewhere."
+        };
+        let pick =
+            switch("from-anywhere", if on { "On" } else { "Off" }, on, cx, move |on, window, cx| turn(&on, window, cx));
+        row(
+            Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
+            "Away from home",
+            words,
+            vec![pick.into_any_element()],
+            false,
+            cx,
+        )
     }
 
     fn starts_by_itself(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {

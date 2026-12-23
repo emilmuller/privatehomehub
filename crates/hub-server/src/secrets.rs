@@ -75,6 +75,11 @@ impl Secrets {
         Ok(*self.key("bridge")?.as_bytes())
     }
 
+    /// What the network layer knows this hub by when its own devices look for it from elsewhere.
+    pub fn away(&self) -> anyhow::Result<[u8; 32]> {
+        Ok(*self.key("away")?.as_bytes())
+    }
+
     /// Who the AI is in chats. It has an account key like everybody else.
     pub fn ai_account(&self) -> anyhow::Result<AccountKey> {
         let secret = self.get("ai-account", || Ok(AccountKey::generate().as_bytes().to_vec()))?;

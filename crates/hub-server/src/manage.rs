@@ -11,8 +11,8 @@ use axum::{
 use hub_home::{ASSISTANT, Home, RestorePoints};
 use hub_live::{Live, To};
 use hub_protocol::{
-    Carers, Device, InviteCreated, NewHubName, NewPerson, NewRestorePoint, Person, PersonPicture, PersonSummary,
-    ProblemCode, RestorePoint, RestorePointReason, clean_name,
+    Carers, Device, HubLink, InviteCreated, NewHubName, NewPerson, NewRestorePoint, Person, PersonPicture,
+    PersonSummary, Place, ProblemCode, RestorePoint, RestorePointReason, clean_name,
 };
 use hub_vault::{Vault, VaultError};
 use hub_web::{ApiError, Owner, SignedIn};
@@ -57,7 +57,7 @@ async fn sign_out_device(
     me: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    vault.sign_out(me.user_id, id).await?;
+    vault.sign_out(&me, id).await?;
     live.tell(To::User(me.user_id), DEVICES);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -164,7 +164,15 @@ async fn invite(
 ) -> Result<(StatusCode, Json<InviteCreated>), ApiError> {
     app.home.person(person).await?.ok_or(VaultError::NotFound)?;
     let (secret, expires_at) = app.vault.join_link(person, me.user_id).await?;
-    Ok((StatusCode::CREATED, Json(InviteCreated { link: app.about.link(secret).to_string(), expires_at })))
+    // They may live elsewhere.
+    let link = HubLink { place: app.away.place().await.map(short), ..app.about.link(secret) };
+    Ok((StatusCode::CREATED, Json(InviteCreated { link: link.to_string(), expires_at })))
+}
+
+/// People send links to each other, so they should not get longer than they have to be. Whoever finds the hub at a relay
+/// hears the rest there.
+fn short(place: Place) -> Place {
+    if place.relays.is_empty() { place } else { Place { addresses: vec![], ..place } }
 }
 
 async fn pictures(State(vault): State<Vault>, _: SignedIn) -> Result<Json<Vec<PersonPicture>>, ApiError> {

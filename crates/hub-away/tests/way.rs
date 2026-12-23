@@ -7,7 +7,7 @@ use std::{
 };
 
 use futures::{FutureExt, future::BoxFuture};
-use hub_away::{AwayError, DeviceName, Door, Porter, Reach, Visit, Way, name_of};
+use hub_away::{AwayError, DeviceName, Door, Porter, Reach, Visit, Way};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -43,7 +43,7 @@ fn echo(mut visits: mpsc::Receiver<Visit>) {
 async fn hub(port: u16) -> (Door, Known) {
     _ = tracing_subscriber::fmt().with_env_filter("warn,hub_away=debug").with_test_writer().try_init();
     let known = Known::default();
-    known.0.lock().unwrap().insert(name_of(&DEVICE));
+    known.0.lock().unwrap().insert(*iroh::SecretKey::from_bytes(&DEVICE).public().as_bytes());
     let (door, visits) = Door::open(&HUB, Reach::ThisComputer { port }, Arc::new(known.clone())).await.unwrap();
     echo(visits);
     (door, known)

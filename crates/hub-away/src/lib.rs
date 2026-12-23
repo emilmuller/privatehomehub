@@ -6,9 +6,11 @@
 //!
 //! - The hub opens a [`Door`]. Only devices that a [`Porter`] knows get as far as sending bytes, so strangers on the
 //!   internet do not even see a sign-in.
-//! - The device opens a [`Way`], which looks like an address on the device itself.
+//! - The device opens a [`Way`], which looks like an address on the device itself. A [`Network`] tells it when it is
+//!   somewhere else.
 
 mod door;
+mod network;
 mod way;
 
 use std::{fmt, time::Duration};
@@ -17,7 +19,8 @@ use iroh::endpoint::{QuicTransportConfig, RecvStream, SendStream, VarInt};
 use tokio::io::Join;
 
 pub use door::{Door, Porter, Visit};
-pub use hub_reach::{Reach, Relays, name_of, stand_in};
+pub use hub_reach::{Reach, Relays, stand_in};
+pub use network::Network;
 pub use way::Way;
 
 const PROTOCOL: &[u8] = b"homehub/device/1";
@@ -65,7 +68,8 @@ fn transport() -> QuicTransportConfig {
         .max_concurrent_uni_streams(VarInt::from_u32(0))
         .stream_receive_window(VarInt::from_u32(WINDOW))
         .receive_window(VarInt::from_u32(2 * WINDOW))
-        .send_window(u64::from(WINDOW))
+        // What waits here holds up everything that comes after it.
+        .send_window(4 << 20)
         .max_idle_timeout(SILENCE.try_into().ok())
         .keep_alive_interval(STILL_HERE)
         .build()

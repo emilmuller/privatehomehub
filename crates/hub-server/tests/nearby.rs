@@ -19,6 +19,6 @@ async fn a_hub_is_found_and_followed_to_a_new_address() {
 
     // Somebody who was here before only knows where it used to be.
     let known = KnownHub { addresses: vec!["127.0.0.1:1".into()], ..found.known() };
-    let again = Hub::find_again(&known).await.unwrap();
-    assert_ne!(again.address(), "127.0.0.1:1");
+    let again = Hub::find_again(&known, None).await.unwrap();
+    assert!(again.address().is_some_and(|address| address != "127.0.0.1:1"));
 }
