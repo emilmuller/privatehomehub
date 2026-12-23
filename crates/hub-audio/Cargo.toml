@@ -1,0 +1,20 @@
+[package]
+name = "hub-audio"
+description = "Microphones and loudspeakers of the computer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+cpal = "0.18.2"
+hub-sound.workspace = true
+# For microphones that do not record 48,000 times a second.
+rubato = "5.1.1"
+# Passes sound to the thread that plays it, without ever making that wait.
+rtrb = "0.3.6"
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
