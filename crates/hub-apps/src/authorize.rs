@@ -170,7 +170,6 @@ async fn font(Path(name): Path<String>) -> Response {
     let font: &'static [u8] = match name.as_str() {
         "text" => include_bytes!("../../hub-ui/fonts/Onest-Regular.ttf"),
         "strong" => include_bytes!("../../hub-ui/fonts/Onest-SemiBold.ttf"),
-        "title" => include_bytes!("../../hub-ui/fonts/Fraunces-Regular.ttf"),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     ([(CONTENT_TYPE, "font/ttf"), (CACHE_CONTROL, "public, max-age=86400")], font).into_response()
