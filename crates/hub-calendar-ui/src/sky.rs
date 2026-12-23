@@ -13,7 +13,7 @@ use gpui_kit::{
     AnyElement, App, Hsla, PathBuilder, Pixels, Rgba, SharedString, canvas, div, linear_color_stop, linear_gradient,
     point, px, relative, rgb,
 };
-use hub_ui::{Place, Sky, home_place, region};
+use hub_ui::{Place, Sky, home_place};
 use jiff::{
     ToSpan,
     civil::{Date, Time},
@@ -45,8 +45,10 @@ pub struct Moon {
 /// Days that were looked at before. Working one out takes a moment, and a week is drawn many times a second.
 #[derive(Default)]
 pub struct Days {
-    /// Where they were seen from.
+    /// Where the home was when they were looked at.
     place: Cell<Option<Place>>,
+    /// The same days somewhere else, but by the clocks at home.
+    elsewhere: RefCell<HashMap<(Date, [u64; 2]), Rc<Daylight>>>,
     known: RefCell<HashMap<Date, Rc<Daylight>>>,
 }
 
@@ -58,6 +60,16 @@ impl Days {
             known.clear();
         }
         known.entry(day).or_insert_with(|| Rc::new(Daylight::new(day, zone, place))).clone()
+    }
+
+    /// When it is light at `place` during a day here. `zone` is the one here.
+    pub fn at(&self, place: Place, day: Date, zone: &TimeZone) -> Rc<Daylight> {
+        let mut known = self.elsewhere.borrow_mut();
+        if known.len() > 500 {
+            known.clear();
+        }
+        let key = (day, [place.latitude.to_bits(), place.longitude.to_bits()]);
+        known.entry(key).or_insert_with(|| Rc::new(Daylight::new(day, zone, Some(place)))).clone()
     }
 }
 
@@ -97,8 +109,8 @@ impl Daylight {
     }
 
     /// The light of the day as a slim ribbon from midnight to midnight, as tall as whatever it is put in, with a small sun
-    /// where it rises and where it sets.
-    pub fn ribbon(&self, id: usize, dark: bool, page: Hsla) -> AnyElement {
+    /// where it rises and where it sets. `told` says a time here the way it is there.
+    pub fn ribbon(&self, id: usize, dark: bool, page: Hsla, told: impl Fn(Time) -> String) -> AnyElement {
         // Half hours, because dawn is quick.
         let halves: Vec<Hsla> = (0..=48)
             .map(|half| {
@@ -110,7 +122,7 @@ impl Daylight {
         let turns = [("Sunrise", self.rise), ("Sunset", self.set)].into_iter().filter_map(|(name, time)| {
             let time = time?;
             let down = (f32::from(time.hour()) + f32::from(time.minute()) / 60.) / 24.;
-            let words = SharedString::from(format!("{name} at {}", region().time(time)));
+            let words = SharedString::from(format!("{name} at {}", told(time)));
             let sun = div().size(px(9.)).rounded_full().border(px(1.5)).border_color(page).bg(rgb(if dark {
                 0xffc27a
             } else {

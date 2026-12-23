@@ -1,0 +1,402 @@
+//! The map with everybody who shares where they are, and what stays in sight for as long as somebody does it themselves.
+
+use std::time::Duration;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString, Subscription, Task, Window, div, px};
+use hub_app::{Hit, HomeLocation, go_to, go_to_and, keep_in, words};
+use hub_client::messenger::{Message, Position, Sharing};
+use hub_map_ui::{Looks, MapEvent, MapView, Marker, Pieces, Spot};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, Toolbar, glass, page_width, screen};
+use jiff::{Timestamp, ZonedDateTime};
+use uuid::Uuid;
+
+use crate::{MAP, MESSAGES, chats::Chats, how_long::end, page::show_chat, rows::first_name};
+
+/// Somebody who has not been heard of for so long may be somewhere else by now.
+const OLD: Duration = Duration::from_secs(3 * 60);
+/// In metres. Closer than that they are at home.
+const AT_HOME: f64 = 70.;
+/// In metres a second. Slower than that nobody is on their way.
+const ON_THE_WAY: f64 = 2.5;
+
+/// One person who shares where they are.
+#[derive(Clone)]
+pub struct Somebody {
+    pub account: Uuid,
+    pub person: Option<Uuid>,
+    pub name: SharedString,
+    pub is_me: bool,
+    pub position: Option<Position>,
+    /// In every chat where they do. The one with the newest position comes first.
+    pub sharing: Vec<Sharing>,
+}
+
+impl Somebody {
+    pub fn new(message: &Message, sharing: &Sharing, position: Option<Position>) -> Self {
+        Self {
+            account: sharing.from.account,
+            person: message.person,
+            name: message.name.clone().into(),
+            is_me: message.is_mine,
+            position,
+            sharing: vec![sharing.clone()],
+        }
+    }
+
+    /// Everybody whom whoever is signed in can see now. They come first themselves.
+    pub fn all(chats: &Chats) -> Vec<Self> {
+        let mut all: Vec<Self> = Vec::new();
+        for (_, message, sharing) in chats.view().sharing(Timestamp::now()).filter(|(_, _, sharing)| sharing.can_see) {
+            let new = Self::new(message, sharing, chats.position(sharing.id));
+            let Some(known) = all.iter_mut().find(|known| known.account == new.account) else {
+                all.push(new);
+                continue;
+            };
+            if new.position.map(|position| position.at) > known.position.map(|position| position.at) {
+                known.position = new.position;
+                known.sharing.splice(0..0, new.sharing);
+            } else {
+                known.sharing.extend(new.sharing);
+            }
+        }
+        all.sort_by_key(|somebody| (!somebody.is_me, somebody.name.to_lowercase()));
+        all
+    }
+
+    fn spot(&self) -> Option<Spot> {
+        self.position.map(|position| Spot { latitude: position.latitude, longitude: position.longitude })
+    }
+
+    fn is_old(&self) -> bool {
+        self.position.is_some_and(|position| Timestamp::now().duration_since(position.at).unsigned_abs() > OLD)
+    }
+
+    /// On the map.
+    pub fn marker(&self) -> Option<Marker> {
+        let (position, spot) = (self.position?, self.spot()?);
+        let words = if self.is_me { "You".into() } else { first_name(&self.name).to_owned().into() };
+        Some(Marker {
+            id: self.account,
+            spot,
+            accuracy: position.accuracy,
+            heading: position.heading,
+            looks: Looks::Person { person: self.person, name: self.name.clone(), words },
+            is_old: self.is_old(),
+        })
+    }
+
+    /// Where they are, the way people say it.
+    pub fn words(&self, cx: &mut App) -> SharedString {
+        let (Some(position), Some(spot)) = (self.position, self.spot()) else {
+            return "Waiting for the first position".into();
+        };
+        let home =
+            home(cx).is_some_and(|home| home.distance(spot) < AT_HOME + position.accuracy.unwrap_or(0.).min(100.));
+        let place =
+            if home { Some("At home".into()) } else { Pieces::of(cx).update(cx, |pieces, cx| pieces.name(spot, cx)) };
+        let speed = position.speed.filter(|speed| *speed > ON_THE_WAY && !self.is_old());
+        let more = match speed {
+            Some(speed) => Some(format!("{:.0} km/h", speed * 3.6)),
+            None => self.is_old().then(|| format!("seen {}", words::ago(position.at))),
+        };
+        match (place, more) {
+            (Some(place), Some(more)) => format!("{place} · {more}").into(),
+            (Some(place), None) => place,
+            (None, Some(more)) => words::capital(&more).into(),
+            // The map still looks up what the place is called.
+            (None, None) => "Live".into(),
+        }
+    }
+
+    /// When the last of what they share ends.
+    fn until(&self) -> Option<Timestamp> {
+        let ends: Option<Vec<Timestamp>> = self.sharing.iter().map(|sharing| sharing.until).collect();
+        ends?.into_iter().max()
+    }
+}
+
+fn home(cx: &App) -> Option<Spot> {
+    HomeLocation::get(cx).map(|home| Spot { latitude: home.latitude, longitude: home.longitude })
+}
+
+/// How long it still goes on, in few words.
+pub fn left(until: Option<Timestamp>, now: &ZonedDateTime) -> SharedString {
+    let Some(until) = until else { return "Live".into() };
+    let minutes = (until.duration_since(now.timestamp()).as_secs() + 59) / 60;
+    match minutes {
+        ..=1 => "1 min left".into(),
+        2..60 => format!("{minutes} min left").into(),
+        _ => format!("Until {}", end(until, now)).into(),
+    }
+}
+
+/// Shows the map, with somebody in its middle.
+pub fn show_on_map(account: Option<Uuid>, cx: &mut App) {
+    let then = move |window: &mut Window, cx: &mut App| {
+        Whereabouts::of(window, cx).update(cx, |this, cx| {
+            this.map.update(cx, |map, cx| match account {
+                Some(account) => map.lead_to(account, cx),
+                None => map.show_all(cx),
+            });
+        });
+    };
+    go_to_and(MAP.id, then, cx);
+}
+
+/// For the search for everything.
+pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
+    let chats = Chats::of(cx);
+    let all = Somebody::all(chats.read(cx));
+    let mut hits = Vec::new();
+    for somebody in all.into_iter().filter(|somebody| somebody.name.to_lowercase().contains(words)) {
+        let account = somebody.account;
+        hits.push(Hit {
+            icon: Icon::Named("place"),
+            color: None,
+            title: format!("Where {} is", first_name(&somebody.name)).into(),
+            note: somebody.words(cx),
+            open: std::rc::Rc::new(move |_, cx| show_on_map(Some(account), cx)),
+        });
+    }
+    Task::ready(hits)
+}
+
+pub struct Whereabouts {
+    chats: Entity<Chats>,
+    map: Entity<MapView>,
+    people: Vec<Somebody>,
+    _changes: [Subscription; 4],
+}
+
+impl Whereabouts {
+    pub fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
+        keep_in(window, cx, |_, cx| Self::new(cx))
+    }
+
+    fn new(cx: &mut Context<Self>) -> Self {
+        let (chats, map, pieces) = (Chats::of(cx), cx.new(MapView::new), Pieces::of(cx));
+        let changes = [
+            cx.observe(&chats, |this, _, cx| this.arrange(cx)),
+            cx.observe_global::<HomeLocation>(Self::arrange),
+            // Places have names once their part of the map is there.
+            cx.observe(&pieces, |_, _, cx| cx.notify()),
+            cx.subscribe(&map, |_, map, event, cx| {
+                if let MapEvent::Picked(id) = event {
+                    let id = *id;
+                    map.update(cx, |map, cx| map.lead_to(id, cx));
+                    cx.notify();
+                }
+            }),
+        ];
+        let mut this = Self { chats, map, people: Vec::new(), _changes: changes };
+        this.arrange(cx);
+        this
+    }
+
+    fn arrange(&mut self, cx: &mut Context<Self>) {
+        self.people = Somebody::all(self.chats.read(cx));
+        let home = home(cx).map(Marker::home);
+        let markers = home.into_iter().chain(self.people.iter().filter_map(Somebody::marker)).collect();
+        self.map.update(cx, |map, cx| map.set_markers(markers, cx));
+        cx.notify();
+    }
+
+    fn person(&self, somebody: &Somebody, now: &ZonedDateTime, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let (account, id) = (somebody.account, somebody.account.as_u64_pair().1);
+        let is_led = self.map.read(cx).leading() == Some(account);
+        let name: SharedString =
+            if somebody.is_me { "You".into() } else { first_name(&somebody.name).to_owned().into() };
+        let words = somebody.words(cx);
+        let ends = left(somebody.until(), now);
+        let chat = somebody.sharing[0].chat;
+        let shared = somebody.sharing.clone();
+        let act = match somebody.is_me {
+            true => Button::new(("stop", id), "Stop").on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                shared.iter().for_each(|sharing| this.chats.read(cx).stop_sharing_location(sharing));
+            })),
+            false => {
+                Button::icon_only(("write", id), Icon::Comment, format!("Write to {name}")).on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    show_chat(chat, cx);
+                })
+            }
+        };
+        let can_find = somebody.position.is_some();
+        div()
+            .id(("somebody", id))
+            .role(Role::Button)
+            .aria_label(format!("{name}. {words}"))
+            .flex()
+            .items_center()
+            .gap(px(11.))
+            .p(px(9.))
+            .rounded(px(15.))
+            .when(is_led, |this| this.bg(c.selected))
+            .when(!is_led, |this| this.hover(|this| this.bg(c.subtle_hover)))
+            .cursor_pointer()
+            .when(can_find, |this| {
+                this.on_click(cx.listener(move |this, _, _, cx| {
+                    this.map.update(cx, |map, cx| map.lead_to(account, cx));
+                    cx.notify();
+                }))
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .when(somebody.is_old(), |this| this.opacity(0.6))
+                    .child(Avatar::new(somebody.name.clone()).of(somebody.person).size(px(38.))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(px(7.))
+                            .child(div().text_strong(&style).truncate().child(name))
+                            .child(div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(ends)),
+                    )
+                    .child(div().text_caption(&style).truncate().child(words)),
+            )
+            .child(act)
+            .into_any_element()
+    }
+
+    fn nobody(&self, cx: &App) -> AnyElement {
+        let style = cx.style();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .p(px(12.))
+            .child(div().text_strong(&style).child("Nobody shares where they are"))
+            .child(div().text_body(&style).text_color(style.colors.text_secondary).child(
+                "Open a chat and press the pin next to where you write. Those in the chat then see you here, for as \
+                 long as you like.",
+            ))
+            .child(
+                div().flex().child(Button::new("chats", "Open the chats").on_click(|_, _, cx| go_to(MESSAGES.id, cx))),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for Whereabouts {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = ZonedDateTime::now();
+        let people = self.people.clone();
+        let mut lines: Vec<AnyElement> = people.iter().map(|somebody| self.person(somebody, &now, cx)).collect();
+        if lines.is_empty() {
+            lines.push(self.nobody(cx));
+        }
+        let radius = px(22.);
+        let width = (page_width(window, cx) - px(28.)).min(px(316.));
+        self.map.update(cx, |map, _| map.set_covered((width + px(28.)).as_f32()));
+        let list = div()
+            .absolute()
+            .top(px(14.))
+            .left(px(14.))
+            .w(width)
+            .max_h(px(420.))
+            .rounded(radius)
+            .occlude()
+            .child(glass(radius))
+            .child(
+                div()
+                    .id("everybody")
+                    .relative()
+                    .max_h(px(420.))
+                    .overflow_y_scroll()
+                    .p(px(7.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(lines),
+            );
+        let body = div().relative().size_full().overflow_hidden().child(self.map.clone()).child(list);
+        screen(Toolbar::new(MAP.name), body, cx)
+    }
+}
+
+/// Says that whoever is signed in shares where they are, from whichever device, and lets them stop. Draws nothing while
+/// they do not. It belongs where it is always in sight.
+pub struct SharingPill {
+    chats: Entity<Chats>,
+    _changes: Subscription,
+}
+
+impl SharingPill {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let chats = Chats::of(cx);
+        let changes = cx.observe(&chats, |_, _, cx| cx.notify());
+        Self { chats, _changes: changes }
+    }
+}
+
+impl Render for SharingPill {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shared = self.chats.read(cx).shared_by_me();
+        if shared.is_empty() {
+            return div();
+        }
+        let style = cx.style();
+        let c = &style.colors;
+        let me = shared[0].from.account;
+        let ends: Option<Vec<Timestamp>> = shared.iter().map(|sharing| sharing.until).collect();
+        let ends = left(ends.and_then(|ends| ends.into_iter().max()), &ZonedDateTime::now());
+        let words = div()
+            .id("see-sharing")
+            .role(Role::Button)
+            .aria_label("You are sharing where you are. Show it on the map")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| show_on_map(Some(me), cx))
+            .child(Icon::Named("place").size(px(13.)).text_color(c.waiting_text))
+            .child(format!("Sharing where you are · {ends}"));
+        let stop = div()
+            .id("stop-sharing-everywhere")
+            .role(Role::Button)
+            .aria_label("Stop sharing where you are")
+            .flex()
+            .items_center()
+            .h(px(20.))
+            .px(px(9.))
+            .rounded_full()
+            .bg(c.waiting)
+            .text_color(c.on_waiting)
+            .hover(|this| this.opacity(0.88))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                shared.iter().for_each(|sharing| this.chats.read(cx).stop_sharing_location(sharing));
+            }))
+            .child("Stop");
+        div().child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(9.))
+                .h(px(26.))
+                .pl(px(10.))
+                .pr(px(3.))
+                .rounded_full()
+                .bg(c.waiting_background)
+                .border_1()
+                .border_color(c.waiting.opacity(0.4))
+                .text_caption(&style)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c.waiting_text)
+                .whitespace_nowrap()
+                .child(words)
+                .child(stop),
+        )
+    }
+}

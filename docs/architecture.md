@@ -16,7 +16,14 @@ flowchart LR
     client --> tls[hub-tls]
     client --> crypto[hub-crypto]
     client --> messenger[hub-messenger]
+    client --> map[hub-map]
+    screens --> position[hub-position]
+    position --> messenger
+    screens --> mapui[hub-map-ui]
+    mapui --> app
+    mapui --> map
     messenger --> crypto
+    call[hub-call] --> sound[hub-sound]
     server[hub-server] --> web[hub-web]
     server --> tls
     server --> messages[hub-messages]
@@ -31,6 +38,9 @@ flowchart LR
     chatai --> agent
     messages --> web
     server --> files[hub-files]
+    server --> atlas[hub-atlas]
+    agent --> atlas
+    atlas --> map
     server --> backup[hub-backup]
     backup --> files
     files --> blobs[hub-blobs]
@@ -79,6 +89,8 @@ flowchart LR
 | `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading dates in plain English. No I/O. |
 | `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
 | `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it |
+| `hub-map` | Reads the map, says in words where something is, and draws it. No I/O. |
+| `hub-atlas` | Gets the parts of the map that somebody looks at, and keeps them for the home |
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
 | `hub-backup` | Copies the whole hub to other places, repairs damaged files from them, and brings a hub back |
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
@@ -88,8 +100,11 @@ flowchart LR
 | `hub-screens` | Screens that the AI builds: runs their programs and says what is to be seen |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
+| `hub-sound` | Clean sound: takes out echo and noise, and makes everybody equally loud |
+| `hub-call` | Calls: carries voices and pictures over good and bad networks, sealed from end to end. No I/O. |
 | `hub-messenger` | One device's part in chats: encryption, what it remembers, keeping up. Used by apps and by the AI of the home. |
 | `hub-chat-ai` | The AI as a member of chats: its own keys and device, when it listens, what it says |
+| `hub-position` | Where this device is, as its system knows it |
 | `hub-live` | Tells every open app what has changed, the moment it does |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
@@ -102,11 +117,13 @@ flowchart LR
 | `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls, glass and what is behind it |
 | `hub-earth` | Draws the earth from space, as it is right now |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
+| `hub-map-ui` | A map to put anywhere, with people and places on it |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
+| `hub-weather-ui` | The page with the weather |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
-| `hub-messages-ui` | The screens for chats between people. `rows` works out what stands where and draws nothing. |
+| `hub-messages-ui` | The screens for chats between people, and the map with those who share where they are. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos and files come from the crates they belong to. Also puts diagrams and formulas into any text. |
 | `hub-figures` | Draws diagrams from Mermaid and formulas from LaTeX as SVG, without a browser and in the colours it is given. Knows nothing of the desktop, so that phones can use it. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
@@ -180,7 +197,7 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **Windows.** Any number of main windows can be open, and everything in the strip on the left can have a window of its own: people pull it out, or right-click it. So can one chat, one photo or one screen. `hub-app/src/windows.rs` opens those, remembers where they were and what was open, by person. `hub-desktop/src/desk.rs` knows all of them and decides which one shows what somebody asked for. Pages never do that themselves, they call `go_to`. Dialogs are real windows as well.
 
-**Without a window** the app goes on, so that reminders and messages still come. On Windows there is an icon by the clock (`tray.rs`), on a Mac the Dock. On Linux the app ends with its last window. Opening the app again shows the one that runs (`single.rs`).
+**Without a window** the app goes on, so that reminders and messages still come. On Windows there is an icon by the clock (`tray.rs`), on a Mac the Dock. On Linux the app ends with its last window. Opening the app again shows the one that runs (`single.rs`). Whoever wants that can let it start with the computer (`start_by_itself.rs`, off until somebody switches it on): with `--quiet` it opens no window, lets the only person in who stays signed in on this computer, keeps trying until the hub answers, and brings their windows back when they open it. What came in while the computer was off is one notification then.
 
 **The look.** Home is about a photo of the family. As long as there is none to show, and for everybody who is not signed in, it is the earth from space instead (`Backdrop` in `hub-ui/src/outside`), so nobody's photos are on the screen before they have signed in. `hub-ui` holds the colours, sizes, fonts, controls and the movement. No other crate defines its own.
 
@@ -198,7 +215,7 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **What people look like.** Everybody chooses their own picture, and the owner chooses for those without an account. The hub cuts it to a square of 512 pixels without anything else that was in the file, and keeps it in the vault: the AI cannot change it, and going back to a restore point does not bring back an old one. `hub-app/src/faces.rs` holds the pictures of everybody in memory and hears at once when one changes. Only those of the people who use this computer are also in a folder, for the page to sign in. A page writes `Avatar::new(name).of(person)` and gets the picture, or the initials when there is none. It asks by id and never by name, because somebody in another home may have the same name. `hub_files_ui::choose_picture` is the window to choose one.
 
-**The weather** comes from Yr, the service of the Norwegian Meteorological Institute, once the owner allows the hub to ask (`hub-weather`). It names a place in hundredths of a degree, about a kilometre, because less is wrong in the mountains and by the sea, and says nothing about the family. All apps and calendars share one answer. It is kept in files, asked for again when Yr says that there is something new, and only while somebody looks at that place. Days that are over stay for a year. Whether it may ask is kept in the vault, because the AI could change it in `home`. A weather calendar is a `Provider` with a place, and there can be any number of them. The sun is worked out in `hub_dates::sun_on` and needs nobody. `cargo test-home --pretend-weather` makes weather up.
+**The weather** comes from Yr, the service of the Norwegian Meteorological Institute, once the owner allows the hub to ask (`hub-weather`). It names a place in hundredths of a degree, about a kilometre, because less is wrong in the mountains and by the sea, and says nothing about the family. All apps and calendars share one answer. It is kept in files, asked for again when Yr says that there is something new, and only while somebody looks at that place. Days that are over stay for a year. Whether it may ask is kept in the vault, because the AI could change it in `home`. A weather calendar is a `Provider` with a place, and there can be any number of them. The sun is worked out in `hub_dates::sun_on` and needs nobody. In the app, `hub-weather-ui` has the page, with the sky over each place painted from its weather, sun and moon. It lists home and every place with a weather calendar, so adding one there or in the calendar is the same thing. `cargo test-home --pretend-weather` makes weather up.
 
 ## Finding the hub
 
@@ -385,9 +402,46 @@ The originals are ordinary files in a private folder, and the paper and its prop
 
 **The AI in a chat** (`hub-chat-ai`) is a member with an account key and a device of its own, which run on the hub. Everybody sees it among the members and can send it away. Chats without it stay closed to the hub.
 
+**Sharing where somebody is.** That it begins, for how long and who sees it are letters. The positions are not, because letters stay in the archive and nobody needs a record of where they have been. Each share has a key of its own, sealed for everybody who was in the chat. Positions are sealed with it, signed by the device that shares, and the hub keeps only the newest one, in memory.
+
+- Whoever comes into the chat later sees nothing until the person who shares lets them. When somebody leaves, there is a new key before the next position.
+- Only the device that began a share says where it is. Any device of the same person can stop it.
+- The app asks the system where it is only while something is shared from there (`say_where`). `HUB_POSITION=59.9139,10.7522` or `HUB_POSITION="walk 59.9139,10.7522"` makes a position up.
+- The hub sees that somebody shares something in a chat, until when and how often a position comes, but not where it is, unless the AI may know.
+
+**What the AI knows about it.** With each position goes a second one, sealed for the AI of the home, unless the person has switched that off. Everybody in the chat sees whether it is on. The AI keeps the newest in memory (`hub-agent/src/whereabouts.rs`), and its tool `whereabouts` only answers about shares that everybody it is working for can see themselves. The tool says places and distances instead of coordinates, and makes the conversation private. A schedule can wait for somebody to come near a place or leave it, and ends with the share.
+
+**The map** is OpenStreetMap, as Protomaps publishes it. `hub-atlas` reads only the parts that are needed from one large file on the internet, and in pieces so large (a whole town) that they do not tell where in it somebody is. All apps get them from the hub. The app draws them itself, in its own colours (`hub-map`).
+
 **A group without an admin** goes to whoever has been in it for the longest time. Every device works that out by itself and refuses any other choice.
 
-**Later.** An `Address` names a home and an account, and so do the certificates of devices, so people of other homes can become members once hubs can pass letters to each other: one hub gives the order, the others fetch. Calls get their keys from the group of the chat (the MLS exporter) and their signals as letters.
+**Later.** An `Address` names a home and an account, and so do the certificates of devices, so people of other homes can become members once hubs can pass letters to each other: one hub gives the order, the others fetch. 
+
+## Calls
+
+Two people talk directly from device to device, so what they say never makes a detour and the hub has nothing to do. `hub-sound` makes sound clean, `hub-call` carries it. Neither opens a socket or looks at a clock, so a minute of a call over a bad network is tried in a second, the same way every time: `cargo run -p hub-call --example call_score` prints how late voice and pictures are, what is missing and how much fits.
+
+**Sound** passes through three things before anybody hears it: echo of what the device itself plays (AEC3 from WebRTC), everything that is not a voice (DeepFilterNet3, the version with 10 ms of delay), and one loudness for quiet and loud people. The network was chosen by measuring four on real speech with vacuum cleaners, keyboards, babies and dogs. DPDFNet cleans a little better but adds 50 ms, and that is felt in every answer. There are two outputs: one for people, and one with only the echo removed, for the assistant.
+
+**The voice** is Opus with up to 96 kbit/s, in packets of 10 or 20 ms. NetEQ from WebRTC holds back as little as the network allows. When packets get lost, the ones after them bring the last second again in very few bits (DRED), so at 20 % loss only 2 % has to be made up instead of 17 %.
+
+**The way** is WebRTC without a browser and without SDP (`str0m`): it tries all addresses, resends what got lost, and measures how much fits through. `budget` splits that. The voice comes first and always gets what it needs.
+
+**Pictures** say how many pictures back the one is that they build on. Nothing builds on every second one, so when one of those is lost, nobody notices, and nobody has to ask for a new beginning. When there is little room, there are fewer pictures instead of blurred ones.
+
+**Keys.** DTLS around a call is not safe from quantum computers yet. That does not matter, because sound and pictures are sealed before they get there, with AES-256 and a key from the group of the chat (the MLS exporter, label and id of the call as context). Every device has a key of its own for each stream, made from a random number for each time it joins, so counting is enough for unique nonces. When somebody comes or goes, everything is sealed with the next key at once, and the last one opens what was on the way for three more seconds. Every member of a chat knows the key of a call: one of them who also controls the network could speak in the name of another. SFrame and Signal accept the same.
+
+**What was wrong with the first plan**, and what became of it:
+
+- *Compressing with the graphics card only.* Not everybody has one that can. The order is graphics card, then the processor with fewer pictures.
+- *All calls through the hub.* Simpler, but a hub is a small computer, and it would add delay to every call. Only groups go through it, because a device cannot send its picture seven times. The hub passes on and never opens or compresses anything.
+- *Asking for a whole new picture whenever something is lost.* Whole pictures are big, so this made bad lines worse: 15 pauses in half a minute on bad Wi-Fi. With pictures that nothing builds on there is one at most.
+- *Leaving it to WebRTC to ask for lost pieces.* It remembers a hundred packets, which is a twentieth of a second of a good picture. `pieces` asks by itself now, over a lane of its own, and on bad Wi-Fi there are no pauses left.
+- *Beginning with a lot, because homes have fast networks.* On a phone it filled the line, and the voice was late for half a minute. Now only devices in the same network begin fast.
+- *Resending lost pieces of the voice.* Over a long way they arrive when it is too late and make NetEQ wait for the next ones too: 142 ms instead of 84. It now depends on how long the way is.
+- *Two noise filters in a row.* Windows and headsets have their own. Sound is asked for raw where the system allows it.
+
+**Not built yet**: camera, compressing pictures, screen sharing, signals and the window of a call. After that groups through the hub, then other homes. A connection between homes goes the same way as at home once both hubs can tell each other the addresses of the devices.
 
 ## Backups
 

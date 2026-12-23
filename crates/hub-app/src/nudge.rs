@@ -143,6 +143,20 @@ pub fn nudge(nudge: Nudge, cx: &mut App) {
     });
 }
 
+/// Several of one kind that come up at the same moment, as one.
+pub fn nudge_all(all: Vec<Nudge>, cx: &mut App) {
+    let Some(about) = all.first().map(|first| first.about).filter(|_| all.len() > 1) else {
+        return all.into_iter().for_each(|one| nudge(one, cx));
+    };
+    let nudges = cx.global_mut::<Nudges>();
+    if nudges.off.contains(&about) {
+        return;
+    }
+    nudges.up.retain(|(other, _)| all.iter().all(|one| one.id != other.id));
+    nudges.up.extend(all.into_iter().map(|one| (one, Instant::now())));
+    show_together(about, cx);
+}
+
 /// One for all of a kind: who they are from, the newest first.
 fn show_together(about: About, cx: &mut App) {
     let nudges = cx.global_mut::<Nudges>();

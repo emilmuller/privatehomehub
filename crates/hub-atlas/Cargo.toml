@@ -1,0 +1,23 @@
+[package]
+name = "hub-atlas"
+description = "The map on the hub: fetches large pieces of it and keeps them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+bytes.workspace = true
+flate2.workspace = true
+futures.workspace = true
+hub-map = { workspace = true, features = ["read"] }
+hub-web.workspace = true
+reqwest.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,21 @@
+[package]
+name = "hub-weather-ui"
+description = "The screens of the weather: the forecast for home and other places, and the sun"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures.workspace = true
+gpui-kit.workspace = true
+hub-app.workspace = true
+hub-client.workspace = true
+hub-dates.workspace = true
+hub-ui.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
