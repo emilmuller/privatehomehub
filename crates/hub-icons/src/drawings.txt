@@ -36,7 +36,7 @@
 = slate #8c9bb0 #505f77
 = steel #e8edf4 #b3bfcf
 = night #37508a #1a2752
-= coal #55637d #29344a
+= coal #67768f #3a475e
 = gate-far #7a5cf0 #3a2aa8
 = gate-near #7db4ff #4a6cf0
 
