@@ -150,8 +150,8 @@ impl Render for Vista {
             .bg(linear_gradient(180., linear_color_stop(top, 0.), linear_color_stop(low, 0.8)))
             .children(self.before.clone().map(fill))
             .children(now)
-            .child(shade(90., 0.5, 0.8))
-            .child(shade(0., 0.45, 0.6))
+            .child(shade(90., 0.42, 0.8))
+            .child(shade(0., 0.36, 0.6))
             .child(measure.absolute().inset_0().size_full())
     }
 }
