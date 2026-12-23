@@ -9,7 +9,9 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, Role,
     SharedString, Stateful, Subscription, Task, Window, div, px,
 };
-use hub_app::{BRING, Hit, HomeAssistant, Sign, Thing, go_to, go_to_and, keep_in, now_showing, own_window, show};
+use hub_app::{
+    BRING, Hit, HomeAssistant, HubIs, Sign, Thing, go_to, go_to_and, keep_in, now_showing, own_window, show,
+};
 use hub_chat_ui::{
     Assistant, Back, ComeForward,
     days::short_time,
@@ -78,6 +80,8 @@ impl Messages {
         let mut changes = vec![
             cx.observe(&chats, |_, _, cx| cx.notify()),
             cx.observe(&old_chats, |_, _, cx| cx.notify()),
+            // Nobody can be called without the hub.
+            cx.observe_global::<HubIs>(|_, cx| cx.notify()),
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
         ];
         let assistant = only.is_none().then(|| Assistant::of(window, cx));
@@ -505,7 +509,7 @@ impl Messages {
                     )
                     .child(div().text_caption(&style).text_color(c.text).child(words)),
             );
-        } else if hub_calls_ui::can_call(chat) {
+        } else if hub_calls_ui::can_call(chat, cx) {
             toolbar = toolbar
                 .right(
                     Button::icon_only("call", Icon::Named("call"), "Call")

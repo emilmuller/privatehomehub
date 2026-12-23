@@ -148,6 +148,20 @@ async fn a_hub_that_was_off_is_found_again_from_elsewhere() {
     hub.running.stop().await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_soon_knows_that_the_hub_is_gone() {
+    let hub = TestHub::start_with(|config| config.unlisted = true).await;
+    let emil = owner(&hub).await;
+    let mut changes = Box::pin(emil.changes_and_silences());
+    assert!(changes.next().await.unwrap().is_ok());
+    let address = hub.running.address;
+    hub.running.stop().await.unwrap();
+    // Something is there that never answers, which takes longer to notice than nothing at all.
+    let _silent = tokio::net::TcpListener::bind(address).await.unwrap();
+    let silent = async { while changes.next().await.unwrap().is_ok() {} };
+    tokio::time::timeout(Duration::from_secs(3), silent).await.expect("the app says that the hub is gone");
+}
+
 /// Waits until the app starts to listen anew.
 async fn everything(changes: &mut (impl Stream<Item = Result<Changed, Error>> + Unpin)) {
     let anew = async { while !changes.next().await.unwrap().is_ok_and(|changed| changed.topics.is_none()) {} };

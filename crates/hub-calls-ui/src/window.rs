@@ -237,11 +237,16 @@ impl CallWindow {
             .id("stop-sharing")
             .role(gpui_kit::Role::Button)
             .aria_label("Stop sharing the screen")
-            .px(px(10.))
+            .flex()
+            .items_center()
+            .h(px(26.))
+            .px(px(14.))
             .rounded_full()
             .cursor_pointer()
-            .bg(hsla(0., 0., 1., 0.2))
-            .hover(|this| this.bg(hsla(0., 0., 1., 0.34)))
+            .bg(gpui_kit::white())
+            .hover(|this| this.bg(hsla(0., 0., 0.88, 1.)))
+            .text_color(hsla(0.62, 0.3, 0.16, 1.))
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .on_click(move |_, _, _| caller.share_screen(None))
             .child("Stop");
         let sign = div()
@@ -249,19 +254,23 @@ impl CallWindow {
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(30.))
+            .h(px(34.))
             .pl(px(12.))
-            .pr(px(5.))
+            .pr(px(4.))
             .rounded_full()
-            .bg(style.colors.accent)
+            // Always the same deep blue, because the accent can be too light for white words.
+            .bg(hsla(0.6, 0.75, 0.36, 1.))
             .text_caption(&style)
             .text_color(gpui_kit::white())
             .child(Icon::Named("screen-share").size(px(15.)).plain().text_color(gpui_kit::white()))
             .when(!self.is_small, |this| this.child("You share your screen"))
             .child(stop);
         // Beside the title if there is room for both.
-        let top = px(if self.is_small || view.width < px(720.) { 44. } else { 8. });
-        Some(div().absolute().left_0().right_0().top(top).flex().justify_center().child(sign).into_any_element())
+        let top = px(if self.is_small || view.width < px(720.) { 44. } else { 6. });
+        let place = div().absolute().left_0().right_0().top(top).flex();
+        // In the small window, the face is in the middle.
+        let place = if self.is_small { place.px(px(8.)) } else { place.justify_center() };
+        Some(place.child(sign).into_any_element())
     }
 
     fn hang_up(&mut self) {
@@ -787,6 +796,8 @@ impl Render for CallWindow {
                 .child(words.clone())
         });
 
+        // Once is enough.
+        let beside_name = if gone.is_some() { SharedString::default() } else { words.clone() };
         by_night(cx, |cx| {
             let style = cx.style();
             let c = &style.colors;
@@ -817,7 +828,7 @@ impl Render for CallWindow {
                 .pl(px(14.))
                 .child(div().flex().flex_1().min_w_0().items_baseline().gap(px(9.)).when(has_people, |this| {
                     this.child(div().truncate().text_strong(&style).text_color(c.text).child(name.clone()))
-                        .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(words.clone()))
+                        .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(beside_name))
                 }))
                 .child(tools);
             let middle = (!has_people).then(|| {

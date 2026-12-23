@@ -43,6 +43,10 @@ pub enum Input {
     Ring {
         call: Uuid,
     },
+    /// Nobody can answer it at the moment.
+    Hush {
+        call: Uuid,
+    },
     Speak(bool),
     Film(bool),
     ShareScreen(Option<String>),
@@ -249,6 +253,7 @@ impl Engine {
             Input::Moved => self.moved(now),
             Input::Entered(asked, entered) => self.entered(now, asked, entered),
             Input::Ring { call } => self.loud.push(call),
+            Input::Hush { call } => self.loud.retain(|loud| *loud != call),
             Input::Use(devices) => self.use_devices(devices),
             Input::Opened(Opened::Speakers(speakers)) => {
                 self.no_speakers = self.playing.opened(speakers).is_some();

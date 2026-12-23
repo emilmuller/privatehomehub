@@ -100,7 +100,20 @@ impl Calls {
             |this: &mut Self| &mut this.going,
             |session| async move { session.going_calls().await },
         );
-        cx.observe_global::<HubIs>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<HubIs>(|this: &mut Self, cx| {
+            // Without the hub, nobody can answer, or hear that the other one gave up. If it still rings once the hub is
+            // back, the window comes back too.
+            if *cx.global::<HubIs>() == HubIs::Away {
+                for (call, window) in std::mem::take(&mut this.ringing) {
+                    this.caller.hush(call);
+                    this.seen.retain(|seen| *seen != call);
+                    cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.remove_window())));
+                }
+            }
+            this.open_and_close(cx);
+            cx.notify();
+        })
+        .detach();
         cx.on_release(|this, cx| {
             // Whoever signs out hangs up.
             let ringing = this.ringing.drain(..).map(|(_, window)| window);
@@ -153,7 +166,8 @@ impl Calls {
             cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.remove_window())));
         }
 
-        for call in self.calls.iter().filter(|call| call.stage == Stage::Ringing) {
+        let is_there = *cx.global::<HubIs>() == HubIs::There;
+        for call in self.calls.iter().filter(|call| call.stage == Stage::Ringing && is_there) {
             if self.seen.contains(&call.id) {
                 continue;
             }
@@ -239,9 +253,9 @@ impl std::convert::From<&MemberView> for Other {
     }
 }
 
-/// Whether there is anybody in this chat to call.
-pub fn can_call(chat: &ChatView) -> bool {
-    !chat.gone && others(chat).any(|who| who.reach == Reach::Here)
+/// Whether there is anybody in this chat to call, and a hub that tells them.
+pub fn can_call(chat: &ChatView, cx: &App) -> bool {
+    *cx.global::<HubIs>() == HubIs::There && !chat.gone && others(chat).any(|who| who.reach == Reach::Here)
 }
 
 /// The call that goes on in a chat, with how many people are in it.

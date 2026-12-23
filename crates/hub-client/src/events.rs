@@ -1,13 +1,15 @@
 use std::time::Duration;
 
 use eventsource_stream::Eventsource;
-use futures::{Stream, StreamExt};
+use futures::{FutureExt, Stream, StreamExt, future::BoxFuture, stream::BoxStream};
 use hub_protocol::{AWAY, Changed};
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 
 use crate::{Error, Session};
 
+/// If it takes longer than this to get an answer, whoever waits is told that the hub is silent. The attempt goes on.
+const SOON: Duration = Duration::from_millis(1500);
 /// The hub says something at least every 20 seconds. After this much silence it is out of reach.
 const SILENCE: Duration = Duration::from_secs(45);
 
@@ -47,7 +49,7 @@ impl Session {
         &self,
         path: &'static str,
     ) -> impl Stream<Item = Result<T, Error>> + Send + use<T> {
-        let connections = futures::stream::unfold((self.clone(), 0u32), move |(session, failures)| async move {
+        let connect = move |session: Session, failures: u32| async move {
             if failures > 0 {
                 tokio::time::sleep(Duration::from_millis(250 << failures.min(6))).await;
             }
@@ -72,10 +74,38 @@ impl Session {
                 Err(error) => {
                     // What everything else sends goes to the new address then, too.
                     let _ = session.hub().road.look().await;
-                    Some((futures::stream::once(async { Err(error) }).boxed(), (session, failures.saturating_add(1))))
+                    Some((silence(error), (session, failures.saturating_add(1))))
                 }
+            }
+        };
+        let connections = futures::stream::unfold(Next::Connect(self.clone(), 0), move |next| async move {
+            let (mut attempt, is_new) = match next {
+                Next::Connect(session, failures) => (connect(session, failures).boxed(), true),
+                Next::Wait(attempt) => (attempt, false),
+            };
+            let connected =
+                if is_new { tokio::time::timeout(SOON, &mut attempt).await } else { Ok(attempt.as_mut().await) };
+            match connected {
+                Ok(connected) => {
+                    connected.map(|(events, (session, failures))| (events, Next::Connect(session, failures)))
+                }
+                Err(_) => Some((silence(Error::Unreachable), Next::Wait(attempt))),
             }
         });
         connections.flatten().boxed()
     }
+}
+
+type Events<T> = BoxStream<'static, Result<T, Error>>;
+
+/// What comes after the events of one connection.
+enum Next<T> {
+    /// Another one, after so many that failed.
+    Connect(Session, u32),
+    /// The same attempt goes on.
+    Wait(BoxFuture<'static, Option<(Events<T>, (Session, u32))>>),
+}
+
+fn silence<T: Send + 'static>(error: Error) -> Events<T> {
+    futures::stream::once(async { Err(error) }).boxed()
 }

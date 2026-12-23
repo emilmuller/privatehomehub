@@ -288,6 +288,11 @@ impl Caller {
         self.tell(Input::Ring { call });
     }
 
+    /// Stops ringing for a moment, until [`Caller::ring`]. The call goes on, and the others hear nothing of it.
+    pub fn hush(&self, call: Uuid) {
+        self.tell(Input::Hush { call });
+    }
+
     pub fn answer(&self, call: Uuid, video: bool) {
         self.tell(Input::Answer { call, video });
     }
