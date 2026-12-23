@@ -425,6 +425,7 @@ impl Drive {
                 }
                 _ => None,
             },
+            replaces: None,
         };
         let (upload, name_there) = self.files.open_upload(&self.me, new).await?;
         let instead_of = old.map(|old| old.id);
@@ -460,7 +461,7 @@ impl Drive {
             self.files.0.drive.clutter().remove(&(folder, name));
             return Ok(());
         }
-        self.files.move_to_trash(&self.me, self.thing(path).await?).await
+        self.files.move_to_trash(&self.me, self.thing(path).await?, None).await
     }
 
     async fn rename(&self, from: &DavPath, to: &DavPath) -> Result<()> {
@@ -477,7 +478,11 @@ impl Drive {
         }
         let id = self.thing(from).await?;
         self.fits(folder, &name, matches!(source, Place::Folder(..)))?;
-        let change = hub_protocol::ChangeFile { name: Some(name), move_to: Some(self.destination(folder)) };
+        let change = hub_protocol::ChangeFile {
+            name: Some(name),
+            move_to: Some(self.destination(folder)),
+            ..Default::default()
+        };
         self.files.change(&self.me, id, change).await.map(drop)
     }
 
@@ -527,7 +532,7 @@ impl Drive {
         let (folder, name) = self.target(path).await?;
         self.fits(folder, &name, true)?;
         let to = self.destination(folder);
-        let new = NewFolder { space: to.space, parent: to.parent, name };
+        let new = NewFolder { space: to.space, parent: to.parent, name, keep_out_of_photos: false };
         self.files.create_folder(&self.me, new).await.map(drop)
     }
 
@@ -885,7 +890,8 @@ impl DavFile for Reading {
                 let stream = self.stream.get_mut().unwrap_or_else(PoisonError::into_inner);
                 if stream.is_none() {
                     let range = self.at..self.about.len;
-                    *stream = Some(self.drive.files.content(&self.drive.me, self.id, range).await.map_err(refuse)?);
+                    *stream =
+                        Some(self.drive.files.content(&self.drive.me, self.id, range, None).await.map_err(refuse)?);
                 }
                 let Some(stream) = stream else { break };
                 match stream.try_next().await.map_err(|error| refuse(error.into()))? {

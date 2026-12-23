@@ -142,6 +142,7 @@ impl Welcome {
                     }
                 }),
             )
+            .of(person.id)
             .locked(!known.is_open())
             .busy(comes)
             .when(homes.len() > 1, |this| this.note(person.hub.name.clone()))
@@ -305,15 +306,16 @@ impl Welcome {
 
     fn sign_in(&self, home: String, who: Option<&Known>, cx: &mut Context<Self>) -> Div {
         let top = match who {
-            Some(Known { person, .. }) => {
-                div().flex().flex_col().gap(px(16.)).child(Avatar::new(person.name.clone()).size(px(72.))).child(
-                    heading(
-                        format!("Welcome back, {}", person.first_name()),
-                        format!("Your password opens {home}."),
-                        cx,
-                    ),
-                )
-            }
+            Some(Known { person, .. }) => div()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .child(Avatar::new(person.name.clone()).of(person.id).size(px(72.)))
+                .child(heading(
+                    format!("Welcome back, {}", person.first_name()),
+                    format!("Your password opens {home}."),
+                    cx,
+                )),
             None if self.people.is_empty() => heading("Welcome back", format!("Sign in to {home}."), cx),
             None => heading("Hello there", format!("Sign in to {home}."), cx),
         };

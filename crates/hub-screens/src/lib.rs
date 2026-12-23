@@ -19,14 +19,17 @@ pub use routes::router;
 pub use run::{Attempt, Reach, Result as Ran, Task, Viewer, run};
 
 use hub_home::{Home, HomeError, PrivateHomes};
-use hub_protocol::screens::{Glances, Look, Screen, Touch};
+use hub_protocol::screens::{Dated, Doing, Glances, Look, Screen, Touch};
 use hub_web::ApiError;
-use jiff::tz::TimeZone;
+use jiff::{civil::Date, tz::TimeZone};
 use serde_json::Map;
 use uuid::Uuid;
 
 /// How the AI learns to build them.
-pub const GUIDE: &str = include_str!("guide.md");
+pub const GUIDE: &str = concat!(include_str!("guide.md"), "\n", include_str!("parts.md"));
+
+/// What a program can use. This is all it takes for something small.
+pub const PARTS: &str = include_str!("parts.md");
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScreenError {
@@ -54,6 +57,17 @@ pub struct Row {
     pub code: String,
 }
 
+impl Row {
+    fn shown(self, private: bool) -> Screen {
+        Screen { id: self.screen, name: self.name, icon: self.icon, about: self.about, private }
+    }
+}
+
+/// Whether it defines the function that fills the calendar.
+fn has_calendar(code: &str) -> bool {
+    ["function calendar(", "const calendar ", "calendar ="].iter().any(|start| code.contains(start))
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Version {
     pub id: Uuid,
@@ -78,6 +92,24 @@ pub async fn furnish(home: &Home) -> Result<(), HomeError> {
     let mut connection = home.connection().await?;
     sqlx::raw_sql(include_str!("screens.sql")).execute(&mut *connection).await?;
     home.announce_new_tables(&mut connection).await
+}
+
+/// What every home has from the first day: a plain list of what has to be done. From then on it belongs to the family
+/// and the AI, who may change it or throw it out like any other screen, so it is never put back.
+pub async fn move_in(home: &Home) -> Result<(), ScreenError> {
+    const NAME: &str = "Chores";
+    furnish(home).await?;
+    let mut connection = home.connection().await?;
+    let query = "select exists (select 1 from screens where name = $1)";
+    if sqlx::query_scalar(query).bind(NAME).fetch_one(&mut *connection).await? {
+        return Ok(());
+    }
+    sqlx::raw_sql(include_str!("chores.sql")).execute(&mut *connection).await?;
+    home.announce_new_tables(&mut connection).await?;
+    drop(connection);
+    let (about, code) = ("What has to be done at home", include_str!("chores.js"));
+    let why = "Every home begins with it";
+    save(home, &Change { screen: Uuid::now_v7(), name: NAME, icon: "chores", about, code, why }).await
 }
 
 /// The screens in one database, the oldest first, so that they keep their places.
@@ -150,9 +182,7 @@ impl Screens {
     async fn list(&self, asking: Asking) -> Result<Vec<Screen>, ScreenError> {
         let own = self.private.open(asking.user).await?.home;
         let (shared, private) = tokio::try_join!(list(&self.family), list(&own))?;
-        let shown = |private: bool| {
-            move |row: Row| Screen { id: row.screen, name: row.name, icon: row.icon, about: row.about, private }
-        };
+        let shown = |private: bool| move |row: Row| row.shown(private);
         Ok(shared.into_iter().map(shown(false)).chain(private.into_iter().map(shown(true))).collect())
     }
 
@@ -163,6 +193,41 @@ impl Screens {
         let (reach, row) = self.find(&own, id).await?;
         let mut ran = run(reach, &row.code, &viewer, touch.state, task).await?;
         ran.looks.pop().ok_or(ScreenError::NotFound)
+    }
+
+    /// The screens that put something into the calendar, for somebody with this account.
+    pub async fn with_calendar(&self, user: Uuid) -> Result<Vec<Screen>, ScreenError> {
+        let own = self.private.open(user).await?.home;
+        let (shared, private) = tokio::try_join!(list(&self.family), list(&own))?;
+        let all = shared.into_iter().map(|row| (row, false)).chain(private.into_iter().map(|row| (row, true)));
+        let dated = all.filter(|(row, _)| has_calendar(&row.code));
+        Ok(dated.map(|(row, private)| row.shown(private)).collect())
+    }
+
+    /// What a screen puts into the calendar from the first to the last day, both included, for whoever looks.
+    pub async fn calendar(
+        &self,
+        (user, person): (Uuid, Uuid),
+        screen: Uuid,
+        (from, to): (Date, Date),
+        zone: Option<&str>,
+    ) -> Result<Vec<Dated>, ScreenError> {
+        let own = self.private.open(user).await?.home;
+        let (reach, row) = self.find(&own, screen).await?;
+        let viewer = self.viewer(Asking { user, person }, zone).await?;
+        Ok(run(reach, &row.code, &viewer, Map::new(), Task::Calendar(from, to)).await?.dated)
+    }
+
+    /// Runs an action of a screen from outside of it, such as a tick in the calendar.
+    pub async fn act(
+        &self,
+        (user, person): (Uuid, Uuid),
+        screen: Uuid,
+        doing: Doing,
+        zone: Option<&str>,
+    ) -> Result<Look, ScreenError> {
+        let touch = Touch { act: Some(doing), time_zone: zone.map(str::to_owned), ..Touch::default() };
+        self.touch(Asking { user, person }, screen, touch).await
     }
 
     /// What there is to say on Home. A screen that fails has nothing to say there.

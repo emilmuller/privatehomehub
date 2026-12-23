@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use hub_crypto::{account::AccountKey, device::DeviceKey};
 use hub_protocol::{
     AllowWeather, Bytes, Device, HubKey, InviteCreated, Location, Me, NewHubName, NewPerson, NewRestorePoint, Outside,
-    Person, PersonPicture, PersonSummary, ProblemCode, RestorePoint, SignedIn, StartByItself,
+    Person, PersonPicture, PersonSummary, ProblemCode, RestorePoint, SignedIn, StartByItself, weather::Forecast,
 };
 use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -214,6 +214,13 @@ impl Session {
     /// The weather where the family lives, if the owner wants the hub to ask for it.
     pub async fn outside(&self) -> Result<Outside, Error> {
         self.get("/home/weather").await
+    }
+
+    /// What it is and will be like at a place in degrees north and east, or at home. `None` when the owner does not want
+    /// the hub to ask, when nobody has said where home is, or when the weather service does not answer.
+    pub async fn forecast(&self, place: Option<(f64, f64)>) -> Result<Option<Forecast>, Error> {
+        let place = place.map(|(latitude, longitude)| [("latitude", latitude), ("longitude", longitude)]);
+        read(self.send(Method::GET, "/weather", |request| request.query(&place)).await?).await
     }
 
     pub async fn allow_weather(&self, allowed: bool) -> Result<(), Error> {

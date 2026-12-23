@@ -1,7 +1,9 @@
 use std::{collections::HashSet, ops::Range};
 
 use hub_blobs::{BlobId, ByteStream};
-use hub_protocol::{ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Space, WallPhoto};
+use hub_protocol::{
+    ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Seen, Space, WallPhoto,
+};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::PgConnection;
@@ -32,6 +34,7 @@ pub(crate) struct Item {
     pub has_preview: bool,
     pub glimpse: Option<Vec<u8>>,
     pub inside: Option<i64>,
+    pub out_of_photos: bool,
     pub uploaded_by: Uuid,
     pub added_at: SqlTimestamp,
     pub trashed_at: Option<SqlTimestamp>,
@@ -43,6 +46,7 @@ macro_rules! items {
         concat!(
             "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, i.width, i.height, i.seconds,
                     i.taken_at, i.latitude, i.longitude, i.uploaded_by, i.added_at, i.trashed_at,
+                    i.out_of_photos,
                     p.source is not null as has_preview, p.glimpse,
                     case when i.kind = 'folder' then
                         (select count(*) from items c where c.parent = i.id and c.trashed_at is not distinct from i.trashed_at)
@@ -58,6 +62,11 @@ pub(crate) use items;
 pub(crate) fn blob_id(bytes: &[u8]) -> Result<BlobId> {
     let bytes = bytes.try_into().map_err(|_| FilesError::Storage(hub_blobs::Error::BadId))?;
     Ok(BlobId::from_bytes(bytes))
+}
+
+/// Whether something is a file or folder of its own, and not a part of one.
+pub(crate) fn is_shown(kind: &str) -> bool {
+    matches!(kind, "folder" | "photo" | "video" | "file")
 }
 
 pub(crate) fn kind_name(kind: FileKind) -> &'static str {
@@ -92,6 +101,7 @@ impl Item {
             has_preview: self.has_preview,
             glimpse: self.glimpse.map(Into::into),
             inside: self.inside.map(|n| n as u64),
+            keep_out_of_photos: self.out_of_photos,
             uploaded_by: self.uploaded_by,
             added_at: self.added_at.to_jiff(),
             trashed_at: self.trashed_at.map(SqlTimestamp::to_jiff),
@@ -170,6 +180,7 @@ impl Files {
         };
         let items: Vec<Item> = sqlx::query_as(items!(
             "where i.audience = any($1) and i.kind in ('photo', 'video') and i.trashed_at is null
+               and (i.parent = any(array(select id from out_of_photos))) is not true
                and ($2::timestamptz is null or (i.taken_at, i.id) < ($2, $3))
              order by i.taken_at desc, i.id desc limit $4"
         ))
@@ -190,6 +201,7 @@ impl Files {
             "select i.id, i.audience, i.kind = 'video', i.seconds, i.width, i.height, i.taken_at, p.glimpse
              from items i left join previews p on p.source = i.blob and p.size = 'small'
              where i.audience = any($1) and i.kind in ('photo', 'video') and i.trashed_at is null
+               and (i.parent = any(array(select id from out_of_photos))) is not true
              order by i.taken_at desc, i.id desc",
         )
         .bind(viewer.audiences())
@@ -229,12 +241,14 @@ impl Files {
         let audience = viewer.audience(folder.space);
         self.check_folder(audience, folder.parent).await?;
         let id: Uuid = sqlx::query_scalar(
-            "insert into items (audience, parent, kind, name, uploaded_by) values ($1, $2, 'folder', $3, $4) returning id",
+            "insert into items (audience, parent, kind, name, uploaded_by, out_of_photos)
+             values ($1, $2, 'folder', $3, $4, $5) returning id",
         )
         .bind(audience)
         .bind(folder.parent)
         .bind(name)
         .bind(viewer.user)
+        .bind(folder.keep_out_of_photos)
         .fetch_one(&self.0.pool)
         .await?;
         self.home_changed();
@@ -263,6 +277,17 @@ impl Files {
                 .bind(clean_file_name(&name)?)
                 .execute(&self.0.pool)
                 .await?;
+        }
+        if let Some(keep_out) = change.keep_out_of_photos {
+            if item.kind != "folder" {
+                return Err(FilesError::BadRequest("Only a folder can be kept out of Photos".into()));
+            }
+            sqlx::query("update items set out_of_photos = $2 where id = $1")
+                .bind(id)
+                .bind(keep_out)
+                .execute(&self.0.pool)
+                .await?;
+            self.0.new_faces.notify_one();
         }
         if let Some(destination) = change.move_to {
             self.move_item(viewer, &item, destination).await?;
@@ -337,12 +362,12 @@ impl Files {
         sqlx::query(
             "with copies as (select * from unnest($1::uuid[], $2::uuid[]) as c (old, new))
              insert into items (id, audience, parent, kind, name, mime, blob, width, height, seconds, taken_at,
-                                latitude, longitude, uploaded_by)
+                                latitude, longitude, uploaded_by, out_of_photos)
              select c.new, $3, case when i.id = $4 then $5 else p.new end, i.kind,
                     case when i.id = $4 then $6 else i.name end, i.mime,
                     (select there.id from blobs here join blobs there on there.content = here.content
                      where here.id = i.blob and there.audience = $3),
-                    i.width, i.height, i.seconds, i.taken_at, i.latitude, i.longitude, $7
+                    i.width, i.height, i.seconds, i.taken_at, i.latitude, i.longitude, $7, i.out_of_photos
              from copies c join items i on i.id = c.old left join copies p on p.old = i.parent",
         )
         .bind(&old)
@@ -421,17 +446,27 @@ impl Files {
         .await?)
     }
 
-    pub async fn move_to_trash(&self, viewer: &Viewer, id: Uuid) -> Result<()> {
+    /// `seen` is what the person thinks they delete. If there is anything else, nothing happens.
+    pub async fn move_to_trash(&self, viewer: &Viewer, id: Uuid, seen: Option<Seen>) -> Result<()> {
         self.item(viewer, id).await?;
         // Everything gets the same time, so that bringing it back does not bring back what was trashed earlier.
-        sqlx::query(
+        let mut tx = self.0.pool.begin().await?;
+        let trashed: Vec<(String, i64)> = sqlx::query_as(
             "with recursive tree as (
                  select $1::uuid as id union select c.id from items c join tree on c.parent = tree.id
-             ) update items set trashed_at = now() where id in (select id from tree) and trashed_at is null",
+             ) update items set trashed_at = now() where id in (select id from tree) and trashed_at is null
+               returning kind, old.changed::text::bigint",
         )
         .bind(id)
-        .execute(&self.0.pool)
+        .fetch_all(&mut *tx)
         .await?;
+        // The same as the tree shows.
+        let revisions: Vec<i64> = trashed.into_iter().filter(|(kind, _)| is_shown(kind)).map(|(_, at)| at).collect();
+        let latest = revisions.iter().copied().max().unwrap_or_default();
+        if seen.is_some_and(|seen| (seen.things, seen.latest) != (revisions.len() as u64, latest as u64)) {
+            return Err(FilesError::Conflict);
+        }
+        tx.commit().await?;
         Ok(())
     }
 
@@ -473,10 +508,21 @@ impl Files {
         self.remove_unused_blobs().await
     }
 
-    /// Part of the content, and how long all of it is.
-    pub async fn content(&self, viewer: &Viewer, id: Uuid, range: Range<u64>) -> Result<ByteStream> {
+    /// Part of the content. `of` is the fingerprint of the content that the person knows of, so that nobody puts a file
+    /// together from two versions.
+    pub async fn content(&self, viewer: &Viewer, id: Uuid, range: Range<u64>, of: Option<&[u8]>) -> Result<ByteStream> {
         let item = self.item(viewer, id).await?;
         let blob = blob_id(item.blob.as_deref().ok_or(FilesError::NotFound)?)?;
+        if let Some(of) = of {
+            let same: bool = sqlx::query_scalar("select exists (select from blobs where id = $1 and content = $2)")
+                .bind(blob.as_bytes())
+                .bind(of)
+                .fetch_one(&self.0.pool)
+                .await?;
+            if !same {
+                return Err(FilesError::Conflict);
+            }
+        }
         Ok(self.0.store.read(&blob, &self.key(item.audience).await?, range).await?)
     }
 

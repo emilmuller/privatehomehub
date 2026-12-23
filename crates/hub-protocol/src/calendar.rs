@@ -477,6 +477,11 @@ pub enum OptionKind {
     Switch { default: bool },
     /// One of some, stored as its id. Without a choice it is `any`, such as `Everybody`.
     Choice { any: String, choices: Vec<OptionChoice> },
+    /// Somewhere on Earth that people search for, stored as a [`Location`](crate::Location). Without a choice it is
+    /// `any`, such as `Home`.
+    Place { any: String },
+    /// A date, stored such as `2026-12-23`. Without a choice there is none.
+    Day,
     /// From a newer hub.
     #[serde(other)]
     Unknown,

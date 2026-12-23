@@ -10,6 +10,8 @@ use serde_json::Value;
 use sqlx::{FromRow, PgConnection, PgExecutor, PgPool, types::Json};
 use uuid::Uuid;
 
+use crate::tools;
+
 type Result<T> = sqlx::Result<T>;
 
 #[derive(Clone)]
@@ -68,7 +70,7 @@ impl Body {
     fn text(&self) -> String {
         match self {
             Self::Person { content, .. } => text_of(content),
-            Self::Ai { reply } => reply.text(),
+            Self::Ai { reply } => said(reply),
             // Results are often copies of data that lives elsewhere, and summaries repeat what was said.
             Self::Setup { .. }
             | Self::Background { .. }
@@ -77,6 +79,13 @@ impl Body {
             | Self::Summary { .. } => String::new(),
         }
     }
+}
+
+/// The words of an answer, with the titles of the pieces in it.
+pub fn said(reply: &Reply) -> String {
+    let shown = reply.calls().filter_map(|call| tools::shown_title(&call.name, &call.input)).map(str::to_owned);
+    let all: Vec<_> = std::iter::once(reply.text()).chain(shown).filter(|text| !text.trim().is_empty()).collect();
+    all.join("\n\n")
 }
 
 pub fn text_of(content: &[Content]) -> String {
@@ -350,6 +359,22 @@ impl Books {
         Ok(rows.into_iter().map(Talk::from).collect())
     }
 
+    /// What a person said something in lately, or heard something from, newest first.
+    pub async fn recent_talks(&self, days: i32, most: i64) -> Result<Vec<Talk>> {
+        let rows: Vec<TalkRow> = sqlx::query_as(
+            "select * from conversations c where not archived and updated_at > now() - make_interval(days => $1)
+                 and (kind = 'chat' or kind = 'task' and exists (
+                     select from notifications n
+                     where n.conversation_id = c.id and n.created_at > now() - make_interval(days => $1)))
+             order by updated_at desc limit $2",
+        )
+        .bind(days)
+        .bind(most)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(Talk::from).collect())
+    }
+
     pub async fn talk(&self, id: Uuid) -> Result<Option<Talk>> {
         talk(&self.pool, id).await
     }
@@ -447,6 +472,26 @@ impl Books {
             .execute(connection)
             .await?;
         Ok(entries)
+    }
+
+    /// The input of a call that is part of a conversation.
+    pub async fn call_input(&self, talk: Uuid, tool: &str, call: &str) -> Result<Option<Value>> {
+        let query = "select body from entries where conversation_id = $1 and kind = 'ai' and strpos(body::text, $2) > 0
+                     order by id desc";
+        let bodies: Vec<Json<Body>> = sqlx::query_as(query)
+            .bind(talk)
+            .bind(call)
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|(body,)| body)
+            .collect();
+        Ok(bodies.into_iter().find_map(|body| match body.0 {
+            Body::Ai { reply } => {
+                reply.calls().find(|one| one.id == call && one.name == tool).map(|one| one.input.clone())
+            }
+            _ => None,
+        }))
     }
 
     // Runs

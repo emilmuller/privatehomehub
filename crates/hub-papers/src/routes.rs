@@ -1,0 +1,104 @@
+use axum::{
+    Json, Router,
+    extract::{FromRef, Path, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+use hub_protocol::{
+    Destination,
+    papers::{Accept, NewPaper, Paper},
+};
+use hub_web::{ApiError, Body, Gate, SignedIn};
+use uuid::Uuid;
+
+use crate::{Papers, PapersError, Reader};
+
+pub fn router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    Gate: FromRef<S>,
+    Papers: FromRef<S>,
+{
+    Router::new()
+        .route("/papers", get(papers).post(hand_in))
+        .route("/papers/place", post(place))
+        .route("/papers/{id}", get(paper).delete(remove))
+        .route("/papers/{id}/again", post(read_again))
+        .route("/papers/{id}/share", post(share))
+        .route("/papers/{id}/accept", post(accept))
+        .route("/papers/{id}/{proposal}/dismiss", post(dismiss))
+        .route("/papers/{id}/{proposal}/take-back", post(take_back))
+}
+
+impl From<PapersError> for ApiError {
+    fn from(error: PapersError) -> Self {
+        match error {
+            PapersError::NotFound => Self::not_found(),
+            PapersError::Invalid(why) => Self::bad_request(why),
+            PapersError::Calendar(error) => error.into(),
+            PapersError::Files(error) => error.into(),
+            PapersError::Home(error) => error.into(),
+            PapersError::Database(error) => error.into(),
+        }
+    }
+}
+
+type Reply<T> = Result<Json<T>, ApiError>;
+
+fn reader(me: &SignedIn) -> Reader {
+    Reader { user: me.user_id, person: me.person_id }
+}
+
+async fn papers(State(papers): State<Papers>, me: SignedIn) -> Reply<Vec<Paper>> {
+    Ok(Json(papers.papers(reader(&me)).await?))
+}
+
+async fn place(State(papers): State<Papers>, me: SignedIn) -> Reply<Destination> {
+    Ok(Json(papers.place(reader(&me)).await?))
+}
+
+async fn hand_in(
+    State(papers): State<Papers>,
+    me: SignedIn,
+    Body(new): Body<NewPaper>,
+) -> Result<(StatusCode, Json<Paper>), ApiError> {
+    Ok((StatusCode::CREATED, Json(papers.hand_in(reader(&me), &new.files).await?)))
+}
+
+async fn paper(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Paper> {
+    Ok(Json(papers.paper(reader(&me), id).await?))
+}
+
+async fn remove(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    papers.remove(reader(&me), id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn read_again(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Paper> {
+    Ok(Json(papers.read_again(reader(&me), id).await?))
+}
+
+async fn share(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Paper> {
+    Ok(Json(papers.share(reader(&me), id).await?))
+}
+
+async fn accept(
+    State(papers): State<Papers>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(accepted): Body<Vec<Accept>>,
+) -> Reply<Paper> {
+    Ok(Json(papers.accept(reader(&me), id, accepted).await?))
+}
+
+async fn dismiss(State(papers): State<Papers>, me: SignedIn, Path((id, proposal)): Path<(Uuid, Uuid)>) -> Reply<Paper> {
+    Ok(Json(papers.dismiss(reader(&me), id, proposal).await?))
+}
+
+async fn take_back(
+    State(papers): State<Papers>,
+    me: SignedIn,
+    Path((id, proposal)): Path<(Uuid, Uuid)>,
+) -> Reply<Paper> {
+    Ok(Json(papers.take_back(reader(&me), id, proposal).await?))
+}

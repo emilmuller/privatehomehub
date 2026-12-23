@@ -1,0 +1,362 @@
+//! Has a model read a letter, and turns what it wrote down into proposals.
+
+use futures::future::BoxFuture;
+use hub_ai::{Content, Message, Reply, Stop, ToolDefinition};
+use hub_protocol::{
+    calendar::{
+        Audience, Calendar, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply as Answer, When,
+    },
+    papers::{NewChore, Suggested},
+};
+use jiff::{ToSpan, civil::Date};
+use uuid::Uuid;
+
+use crate::{
+    form::{Form, INSTRUCTIONS, Kind, TOOL, Thing, tool},
+    letter::{Letter, MOST_PAGES},
+    pay,
+    settle::{self, Settled, settle},
+};
+
+/// Asks the model once: instructions, tools and messages.
+pub type Ask =
+    dyn for<'a> Fn(&'a str, &'a [ToolDefinition], &'a [Message]) -> BoxFuture<'a, anyhow::Result<Reply>> + Send + Sync;
+
+/// What the hub knows already.
+pub struct Known {
+    pub today: Date,
+    pub time_zone: String,
+    /// Everybody at home.
+    pub people: Vec<(Uuid, String)>,
+    /// All calendars that somebody can add to.
+    pub calendars: Vec<Calendar>,
+    /// Whether there is a list of chores.
+    pub has_chores: bool,
+}
+
+#[derive(Debug)]
+pub struct Understood {
+    pub title: String,
+    pub sender: String,
+    pub summary: String,
+    pub text: String,
+    pub written: Option<Date>,
+    pub found: Vec<Found>,
+}
+
+#[derive(Debug)]
+pub struct Found {
+    pub what: Suggested,
+    pub quote: String,
+    pub doubt: Option<String>,
+}
+
+/// How often a model may try to fill in the form. Small ones sometimes get it wrong the first time.
+const TRIES: usize = 2;
+
+pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Result<Understood> {
+    let (is_text, is_cut, text) = (letter.is_text(), letter.is_cut, letter.text());
+    let mut content = vec![Content::Text { text: format!("{}\n\nThe letter:", about_home(known)) }];
+    content.extend(letter.content);
+    content.push(Content::Text { text: "That was the letter. Call sort_letter now.".into() });
+    let mut messages = vec![Message::User { content }];
+
+    let mut form = None;
+    for _ in 0..TRIES {
+        let reply = ask(INSTRUCTIONS, &[tool()], &messages).await?;
+        anyhow::ensure!(reply.stop != Stop::Refused, "The AI did not want to read this");
+        anyhow::ensure!(reply.stop != Stop::Length, "This is too long for the AI to write down");
+        let call = reply.calls().find(|call| call.name == TOOL).cloned();
+        let wrong = match &call {
+            Some(call) => match serde_json::from_value::<Form>(call.input.clone()) {
+                Ok(read) => {
+                    form = Some(read);
+                    break;
+                }
+                Err(error) => format!("The form is not right: {error}. Call sort_letter again with all of it."),
+            },
+            None => "Nothing was written down. Call sort_letter.".into(),
+        };
+        messages.push(Message::Assistant(reply));
+        messages.push(match call {
+            Some(call) => Message::Tool { call_id: call.id, name: call.name, output: wrong, is_error: true },
+            None => Message::user(wrong),
+        });
+    }
+    let form = form.ok_or_else(|| anyhow::anyhow!("The AI could not make sense of this"))?;
+
+    let written = form.written.as_ref().and_then(|day| settle(day, known.today)).map(|settled| settled.date);
+    // A letter from the future has a date that was read wrong.
+    let written = written.filter(|date| *date <= known.today.saturating_add(2.days()));
+    let anchor = written.unwrap_or(known.today);
+    let mut summary = form.summary.trim().to_owned();
+    if is_cut {
+        summary += &format!(" (Only the first {MOST_PAGES} pages were read.)");
+    }
+    Ok(Understood {
+        title: line(&form.title, 120),
+        sender: line(&form.sender, 120),
+        summary,
+        text: if is_text { text } else { [text, form.text].join("\n\n").trim().to_owned() },
+        written,
+        found: form.things.iter().filter_map(|thing| found(thing, anchor, known)).collect(),
+    })
+}
+
+fn about_home(known: &Known) -> String {
+    let people: Vec<_> = known.people.iter().map(|(_, name)| name.as_str()).collect();
+    let mut text = format!("Today is {}.\nPeople at home: {}.\nCalendars:", known.today, people.join(", "));
+    for calendar in &known.calendars {
+        let who = match calendar.audience {
+            Audience::Family => "everybody at home sees it",
+            Audience::OnlyMe => "only the person who handed in the letter sees it",
+        };
+        text += &format!("\n- {}: {who}. {}", calendar.details.name, calendar.details.description);
+    }
+    text += "\nWhat is about somebody's health, money or work goes into a calendar that only they see, unless it is about \
+        a child or everybody.";
+    if !known.has_chores {
+        text += "\nThere is no list of chores here, so write down none.";
+    }
+    text
+}
+
+fn found(thing: &Thing, anchor: Date, known: &Known) -> Option<Found> {
+    let title = line(&thing.title, 200);
+    if title.is_empty() {
+        return None;
+    }
+    let settled = thing.day.as_ref().and_then(|day| settle(day, anchor));
+    let mut doubt = settled.as_ref().and_then(|settled| settled.doubt.clone());
+    let people = people(&thing.people, known);
+    let quote = line(&thing.quote, 400);
+    if thing.kind == Kind::Chore {
+        let what = NewChore { title, who: people.first().copied(), due: settled.map(|settled| settled.date) };
+        return known.has_chores.then_some(Found { what: Suggested::Chore(what), quote, doubt });
+    }
+
+    let settled = match settled {
+        Some(settled) => settled,
+        // Something to do is worth remembering without a day too. Something that takes place some day is not.
+        None if thing.kind == Kind::Reminder => {
+            doubt = Some("It does not say until when".into());
+            Settled { date: known.today.saturating_add(7.days()), doubt: None, week_until: None }
+        }
+        None => return None,
+    };
+    let mut details = EventDetails {
+        calendar: calendar(thing, known)?,
+        title,
+        when: when(thing, &settled, anchor, known),
+        repeat: None,
+        location: thing.place.trim().into(),
+        notes: thing.notes.trim().into(),
+        color: None,
+        icon: thing.icon.as_deref().and_then(hub_emoji::find).map(|emoji| emoji.as_str().into()),
+        busy: true,
+        status: EventStatus::Confirmed,
+        reminders: vec![],
+        people: people.into_iter().map(|person| Participant { person, reply: Answer::Waiting }).collect(),
+        about: vec![],
+    };
+    if let Some(amount) = &thing.amount {
+        doubt = doubt.or_else(|| pay::doubt(amount));
+        if let Some(shown) = pay::shown(amount) {
+            details.title = format!("{}, {shown}", details.title);
+        }
+        for (name, number) in [("Account", &amount.account), ("Reference", &amount.reference)] {
+            if !number.trim().is_empty() {
+                let gap = if details.notes.is_empty() { "" } else { "\n" };
+                details.notes += &format!("{gap}{name}: {}", number.trim());
+            }
+        }
+    }
+    let last = match &details.when {
+        When::Days { last, .. } => *last,
+        When::Times { end, .. } => end.date(),
+    };
+    let what = match thing.kind {
+        Kind::Reminder => {
+            details.busy = false;
+            // The same for all of them, so that people see at a glance that there is something to do.
+            details.icon = Some(if thing.amount.is_some() { "🧾" } else { "📌" }.into());
+            // At nine the day before and at nine that morning.
+            details.reminders = vec![900, -540];
+            Suggested::Reminder(details)
+        }
+        _ => {
+            details.repeat = repeat(thing, anchor);
+            // An hour before, or at six the evening before.
+            details.reminders = vec![if matches!(details.when, When::Times { .. }) { 60 } else { 360 }];
+            Suggested::Event(details)
+        }
+    };
+    if last < known.today && !matches!(&what, Suggested::Event(details) if details.repeat.is_some()) {
+        doubt = doubt.or_else(|| Some("This day is over already".into()));
+    }
+    Some(Found { what, quote, doubt })
+}
+
+fn when(thing: &Thing, settled: &Settled, anchor: Date, known: &Known) -> When {
+    let first = settled.date;
+    let last = thing.last_day.as_ref().and_then(|day| settle(day, anchor));
+    // "Uke 8 til 10" ends when the last of those weeks does.
+    let last = last.map(|last| last.week_until.unwrap_or(last.date)).or(settled.week_until);
+    // Months later is a mistake and no journey.
+    let last = last.filter(|last| *last >= first && *last <= first.saturating_add(100.days()));
+    let starts = thing.starts.as_deref().and_then(settle::time).filter(|_| thing.kind == Kind::Event);
+    let Some(starts) = starts else { return When::Days { first, last: last.unwrap_or(first) } };
+    let start = first.to_datetime(starts);
+    let end = match thing.ends.as_deref().and_then(settle::time) {
+        Some(ends) => {
+            let end = last.unwrap_or(first).to_datetime(ends);
+            // A party can end after midnight.
+            if end <= start { end.saturating_add(1.day()) } else { end }
+        }
+        None => match last {
+            Some(last) if last > first => last.to_datetime(starts),
+            _ => start.saturating_add(1.hour()),
+        },
+    };
+    When::Times { start, end, time_zone: known.time_zone.clone(), end_time_zone: None }
+}
+
+fn repeat(thing: &Thing, anchor: Date) -> Option<Repeat> {
+    let weeks = thing.every_weeks.filter(|weeks| (1..=52).contains(weeks))?;
+    let mut rule = "FREQ=WEEKLY".to_owned();
+    if weeks > 1 {
+        rule += &format!(";INTERVAL={weeks}");
+    }
+    if let Some(until) = thing.until.as_ref().and_then(|day| settle(day, anchor)) {
+        let last = until.week_until.unwrap_or(until.date);
+        rule += &last.strftime(";UNTIL=%Y%m%dT235959").to_string();
+    }
+    Some(Repeat::Rule { rule })
+}
+
+fn people(names: &[String], known: &Known) -> Vec<Uuid> {
+    let mut found = Vec::new();
+    for name in names {
+        let name = name.trim().to_lowercase();
+        let first = |name: &str| name.split_whitespace().next().unwrap_or_default().to_lowercase();
+        let exact = known.people.iter().find(|(_, known)| known.to_lowercase() == name);
+        // Two people with one first name could both be meant.
+        let mut alike = known.people.iter().filter(|(_, known)| first(known) == first(&name));
+        let person = exact.or_else(|| alike.next().filter(|_| alike.next().is_none()));
+        if let Some((id, _)) = person
+            && !found.contains(id)
+        {
+            found.push(*id);
+        }
+    }
+    found
+}
+
+/// The one the model chose. Without a choice, one that nobody else sees.
+fn calendar(thing: &Thing, known: &Known) -> Option<Uuid> {
+    let chosen = thing.calendar.as_deref().and_then(|name| {
+        known.calendars.iter().find(|calendar| calendar.details.name.eq_ignore_ascii_case(name.trim()))
+    });
+    let private = || known.calendars.iter().find(|calendar| calendar.audience == Audience::OnlyMe);
+    chosen.or_else(private).or(known.calendars.first()).map(|calendar| calendar.id)
+}
+
+/// Whether somebody can add to a calendar.
+pub fn takes_events(calendar: &Calendar) -> bool {
+    matches!(calendar.details.content, CalendarContent::Events)
+}
+
+fn line(text: &str, longest: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    text.chars().take(longest).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_protocol::calendar::CalendarDetails;
+    use jiff::civil::date;
+    use serde_json::json;
+
+    use super::*;
+
+    fn known() -> Known {
+        let calendar = |name: &str, audience| Calendar {
+            id: Uuid::new_v4(),
+            audience,
+            version: 1,
+            details: CalendarDetails {
+                name: name.into(),
+                description: String::new(),
+                color: "#000000".into(),
+                icon: None,
+                content: CalendarContent::Events,
+            },
+        };
+        Known {
+            today: date(2027, 1, 6),
+            time_zone: "Europe/Oslo".into(),
+            people: vec![(Uuid::from_u128(1), "Emma Berg".into()), (Uuid::from_u128(2), "Leo Berg".into())],
+            calendars: vec![calendar("Family", Audience::Family), calendar("Personal", Audience::OnlyMe)],
+            has_chores: true,
+        }
+    }
+
+    fn found_in(thing: serde_json::Value, known: &Known) -> Option<Found> {
+        found(&serde_json::from_value(thing).unwrap(), date(2027, 1, 5), known)
+    }
+
+    #[test]
+    fn an_invoice_is_something_to_remember() {
+        let known = known();
+        let thing = json!({
+            "kind": "reminder", "title": "Betale tannlegen", "day": { "day": 20, "month": 1 }, "quote": "Forfall 20.01",
+            "amount": { "value": "1250.00", "currency": "NOK", "account": "8601 11 17947", "reference": "2345676" },
+        });
+        let found = found_in(thing, &known).unwrap();
+        let Suggested::Reminder(details) = found.what else { panic!() };
+        assert_eq!(details.title, "Betale tannlegen, 1\u{a0}250\u{a0}kr");
+        assert_eq!(details.notes, "Account: 8601 11 17947\nReference: 2345676");
+        assert_eq!(details.when, When::Days { first: date(2027, 1, 20), last: date(2027, 1, 20) });
+        assert_eq!(details.calendar, known.calendars[1].id, "money is nobody else's business");
+        assert_eq!(found.doubt, None);
+    }
+
+    #[test]
+    fn an_evening_at_school_has_times_and_people() {
+        let known = known();
+        let thing = json!({
+            "kind": "event", "title": "Foreldremøte", "day": { "day": 14, "month": 1, "weekday": "thursday" },
+            "starts": "18:00", "ends": "19.30", "place": "Aulaen", "people": ["emma"], "calendar": "family",
+            "quote": "torsdag 14. januar kl. 18.00-19.30",
+        });
+        let found = found_in(thing, &known).unwrap();
+        let Suggested::Event(details) = found.what else { panic!() };
+        let day = date(2027, 1, 14);
+        let (start, end) = (day.at(18, 0, 0, 0), day.at(19, 30, 0, 0));
+        assert_eq!(details.when, When::Times { start, end, time_zone: "Europe/Oslo".into(), end_time_zone: None });
+        assert_eq!(details.people[0].person, Uuid::from_u128(1));
+        assert_eq!(details.calendar, known.calendars[0].id);
+    }
+
+    #[test]
+    fn weeks_repeats_and_what_has_no_day() {
+        let known = known();
+        let week = json!({ "kind": "event", "title": "Vinterferie", "day": { "week": 8 }, "quote": "uke 8" });
+        let Suggested::Event(details) = found_in(week, &known).unwrap().what else { panic!() };
+        assert_eq!(details.when, When::Days { first: date(2027, 2, 22), last: date(2027, 2, 26) });
+
+        let swimming = json!({
+            "kind": "event", "title": "Svømming", "day": { "day": 12, "month": 1 }, "starts": "17", "every_weeks": 1,
+            "until": { "day": 16, "month": 3 }, "quote": "hver tirsdag",
+        });
+        let Suggested::Event(details) = found_in(swimming, &known).unwrap().what else { panic!() };
+        assert_eq!(details.repeat, Some(Repeat::Rule { rule: "FREQ=WEEKLY;UNTIL=20270316T235959".into() }));
+
+        assert!(found_in(json!({ "kind": "event", "title": "Later", "quote": "" }), &known).is_none());
+        let answer = found_in(json!({ "kind": "reminder", "title": "Answer", "quote": "" }), &known).unwrap();
+        assert!(answer.doubt.is_some());
+        let names = json!({ "kind": "chore", "title": "Merke klær", "people": ["Leo"], "quote": "" });
+        let Suggested::Chore(chore) = found_in(names, &known).unwrap().what else { panic!() };
+        assert_eq!((chore.who, chore.due), (Some(Uuid::from_u128(2)), None));
+    }
+}

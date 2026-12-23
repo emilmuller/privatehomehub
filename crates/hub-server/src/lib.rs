@@ -14,13 +14,12 @@ mod run;
 mod secrets;
 mod start_by_itself;
 mod throttle;
-mod weather;
 
 use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
-use hub_agent::Agents;
+use hub_agent::{Agents, AskError};
 use hub_apps::{Apps, Door};
 use hub_backup::Backups;
 use hub_blobs::PlaceConfig;
@@ -31,9 +30,11 @@ use hub_home::{PrivateHomes, RestorePoints};
 use hub_internet::Internet;
 use hub_live::Live;
 use hub_messages::Messages;
+use hub_papers::{Papers, Reader};
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
 use hub_screens::Screens;
 use hub_vault::VaultError;
+use hub_weather::WeatherService;
 use hub_web::Gate;
 use jiff::SignedDuration;
 use tokio::task::JoinHandle;
@@ -66,11 +67,13 @@ pub struct Hub {
     schedule: JoinHandle<()>,
     calendars: Calendars,
     calendar_work: JoinHandle<()>,
+    weather_work: JoinHandle<()>,
     file_work: JoinHandle<()>,
     agents: Agents,
     ai_work: JoinHandle<()>,
     backup_work: JoinHandle<()>,
     message_work: JoinHandle<()>,
+    paper_work: JoinHandle<()>,
     chat_ai: ChatAi,
     chat_ai_work: JoinHandle<()>,
     live: Live,
@@ -121,7 +124,15 @@ impl Hub {
         )
         .await?;
 
-        let calendar_providers = hub_calendar::Providers::new(vec![]);
+        let service = config.weather_service.clone().unwrap_or_else(|| hub_weather::YR.into());
+        let weather = WeatherService::open(
+            data.join("weather"),
+            service,
+            databases.home.clone(),
+            databases.vault.clone(),
+            live.clone(),
+        )?;
+        let calendar_providers = hub_calendar::Providers::new(vec![Arc::new(weather.clone())]);
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             safe: secrets.safe()?,
@@ -166,6 +177,18 @@ impl Hub {
         let calendars =
             Calendars::new(databases.home.clone(), databases.private_homes.clone(), internet, calendar_providers);
 
+        let papers = Papers::new(
+            databases.home.clone(),
+            databases.private_homes.clone(),
+            files.clone(),
+            calendars.clone(),
+            letter_reader(agents.clone()),
+        );
+        let readers = readers(&databases).await?;
+        if let Err(error) = hub_screens::move_in(&databases.home).await {
+            tracing::warn!(%error, "the home begins without its list of chores");
+        }
+
         let app = App {
             gate: Gate::new(databases.vault.clone()),
             vault: databases.vault.clone(),
@@ -177,10 +200,11 @@ impl Hub {
             screens: Screens::new(databases.home.clone(), databases.private_homes.clone()),
             agents: agents.clone(),
             messages: messages.clone(),
+            papers: papers.clone(),
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
             live: live.clone(),
             map: place::Map::new()?,
-            forecast: weather::Forecast::new()?,
+            weather: weather.clone(),
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(passwords),
             logins: Arc::default(),
@@ -215,12 +239,14 @@ impl Hub {
                 databases.private_homes.clone(),
             )),
             calendar_work: tokio::spawn(calendars.clone().keep_up()),
+            weather_work: tokio::spawn(weather.keep_up()),
             calendars,
             file_work: tokio::spawn(files.work()),
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
             agents,
             backup_work: tokio::spawn(backups.work()),
             message_work: tokio::spawn(messages.work()),
+            paper_work: tokio::spawn(papers.work(readers)),
             chat_ai_work: tokio::spawn(chat_ai.clone().work()),
             chat_ai,
             live,
@@ -241,6 +267,7 @@ impl Hub {
     pub async fn stop(self) -> anyhow::Result<()> {
         self.schedule.abort();
         self.calendar_work.abort();
+        self.weather_work.abort();
         self.file_work.abort();
         self.ai_work.abort();
         self.chat_ai_work.abort();
@@ -251,11 +278,36 @@ impl Hub {
         self.agents.stop().await;
         self.backup_work.abort();
         self.message_work.abort();
+        self.paper_work.abort();
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?.and(self.outside.await?);
         self.databases.close().await?;
         served.context("the web server stopped with an error")
     }
+}
+
+/// The model that reads letters is the one of the AI chat, but it gets none of its tools.
+fn letter_reader(agents: Agents) -> Box<hub_papers::Ask> {
+    Box::new(move |system, tools, messages| {
+        let agents = agents.clone();
+        Box::pin(async move {
+            match agents.ask(system, tools, messages).await {
+                Err(AskError::Ai(error)) => Err(error.into()),
+                other => Ok(other?),
+            }
+        })
+    })
+}
+
+/// Everybody who may have handed in something before the hub was started.
+async fn readers(databases: &Databases) -> anyhow::Result<Vec<Reader>> {
+    let mut readers = Vec::new();
+    for (user, person) in databases.vault.owners().await? {
+        if databases.accounts.exists("private", user).await? {
+            readers.push(Reader { user, person });
+        }
+    }
+    Ok(readers)
 }
 
 fn listen(wanted: SocketAddr) -> anyhow::Result<(std::net::TcpListener, SocketAddr)> {

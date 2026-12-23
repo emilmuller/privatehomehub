@@ -381,7 +381,7 @@ pub fn calls(text: &str, name: &str) -> bool {
 }
 
 /// One word from the model for small jobs.
-async fn ask_small(account: &Account, instructions: &str, question: String) -> anyhow::Result<String> {
+pub(crate) async fn ask_small(account: &Account, instructions: &str, question: String) -> anyhow::Result<String> {
     let model = account.hub.settings.small_model().context("the owner of the hub has not chosen an AI model yet")?;
     let messages = [Message::user(question)];
     let request = Request {

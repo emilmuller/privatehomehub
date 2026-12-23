@@ -12,11 +12,11 @@ use gpui_kit::{
 use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change, online, show, words};
 use hub_client::{
     Error, Session,
-    protocol::{Album, Comment, Face, FileDetails, NewTag, Person, PreviewSize, Space, Tag, WallPhoto},
+    protocol::{Album, Comment, Face, FileDetails, HomeShows, NewTag, Person, PreviewSize, Space, Tag, WallPhoto},
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Field, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row,
-    menu_at, on_photo, page_bounds, progress_ring_on, window_menu_button,
+    menu_at, on_photo, open_menu, page_bounds, progress_ring_on, window_menu_button,
 };
 use jiff::tz::TimeZone;
 use uuid::Uuid;
@@ -26,9 +26,11 @@ use crate::{
     cover::{between, filling, follow, photo},
     files::{as_photo, habits::Habits},
     motion::{Glide, Rise, mix, spring},
+    on_home::show_on_home,
     photos::out_of_the_trash,
     pick,
     pictures::{Pictures, open_file},
+    portrait::choose_picture,
     tile,
 };
 
@@ -550,6 +552,28 @@ impl Viewer {
             .into_any_element()
     }
 
+    fn menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        type Does = fn(&mut Viewer, &mut Window, &mut Context<Viewer>);
+        let mut all: Vec<(Picked, Does)> = Vec::new();
+        if !self.photos[self.index].video {
+            let show: Does = |this, _, cx| show_on_home(HomeShows::Photo(this.current()), cx);
+            all.push((Picked::from("Show on Home").icon(Icon::Home), show));
+        }
+        all.push((Picked::from("Save a copy").icon(Icon::Download), |this, _, cx| this.save(cx)));
+        if !self.alone {
+            all.push((Picked::from("Open in its own window").icon(Icon::Apart), |this, _, cx| this.go_apart(cx)));
+        }
+        let full = Icon::Named(if window.is_fullscreen() { "fullscreen-exit" } else { "fullscreen" });
+        all.push((Picked::from("Full screen").icon(full).keys("F11"), |_, window, _| window.toggle_fullscreen()));
+        all.push((Picked::from("Move to the trash").icon(Icon::Delete).divided(), |this, _, cx| this.trash(cx)));
+        let (options, does): (Vec<Picked>, Vec<Does>) = all.into_iter().unzip();
+        let this = cx.weak_entity();
+        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| does[index](this, window, cx));
+        };
+        open_menu(at, options, pick, window, cx);
+    }
+
     fn trash(&mut self, cx: &mut Context<Self>) {
         self.call(cx, async move |session: Session, id| session.move_to_trash(id).await);
         out_of_the_trash(vec![self.current()], cx);
@@ -840,6 +864,14 @@ impl Viewer {
                     });
                 },
             );
+            let photo = self.photos[self.index].clone();
+            let as_mine = (!photo.video).then(|| {
+                let me = me.clone();
+                Button::new("as-mine", "Use as my picture")
+                    .icon(Icon::Smile)
+                    .kind(Kind::Subtle)
+                    .on_click(move |_, window, cx| choose_picture(me.clone(), Some(photo.clone()), window, cx))
+            });
             let this = cx.entity().downgrade();
             let add_album = pick::album(
                 "into",
@@ -887,7 +919,7 @@ impl Viewer {
                                 .gap(px(8.))
                                 .children(details.tags.iter().map(|tag| self.tag(tag, cx))),
                         )
-                        .child(div().mt(px(6.)).ml(px(-10.)).flex().child(add_person)),
+                        .child(div().mt(px(6.)).ml(px(-10.)).flex().flex_wrap().child(add_person).children(as_mine)),
                 )
                 .child(
                     div()
@@ -983,6 +1015,7 @@ impl Viewer {
         let style = style_on_photo(cx);
         let c = &style.colors;
         let id = tag.id;
+        let at_home = tag.tag.home.is_none().then_some(tag.tag.person);
         div()
             .id(id)
             .group("tag")
@@ -996,7 +1029,7 @@ impl Viewer {
             .bg(c.control)
             .border_1()
             .border_color(c.control_border)
-            .child(Avatar::new(tag.tag.name.clone()).size(px(26.)))
+            .child(Avatar::new(tag.tag.name.clone()).of(at_home).size(px(26.)))
             .child(div().text_body(&style).child(match tag.confirmed {
                 true => tag.tag.name.clone(),
                 false => format!("{}?", tag.tag.name),
@@ -1048,7 +1081,7 @@ impl Viewer {
             .flex()
             .gap(px(12.))
             .pb(px(16.))
-            .child(Avatar::new(comment.author.name.clone()).size(px(32.)))
+            .child(Avatar::new(comment.author.name.clone()).of(comment.author.id).size(px(32.)))
             .child(
                 div()
                     .flex_1()
@@ -1389,6 +1422,12 @@ impl Render for Viewer {
                                     cx.notify();
                                 }
                             }))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|this, event: &gpui_kit::MouseDownEvent, window, cx| {
+                                    this.menu(event.position, window, cx);
+                                }),
+                            )
                             .on_mouse_up(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {

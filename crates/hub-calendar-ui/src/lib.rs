@@ -7,6 +7,7 @@ mod agenda;
 mod details;
 mod drag;
 mod editor;
+mod element;
 pub mod layout;
 mod manage;
 mod month;
@@ -23,6 +24,7 @@ mod tint;
 mod week;
 mod words;
 
+pub use element::element;
 use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_ui::Icon;

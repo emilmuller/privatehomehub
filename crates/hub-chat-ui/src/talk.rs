@@ -27,6 +27,8 @@ pub enum Row {
         number: usize,
         steps: Vec<Step>,
     },
+    /// Something to look at and use, in the middle of the answer.
+    Piece(Shown),
     /// A screen that the AI built and that is in the app now.
     Built(Built),
     /// The AI needs somebody before it can go on.
@@ -47,6 +49,23 @@ pub struct Built {
     pub is_for_all: bool,
     /// Whether it was there before.
     pub is_changed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown {
+    /// The call that made it, by which the hub knows it.
+    pub call: SharedString,
+    pub title: SharedString,
+    /// Whether it takes something from a database, so that it can change by itself.
+    pub is_live: bool,
+}
+
+impl Shown {
+    fn of(tool: &str, call: &str, input: &Value) -> Option<Self> {
+        let code = input["code"].as_str().filter(|_| tool == "show")?;
+        let is_live = code.contains("sql");
+        Some(Self { call: call.to_owned().into(), title: input["title"].as_str()?.to_owned().into(), is_live })
+    }
 }
 
 impl Built {
@@ -103,6 +122,7 @@ pub enum StepKind {
     Calendar,
     Time,
     Helper,
+    Showing,
     Other,
 }
 
@@ -118,7 +138,14 @@ enum Piece {
     Person(Said),
     Thought(SharedString),
     Text(SharedString),
-    Call { id: String, kind: StepKind, title: SharedString, input: SharedString, built: Option<Built> },
+    Call {
+        id: String,
+        kind: StepKind,
+        title: SharedString,
+        input: SharedString,
+        built: Option<Built>,
+        shown: Option<Shown>,
+    },
     Notice(SharedString),
     Interrupted,
     Shortened,
@@ -252,7 +279,7 @@ impl Talk {
                 }
                 Piece::Thought(text) => rows.step(thought(text.clone(), StepState::Done)),
                 Piece::Text(text) => rows.answer(text.clone(), false),
-                Piece::Call { id, kind, title, input, built } => {
+                Piece::Call { id, kind, title, input, built, shown } => {
                     let (output, state) = match self.results.get(id) {
                         Some((output, failed)) => {
                             (output.clone(), if *failed { StepState::Failed } else { StepState::Done })
@@ -265,6 +292,13 @@ impl Talk {
                         }
                         None => (SharedString::default(), StepState::Running),
                     };
+                    if state == StepState::Done
+                        && self.results.contains_key(id)
+                        && let Some(shown) = shown
+                    {
+                        rows.push(Row::Piece(shown.clone()));
+                        continue;
+                    }
                     if state == StepState::Done
                         && let Some(built) = built
                     {
@@ -397,11 +431,13 @@ fn piece(part: AiPart) -> Option<Piece> {
             title: title.into(),
             input: SharedString::default(),
             built: None,
+            shown: None,
         }),
         AiPart::Call { id, name, title, input } => {
             let built = Built::of(&name, &input);
+            let shown = Shown::of(&name, &id, &input);
             let (kind, input) = (StepKind::of(&name), readable(&input).into());
-            Some(Piece::Call { id, kind, title: title.into(), input, built })
+            Some(Piece::Call { id, kind, title: title.into(), input, built, shown })
         }
     }
 }
@@ -443,6 +479,7 @@ impl StepKind {
             | "read_conversation" => Self::Knowledge,
             "create_schedule" | "list_schedules" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" => Self::Screen,
+            "show" => Self::Showing,
             "delegate" => Self::Helper,
             _ if tool.contains("file") || tool.contains("command") => Self::Computer,
             _ => Self::Other,
@@ -461,6 +498,7 @@ impl StepKind {
             Self::Time => Icon::Clock,
             Self::Screen => Icon::Named("layout-grid"),
             Self::Helper => Icon::People,
+            Self::Showing => Icon::Named("chart"),
             Self::Other => Icon::Sparkle,
         }
     }

@@ -1,9 +1,11 @@
 use std::{ops::Range, path::Path, time::Duration};
 
 use bytes::Bytes;
+use futures::{Stream, TryStreamExt};
 use hub_protocol::{
     Album, ChangeFile, Comment, Destination, Face, File, FileDetails, FolderPlace, Found, HomeChoice, HomePhotos,
-    InPhotos, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PreviewSize, Space, Tag, UploadState, WallPhoto,
+    InPhotos, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PreviewSize, Seen, Space, Tag, Tree, UploadState,
+    WallPhoto,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use reqwest::{Method, header::RANGE};
@@ -103,6 +105,17 @@ impl Session {
         self.simple(Method::DELETE, format!("/files/{id}")).await
     }
 
+    /// The same, but only if it still is what the person saw. Otherwise the hub refuses with a conflict.
+    pub async fn move_to_trash_if(&self, id: Uuid, seen: Seen) -> Result<(), Error> {
+        self.simple(Method::DELETE, format!("/files/{id}?things={}&latest={}", seen.things, seen.latest)).await
+    }
+
+    /// Everything this person can see, or what has changed since the reply with this cursor.
+    pub async fn tree(&self, since: Option<&str>) -> Result<Tree, Error> {
+        let query = since.map(|cursor| [("since", cursor)]);
+        read(self.send(Method::GET, "/files/tree", |request| request.query(&query)).await?).await
+    }
+
     pub async fn trash(&self) -> Result<Vec<File>, Error> {
         self.get("/trash").await
     }
@@ -122,32 +135,33 @@ impl Session {
         path: &Path,
         space: Space,
         parent: Option<Uuid>,
-        mut progress: impl FnMut(Progress),
+        progress: impl FnMut(Progress),
     ) -> Result<File, Error> {
         let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let mut file = tokio::fs::File::open(path).await?;
         let meta = file.metadata().await?;
-        let total = meta.len();
-        let content = {
-            let mut hasher = blake3::Hasher::new();
-            let mut buffer = vec![0; 1 << 20];
-            loop {
-                match file.read(&mut buffer).await? {
-                    0 => break hasher.finalize(),
-                    n => _ = hasher.update(&buffer[..n]),
-                }
-            }
-        };
         let new = NewUpload {
             space,
             parent,
             name: file_name,
             mime: String::new(), // The hub works it out.
-            size: total,
-            content: content.as_bytes().to_vec().into(),
+            size: meta.len(),
+            content: fingerprint(&mut file).await?.as_bytes().to_vec().into(),
             modified_at: meta.modified().ok().and_then(|time| Timestamp::try_from(time).ok()),
+            replaces: None,
         };
-        let (upload, mut offset) = match self.post("/uploads", &new).await? {
+        self.send_file(&mut file, &new, progress).await
+    }
+
+    /// Uploads an open file, about which the caller has worked out everything. Fails if it is not like that any more.
+    pub async fn send_file(
+        &self,
+        file: &mut tokio::fs::File,
+        new: &NewUpload,
+        mut progress: impl FnMut(Progress),
+    ) -> Result<File, Error> {
+        let total = new.size;
+        let (upload, mut offset) = match self.post("/uploads", new).await? {
             UploadState::Done(file) => return Ok(*file),
             UploadState::Send { upload, offset } => (upload, offset),
         };
@@ -157,7 +171,7 @@ impl Session {
             progress(Progress { sent: offset, total });
             file.seek(std::io::SeekFrom::Start(offset)).await?;
             let mut piece = Vec::with_capacity(PIECE.min(total - offset) as usize);
-            (&mut file).take(PIECE).read_to_end(&mut piece).await?;
+            (&mut *file).take(PIECE).read_to_end(&mut piece).await?;
             if piece.is_empty() {
                 return Err(std::io::Error::other("the file became shorter during the upload").into());
             }
@@ -220,6 +234,21 @@ impl Session {
         let range = format!("bytes={}-{}", range.start, range.end - 1);
         let path = format!("/files/{id}/content");
         Ok(self.send(Method::GET, &path, |request| request.header(RANGE, &range)).await?.bytes().await?)
+    }
+
+    /// Part of a file as it arrives, but only if the file still holds what the caller knows of. `of` is the BLAKE3 of that.
+    /// Otherwise the hub refuses with a conflict.
+    pub async fn content_of(
+        &self,
+        id: Uuid,
+        of: &hub_protocol::Bytes,
+        range: Range<u64>,
+    ) -> Result<impl Stream<Item = Result<Bytes, Error>> + Send + use<>, Error> {
+        let range = format!("bytes={}-{}", range.start, range.end.saturating_sub(1));
+        let path = format!("/files/{id}/content");
+        let response =
+            self.send(Method::GET, &path, |request| request.query(&[("of", of)]).header(RANGE, &range)).await?;
+        Ok(response.bytes_stream().map_err(Error::from))
     }
 
     /// A small JPEG of a photo.
@@ -302,6 +331,19 @@ impl Session {
 
     async fn simple(&self, method: Method, path: String) -> Result<(), Error> {
         self.send(method, &path, |request| request).await.map(drop)
+    }
+}
+
+/// The BLAKE3 of everything in an open file.
+pub async fn fingerprint(file: &mut tokio::fs::File) -> std::io::Result<blake3::Hash> {
+    file.seek(std::io::SeekFrom::Start(0)).await?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = vec![0; 1 << 20];
+    loop {
+        match file.read(&mut buffer).await? {
+            0 => return Ok(hasher.finalize()),
+            n => _ = hasher.update(&buffer[..n]),
+        }
     }
 }
 

@@ -38,6 +38,8 @@ fn main() {
     app.run(|cx| {
         hub_ui::init(cx);
         hub_app::init(cx);
+        hub_elements_ui::draws(hub_calendar_ui::element, cx);
+        hub_elements_ui::draws(hub_files_ui::element, cx);
         look::init(cx);
         desk::init(cx);
         commands::init(cx);

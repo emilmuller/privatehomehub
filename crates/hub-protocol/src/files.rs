@@ -5,7 +5,7 @@ use uuid::Uuid;
 use crate::{Bytes, HubKey, Person};
 
 /// Who may see something.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Space {
     /// Everyone with an account on this hub.
@@ -51,6 +51,9 @@ pub struct File {
     /// How many things are in a folder, not counting what is in the folders inside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inside: Option<u64>,
+    /// See [`NewFolder::keep_out_of_photos`]. Only says something about this folder, not about those around it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_out_of_photos: bool,
     pub uploaded_by: Uuid,
     pub added_at: Timestamp,
     pub trashed_at: Option<Timestamp>,
@@ -61,6 +64,10 @@ pub struct NewFolder {
     pub space: Space,
     pub parent: Option<Uuid>,
     pub name: String,
+    /// Photos in it, and in the folders inside it, are kept for other reasons than to look at them, such as letters.
+    /// They are not among the photos or on Home, and nobody is recognised in them. Files and the search have them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_out_of_photos: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,6 +81,59 @@ pub struct NewUpload {
     pub content: Bytes,
     /// When the file was last changed on the device.
     pub modified_at: Option<Timestamp>,
+    /// Set if this is new content for a file that exists. The name and the folder above then don't matter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<Replaces>,
+}
+
+/// The file that gets new content, and what it held when the person began to change it. If somebody else was quicker, the
+/// hub refuses with a conflict instead of overwriting what they did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Replaces {
+    pub file: Uuid,
+    /// BLAKE3 of the content.
+    pub content: Bytes,
+}
+
+/// Everything somebody can see, or what has changed in it since they last asked. For computers that keep a copy.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tree {
+    /// Send it the next time to get only what is new. The same change may come twice.
+    pub cursor: String,
+    /// Whether this is all there is. Then everything else that a computer knows of is gone.
+    pub complete: bool,
+    /// In no order.
+    pub items: Vec<TreeItem>,
+    /// What is in the trash, erased, or not for this person any more.
+    pub gone: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeItem {
+    pub id: Uuid,
+    pub space: Space,
+    pub parent: Option<Uuid>,
+    pub kind: FileKind,
+    pub name: String,
+    /// Zero for folders.
+    #[serde(default)]
+    pub size: u64,
+    /// BLAKE3 of the content. `None` for folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Bytes>,
+    /// See [`File::taken_at`].
+    pub taken_at: Timestamp,
+    /// Another one after every change.
+    pub revision: u64,
+}
+
+/// What somebody saw in a file or folder before they deleted it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seen {
+    /// How many things: itself, and everything below it.
+    pub things: u64,
+    /// The highest [`revision`](TreeItem::revision) among them.
+    pub latest: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -94,6 +154,9 @@ pub struct ChangeFile {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub move_to: Option<Destination>,
+    /// Only for folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_out_of_photos: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

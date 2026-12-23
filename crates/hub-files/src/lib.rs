@@ -18,6 +18,7 @@ mod routes;
 mod search;
 mod sweep;
 mod talk;
+mod tree;
 mod upkeep;
 mod uploads;
 

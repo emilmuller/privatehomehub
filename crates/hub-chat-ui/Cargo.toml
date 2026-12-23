@@ -11,6 +11,7 @@ base64.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true
 hub-client.workspace = true
+hub-elements-ui.workspace = true
 hub-local.workspace = true
 hub-ui.workspace = true
 jiff.workspace = true

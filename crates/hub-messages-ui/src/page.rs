@@ -393,7 +393,8 @@ impl Messages {
                     contact.name.clone(),
                     first_name(&contact.name).to_owned(),
                     start,
-                );
+                )
+                .of(contact.person);
                 div().child(portrait).rise(("portrait", turn), turn + 1)
             });
         let people: Vec<_> = people.collect();

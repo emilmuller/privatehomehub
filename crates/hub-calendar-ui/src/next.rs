@@ -111,7 +111,7 @@ impl Next {
 struct Found {
     occurrence: Occurrence,
     color: String,
-    people: Vec<String>,
+    people: Vec<Person>,
 }
 
 /// What is on now or comes next, and what comes after that.
@@ -131,8 +131,8 @@ fn find(known: &Known, now: Timestamp) -> Vec<Found> {
 fn details(known: &Known, occurrence: Occurrence) -> Found {
     let calendar = known.calendars.iter().find(|calendar| calendar.id == occurrence.calendar);
     let color = occurrence.color.clone().or_else(|| Some(calendar?.details.color.clone()));
-    let name = |who: &Participant| known.people.iter().find(|person| person.id == who.person).map(|p| p.name.clone());
-    let people = occurrence.people.iter().filter_map(name).collect();
+    let person = |who: &Participant| known.people.iter().find(|person| person.id == who.person).cloned();
+    let people = occurrence.people.iter().filter_map(person).collect();
     Found { color: color.unwrap_or_default(), people, occurrence }
 }
 
@@ -150,7 +150,8 @@ impl Render for Next {
             .enumerate()
             .map(|(index, Found { occurrence, color, people })| {
                 let when = words::capital(&when(&occurrence, now.timestamp(), now.time_zone()));
-                let faces: Vec<_> = people.iter().take(4).map(|name| Avatar::new(name.clone()).size(px(22.))).collect();
+                let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(px(22.));
+                let faces: Vec<_> = people.iter().take(4).map(face).collect();
                 Tile::new(("next", index), format!("{}. {when}", occurrence.title), go).child(
                     div()
                         .flex()

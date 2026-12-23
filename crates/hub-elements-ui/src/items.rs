@@ -3,22 +3,23 @@
 use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Stateful, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, EntityId, FontWeight, SharedString, Stateful, Window, div, px};
+use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Column, Item, Tag};
 use hub_ui::{ActiveStyle, Avatar, Button, Style, StyledText, Tick, motion::Rise};
 use serde_json::{Map, Value};
-use uuid::Uuid;
 
 use crate::{
     draw::Draw,
     icon,
-    page::ScreenPage,
+    live::Live,
     paint::{ink, paint},
 };
 
 /// Something on its way from one column to another.
 struct Dragged {
-    screen: Uuid,
+    /// The program it is part of.
+    live: EntityId,
     with: Map<String, Value>,
 }
 
@@ -143,7 +144,7 @@ impl Draw<'_, '_, '_> {
             .rounded(px(12.))
             .py(px(8.))
             .children(self.tick(item, checked, key))
-            .children(front(item, done, &style).or_else(|| has_people.then(|| nobody(&style))))
+            .children(front(item, done, &style, self.cx).or_else(|| has_people.then(|| nobody(&style))))
             .child(
                 div()
                     .flex()
@@ -270,15 +271,15 @@ impl Draw<'_, '_, '_> {
             });
         let inside = match column.drop.clone() {
             Some(drop) => {
-                let (screen, glow) = (self.page.screen.id, c.selected);
+                let (live, glow) = (self.cx.entity_id(), c.selected);
                 inside
                     .drag_over::<Dragged>(
                         move |this, dragged, _, _| {
-                            if dragged.screen == screen { this.bg(glow) } else { this }
+                            if dragged.live == live { this.bg(glow) } else { this }
                         },
                     )
-                    .on_drop(self.cx.listener(move |page: &mut ScreenPage, dragged: &Dragged, window, cx| {
-                        if dragged.screen == screen {
+                    .on_drop(self.cx.listener(move |page: &mut Live, dragged: &Dragged, window, cx| {
+                        if dragged.live == live {
                             page.press(&drop, dragged.with.clone(), window, cx);
                         }
                     }))
@@ -327,7 +328,7 @@ impl Draw<'_, '_, '_> {
                     .items_center()
                     .gap(px(11.))
                     .children(self.tick(item, checked, key))
-                    .children(front(item, done, &style))
+                    .children(front(item, done, &style, self.cx))
                     .child(
                         div()
                             .flex()
@@ -341,8 +342,8 @@ impl Draw<'_, '_, '_> {
             .children(foot);
         let card = match item.drag.clone() {
             Some(with) => {
-                let (screen, title) = (self.page.screen.id, SharedString::from(item.title.clone()));
-                card.cursor_grab().on_drag(Dragged { screen, with }, move |_, _, _, cx: &mut App| {
+                let (live, title) = (self.cx.entity_id(), SharedString::from(item.title.clone()));
+                card.cursor_grab().on_drag(Dragged { live, with }, move |_, _, _, cx: &mut App| {
                     let title = title.clone();
                     cx.new(|_| Ghost(title))
                 })
@@ -370,11 +371,11 @@ fn nobody(style: &Style) -> AnyElement {
 }
 
 /// What an item is recognised by: a person, an icon, or a colour.
-fn front(item: &Item, done: bool, style: &Style) -> Option<AnyElement> {
+fn front(item: &Item, done: bool, style: &Style, cx: &App) -> Option<AnyElement> {
     let c = &style.colors;
     let tint = item.color.map_or(c.accent_text, |color| ink(color, style));
     let drawn = if let Some(person) = &item.person {
-        Avatar::new(person.clone()).size(px(30.)).into_any_element()
+        Avatar::new(person.clone()).of(HomePeople::called(person, cx)).size(px(30.)).into_any_element()
     } else if let Some(name) = &item.icon {
         div()
             .flex()

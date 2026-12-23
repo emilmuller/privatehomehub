@@ -173,7 +173,8 @@ impl Files {
                      face_rounds r
                  where p.size = 'large' and p.source <> all($1)
                    and exists (select from known_faces where length(vector) > 0)
-                   and exists (select from items i where i.blob = p.source and i.trashed_at is null)
+                   and exists (select from items i where i.blob = p.source and i.trashed_at is null
+                       and (i.parent = any(array(select id from out_of_photos))) is not true)
                    and not exists (select from looked_for_faces l where l.source = p.source and l.round >= r.round)
                  order by b.added_at desc limit 1",
             )
@@ -291,10 +292,13 @@ impl Files {
         // The surest first. Nobody is in a photo twice, and no face belongs to two people.
         matches.sort_by(|a, b| b.0.total_cmp(&a.0));
 
-        let items: Vec<Uuid> = sqlx::query_scalar("select id from items where blob = $1 and trashed_at is null")
-            .bind(source)
-            .fetch_all(&self.0.pool)
-            .await?;
+        let items: Vec<Uuid> = sqlx::query_scalar(
+            "select i.id from items i where i.blob = $1 and i.trashed_at is null
+               and (i.parent = any(array(select id from out_of_photos))) is not true",
+        )
+        .bind(source)
+        .fetch_all(&self.0.pool)
+        .await?;
         for item in items {
             let there = self.there(item).await?;
             let wrong: Vec<Uuid> = sqlx::query_scalar("select person from not_them where item = $1")
