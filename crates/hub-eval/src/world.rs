@@ -435,6 +435,7 @@ fn readable(body: &Value) -> String {
         parts.push(match part["type"].as_str() {
             Some("call") => format!("→ {} {:#}", text(&part["name"]), part["input"]).replace("\\n", "\n"),
             Some("thinking") => format!("(thinks) {}", text(&part["text"])),
+            Some("provider") => format!("→ {}", text(&part["title"])),
             _ => text(&part["text"]),
         });
     }
