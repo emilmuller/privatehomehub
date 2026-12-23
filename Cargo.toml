@@ -47,6 +47,7 @@ hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
 hub-sync = { path = "crates/hub-sync" }
+hub-sources = { path = "crates/hub-sources" }
 hub-server = { path = "crates/hub-server" }
 hub-client = { path = "crates/hub-client" }
 hub-ui = { path = "crates/hub-ui" }

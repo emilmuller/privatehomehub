@@ -33,6 +33,8 @@ flowchart LR
     files --> blobs[hub-blobs]
     server --> calendar[hub-calendar]
     server --> weather[hub-weather]
+    server --> sources[hub-sources]
+    sources --> files
     weather --> calendar
     calendar --> dates[hub-dates]
     calendar --> web
@@ -66,6 +68,7 @@ flowchart LR
 | `hub-home` | People, entities, links between them, restore points |
 | `hub-blobs` | Where files are kept: main storage, second copies, archives, and what they cost |
 | `hub-files` | Folders, photos, albums, tags, uploads and previews, and who may see them |
+| `hub-sources` | Keeps the hub connected to other systems with photos, such as Immich |
 | `hub-media` | What photos and videos say about themselves, and previews made from them. |
 | `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading dates in plain English. No I/O. |
 | `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
@@ -240,6 +243,8 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 - Everything is private until the person shares it.
 - What belongs to a photo is a `part` below it: the original of an edited one, or the clip of a live photo. It moves, is copied and is deleted with the photo.
 - **Old chats** are not chats of ours, because nobody can prove who wrote what. They can be read and do not go on. The device seals them in pages with a key made from the account key, so only the person's own devices can open them, and neither the hub nor the AI can. Messages are recognised by their minute and text, so exports from different phones, with and without pictures, become one chat.
+
+**Staying connected** to another system, such as Immich, is the job of `hub-sources`. It runs on the hub, because that is always on. First it writes down everything the other system has, then it brings over two at a time, so an interruption costs little and one photo that does not work holds up no other. It asks for changes every five minutes, and looks at everything again once a week. It only reads there. A change there arrives here, unless somebody changed the same thing here, and what is deleted there stays here. Another system is another `Service`. Google Photos cannot be one: since 2025, apps may only read what they put there themselves.
 
 ## Calendar
 

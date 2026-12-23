@@ -49,9 +49,16 @@ struct Sidecar {
     geo_data: Option<Geo>,
     geo_data_exif: Option<Geo>,
     favorited: bool,
+    people: Vec<Named>,
     trashed: bool,
     /// Older exports describe an album one level deeper.
     album_data: Option<Box<Sidecar>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct Named {
+    name: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -193,6 +200,7 @@ impl Reader for Photos {
                     caption: sidecar.as_ref().map(|note| note.description.trim().to_owned()).unwrap_or_default(),
                     loved: sidecar.as_ref().is_some_and(|note| note.favorited),
                     albums: album.iter().map(|title| title.trim().to_owned()).collect(),
+                    people: sidecar.iter().flat_map(|note| &note.people).map(|who| who.name.clone()).collect(),
                     part_of: None,
                     is_complete: sidecar.is_some() || !is_google,
                 };

@@ -160,6 +160,9 @@ pub struct History {
     /// Names of private albums it goes into. The hub makes those that are not there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub albums: Vec<String>,
+    /// Names of who is in it. The hub tags those it knows by exactly that name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<String>,
     /// The photo this belongs to, see [`FileKind::Part`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part_of: Option<Uuid>,
