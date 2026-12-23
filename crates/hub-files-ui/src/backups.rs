@@ -10,7 +10,7 @@ use gpui_kit::{App, Focusable};
 use hub_app::{Account, Loaded, Section, failure, on_change, online, words};
 use hub_client::{
     Error, Session,
-    protocol::{Backup, BackupOverview, Disk, Folder, NewBackup, Offer, PlaceConfig},
+    protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig},
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, Segmented, StyledText, Tone, close_dialog,
@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::services::{SERVICES, Service};
 
 pub const BACKUPS: Section =
-    Section::new("backups", "Backups", Icon::Shield, |_, cx| cx.new(BackupsPage::new).into()).setting().for_owners();
+    Section::new("backups", "Storage", Icon::Shield, |_, cx| cx.new(BackupsPage::new).into()).setting().for_owners();
 
 struct BackupsPage {
     overview: Loaded<BackupOverview>,
@@ -90,14 +90,21 @@ impl BackupsPage {
     }
 
     fn choose_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let form = cx.new(|cx| DiskForm::new(window, cx));
+        let form = cx.new(|cx| DiskForm::new(Purpose::Copy, window, cx));
         open_dialog("A copy on another disk", px(540.), form, None, window, cx);
     }
 
     fn choose_service(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.overview.ready().map_or(0, |overview| overview.bytes);
-        let form = cx.new(|cx| ServiceForm::new(now, cx));
+        let form = cx.new(|cx| ServiceForm::new(Purpose::Copy, now, cx));
         open_dialog("A copy somewhere else", px(600.), form, None, window, cx);
+    }
+
+    fn choose_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(overview) = self.overview.ready() else { return };
+        let (own, now) = (overview.home.own, overview.bytes);
+        let form = cx.new(|_| HomeForm { own, now, busy: false, trouble: None });
+        open_dialog("Where should your files live?", px(540.), form, None, window, cx);
     }
 
     /// The first thing to know: is everything safe?
@@ -106,6 +113,14 @@ impl BackupsPage {
             overview.backups.iter().any(|it| it.on_a_disk == on_a_disk && is_good(it) && !it.beside_the_hub)
         };
         let troubled = overview.backups.iter().any(|it| it.state.problem.is_some());
+        let home = &overview.home;
+        if let Some(problem) = &home.problem {
+            let (title, text) = match home.moving {
+                Some(_) => ("Your files are stuck on their way", "The hub tries again every minute."),
+                None => ("Your files are out of reach", "They show up again as soon as it is back."),
+            };
+            return (Icon::Warning, false, title, format!("{}. {text}", words::capital(problem)));
+        }
         if overview.lost > 0 {
             let text = "They are broken or missing at home. If one of the copies has them, you can bring them back.";
             return (Icon::Warning, false, "Some files are damaged", format!("{}. {text}", files(overview.lost)));
@@ -135,6 +150,11 @@ impl BackupsPage {
             _ if !overview.backups.is_empty() => {
                 let text = "This can take a while. Everybody can go on using the hub, and so can you.";
                 (Icon::Upload, true, "Making the first copy", text.into())
+            }
+            _ if !home.on_a_disk => {
+                let text = "Your files are safe if the hub breaks, but names, albums, chats and calendars are only here. \
+                            A copy holds those as well.";
+                (Icon::Shield, false, "Half of the way there", text.into())
             }
             _ => {
                 let text = "If the hub breaks or gets stolen, everything on it goes too. A copy takes two minutes \
@@ -197,6 +217,17 @@ impl BackupsPage {
                     .child(window)
                     .child(div().pt(px(16.)).text_subtitle(&style).child(place.title))
                     .child(div().pt(px(4.)).text_body(&style).text_color(c.text_secondary).child(place.text))
+                    .children(place.progress.map(|share| {
+                        let bar =
+                            div().h_full().rounded_full().bg(c.accent).w(gpui_kit::relative(share.clamp(0.02, 1.)));
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .pt(px(12.))
+                            .child(div().flex_1().h(px(6.)).rounded_full().bg(c.control_border).child(bar))
+                            .child(div().text_caption(&style).child(format!("{:.0} %", (share * 100.).floor())))
+                    }))
                     .child(div().flex_1())
                     .children(place.action.map(|action| div().flex().child(action))),
             )
@@ -216,17 +247,34 @@ impl BackupsPage {
         let none = cheapest.map_or("Survives a fire and burglars.".to_owned(), |offer| {
             format!("Survives a fire and burglars. {} for what you have now.", capital_price(offer))
         });
+        let place = &overview.home;
         let home = Station {
-            icon: Icon::Home,
-            lit: true,
-            title: "At home",
-            text: format!("{}, {}", files(overview.files), words::size(overview.bytes as i64)),
-            action: None,
+            icon: match (place.own, place.on_a_disk) {
+                (true, _) => Icon::Home,
+                (false, true) => Icon::Disk,
+                (false, false) => Icon::Cloud,
+            },
+            lit: place.problem.is_none(),
+            title: if place.own { "At home".into() } else { place.name.clone() },
+            text: match &place.moving {
+                Some(moving) => format!("Coming over from {}", moving.from),
+                None => format!("{}, {}", files(overview.files), words::size(overview.bytes as i64)),
+            },
+            // Until it knows how much there is, nothing has arrived.
+            progress: place.moving.as_ref().map(|it| it.done as f32 / it.total.max(1) as f32),
+            action: Some(match place.moving {
+                Some(_) => Button::new("turn-around", "Turn around").on_click(cx.listener(|this, _, _, cx| {
+                    this.call(cx, async move |session: Session| session.turn_files_around().await, |_, ()| {});
+                })),
+                None => Button::new("choose-home", "Move them")
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_home(window, cx))),
+            }),
         };
         let disk = Station {
             icon: Icon::Disk,
             lit: disks.iter().any(|it| is_good(it) && !it.beside_the_hub),
-            title: "On another disk",
+            title: "On another disk".into(),
+            progress: None,
             text: text(&disks, "A USB disk, or a second one in the computer.".into()),
             action: disks.is_empty().then(|| {
                 Button::new("choose-disk", "Choose a disk")
@@ -237,7 +285,8 @@ impl BackupsPage {
         let cloud = Station {
             icon: Icon::Cloud,
             lit: clouds.iter().any(|it| is_good(it)),
-            title: "Somewhere else",
+            title: "Somewhere else".into(),
+            progress: None,
             text: text(&clouds, none),
             action: clouds.is_empty().then(|| {
                 Button::new("choose-service", "Compare prices")
@@ -424,8 +473,10 @@ struct Station {
     icon: Icon,
     /// There is a good copy.
     lit: bool,
-    title: &'static str,
+    title: String,
     text: String,
+    /// How much of something has arrived, from 0 to 1.
+    progress: Option<f32>,
     action: Option<Button>,
 }
 
@@ -465,8 +516,9 @@ fn capital_price(offer: &Offer) -> String {
 impl Render for BackupsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let text = "Copies are sealed before they leave the hub. Whoever keeps them for you sees nothing but noise.";
-        let page = page("backups", "Backups", text, cx);
+        let text =
+            "Where your files live, and where copies are. Everything is sealed, so others see nothing but noise.";
+        let page = page("backups", "Storage", text, cx);
         let Some(overview) = self.overview.ready().cloned() else {
             return page.child(self.overview.show(cx, |_| div().into_any_element()));
         };
@@ -523,19 +575,45 @@ impl Render for BackupsPage {
     }
 }
 
-/// Tries the new place, and closes the dialog when it works.
-fn add<V: 'static>(
-    new: NewBackup,
+/// What somebody is looking for a place for.
+#[derive(Clone, Copy, PartialEq)]
+enum Purpose {
+    Copy,
+    /// The files themselves.
+    Home,
+}
+
+impl Purpose {
+    /// Tries the new place, and closes the dialog when it works.
+    fn use_place<V: 'static>(
+        self,
+        name: String,
+        place: PlaceConfig,
+        window: &mut Window,
+        cx: &mut Context<V>,
+        failed: impl FnOnce(&mut V, SharedString) + 'static,
+    ) {
+        let session = Account::session(cx);
+        let done = online(cx, async move {
+            match self {
+                Self::Copy => session.add_backup(&NewBackup { name, place }).await.map(drop),
+                Self::Home => session.move_files(&MoveFiles { name, place: Some(place) }).await,
+            }
+        });
+        finish(done, window, cx, failed);
+    }
+}
+
+fn finish<V: 'static>(
+    done: impl Future<Output = Result<(), Error>> + 'static,
     window: &mut Window,
     cx: &mut Context<V>,
     failed: impl FnOnce(&mut V, SharedString) + 'static,
 ) {
-    let session = Account::session(cx);
-    let added = online(cx, async move { session.add_backup(&new).await });
     cx.spawn_in(window, async move |this: WeakEntity<V>, cx| {
-        let added = added.await;
-        this.update_in(cx, |this, window, cx| match added {
-            Ok(_) => close_dialog(window, cx),
+        let done = done.await;
+        this.update_in(cx, |this, window, cx| match done {
+            Ok(()) => close_dialog(window, cx),
             Err(error) => {
                 let words = failure(&error, cx);
                 failed(this, words);
@@ -546,7 +624,83 @@ fn add<V: 'static>(
     .detach();
 }
 
-/// Where on the hub's computer copies can go.
+/// The kinds of places the files themselves can move to.
+struct HomeForm {
+    /// They are in the hub's own folder.
+    own: bool,
+    /// How much there is, in bytes.
+    now: u64,
+    busy: bool,
+    trouble: Option<SharedString>,
+}
+
+impl HomeForm {
+    fn come_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.trouble = None;
+        let session = Account::session(cx);
+        let done = online(cx, async move { session.move_files(&MoveFiles { name: String::new(), place: None }).await });
+        finish(done, window, cx, |this: &mut Self, words| {
+            this.busy = false;
+            this.trouble = Some(words);
+        });
+        cx.notify();
+    }
+}
+
+impl Render for HomeForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let c = style.colors.clone();
+        let choice = |n: usize, icon: Icon, title: &'static str, text: &'static str| {
+            option(("home", n), false, &style)
+                .child(icon.size(px(22.)).text_color(c.text_secondary))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_strong(&style).child(title))
+                        .child(div().text_caption(&style).child(text)),
+                )
+                .child(Icon::ChevronRight.size(px(16.)).text_color(c.text_tertiary))
+        };
+        let now = self.now;
+        let disk = choice(1, Icon::Disk, "On another disk", "A larger one, or a drive in your network").on_click(
+            cx.listener(|_, _, window, cx| {
+                close_dialog(window, cx);
+                let form = cx.new(|cx| DiskForm::new(Purpose::Home, window, cx));
+                open_dialog("Your files on another disk", px(540.), form, None, window, cx);
+            }),
+        );
+        let service = choice(2, Icon::Cloud, "With a service", "Never full, but you pay for it every month").on_click(
+            cx.listener(move |_, _, window, cx| {
+                close_dialog(window, cx);
+                let form = cx.new(|cx| ServiceForm::new(Purpose::Home, now, cx));
+                open_dialog("Your files with a service", px(600.), form, None, window, cx);
+            }),
+        );
+        let home = (!self.own).then(|| {
+            choice(0, Icon::Home, "On the hub itself", "Next to everything else it looks after")
+                .on_click(cx.listener(|this, _, window, cx| this.come_home(window, cx)))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(div().text_body(&style).text_color(c.text_secondary).child(
+                "This moves all photos, videos and files, and those from chats. Everybody can go on using them \
+                 meanwhile. They are sealed wherever they are, so nobody else can look at them.",
+            ))
+            .child(div().flex().flex_col().gap(px(8.)).children(home).child(disk).child(service))
+            .children(self.busy.then(|| progress_ring("coming-home", px(20.), cx)))
+            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)))
+    }
+}
+
+/// Where on the hub's computer something can go.
 #[derive(Clone, Copy, PartialEq)]
 enum Spot {
     Disk(usize),
@@ -555,6 +709,7 @@ enum Spot {
 }
 
 struct DiskForm {
+    purpose: Purpose,
     disks: Loaded<Vec<Disk>>,
     chosen: Option<Spot>,
     folder: Entity<InputState>,
@@ -563,7 +718,7 @@ struct DiskForm {
 }
 
 impl DiskForm {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(purpose: Purpose, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // One that is plugged in now is there a moment later.
         cx.spawn(async move |this, cx| {
             loop {
@@ -587,14 +742,15 @@ impl DiskForm {
             }
         })
         .detach();
-        Self { disks: Loaded::Loading, chosen: None, folder, busy: false, trouble: None }
+        Self { purpose, disks: Loaded::Loading, chosen: None, folder, busy: false, trouble: None }
     }
 
-    fn place(&self, cx: &App) -> Option<NewBackup> {
+    fn place(&self, cx: &App) -> Option<(String, PlaceConfig)> {
         let (name, path) = match self.chosen? {
             Spot::Disk(index) => {
                 let disk = self.disks.ready()?.get(index)?;
-                (disk.name.clone(), disk.folder.clone())
+                let folder = if self.purpose == Purpose::Home { &disk.files } else { &disk.folder };
+                (disk.name.clone(), folder.clone())
             }
             Spot::Folder => {
                 let path = self.folder.read(cx).value().trim().to_owned();
@@ -603,14 +759,14 @@ impl DiskForm {
                 (name.to_owned(), path.into())
             }
         };
-        (!name.is_empty()).then_some(NewBackup { name, place: PlaceConfig::Folder(Folder { path }) })
+        (!name.is_empty()).then_some((name, PlaceConfig::Folder(Folder { path })))
     }
 
     fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(new) = self.place(cx).filter(|_| !self.busy) else { return };
+        let Some((name, place)) = self.place(cx).filter(|_| !self.busy) else { return };
         self.busy = true;
         self.trouble = None;
-        add(new, window, cx, |this, words| {
+        self.purpose.use_place(name, place, window, cx, |this: &mut Self, words| {
             this.busy = false;
             this.trouble = Some(words);
         });
@@ -672,11 +828,26 @@ impl Render for DiskForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = style.colors.clone();
+        let (words, button) = match self.purpose {
+            Purpose::Copy => (
+                "The hub makes a folder of its own on it and touches nothing else. You can unplug the disk whenever \
+                 you like. The hub catches up when it is back.",
+                "Copy it here",
+            ),
+            Purpose::Home => (
+                "The hub makes a folder of its own on it and touches nothing else. The disk has to stay connected, \
+                 because without it nobody can open a photo or a file.",
+                "Move them here",
+            ),
+        };
         let list = match self.disks.ready() {
             None => self.disks.show(cx, |_| div().into_any_element()),
             Some(disks) => {
+                let is_home = self.purpose == Purpose::Home;
                 let only_home = disks.iter().all(|disk| disk.holds_the_hub);
-                let rows = disks.iter().enumerate().map(|(index, disk)| {
+                // There, the files are already.
+                let others = disks.iter().enumerate().filter(|(_, disk)| !is_home || !disk.holds_the_hub);
+                let rows = others.map(|(index, disk)| {
                     let text = format!(
                         "{} free of {}{}",
                         words::size(disk.free as i64),
@@ -726,14 +897,13 @@ impl Render for DiskForm {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(div().text_body(&style).text_color(c.text_secondary).child(
-                "The hub makes a folder of its own on it and touches nothing else. You can unplug the disk whenever you \
-                 like. The hub catches up when it is back.",
-            ))
+            .child(div().text_body(&style).text_color(c.text_secondary).child(words))
             .child(div().flex().flex_col().gap(px(8.)).child(list).child(self.other_folder(cx)))
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, "This place does not work").text(words)))
+            .children(
+                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "This place does not work").text(words)),
+            )
             .child(dialog_buttons(
-                Button::new("use-disk", "Copy it here")
+                Button::new("use-disk", button)
                     .primary()
                     .busy(self.busy)
                     .disabled(self.place(cx).is_none())
@@ -750,6 +920,7 @@ const AMOUNTS: [u64; 4] = [100_000_000_000, 500_000_000_000, 2_000_000_000_000, 
 const AMOUNT_NAMES: &[&str] = &["100 GB", "500 GB", "2 TB", "10 TB"];
 
 struct ServiceForm {
+    purpose: Purpose,
     /// Which of the amounts the prices are for.
     amount: usize,
     offers: Loaded<Vec<Offer>>,
@@ -761,10 +932,17 @@ struct ServiceForm {
 
 impl ServiceForm {
     /// Starts with prices for a bit more than there is `now`.
-    fn new(now: u64, cx: &mut Context<Self>) -> Self {
+    fn new(purpose: Purpose, now: u64, cx: &mut Context<Self>) -> Self {
         let amount = AMOUNTS.iter().position(|amount| *amount > now).unwrap_or(AMOUNTS.len() - 1);
-        let mut this =
-            Self { amount, offers: Loaded::Loading, chosen: None, fields: Vec::new(), busy: false, trouble: None };
+        let mut this = Self {
+            purpose,
+            amount,
+            offers: Loaded::Loading,
+            chosen: None,
+            fields: Vec::new(),
+            busy: false,
+            trouble: None,
+        };
         this.ask(amount, cx);
         this
     }
@@ -798,7 +976,7 @@ impl ServiceForm {
             Ok(place) => {
                 self.busy = true;
                 self.trouble = None;
-                add(NewBackup { name: offer.name.clone(), place }, window, cx, |this, words| {
+                self.purpose.use_place(offer.name.clone(), place, window, cx, |this: &mut Self, words| {
                     this.busy = false;
                     this.trouble = Some(words);
                 });
@@ -811,7 +989,9 @@ impl ServiceForm {
         let this = cx.entity().downgrade();
         let style = cx.style();
         let c = style.colors.clone();
-        let offers = self.offers.ready().into_iter().flatten().filter_map(|offer| {
+        // From frozen places, a photo would take hours to open.
+        let usable = |offer: &&Offer| self.purpose == Purpose::Copy || !offer.frozen;
+        let offers = self.offers.ready().into_iter().flatten().filter(usable).filter_map(|offer| {
             SERVICES.iter().find(|service| service.id == offer.id).map(|service| (service, offer.clone()))
         });
         let rows: Vec<_> = offers
@@ -925,10 +1105,13 @@ impl Render for ServiceForm {
                 self.trouble.clone().map(|words| Notice::new(Tone::Critical, "This does not work yet").text(words)),
             )
             .child(dialog_buttons(
-                Button::new("use-service", "Start copying")
-                    .primary()
-                    .busy(self.busy)
-                    .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
+                Button::new(
+                    "use-service",
+                    if self.purpose == Purpose::Copy { "Start copying" } else { "Start moving" },
+                )
+                .primary()
+                .busy(self.busy)
+                .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
                 Button::new("back", "Back").on_click(cx.listener(|this, _, _, cx| {
                     this.chosen = None;
                     this.trouble = None;

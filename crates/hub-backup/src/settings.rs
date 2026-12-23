@@ -2,7 +2,7 @@ use std::{fs, io::Write, path::Path};
 
 use anyhow::{Context, ensure};
 use hub_protocol::{Backup, BackupState, PlaceConfig};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 /// In the folder with the hub's secrets, because it holds the logins of storage services. It is part of the snapshots,
@@ -40,23 +40,31 @@ pub struct Target {
 
 impl Settings {
     pub fn load(data: &Path) -> anyhow::Result<Self> {
-        let path = data.join(FILE);
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-        serde_json::from_slice(&fs::read(&path)?).with_context(|| format!("{} is damaged", path.display()))
+        load(data, FILE)
     }
 
     pub fn save(&self, data: &Path) -> anyhow::Result<()> {
-        let path = data.join(FILE);
-        let folder = path.parent().context("the file is in a folder")?;
-        // Appears complete or not at all, and only for the hub's own user.
-        let mut file = tempfile::NamedTempFile::new_in(folder)?;
-        file.write_all(&serde_json::to_vec_pretty(self)?)?;
-        file.as_file().sync_all()?;
-        file.persist(&path)?;
-        Ok(())
+        save(self, data, FILE)
     }
+}
+
+pub fn load<T: Default + DeserializeOwned>(data: &Path, file: &str) -> anyhow::Result<T> {
+    let path = data.join(file);
+    if !path.exists() {
+        return Ok(T::default());
+    }
+    serde_json::from_slice(&fs::read(&path)?).with_context(|| format!("{} is damaged", path.display()))
+}
+
+pub fn save(settings: &impl Serialize, data: &Path, file: &str) -> anyhow::Result<()> {
+    let path = data.join(file);
+    let folder = path.parent().context("the file is in a folder")?;
+    // Appears complete or not at all, and only for the hub's own user.
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(&serde_json::to_vec_pretty(settings)?)?;
+    file.as_file().sync_all()?;
+    file.persist(&path)?;
+    Ok(())
 }
 
 impl Target {

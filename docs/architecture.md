@@ -185,6 +185,8 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 - Every file is sealed before it is stored, at home as well. There is one key per audience: one for the household and one for each person's private files.
 - A `BlobId` is the fingerprint of the *sealed* bytes. Copying, checking, repairing and archiving therefore work without a key, also for private files.
 - Duplicates are found by the fingerprint of the original content, within one audience only. Anything else would reveal what somebody else keeps.
+- The store can move to another disk or service while everybody goes on using it. New files go to the new place at once, the others follow, and reading looks in both. Nothing is removed from the old place before all of it is seen to be in the new one. A move can be interrupted, goes on after a restart, and can turn around.
+- If the store is with a service, small files (previews, mostly) that were read or added lately are also kept on the hub, sealed as always, up to 10 GB. So walls of photos stay quick and cost nothing.
 - An archive holds bundles in cheap, slow storage. The indexes and a copy of the databases lie beside them in quick storage. Without the databases, the files have no names.
 - Bundles are rewritten from the copy at home, never by reading the archive, because reading is what costs money there.
 
@@ -316,8 +318,9 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 - Places that are quick to read (a disk, S3, WebDAV) get whole files. Frozen ones (Amazon Deep Archive) get bundles, because every object and every early deletion costs money there.
 - A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, and within the hour when files were added or deleted. The last thing a run stores is the snapshot, so whatever it mentions is there.
 - Every part of the hub that keeps files has a `Ledger` (in `hub-blobs`), which says what is in use and what was deleted. All of them share one store, so photos, files and what people send in chats get the same backups.
+- Where the files themselves are is decided here too (`main_place.rs`), because it needs the same places, prices and disks. The setting is in `secrets/files.json`, so it is part of the snapshots: a hub that is brought back finds files it kept with a service right where they were. On a disk that is not connected, the hub writes nothing and calls nothing lost.
 - In a folder that is not empty, a backup makes a folder of its own.
-- Every file is read once a month. What is damaged or missing at home is repaired from any quick place, and the other way round. Bringing back a hub uses the same path: its files are simply missing. Taking files out of a frozen place costs money, so the owner has to ask for it.
+- Every file is read once a month, unless it is with a service, which checks by itself and charges for reading. What is damaged or missing at home is repaired from any quick place, and the other way round. Bringing back a hub uses the same path: its files are simply missing. Taking files out of a frozen place costs money, so the owner has to ask for it.
 - A file is only removed from a place if `files` says it was deleted on purpose. A folder without the mark of its backup counts as a disk that is not connected, not as an empty one.
 - With a PostgreSQL that is not the hub's own (`DATABASE_URL`), snapshots only hold the secrets. Its owner has to back it up.
 

@@ -7,6 +7,7 @@
 //! The owner sets this up and holds the recovery key, but never sees names of files that are private to others here.
 
 mod disks;
+mod main_place;
 mod recover;
 mod routes;
 mod run;
@@ -31,6 +32,8 @@ use hub_protocol::{Backup, BackupOverview, NewBackup, Offer, PlaceConfig, clean_
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use main_place::MainPlace;
+pub use main_place::open_store;
 pub use recover::recover;
 pub use routes::router;
 use settings::{Settings, Target};
@@ -50,6 +53,7 @@ struct Inner {
     key: Key,
     data: PathBuf,
     settings: Mutex<Settings>,
+    main: MainPlace,
     wake: Notify,
     running: AtomicBool,
     live: Live,
@@ -68,16 +72,21 @@ impl Backups {
         live: Live,
     ) -> anyhow::Result<Self> {
         let settings = Mutex::new(Settings::load(&data)?);
+        let main = MainPlace::open(&data)?;
         let (wake, running) = Default::default();
-        Ok(Self(Arc::new(Inner { files, others, snapshots, key, data, settings, wake, running, live })))
+        Ok(Self(Arc::new(Inner { files, others, snapshots, key, data, settings, main, wake, running, live })))
     }
 
     fn settings(&self) -> MutexGuard<'_, Settings> {
         self.0.settings.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Keeps all copies up to date for as long as the hub runs.
+    /// Keeps all copies up to date, and everything where it should be, for as long as the hub runs.
     pub async fn work(self) {
+        tokio::join!(self.keep_copying(), self.keep_carrying());
+    }
+
+    async fn keep_copying(&self) {
         loop {
             self.set_running(true);
             if let Err(error) = self.run().await {
@@ -111,8 +120,10 @@ impl Backups {
 
     pub async fn overview(&self) -> anyhow::Result<BackupOverview> {
         let inventory = self.inventory().await?;
+        let home = self.files_home();
         let settings = self.settings();
         Ok(BackupOverview {
+            home,
             running: self.0.running.load(Relaxed),
             files: inventory.blobs.len() as u64,
             bytes: inventory.bytes,
@@ -124,6 +135,7 @@ impl Backups {
     /// Adds a place after making sure that it works and does not hold the backup of another hub.
     pub async fn add(&self, new: NewBackup) -> anyhow::Result<Backup> {
         let mut target = Target::new(clean_name(&new.name)?, new.place);
+        ensure!(!self.is_main(&target.place), "Your files themselves are there. A copy has to be somewhere else");
         if let PlaceConfig::Folder(folder) = &mut target.place {
             ensure!(folder.path.is_absolute(), "Please give the whole path of the folder");
             folder.path = disks::own_folder(&folder.path);
@@ -132,9 +144,7 @@ impl Backups {
             tokio::fs::create_dir_all(&folder.path).await.context("The hub may not write there")?;
         }
         if let PlaceConfig::Folder(folder) = &target.place {
-            let (folder, data) = (folder.path.clone(), self.0.data.clone());
-            target.beside_the_hub =
-                tokio::task::spawn_blocking(move || disks::on_the_same_disk(&folder, &data)).await??;
+            target.beside_the_hub = self.is_beside(folder.path.clone()).await?;
         }
         if !target.place.is_frozen() {
             Store::open(&target.place, self.scratch()).await?;

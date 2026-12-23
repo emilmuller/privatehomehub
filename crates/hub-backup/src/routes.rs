@@ -2,9 +2,9 @@ use axum::{
     Json, Router,
     extract::{FromRef, Path, Query, State},
     http::StatusCode,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
-use hub_protocol::{Backup, BackupOverview, Disk, NewBackup, Offer, RecoveryKey, Secret};
+use hub_protocol::{Backup, BackupOverview, Disk, MoveFiles, NewBackup, Offer, RecoveryKey, Secret};
 use hub_web::{ApiError, Body, Gate, Owner};
 use uuid::Uuid;
 
@@ -21,6 +21,7 @@ where
 {
     Router::new()
         .route("/backups", get(overview).post(add))
+        .route("/backups/home", put(move_files).delete(turn_around))
         .route("/backups/{id}", delete(remove))
         .route("/backups/{id}/bring-back", post(bring_back))
         .route("/backups/run", post(run))
@@ -36,6 +37,21 @@ async fn overview(State(backups): State<Backups>, _: Owner) -> Reply<BackupOverv
 async fn add(State(backups): State<Backups>, _: Owner, Body(new): Body<NewBackup>) -> Reply<Backup> {
     // Whatever goes wrong here is about the place, and the owner has to know what it is.
     backups.add(new).await.map(Json).map_err(|error| ApiError::bad_request(format!("{error:#}")))
+}
+
+async fn move_files(
+    State(backups): State<Backups>,
+    _: Owner,
+    Body(to): Body<MoveFiles>,
+) -> Result<StatusCode, ApiError> {
+    // As above.
+    backups.move_files(to).await.map_err(|error| ApiError::bad_request(format!("{error:#}")))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn turn_around(State(backups): State<Backups>, _: Owner) -> Result<StatusCode, ApiError> {
+    backups.turn_around().await.map_err(|error| ApiError::bad_request(format!("{error:#}")))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn found(found: anyhow::Result<bool>) -> Result<StatusCode, ApiError> {
