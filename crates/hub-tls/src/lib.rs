@@ -24,6 +24,8 @@ use zeroize::Zeroizing;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TlsError {
+    #[error("this hub was made by an older version that had another kind of identity key, and has to be set up again")]
+    OldIdentity,
     #[error("the hub's identity key is damaged")]
     Identity(#[from] rcgen::Error),
     #[error("encrypted connections could not be set up")]
@@ -43,7 +45,11 @@ impl HubIdentity {
 
     pub fn from_secret(pkcs8: &[u8]) -> Result<Self, TlsError> {
         let der = PrivatePkcs8KeyDer::from(pkcs8.to_vec());
-        Ok(Self { pair: KeyPair::from_pkcs8_der_and_sign_algo(&der, &PKCS_ML_DSA_65)? })
+        match KeyPair::from_pkcs8_der_and_sign_algo(&der, &PKCS_ML_DSA_65) {
+            Ok(pair) => Ok(Self { pair }),
+            Err(_) if KeyPair::try_from(&der).is_ok() => Err(TlsError::OldIdentity),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub fn key(&self) -> HubKey {
@@ -214,6 +220,13 @@ mod tests {
         let (hub, impostor) = (identity(), identity());
         assert_eq!(handshake(&hub, Trust::Only(hub.key())), Ok(()));
         assert!(handshake(&impostor, Trust::Only(hub.key())).is_err());
+    }
+
+    #[test]
+    fn an_older_kind_of_key_is_not_called_damaged() {
+        let old = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap().serialize_der();
+        assert!(matches!(HubIdentity::from_secret(&old), Err(TlsError::OldIdentity)));
+        assert!(matches!(HubIdentity::from_secret(b"nonsense"), Err(TlsError::Identity(_))));
     }
 
     #[test]

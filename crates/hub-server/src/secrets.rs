@@ -31,7 +31,7 @@ impl Secrets {
 
     pub fn identity(&self) -> anyhow::Result<HubIdentity> {
         let secret = self.get("identity", || Ok(HubIdentity::generate_secret()?.to_vec()))?;
-        HubIdentity::from_secret(&secret).context("secrets/identity is damaged")
+        HubIdentity::from_secret(&secret).context("secrets/identity cannot be used")
     }
 
     pub fn passwords(&self, identity: &HubIdentity) -> anyhow::Result<PasswordServer> {

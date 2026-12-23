@@ -29,19 +29,7 @@ impl TestHub {
     pub async fn start_on(listen: &str) -> Self {
         let _ = tracing_subscriber::fmt().with_env_filter("warn,hub_server=info").with_test_writer().try_init();
         let folder = tempfile::tempdir().unwrap();
-        let config = Config {
-            data: Some(folder.path().into()),
-            listen: listen.parse().unwrap(),
-            addresses: vec![],
-            unlisted: false,
-            apps_listen: "127.0.0.1:0".parse().unwrap(),
-            apps_addresses: vec![],
-            database_url: None,
-            postgres_programs: std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from),
-            models: std::env::var_os("HUB_TEST_VISION").map(PathBuf::from),
-            no_photo_search: std::env::var_os("HUB_TEST_VISION").is_none(),
-            allow_local_web: true,
-        };
+        let config = config(folder.path(), listen);
         let running = Hub::start(&config).await.unwrap();
         Self { config, running, folder }
     }
@@ -61,6 +49,22 @@ impl TestHub {
     /// The home database, as the AI sees it.
     pub async fn home(&self) -> PgConnection {
         connect(&ai_role(self.folder.path()).database("home")).await
+    }
+}
+
+pub fn config(data: &Path, listen: &str) -> Config {
+    Config {
+        data: Some(data.into()),
+        listen: listen.parse().unwrap(),
+        addresses: vec![],
+        unlisted: false,
+        apps_listen: "127.0.0.1:0".parse().unwrap(),
+        apps_addresses: vec![],
+        database_url: None,
+        postgres_programs: std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from),
+        models: std::env::var_os("HUB_TEST_VISION").map(PathBuf::from),
+        no_photo_search: std::env::var_os("HUB_TEST_VISION").is_none(),
+        allow_local_web: true,
     }
 }
 

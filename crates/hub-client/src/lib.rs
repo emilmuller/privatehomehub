@@ -39,9 +39,19 @@ use hub_protocol::HubLink;
 
 /// The link to set up a new hub that runs on this very computer, if there is one waiting for an owner.
 pub fn local_setup_link() -> Option<HubLink> {
+    from_local_hub("setup-link.txt")?.parse().ok()
+}
+
+/// Why the hub on this very computer could not start the last time, in the words of its log. There is nothing to hear
+/// when it runs, or when there is none.
+pub fn local_trouble() -> Option<String> {
+    from_local_hub("trouble.txt")
+}
+
+fn from_local_hub(file: &str) -> Option<String> {
     let folder = match std::env::var_os("HOMEHUB_DATA") {
         Some(folder) => folder.into(),
         None => dirs::data_local_dir()?.join("PrivateHomeHub").join("server"),
     };
-    std::fs::read_to_string(folder.join("setup-link.txt")).ok()?.parse().ok()
+    std::fs::read_to_string(folder.join(file)).ok()
 }

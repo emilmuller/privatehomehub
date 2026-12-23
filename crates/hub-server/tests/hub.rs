@@ -233,3 +233,14 @@ async fn private_databases_are_out_of_reach_for_everyone_else() {
     assert_eq!(diary, "secret");
     hub.running.stop().await.unwrap();
 }
+
+#[tokio::test]
+async fn an_app_can_read_why_the_hub_is_not_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let trouble = folder.path().join("trouble.txt");
+    std::fs::create_dir(folder.path().join("secrets")).unwrap();
+    std::fs::write(folder.path().join("secrets/identity"), "nonsense").unwrap();
+    let config = common::config(folder.path(), "127.0.0.1:0");
+    let error = hub_server::run(&config, |_| panic!("it cannot start")).await.unwrap_err();
+    assert_eq!(std::fs::read_to_string(&trouble).unwrap(), format!("{error:#}"));
+}
