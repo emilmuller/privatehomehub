@@ -85,6 +85,8 @@ pub struct Shape {
 
 /// What the list that shows a conversation has to know about its rows.
 pub enum Moved {
+    /// It is there now, or could not be loaded. It may have no rows.
+    Loaded,
     /// There may be more or fewer of them, and these changed.
     Rows(Range<usize>),
     /// This one was looked for.
@@ -240,6 +242,7 @@ impl Transcript {
                         }
                     }
                 }
+                cx.emit(Moved::Loaded);
                 cx.notify();
             })
         })

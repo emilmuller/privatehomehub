@@ -227,6 +227,7 @@ impl Timeline {
 
     fn follow(&mut self, transcript: &Entity<Transcript>, moved: &Moved, cx: &mut Context<Self>) {
         match moved {
+            Moved::Loaded => self.arrange(cx),
             Moved::Rows(changed) => {
                 self.arrange(cx);
                 self.measure_rows(transcript, changed.clone(), cx);
