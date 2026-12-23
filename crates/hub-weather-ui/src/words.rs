@@ -1,7 +1,7 @@
 //! How the weather is said and which pictures and colours go with it.
 
 use gpui_kit::{Hsla, rgb};
-use hub_client::protocol::weather::{Conditions, Forecast, Sky, SunDay, WeatherHour};
+use hub_client::protocol::weather::{Conditions, Forecast, Sky, WeatherHour};
 use hub_ui::{Icon, Style, region};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 
@@ -69,18 +69,6 @@ pub fn coming(forecast: &Forecast, now: Timestamp, zone: &TimeZone) -> Option<St
     })
 }
 
-/// The next time the sun comes up or goes down, and whether it comes up. None while it stays where it is.
-pub fn next_turn(now: Timestamp, zone: &TimeZone, latitude: f64, longitude: f64) -> Option<(Timestamp, bool)> {
-    let today = zone.to_datetime(now).date();
-    // Yesterday's sun can set after midnight.
-    let days = [today.yesterday().ok()?, today, today.tomorrow().ok()?];
-    let turns = days.into_iter().filter_map(|day| match hub_dates::sun_on(day, zone, latitude, longitude) {
-        SunDay::Rises { rise, set } => Some([(rise, true), (set, false)]),
-        _ => None,
-    });
-    turns.flatten().filter(|(at, _)| *at > now).min()
-}
-
 /// Such as `5 h 54 min`.
 pub fn long(seconds: i64) -> String {
     let minutes = (seconds + 30) / 60;
@@ -135,15 +123,5 @@ mod tests {
         assert!(say(&tomorrow).contains(" tomorrow, then"));
         assert_eq!(say(&[false; 24]), "Dry for the next 24 hours.");
         assert_eq!(coming(&forecast(&[]), now, &TimeZone::UTC), None);
-    }
-
-    #[test]
-    fn the_next_turn_of_the_sun() {
-        let oslo = TimeZone::get("Europe/Oslo").unwrap();
-        let next = |now: &str, latitude| next_turn(now.parse().unwrap(), &oslo, latitude, 15.);
-        assert!(!next("2026-12-23T11:00:00Z", 60.).unwrap().1);
-        let (rise, up) = next("2026-12-23T20:00:00Z", 60.).unwrap();
-        assert!(up && rise.to_string().starts_with("2026-12-24"));
-        assert_eq!(next("2026-12-23T11:00:00Z", 78.), None);
     }
 }

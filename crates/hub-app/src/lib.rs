@@ -34,7 +34,7 @@ pub mod words;
 
 pub use dragged::DraggedFiles;
 pub use faces::forget_face;
-pub use facts::{HomeLocation, HomePeople, HomeWeather};
+pub use facts::{HomeLocation, HomePeople, HomeWeather, as_painted};
 pub use kept::{keep, keep_in, let_go};
 pub use loaded::Loaded;
 pub use news::{HubIs, on_any_change, on_change};

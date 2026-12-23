@@ -1,17 +1,14 @@
 //! The screens of the weather.
 //!
 //! [`page`] holds the places and fetches their forecasts. What is next to it only draws: [`now`], [`hours`], [`days`]
-//! and [`sun`]. [`WeatherLine`] is one line about it all, for Home.
+//! and [`sun`].
 
 mod days;
 mod hours;
-mod line;
 mod now;
 mod page;
 mod sun;
 mod words;
-
-pub use line::WeatherLine;
 
 use hub_app::Section;
 use hub_ui::Icon;

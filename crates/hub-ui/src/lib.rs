@@ -57,7 +57,7 @@ pub use icon::{Assets, Icon, logo};
 pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
 pub use on_photo::{OnPhoto, on_photo};
-pub use outside::{Backdrop, Place, Sky, Weather};
+pub use outside::{Backdrop, Place, Sky, Vista, Weather};
 pub use page::{PAGE_WIDTH, page, row};
 pub use parts::{
     Card, Door, Launcher, Notice, Tile, Tone, badge, details_row, glance, progress_ring, progress_ring_on,

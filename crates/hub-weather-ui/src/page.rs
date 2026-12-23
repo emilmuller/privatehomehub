@@ -8,7 +8,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Div, Entity, ScrollHandle, SharedString, Stateful, Task, Window, div, point, px,
 };
-use hub_app::{Account, HomeLocation, HomeWeather, Loaded, can_undo, failure, go_to, keep_in, on_change, online};
+use hub_app::{
+    Account, HomeLocation, HomeWeather, Loaded, as_painted, can_undo, failure, go_to, keep_in, on_change, online,
+};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -18,13 +20,14 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Link, Notice, PAGE_WIDTH, Picked, StyledText, Tone, Toolbar, menu,
-    motion::Rise, page_width, progress_ring, region, screen, side, side_heading, side_item, side_item_with, side_title,
+    ActiveStyle, Button, Edge, Field, Icon, Link, Notice, PAGE_WIDTH, Picked, Place, StyledText, Tone, Toolbar, Vista,
+    menu, motion::Rise, page_width, progress_ring, region, screen, side, side_heading, side_item, side_item_with,
+    side_title,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::json;
 
-use crate::{TOPICS, days, hours, line::every_minute, now, sun, words};
+use crate::{TOPICS, days, hours, now, sun, words};
 
 /// Somebody who stops typing for this long wants to see what there is.
 const PAUSE: Duration = Duration::from_millis(600);
@@ -56,6 +59,9 @@ pub struct WeatherPage {
     searching: Option<Task<()>>,
     trouble: Option<SharedString>,
     is_busy: bool,
+    /// The sky over the place that is shown.
+    vista: Entity<Vista>,
+    scroll: ScrollHandle,
     hours: ScrollHandle,
     _clock: Task<()>,
 }
@@ -106,6 +112,18 @@ fn short(place: &Location) -> SharedString {
     place.address.split(", ").find(is_words).unwrap_or(&place.address).to_owned().into()
 }
 
+/// Draws a view again every minute, because time goes on.
+fn every_minute<V: 'static>(cx: &mut Context<V>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(60)).await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                return;
+            }
+        }
+    })
+}
+
 impl WeatherPage {
     pub fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
         keep_in(window, cx, Self::new)
@@ -136,6 +154,8 @@ impl WeatherPage {
             searching: None,
             trouble: None,
             is_busy: false,
+            vista: cx.new(|cx| Vista::new(Place { latitude: 0., longitude: 0. }, cx)),
+            scroll: ScrollHandle::new(),
             hours: ScrollHandle::new(),
             _clock: every_minute(cx),
         }
@@ -196,7 +216,9 @@ impl WeatherPage {
 
     fn go(&mut self, place: Option<Location>, cx: &mut Context<Self>) {
         self.showing = place;
-        self.hours.set_offset(point(px(0.), px(0.)));
+        for scroll in [&self.hours, &self.scroll] {
+            scroll.set_offset(point(px(0.), px(0.)));
+        }
         cx.notify();
     }
 
@@ -428,7 +450,11 @@ impl WeatherPage {
         let is_elsewhere = zone.to_offset(moment) != TimeZone::system().to_offset(moment);
         let clock = is_elsewhere.then(|| {
             let clock = region().time(zone.to_datetime(moment).time());
-            div().text_caption(&style).child(format!("It is {clock} there. All times are theirs."))
+            format!("It is {clock} there, and all times here are theirs")
+        });
+        let weather = forecast.at(moment).map(|hour| as_painted(hour.outside()));
+        self.vista.update(cx, |vista, cx| {
+            vista.look(Place { latitude: at.0, longitude: at.1 }, weather, cx);
         });
         let is_narrow = width < 620.;
         let days = days::draw(forecast, today, is_narrow, cx);
@@ -459,10 +485,9 @@ impl WeatherPage {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .children(clock)
             .children(
-                now::draw(forecast, moment, &zone, is_narrow, cx)
-                    .map(|now| div().pb(px(8.)).child(now).rise(id("now"), 0)),
+                now::draw(forecast, moment, &zone, clock, &self.vista, cx)
+                    .map(|now| div().child(now).rise(id("now"), 0)),
             )
             .children(
                 hours::draw(forecast, moment, &zone, at, &self.hours, cx)
@@ -516,15 +541,23 @@ impl Render for WeatherPage {
             None if has_list => Toolbar::new("").inner(),
             None => Toolbar::new("Weather"),
         };
-        let content = div().id("weather").size_full().overflow_y_scroll().px(px(28.)).pt(px(20.)).pb(px(28.)).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .max_w(PAGE_WIDTH + px(120.))
-                .when(!has_list, |this| this.child(self.finder(cx)))
-                .child(body),
-        );
+        let content = div()
+            .id("weather")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .px(px(28.))
+            .pt(px(20.))
+            .pb(px(28.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .max_w(PAGE_WIDTH + px(120.))
+                    .when(!has_list, |this| this.child(self.finder(cx)))
+                    .child(body),
+            );
         let page = div().flex_1().min_w_0().h_full().child(screen(toolbar, content, cx));
         let list = has_list.then(|| self.list(&all, window, cx));
         div().size_full().flex().children(list).child(page)

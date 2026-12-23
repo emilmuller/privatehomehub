@@ -54,7 +54,8 @@ impl HomeWeather {
     }
 }
 
-fn as_painted(weather: hub_client::protocol::Weather) -> Weather {
+/// The weather as `hub-ui` paints it.
+pub fn as_painted(weather: hub_client::protocol::Weather) -> Weather {
     let hub_client::protocol::Weather { temperature, clouds, rain, snow, fog, thunder, snow_on_ground } = weather;
     Weather { temperature, clouds, rain, snow, fog, thunder, snow_on_ground }
 }

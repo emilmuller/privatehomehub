@@ -1,7 +1,11 @@
 //! A calendar that looks like a family lives with it, around whatever day it is today.
 
-use hub_client::{Session, protocol::calendar::*};
+use hub_client::{
+    Session,
+    protocol::{Location, calendar::*},
+};
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::family::Family;

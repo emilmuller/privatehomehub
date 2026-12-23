@@ -39,6 +39,8 @@ fn row(
     let name = match day.day {
         day if day == today => "Today".into(),
         day if Some(day) == today.tomorrow().ok() => "Tomorrow".into(),
+        // The same weekday comes again after a week.
+        day if today.until(day).is_ok_and(|ahead| ahead.get_days() >= 7) => day.strftime("%a %-d %b").to_string(),
         day => day.strftime("%A").to_string(),
     };
     let degrees = |celsius: f64| div().flex_none().w(px(34.)).text_body(&style).child(region().temperature(celsius));
@@ -62,10 +64,10 @@ fn row(
         .h(px(44.))
         .px(px(18.))
         .when(!is_first, |this| this.border_t_1().border_color(c.divider))
-        .child(div().flex_none().w(px(84.)).text_strong(&style).child(name))
+        .child(div().flex_none().w(px(88.)).text_strong(&style).child(name))
         .child(words::icon(day.sky, false).size(px(26.)))
         .when(!is_narrow, |this| {
-            let words = div().w(px(128.)).flex_none().truncate().text_body(&style).text_color(c.text_secondary);
+            let words = div().w(px(148.)).flex_none().truncate().text_body(&style).text_color(c.text_secondary);
             this.child(words.child(day.sky.words()))
         })
         .child(falls)

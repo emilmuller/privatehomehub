@@ -3,6 +3,7 @@ mod frost;
 mod plants;
 mod scene;
 mod sky;
+mod vista;
 mod weather;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -15,6 +16,7 @@ use gpui_kit::{
 
 pub use scene::Frame;
 pub use sky::{Place, Sky};
+pub use vista::Vista;
 pub use weather::Weather;
 
 use crate::{
