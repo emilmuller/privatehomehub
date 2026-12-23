@@ -18,8 +18,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, Toolbar, badge, glass, menu,
-    motion::Rise, page_width, progress_ring, screen, side, side_heading, side_title,
+    ActiveStyle, Button, Edge, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, Toolbar, badge, flyout, glass, menu,
+    motion::Rise, page_width, progress_ring, screen, side, side_heading, side_title, smooth,
 };
 use uuid::Uuid;
 
@@ -49,6 +49,7 @@ pub struct Paperwork {
     /// Proposals and papers that the hub is busy with.
     pub busy: HashSet<Uuid>,
     trouble: Option<SharedString>,
+    asks_to_share: bool,
     handing_in: Entity<HandingIn>,
     focus: FocusHandle,
 }
@@ -83,6 +84,7 @@ impl Paperwork {
             edit: None,
             busy: HashSet::new(),
             trouble: None,
+            asks_to_share: false,
             handing_in,
             focus: cx.focus_handle(),
         };
@@ -141,6 +143,7 @@ impl Paperwork {
         self.selected = Some(paper);
         self.edit = None;
         self.trouble = None;
+        self.asks_to_share = false;
         cx.notify();
     }
 
@@ -242,15 +245,42 @@ impl Paperwork {
         self.ask(vec![paper], async move |session| session.read_paper_again(paper).await, |_, _| {}, cx);
     }
 
-    fn ask_to_share(&mut self, paper: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+    /// Who can open the letter, and next to it the question whether everybody should.
+    fn share_button(&self, paper: Uuid, cx: &mut Context<Self>) -> impl IntoElement {
+        let trigger = Button::new("share", "Only you")
+            .icon(Icon::Lock)
+            .kind(Kind::Subtle)
+            .hint("Share")
+            .busy(self.busy.contains(&paper));
         let this = cx.entity();
-        let share = move |cx: &mut App| {
-            this.update(cx, |this, cx| {
-                this.ask(vec![paper], async move |session| session.share_paper(paper).await, |_, _| {}, cx);
+        let sharing = this.clone();
+        let content = move |_: &mut Window, cx: &mut App| {
+            let style = cx.style();
+            let this = sharing.clone();
+            let share = Button::new("share-now", "Share").primary().on_click(move |_, _, cx| {
+                this.update(cx, |this, cx| {
+                    this.asks_to_share = false;
+                    this.ask(vec![paper], async move |session| session.share_paper(paper).await, |_, _| {}, cx);
+                });
             });
+            let words = "Everyone at home can then open it, also from what you added to a calendar of the family.";
+            div()
+                .w(px(300.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(div().text_strong(&style).child("Share this letter?"))
+                .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
+                .child(div().flex().justify_end().pt(px(4.)).child(share))
         };
-        let words = "Everyone at home can then open the letter, also from what you added to a calendar of the family.";
-        Sure::ask("Share this letter?", words, "Share", "Cancel", share, window, cx);
+        flyout("ask-share", trigger, Anchor::TopRight, content, cx).open(self.asks_to_share).on_open_change(
+            move |open, _, cx| {
+                this.update(cx, |this, cx| {
+                    this.asks_to_share = *open;
+                    cx.notify();
+                });
+            },
+        )
     }
 
     fn ask_to_remove(&mut self, paper: Uuid, window: &mut Window, cx: &mut Context<Self>) {
@@ -331,9 +361,9 @@ impl Paperwork {
                 .flex()
                 .flex_col()
                 .gap(px(1.))
-                .children(sending)
-                .children(open)
-                .children(done),
+                .child(smooth("on-the-way-to-the-hub").in_gap(px(1.)).children(sending))
+                .child(smooth("to-look-at").in_gap(px(1.)).children(open))
+                .child(smooth("done").in_gap(px(1.)).children(done)),
         );
         side("papers-list", Edge::Left, LIST_WIDTH, content, cx).into_any_element()
     }
@@ -399,13 +429,7 @@ impl Paperwork {
                 .child("Everyone at home")
                 .into_any_element()
         } else {
-            Button::new("share", "Only you")
-                .icon(Icon::Lock)
-                .kind(Kind::Subtle)
-                .hint("Share")
-                .busy(self.busy.contains(&id))
-                .on_click(cx.listener(move |this, _, window, cx| this.ask_to_share(id, window, cx)))
-                .into_any_element()
+            self.share_button(id, cx).into_any_element()
         };
         let options = vec![
             Picked::from("Open the original").icon(Icon::File),
@@ -442,9 +466,14 @@ impl Paperwork {
                 this.child(div().pt(px(4.)).text_body(&style).text_color(c.text_secondary).child(paper.summary.clone()))
             });
 
-        let waiting = paper.proposals.iter().filter(|proposal| proposal.state == ProposalState::Waiting);
-        // What is in a calendar already is for somebody to look at first.
-        let all: Vec<_> = waiting.filter(|proposal| proposal.already.is_none()).map(|proposal| proposal.id).collect();
+        let all = paper.proposals.iter().filter(|proposal| {
+            // Those that are on their way still count, so that the button stays as it is until all of them are there.
+            // What is in a calendar already is for somebody to look at first.
+            self.busy.contains(&proposal.id) || (proposal.state == ProposalState::Waiting && proposal.already.is_none())
+        });
+        let all: Vec<_> = all.map(|proposal| proposal.id).collect();
+        // With the letter in them, because another letter has nothing to glide from.
+        let name = |part: &str| SharedString::from(format!("{part}-{id}"));
         let below = match &paper.state {
             PaperState::Reading => div()
                 .flex()
@@ -487,11 +516,19 @@ impl Paperwork {
                 // With a button for all of them, the others are quieter.
                 let is_only = add_all.is_none();
                 let cards = paper.proposals.iter().enumerate().map(|(turn, proposal)| {
-                    let card = div().child(self.proposal(id, proposal, is_only, cx));
+                    let card =
+                        smooth(name(&format!("card-{}", proposal.id))).child(self.proposal(id, proposal, is_only, cx));
+                    let card = div().child(card);
                     card.rise(SharedString::from(format!("proposal-{}", proposal.id)), turn).into_any_element()
                 });
                 let cards: Vec<_> = cards.collect();
-                div().flex().flex_col().gap(px(12.)).children(add_all).children(cards).into_any_element()
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(smooth(name("all")).in_gap(px(12.)).children(add_all))
+                    .children(cards)
+                    .into_any_element()
             }
         };
         div()
@@ -499,8 +536,10 @@ impl Paperwork {
             .flex_col()
             .gap(px(18.))
             .child(head)
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)))
-            .child(below)
+            .child(smooth(name("trouble")).in_gap(px(18.)).children(
+                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)),
+            ))
+            .child(smooth(name("below")).in_gap(px(18.)).child(below))
             .into_any_element()
     }
 
@@ -637,10 +676,10 @@ impl Render for Paperwork {
             .size_full()
             .flex()
             .flex_col()
-            .children(trouble.map(|words| {
+            .child(smooth("handing-in").children(trouble.map(|words| {
                 let notice = Notice::new(Tone::Critical, "This did not reach the hub").text(words);
                 div().flex_none().px(px(28.)).py(px(8.)).child(notice)
-            }))
+            })))
             .child(div().flex_1().min_h_0().child(middle));
         div()
             .id("paperwork")
