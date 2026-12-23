@@ -23,6 +23,7 @@ mod old_chats;
 mod papers;
 mod screens;
 mod session;
+mod sign_in;
 mod sources;
 
 pub use ai::Ai;
@@ -38,6 +39,7 @@ pub use hub_protocol as protocol;
 pub use nearby::nearby;
 pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
 pub use session::{SavedSession, Session};
+pub use sign_in::PageSignIn;
 
 use hub_protocol::HubLink;
 

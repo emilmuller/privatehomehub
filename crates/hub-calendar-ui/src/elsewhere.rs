@@ -7,8 +7,10 @@ use gpui_kit::{
     Window, div, linear_color_stop, linear_gradient, px, rgb, white,
 };
 use hub_app::{Account, Loaded, failure, online};
+use hub_client::PageSignIn;
 use hub_client::protocol::{
-    accounts::{NewAccount, Service, SignIn},
+    Role,
+    accounts::{NewAccount, Registration, Service, SignIn},
     calendar::*,
 };
 use hub_ui::{
@@ -39,6 +41,10 @@ enum Step {
     SignIn {
         service: Service,
     },
+    /// The owner makes the hub known to a service.
+    Setup {
+        service: Service,
+    },
     /// The account is open. Which of its calendars?
     Pick {
         found: AccountCalendars,
@@ -61,6 +67,9 @@ pub struct Elsewhere {
     /// Where another service is. Most people never see this.
     place: Entity<InputState>,
     needs_place: bool,
+    /// The codes that a service gave to this hub.
+    code: Entity<InputState>,
+    secret: Entity<InputState>,
     audience: Audience,
     color: String,
     /// The account somebody wants to disconnect, until they are sure.
@@ -88,7 +97,10 @@ impl Elsewhere {
         let typed = field("https://school.example/calendar.ics or you@icloud.com", window, cx);
         let (name, username) = (field("Name", window, cx), field("you@example.com", window, cx));
         let (password, place) = (field("Paste or type it", window, cx), field("caldav.example.com", window, cx));
-        password.update(cx, |state, cx| state.set_masked(true, window, cx));
+        let (code, secret) = (field("Client ID", window, cx), field("Client secret", window, cx));
+        for hidden in [&password, &secret] {
+            hidden.update(cx, |state, cx| state.set_masked(true, window, cx));
+        }
         let session = Account::session(cx);
         Loaded::fetch(cx, |this: &mut Self| &mut this.services, async move { session.calendar_services().await });
         let session = Account::session(cx);
@@ -108,6 +120,8 @@ impl Elsewhere {
             password,
             place,
             needs_place: false,
+            code,
+            secret,
             // Somebody's own account is their own business until they say otherwise.
             audience: Audience::OnlyMe,
             leaving: None,
@@ -156,8 +170,10 @@ impl Elsewhere {
         self.trouble = None;
         let first = match &step {
             Step::Begin => Some(&self.typed),
+            Step::SignIn { service } if matches!(service.sign_in, SignIn::OnlyLink { .. }) => Some(&self.typed),
             Step::SignIn { .. } if self.username.read(cx).value().is_empty() => Some(&self.username),
             Step::SignIn { .. } => Some(&self.password),
+            Step::Setup { .. } => Some(&self.code),
             Step::Link { .. } | Step::Pick { .. } => None,
         };
         if let Some(first) = first {
@@ -175,7 +191,12 @@ impl Elsewhere {
         match &self.step {
             Step::Begin => self.find(window, cx),
             Step::Link { .. } => self.follow(window, cx),
-            Step::SignIn { .. } => self.sign_in(window, cx),
+            Step::SignIn { service } => match service.sign_in {
+                SignIn::Password { .. } => self.sign_in(window, cx),
+                SignIn::Page { .. } => self.open_page(window, cx),
+                _ => self.find(window, cx),
+            },
+            Step::Setup { .. } => self.set_up(window, cx),
             Step::Pick { .. } => self.connect(window, cx),
         }
     }
@@ -226,10 +247,6 @@ impl Elsewhere {
 
     fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Step::SignIn { service } = &self.step else { return };
-        if !matches!(service.sign_in, SignIn::Password { .. }) {
-            self.show(Step::Begin, window, cx);
-            return;
-        }
         let read = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
         let place = Some(read(&self.place)).filter(|place| self.needs_place && !place.is_empty());
         let account = NewAccount {
@@ -249,6 +266,61 @@ impl Elsewhere {
         self.run(call, |this, found, window, cx| this.pick(found, window, cx), window, cx);
         // If its name does not lead there, the address does.
         self.needs_place |= is_other;
+    }
+
+    /// Opens the page of the service, and waits here until somebody signed in there.
+    fn open_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Step::SignIn { service } = &self.step else { return };
+        let username = Some(self.username.read(cx).value().trim().to_owned()).filter(|name| name.contains('@'));
+        let (session, id) = (Account::session(cx), service.id.clone());
+        let begin = {
+            let session = session.clone();
+            async move { PageSignIn::begin(&session, &id, username).await }
+        };
+        let done = move |this: &mut Self, page: PageSignIn, window: &mut Window, cx: &mut Context<Self>| {
+            cx.open_url(page.address());
+            let call = async move {
+                match page.answer().await {
+                    Some(answer) => session.finish_calendar_sign_in(&answer).await.map(Some),
+                    None => Ok(None),
+                }
+            };
+            let done =
+                |this: &mut Self, found: Option<AccountCalendars>, window: &mut Window, cx: &mut Context<Self>| {
+                    match found {
+                        Some(found) => this.pick(found, window, cx),
+                        None => this.trouble = Some("Nobody signed in. Please try again.".into()),
+                    }
+                    // They are still in the browser.
+                    window.activate_window();
+                };
+            this.run(call, done, window, cx);
+        };
+        self.run(begin, done, window, cx);
+    }
+
+    fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Step::Setup { service } = &self.step else { return };
+        let read = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
+        let secret = Some(read(&self.secret)).filter(|secret| !secret.is_empty());
+        let registration = Registration { id: read(&self.code), secret };
+        let (session, id) = (Account::session(cx), service.id.clone());
+        let call = {
+            let id = id.clone();
+            async move {
+                session.register_service(&id, &registration).await?;
+                session.calendar_services().await
+            }
+        };
+        let done = move |this: &mut Self, services: Vec<Service>, window: &mut Window, cx: &mut Context<Self>| {
+            let service = services.iter().find(|service| service.id == id).cloned();
+            this.services = Loaded::Ready(services);
+            this.secret.update(cx, |field, cx| field.set_value("", window, cx));
+            if let Some(service) = service {
+                this.begin_sign_in(service, window, cx);
+            }
+        };
+        self.run(call, done, window, cx);
     }
 
     fn pick(&mut self, found: AccountCalendars, window: &mut Window, cx: &mut Context<Self>) {
@@ -448,66 +520,123 @@ impl Elsewhere {
         .into_any_element()
     }
 
-    fn sign_in_form(&self, service: &Service, cx: &mut Context<Self>) -> AnyElement {
+    /// What to know about a service first, and the page where to get what it wants.
+    fn help(about: String, steps: Vec<String>, link: Option<String>, cx: &App) -> AnyElement {
         let style = cx.style();
-        let (about, link, takes_password) = match &service.sign_in {
-            SignIn::Password { about, link } => (about.clone(), link.clone(), true),
-            SignIn::OnlyLink { about, link } => (Some(about.clone()), link.clone(), false),
-            SignIn::Unknown => (Some("Update this app to use this service.".into()), None, false),
-        };
-        let title = match takes_password {
-            true => format!("Sign in to {}", if service.id == OTHER { "your account" } else { &service.name }),
-            false => format!("Get a link from {}", service.name),
-        };
-        let caption = match takes_password {
-            true => "Changes go both ways. Your hub keeps the password in its safe.",
-            false => "You see everything here. To change something, open it there.",
-        };
+        let is_many = steps.len() > 1;
         let open = link.map(|link| {
             Button::new("open-page", format!("Open {}", host(&link)))
                 .icon(Icon::Globe)
                 .on_click(move |_, _, cx| cx.open_url(&link))
         });
-        let help = about.map(|about| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .p(px(14.))
-                .rounded(style.metrics.card_radius)
-                .bg(style.colors.subtle_hover)
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(10.))
-                        .child(Icon::Key.size(px(16.)).text_color(style.colors.accent_text))
-                        .child(div().flex_1().min_w_0().text_body(&style).child(about)),
-                )
-                .children(open.map(|open| div().flex().pl(px(26.)).child(open)))
-        });
-        let place = Field::new(&self.place, "Where it is")
-            .icon(Icon::Globe)
-            .hint("Its help pages call this the CalDAV address. Leave it empty if your email address is from there.");
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .p(px(14.))
+            .rounded(style.metrics.card_radius)
+            .bg(style.colors.subtle_hover)
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .child(Icon::Key.size(px(16.)).text_color(style.colors.accent_text))
+                    .child(div().flex_1().min_w_0().text_body(&style).child(about)),
+            )
+            .children(steps.into_iter().enumerate().map(|(index, step)| {
+                let number = is_many.then(|| div().flex_none().w(px(14.)).child(format!("{}.", index + 1)));
+                let step = div().flex_1().min_w_0().child(step);
+                div().flex().gap(px(8.)).pl(px(26.)).text_body(&style).children(number).child(step)
+            }))
+            .children(open.map(|open| div().flex().pl(px(26.)).child(open)))
+            .into_any_element()
+    }
+
+    /// The service with a title, and a line about what is going on.
+    fn head(service: &Service, title: String, caption: &'static str, cx: &App) -> AnyElement {
+        let style = cx.style();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .child(tile(service, px(44.), cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_strong(&style).text_size(px(16.)).child(title))
+                    .child(div().text_caption(&style).child(caption)),
+            )
+            .into_any_element()
+    }
+
+    fn sign_in_form(&self, service: &Service, cx: &mut Context<Self>) -> AnyElement {
+        let form = div().flex().flex_col().gap(px(16.));
+        let sign_in = format!("Sign in to {}", if service.id == OTHER { "your account" } else { &service.name });
+        match &service.sign_in {
+            SignIn::Password { about, link } => {
+                let caption = "Changes go both ways. Your hub keeps the password in its safe.";
+                let place = Field::new(&self.place, "Where it is").icon(Icon::Globe).hint(
+                    "Its help pages call this the CalDAV address. Leave it empty if your email address is from there.",
+                );
+                form.child(Self::head(service, sign_in, caption, cx))
+                    .children(about.clone().map(|about| Self::help(about, vec![], link.clone(), cx)))
+                    .when(self.needs_place, |this| this.child(place))
+                    .child(Field::new(&self.username, "Email address or name there").icon(Icon::Person))
+                    .child(Field::new(&self.password, "Password").icon(Icon::Key).password())
+            }
+            SignIn::Page { about } => {
+                let name = &service.name;
+                let words = format!(
+                    "{name} only lets people sign in on its own page, so that one opens in your browser. Your hub never \
+                     sees the password."
+                );
+                let steps = about.iter().cloned().collect();
+                form.child(Self::head(service, sign_in, "Changes go both ways.", cx))
+                    .child(Self::help(words, steps, None, cx))
+                    .children(self.setup_button(service, "Change the codes of your hub".into(), cx).filter(|_| !self.busy))
+                    .when(self.busy, |this| {
+                        let words = format!("Sign in on the page of {name}. This goes on by itself when you are done.");
+                        this.child(div().text_body(&cx.style()).child(words))
+                    })
+            }
+            SignIn::OnlyLink { about, link } => {
+                let setup = self.setup_button(service, format!("Let everyone here sign in to {}", service.name), cx);
+                let title = format!("Get a link from {}", service.name);
+                let caption = "You see everything here. To change something, open it there.";
+                form.child(Self::head(service, title, caption, cx))
+                    .child(Self::help(about.clone(), vec![], link.clone(), cx))
+                    .child(Field::new(&self.typed, "Paste the link here").icon(Icon::Link))
+                    .children(setup)
+            }
+            SignIn::Unknown => form.child(Self::help("Update this app to use this service.".into(), vec![], None, cx)),
+        }
+        .into_any_element()
+    }
+
+    /// Only the owner can make the hub known to a service.
+    fn setup_button(&self, service: &Service, label: String, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if service.setup.is_none() || cx.global::<Account>().me.role != Role::Owner {
+            return None;
+        }
+        let service = service.clone();
+        let button = Button::new("set-up", label).kind(Kind::Subtle).icon(Icon::Key).on_click(
+            cx.listener(move |this, _, window, cx| this.show(Step::Setup { service: service.clone() }, window, cx)),
+        );
+        Some(div().flex().child(button).into_any_element())
+    }
+
+    fn setup_form(&self, service: &Service, cx: &mut Context<Self>) -> AnyElement {
+        let title = format!("Make your hub known to {}", service.name);
+        let help = service.setup.clone().map(|setup| Self::help(setup.about, setup.steps, Some(setup.link), cx));
         div()
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(
-                div().flex().items_center().gap(px(14.)).child(tile(service, px(44.), cx)).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_strong(&style).text_size(px(16.)).child(title))
-                        .child(div().text_caption(&style).child(caption)),
-                ),
-            )
+            .child(Self::head(service, title, "Once, for everybody at home. Then changes go both ways.", cx))
             .children(help)
-            .when(takes_password, |this| {
-                this.when(self.needs_place, |this| this.child(place))
-                    .child(Field::new(&self.username, "Email address or name there").icon(Icon::Person))
-                    .child(Field::new(&self.password, "Password").icon(Icon::Key).password())
-            })
-            .when(!takes_password, |this| this.child(Field::new(&self.typed, "Paste the link here").icon(Icon::Link)))
+            .child(Field::new(&self.code, "Client ID").icon(Icon::Person))
+            .child(Field::new(&self.secret, "Client secret").icon(Icon::Key).password())
             .into_any_element()
     }
 
@@ -600,13 +729,16 @@ impl Elsewhere {
                 dialog_buttons(go_on(main("Continue")), cancel, None, cx).into_any_element()
             }
             Step::Link { .. } => dialog_buttons(go_on(main("Add calendar")), back(), None, cx).into_any_element(),
-            Step::SignIn { service } => match service.sign_in {
-                SignIn::Password { .. } => dialog_buttons(go_on(main("Sign in")), back(), None, cx).into_any_element(),
-                _ => {
-                    let find = main("Continue").on_click(cx.listener(|this, _, window, cx| this.find(window, cx)));
-                    dialog_buttons(find, back(), None, cx).into_any_element()
-                }
-            },
+            Step::SignIn { service } => {
+                let label = match service.sign_in {
+                    SignIn::Password { .. } => "Sign in".to_owned(),
+                    SignIn::Page { .. } if self.busy => "Waiting for you".into(),
+                    SignIn::Page { .. } => format!("Open {}", service.name),
+                    _ => "Continue".into(),
+                };
+                dialog_buttons(go_on(main(&label)), back(), None, cx).into_any_element()
+            }
+            Step::Setup { .. } => dialog_buttons(go_on(main("Save")), back(), None, cx).into_any_element(),
             Step::Pick { found, picked } => {
                 let id = found.account.id;
                 if self.leaving == Some(id) {
@@ -648,6 +780,7 @@ impl Render for Elsewhere {
             Step::Begin => self.begin(cx),
             Step::Link { events, next, .. } => self.link(*events, next, cx),
             Step::SignIn { service } => self.sign_in_form(service, cx),
+            Step::Setup { service } => self.setup_form(service, cx),
             Step::Pick { found, picked } => self.choose(found, picked, cx),
         };
         let content = div().child(content).rise(("step", self.turn), 0);

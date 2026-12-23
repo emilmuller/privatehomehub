@@ -112,6 +112,14 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
         country: Some("IN".into()),
     };
     bob.add_world_place(&jaipur).await?;
+    let ready = |country: &str, region: Option<&str>, kind: Option<&str>| CalendarContent::Holidays {
+        country: Some(country.into()),
+        region: region.map(Into::into),
+        kind: kind.map(Into::into),
+    };
+    let there = ready("IN", Some("RJ"), None);
+    add(bob, Audience::Family, "Holidays in Rajasthan", "#F0803C", Some("🇮🇳"), there).await?;
+    add(bob, Audience::Family, "Flag days", "#E5534B", Some("🇳🇴"), ready("NO", None, Some("flag-days"))).await?;
     chores(bob).await
 }
 

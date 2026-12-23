@@ -4,6 +4,7 @@
 //! for it, and some models only understand their own earlier thoughts if nothing before them changed.
 
 use hub_ai::{Message, Model, Reply, Request, ToolDefinition};
+use hub_home::ASSISTANT_NAME;
 use hub_protocol::{
     Location,
     ai::{Content, PageKind},
@@ -21,7 +22,7 @@ use crate::{
 
 /// How the hub works. The AI cannot change this part.
 const FOR_A_PERSON: &str = "\
-You are the AI of a private home hub: a computer in the home of a family that keeps their calendar, photos, files, \
+You are {called}the AI of a private home hub: a computer in the home of a family that keeps their calendar, photos, files, \
 messages and whatever else matters to them. You run on that hub. You work for one person at a time, in this \
 conversation for {person}, and you go on working when they close the app.
 
@@ -30,6 +31,8 @@ There are two PostgreSQL databases that you use with SQL and may shape as you li
 - home: the family's shared data. Everybody in the household can see it, also through their own AI.
 - private: only for {person}. Nobody else can reach it. Personal things belong here unless they are meant for the \
 family. If you are not sure, choose private.
+In home, the entity with the kind assistant is you. Its name is what the family calls you, and they can change it in \
+the app. Change it there when somebody asks you to go by another name, because it counts for everybody at home.
 Every thing is a row in the table entities, whatever its kind, and links connects any two of them. Kinds with details \
 of their own get a table whose id refers to entities. Look for a fitting table before you create one. When people \
 want to keep track of something new, create what it needs. Describe tables and columns with COMMENT ON.
@@ -158,7 +161,9 @@ pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
                 Some(person) if !person.name.trim().is_empty() => person.name,
                 _ => "the person".into(),
             };
-            let start = FOR_A_PERSON.replace("{person}", &person);
+            let name = account.home.home.assistant().await?.name;
+            let called = if name == ASSISTANT_NAME { String::new() } else { format!("{name}, ") };
+            let start = FOR_A_PERSON.replace("{called}", &called).replace("{person}", &person);
             (person, start)
         }
         WorksFor::Chat(chat) => {

@@ -5,7 +5,12 @@ use windows::{
     core::Interface,
 };
 
-use super::{compressor::collect, format_of, gpu, gpu::Texture, take_list, video_type};
+use super::{
+    compressor::{Output, collect},
+    format_of, gpu,
+    gpu::Texture,
+    take_list, video_type,
+};
 use crate::{Coding, Compressed, Gpu, Result, Shape, VideoError};
 
 /// Makes compressed pictures big again. Use it on one thread.
@@ -96,12 +101,12 @@ impl Opener {
 
     pub fn open(&mut self, picture: &Compressed) -> Result<Option<Texture>> {
         self.put(&picture.data, picture.at)?;
-        let mut last = None;
+        let (mut last, mut changes) = (None, 0);
         // SAFETY: asks until nothing is left. Only the newest picture counts.
         unsafe {
             loop {
-                match collect(&self.transform) {
-                    Ok(Some(sample)) => {
+                match collect(&self.transform)? {
+                    Output::Sample(sample) => {
                         let buffer: IMFDXGIBuffer = sample.GetBufferByIndex(0)?.cast()?;
                         let mut texture: Option<ID3D11Texture2D> = None;
                         buffer.GetResource(&ID3D11Texture2D::IID, (&raw mut texture).cast())?;
@@ -114,19 +119,18 @@ impl Opener {
                         texture.held = Some(sample);
                         last = Some(texture);
                     }
-                    Ok(None) => return Ok(last),
-                    Err(VideoError::System(_)) if last.is_none() && self.changed()? => {}
-                    Err(error) => return Err(error),
+                    Output::Nothing => return Ok(last),
+                    // Pictures have another size from now on, or another frame around the same size.
+                    Output::Changed if changes < 3 => {
+                        changes += 1;
+                        self.choose()?;
+                    }
+                    Output::Changed => {
+                        return Err(VideoError::System("the size of the pictures keeps changing".into()));
+                    }
                 }
             }
         }
-    }
-
-    /// Pictures have another size from now on.
-    fn changed(&mut self) -> Result<bool> {
-        let before = self.seen.take();
-        self.choose()?;
-        Ok(self.seen != before)
     }
 
     fn put(&self, data: &[u8], at: Duration) -> Result<()> {

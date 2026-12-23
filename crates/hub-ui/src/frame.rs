@@ -227,6 +227,11 @@ impl RenderOnce for Toolbar {
                                 div()
                                     .text_subtitle(&style)
                                     .truncate()
+                                    // The quieter words make room first.
+                                    .map(|mut this| {
+                                        this.style().flex_shrink = Some(0.001);
+                                        this
+                                    })
                                     .when(!active, |this| this.text_color(c.text_secondary))
                                     .child(self.title),
                             )

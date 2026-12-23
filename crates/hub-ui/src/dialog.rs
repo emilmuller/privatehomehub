@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveStyle, Button, Kind, Platform, Style, StyledText, frame::drag_area, smooth::take_to_come,
+    ActiveStyle, Button, Kind, Platform, Style, StyledText, choose::menu_layer, frame::drag_area, smooth::take_to_come,
     window::close_button,
 };
 
@@ -203,7 +203,7 @@ impl Render for DialogWindow {
         )
         .absolute()
         .inset_0();
-        div()
+        let content = div()
             .id("dialog")
             .role(Role::Dialog)
             .aria_label(self.title.clone())
@@ -250,7 +250,9 @@ impl Render for DialogWindow {
                     )
                     .child(div().relative().px(px(22.)).pt(px(8.)).pb(px(20.)).child(self.view.clone()))
                     .child(measure),
-            )
+            );
+        // Lists that open are not part of what is measured or scrolls.
+        div().relative().size_full().child(content).children(menu_layer(window, cx))
     }
 }
 

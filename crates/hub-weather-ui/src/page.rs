@@ -382,7 +382,7 @@ impl WeatherPage {
             vista.look(Place { latitude: at.0, longitude: at.1 }, weather, cx);
         });
         let is_narrow = width < 620.;
-        let days = days::draw(forecast, today, is_narrow, cx);
+        let days = days::draw(forecast, today, &zone, at, is_narrow, cx);
         let sun = sun::draw(moment, &zone, at, cx);
         let is_wide = width >= 800.;
         // A new place moves in from the top, one part after the other.

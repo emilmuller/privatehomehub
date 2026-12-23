@@ -124,13 +124,13 @@ impl Picked {
         self
     }
 
-    /// With a line above it.
     /// Marks it as the way things are now, in a menu where several of them can be.
     pub fn chosen(mut self, chosen: bool) -> Self {
         self.chosen = chosen;
         self
     }
 
+    /// With a line above it.
     pub fn divided(mut self) -> Self {
         self.divided = true;
         self
@@ -226,6 +226,20 @@ pub fn menu(
     }
 }
 
+/// The list of a [`menu`] inside a [`flyout`], for one that stays after something was picked: because several can be, or
+/// because it asks something next.
+pub fn options(options: &[Picked], on_pick: impl Fn(usize, &mut Window, &mut App) + 'static, cx: &App) -> Div {
+    let style = cx.style();
+    let on_pick = Rc::new(on_pick);
+    let rows = options.iter().enumerate().map(|(index, option)| {
+        let on_pick = on_pick.clone();
+        menu_row(("option", index), option, false, index > 0, &style)
+            .on_click(move |_, window, cx| on_pick(index, window, cx))
+    });
+    // The rows have room of their own around their words.
+    div().flex().flex_col().mx(px(-10.)).children(rows.collect::<Vec<_>>())
+}
+
 /// Opens a list with a click or from the keyboard, in the same layer as the menus of a right click.
 #[derive(IntoElement)]
 pub struct Menu {
@@ -291,8 +305,6 @@ impl RenderOnce for Menu {
             })
     }
 }
-
-/// A list at a point, for whoever keeps track of it themselves.
 
 /// The same list at some place on the window, for a right click. `on_close` is called when it should go away, also after
 /// something was picked.
@@ -489,7 +501,8 @@ fn menu_row(
         .flex_none()
         .items_center()
         .gap(px(10.))
-        .min_h(px(28.))
+        // Faces need a little air between them.
+        .min_h(px(if option.avatar.is_some() { 34. } else { 28. }))
         .px(px(10.))
         .rounded(style.metrics.control_radius)
         .text_body(style)

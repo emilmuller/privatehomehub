@@ -35,6 +35,7 @@ mod parts;
 mod passing;
 mod people;
 mod region;
+mod search;
 mod sign;
 mod smooth;
 mod style;
@@ -46,7 +47,7 @@ mod window_icon;
 
 pub use button::{Button, Kind, Link};
 pub use choose::{
-    Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, switch,
+    Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, options, switch,
 };
 pub use colors::{Colors, contrast, legible};
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
@@ -74,6 +75,7 @@ pub use parts::{
 pub use passing::passing;
 pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
 pub use region::{Region, region};
+pub use search::search_key;
 pub use sign::Sign;
 pub use smooth::{Smooth, smooth};
 pub use style::{

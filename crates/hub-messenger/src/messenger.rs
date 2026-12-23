@@ -64,8 +64,10 @@ struct Inner<P> {
     /// Where this device is, while it shares that.
     here: Mutex<Option<Position>>,
     /// The shares from here as they were when their position was sent.
-    told: Mutex<Vec<Sharing>>,
+    told: Mutex<HashMap<Uuid, Sharing>>,
     told_writing: Mutex<HashMap<Uuid, Instant>>,
+    /// When the first of the shares that are shown is over.
+    next_end: Mutex<Option<Timestamp>>,
     wake: Notify,
     news: Mutex<News>,
 }
@@ -111,6 +113,7 @@ impl<P: Post> Messenger<P> {
             here: Mutex::default(),
             told: Mutex::default(),
             told_writing: Mutex::default(),
+            next_end: Mutex::default(),
             wake: Notify::new(),
             news: Mutex::new(News { contacts: true, chats: true, positions: true, ..News::default() }),
         })))
@@ -151,9 +154,12 @@ impl<P: Post> Messenger<P> {
 
     fn show(&self, core: &mut Core) {
         let online = self.0.view.borrow().online;
+        // From before the look at the shares, so that one that ends meanwhile is still waited for.
+        let now = Timestamp::now();
         // This also finds out which shares go on.
         let view = core.view(online);
-        let going_on: HashSet<Uuid> = core.sharing().map(|sharing| sharing.id).collect();
+        let going_on: HashSet<Uuid> = core.sharing_at(now).map(|sharing| sharing.id).collect();
+        *lock(&self.0.next_end) = core.sharing_at(now).filter_map(|sharing| sharing.until).min();
         self.0.positions.send_if_modified(|positions| {
             let before = positions.len();
             positions.retain(|share, _| going_on.contains(share));
@@ -310,7 +316,7 @@ impl<P: Post> Messenger<P> {
                 Ok(()) => {
                     failures = 0;
                     self.set_online(true);
-                    let over = self.next_end();
+                    let over = self.until_next_end();
                     tokio::select! {
                         () = self.0.wake.notified() => {}
                         // Nobody else says when the time of a share is up.
@@ -330,13 +336,13 @@ impl<P: Post> Messenger<P> {
         }
     }
 
-    /// How long until a share is over. Computers that sleep count differently, so it never waits for long.
-    fn next_end(&self) -> Duration {
-        let now = Timestamp::now();
-        let core = lock(&self.0.core);
-        let ends = core.sharing().filter_map(|sharing| sharing.until);
-        let next = ends.map(|until| until.duration_since(now).unsigned_abs() + Duration::from_millis(5)).min();
-        next.unwrap_or(Duration::MAX).min(Duration::from_secs(60 * 60))
+    /// How long until something that is shown is over. Computers that sleep count differently, so it never waits for
+    /// long.
+    fn until_next_end(&self) -> Duration {
+        const LONGEST: Duration = Duration::from_secs(60 * 60);
+        let Some(end) = *lock(&self.0.next_end) else { return LONGEST };
+        let left = Duration::try_from(end.duration_since(Timestamp::now())).unwrap_or_default();
+        (left + Duration::from_millis(5)).min(LONGEST)
     }
 
     async fn round(&self) -> Result<(), PostError> {
@@ -371,7 +377,10 @@ impl<P: Post> Messenger<P> {
             }
         }
         // Whoever was let in or left out should not have to wait until this device moves.
-        let is_told = lock(&self.0.core).shared_from_here().eq(lock(&self.0.told).iter());
+        let is_told = {
+            let (core, told) = (lock(&self.0.core), lock(&self.0.told));
+            core.shared_from_here().all(|sharing| told.get(&sharing.id) == Some(sharing))
+        };
         if here || !is_told {
             self.tell_position().await?;
         }
@@ -634,6 +643,8 @@ impl<P: Post> Messenger<P> {
         let Some(position) = *lock(&self.0.here) else { return Ok(()) };
         let mut shares: Vec<(Uuid, Uuid)> =
             lock(&self.0.core).shared_from_here().map(|sharing| (sharing.chat, sharing.id)).collect();
+        // Only what arrived counts, so that everything else goes out again as soon as something changes.
+        let mut told = HashMap::new();
         for _ in 0..TRIES {
             let mut has_new_keys = false;
             for (chat, share) in &shares {
@@ -647,8 +658,12 @@ impl<P: Post> Messenger<P> {
             }
             let mut again = Vec::new();
             for (chat, share) in shares {
-                let sealed = lock(&self.0.core).seal_position(chat, share, &position);
-                let sealed = match sealed {
+                let sealed = {
+                    let mut core = lock(&self.0.core);
+                    let sharing = core.shared_from_here().find(|sharing| sharing.id == share).cloned();
+                    core.seal_position(chat, share, &position).map(|sealed| (sealed, sharing))
+                };
+                let (sealed, sharing) = match sealed {
                     Ok(sealed) => sealed,
                     Err(error) => {
                         tracing::debug!("There is no position to send to chat {chat}: {error}");
@@ -657,6 +672,7 @@ impl<P: Post> Messenger<P> {
                 };
                 match self.0.post.put_position(chat, share, &sealed).await {
                     Ok(()) => {
+                        told.insert(share, sharing);
                         // It may have ended while this was on its way.
                         let core = lock(&self.0.core);
                         if core.shared_from_here().any(|sharing| sharing.id == share) {
@@ -665,23 +681,28 @@ impl<P: Post> Messenger<P> {
                             });
                         }
                     }
+                    // It has ended, or this person was taken out. The letter about that is on its way.
                     Err(PostError::NotFound) => {}
                     Err(PostError::Conflict) => {
                         self.fetch_chats().await?;
                         self.catch_up(chat).await?;
                         again.push((chat, share));
                     }
-                    Err(PostError::Refused(why)) => tracing::warn!("The hub refused a position: {why}"),
+                    Err(PostError::Refused(why)) => {
+                        tracing::warn!("The hub refused a position: {why}");
+                        told.insert(share, sharing);
+                    }
                     Err(error) => return Err(error),
                 }
             }
-            if again.is_empty() {
+            shares = again;
+            if shares.is_empty() {
                 break;
             }
-            shares = again;
         }
-        *lock(&self.0.told) = lock(&self.0.core).shared_from_here().cloned().collect();
-        Ok(())
+        *lock(&self.0.told) = told.into_values().flatten().map(|sharing| (sharing.id, sharing)).collect();
+        // The chat changes all the time. A moment later there is another chance.
+        if shares.is_empty() { Ok(()) } else { Err(PostError::Conflict) }
     }
 
     async fn tidy(&self) -> Result<(), PostError> {

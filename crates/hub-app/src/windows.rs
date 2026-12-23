@@ -288,16 +288,23 @@ fn known_place(name: &str, cx: &App) -> Option<WindowBounds> {
     cx.global::<Places>().windows.get(name).copied()?.bounds(cx)
 }
 
+/// What new windows keep between them, and to the edge of the screen.
+const GAP: Pixels = px(8.);
+
+/// The screens, without the taskbar and a little at the edges.
+fn screens(cx: &App) -> Vec<Bounds<Pixels>> {
+    cx.displays().iter().map(|display| display.visible_bounds().inset(GAP)).collect()
+}
+
 /// Where a window of this size covers as little as possible of those that are there, and then as close to the middle as
 /// it gets.
 fn roomiest(screen: Bounds<Pixels>, wanted: Size<Pixels>, taken: &[Bounds<Pixels>]) -> Bounds<Pixels> {
-    const GAP: Pixels = px(8.);
     let wanted = size(wanted.width.min(screen.size.width), wanted.height.min(screen.size.height));
     let last = point(screen.right() - wanted.width, screen.bottom() - wanted.height);
     let middle = screen.origin + (last - screen.origin) * 0.5;
     // The best place touches an edge of something, or is in the middle.
-    let mut across = vec![screen.left() + GAP, middle.x, last.x - GAP];
-    let mut down = vec![screen.top() + GAP, middle.y, last.y - GAP];
+    let mut across = vec![screen.left(), middle.x, last.x];
+    let mut down = vec![screen.top(), middle.y, last.y];
     for other in taken {
         across.extend([other.left() - GAP - wanted.width, other.right() + GAP]);
         down.extend([other.top(), other.top() - GAP - wanted.height, other.bottom() + GAP]);
@@ -338,10 +345,8 @@ fn onto_screen(bounds: Bounds<Pixels>, at: Point<Pixels>, cx: &App) -> Bounds<Pi
 /// Next to the window that somebody comes from, so that both can be seen: on its right, on its left, or else a bit
 /// further down on top of it. No other window of ours should be right where it opens.
 fn beside(from: Bounds<Pixels>, wanted: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
-    const GAP: Pixels = px(8.);
     let center = from.center();
-    let displays = cx.displays();
-    let screen = displays.iter().map(|display| display.visible_bounds()).find(|screen| screen.contains(&center));
+    let screen = screens(cx).into_iter().find(|screen| screen.contains(&center));
     let Some(screen) = screen else { return Bounds { origin: from.origin + point(px(32.), px(32.)), size: wanted } };
     let wanted = size(wanted.width.min(screen.size.width), wanted.height.min(screen.size.height));
     let top = from.top().min(screen.bottom() - wanted.height).max(screen.top());
@@ -372,21 +377,25 @@ fn place_for(thing: &Thing, cx: &mut App) -> WindowBounds {
         (Some(other), _) => return other,
         (None, Some(from)) if is_part => beside(from, thing.size, cx),
         (None, from) => {
-            let displays = cx.displays();
-            let mut screens = displays.iter().map(|display| display.visible_bounds());
-            let near = from.and_then(|from| screens.find(|screen| screen.contains(&from.center())));
-            let screen = near.or_else(|| Some(cx.primary_display()?.visible_bounds()));
+            let near = from.and_then(|from| screens(cx).into_iter().find(|screen| screen.contains(&from.center())));
+            let screen = near.or_else(|| Some(cx.primary_display()?.visible_bounds().inset(GAP)));
             match screen {
                 Some(screen) => roomiest(screen, thing.size, &taken),
                 None => return usual_place(name, thing.size, cx),
             }
         }
     };
+    let screen = screens(cx).into_iter().find(|screen| screen.contains(&bounds.center()));
+    // Not exactly on top of another one, as long as there is room to step aside.
     while taken.iter().any(|taken| {
         let away = taken.origin - bounds.origin;
         away.x.abs() < px(20.) && away.y.abs() < px(20.)
     }) {
-        bounds.origin += point(px(32.), px(32.));
+        let next = Bounds { origin: bounds.origin + point(px(32.), px(32.)), ..bounds };
+        if screen.is_none_or(|screen| next.right() > screen.right() || next.bottom() > screen.bottom()) {
+            break;
+        }
+        bounds = next;
     }
     WindowBounds::Windowed(bounds)
 }
@@ -944,10 +953,11 @@ impl HubWindow {
     fn show_sign(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Tab { key, sign, .. } = self.shown();
         // Screens that the AI made have nothing in common but that.
-        let whole = section_of(key);
-        let of_whole = thing(whole, cx).map(|whole| whole.sign);
-        let whole = if of_whole.is_some() { whole.to_owned() } else { key.to_string() };
-        let now = (sign.clone(), SharedString::from(whole), window.scale_factor());
+        let (whole, of_whole) = match thing(section_of(key), cx) {
+            Some(whole) => (whole.key, Some(whole.sign)),
+            None => (key.clone(), None),
+        };
+        let now = (sign.clone(), whole, window.scale_factor());
         // Tabs have their own signs, so the corner of the window says what they all are.
         let corner = of_whole.filter(|_| self.has_strip()).unwrap_or_else(|| now.0.clone());
         set_corner(corner, window, cx);

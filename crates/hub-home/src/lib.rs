@@ -4,11 +4,13 @@
 //! version, and the server depends on as little of the shape as possible.
 
 mod announce;
+mod assistant;
 mod place;
 mod private;
 mod restore;
 pub mod sql;
 
+pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
 pub use place::time_zone_at;
 pub use private::{Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
