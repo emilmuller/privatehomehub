@@ -14,18 +14,19 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Global, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, SharedString,
-    Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, div, point, px, size,
+    AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Global,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role,
+    SharedString, Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, div, point, px, size,
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, Light, Picked, Style, StyledText, app_window_options, drag_area, forget_window,
-    keep_on_top, menu_layer, open_menu, set_rail, set_strip, show_window_menu, window_buttons, window_menu_button,
+    ActiveStyle, Avatar, Button, Icon, Light, Picked, Style, StyledText, app_window_options, drag_area, forget_window,
+    keep_on_top, menu_layer, open_menu, set_rail, set_strip, set_window_face, set_window_icon, show_window_menu,
+    window_buttons, window_menu_button,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Account, HubIs, kept, undo};
+use crate::{Account, HubIs, kept, taskbar, undo};
 
 pub const APP_ID: &str = "PrivateHomeHub";
 
@@ -37,6 +38,29 @@ const CLOSED: usize = 20;
 type Make = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 
+/// The small picture of what a window or a tab shows: in the title, on the taskbar, and where windows are listed.
+#[derive(Clone, PartialEq)]
+pub enum Sign {
+    Icon(Icon),
+    /// A person or a group, by name.
+    Face(SharedString),
+}
+
+impl From<Icon> for Sign {
+    fn from(icon: Icon) -> Self {
+        Self::Icon(icon)
+    }
+}
+
+impl Sign {
+    pub fn small(&self) -> AnyElement {
+        match self {
+            Self::Icon(icon) => icon.size(px(16.)).flex_none().into_any_element(),
+            Self::Face(name) => Avatar::new(name.clone()).size(px(18.)).into_any_element(),
+        }
+    }
+}
+
 /// Something that a window or a tab can show.
 #[derive(Clone)]
 pub struct Thing {
@@ -44,7 +68,7 @@ pub struct Thing {
     /// [`things`](crate::Section::things) makes it again from the rest.
     pub key: SharedString,
     pub title: SharedString,
-    pub icon: Icon,
+    pub sign: Sign,
     /// How large its window is the first time.
     pub size: Size<Pixels>,
     pub least: Size<Pixels>,
@@ -62,14 +86,14 @@ impl Thing {
     pub fn new<V: Into<AnyView>>(
         key: impl Into<SharedString>,
         title: impl Into<SharedString>,
-        icon: Icon,
+        sign: impl Into<Sign>,
         (width, height): (f32, f32),
         make: impl Fn(&mut Window, &mut App) -> V + 'static,
     ) -> Self {
         Self {
             key: key.into(),
             title: title.into(),
-            icon,
+            sign: sign.into(),
             size: size(px(width), px(height)),
             least: size(px(340.), px(300.)),
             tabbed: false,
@@ -273,12 +297,62 @@ fn kind(key: &str) -> &str {
 
 /// Where a window with this name was last, or else in the middle.
 pub fn usual_place(name: &str, usual: Size<Pixels>, cx: &App) -> WindowBounds {
-    let known = cx.global::<Places>().windows.get(name).copied();
-    known.and_then(|place| place.bounds(cx)).unwrap_or_else(|| {
+    known_place(name, cx).unwrap_or_else(|| {
         let room = cx.primary_display().map_or(usual, |display| display.visible_bounds().size);
         let fits = size(usual.width.min(room.width - px(40.)), usual.height.min(room.height - px(40.)));
         WindowBounds::Windowed(Bounds::centered(None, fits, cx))
     })
+}
+
+fn known_place(name: &str, cx: &App) -> Option<WindowBounds> {
+    cx.global::<Places>().windows.get(name).copied()?.bounds(cx)
+}
+
+/// Where a window of this size covers as little as possible of those that are there, and then as close to the middle as
+/// it gets.
+fn roomiest(screen: Bounds<Pixels>, wanted: Size<Pixels>, taken: &[Bounds<Pixels>]) -> Bounds<Pixels> {
+    const GAP: Pixels = px(8.);
+    let wanted = size(wanted.width.min(screen.size.width), wanted.height.min(screen.size.height));
+    let last = point(screen.right() - wanted.width, screen.bottom() - wanted.height);
+    let middle = screen.origin + (last - screen.origin) * 0.5;
+    // The best place touches an edge of something, or is in the middle.
+    let mut across = vec![screen.left() + GAP, middle.x, last.x - GAP];
+    let mut down = vec![screen.top() + GAP, middle.y, last.y - GAP];
+    for other in taken {
+        across.extend([other.left() - GAP - wanted.width, other.right() + GAP]);
+        down.extend([other.top(), other.top() - GAP - wanted.height, other.bottom() + GAP]);
+    }
+    let mut places = Vec::new();
+    for x in &across {
+        for y in &down {
+            let origin = point((*x).min(last.x).max(screen.left()), (*y).min(last.y).max(screen.top()));
+            let place = Bounds { origin, size: wanted };
+            let covered: f32 = taken
+                .iter()
+                .map(|other| {
+                    let both = place.intersect(other).size;
+                    both.width.as_f32().max(0.) * both.height.as_f32().max(0.)
+                })
+                .sum();
+            let away = origin - middle;
+            places.push((covered, away.x.as_f32().hypot(away.y.as_f32()), place));
+        }
+    }
+    let best = places.into_iter().min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    best.map_or(Bounds { origin: middle, size: wanted }, |(_, _, place)| place)
+}
+
+/// Moves it so that all of it is on the screen that this point is on.
+fn onto_screen(bounds: Bounds<Pixels>, at: Point<Pixels>, cx: &App) -> Bounds<Pixels> {
+    let displays = cx.displays();
+    let screen = displays.iter().map(|display| display.visible_bounds()).find(|screen| screen.contains(&at));
+    let Some(screen) = screen else { return bounds };
+    let size = size(bounds.size.width.min(screen.size.width), bounds.size.height.min(screen.size.height));
+    let origin = point(
+        bounds.origin.x.min(screen.right() - size.width).max(screen.left()),
+        bounds.origin.y.min(screen.bottom() - size.height).max(screen.top()),
+    );
+    Bounds { origin, size }
 }
 
 /// Next to the window that somebody comes from, so that both can be seen: on its right, on its left, or else a bit
@@ -306,16 +380,27 @@ fn beside(from: Bounds<Pixels>, wanted: Size<Pixels>, cx: &App) -> Bounds<Pixels
 
 /// Where a new window for this goes.
 fn place_for(thing: &Thing, cx: &mut App) -> WindowBounds {
-    let usual = usual_place(kind(&thing.key), thing.size, cx);
+    let name = kind(&thing.key);
+    let used = cx.global::<Open>().used.clone();
+    let taken: Vec<_> = used.iter().filter_map(|window| bounds_of(*window, cx)).collect();
     // A section has its place. What belongs to one opens next to where somebody found it.
     let is_part = thing.key.contains(':') && !thing.whole;
-    let taken = cx.global::<Open>().windows.clone();
-    let taken: Vec<_> = taken.iter().filter_map(|(window, _)| bounds_of(*window, cx)).collect();
-    let from = cx.global::<Open>().used.last().copied().filter(|_| is_part).and_then(|window| bounds_of(window, cx));
-    let mut bounds = match (usual, from) {
-        (WindowBounds::Windowed(usual), Some(from)) => beside(from, usual.size, cx),
-        (WindowBounds::Windowed(usual), None) => usual,
-        (other, _) => return other,
+    let from = used.last().and_then(|window| bounds_of(*window, cx));
+    let mut bounds = match (known_place(name, cx), from) {
+        (Some(WindowBounds::Windowed(known)), Some(from)) if is_part => beside(from, known.size, cx),
+        (Some(WindowBounds::Windowed(known)), _) => known,
+        (Some(other), _) => return other,
+        (None, Some(from)) if is_part => beside(from, thing.size, cx),
+        (None, from) => {
+            let displays = cx.displays();
+            let mut screens = displays.iter().map(|display| display.visible_bounds());
+            let near = from.and_then(|from| screens.find(|screen| screen.contains(&from.center())));
+            let screen = near.or_else(|| Some(cx.primary_display()?.visible_bounds()));
+            match screen {
+                Some(screen) => roomiest(screen, thing.size, &taken),
+                None => return usual_place(name, thing.size, cx),
+            }
+        }
     };
     while taken.iter().any(|taken| {
         let away = taken.origin - bounds.origin;
@@ -389,19 +474,19 @@ pub fn open_tab(thing: Thing, window: &mut Window, cx: &mut App) {
 pub fn now_showing(
     key: impl Into<SharedString>,
     title: impl Into<SharedString>,
-    icon: Icon,
+    sign: impl Into<Sign>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (key, title) = (key.into(), title.into());
+    let (key, title, sign) = (key.into(), title.into(), sign.into());
     let id = window.window_handle().window_id();
     let (Some(view), tab) = (view_of(id, cx), kept::tab(id, cx)) else { return };
     // The page may be drawn by the window at this moment.
     window.defer(cx, move |window, cx| {
         view.update(cx, |view, cx| {
             let Some(shown) = view.tabs.iter_mut().find(|shown| shown.id == tab) else { return };
-            if shown.key != key || shown.title != title {
-                (shown.key, shown.title, shown.icon) = (key, title, icon);
+            if shown.key != key || shown.title != title || shown.sign != sign {
+                (shown.key, shown.title, shown.sign) = (key, title, sign);
                 view.tell(window, cx);
                 save_soon(cx);
                 cx.notify();
@@ -754,7 +839,7 @@ struct Tab {
     id: usize,
     key: SharedString,
     title: SharedString,
-    icon: Icon,
+    sign: Sign,
     /// What it was made from. It shows something else by now if the key is another one.
     made: Thing,
     view: AnyView,
@@ -769,13 +854,15 @@ struct HubWindow {
     next: usize,
     on_top: bool,
     place: Option<Place>,
+    /// What the taskbar shows for it: the picture, what it belongs to, and how large everything is on this screen.
+    signed: Option<(Sign, SharedString, f32)>,
     _follows: [Subscription; 5],
     _others: [Subscription; 3],
 }
 
 /// A tab under the pointer of somebody.
 struct DraggedTab {
-    icon: Icon,
+    sign: Sign,
     title: SharedString,
 }
 
@@ -797,7 +884,7 @@ impl Render for DraggedTab {
             .shadow_md()
             .font_family(style.text_font.clone())
             .text_body(&style)
-            .child(self.icon.size(px(16.)).flex_none().text_color(c.text_secondary))
+            .child(self.sign.small())
             .child(div().truncate().child(self.title.clone()))
     }
 }
@@ -821,6 +908,8 @@ impl HubWindow {
             let name = kind(&this.shown().key).to_owned();
             cx.global_mut::<Places>().windows.insert(name, place);
             save_soon(cx);
+            // Another screen may want it in another size.
+            this.show_sign(window, cx);
         });
         Self {
             tabs: Vec::new(),
@@ -828,6 +917,7 @@ impl HubWindow {
             next: 0,
             on_top,
             place: Some(Place::of(window)),
+            signed: None,
             _follows: Style::follow_system(window, cx),
             _others: [moved, cx.observe_global::<HubIs>(|_, cx| cx.notify()), follow_window(window, cx)],
         }
@@ -848,13 +938,34 @@ impl HubWindow {
     }
 
     /// Tells everybody else what it shows: the pages, which ask how much room they have, and the taskbar.
-    fn tell(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn tell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         set_strip(if self.has_strip() { STRIP } else { px(0.) }, window, cx);
         set_rail(self.shown().made.rail, window, cx);
         let shows = Shows { keys: self.tabs.iter().map(|tab| tab.key.clone()).collect(), active: self.active };
         cx.global_mut::<Open>().shows.insert(window.window_handle().window_id(), shows);
         cx.set_global(Shown);
         window.set_window_title(&self.shown().title);
+        self.show_sign(window, cx);
+    }
+
+    /// The taskbar shows each part of the app like a program of its own, and each window with what is in it.
+    fn show_sign(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Tab { key, sign, .. } = self.shown();
+        // Screens that the AI made have nothing in common but that.
+        let whole = section_of(key);
+        let whole = if thing(whole, cx).is_some() { whole.to_owned() } else { key.to_string() };
+        let now = (sign.clone(), SharedString::from(whole), window.scale_factor());
+        if self.signed.as_ref() == Some(&now) {
+            return;
+        }
+        match &now.0 {
+            Sign::Icon(icon) => set_window_icon(*icon, window, cx),
+            Sign::Face(name) => set_window_face(name, |_, _| None, window, cx),
+        }
+        if self.signed.as_ref().is_none_or(|before| before.1 != now.1) {
+            taskbar::join(&now.1, window, cx);
+        }
+        self.signed = Some(now);
     }
 
     /// Puts something in a new tab at a place, or after the one in front, and goes there.
@@ -870,8 +981,8 @@ impl HubWindow {
         // The page may say what it shows while it is made, so its place has to be there. It cannot ask this window for
         // anything then.
         let view = (thing.make)(window, cx);
-        let (key, title, icon) = (thing.key.clone(), thing.title.clone(), thing.icon);
-        self.tabs.insert(at, Tab { id, key, title, icon, made: thing, view, focus: None });
+        let (key, title, sign) = (thing.key.clone(), thing.title.clone(), thing.sign.clone());
+        self.tabs.insert(at, Tab { id, key, title, sign, made: thing, view, focus: None });
         self.active = at;
         self.tell(window, cx);
         save_soon(cx);
@@ -929,7 +1040,7 @@ impl HubWindow {
         let Some(thing) = self.tabs[tab].again(cx) else { return };
         let here = window.bounds();
         let place = match at {
-            Some(at) => Bounds { origin: at - point(px(110.), px(18.)), size: here.size },
+            Some(at) => onto_screen(Bounds { origin: at - point(px(110.), px(18.)), size: here.size }, at, cx),
             None => beside(here, here.size, cx),
         };
         self.remove(tab, window, cx);
@@ -1025,7 +1136,7 @@ impl HubWindow {
         let c = style.colors.clone();
         let is_active = at == self.active;
         let id = tab.id;
-        let (icon, title) = (tab.icon, tab.title.clone());
+        let (sign, title) = (tab.sign.clone(), tab.title.clone());
         let group = SharedString::from(format!("tab-{id}"));
         div()
             .id(("tab", id))
@@ -1077,14 +1188,15 @@ impl HubWindow {
             .on_drag(TabRef, move |_, _, window, cx| {
                 cx.global_mut::<Open>().dragged = Some((window.window_handle().window_id(), id));
                 let title = title.clone();
-                cx.new(|_| DraggedTab { icon, title })
+                let sign = sign.clone();
+                cx.new(|_| DraggedTab { sign, title })
             })
             .drag_over::<TabRef>(move |this, _, _, _| this.bg(c.selected))
             .on_drop(cx.listener(move |this, _: &TabRef, window, cx| {
                 let at = this.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
                 this.dropped(at, window, cx);
             }))
-            .child(tab.icon.size(px(16.)).flex_none())
+            .child(tab.sign.small())
             .child(div().flex_1().min_w_0().truncate().child(tab.title.clone()))
             .child(
                 div()
@@ -1237,7 +1349,16 @@ fn drags_go_on() -> impl IntoElement {
                 }
             });
             window.on_mouse_event(|event: &MouseUpEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture || !cx.has_active_drag() || !is_outside(event.position, window) {
+                if phase != DispatchPhase::Capture || !cx.has_active_drag() {
+                    return;
+                }
+                // Whatever comes of it, it is over then, also for the windows that showed it on its way.
+                cx.defer(|cx| {
+                    let open = cx.global_mut::<Open>();
+                    (open.dragged, open.over) = (None, None);
+                    cx.refresh_windows();
+                });
+                if !is_outside(event.position, window) {
                     return;
                 }
                 let at = window.bounds().origin + event.position;
@@ -1318,4 +1439,27 @@ pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::
         .children(undo::line(window, cx))
         .children(menu_layer(window, cx))
         .child(drags_go_on())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_window_goes_where_there_is_room() {
+        let bounds = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        let screen = bounds(0., 0., 2560., 1400.);
+        let wanted = size(px(980.), px(720.));
+        assert_eq!(roomiest(screen, wanted, &[]).center(), screen.center());
+        let mut taken = vec![bounds(100., 100., 1100., 780.)];
+        let second = roomiest(screen, wanted, &taken);
+        assert!(!second.intersects(&taken[0]), "{second:?}");
+        // With no room left it is still on the screen, and not right on top of another one.
+        for _ in 0..4 {
+            let next = roomiest(screen, wanted, &taken);
+            assert_eq!(next.intersect(&screen), next);
+            assert!(taken.iter().all(|other| other.origin != next.origin), "{next:?}");
+            taken.push(next);
+        }
+    }
 }

@@ -221,7 +221,9 @@ impl Explorer {
                     this.open_menu(&for_menu, event.position, window, cx);
                 }),
             )
-            .when(!trash, |this| this.on_drag(self.dragged(file), |dragged, _, _, cx| cx.new(|_| dragged.clone())))
+            .when(!trash, |this| {
+                this.on_drag(self.dragged(file), |dragged, held, _, cx| cx.new(|_| dragged.held(held)))
+            })
             .when(takes, |this| {
                 this.can_drop(move |dragged, _, _| {
                     dragged.is::<ExternalPaths>()
