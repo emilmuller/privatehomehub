@@ -56,6 +56,20 @@ pub trait Rise: IntoElement + Styled + 'static {
 
 impl<E: IntoElement + Styled + 'static> Rise for E {}
 
+/// For what says that something takes a while. Most things are done before it starts, and what only flashes looks like a
+/// fault.
+pub(crate) trait Late: IntoElement + 'static {
+    /// `draw` gets 0 for the first moment, and then goes to 1.
+    fn late(self, id: impl Into<ElementId>, draw: impl Fn(Self, f32) -> Self + 'static) -> AnimationElement<Self> {
+        const WAIT: f32 = 0.6;
+        self.with_animation(id, Animation::new(Duration::from_millis(500)), move |this, t| {
+            draw(this, ((t - WAIT) / (1. - WAIT)).max(0.))
+        })
+    }
+}
+
+impl<E: IntoElement + 'static> Late for E {}
+
 pub(crate) trait Opens: Rise {
     /// Comes out of whatever opened it, which is above it, or below it if it goes `up`.
     fn opens(self, up: bool) -> AnimationElement<Self> {
