@@ -25,7 +25,7 @@ pub fn sign(name: &str, size: Pixels) -> impl IntoElement {
             gpui_kit::linear_color_stop(deep, 1.),
         ))
         .text_color(gpui_kit::white())
-        .child(Icon::Home.size(size * 0.5))
+        .child(Icon::Home.size(size * 0.5).plain())
 }
 
 /// The icon and the name of a part of the hub that homes share something of.
@@ -120,8 +120,8 @@ pub fn numbers(their_name: &str, theirs: &str, ours: &str, cx: &App) -> impl Int
         .flex_wrap()
         .rounded(style.metrics.control_radius + px(2.))
         .bg(style.colors.subtle_hover)
-        .child(number(format!("Number of {their_name}"), theirs))
-        .child(number("Number of your home".into(), ours))
+        .child(number(their_name.to_owned(), theirs))
+        .child(number("Your home".into(), ours))
 }
 
 pub const COMPARE: &str = "Call them and compare. They see the same two numbers in their app.";

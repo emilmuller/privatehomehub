@@ -22,11 +22,11 @@ pub fn card(
     cx: &mut Context<HomesPage>,
 ) -> impl IntoElement + use<> {
     let has_ended = matches!(home.state, HomeState::Ended { .. });
-    let details = (is_open && !has_ended).then(|| details(home, all, is_owner, cx));
+    let details = (!has_ended).then(|| details(home, all, is_owner, cx));
     Card::new()
         .flush()
         .child(head(home, is_owner, is_open, cx))
-        .child(smooth(("details", index_of(home.id))).children(details))
+        .child(smooth(("details", index_of(home.id))).folded(!is_open).children(details))
 }
 
 fn state(home: &OtherHome) -> String {

@@ -6,6 +6,7 @@ mod cover;
 mod edit;
 mod element;
 mod files;
+mod film;
 mod library;
 mod motion;
 mod moving;

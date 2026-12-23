@@ -4,7 +4,7 @@
 //! It is the same in light and dark mode: homes that are far apart meet where everybody has a night. There are no
 //! seasons in it, because those differ too.
 
-use std::fmt::Write;
+use std::{f32::consts::TAU, fmt::Write};
 
 /// How high the whole picture is.
 pub const HEIGHT: f32 = 288.;
@@ -13,6 +13,15 @@ pub const SPOTS: [(f32, f32); 6] =
     [(172., 0.94), (-172., 0.94), (312., 0.84), (-312., 0.84), (444., 0.76), (-444., 0.76)];
 /// What a home needs to both sides of its middle, for its name.
 pub const HALF: f32 = 62.;
+
+/// The moon as it is above your home.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Moon {
+    /// From new (0) to full (0.5) and on to new.
+    pub phase: f32,
+    /// Seen from the south it is lit on the other side.
+    pub is_turned: bool,
+}
 
 /// A home in the village.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,9 +42,16 @@ pub enum Light {
     Dreamt,
 }
 
-/// How many homes there is room for beside the one in the middle.
+/// Where your own home stands. In a narrow window it moves to the left, so that there is always room for a friend's.
+pub fn middle(width: f32) -> f32 {
+    let closest = SPOTS[0].0;
+    if width / 2. < closest + HALF { (width - closest) / 2. } else { width / 2. }
+}
+
+/// How many homes there is room for beside your own.
 pub fn room(width: f32) -> usize {
-    SPOTS.iter().filter(|(x, _)| x.abs() + HALF <= width / 2.).count()
+    let fits = |x: f32| middle(width) + x >= HALF && middle(width) + x + HALF <= width;
+    SPOTS.iter().take_while(|(x, _)| fits(*x)).count().max(1)
 }
 
 /// The height of the ground in the picture, `x` from the middle.
@@ -43,9 +59,9 @@ pub fn ground(x: f32) -> f32 {
     HEIGHT * 0.685 + x * x * 0.00005 + (x * 0.021).sin() * 1.5
 }
 
-pub fn paint(houses: &[House], width: f32, height: f32) -> String {
+pub fn paint(houses: &[House], moon: Moon, width: f32, height: f32) -> String {
     let mut svg = String::new();
-    draw(&mut svg, houses, width, height).expect("writing to a string cannot fail");
+    draw(&mut svg, houses, moon, width, height).expect("writing to a string cannot fail");
     svg
 }
 
@@ -57,8 +73,8 @@ fn random(thing: u32, about: u32) -> f32 {
     (n ^ (n >> 15)) as f32 / u32::MAX as f32
 }
 
-fn draw(svg: &mut String, houses: &[House], width: f32, height: f32) -> std::fmt::Result {
-    let middle = width / 2.;
+fn draw(svg: &mut String, houses: &[House], moon: Moon, width: f32, height: f32) -> std::fmt::Result {
+    let middle = middle(width);
     write!(
         svg,
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><defs>
@@ -78,11 +94,15 @@ fn draw(svg: &mut String, houses: &[House], width: f32, height: f32) -> std::fmt
             (0.4 + random(star, 3).powi(6) * 1.2, (1. - y / (height * 0.66)) * (0.3 + 0.7 * random(star, 4)));
         write!(svg, r##"<circle cx="{x:.1}" cy="{y:.1}" r="{size:.2}" fill="#f4f7ff" opacity="{bright:.2}"/>"##)?;
     }
-    let (x, y) = (middle + (width * 0.36).min(430.), height * 0.2);
+    let (x, y) = (width / 2. + (width * 0.36).min(430.), height * 0.2);
+    let shines = (1. - (moon.phase * TAU).cos()) / 2.;
+    // The right side is lit while it grows, seen from the north.
+    let side = if (moon.phase < 0.5) == moon.is_turned { -1 } else { 1 };
+    let (edge, bulges) = ((moon.phase * TAU).cos().abs() * 13., u8::from(shines > 0.5));
     write!(
         svg,
-        r##"<circle cx="{x:.1}" cy="{y:.1}" r="80" fill="url(#moon)"/><path d="M{x:.1},{top:.1} a13,13 0 1 1 -11.6,19 a10.6,10.6 0 1 0 11.6,-19Z" fill="#f7f3e3"/>"##,
-        top = y - 13.,
+        r##"<g transform="translate({x:.1} {y:.1})"><circle r="80" fill="url(#moon)" opacity="{:.2}"/><g transform="scale({side} 1)"><circle r="13" fill="#b9c8ee" opacity=".12"/><path d="M0,-13 A13,13 0 0 1 0,13 A{edge:.1},13 0 0 {bulges} 0,-13Z" fill="#f7f3e3"/></g></g>"##,
+        0.25 + 0.75 * shines,
     )?;
     ridge(svg, width, height, "far", 0.56, 0.075, 0.0105, 0.7)?;
     ridge(svg, width, height, "near", 0.635, 0.045, 0.0137, 2.4)?;

@@ -250,9 +250,18 @@ impl Thread {
             self.append(talk, vec![news], async |_| Ok(())).await?;
         }
 
+        let pause = context::pause(self.path(), Timestamp::now());
+        let after_a_pause = pause.is_some();
+        if let Some(pause) = pause {
+            self.append(talk, vec![pause], async |_| Ok(())).await?;
+        }
+
         let seen = Seen::of(self.path());
         let just_shortened = context::is_just_shortened(self.path());
-        if seen.size() > context::room(&model) && !just_shortened && self.shorten(talk, run, &model).await? {
+        if seen.size() > context::most(&model, after_a_pause)
+            && !just_shortened
+            && self.shorten(talk, run, &model).await?
+        {
             return Ok(Next::Again);
         }
 

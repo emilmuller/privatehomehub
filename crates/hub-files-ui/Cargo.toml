@@ -12,11 +12,12 @@ hub-app.workspace = true
 hub-client.workspace = true
 hub-elements-ui.workspace = true
 hub-media.workspace = true
+hub-player.workspace = true
 hub-soundtrack.workspace = true
 hub-ui.workspace = true
 image.workspace = true
 jiff.workspace = true
-# Keeps the screen on while photos go by.
+# Keeps the screen on while photos go by or a video plays.
 keepawake = "0.6.1"
 serde.workspace = true
 serde_json.workspace = true

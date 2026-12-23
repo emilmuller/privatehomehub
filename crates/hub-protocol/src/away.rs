@@ -1,0 +1,54 @@
+use std::net::SocketAddr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::Bytes;
+
+/// Said when devices find their way to the hub another way than before, or not any more.
+pub const AWAY: &str = "away";
+
+/// Where to find a hub from anywhere. Nothing here has to be true: only the hub with the right key is let in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    /// What the network layer calls the hub.
+    #[serde(rename = "e", with = "bytes32")]
+    pub endpoint: [u8; 32],
+    /// Relays it stays connected to. They pass on sealed packets until both ends have found a direct way.
+    #[serde(rename = "r", default)]
+    pub relays: Vec<String>,
+    /// Its own addresses, at home and as the internet sees them.
+    #[serde(rename = "a", default)]
+    pub addresses: Vec<SocketAddr>,
+}
+
+/// A device says what the network layer will call it when it is not at home.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewWay {
+    pub device: Bytes,
+}
+
+/// How a device finds the hub when it is not at home. Nothing if the owner does not want that.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WayHome {
+    pub place: Option<Place>,
+}
+
+/// Whether devices find the hub from everywhere. Only the owner decides that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FromAnywhere {
+    pub on: bool,
+}
+
+mod bytes32 {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    use crate::Bytes;
+
+    pub fn serialize<S: Serializer>(bytes: &[u8; 32], to: S) -> Result<S::Ok, S::Error> {
+        Bytes(bytes.to_vec()).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<[u8; 32], D::Error> {
+        Bytes::deserialize(from)?.0.try_into().map_err(|_| D::Error::custom("this has to be 32 bytes"))
+    }
+}

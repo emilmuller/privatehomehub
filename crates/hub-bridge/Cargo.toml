@@ -11,6 +11,7 @@ axum.workspace = true
 bytes.workspace = true
 futures.workspace = true
 hub-protocol.workspace = true
+hub-reach.workspace = true
 hub-tls.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true

@@ -62,7 +62,7 @@ impl Texture {
         Self { texture, slice, width: about.Width, height: about.Height, held: None, frame: None }
     }
 
-    fn format(&self) -> DXGI_FORMAT {
+    pub(super) fn format(&self) -> DXGI_FORMAT {
         let mut about = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: only fills in the description.
         unsafe { self.texture.GetDesc(&mut about) };

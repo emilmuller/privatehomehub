@@ -5,6 +5,7 @@
 pub mod accounts;
 pub mod ai;
 pub mod apps;
+mod away;
 mod bytes;
 pub mod calendar;
 pub mod chats;
@@ -26,6 +27,7 @@ pub mod sources;
 mod storage;
 pub mod weather;
 
+pub use away::{AWAY, FromAnywhere, NewWay, Place, WayHome};
 pub use bytes::Bytes;
 pub use edit::{Crop, Edit, MOST_TILT};
 pub use facts::{PhotoFacts, TakenIn};

@@ -139,7 +139,7 @@ pub fn is_end(path: &[Entry]) -> bool {
             // Something else was looked up or went wrong at the same time.
             Body::Result { .. } | Body::Person { .. } | Body::Notice { .. } => return false,
             Body::Ai { .. } => return ended,
-            Body::Setup { .. } | Body::Background { .. } | Body::Summary { .. } => {}
+            Body::Setup { .. } | Body::Background { .. } | Body::Summary { .. } | Body::Pause { .. } => {}
         }
     }
     false

@@ -14,12 +14,10 @@
 mod flow;
 mod hello;
 mod http;
-mod place;
 
 use std::{
     collections::HashMap,
     fmt,
-    net::{Ipv4Addr, Ipv6Addr},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -27,13 +25,12 @@ use std::{
 use axum::{Router, extract::Request, response::Response};
 use futures::future::BoxFuture;
 use hub_protocol::HubKey;
+use hub_reach::ReachError;
 use hub_tls::HubIdentity;
 use iroh::{
-    Endpoint, RelayMode, RelayUrl, SecretKey, Watcher,
-    endpoint::{BindOpts, Connection, Incoming, PortmapperConfig, QuicTransportConfig, VarInt, presets::Empty},
-    tls::CaTlsConfig,
+    Endpoint, Watcher,
+    endpoint::{Connection, Incoming, QuicTransportConfig, VarInt},
 };
-use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use serde::{Deserialize, Serialize};
 use tokio::{
     sync::{Notify, Semaphore, broadcast},
@@ -42,7 +39,8 @@ use tokio::{
 
 pub use flow::{Flow, FlowSender};
 pub use http::Caller;
-pub use place::Place;
+pub use hub_protocol::Place;
+pub use hub_reach::{Reach, Relays};
 
 const PROTOCOL: &[u8] = b"homehub/home/1";
 
@@ -78,6 +76,12 @@ pub enum BridgeError {
     Setup(String),
 }
 
+impl From<ReachError> for BridgeError {
+    fn from(error: ReachError) -> Self {
+        Self::Setup(error.to_string())
+    }
+}
+
 impl BridgeError {
     fn lost(error: impl fmt::Display) -> Self {
         Self::Lost(error.to_string())
@@ -103,24 +107,6 @@ pub trait Doorkeeper: Send + Sync + 'static {
     fn welcomes(&self, hub: HubKey) -> BoxFuture<'_, Welcome>;
 }
 
-/// How far the hub may go to be found. `port` is the UDP port to use if it is free: other hubs look there first, and
-/// people can open it in their router.
-#[derive(Debug, Clone)]
-pub enum Reach {
-    /// Everywhere, with these relays.
-    Internet { relays: Relays, port: u16 },
-    /// Only hubs on the same computer, to try things out. Nothing leaves it.
-    ThisComputer { port: u16 },
-}
-
-#[derive(Debug, Clone, Default)]
-pub enum Relays {
-    /// The ones of the makers of iroh. Everybody may use them, slowly and without a promise.
-    #[default]
-    Public,
-    Own(Vec<String>),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum News {
     /// There is a connection to this home now. It may have missed what happened before.
@@ -138,8 +124,7 @@ pub struct Bridge(Arc<Inner>);
 
 struct Inner {
     endpoint: Endpoint,
-    /// Without any, nobody tells this hub how it looks from outside.
-    has_relays: bool,
+    reach: Reach,
     identity: Arc<HubIdentity>,
     doorkeeper: Arc<dyn Doorkeeper>,
     /// Empty once the bridge is closed, because it holds on to everything that answers.
@@ -168,66 +153,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Hubs only accept a connection to each other that is also safe from quantum computers, see [`hello`]. The other kind
-/// is there for relays, which pass on nothing but what the hubs have sealed.
-fn cryptography() -> Arc<CryptoProvider> {
-    let kinds = vec![aws_lc_rs::kx_group::X25519MLKEM768, aws_lc_rs::kx_group::X25519];
-    Arc::new(CryptoProvider { kx_groups: kinds, ..aws_lc_rs::default_provider() })
-}
-
-/// A bridge that was closed a moment ago lets go of its port only when everything that used it is done.
-const TRIES: usize = 6;
-const BETWEEN_TRIES: Duration = Duration::from_millis(50);
-
-async fn bind(secret: &[u8; 32], reach: &Reach) -> Result<Endpoint> {
-    let (Reach::Internet { port, .. } | Reach::ThisComputer { port }) = *reach;
-    for _ in 0..if port == 0 { 0 } else { TRIES } {
-        match bind_to(port, secret, reach).await {
-            Ok(endpoint) => return Ok(endpoint),
-            Err(error) => tracing::debug!(%error, port, "the port is not free"),
-        }
-        tokio::time::sleep(BETWEEN_TRIES).await;
-    }
-    // Something else uses the port. Any other works as well.
-    bind_to(0, secret, reach).await
-}
-
-async fn bind_to(port: u16, secret: &[u8; 32], reach: &Reach) -> Result<Endpoint> {
-    let transport = QuicTransportConfig::builder()
+fn transport() -> QuicTransportConfig {
+    QuicTransportConfig::builder()
         .max_concurrent_bidi_streams(VarInt::from_u32(256))
         .max_concurrent_uni_streams(VarInt::from_u32(0))
         // A voice that waits longer than this is of no use.
         .datagram_send_buffer_size(256 * 1024)
-        .build();
-    let builder = Endpoint::builder(Empty)
-        .crypto_provider(cryptography())
-        .secret_key(SecretKey::from_bytes(secret))
-        .alpns(vec![PROTOCOL.to_vec()])
-        .transport_config(transport)
-        .clear_ip_transports();
-    let setup = |error: &dyn fmt::Display| BridgeError::Setup(error.to_string());
-    let builder = match reach {
-        Reach::ThisComputer { .. } => builder
-            .relay_mode(RelayMode::Disabled)
-            .portmapper_config(PortmapperConfig::Disabled)
-            .bind_addr((Ipv4Addr::LOCALHOST, port)),
-        Reach::Internet { relays, .. } => {
-            let relays = match relays {
-                Relays::Public => RelayMode::Default,
-                Relays::Own(relays) => {
-                    let relays = relays.iter().map(|url| url.parse::<RelayUrl>()).collect::<Result<Vec<_>, _>>();
-                    RelayMode::custom(relays.map_err(|error| setup(&error))?)
-                }
-            };
-            // Whoever runs a relay with a certificate of their own makes the computer trust that.
-            let builder = builder.relay_mode(relays).ca_tls_config(CaTlsConfig::system());
-            let builder = builder.bind_addr((Ipv4Addr::UNSPECIFIED, port));
-            // Not every home has IPv6.
-            let if_possible = BindOpts::default().set_is_required(false);
-            builder.and_then(|builder| builder.bind_addr_with_opts((Ipv6Addr::UNSPECIFIED, port), if_possible))
-        }
-    };
-    builder.map_err(|error| setup(&error))?.bind().await.map_err(|error| setup(&error))
+        .build()
 }
 
 impl Bridge {
@@ -240,8 +172,8 @@ impl Bridge {
         router: Router,
     ) -> Result<Self> {
         let bridge = Self(Arc::new(Inner {
-            endpoint: bind(secret, reach).await?,
-            has_relays: matches!(reach, Reach::Internet { .. }),
+            endpoint: hub_reach::bind(secret, reach, PROTOCOL, transport()).await?,
+            reach: reach.clone(),
             identity,
             doorkeeper,
             router: Mutex::new(router),
@@ -262,12 +194,13 @@ impl Bridge {
 
     /// Where this hub can be found now.
     pub fn place(&self) -> Place {
-        Place::of(&self.0.endpoint.addr())
+        self.0.reach.place(&self.0.endpoint)
     }
 
     /// The same, but waits a moment for the outside world to say how this hub looks from there.
     pub async fn settled_place(&self) -> Place {
-        if self.0.has_relays {
+        // Without relays, nobody tells this hub how it looks from outside.
+        if matches!(self.0.reach, Reach::Internet { .. }) {
             _ = tokio::time::timeout(Duration::from_secs(6), self.0.endpoint.online()).await;
         }
         self.place()
@@ -388,7 +321,8 @@ impl Bridge {
     }
 
     async fn call(&self, hub: HubKey, place: &Place) -> Result<(Welcome, Connection)> {
-        let connection = self.0.endpoint.connect(place.address()?, PROTOCOL).await.map_err(BridgeError::lost)?;
+        let address = hub_reach::address(place).ok_or(BridgeError::Place)?;
+        let connection = self.0.endpoint.connect(address, PROTOCOL).await.map_err(BridgeError::lost)?;
         let welcome = hello::call(&connection, &self.0.identity, hub).await;
         match welcome {
             Ok(Welcome::Nobody) => {

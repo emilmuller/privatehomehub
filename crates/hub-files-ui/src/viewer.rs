@@ -9,9 +9,9 @@ use std::{
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent,
-    MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Task, Window, anchored, black, canvas, deferred, div,
-    hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle, Hsla,
+    KeyDownEvent, MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Task, Window, anchored, black, canvas,
+    deferred, div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
 use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change, online, show, words};
 use hub_client::{
@@ -33,6 +33,7 @@ use crate::{
     cover::{between, filling, follow, photo},
     edit::{Editor, EditorEvent},
     files::{as_photo, habits::Habits},
+    film::{self, Film, FilmEvent},
     motion::{Glide, Rise, mix, spring},
     on_home::show_on_home,
     photos::out_of_the_trash,
@@ -106,8 +107,14 @@ pub struct Viewer {
     grabbed: Option<Point<Pixels>>,
     comment: Entity<InputState>,
     busy: bool,
-    /// A video is on its way to the player.
-    playing: bool,
+    /// The video in view, once somebody plays it.
+    film: Option<Entity<Film>>,
+    /// Somebody wants to see it as soon as it is known what it is.
+    wants_film: bool,
+    /// This one cannot be played here.
+    foreign: Option<Uuid>,
+    /// It is on its way to another player.
+    leaving: bool,
     /// Where the hub sees faces, and in which photo.
     faces: Option<(Uuid, Vec<Face>)>,
     /// The pointer is on the photo.
@@ -119,6 +126,8 @@ pub struct Viewer {
     editor: Option<Entity<Editor>>,
     /// The photos go by on their own.
     slides: Option<Slides>,
+    /// The one it is in.
+    window: Option<AnyWindowHandle>,
     /// Where the page is in the window. All places here are counted from there.
     origin: Point<Pixels>,
     pictures: Entity<Pictures>,
@@ -145,6 +154,7 @@ impl Viewer {
         window.focus(&focus, cx);
         let habits = Habits::of(cx);
         let about = habits.read(cx).about_photos();
+        let wants_film = photos[index].video && !cx.reduce_motion();
         let mut this = Self {
             alone: false,
             photos,
@@ -173,11 +183,16 @@ impl Viewer {
             editor: None,
             slides: None,
             busy: false,
-            playing: false,
+            film: None,
+            // Whoever opens a video wants to see it.
+            wants_film,
+            foreign: None,
+            leaving: false,
             faces: None,
             over: false,
             asked: None,
             trouble: None,
+            window: Some(window.window_handle()),
             origin: page_bounds(window, cx).origin,
             pictures: follow(cx),
             focus,
@@ -250,6 +265,9 @@ impl Viewer {
                         Ok(details) => {
                             this.follow_edit(&details.file, cx);
                             this.details = Loaded::Ready(details);
+                            if std::mem::take(&mut this.wants_film) {
+                                this.begin_film(cx);
+                            }
                         }
                         Err(error) => this.trouble = Some(failure(&error, cx)),
                     }
@@ -437,6 +455,7 @@ impl Viewer {
         self.stale = true;
         self.trouble = None;
         self.asked = None;
+        self.forget_film();
         self.load(cx);
         self.find_faces(cx);
         self.greet(cx);
@@ -515,6 +534,7 @@ impl Viewer {
             self.moved = Point::default();
             self.stale = true;
             self.asked = None;
+            self.forget_film();
             self.load(cx);
             self.find_faces(cx);
         }
@@ -673,6 +693,10 @@ impl Viewer {
         }
         let id = self.current();
         self.pictures.update(cx, |pictures, cx| pictures.rest(id, cx));
+        self.wants_film = false;
+        if let Some(film) = &self.film {
+            film.update(cx, Film::stop);
+        }
         if self.alone {
             cx.emit(ViewerEvent::Closed);
         } else if self.closing.is_none() {
@@ -809,15 +833,75 @@ impl Viewer {
         .detach();
     }
 
-    /// Opens a video in the player this person likes to use.
+    /// Plays the video here, or stops it.
     fn play(&mut self, cx: &mut Context<Self>) {
-        let Some(details) = self.details.ready().filter(|_| !self.stale && !self.playing) else { return };
+        if self.foreign == Some(self.current()) {
+            self.play_elsewhere(cx);
+        } else if let Some(film) = &self.film {
+            film.update(cx, Film::toggle);
+        } else {
+            self.begin_film(cx);
+        }
+    }
+
+    fn begin_film(&mut self, cx: &mut Context<Self>) {
+        let Some(details) = self.details.ready().filter(|_| !self.stale) else {
+            self.wants_film = true;
+            return cx.notify();
+        };
+        if self.film.is_some() || !self.photos[self.index].video {
+            return;
+        }
+        let (file, this) = (details.file.clone(), cx.weak_entity());
+        self.trouble = None;
+        // A window is needed for it, and not everybody who calls this has one.
+        cx.defer(move |cx| {
+            let Some(window) = this.upgrade().and_then(|this| this.read(cx).window) else { return };
+            let _ = window.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| this.set_film(&file, window, cx));
+            });
+        });
+    }
+
+    fn set_film(&mut self, file: &File, window: &mut Window, cx: &mut Context<Self>) {
+        if self.current() != file.id || self.closing.is_some() {
+            return;
+        }
+        // No screen shows more, and more would only take time.
+        const MOST: f32 = 3840.;
+        let screen = window.viewport_size();
+        let most = (screen.width.max(screen.height).as_f32() * window.scale_factor()).min(MOST);
+        let film = cx.new(|cx| Film::new(file, most as u32, window, cx));
+        cx.observe(&film, |this, film, cx| {
+            if film.read(cx).is_refused() {
+                this.foreign = Some(film.read(cx).file);
+                this.film = None;
+                this.trouble = Some("This video needs another player. Press play to open it there.".into());
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(&film, |this, _, event, cx| match event {
+            FilmEvent::Elsewhere => this.play_elsewhere(cx),
+        })
+        .detach();
+        self.film = Some(film);
+        cx.notify();
+    }
+
+    fn forget_film(&mut self) {
+        (self.film, self.wants_film) = (None, false);
+    }
+
+    /// Opens a video in the player this person likes to use.
+    fn play_elsewhere(&mut self, cx: &mut Context<Self>) {
+        let Some(details) = self.details.ready().filter(|_| !self.stale && !self.leaving) else { return };
         let opened = open_file(&details.file, cx);
-        self.playing = true;
+        self.leaving = true;
         cx.spawn(async move |this, cx| {
             let opened = opened.await;
             this.update(cx, |this, cx| {
-                this.playing = false;
+                this.leaving = false;
                 this.trouble = opened.err().map(|error| failure(&error, cx));
                 cx.notify();
             })
@@ -829,7 +913,7 @@ impl Viewer {
     fn play_button(&self, middle: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
         const SIZE: f32 = 88.;
         let ink = hsla(0., 0., 0.1, 1.);
-        let face = if self.playing {
+        let face = if self.leaving || self.wants_film {
             div().child(progress_ring_on("coming", px(34.), ink))
         } else {
             // A triangle looks centred when it is a little to the right.
@@ -883,6 +967,13 @@ impl Viewer {
                 this.edit(window, cx)
             }));
         }
+        if self.photos[self.index].video {
+            let elsewhere = Picked::from("Open in another player").icon(Icon::Named("play"));
+            all.push((elsewhere, |this, _, cx| {
+                this.with_film(cx, Film::stop);
+                this.play_elsewhere(cx);
+            }));
+        }
         all.push((Picked::from("When and where").icon(Icon::Calendar), |this, window, cx| {
             this.ask_when_and_where(window, cx)
         }));
@@ -929,6 +1020,15 @@ impl Viewer {
             "f" => window.toggle_fullscreen(),
             "f5" => self.toggle_slides(window, cx),
             "space" if self.slides.is_some() => self.toggle_slides(window, cx),
+            "left" | "right" | "," | "."
+                if self.film.is_some() && (event.keystroke.modifiers.shift || !event.keystroke.key.ends_with('t')) =>
+            {
+                let back = matches!(event.keystroke.key.as_str(), "left" | ",");
+                self.with_film(cx, |film, cx| film.go_by(if back { -film::STEP } else { film::STEP }, cx));
+            }
+            "up" if self.film.is_some() => self.with_film(cx, |film, cx| film.louder(0.1, cx)),
+            "down" if self.film.is_some() => self.with_film(cx, |film, cx| film.louder(-0.1, cx)),
+            "m" if self.film.is_some() => self.with_film(cx, Film::mute),
             "left" => self.turn_to(self.index.wrapping_sub(1), cx),
             "space" if self.photos[self.index].video => self.play(cx),
             "space" if self.photos[self.index].moves => self.toggle_moving(cx),
@@ -947,6 +1047,17 @@ impl Viewer {
         cx.notify();
     }
 
+    fn about(&self) -> &'static str {
+        if self.photos[self.index].video { "About this video" } else { "About this photo" }
+    }
+
+    /// Does something with the video, if one is open.
+    fn with_film(&mut self, cx: &mut Context<Self>, does: impl FnOnce(&mut Film, &mut Context<Film>)) {
+        if let Some(film) = &self.film {
+            film.update(cx, does);
+        }
+    }
+
     fn toggle_sheet(&mut self, cx: &mut Context<Self>) {
         let to = 1. - self.sheet.target();
         self.sheet.send(to, 260, cx);
@@ -956,6 +1067,7 @@ impl Viewer {
 
     /// The pointer moved, so everything is there again for a while.
     fn wake(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        self.with_film(cx, |film, cx| film.point(pointer, cx));
         // Systems also say that it moved when something else moved under it.
         if self.pointer.replace(pointer) == Some(pointer) {
             return;
@@ -1160,7 +1272,7 @@ impl Viewer {
                     .when(!window.is_fullscreen(), |this| {
                         let open = self.sheet.target() == 1.;
                         let said = details.map_or(0, |details| details.comments.len());
-                        let info = Self::glass_button("info", Icon::Info, "About this photo", cx, |this, _, cx| {
+                        let info = Self::glass_button("info", Icon::Info, self.about(), cx, |this, _, cx| {
                             this.toggle_sheet(cx);
                         });
                         let said = (said > 0 && !open)
@@ -1391,7 +1503,7 @@ impl Viewer {
                     .mt(px(-10.))
                     .mr(px(-10.))
                     .pb(px(12.))
-                    .child(div().flex_1().text_subtitle(&style).child("About this photo"))
+                    .child(div().flex_1().text_subtitle(&style).child(self.about()))
                     .child(
                         Button::icon_only("hide-sheet", Icon::Close, "Hide")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_sheet(cx))),
@@ -1619,6 +1731,7 @@ fn lovers(hearts: &[Person], me: Uuid) -> String {
 fn style_on_photo(cx: &App) -> Style {
     let mut style = Style::clone(&cx.style());
     style.colors = style.colors.on_photo();
+    style.dark = true;
     style
 }
 
@@ -1636,6 +1749,7 @@ impl Render for Viewer {
             None => self.opening.at(window, cx),
         };
         self.follow_screen(window, cx);
+        self.window = Some(window.window_handle());
         let full = self.full.at(window, cx);
         let style = cx.style();
         // On a full screen it also covers the tabs.
@@ -1687,7 +1801,10 @@ impl Render for Viewer {
             }
             None => (place, None),
         };
-        let radius = px(mix(tile::RADIUS.as_f32(), if zoom > 1. { 0. } else { 6. * (1. - full) }, there));
+        // A film has straight corners, and they are straight before it begins.
+        let round = 1. - spring("film", f32::from(self.film.is_some()), window, cx).clamp(0., 1.);
+        let radius = if zoom > 1. { 0. } else { 6. * (1. - full) * round };
+        let radius = px(mix(tile::RADIUS.as_f32() * round, radius, there));
         let fade = if self.from.is_some() { 1. } else { there };
 
         let mut frames: Vec<AnyElement> = Vec::new();
@@ -1725,6 +1842,11 @@ impl Render for Viewer {
         } else {
             frame(&current, place, fade, window, cx);
         }
+        let film = self.film.clone().filter(|_| self.turning.is_none());
+        if let Some(picture) = film.as_ref().and_then(|film| film.read(cx).picture()) {
+            let there = div().absolute().left(place.origin.x).top(place.origin.y);
+            frames.push(there.w(place.size.width).h(place.size.height).opacity(fade).child(picture).into_any_element());
+        }
         // The next ones are there before anybody asks.
         for next in [self.index + 1, self.index.wrapping_sub(1)] {
             if let Some(next) = self.photos.get(next).filter(|next| next.glimpse.is_some()) {
@@ -1758,7 +1880,7 @@ impl Render for Viewer {
         let has_slides = self.slides.is_some();
         let page_of_pointer = cx.entity();
         // Also over the buttons, which keep the pointer for themselves.
-        let pointer = (full > 0.).then(|| {
+        let pointer = (full > 0. || film.is_some()).then(|| {
             let hear = move |_, (), window: &mut Window, _: &mut App| {
                 window.on_mouse_event(move |event: &gpui_kit::MouseMoveEvent, phase, _, cx| {
                     if phase.capture() {
@@ -1767,6 +1889,17 @@ impl Render for Viewer {
                 });
             };
             canvas(|_, _, _| {}, hear).absolute().size_0()
+        });
+        let film_bar = film.as_ref().filter(|_| there == 1. && has_tools).map(|film| {
+            let above = Bounds::new(Point::default(), size(px(width), whole.height - px(STRIP)));
+            let (at, wide) = film::place_of_bar(place, above);
+            let bar = film.update(cx, |film, cx| film.bar(wide, window, cx));
+            div().absolute().left(at.x).top(at.y).opacity(loose).child(bar)
+        });
+        let film_waits = film.as_ref().filter(|_| there == 1.).and_then(|film| film.read(cx).waits());
+        let film_waits = film_waits.map(|ring| {
+            let (left, wide) = (place.center().x - px(200.), px(400.));
+            div().absolute().left(left).top(place.center().y - px(19.)).w(wide).flex().justify_center().child(ring)
         });
         deferred(
             anchored().position(page.origin).child(
@@ -1819,11 +1952,17 @@ impl Render for Viewer {
                                         if this.zoom.target() > 1. {
                                             this.zoom_by(1. / NEAREST, None, cx);
                                         } else {
+                                            // The first click was not meant for the film.
+                                            if place.contains(&(event.position - this.origin)) {
+                                                this.with_film(cx, Film::toggle);
+                                            }
                                             window.toggle_fullscreen();
                                         }
                                     } else if this.zoom.target() > 1. {
                                         this.grabbed = Some(event.position - this.moved);
                                         cx.notify();
+                                    } else if place.contains(&(event.position - this.origin)) {
+                                        this.with_film(cx, Film::toggle);
                                     }
                                 }),
                             )
@@ -1858,7 +1997,9 @@ impl Render for Viewer {
                             .children(frames)
                             .children(rings),
                     )
-                    .when(is_video, |this| {
+                    .children(film_waits)
+                    .children(film_bar)
+                    .when(is_video && film.is_none(), |this| {
                         this.child(div().opacity(loose * arriving).child(self.play_button(place.center(), cx)))
                     })
                     .children(pointer)

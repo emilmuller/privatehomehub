@@ -5,19 +5,23 @@
 mod clip;
 mod edit;
 mod facts;
+mod film;
 mod frame;
 mod looks;
 mod moving;
 mod named;
 mod picture;
+mod unplaced;
 
-pub use clip::{Clip, Shot};
+pub use clip::Clip;
 pub use edit::{Edited, apply, edited};
 pub use facts::{Facts, facts, kind};
+pub use film::{Decoder, Film, Kind, Part, Sample, Shot, sounds};
 pub use frame::{video_previews, video_still};
 pub use looks::{Looks, is_copy, looks, traits};
 pub use named::taken_at;
 pub use picture::{MAX_PICTURE, Previews, face, open, previews};
+pub use unplaced::{Blot, Ink, blot, blots};
 
 pub type Result<T, E = MediaError> = std::result::Result<T, E>;
 

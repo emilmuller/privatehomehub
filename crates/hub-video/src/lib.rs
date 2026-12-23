@@ -15,7 +15,7 @@ use std::time::Duration;
 
 pub use coding::{Chain, Coding};
 #[cfg(windows)]
-pub use windows::{Camera, Compressor, Gpu, Opener, Screen, Texture, cameras, screens};
+pub use windows::{Camera, Compressor, FilmOpener, Gpu, Opener, Plain, Screen, Texture, cameras, screens};
 
 #[derive(Debug, thiserror::Error)]
 pub enum VideoError {

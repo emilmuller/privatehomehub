@@ -50,6 +50,9 @@ struct Kept {
     aside: bool,
     /// Whether what is known about a photo is shown next to it.
     about_photos: bool,
+    /// How loud videos are, from 0 to 1, and whether they are silent for now.
+    loudness: Option<f32>,
+    muted: bool,
 }
 
 pub struct Habits {
@@ -126,6 +129,15 @@ impl Habits {
 
     pub fn set_about_photos(&mut self, about: bool, cx: &mut Context<Self>) {
         self.kept.about_photos = about;
+        self.changed(cx);
+    }
+
+    pub fn loudness(&self) -> (f32, bool) {
+        (self.kept.loudness.unwrap_or(1.), self.kept.muted)
+    }
+
+    pub fn set_loudness(&mut self, loudness: f32, muted: bool, cx: &mut Context<Self>) {
+        (self.kept.loudness, self.kept.muted) = (Some(loudness), muted);
         self.changed(cx);
     }
 
