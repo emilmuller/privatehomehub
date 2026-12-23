@@ -153,11 +153,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn transport() -> QuicTransportConfig {
-    QuicTransportConfig::builder()
+    hub_reach::with_calls(QuicTransportConfig::builder())
         .max_concurrent_bidi_streams(VarInt::from_u32(256))
         .max_concurrent_uni_streams(VarInt::from_u32(0))
-        // A voice that waits longer than this is of no use.
-        .datagram_send_buffer_size(256 * 1024)
         .build()
 }
 

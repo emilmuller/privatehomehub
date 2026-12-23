@@ -8,6 +8,7 @@
 //! different homes, and `hub-away`, for devices that are not at home. Both can carry a [`Flow`].
 
 mod flow;
+mod room;
 
 use std::{
     fmt,
@@ -20,9 +21,10 @@ pub use flow::{Flow, FlowSender, Flows, FlowsWith};
 use hub_protocol::Place;
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr,
-    endpoint::{BindOpts, PortmapperConfig, QuicTransportConfig, presets::Empty},
+    endpoint::{BindOpts, PortmapperConfig, QuicTransportConfig, QuicTransportConfigBuilder, presets::Empty},
     tls::CaTlsConfig,
 };
+use noq_proto::congestion::CubicConfig;
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 
 /// How far an endpoint may go to be found. `port` is the UDP port to use if it is free: others look there first, and
@@ -95,6 +97,14 @@ impl Reach {
         }
         Place { endpoint: *address.id.as_bytes(), relays, addresses: address.ip_addrs().copied().collect() }
     }
+}
+
+/// Lets connections carry calls, next to everything else and without waiting for it.
+pub fn with_calls(transport: QuicTransportConfigBuilder) -> QuicTransportConfigBuilder {
+    transport
+        .congestion_controller_factory(Arc::new(room::Rooms(Arc::new(CubicConfig::default()))))
+        // Hardly anything waits here. If it does nevertheless, the oldest is of no use any more.
+        .datagram_send_buffer_size(128 * 1024)
 }
 
 /// Opens an endpoint. `secret` is what others know it by, so it has to stay the same for them to find it again.

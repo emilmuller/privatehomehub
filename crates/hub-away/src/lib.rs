@@ -64,15 +64,13 @@ const NOT_KNOWN: u32 = 1;
 fn transport() -> QuicTransportConfig {
     // Photos and videos come from far away, where a lot of bytes are on their way at the same time.
     const WINDOW: u32 = 16 << 20;
-    QuicTransportConfig::builder()
+    hub_reach::with_calls(QuicTransportConfig::builder())
         .max_concurrent_bidi_streams(VarInt::from_u32(64))
         .max_concurrent_uni_streams(VarInt::from_u32(0))
         .stream_receive_window(VarInt::from_u32(WINDOW))
         .receive_window(VarInt::from_u32(2 * WINDOW))
         // What waits here holds up everything that comes after it.
         .send_window(4 << 20)
-        // A voice that waits longer than this is of no use.
-        .datagram_send_buffer_size(256 * 1024)
         .max_idle_timeout(SILENCE.try_into().ok())
         .keep_alive_interval(STILL_HERE)
         .build()

@@ -7121,6 +7121,7 @@ dependencies = [
  "bytes",
  "hub-protocol",
  "iroh",
+ "noq-proto",
  "rustls",
  "thiserror 2.0.21",
  "tokio",
