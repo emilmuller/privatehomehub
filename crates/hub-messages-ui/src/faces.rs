@@ -2,8 +2,9 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, div, linear_color_stop, linear_gradient, px};
+use hub_app::HomeAssistant;
 use hub_client::messenger::{ChatKind, ChatView, MemberRole, MemberView};
-use hub_ui::{ActiveStyle, Avatar, Light, StyledText, colors_of};
+use hub_ui::{ActiveStyle, Avatar, StyledText, colors_of};
 
 /// Everybody but the one who looks and the AI.
 pub fn others(chat: &ChatView) -> impl Iterator<Item = &MemberView> {
@@ -73,15 +74,14 @@ pub fn emblem(emoji: &str, name: &str, size: Pixels) -> AnyElement {
         .into_any_element()
 }
 
-/// The face of a member, which is a light for the AI.
-pub fn member_face(id: u64, member: &MemberView, size: Pixels) -> AnyElement {
+/// The face of a member.
+pub fn member_face(id: u64, member: &MemberView, size: Pixels, cx: &App) -> AnyElement {
     match member.role {
-        MemberRole::Ai => ai_face(id, size, false),
+        MemberRole::Ai => ai_face(id, size, false, cx),
         _ => Avatar::new(member.name.clone()).of(member.person).size(size).into_any_element(),
     }
 }
 
-pub fn ai_face(id: u64, size: Pixels, is_working: bool) -> AnyElement {
-    let light = Light::new(("ai-face", id), size * 0.72).working(is_working);
-    div().flex().flex_none().items_center().justify_center().size(size).child(light).into_any_element()
+pub fn ai_face(id: u64, size: Pixels, is_working: bool, cx: &App) -> AnyElement {
+    HomeAssistant::face(("ai-face", id), size, cx).working(is_working).into_any_element()
 }

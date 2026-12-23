@@ -8,7 +8,7 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Door, Field, Icon, Kind, Light, Link, Notice, Portrait, StyledText, TitleBar, Tone,
     by_night, logo,
     motion::{ARRIVE, Rise},
-    on_photo, progress_ring, sheet, switch,
+    on_photo, progress_ring, sheet, smooth, switch,
 };
 
 use super::{Ask, Step, Strength, Welcome};
@@ -37,13 +37,12 @@ impl Welcome {
         });
         let page = self
             .page(cx)
-            .id("form")
-            .min_h_0()
-            .overflow_y_scroll()
             .px(px(36.))
             .pt(if back.is_some() { px(60.) } else { px(36.) })
             .pb(px(28.))
             .rise((self.page_name(), self.before.len()), 1);
+        // The next page may need more room or less.
+        let page = div().id("form").min_h_0().overflow_y_scroll().child(smooth("page").child(page));
         // Beside the earth, or above it where there is no room beside it.
         let size = window.viewport_size();
         let has_room = size.width > size.height * 1.05;
@@ -99,6 +98,7 @@ impl Welcome {
             Step::SetUp { .. } => "set-up",
             Step::Account { .. } => "account",
             Step::SignIn { .. } => "sign-in",
+            Step::Assistant(_) => "assistant",
         }
     }
 
@@ -131,6 +131,7 @@ impl Welcome {
                 self.account(details.purpose, title, text, cx)
             }
             Step::SignIn { hub, who } => self.sign_in(hub.info().name.clone(), who.as_ref(), cx),
+            Step::Assistant(_) => self.assistant(cx),
         }
     }
 
@@ -175,7 +176,7 @@ impl Welcome {
         };
         column()
             .child(heading(title, text, cx))
-            .children(self.notice())
+            .child(self.notice())
             .child(div().flex().flex_wrap().gap_x(px(14.)).gap_y(px(8.)).children(
                 portraits.into_iter().map(|(turn, portrait)| div().child(portrait).rise(("portrait", turn), turn + 2)),
             ))
@@ -193,7 +194,7 @@ impl Welcome {
         let words = self.trouble.as_ref().map(|trouble| trouble.words.clone()).unwrap_or_default();
         column()
             .child(heading("Looking for your hub", words, cx))
-            .children(self.failure(cx))
+            .child(self.failure(cx))
             .child(
                 div()
                     .flex()
@@ -238,8 +239,8 @@ impl Welcome {
             .child("Looking around on your network");
         let page = column()
             .child(heading("Come on in", "Connect this device to the hub in your home.", cx))
-            .children(self.notice())
-            .children(self.failure(cx));
+            .child(self.notice())
+            .child(self.failure(cx));
         let page = if self.nearby.is_empty() {
             page.child(searching)
         } else {
@@ -265,7 +266,7 @@ impl Welcome {
     fn set_up(&self, cx: &mut Context<Self>) -> Div {
         column()
             .child(heading("Welcome home", "Your new hub is ready. Two names, and it is yours.", cx))
-            .children(self.notice())
+            .child(self.notice())
             .child(
                 self.field(Ask::HubName, "Name of your home").icon(Icon::Home).hint("Everybody you invite sees this."),
             )
@@ -278,7 +279,7 @@ impl Welcome {
         let action = if purpose == LinkPurpose::Recover { "Save and sign in" } else { "Create account" };
         column()
             .child(heading(title, text, cx))
-            .children(self.notice())
+            .child(self.notice())
             .when(asks.contains(&Ask::Name), |this| {
                 this.child(self.field(Ask::Name, "Your name").icon(Icon::Person).content_type(InputContentType::Name))
             })
@@ -299,7 +300,9 @@ impl Welcome {
                             .content_type(InputContentType::NewPassword)
                             .when(self.strength.is_none(), |this| this.hint("At least 10 characters.")),
                     )
-                    .children(self.strength.filter(|_| self.trouble.is_none()).map(|strength| meter(strength, cx))),
+                    .child(smooth("strength").in_gap(px(8.)).children(
+                        self.strength.filter(|_| self.trouble.is_none()).map(|strength| meter(strength, cx)),
+                    )),
             )
             .children(self.stay(cx))
             .child(self.go_on(action, cx))
@@ -308,6 +311,22 @@ impl Welcome {
                     .text_caption(&cx.style())
                     .child("Your password never leaves this device, so nobody can look it up for you. Keep it safe."),
             )
+    }
+
+    fn assistant(&self, cx: &mut Context<Self>) -> Div {
+        let has_name = !self.form.is_empty(Ask::Assistant, cx);
+        let text =
+            "Your home has an assistant. It answers questions, helps out in your chats and remembers what matters.";
+        column()
+            .child(Light::new("assistant", px(56.)).working(has_name))
+            .child(heading("One more at home", text, cx))
+            .child(self.notice())
+            .child(
+                self.field(Ask::Assistant, "What do you want to call it?")
+                    .icon(Icon::Sparkle)
+                    .hint("You can change it whenever you like."),
+            )
+            .child(self.go_on("Go inside", cx))
     }
 
     fn sign_in(&self, home: String, who: Option<&Known>, cx: &mut Context<Self>) -> Div {
@@ -341,7 +360,7 @@ impl Welcome {
         };
         column()
             .child(top)
-            .children(self.notice())
+            .child(self.notice())
             .when(who.is_none(), |this| {
                 this.child(
                     self.field(Ask::Username, "Username").icon(Icon::Person).content_type(InputContentType::Username),
@@ -369,20 +388,18 @@ impl Welcome {
                     ))
                     .children(other),
             )
-            .when(self.shows_help, |this| {
+            .child(smooth("help").in_gap(GAP).children(self.shows_help.then(|| {
                 let command = "homehub-server recover USERNAME";
-                this.child(
-                    Notice::new(Tone::Info, "You need a new link")
-                        .text("Whoever runs the hub can make one on the computer it runs on, with this command:")
-                        .child(
-                            div()
-                                .pt(px(6.))
-                                .text_caption(&cx.style())
-                                .font_family(cx.style().mono_font.clone())
-                                .child(command),
-                        ),
-                )
-            })
+                Notice::new(Tone::Info, "You need a new link")
+                    .text("Whoever runs the hub can make one on the computer it runs on, with this command:")
+                    .child(
+                        div()
+                            .pt(px(6.))
+                            .text_caption(&cx.style())
+                            .font_family(cx.style().mono_font.clone())
+                            .child(command),
+                    )
+            })))
     }
 
     /// A question that only comes up when somebody else uses this computer too.
@@ -405,27 +422,28 @@ impl Welcome {
     }
 
     /// Trouble that does not belong to a field.
-    fn notice(&self) -> Option<impl IntoElement> {
-        let trouble = self.trouble.as_ref().filter(|trouble| trouble.at.is_none())?;
-        Some(Notice::new(Tone::Caution, trouble.words.clone()))
+    fn notice(&self) -> impl IntoElement {
+        let trouble = self.trouble.as_ref().filter(|trouble| trouble.at.is_none());
+        let notice = trouble.map(|trouble| Notice::new(Tone::Caution, trouble.words.clone()));
+        smooth("notice").in_gap(GAP).children(notice)
     }
 
     /// The hub on this computer could not start. The reason comes from its log and is only for whoever asks.
-    fn failure(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
-        let reason = self.failure_here.clone()?;
-        let more = Link::new(
-            "why",
-            if self.shows_help { "Hide the reason" } else { "Show the reason" },
-            cx.listener(|this, _, _, cx| {
-                this.shows_help = !this.shows_help;
-                cx.notify();
-            }),
-        );
-        Some(
+    fn failure(&self, cx: &Context<Self>) -> impl IntoElement {
+        let notice = self.failure_here.clone().map(|reason| {
+            let more = Link::new(
+                "why",
+                if self.shows_help { "Hide the reason" } else { "Show the reason" },
+                cx.listener(|this, _, _, cx| {
+                    this.shows_help = !this.shows_help;
+                    cx.notify();
+                }),
+            );
             Notice::new(Tone::Caution, "The hub on this computer could not start")
                 .when(self.shows_help, |this| this.child(div().py(px(4.)).text_caption(&cx.style()).child(reason)))
-                .child(div().flex().child(more)),
-        )
+                .child(div().flex().child(more))
+        });
+        smooth("failure").in_gap(GAP).children(notice)
     }
 
     fn go_on(&self, label: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
@@ -481,13 +499,18 @@ impl Welcome {
                         })),
                     ),
             )
-            .when(self.shows_details, |this| this.child(div().px(px(36.)).pb(px(24.)).child(hub_details(hub, cx))))
+            .child(
+                smooth("details")
+                    .children(self.shows_details.then(|| div().px(px(36.)).pb(px(24.)).child(hub_details(hub, cx)))),
+            )
             .into_any_element()
     }
 }
 
+const GAP: Pixels = px(18.);
+
 fn column() -> Div {
-    div().flex().flex_col().gap(px(18.))
+    div().flex().flex_col().gap(GAP)
 }
 
 fn heading(title: impl Into<SharedString>, text: impl Into<SharedString>, cx: &Context<Welcome>) -> Div {

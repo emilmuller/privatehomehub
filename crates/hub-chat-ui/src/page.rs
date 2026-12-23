@@ -14,7 +14,7 @@ use hub_client::protocol::ai::{
     AiEvent, AiStatus, Answer, Computer, Content, Conversation, ConversationChange, ConversationKind,
     ConversationState, Notification, Placed,
 };
-use hub_ui::{ActiveStyle, Button, Icon, Light, StyledText, Toolbar, page_width};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, Toolbar, page_width};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -625,7 +625,7 @@ impl Assistant {
             .justify_end()
             .pb(px(32.))
             .gap(px(22.))
-            .child(Light::new("greeting", px(56.)))
+            .child(HomeAssistant::face("greeting", px(78.), cx))
             .child(
                 div()
                     .flex()
@@ -762,7 +762,7 @@ impl Assistant {
                         .occlude()
                         .child(back("All chats").on_click(move |_, window, cx| leave(window, cx))),
                 ),
-                _ => toolbar.lead(div().pr(px(4.)).child(Light::new("assistant-face", px(22.)))),
+                _ => toolbar.lead(div().pr(px(4.)).child(HomeAssistant::face("assistant-face", px(28.), cx))),
             };
         }
         // The name of the model is the first to go when there is little room. It is in Settings, too.
