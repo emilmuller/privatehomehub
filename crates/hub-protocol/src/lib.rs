@@ -8,6 +8,7 @@ mod bytes;
 pub mod calendar;
 pub mod chats;
 mod files;
+mod home_photos;
 mod key;
 mod link;
 mod live;
@@ -21,6 +22,7 @@ pub mod weather;
 
 pub use bytes::Bytes;
 pub use files::*;
+pub use home_photos::*;
 pub use key::HubKey;
 pub use link::{HubLink, LinkError};
 pub use live::Changed;

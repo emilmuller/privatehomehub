@@ -19,7 +19,7 @@ const MOST: usize = 200;
 pub(crate) struct Eyes {
     /// `None` if the hub should not look at pictures.
     pub folder: Option<PathBuf>,
-    kind: &'static Kind,
+    pub kind: &'static Kind,
     vision: OnceCell<Vision>,
     pub faces: OnceCell<Faces>,
 }
@@ -72,7 +72,7 @@ impl Files {
                     .fetch_one(&self.0.pool)
                     .await?;
                 if any {
-                    open().await?;
+                    self.learn_notions(open().await?).await?;
                 }
                 return Ok(());
             };

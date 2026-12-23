@@ -2,10 +2,10 @@ use std::{ops::Range, path::Path, time::Duration};
 
 use bytes::Bytes;
 use hub_protocol::{
-    Album, ChangeFile, Comment, Destination, Face, File, FileDetails, FolderPlace, Found, InPhotos, NewAlbum,
-    NewComment, NewFolder, NewTag, NewUpload, PreviewSize, Space, Tag, UploadState, WallPhoto,
+    Album, ChangeFile, Comment, Destination, Face, File, FileDetails, FolderPlace, Found, HomeChoice, HomePhotos,
+    InPhotos, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PreviewSize, Space, Tag, UploadState, WallPhoto,
 };
-use jiff::Timestamp;
+use jiff::{Timestamp, ZonedDateTime};
 use reqwest::{Method, header::RANGE};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use uuid::Uuid;
@@ -48,6 +48,21 @@ impl Session {
     /// All photos and videos at once, newest first, with just enough to lay them out.
     pub async fn wall(&self) -> Result<Vec<WallPhoto>, Error> {
         self.get("/photos/wall").await
+    }
+
+    /// What somebody wants to see on Home, and the photos for today, the best one first. Changes are heard as
+    /// `home_photos`.
+    pub async fn home_photos(&self) -> Result<HomePhotos, Error> {
+        self.get(&format!("/photos/home?today={}", ZonedDateTime::now().date())).await
+    }
+
+    pub async fn set_home_photos(&self, choice: &HomeChoice) -> Result<(), Error> {
+        self.send(Method::PUT, "/photos/home", |request| request.json(choice)).await.map(drop)
+    }
+
+    /// Keeps a photo away from the Home of whoever asks, or lets it come back.
+    pub async fn never_on_home(&self, photo: Uuid, never: bool) -> Result<(), Error> {
+        self.simple(if never { Method::PUT } else { Method::DELETE }, format!("/photos/home/never/{photo}")).await
     }
 
     pub async fn photos_of(&self, person: Uuid, after: usize) -> Result<Vec<File>, Error> {

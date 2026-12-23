@@ -147,7 +147,7 @@ impl Files {
         Ok(Some(self.0.eyes.faces.get_or_try_init(|| Faces::open(folder)).await?))
     }
 
-    async fn picture(&self, preview: &[u8], audience: Uuid) -> Result<Arc<RgbImage>> {
+    pub(crate) async fn picture(&self, preview: &[u8], audience: Uuid) -> Result<Arc<RgbImage>> {
         let content = self.0.store.read(&blob_id(preview)?, &self.key(audience).await?, 0..u64::MAX).await?;
         let content = content.map_ok(|bytes| bytes.to_vec()).try_concat().await?;
         let picture = tokio::task::spawn_blocking(move || image::load_from_memory(&content).map(|it| it.to_rgb8()));
