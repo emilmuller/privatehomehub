@@ -341,6 +341,17 @@ fn whoever_comes_later_is_seen_at_once_and_whoever_leaves_is_gone() {
     assert_eq!(group.devices[0].talk.split().camera, 0);
     assert!(group.devices[2].seen.iter().all(|it| it.1 == Kind::Small));
 
+    // Somebody's connection breaks, and comes back.
+    let broken = Weather { loss: 1., ..Weather::HOME };
+    group.devices[2].up = Network::new(broken, 9);
+    group.run(seconds(2));
+    assert!(!group.devices[0].talk.is_lost(late));
+    group.run(seconds(2));
+    assert!(group.devices[0].talk.is_lost(late) && !group.devices[0].talk.is_lost(group.devices[1].seat));
+    group.devices[2].up = Network::new(Weather::HOME, 10);
+    group.run(seconds(1));
+    assert!(!group.devices[0].talk.is_lost(late));
+
     group.relay.leave(group.now, late);
     group.devices.pop();
     group.run(seconds(1));

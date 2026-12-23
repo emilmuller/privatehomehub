@@ -502,7 +502,12 @@ impl Messages {
                     .cursor_pointer()
                     .hover(|this| this.border_color(green))
                     .on_click(move |_, _, cx| hub_calls_ui::call(id, false, cx))
-                    .child(Icon::Named("call").size(px(16.)).plain().text_color(green))
+                    .child(
+                        Icon::Named(if going.video { "video-call" } else { "call" })
+                            .size(px(16.))
+                            .plain()
+                            .text_color(green),
+                    )
                     .child(div().text_caption(&style).text_color(c.text).child(words)),
             );
         } else if hub_calls_ui::can_call(chat) {

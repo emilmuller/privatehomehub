@@ -357,6 +357,13 @@ impl Rings {
         [send].into_iter().chain(self.end(now, id, ending)).collect()
     }
 
+    /// Somebody turned a camera on, so from now on it is a call with video.
+    pub fn films(&mut self, id: Uuid) {
+        if let Some(call) = self.calls.iter_mut().find(|call| call.id == id) {
+            call.video = true;
+        }
+    }
+
     /// The line works.
     pub fn connected(&mut self, now: Instant, id: Uuid) {
         if let Some(call) = self.calls.iter_mut().find(|call| call.id == id) {
@@ -430,6 +437,7 @@ impl Rings {
             Says::HangUp if is_partner => Self::how_it_was(call, now),
             Says::Giving(giving) if is_partner => {
                 call.others.iter_mut().for_each(|other| other.giving = giving);
+                call.video |= giving.camera;
                 return Vec::new();
             }
             _ => return Vec::new(),
@@ -445,6 +453,7 @@ impl Rings {
             Says::Here { .. } | Says::Decline if from.account == self.account && rings_here => Ending::Elsewhere,
             Says::Here { here: Here { part, giving, opens }, answers } => {
                 let other = Other { account: from.account, device: from.device, part: Some(part), giving, opens };
+                call.video |= giving.camera;
                 let is_new = match call.others.iter_mut().find(|known| known.device == from.device) {
                     // The caller is known before it said this.
                     Some(known) => std::mem::replace(known, other).part != Some(part),
@@ -460,7 +469,9 @@ impl Rings {
             Says::HangUp => {
                 let before = call.others.len();
                 call.others.retain(|other| other.device != from.device);
-                if before == 0 || !call.others.is_empty() {
+                // The hub may have said a moment earlier that the last one is gone.
+                let talks = matches!(call.stage, Stage::Talking { .. });
+                if before == 0 && !talks || !call.others.is_empty() {
                     return Vec::new();
                 }
                 if !rings_here {
@@ -652,6 +663,21 @@ mod tests {
         let answer = signals(&bert.rings.answer(now, id, joining())).remove(0);
         anna.rings.hear(now, bert.from, answer);
         assert_eq!(anna.rings.somebody_came(id), None);
+    }
+
+    #[test]
+    fn nobody_waits_alone_when_the_hub_was_faster_than_the_goodbye() {
+        let (chat, now, id) = (Uuid::new_v4(), Instant::now(), Uuid::new_v4());
+        let mut devices: Vec<Device> = (0..2).map(|_| device(chat, Uuid::new_v4())).collect();
+        devices[0].rings.call_group(now, id, chat, false);
+        enter(&mut devices, 0, id, id, true);
+        devices[1].rings.answer_group(now, id);
+        enter(&mut devices, 1, id, id, false);
+        let part = devices[0].rings.active().unwrap().others[0].part.unwrap();
+        devices[0].rings.gone(id, part);
+        let acts = devices[1].rings.hang_up(now, id);
+        spread(&mut devices, 1, acts);
+        assert!(devices[0].rings.calls().is_empty());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Moving pictures. Each goes straight to the graphics card, and drawing it again costs next to nothing.
 
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -13,6 +13,8 @@ use hub_calls::{Caller, Image, Place};
 pub enum Fit {
     /// Fills it. What does not fit is cut off, which is right for faces.
     Fill,
+    /// The same, but in a space of a very different shape not so much is cut off that a face loses its chin.
+    Face,
     /// Everything can be seen, which is right for screens.
     Whole,
 }
@@ -22,6 +24,39 @@ pub struct Moving {
     caller: Caller,
     place: Place,
     texture: Option<(DynamicTexture, Size<DevicePixels>)>,
+    /// How it is drawn, so that the corners can be cut off.
+    cut: Rc<Cell<Option<Cut>>>,
+}
+
+/// The part of a picture that can be seen, in its own pixels, and how round the corners of that are.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Cut {
+    width: f32,
+    height: f32,
+    radius: f32,
+}
+
+impl Cut {
+    /// Makes the corners see-through. A window can only cut a picture straight.
+    fn apply(self, image: &mut Image) {
+        let (width, height) = (image.width as usize, image.height as usize);
+        let left = ((width as f32 - self.width) / 2.).max(0.);
+        let top = ((height as f32 - self.height) / 2.).max(0.);
+        let radius = self.radius.min(width.min(height) as f32 / 2.);
+        for y in top as usize..(top + radius).ceil() as usize {
+            for x in left as usize..(left + radius).ceil() as usize {
+                let away = (left + radius - x as f32 - 0.5).hypot(top + radius - y as f32 - 0.5) - radius;
+                let inside = x as f32 + 0.5 > left + radius || y as f32 + 0.5 > top + radius;
+                if inside || away < -0.5 {
+                    continue;
+                }
+                let alpha = ((0.5 - away).clamp(0., 1.) * 255.) as u8;
+                for (x, y) in [(x, y), (width - 1 - x, y), (x, height - 1 - y), (width - 1 - x, height - 1 - y)] {
+                    image.data[(y * width + x) * 4 + 3] = alpha;
+                }
+            }
+        }
+    }
 }
 
 impl Moving {
@@ -40,7 +75,7 @@ impl Moving {
             })
             .detach();
             cx.on_release(|this: &mut Self, _| this.forget()).detach();
-            Self { caller, place, texture: None }
+            Self { caller, place, texture: None, cut: Rc::default() }
         })
     }
 
@@ -55,6 +90,14 @@ impl Moving {
         let Some(picture) = picture else {
             self.forget();
             return cx.notify();
+        };
+        let picture = match self.cut.get() {
+            None => picture,
+            Some(cut) => {
+                let mut image = Arc::unwrap_or_clone(picture);
+                cut.apply(&mut image);
+                Arc::new(image)
+            }
         };
         let size = Size { width: DevicePixels(picture.width as i32), height: DevicePixels(picture.height as i32) };
         let row = picture.width * 4;
@@ -102,16 +145,26 @@ impl Moving {
         self.texture.is_some()
     }
 
-    /// Fills its parent.
-    pub fn view(&self, fit: Fit) -> Option<impl IntoElement + use<>> {
+    /// Fills its parent. The corners can be round.
+    pub fn view(&self, fit: Fit, radius: Pixels) -> Option<impl IntoElement + use<>> {
         let (texture, whole) = self.texture?;
-        let (caller, place) = (self.caller.clone(), self.place);
+        let (caller, place, cut) = (self.caller.clone(), self.place, self.cut.clone());
         let view = canvas(
             |_, _, _| {},
             move |bounds: Bounds<Pixels>, (), window, _| {
                 let (wide, high) = (whole.width.0 as f32, whole.height.0 as f32);
                 let (across, down) = (bounds.size.width.as_f32() / wide, bounds.size.height.as_f32() / high);
-                let zoom = if fit == Fit::Fill { across.max(down) } else { across.min(down) };
+                let (fills, whole_fits) = (across.max(down), across.min(down));
+                let zoom = match fit {
+                    Fit::Fill => fills,
+                    Fit::Face => fills.min(whole_fits * 1.4),
+                    Fit::Whole => whole_fits,
+                };
+                cut.set((radius > px(0.)).then(|| Cut {
+                    width: bounds.size.width.as_f32() / zoom,
+                    height: bounds.size.height.as_f32() / zoom,
+                    radius: radius.as_f32() / zoom,
+                }));
                 let drawn = size(px(wide * zoom), px(high * zoom));
                 // The next pictures come in the size in which they are drawn.
                 let pixels = |length: Pixels| (length.as_f32() * window.scale_factor()).ceil() as u32;
@@ -126,5 +179,24 @@ impl Moving {
             },
         );
         Some(view.absolute().inset_0())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cuts_the_corners_and_nothing_else() {
+        let (width, height) = (40, 30);
+        let mut image = Image { width, height, data: vec![255; (width * height * 4) as usize] };
+        // Two pixels on the left and on the right cannot be seen anyway.
+        Cut { width: 36., height: 30., radius: 8. }.apply(&mut image);
+        let alpha = |x: u32, y: u32| image.data[((y * width + x) * 4 + 3) as usize];
+        assert_eq!([alpha(2, 0), alpha(37, 0), alpha(2, 29), alpha(37, 29)], [0; 4]);
+        assert_eq!([alpha(20, 0), alpha(2, 15), alpha(20, 15), alpha(6, 6)], [255; 4]);
+        let clear = image.data.iter().skip(3).step_by(4).filter(|alpha| **alpha < 128).count();
+        let expected = 4. * 64. * (1. - std::f32::consts::FRAC_PI_4);
+        assert!((clear as f32 - expected).abs() < 8., "{clear} and {expected}");
     }
 }

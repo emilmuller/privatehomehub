@@ -296,7 +296,10 @@ impl Calls {
         {
             self.is_opening = true;
             self.ending = None;
-            window::open(cx.weak_entity(), active.video, cx);
+            let going = self.going.ready().into_iter().flatten().find(|call| call.chat == active.chat);
+            // Whoever joins without a camera still sees the others.
+            let video = active.video || going.is_some_and(|call| call.video);
+            window::open(cx.weak_entity(), video, cx);
         }
     }
 
@@ -374,6 +377,8 @@ pub fn can_call(chat: &ChatView) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Going {
     pub people: usize,
+    /// Whether it is one with pictures.
+    pub video: bool,
     /// Whether this device is in it.
     pub is_here: bool,
 }
@@ -392,13 +397,13 @@ pub fn going(chat: Uuid, cx: &App) -> Option<Going> {
     let calls = cx.try_global::<Now>()?.0.upgrade()?;
     let calls = calls.read(cx);
     if let Some(active) = calls.active().filter(|call| call.chat == chat) {
-        return Some(Going { people: active.others.len() + 1, is_here: true });
+        return Some(Going { people: active.others.len() + 1, video: active.video, is_here: true });
     }
     let going = calls.going.ready()?.iter().find(|call| call.chat == chat)?;
     let mut people = going.accounts.clone();
     people.sort_unstable();
     people.dedup();
-    Some(Going { people: people.len(), is_here: false })
+    Some(Going { people: people.len(), video: going.video, is_here: false })
 }
 
 /// Calls everybody in a chat, or shows the call that is going on there.

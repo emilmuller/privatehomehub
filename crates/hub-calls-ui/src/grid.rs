@@ -31,9 +31,58 @@ pub fn grid(count: usize, space: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels
         .collect()
 }
 
+/// A shared screen and the faces beside it: to the right in a wide window, and above it in a high one. Those who do not fit
+/// can still be heard. `top` is what the title needs, and `below` what the buttons do.
+pub fn beside_screen(
+    count: usize,
+    view: Size<Pixels>,
+    (top, below): (Pixels, Pixels),
+    (edge, gap): (Pixels, Pixels),
+) -> (Bounds<Pixels>, Vec<Bounds<Pixels>>) {
+    if count == 0 {
+        return (Bounds { origin: point(px(0.), px(0.)), size: view }, Vec::new());
+    }
+    let fits = |room: Pixels, each: Pixels| count.min(((room + gap) / (each + gap)).floor().max(0.) as usize);
+    if view.width > view.height * 1.15 {
+        let wide = (view.width * 0.17).clamp(px(120.), px(240.));
+        let each = size(wide, wide / WIDEST);
+        let left = view.width - wide - edge;
+        let screen = Bounds { origin: point(px(0.), px(0.)), size: size(left - gap, view.height) };
+        let place = |turn| point(left, top + (each.height + gap) * turn as f32);
+        let faces = 0..fits(view.height - top - below, each.height);
+        return (screen, faces.map(|turn| Bounds { origin: place(turn), size: each }).collect());
+    }
+    let high = (view.height * 0.15).clamp(px(60.), px(130.));
+    let each = size(high * WIDEST, high);
+    let many = fits(view.width - edge * 2., each.width);
+    let left = (view.width - each.width * many as f32 - gap * many.saturating_sub(1) as f32) / 2.;
+    let under = top + high + gap;
+    let screen = Bounds { origin: point(px(0.), under), size: size(view.width, (view.height - under).max(px(1.))) };
+    let place = |turn| point(left + (each.width + gap) * turn as f32, top);
+    (screen, (0..many).map(|turn| Bounds { origin: place(turn), size: each }).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nobody_covers_a_screen() {
+        for (wide, high) in [(1100., 700.), (560., 620.), (3700., 700.), (900., 500.)] {
+            for count in 0..=16 {
+                let view = size(px(wide), px(high));
+                let (screen, faces) = beside_screen(count, view, (px(50.), px(98.)), (px(16.), px(10.)));
+                let area = |it: Size<Pixels>| it.width.as_f32() * it.height.as_f32();
+                assert!(area(screen.size) > area(view) * 0.6);
+                assert_eq!(faces.is_empty(), count == 0);
+                for (turn, face) in faces.iter().enumerate() {
+                    assert!(!face.intersects(&screen), "{wide} {high} {count}");
+                    assert!(face.right() <= view.width && face.bottom() <= view.height && face.left() >= px(0.));
+                    assert!(faces[..turn].iter().all(|other| !other.intersects(face)));
+                }
+            }
+        }
+    }
 
     #[test]
     fn everybody_fits_and_nobody_is_on_top_of_somebody() {

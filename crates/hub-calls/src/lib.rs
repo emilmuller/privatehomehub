@@ -163,6 +163,8 @@ pub struct Person {
     pub giving: Giving,
     /// Says something at the moment.
     pub speaks: bool,
+    /// Lost the connection. They may come back in a moment.
+    pub lost: bool,
 }
 
 /// Where a picture is from.

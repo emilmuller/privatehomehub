@@ -60,7 +60,7 @@ impl Network {
         let Weather { room, delay, jitter, loss, burst, queue } = self.weather;
         // Two states, because what gets lost usually gets lost together.
         let change = if self.losing { 1. / burst } else { loss / burst / (1. - loss) };
-        self.losing ^= self.chance.f64() < change;
+        self.losing = loss >= 1. || self.losing ^ (self.chance.f64() < change);
         let begins = self.free_at.unwrap_or(now).max(now);
         if self.losing || begins - now > queue {
             return;

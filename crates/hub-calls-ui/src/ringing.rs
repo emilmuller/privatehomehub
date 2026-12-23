@@ -135,12 +135,11 @@ impl Render for Ringing {
                             .child(
                                 div()
                                     .flex()
-                                    .items_center()
                                     .gap(px(5.))
                                     .text_caption(&style)
                                     .text_color(c.text_secondary)
                                     .child(sign.text_color(c.text_secondary))
-                                    .child(div().min_w_0().truncate().child(words)),
+                                    .child(div().min_w_0().line_clamp(2).child(words)),
                             ),
                     )
                     .child(round("no", Icon::Named("hang-up"), "Decline", RED, px(42.)).on_click(decline))

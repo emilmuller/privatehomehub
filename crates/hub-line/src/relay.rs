@@ -27,6 +27,8 @@ pub const MOST: usize = 16;
 
 /// Whoever is not heard of for this long is gone, for example because their computer was switched off.
 const GONE: Duration = Duration::from_secs(20);
+/// After this long the others hear that something is wrong. Everybody sends their voice all the time, also in silence.
+const QUIET: Duration = Duration::from_millis(2500);
 /// How long the hub remembers pictures, in case somebody misses a piece.
 const KEPT: Duration = Duration::from_millis(1500);
 /// How often everybody is told how things are. What is said gets lost sometimes, so it is said again.
@@ -68,6 +70,8 @@ pub struct Wish {
 pub struct Notice {
     /// Who else is there.
     pub seats: Vec<(u16, Part)>,
+    /// Those of them who lost their connection, but may come back in a moment.
+    pub lost: Vec<u16>,
     /// How high the camera of this device is drawn where it is the largest. Zero if nobody needs the large picture.
     pub height: u32,
     /// How many bits a second somebody can take of this camera, and everybody of this screen.
@@ -479,6 +483,9 @@ impl Relay {
         let mut notice = Notice::default();
         for (other, sits) in others {
             notice.seats.push((*other, sits.part));
+            if now >= sits.heard + QUIET {
+                notice.lost.push(*other);
+            }
             notice.loss = notice.loss.max(sits.loss);
             let wished = sits.wish.cameras.iter().find(|(whose, _)| *whose == seat).map_or(0, |(_, height)| *height);
             // Whoever looks at several people has less room for each.

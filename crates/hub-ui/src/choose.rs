@@ -75,6 +75,7 @@ pub struct Picked {
     avatar: Option<Avatar>,
     note: Option<SharedString>,
     divided: bool,
+    heading: Option<SharedString>,
     keys: Option<SharedString>,
     chosen: bool,
 }
@@ -88,6 +89,7 @@ impl<T: Into<SharedString>> From<T> for Picked {
             avatar: None,
             note: None,
             divided: false,
+            heading: None,
             keys: None,
             chosen: false,
         }
@@ -127,6 +129,12 @@ impl Picked {
     /// Marks it as the way things are now, in a menu where several of them can be.
     pub fn chosen(mut self, chosen: bool) -> Self {
         self.chosen = chosen;
+        self
+    }
+
+    /// With a few words above it that say what it and those after it are.
+    pub fn heading(mut self, heading: impl Into<SharedString>) -> Self {
+        self.heading = Some(heading.into());
         self
     }
 
@@ -346,12 +354,22 @@ fn list_at(
     let rows = options.iter().enumerate().map(|(index, option)| {
         let (on_pick, on_close) = (on_pick.clone(), on_close.clone());
         // There is nothing above the first one to part it from.
-        menu_row(("option", index), option, selected == Some(index), index > 0, &style)
+        let row = menu_row(("option", index), option, selected == Some(index), index > 0, &style)
             .when(at == Some(index), |this| this.bg(style.colors.subtle_hover))
             .on_click(move |_, window, cx| {
                 on_close(window, cx);
                 on_pick(index, window, cx);
-            })
+            });
+        let heading = option.heading.clone().map(|heading| {
+            div()
+                .px(px(10.))
+                .pt(px(if index > 0 { 10. } else { 5. }))
+                .pb(px(3.))
+                .text_caption(&style)
+                .text_color(style.colors.text_tertiary)
+                .child(heading)
+        });
+        div().flex().flex_col().flex_none().children(heading).child(row)
     });
     let width = match place {
         Place::By { target, wide: true, .. } => target.size.width.max(px(200.)),
