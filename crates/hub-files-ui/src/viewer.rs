@@ -6,8 +6,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, CursorStyle, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent, MouseButton,
-    Pixels, Point, Role, ScrollEvent, SharedString, Window, anchored, black, deferred, div, hsla, point, px, size,
-    white,
+    Pixels, Point, Role, ScrollEvent, SharedString, Window, anchored, black, deferred, div, hsla, linear_color_stop,
+    linear_gradient, point, px, size, transparent_black, white,
 };
 use hub_app::{Account, Loaded, failure, on_change, online, words};
 use hub_client::{
@@ -668,7 +668,8 @@ impl Viewer {
         }))
     }
 
-    fn sheet(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// `covered` says how much of a zoomed photo may be behind it, from 0 to 1.
+    fn sheet(&self, covered: f32, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let me = cx.global::<Account>().me.person.clone();
@@ -806,7 +807,12 @@ impl Viewer {
             .h_full()
             .rounded(px(24.))
             // By night the light of the photo falls on it, too.
-            .bg(if style.dark { faint(0.075) } else { c.flyout })
+            .bg(if style.dark {
+                // Glass over the dark room. Once a photo comes underneath, it has to hide even a white one.
+                Hsla { a: mix(0.075, 0.9, covered), ..hsla(0.07, 0.14, mix(1., 0.11, covered), 1.) }
+            } else {
+                c.flyout
+            })
             .border_1()
             .border_color(faint(0.09))
             .overflow_y_scroll()
@@ -967,6 +973,8 @@ impl Render for Viewer {
             size(whole.width - px(48.) - side, whole.height - top - px(STRIP + 20.)),
         );
         let zoom = self.zoom.at(window, cx);
+        // How much of it may be behind what lies around it.
+        let covered = ((zoom - 1.) * 5.).clamp(0., 1.);
         let current = self.photos[self.index].clone();
         let fitted = Self::fit(&current, room);
         let large = size(fitted.size.width * zoom, fitted.size.height * zoom);
@@ -1126,6 +1134,16 @@ impl Render for Viewer {
                     .when(is_video, |this| {
                         this.child(div().opacity(loose * arriving).child(self.play_button(place.center(), cx)))
                     })
+                    .when(covered > 0., |this| {
+                        // What is written at the top is white, and so is snow.
+                        this.child(div().absolute().top_0().left_0().right_0().h(px(190.)).opacity(covered * loose).bg(
+                            linear_gradient(
+                                180.,
+                                linear_color_stop(Hsla { a: 0.85, ..black() }, 0.),
+                                linear_color_stop(transparent_black(), 1.),
+                            ),
+                        ))
+                    })
                     .child(
                         div()
                             .absolute()
@@ -1153,7 +1171,7 @@ impl Render for Viewer {
                                 .bottom(px(20.))
                                 .right(px(20. - (1. - sheet * there) * SHEET))
                                 .opacity(there)
-                                .child(self.sheet(cx)),
+                                .child(self.sheet(covered, cx)),
                         )
                     })
                     .children(face_menu),
