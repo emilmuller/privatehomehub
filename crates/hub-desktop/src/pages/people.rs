@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{ClipboardItem, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{App, ClickEvent, ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, Section, failure, online, words::until};
 use hub_client::protocol::{InviteCreated, PersonSummary, Role, clean_name};
 use hub_files_ui::choose_picture;
@@ -139,11 +139,13 @@ impl People {
         // Everybody chooses their own, and the owner chooses for those who cannot.
         let avatar = if mine || (owner && person.account.is_none()) {
             let person = person.person.clone();
-            let label = if mine { "Choose your picture".to_owned() } else { format!("Choose a picture of {name}") };
-            Changeable::new(("face", index), label, avatar, move |_, window, cx| {
+            let choose = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                 choose_picture(person.clone(), None, window, cx);
-            })
-            .into_any_element()
+            };
+            let button = Button::new(("picture", index), "Picture").icon(Icon::Smile).on_click(choose.clone());
+            actions.insert(0, button.into_any_element());
+            let label = if mine { "Choose your picture".to_owned() } else { format!("Choose a picture of {name}") };
+            Changeable::new(("face", index), label, avatar, choose).into_any_element()
         } else {
             avatar.into_any_element()
         };

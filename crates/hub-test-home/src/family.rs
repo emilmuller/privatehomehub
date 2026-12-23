@@ -1,3 +1,5 @@
+use std::{fs, path::Path};
+
 use hub_client::{
     Error, Hub, Session, SignUp,
     protocol::{HubLink, Person},
@@ -41,6 +43,17 @@ impl Family {
         }
         set_birthday(&family.bob, &family.leo, date(2018, 5, 30)).await?;
         Ok(family)
+    }
+
+    /// Everybody but Bob has a picture, so that whoever tries things out as Bob can choose one.
+    pub async fn choose_pictures(&self, samples: &Path) -> anyhow::Result<()> {
+        for (session, picture) in
+            [(&self.alice, "IMG_4238.jpg"), (&self.emma, "IMG_4233.jpg"), (&self.rose, "IMG_4258.jpg")]
+        {
+            session.choose_picture(session.me().await?.person.id, fs::read(samples.join(picture))?).await?;
+        }
+        self.bob.choose_picture(self.leo.id, fs::read(samples.join("IMG_4252.jpg"))?).await?;
+        Ok(())
     }
 
     /// Signs everybody out again. Otherwise they would find a device among theirs that they never used.

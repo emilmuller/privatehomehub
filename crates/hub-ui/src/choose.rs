@@ -4,6 +4,7 @@ use crate::{
     ActiveStyle, Avatar, Icon, Style, StyledText,
     focus::KeyboardFocus,
     motion::{GLIDE, blend},
+    on_photo::{OnPhoto, off_photo},
     region,
 };
 use gpui_kit::component::Selectable;
@@ -38,7 +39,7 @@ pub fn flyout<E: IntoElement>(
         .anchor(anchor)
         .rounded(MENU_RADIUS)
         .p(px(14.))
-        .content(move |_, window, cx| content(window, cx))
+        .content(move |_, window, cx| off_photo(cx, |cx| content(window, cx)))
 }
 
 /// One of several things, from a list that opens under it.
@@ -310,31 +311,40 @@ fn options_list(
     options: Vec<Picked>,
     selected: Option<usize>,
     on_pick: Option<OnPick>,
-) -> impl Fn(&mut PopoverState, &mut Window, &mut Context<PopoverState>) -> AnyElement {
+) -> impl Fn(&mut PopoverState, &mut Window, &mut Context<PopoverState>) -> OnPhoto {
     move |_, _, cx| {
-        let style = cx.style();
         let popover = cx.entity();
-        let rows = options.iter().enumerate().map(|(index, option)| {
-            let (popover, on_pick) = (popover.clone(), on_pick.clone());
-            menu_row(("option", index), option, selected == Some(index), &style)
-                .on_click(move |_, window, cx| {
-                    popover.update(cx, |popover, cx| popover.dismiss(window, cx));
-                    if let Some(on_pick) = &on_pick {
-                        on_pick(index, window, cx);
-                    }
-                })
-                .into_any_element()
-        });
-        div()
-            .id("options")
-            .flex()
-            .flex_col()
-            .min_w(px(200.))
-            .max_h(px(360.))
-            .overflow_y_scroll()
-            .children(rows.collect::<Vec<_>>())
-            .into_any_element()
+        off_photo(cx, |cx| list_in(popover, &options, selected, on_pick.as_ref(), &cx.style()))
     }
+}
+
+fn list_in(
+    popover: Entity<PopoverState>,
+    options: &[Picked],
+    selected: Option<usize>,
+    on_pick: Option<&OnPick>,
+    style: &Style,
+) -> AnyElement {
+    let rows = options.iter().enumerate().map(|(index, option)| {
+        let (popover, on_pick) = (popover.clone(), on_pick.cloned());
+        menu_row(("option", index), option, selected == Some(index), style)
+            .on_click(move |_, window, cx| {
+                popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+                if let Some(on_pick) = &on_pick {
+                    on_pick(index, window, cx);
+                }
+            })
+            .into_any_element()
+    });
+    div()
+        .id("options")
+        .flex()
+        .flex_col()
+        .min_w(px(200.))
+        .max_h(px(360.))
+        .overflow_y_scroll()
+        .children(rows.collect::<Vec<_>>())
+        .into_any_element()
 }
 
 fn menu_row(

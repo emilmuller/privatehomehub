@@ -573,9 +573,12 @@ impl Render for Choosing {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let stage = self.stage(window, cx);
         let offer = self.offer(window, cx);
-        let zoom = Slider::new(&self.zoom)
-            .disabled(self.chosen.is_none() || self.saving)
-            .accessibility_label("How close the picture is");
+        let zoom = self.chosen.is_some().then(|| {
+            Slider::new(&self.zoom)
+                .bg(cx.style().colors.accent)
+                .disabled(self.saving)
+                .accessibility_label("How close the picture is")
+        });
         let save = Button::new("save", "Use this picture")
             .primary()
             .busy(self.saving)
@@ -605,7 +608,7 @@ impl Render for Choosing {
                             .flex_none()
                             .gap(px(14.))
                             .child(stage)
-                            .child(div().h(px(30.)).px(px(12.)).flex().items_center().child(zoom)),
+                            .child(div().h(px(30.)).px(px(12.)).flex().items_center().children(zoom)),
                     )
                     .child(offer),
             )
