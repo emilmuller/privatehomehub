@@ -38,6 +38,8 @@ flowchart LR
     papers --> files
     desktop --> papersui[hub-papers-ui]
     papersui --> calendarui
+    calendarui --> filesui
+    files --> calendar
     server --> chatai[hub-chat-ai]
     chatai --> messages
     chatai --> messenger
@@ -320,7 +322,12 @@ The page for all of it is in Settings (`hub-import-ui`). What it does goes on wh
 - `connected`: rows in the same table again, which `outside` keeps in line with a calendar in somebody's account at another service, both ways.
 - `combined`: everything in some other calendars. Each app user only gets what they may see of them.
 - `special_days` and `holidays`: days that `hub-dates` works out. Nothing is stored.
+- `provided`: another part of the hub fills it, which is a `Provider` (`provide.rs`): the weather, screens with a `calendar` function such as the chores, and photos. It says what people can choose, and the app draws the form for that. With an `offer`, a calendar with it is there from the beginning. What it returns has a `Look`: an event, something to tick off, a mark beside the date, or photos.
 - `live`: a view in the database whose name starts with `calendar_`, with the columns `id`, `title`, `day` and optionally `yearly`. This is how anything with a date gets on the calendar, and birthdays are only the first example. The AI can add another one by creating a view. A view that breaks is reported, and the other calendars still show.
+
+**Holidays** are in `hub-dates/data`, packed by country, for a little over ten years. `tools/update_holidays.py` writes them from the open source library `holidays`. Where a state publishes a list that says something else, the list goes into `tools/official_holidays.json` and wins. Ready-made calendars that no library has, such as flag days, are rules in `ready_made.json`, each with its source.
+
+**Photos in the calendar** (`hub-files/src/on_calendar.rs`) are the best of each day: loved ones, sharp ones and those with people the family knows, without receipts and screenshots. Whoever looks sees the photos they may see anyway, also in a calendar for the whole family. For many days a few of each are enough, and somebody who asks for a single day gets all of them.
 
 **Connected calendars** (`hub-calendar/src/outside`). The accounts of a person are in the safe (`hub-accounts`), and so is which calendar here belongs to which address there. It is in no database, because the AI and the rest of the family could otherwise point somebody's account at another calendar.
 

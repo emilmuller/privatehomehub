@@ -16,6 +16,7 @@ mod homes;
 mod items;
 mod meanings;
 mod news;
+mod on_calendar;
 mod previews;
 mod routes;
 mod search;
@@ -108,7 +109,13 @@ impl Files {
         const MINUTE: Duration = Duration::from_secs(60);
         let never = Notify::new();
         tokio::join!(
-            news::pass_on(&self.0.pool, &self.0.live),
+            async {
+                let (changed, changes) = tokio::sync::mpsc::unbounded_channel();
+                tokio::join!(
+                    news::pass_on(&self.0.pool, &self.0.live, &changed),
+                    on_calendar::pass_on(changes, &self.0.live),
+                );
+            },
             repeat("Making previews", 10 * MINUTE, &self.0.new_pictures, || async {
                 // Only pictures wait for a preview, and everything new comes past here.
                 self.0.new_texts.notify_one();

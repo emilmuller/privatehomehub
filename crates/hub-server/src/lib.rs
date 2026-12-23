@@ -138,8 +138,11 @@ impl Hub {
             live.clone(),
         )?;
         let screens = Screens::new(databases.home.clone(), databases.private_homes.clone());
-        let calendar_providers =
-            hub_calendar::Providers::new(vec![Arc::new(screens.clone()), Arc::new(weather.clone())]);
+        let calendar_providers = hub_calendar::Providers::new(vec![
+            Arc::new(screens.clone()),
+            Arc::new(weather.clone()),
+            Arc::new(files.clone()),
+        ]);
         let atlas = Atlas::new(data.join("map"), config.map.clone())?;
         // Only one, because each writes all of it.
         let safe = secrets.safe()?;

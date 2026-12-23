@@ -126,7 +126,7 @@ pub struct FindCalendar {
 }
 
 /// What [`FindCalendar`] leads to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FoundCalendar {
     /// A calendar somebody publishes. Follow it with [`CalendarContent::Followed`].
@@ -464,7 +464,7 @@ pub struct DeleteEvent {
 }
 
 /// Something to draw on the calendar.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Occurrence {
     /// The calendar it is really in, also when it was reached through a combined one.
     pub calendar: Uuid,
@@ -518,13 +518,14 @@ pub struct TouchProvided {
 }
 
 /// How to draw something on the calendar.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Look {
     /// A small mark next to the date, with its icon and its title, such as the weather.
     Mark,
-    /// Photos, the best one first. `count` is how many there are in all.
-    Photos { photos: Vec<Uuid>, count: u32 },
+    /// Photos of a day, the best one first. `count` is how many there are in all: who asks for a single day gets them, and
+    /// for more days only a few of each.
+    Photos { photos: Vec<crate::WallPhoto>, count: u32 },
     /// Something to do, with a box to tick, such as a chore. It is smaller than an event, so that it does not crowd them.
     Task { done: bool },
     /// With its name and time, like everything people add. Also for what an app does not know yet.
@@ -536,6 +537,11 @@ pub enum Look {
 impl Look {
     pub fn is_event(&self) -> bool {
         *self == Self::Event
+    }
+
+    /// Something that people do, and not only something to know about the day, such as the weather.
+    pub fn is_happening(&self) -> bool {
+        matches!(self, Self::Event | Self::Task { .. })
     }
 }
 
@@ -616,7 +622,7 @@ pub struct AgendaRequest {
     pub calendars: Vec<Uuid>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Agenda {
     /// In the order they start, longer ones first.
     pub occurrences: Vec<Occurrence>,

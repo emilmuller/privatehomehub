@@ -1,5 +1,5 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, SharedString, div, px};
+use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
 use hub_client::protocol::calendar::Occurrence;
 use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, StyledText, region};
 use jiff::civil::Date;
@@ -8,11 +8,13 @@ use crate::{
     layout,
     month::event,
     page::{CalendarPage, Tints},
+    photos::strip,
     tasks::{circle, done, faces},
+    words,
 };
 
 /// What is coming, day by day.
-pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
+pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let (from, to) = page.range();
     let tints = page.tints(cx);
@@ -30,6 +32,14 @@ pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
         match days.last_mut() {
             Some((last, list)) if *last == day => list.push(occurrence),
             _ => days.push((day, vec![occurrence])),
+        }
+    }
+    // A day with nothing but photos is worth a look, too.
+    for day in (0..(to - from).get_days()).map(|days| words::days_after(from, days)) {
+        if let Err(place) = days.binary_search_by_key(&day, |(day, _)| *day)
+            && page.photos(day).is_some()
+        {
+            days.insert(place, (day, vec![]));
         }
     }
     let empty = days.is_empty();
@@ -55,11 +65,9 @@ pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
                     ),
             )
         })
-        .child(
-            div().flex().flex_col().gap(px(10.)).max_w(PAGE_WIDTH).px(px(20.)).py(px(16.)).children(
-                days.into_iter().map(|(day, list)| draw_day(page, day, list, &tints, cx)).collect::<Vec<_>>(),
-            ),
-        )
+        .child(div().flex().flex_col().gap(px(10.)).max_w(PAGE_WIDTH).px(px(20.)).py(px(16.)).children(
+            days.into_iter().map(|(day, list)| draw_day(page, day, list, &tints, window, cx)).collect::<Vec<_>>(),
+        ))
         .into_any_element()
 }
 
@@ -68,6 +76,7 @@ fn draw_day(
     day: Date,
     list: Vec<Occurrence>,
     tints: &Tints,
+    window: &mut Window,
     cx: &mut Context<CalendarPage>,
 ) -> AnyElement {
     let style = cx.style();
@@ -81,6 +90,7 @@ fn draw_day(
     };
     let rows = list.iter().enumerate().map(|(index, occurrence)| row(page, day, index, occurrence, tints, cx));
     let rows: Vec<AnyElement> = rows.collect();
+    let photos = strip(page, day, 84., window, cx).map(|it| div().px(px(10.)).py(px(6.)).child(it));
     div()
         .flex()
         .gap(px(16.))
@@ -113,7 +123,7 @@ fn draw_day(
                         .child(distance),
                 ),
         )
-        .child(div().flex_1().min_w_0().border_t_1().border_color(c.divider).py(px(4.)).children(rows))
+        .child(div().flex_1().min_w_0().border_t_1().border_color(c.divider).py(px(4.)).children(rows).children(photos))
         .into_any_element()
 }
 
