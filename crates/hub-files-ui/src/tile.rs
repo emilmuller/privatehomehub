@@ -9,7 +9,7 @@ use hub_ui::{ActiveStyle, Icon};
 
 use crate::{chosen::choose_button, cover, motion::mix, pictures::Pictures};
 
-pub const RADIUS: Pixels = px(10.);
+pub const RADIUS: Pixels = px(4.);
 /// Quick, and without swinging.
 const LIFT: SpringConfig = SpringConfig::new(420., 36., 1.);
 
@@ -32,7 +32,7 @@ pub fn tile(
     on_click: impl Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
-) -> impl IntoElement {
+) -> gpui_kit::Stateful<gpui_kit::Div> {
     let accent = cx.style().colors.accent;
     let id = ElementId::from(photo.id);
     let hovered = window.use_keyed_state((id.clone(), "hovered"), cx, |_, _: &mut Context<bool>| false);

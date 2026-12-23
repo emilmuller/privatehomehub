@@ -9,7 +9,7 @@ use hub_client::{
     Error, Session,
     protocol::{RestorePoint, RestorePointReason},
 };
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, PAGE_WIDTH, StyledText, Tone, page, row};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, page, row};
 use uuid::Uuid;
 
 pub const RESTORE_POINTS: Section = Section::new("restore-points", "Restore points", Icon::History, |window, cx| {
@@ -138,12 +138,10 @@ impl Render for RestorePoints {
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
         let text = "The hub makes one every day. If the AI ever messes something up, go back to how it was.";
-        page("restore-points", "Restore points", text, cx).child(
-            div()
+        page("restore-points", "Restore points", text, div()
                 .flex()
                 .flex_col()
                 .gap(px(16.))
-                .max_w(PAGE_WIDTH)
                 .children(self.outcome.clone().map(|(tone, words)| Notice::new(tone, words)))
                 .child(
                     Card::new().child(
@@ -165,7 +163,6 @@ impl Render for RestorePoints {
                             ),
                     ),
                 )
-                .child(list),
-        )
+                .child(list), cx)
     }
 }

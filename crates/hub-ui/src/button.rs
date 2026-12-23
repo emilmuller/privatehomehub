@@ -40,6 +40,7 @@ pub struct Button {
     busy: bool,
     disabled: bool,
     held: bool,
+    logo: bool,
     on_click: Option<OnClick>,
 }
 
@@ -51,6 +52,11 @@ impl Button {
     /// A button with only an icon. `name` is what a screen reader says.
     pub fn icon_only(id: impl Into<ElementId>, icon: Icon, name: impl Into<SharedString>) -> Self {
         Self { icon: Some(icon), name: Some(name.into()), kind: Kind::Subtle, ..Self::empty(id.into()) }
+    }
+
+    /// The button with the sign of the app.
+    pub fn icon_logo(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
+        Self { logo: true, ..Self::icon_only(id, Icon::Home, name) }
     }
 
     fn empty(id: ElementId) -> Self {
@@ -65,6 +71,7 @@ impl Button {
             busy: false,
             disabled: false,
             held: false,
+            logo: false,
             on_click: None,
         }
     }
@@ -142,8 +149,10 @@ impl RenderOnce for Button {
 
         let front: Option<AnyElement> = if self.busy {
             Some(progress_ring_on("busy", px(16.), text).into_any_element())
+        } else if self.logo {
+            Some(crate::logo(px(20.)).into_any_element())
         } else {
-            self.icon.map(|icon| icon.size(px(if only_icon { 18. } else { 16. })).into_any_element())
+            self.icon.map(|icon| icon.size(px(if only_icon { 17. } else { 15. })).into_any_element())
         };
 
         let focus = (!self.disabled).then(|| KeyboardFocus::of(&self.id, window, cx));
@@ -166,10 +175,10 @@ impl RenderOnce for Button {
             .flex_none()
             .items_center()
             .justify_center()
-            .gap(px(8.))
+            .gap(px(7.))
             .h(height)
             .when(only_icon, |this| this.w(height))
-            .when(!only_icon, |this| this.px(px(if self.large { 22. } else { 16. })))
+            .when(!only_icon, |this| this.px(px(if self.large { 20. } else { 12. })))
             .when(self.wide, |this| this.w_full())
             .rounded(radius)
             .border_1()
@@ -213,9 +222,7 @@ fn surface(button: Stateful<Div>, kind: Kind, disabled: bool, light: f32, c: &Co
                 ))
                 .border_color(none)
                 .shadow(vec![
-                    BoxShadow::new(px(0.), px(5.), c.accent.opacity(0.30 + 0.25 * light))
-                        .blur_radius(px(9. + 5. * light))
-                        .spread_radius(px(-3.)),
+                    BoxShadow::new(px(0.), px(1.), c.accent.opacity(0.25 + 0.2 * light)).blur_radius(px(3. + 4. * light)),
                     BoxShadow::new(px(0.), px(1.), white().opacity(0.55)).inset(),
                 ])
         }

@@ -11,7 +11,7 @@ use hub_client::{
         apps::{AreaInfo, ConnectedApp, ConnectedApps},
     },
 };
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, glass};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, glass, Toolbar, screen};
 use uuid::Uuid;
 
 use crate::{
@@ -377,24 +377,22 @@ impl Render for Page {
                     .flex_1()
                     .min_w_0()
                     .max_w(px(400.))
-                    .gap(px(8.))
-                    .child(div().text_title(&style).child("Connected apps"))
-                    .child(
-                        div().text_body(&style).text_size(px(15.)).text_color(style.colors.text_secondary).child(text),
-                    ),
+                    .child(div().text_title(&style).child("Your favorite apps, with your home in them"))
+                    .child(div().pt(px(6.)).text_body(&style).text_color(style.colors.text_secondary).child(text)),
             )
             .child(constellation(known, cx));
-        div().id("apps").size_full().overflow_y_scroll().px(px(32.)).pb(px(48.)).child(
+        let body = div().id("apps").size_full().overflow_y_scroll().px(px(28.)).pb(px(36.)).child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(24.))
+                .gap(px(18.))
                 .max_w(PAGE_WIDTH)
                 .child(header)
                 .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
                 .child(self.connect(cx))
                 .child(list)
                 .children(self.connected.ready().and_then(|connected| self.addresses(connected, cx))),
-        )
+        );
+        screen(Toolbar::new("Connected apps"), body, cx)
     }
 }

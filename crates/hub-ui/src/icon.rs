@@ -14,6 +14,7 @@ use gpui_kit::{
 pub enum Icon {
     Add,
     Album,
+    Apart,
     Archive,
     Attach,
     Back,
@@ -85,6 +86,7 @@ pub enum Icon {
     Upload,
     Video,
     Warning,
+    Window,
     /// Any other, by the name that Lucide gives it. Made with [`Icon::named`].
     Named(&'static str),
 }
@@ -108,6 +110,7 @@ impl Icon {
         match self {
             Self::Add => "plus",
             Self::Album => "library-big",
+            Self::Apart => "square-arrow-out-up-right",
             Self::Archive => "archive",
             Self::Attach => "image",
             Self::Back => "arrow-left",
@@ -178,6 +181,7 @@ impl Icon {
             Self::Undo => "undo-2",
             Self::Upload => "upload",
             Self::Video => "video",
+            Self::Window => "app-window",
             Self::Warning => "triangle-alert",
             Self::Named(name) => name,
         }

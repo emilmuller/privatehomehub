@@ -1,27 +1,30 @@
 //! The conversations on the left: finding one, giving it another name, putting it away and deleting it.
 
-use std::{ops::Range, time::Duration};
+use std::{ops::Range, rc::Rc, time::Duration};
 
 use gpui_kit::base::motion::transition;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Entity, FontWeight, HighlightStyle, MouseButton, MouseDownEvent, Pixels, Point, SharedString,
+    AnyElement, App, Context, Entity, FontWeight, HighlightStyle, MouseButton, MouseDownEvent, Pixels, Point, SharedString,
     Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, Loaded, failure, online};
+use hub_app::{Account, Hit, Loaded, failure, go_to_and, online, own_window, show_window};
 use hub_client::protocol::ai::{Conversation, ConversationChange, ConversationKind, ConversationState, Found};
-use hub_ui::{ActiveStyle, Button, Field, Icon, Light, Picked, StyledText, Sure, glass, menu_at};
+use hub_ui::{
+    ActiveStyle, Button, Edge, Field, Icon, Light, Picked, StyledText, Sure, open_menu, side, side_title, side_width,
+};
 use jiff::{ToSpan, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
+    ASSISTANT,
     mind::{Mind, Wish},
     motion::smooth,
-    page::Assistant,
+    page::{Assistant, window_of},
 };
 
-const LIST_WIDTH: f32 = 272.;
+const LIST_WIDTH: f32 = 256.;
 
 /// How long nobody types before the hub is asked. Titles are searched here and at once.
 const PAUSE: Duration = Duration::from_millis(140);
@@ -39,8 +42,6 @@ pub struct Finder {
     /// Whether the hub has answered for these words.
     is_done: bool,
     looking: Option<Task<()>>,
-    /// The conversation whose menu is open, and where.
-    menu: Option<(Uuid, Point<Pixels>)>,
     naming: Option<(Uuid, Entity<InputState>, Subscription)>,
 }
 
@@ -52,57 +53,34 @@ impl Finder {
 
 impl Assistant {
     pub(crate) fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
         let field = self.find_field(window, cx);
         let words = self.finder.words(cx);
         let lines = if words.is_empty() { self.all_lines(cx) } else { self.found_lines(&words, cx) };
-        let width = transition("list", if self.shows_list { LIST_WIDTH } else { 0. }, smooth(), window, cx);
-        div()
-            .flex_none()
-            .w(px(width))
-            .h_full()
-            .pt(px(12.))
-            .pb(px(16.))
-            .overflow_hidden()
+        let whole = side_width("conversations-list", LIST_WIDTH, cx);
+        let shown = transition("list", if self.shows_list { 1.0_f32 } else { 0. }, smooth(), window, cx);
+        let new = Button::icon_only("new", Icon::Compose, "New conversation")
+            .on_click(cx.listener(|this, _, window, cx| this.start_new(window, cx)));
+        let content = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(side_title(ASSISTANT.name, new, window, cx))
+            .child(div().flex_none().px(px(10.)).pb(px(6.)).child(field))
             .child(
                 div()
-                    .relative()
-                    .w(px(LIST_WIDTH - 12.))
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .rounded(style.metrics.card_radius)
-                    .child(glass(style.metrics.card_radius))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .flex_none()
-                            .h(px(56.))
-                            .pl(px(20.))
-                            .pr(px(10.))
-                            .child(div().flex_1().text_strong(&style).child("Conversations"))
-                            .child(
-                                Button::icon_only("new", Icon::Compose, "New conversation")
-                                    .on_click(cx.listener(|this, _, window, cx| this.start_new(window, cx))),
-                            ),
-                    )
-                    .child(div().flex_none().px(px(12.)).pb(px(8.)).child(field))
-                    .child(
-                        div()
-                            .id("conversations")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .px(px(8.))
-                            .pb(px(12.))
-                            .when(words.is_empty(), |this| this.children(self.news_list(cx)))
-                            .child(lines),
-                    )
-                    .child(self.behind(cx)),
+                    .id("conversations")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(6.))
+                    .pb(px(10.))
+                    .when(words.is_empty(), |this| this.children(self.news_list(cx)))
+                    .child(lines),
             )
-            .children(self.open_menu(cx))
-            .into_any_element()
+            .child(self.behind(cx));
+        // It keeps its width while it moves away, so that no word jumps to another line.
+        let list = div().w(px(whole)).h_full().child(side("conversations-list", Edge::Left, LIST_WIDTH, content, cx));
+        div().flex_none().w(px(whole * shown)).h_full().when(shown < 1., |this| this.overflow_hidden()).child(list).into_any_element()
     }
 
     fn find_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Field {
@@ -264,7 +242,7 @@ impl Assistant {
             .gap(px(2.))
             .px(px(12.))
             .py(px(8.))
-            .rounded(style.metrics.control_radius + px(2.))
+            .rounded(style.metrics.control_radius)
             .cursor_pointer()
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
@@ -278,7 +256,7 @@ impl Assistant {
     fn behind(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
-        div().flex_none().p(px(8.)).border_t_1().border_color(c.divider).child(
+        div().flex_none().p(px(6.)).border_t_1().border_color(c.divider).child(
             div()
                 .id("behind")
                 .role(gpui_kit::Role::Button)
@@ -286,9 +264,9 @@ impl Assistant {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .h(px(40.))
-                .px(px(12.))
-                .rounded(style.metrics.control_radius + px(2.))
+                .h(px(32.))
+                .px(px(10.))
+                .rounded(style.metrics.control_radius)
                 .cursor_pointer()
                 .text_body(&style)
                 .map(|this| match self.mind.is_some() {
@@ -344,13 +322,11 @@ impl Assistant {
             }
             ConversationState::Idle => None,
         };
-        let has_menu = self.finder.menu.is_some_and(|(open, _)| open == id);
         let group = SharedString::from(format!("line-{id}"));
         let more = Button::icon_only(("more", id.as_u128() as u64), Icon::More, "More").on_click(cx.listener(
-            move |this, event: &gpui_kit::ClickEvent, _, cx| {
+            move |this, event: &gpui_kit::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                this.finder.menu = Some((id, event.position()));
-                cx.notify();
+                this.open_menu(id, event.position(), window, cx);
             },
         ));
         div()
@@ -360,26 +336,27 @@ impl Assistant {
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(36.))
-            .pl(px(12.))
+            .h(px(30.))
+            .pl(px(10.))
             .pr(px(10.))
-            .rounded(style.metrics.control_radius + px(2.))
+            .rounded(style.metrics.control_radius)
             .cursor_pointer()
-            .map(|this| match (is_selected, has_menu) {
-                (true, _) => this.bg(c.glow_along()),
-                (false, true) => this.bg(c.subtle_hover),
-                _ => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
+            .map(|this| match is_selected {
+                true => this.bg(c.glow_along()),
+                false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
             })
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
+                if event.click_count() == 2 {
+                    return this.open_apart(id, cx);
+                }
                 this.show(id, cx);
                 this.write(window, cx);
             }))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.finder.menu = Some((id, event.position));
-                    cx.notify();
+                    this.open_menu(id, event.position, window, cx);
                 }),
             )
             .child(
@@ -396,40 +373,35 @@ impl Assistant {
                 div()
                     .absolute()
                     .right(px(4.))
-                    .opacity(if has_menu { 1. } else { 0. })
+                    .opacity(0.)
                     .group_hover(group, |this| this.opacity(1.))
                     .child(div().rounded(px(6.)).bg(c.flyout).child(more)),
             )
             .into_any_element()
     }
 
-    fn open_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let (id, place) = self.finder.menu?;
-        let conversation = self.conversations.ready()?.iter().find(|conversation| conversation.id == id)?;
+    fn open_menu(&self, id: Uuid, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let all = self.conversations.ready().map(Vec::as_slice).unwrap_or_default();
+        let Some(conversation) = all.iter().find(|conversation| conversation.id == id) else { return };
         let is_away = conversation.archived;
         let away = if is_away { "Bring back" } else { "Put away" };
-        let options = [
-            Picked::from("Rename").icon(Icon::Edit),
+        let options = vec![
+            Picked::from("Open in its own window").icon(Icon::Apart),
+            Picked::from("Rename").icon(Icon::Edit).divided(),
             Picked::from(away).icon(if is_away { Icon::Undo } else { Icon::Archive }),
             Picked::from("Delete").icon(Icon::Delete).divided(),
         ];
-        let name = title(&conversation.title);
-        let (picked, closed) = (cx.weak_entity(), cx.weak_entity());
-        let on_pick = move |index: usize, window: &mut Window, cx: &mut gpui_kit::App| {
+        let (name, this) = (title(&conversation.title), cx.weak_entity());
+        let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let name = name.clone();
-            let _ = picked.update(cx, |this, cx| match index {
-                0 => this.rename(id, window, cx),
-                1 => this.put_away(id, !is_away, cx),
+            let _ = this.update(cx, |this, cx| match index {
+                0 => this.open_apart(id, cx),
+                1 => this.rename(id, window, cx),
+                2 => this.put_away(id, !is_away, cx),
                 _ => this.delete(id, name, window, cx),
             });
         };
-        let on_close = move |_: &mut Window, cx: &mut gpui_kit::App| {
-            let _ = closed.update(cx, |this, cx| {
-                this.finder.menu = None;
-                cx.notify();
-            });
-        };
-        Some(menu_at(place, &options, on_pick, on_close, cx))
+        open_menu(at, options, on_pick, window, cx);
     }
 
     fn rename(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
@@ -506,6 +478,46 @@ impl Assistant {
         );
         Sure::ask("Delete this conversation?", words, "Delete", "Keep it", delete, window, cx);
     }
+}
+
+/// For the search for everything: conversations by name first, and then what was said in them.
+pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
+    let words: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
+    let show = |id: Uuid, entry: Option<Uuid>| -> Rc<dyn Fn(&mut Window, &mut App)> {
+        Rc::new(move |_, cx| {
+            if let Some(window) = own_window(&window_of(id), cx).filter(|_| entry.is_none()) {
+                return show_window(window, cx);
+            }
+            let show = move |window: &mut Window, cx: &mut App| {
+                Assistant::of(window, cx).update(cx, |this, cx| match entry {
+                    Some(entry) => this.show_place(id, entry, cx),
+                    None => this.show(id, cx),
+                });
+            };
+            go_to_and(ASSISTANT.id, show, cx);
+        })
+    };
+    let listening = Assistant::listening(cx);
+    let hit = |name: &str, note: SharedString, open| Hit { icon: Icon::Sparkle, color: None, title: title(name), note, open };
+    let mut hits: Vec<Hit> = Vec::new();
+    let mut known = Vec::new();
+    for conversation in listening.read(cx).named(&words).take(4) {
+        known.push(conversation.id);
+        hits.push(hit(&conversation.title, "Conversation with the AI".into(), show(conversation.id, None)));
+    }
+    let ai = Account::session(cx).ai();
+    let asked = words.join(" ");
+    let answer = online(cx, async move { ai.search(&asked).await });
+    cx.spawn(async move |_| {
+        for found in answer.await.unwrap_or_default() {
+            if !known.contains(&found.conversation) && hits.len() < 6 {
+                known.push(found.conversation);
+                let note = excerpt(&found.text, &words).0.into();
+                hits.push(hit(&found.title, note, show(found.conversation, Some(found.entry))));
+            }
+        }
+        hits
+    })
 }
 
 fn title(title: &str) -> SharedString {

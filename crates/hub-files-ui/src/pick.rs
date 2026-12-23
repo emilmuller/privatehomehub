@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 use hub_app::{Account, failure, online};
 use hub_client::protocol::{Album, NewAlbum, Person, Space};
-use hub_ui::{Button, Field, Icon, Kind, Picked, close_dialog, dialog_buttons, menu, open_dialog};
+use hub_ui::{Asked, Button, Field, Icon, Kind, Picked, close_dialog, dialog_buttons, menu, open_dialog};
 use uuid::Uuid;
 
 use crate::uploads::{Target, Uploads};
@@ -65,7 +65,7 @@ pub fn album(
             Some(album) => on_pick(album.id, window, cx),
             None => {
                 let on_pick = on_pick.clone();
-                let form = cx.new(|cx| {
+                let form = move |window: &mut Window, cx: &mut Context<NameForm>| {
                     NameForm::new("Name", "Create", window, cx, move |name, window, cx| {
                         let session = Account::session(cx);
                         let on_pick = on_pick.clone();
@@ -86,9 +86,8 @@ pub fn album(
                             })
                             .detach();
                     })
-                });
-                let focus = form.focus_handle(cx);
-                open_dialog("New album", px(420.), form, Some(focus), window, cx);
+                };
+                ask_name("New album", form, window, cx);
             }
         }
     })
@@ -108,6 +107,21 @@ pub fn person(
 
 pub fn quiet(id: &'static str, label: &'static str, icon: Icon) -> Button {
     Button::new(id, label).icon(icon).kind(Kind::Subtle)
+}
+
+/// Asks for a name in a dialog.
+pub fn ask_name(
+    title: &'static str,
+    make: impl FnOnce(&mut Window, &mut Context<NameForm>) -> NameForm + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let make = |window: &mut Window, cx: &mut App| {
+        let form = cx.new(|cx| make(window, cx));
+        let focus = form.focus_handle(cx);
+        Asked::focused(form, focus)
+    };
+    open_dialog(title, px(420.), make, window, cx);
 }
 
 type OnName = Box<dyn Fn(String, &mut Window, &mut App)>;

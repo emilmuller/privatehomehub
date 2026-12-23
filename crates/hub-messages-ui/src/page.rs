@@ -1,79 +1,82 @@
 //! The whole page: chats on the left, the open one in the middle, and what there is to know about it on the right.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui_kit::base::motion::transition;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, ElementId, Entity, FontWeight, Role, Subscription, Window, div, linear_color_stop,
-    linear_gradient, px,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, Role,
+    SharedString, Subscription, Task, Window, div, linear_color_stop, linear_gradient, px,
 };
-use hub_app::keep;
+use hub_app::{Hit, OwnWindow, go_to_and, keep_in, open_window, own_window, show_window};
 use hub_chat_ui::motion::{quick, smooth};
 use hub_client::messenger::{Body, ChatView, MemberRole};
 use hub_ui::{
-    ActiveStyle, Button, Field, Icon, Light, Notice, Portrait, StyledText, Tone, badge, glass, glow, motion::Rise,
-    nav_width, progress_ring, shine,
+    ActiveStyle, Button, Edge, Field, Icon, Light, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge, glow,
+    motion::Rise, open_menu, page_width, progress_ring, screen, shine, side, side_title, side_width,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
+    MESSAGES,
     chats::Chats,
     conversation::Conversation,
     details::{self, details},
     faces::{face, others},
     glance::last_words,
     rows::{first_name, in_short, short_time},
-    start::{NewChat, Started},
+    start::NewChat,
 };
 
-const LIST_WIDTH: f32 = 316.;
+const LIST_WIDTH: f32 = 292.;
 
 pub struct Messages {
     chats: Entity<Chats>,
     open: Option<Entity<Conversation>>,
     /// Those that were opened since the app started, so that going back to one is instant.
     known: HashMap<Uuid, Entity<Conversation>>,
-    /// To open as soon as there is a window to do it in.
-    wanted: Option<Uuid>,
-    search: Option<Entity<InputState>>,
+    /// The one this window is for. It shows nothing else then.
+    only: Option<Uuid>,
+    search: Entity<InputState>,
     shows_details: bool,
     /// Counts what was opened, so that each one moves into view.
     visit: usize,
-    subscriptions: Vec<Subscription>,
+    _changes: [Subscription; 2],
 }
 
 impl Messages {
-    /// The page of whoever is signed in.
-    pub fn of(cx: &mut gpui_kit::App) -> Entity<Self> {
-        keep(cx, Self::new)
+    /// The page in this window.
+    pub fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
+        keep_in(window, cx, |window, cx| Self::new(None, window, cx))
     }
 
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    fn new(only: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let chats = Chats::of(cx);
-        let changes = cx.observe(&chats, |_, _, cx| cx.notify());
-        Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let changes = [
+            cx.observe(&chats, |_, _, cx| cx.notify()),
+            cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
+        ];
+        let mut this = Self {
             chats,
             open: None,
             known: HashMap::new(),
-            wanted: None,
-            search: None,
+            only,
+            search,
             shows_details: false,
             visit: 0,
-            subscriptions: vec![changes],
+            _changes: changes,
+        };
+        if let Some(only) = only {
+            this.show(only, window, cx);
         }
+        this
     }
 
     pub fn chats(&self) -> &Entity<Chats> {
         &self.chats
-    }
-
-    /// Opens a chat from somewhere else in the app.
-    pub fn show_soon(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        self.wanted = Some(id);
-        cx.notify();
     }
 
     fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
@@ -100,18 +103,19 @@ impl Messages {
         cx.notify();
     }
 
-    fn start(&mut self, with: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
-        let dialog = NewChat::ask(with, window, cx);
-        self.subscriptions.push(cx.subscribe_in(&dialog, window, |this, _, Started(chat), window, cx| {
-            this.show(*chat, window, cx);
-        }));
+    pub fn start(&mut self, with: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        let (this, here) = (cx.weak_entity(), window.window_handle());
+        let started = move |chat: Uuid, cx: &mut App| {
+            let _ = here.update(cx, |_, window, cx| this.update(cx, |this, cx| this.show(chat, window, cx)));
+        };
+        NewChat::ask(with, started, window, cx);
     }
 
     // Drawing
 
-    fn list(&self, search: &Entity<InputState>, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let words = search.read(cx).value().trim().to_lowercase();
+        let words = self.search.read(cx).value().trim().to_lowercase();
         let view = self.chats.read(cx).view().clone();
         let now = ZonedDateTime::now();
         let selected = self.open.as_ref().map(|open| open.read(cx).id);
@@ -124,65 +128,37 @@ impl Messages {
             lines.push(self.line(chat, found.flatten(), selected, &now, cx));
         }
         let is_empty = lines.is_empty();
-        let radius = style.metrics.card_radius;
-        div()
-            .flex_none()
-            .w(px(LIST_WIDTH))
-            .h_full()
-            .pt(px(12.))
-            .pb(px(16.))
-            .pr(px(12.))
+        let new = Button::icon_only("new-chat", Icon::Compose, "New chat")
+            .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx)));
+        let content = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(side_title("Messages", new, window, cx))
             .child(
                 div()
-                    .relative()
-                    .size_full()
+                    .flex_none()
+                    .px(px(10.))
+                    .pb(px(8.))
+                    .child(Field::new(&self.search, "Search in your chats").bare().icon(Icon::Search)),
+            )
+            .child(
+                div()
+                    .id("chats")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(6.))
+                    .pb(px(8.))
                     .flex()
                     .flex_col()
-                    .rounded(radius)
-                    .child(glass(radius))
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .items_center()
-                            .flex_none()
-                            .h(px(60.))
-                            .pl(px(20.))
-                            .pr(px(12.))
-                            .child(div().flex_1().text_subtitle(&style).child("Messages"))
-                            .child(
-                                Button::icon_only("new-chat", Icon::Compose, "New chat")
-                                    .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .px(px(12.))
-                            .pb(px(10.))
-                            .child(Field::new(search, "Search in your chats").bare().icon(Icon::Search)),
-                    )
-                    .child(
-                        div()
-                            .id("chats")
-                            .relative()
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .px(px(8.))
-                            .pb(px(10.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .children(lines)
-                            .when(is_empty && !words.is_empty(), |this| {
-                                this.child(
-                                    div().p(px(16.)).text_center().text_caption(&style).child("Nobody said that"),
-                                )
-                            }),
-                    ),
-            )
-            .into_any_element()
+                    .gap(px(1.))
+                    .children(lines)
+                    .when(is_empty && !words.is_empty(), |this| {
+                        this.child(div().p(px(16.)).text_center().text_caption(&style).child("Nobody said that"))
+                    }),
+            );
+        side("chats-list", Edge::Left, LIST_WIDTH, content, cx).into_any_element()
     }
 
     fn line(
@@ -214,27 +190,41 @@ impl Messages {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(12.))
-            .h(px(66.))
-            .px(px(11.))
-            .rounded(px(17.))
-            .border_1()
-            .border_color(if is_selected { c.glow_border } else { gpui_kit::transparent_black() })
-            .cursor_pointer()
+            .gap(px(10.))
+            .h(px(54.))
+            .px(px(9.))
+            .rounded(style.metrics.control_radius)
             .map(|this| match is_selected {
                 true => this.bg(c.glow_along()),
                 false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
             })
             .when(chat.gone, |this| this.opacity(0.55))
-            .on_click(cx.listener(move |this, _, window, cx| this.show(id, window, cx)))
-            .child(face(chat, px(44.), cx))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
+                2 => open_apart(id, cx),
+                _ => this.show(id, window, cx),
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |_, event: &MouseDownEvent, window, cx| {
+                    let options = vec![
+                        Picked::from("Open").icon(Icon::Comment),
+                        Picked::from("Open in its own window").icon(Icon::Apart),
+                    ];
+                    let this = cx.weak_entity();
+                    let pick = move |index: usize, window: &mut Window, cx: &mut App| match index {
+                        0 => drop(this.update(cx, |this, cx| this.show(id, window, cx))),
+                        _ => open_apart(id, cx),
+                    };
+                    open_menu(event.position, options, pick, window, cx);
+                }),
+            )
+            .child(face(chat, px(36.), cx))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
                     .child(
                         div()
                             .flex()
@@ -253,7 +243,7 @@ impl Messages {
                                 div()
                                     .flex_none()
                                     .text_caption(&style)
-                                    .text_size(px(11.5))
+                                    .text_size(px(11.))
                                     .text_color(if is_new { c.accent_text } else { c.text_tertiary })
                                     .child(short_time(chat.at, now)),
                             ),
@@ -263,15 +253,14 @@ impl Messages {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .h(px(20.))
+                            .h(px(18.))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
                                     .text_caption(&style)
-                                    .text_size(px(13.))
-                                    .text_color(match (is_lively, is_new) {
+                                                                        .text_color(match (is_lively, is_new) {
                                         (true, _) => c.accent_text,
                                         (_, true) => c.text,
                                         _ => c.text_secondary,
@@ -284,7 +273,7 @@ impl Messages {
             .into_any_element()
     }
 
-    fn header(&self, chat: &ChatView, cx: &mut Context<Self>) -> AnyElement {
+    fn header(&self, chat: &ChatView, cx: &mut Context<Self>) -> Toolbar {
         let style = cx.style();
         let c = &style.colors;
         let names: Vec<&str> = others(chat).map(|member| first_name(&member.name)).collect();
@@ -301,10 +290,10 @@ impl Messages {
                 .aria_label("The AI takes part in this chat")
                 .flex()
                 .items_center()
-                .gap(px(9.))
-                .h(px(34.))
-                .pl(px(11.))
-                .pr(px(14.))
+                .gap(px(7.))
+                .h(px(26.))
+                .pl(px(9.))
+                .pr(px(11.))
                 .rounded_full()
                 .bg(linear_gradient(
                     90.,
@@ -319,40 +308,29 @@ impl Messages {
                     this.shows_details = !this.shows_details;
                     cx.notify();
                 }))
-                .child(Light::new("header-light", px(13.)))
+                .child(Light::new("header-light", px(11.)))
                 .child(div().text_caption(&style).text_color(c.text).child("The AI is here"))
         });
         let words =
             if has_ai && names.len() < 2 && !chat.gone { "The two of you and the AI".to_owned() } else { words };
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(13.))
-            .h(px(72.))
-            .pl(px(20.))
-            .pr(px(14.))
-            .child(face(chat, px(42.), cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_subtitle(&style).line_height(px(26.)).truncate().child(chat.title.clone()))
-                    .child(div().text_caption(&style).truncate().child(words)),
-            )
-            .children(ai)
-            .child(
-                Button::icon_only(
-                    "details-button",
-                    Icon::Info,
-                    if self.shows_details { "Hide the details" } else { "About this chat" },
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.shows_details = !this.shows_details;
-                    cx.notify();
-                })),
-            )
-            .into_any_element()
+        let id = chat.id;
+        let about = if self.shows_details { "Hide the details" } else { "About this chat" };
+        let mut toolbar = Toolbar::new(chat.title.clone())
+            .lead(div().pr(px(4.)).child(face(chat, px(28.), cx)))
+            .detail(words);
+        if let Some(ai) = ai {
+            toolbar = toolbar.right(div().pr(px(6.)).child(ai));
+        }
+        if self.only.is_none() {
+            toolbar = toolbar.inner().right(
+                Button::icon_only("apart", Icon::Apart, "Open in its own window")
+                    .on_click(move |_, _, cx| open_apart(id, cx)),
+            );
+        }
+        toolbar.right(Button::icon_only("details-button", Icon::Info, about).on_click(cx.listener(|this, _, _, cx| {
+            this.shows_details = !this.shows_details;
+            cx.notify();
+        })))
     }
 
     /// Nothing is open, or there is nothing yet.
@@ -468,67 +446,91 @@ fn find(chat: &ChatView, words: &str) -> Option<String> {
     is_named.then(|| last_words(chat).unwrap_or_default())
 }
 
+/// The key of the window that shows only this chat.
+pub fn window_of(chat: Uuid) -> SharedString {
+    format!("{}:{chat}", MESSAGES.id).into()
+}
+
+/// Gives a chat a window of its own.
+pub fn open_apart(chat: Uuid, cx: &mut App) {
+    let chats = Chats::of(cx);
+    let title = chats.read(cx).view().chat(chat).map_or_else(|| MESSAGES.name.into(), |chat| chat.title.clone());
+    open_window(
+        OwnWindow::new(window_of(chat), title, 560., 720.),
+        move |window, cx| keep_in(window, cx, |window, cx| Messages::new(Some(chat), window, cx)),
+        cx,
+    );
+}
+
+pub fn reopen(chat: &str, cx: &mut App) {
+    if let Ok(chat) = chat.parse() {
+        open_apart(chat, cx);
+    }
+}
+
+/// Shows a chat from anywhere in the app: in its own window if it has one.
+pub fn show_chat(chat: Uuid, cx: &mut App) {
+    match own_window(&window_of(chat), cx) {
+        Some(window) => show_window(window, cx),
+        None => go_to_and(
+            MESSAGES.id,
+            move |window, cx| Messages::of(window, cx).update(cx, |page, cx| page.show(chat, window, cx)),
+            cx,
+        ),
+    }
+}
+
+/// For the search for everything.
+pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
+    let chats = Chats::of(cx);
+    let hits = chats.read(cx).view().chats.iter().filter_map(|chat| {
+        let (id, said) = (chat.id, find(chat, words)?);
+        Some(Hit {
+            icon: Icon::Comment,
+            color: None,
+            title: chat.title.clone().into(),
+            note: said.into(),
+            open: Rc::new(move |_, cx| show_chat(id, cx)),
+        })
+    });
+    Task::ready(hits.take(6).collect())
+}
+
 impl Render for Messages {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let search = self.search.get_or_insert_with(|| {
-            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
-            self.subscriptions.push(cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()));
-            search
-        });
-        let search = search.clone();
         let view = self.chats.read(cx).view().clone();
-        if let Some(wanted) = self.wanted.take_if(|wanted| view.chat(*wanted).is_some()) {
-            self.show(wanted, window, cx);
-        }
         let chat = self.open.as_ref().and_then(|open| view.chat(open.read(cx).id).cloned());
-        if chat.is_none() {
+        if chat.is_none() && self.only.is_none() {
             self.open = None;
         }
         let shows = self.shows_details && chat.is_some();
         let width = transition("details", if shows { details::WIDTH } else { 0. }, smooth(), window, cx);
         let strength = transition("details-strength", if shows { 1.0_f32 } else { 0. }, quick(), window, cx);
+        let shows_list = self.only.is_none() && !view.chats.is_empty();
         if let Some(open) = &self.open {
-            let room = window.viewport_size().width - nav_width(window, cx) - px(LIST_WIDTH + width);
+            let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
+            let room = page_width(window, cx) - px(list + width);
             open.update(cx, |open, _| open.is_narrow = room < px(560.));
         }
-        let side = chat.as_ref().filter(|_| width > 0.).map(|chat| details(chat, cx));
+        let about = chat.as_ref().filter(|_| width > 0.).map(|chat| details(chat, cx));
 
-        let middle = match (&chat, &self.open) {
-            (Some(chat), Some(open)) => div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(self.header(chat, cx))
-                // Words that scroll away end at a line that fades out to both sides.
-                .child(div().flex().flex_none().h(px(1.)).px(px(28.)).children([90., 270.].map(|to| {
-                    div().flex_1().h_full().bg(linear_gradient(
-                        to,
-                        linear_color_stop(style.colors.divider.opacity(0.), 0.),
-                        linear_color_stop(style.colors.divider, 1.),
-                    ))
-                })))
-                .child(div().flex_1().min_h_0().child(open.clone()))
-                .rise(("visit", self.visit), 0)
-                .into_any_element(),
-            _ => self.welcome(cx),
+        let (toolbar, middle) = match (&chat, &self.open) {
+            (Some(chat), Some(open)) => {
+                let middle = div().size_full().child(open.clone()).rise(("visit", self.visit), 0).into_any_element();
+                (self.header(chat, cx), middle)
+            }
+            _ => {
+                let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name }).bare();
+                (if shows_list { toolbar.inner() } else { toolbar }, self.welcome(cx))
+            }
         };
-        let has_chats = !view.chats.is_empty();
+        let body = div().size_full().flex().child(div().flex_1().min_w_0().h_full().child(middle)).children(about.map(
+            |about| div().flex_none().w(px(width)).h_full().overflow_hidden().opacity(strength).child(about),
+        ));
         div()
             .size_full()
             .flex()
-            .when(has_chats, |this| this.child(self.list(&search, cx)))
-            .child(div().flex_1().min_w_0().h_full().child(middle))
-            .children(side.map(|side| {
-                div()
-                    .flex_none()
-                    .w(px(width))
-                    .h_full()
-                    .pt(px(12.))
-                    .pb(px(16.))
-                    .overflow_hidden()
-                    .opacity(strength)
-                    .child(side)
-            }))
+            .when(shows_list, |this| this.child(self.list(window, cx)))
+            .child(div().flex_1().min_w_0().h_full().child(screen(toolbar, body, cx)))
     }
 }

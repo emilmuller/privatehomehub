@@ -3,12 +3,12 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Role,
+    Anchor, AnyElement, App, Context, ElementId, Entity, Focusable, FontWeight, Role,
     SharedString, Subscription, Toggled, Window, div, px,
 };
 use hub_client::protocol::chats::Contact;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Field, Icon, Kind, Light, StyledText, close_dialog, dialog_buttons, dialog_content,
+    ActiveStyle, Asked, Avatar, Button, Field, Icon, Kind, Light, StyledText, close_dialog, dialog_buttons, dialog_content,
     flyout, open_dialog, switch,
 };
 use uuid::Uuid;
@@ -32,20 +32,19 @@ pub struct NewChat {
     emoji: SharedString,
     picker: Entity<EmojiPicker>,
     with_ai: bool,
+    /// The chat is there, and opens in the window that asked.
+    started: Option<Started>,
     _changes: [Subscription; 3],
 }
 
-/// The chat is there. It opens.
-pub struct Started(pub Uuid);
-
-impl EventEmitter<Started> for NewChat {}
+type Started = Box<dyn FnOnce(Uuid, &mut App)>;
 
 const EMBLEMS: [&str; 10] = ["🏡", "🎉", "⚽", "🍕", "🌻", "✈️", "🎮", "📚", "🎂", "💡"];
 
 impl NewChat {
     /// Asks who to talk to. `chosen` are the ones already picked.
-    pub fn ask(chosen: Vec<Uuid>, window: &mut Window, cx: &mut App) -> Entity<Self> {
-        let view = cx.new(|cx| {
+    pub fn ask(chosen: Vec<Uuid>, started: impl FnOnce(Uuid, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+        let make = |window: &mut Window, cx: &mut Context<Self>| {
             let chats = Chats::of(cx);
             let name = cx.new(|cx| InputState::new(window, cx).placeholder("Such as Weekend or Homework"));
             let picker = cx.new(|cx| EmojiPicker::new(window, cx));
@@ -64,10 +63,9 @@ impl NewChat {
             ];
             // A different one each time makes groups easy to tell apart.
             let emoji = EMBLEMS[Uuid::now_v7().as_bytes()[15] as usize % EMBLEMS.len()].into();
-            Self { chats, chosen, name, emoji, picker, with_ai: true, _changes: changes }
-        });
-        open_dialog("New chat", px(480.), view.clone(), None, window, cx);
-        view
+            Self { chats, chosen, name, emoji, picker, with_ai: true, started: Some(Box::new(started)), _changes: changes }
+        };
+        open_dialog("New chat", px(480.), |window, cx| cx.new(|cx| make(window, cx)), window, cx);
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -81,7 +79,9 @@ impl NewChat {
         };
         if let Some(chat) = self.chats.read(cx).start(&self.chosen, &title, &emoji, self.with_ai) {
             close_dialog(window, cx);
-            cx.emit(Started(chat));
+            if let Some(started) = self.started.take() {
+                cx.defer(move |cx| started(chat, cx));
+            }
         }
     }
 }
@@ -151,7 +151,7 @@ impl Render for NewChat {
                     cx.notify();
                 }))
             });
-        div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window)).child(dialog_buttons(
+        div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
             Button::new("start", label)
                 .primary()
                 .disabled(self.chosen.is_empty())
@@ -253,8 +253,8 @@ pub struct AddPeople {
 impl AddPeople {
     pub fn ask(chat: Uuid, window: &mut Window, cx: &mut App) {
         let chats = Chats::of(cx);
-        let view = cx.new(|_| Self { chats, chat, chosen: Vec::new() });
-        open_dialog("Add people", px(440.), view, None, window, cx);
+        let view = Self { chats, chat, chosen: Vec::new() };
+        open_dialog("Add people", px(440.), |_, cx| cx.new(|_| view), window, cx);
     }
 }
 
@@ -286,7 +286,7 @@ impl Render for AddPeople {
             .gap(px(14.))
             .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
             .child(div().flex().flex_col().gap(px(2.)).children(people));
-        div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window)).child(dialog_buttons(
+        div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
             Button::new("add", "Add").primary().disabled(self.chosen.is_empty()).on_click(cx.listener(
                 |this, _, window, cx| {
                     let chosen = std::mem::take(&mut this.chosen);
@@ -313,7 +313,7 @@ pub struct Describe {
 
 impl Describe {
     pub fn ask(chat: Uuid, title: String, emoji: String, window: &mut Window, cx: &mut App) {
-        let view = cx.new(|cx| {
+        let make = move |window: &mut Window, cx: &mut Context<Self>| {
             let chats = Chats::of(cx);
             let name = cx.new(|cx| InputState::new(window, cx).placeholder("No name").default_value(title));
             let picker = cx.new(|cx| EmojiPicker::new(window, cx));
@@ -329,9 +329,13 @@ impl Describe {
                 }),
             ];
             Self { chats, chat, name, emoji: emoji.into(), picker, _changes: changes }
-        });
-        let focus: FocusHandle = view.read(cx).name.focus_handle(cx);
-        open_dialog("Name and picture", px(440.), view, Some(focus), window, cx);
+        };
+        let make = |window: &mut Window, cx: &mut App| {
+            let view = cx.new(|cx| make(window, cx));
+            let focus = view.read(cx).name.focus_handle(cx);
+            Asked::focused(view, focus)
+        };
+        open_dialog("Name and picture", px(440.), make, window, cx);
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -385,8 +389,8 @@ pub struct SafetyNumber {
 
 impl SafetyNumber {
     pub fn show(name: &str, number: String, window: &mut Window, cx: &mut App) {
-        let view = cx.new(|_| Self { name: first_name(name).to_owned().into(), number: number.into() });
-        open_dialog("Check that it is them", px(460.), view, None, window, cx);
+        let view = Self { name: first_name(name).to_owned().into(), number: number.into() };
+        open_dialog("Check that it is them", px(460.), |_, cx| cx.new(|_| view), window, cx);
     }
 }
 

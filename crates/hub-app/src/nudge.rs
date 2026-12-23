@@ -30,7 +30,7 @@ pub struct Nudge {
     pub words: Rc<dyn Fn() -> SharedString>,
     /// How long it stays if nobody does anything.
     pub stays: Duration,
-    /// What a click on it does. The window of the app comes to the front first.
+    /// What a click on it does. Going somewhere brings a window to the front, or opens one.
     pub open: Then,
     /// A second thing to do without opening the app, such as being told again later.
     pub or: Option<(SharedString, Then)>,
@@ -58,11 +58,6 @@ struct Place {
 }
 
 impl Global for Shown {}
-
-/// The window of the app itself.
-pub(crate) struct AppWindow(pub Option<AnyWindowHandle>);
-
-impl Global for AppWindow {}
 
 pub fn nudge(nudge: Nudge, cx: &mut App) {
     take_back(&nudge.id, cx);
@@ -229,7 +224,6 @@ impl Render for Card {
             }))
             .on_click(move |_, _, cx| {
                 take_back(&id, cx);
-                show_app(cx);
                 open(cx);
             })
             .child(floating_glass(radius))
@@ -264,12 +258,5 @@ impl Render for Card {
             .with_animation("comes-in", Animation::new(PAGE).with_easing(settle), |this, t| {
                 this.opacity(t).relative().left(px(28. * (1. - t)))
             })
-    }
-}
-
-/// Brings the window of the app to the front.
-fn show_app(cx: &mut App) {
-    if let Some(app) = cx.global::<AppWindow>().0 {
-        cx.defer(move |cx| drop(app.update(cx, |_, window, _| window.activate_window())));
     }
 }

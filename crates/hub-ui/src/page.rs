@@ -1,25 +1,28 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Pixels, SharedString, Stateful, div, px};
+use gpui_kit::{AnyElement, App, Div, Pixels, SharedString, div, px};
 
-use crate::{ActiveStyle, StyledText};
+use crate::{
+    ActiveStyle, StyledText,
+    frame::{Toolbar, screen},
+};
 
-/// A page with a title that scrolls when it does not fit.
-pub fn page(id: &'static str, title: &'static str, text: &'static str, cx: &App) -> Stateful<Div> {
+/// A page to read and set things in: its title in the title bar, what it is for, and `body` as wide as is good to read.
+pub fn page(id: &'static str, title: &'static str, text: &'static str, body: impl IntoElement, cx: &App) -> Div {
     let style = cx.style();
-    div().id(id).size_full().overflow_y_scroll().px(px(32.)).pt(px(20.)).pb(px(48.)).child(
+    let content = div().id(id).size_full().overflow_y_scroll().px(px(28.)).pt(px(18.)).pb(px(36.)).child(
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(16.))
             .max_w(PAGE_WIDTH)
-            .pb(px(24.))
-            .child(div().text_title(&style).child(title))
-            .child(div().text_body(&style).text_size(px(15.)).text_color(style.colors.text_secondary).child(text)),
-    )
+            .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text))
+            .child(body),
+    );
+    screen(Toolbar::new(title), content, cx)
 }
 
 /// Lines longer than this are hard to read, however wide the window is.
-pub const PAGE_WIDTH: Pixels = px(920.);
+pub const PAGE_WIDTH: Pixels = px(860.);
 
 /// A row in a card: something to recognise it by, a title, a text that may need several lines in a narrow window, and
 /// what can be done with it.
@@ -36,9 +39,9 @@ pub fn row(
         .flex()
         .items_center()
         .gap(px(16.))
-        .min_h(px(68.))
-        .px(px(20.))
-        .py(px(12.))
+        .min_h(px(56.))
+        .px(px(16.))
+        .py(px(9.))
         .when(!first, |this| this.border_t_1().border_color(style.colors.divider))
         .child(front)
         .child(

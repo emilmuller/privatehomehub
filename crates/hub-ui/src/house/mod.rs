@@ -6,13 +6,12 @@ mod scene;
 mod sky;
 mod weather;
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, Context, Global, Hsla, Pixels, RenderImage, Size, SpringAnimation, SpringConfig,
-    Subscription, Task, Window, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
+    Subscription, Task, Window, WindowId, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
 };
 
 pub use scene::Frame;
@@ -27,6 +26,7 @@ use crate::{
 /// What is behind the whole window: the house, under the sky that is outside right now. On most pages it is out of
 /// focus, so that the page comes first.
 pub struct Backdrop {
+    window: WindowId,
     lit: bool,
     clear: bool,
     pictures: Option<Pictures>,
@@ -43,11 +43,15 @@ struct Pictures {
 }
 
 /// The picture out of focus, for whatever is made of glass.
-pub(crate) struct Frosted {
+pub(crate) struct Glazed {
     pub picture: Arc<RenderImage>,
     /// How large the picture is in the window.
     pub size: Size<Pixels>,
 }
+
+/// By window. Windows without a picture have plain glass.
+#[derive(Default)]
+pub(crate) struct Frosted(pub HashMap<WindowId, Glazed>);
 
 impl Global for Frosted {}
 
@@ -75,7 +79,15 @@ impl Backdrop {
                 }
             }),
         ];
+        let id = window.window_handle().window_id();
+        cx.on_release(move |_, cx| {
+            if let Some(old) = cx.default_global::<Frosted>().0.remove(&id) {
+                cx.drop_image(old.picture, None);
+            }
+        })
+        .detach();
         let mut this = Self {
+            window: id,
             lit,
             clear: true,
             pictures: None,
@@ -129,7 +141,7 @@ impl Backdrop {
                     let scene = paint(scene::scene(&sky, &frame))?;
                     let lights = paint(scene::lights(&sky, &frame))?;
                     let picture = frost::frost(&scene, &lights, style.colors.mist);
-                    Ok((Pictures { scene, lights }, Frosted { picture, size }))
+                    Ok((Pictures { scene, lights }, Glazed { picture, size }))
                 });
                 let shown = match painted.await {
                     Ok((pictures, frosted)) => this.update(cx, |this, cx| this.show(pictures, frosted, cx)),
@@ -146,16 +158,15 @@ impl Backdrop {
         });
     }
 
-    fn show(&mut self, new: Pictures, frosted: Frosted, cx: &mut Context<Self>) {
+    fn show(&mut self, new: Pictures, frosted: Glazed, cx: &mut Context<Self>) {
         self.size = frosted.size;
         if let Some(old) = self.pictures.replace(new) {
             cx.drop_image(old.scene, None);
             cx.drop_image(old.lights, None);
         }
-        if let Some(old) = cx.has_global::<Frosted>().then(|| cx.remove_global::<Frosted>()) {
+        if let Some(old) = cx.default_global::<Frosted>().0.insert(self.window, frosted) {
             cx.drop_image(old.picture, None);
         }
-        cx.set_global(frosted);
         cx.refresh_windows();
     }
 }
@@ -182,7 +193,7 @@ impl Render for Backdrop {
         let scene = img(pictures.scene.clone()).size_full();
         let falling = falling::falling(&sky, window.is_window_active());
         let veils = veils(&style);
-        let frosted = cx.try_global::<Frosted>().map(|frosted| frosted.picture.clone());
+        let frosted = cx.try_global::<Frosted>().and_then(|all| all.0.get(&self.window)).map(|frosted| frosted.picture.clone());
 
         let focus = SpringAnimation::new(FOCUS).to(if self.clear { 0.0_f32 } else { 1.0 });
         let window = div().absolute().inset_0().overflow_hidden().with_spring("focus", focus, move |this, t| {

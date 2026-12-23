@@ -296,7 +296,7 @@ impl Render for FormView {
                 .flex()
                 .flex_col()
                 .gap(px(14.))
-                .child(dialog_content(content, window))
+                .child(dialog_content(content, window, cx))
                 .children(trouble)
                 .child(dialog_buttons(
                     self.button(cx).primary(),

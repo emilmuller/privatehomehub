@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, Section, failure, online, words::ago};
 use hub_client::protocol::Device;
-use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, page, row, switch};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, page, row, switch};
 use uuid::Uuid;
 
 use crate::{hub_details::hub_details, remember};
@@ -150,17 +150,13 @@ impl Render for Devices {
             }
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
-        page("devices", "Your devices", "Where you are signed in. Sign out anything you don't use or recognise.", cx)
-            .child(
-                div()
+        page("devices", "Your devices", "Where you are signed in. Sign out anything you don't use or recognise.", div()
                     .flex()
                     .flex_col()
                     .gap(px(16.))
-                    .max_w(PAGE_WIDTH)
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
                     .child(list)
                     .child(self.way_in(cx))
-                    .child(self.hub(cx)),
-            )
+                    .child(self.hub(cx)), cx)
     }
 }

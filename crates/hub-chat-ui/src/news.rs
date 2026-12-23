@@ -4,8 +4,8 @@
 use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, SharedString, div, px};
-use hub_app::{Account, Nudge, failure, go_to, keep, nudge, online, set_badge, take_back, words::ago};
+use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
+use hub_app::{Account, Nudge, failure, go_to_and, nudge, online, set_badge, take_back, words::ago};
 use hub_client::protocol::ai::Notification;
 use hub_ui::{ActiveStyle, Button, Icon, StyledText};
 use uuid::Uuid;
@@ -15,7 +15,6 @@ use crate::{ASSISTANT, page::Assistant};
 /// More would push the conversations out of view. The others have a light in the list.
 const MOST: usize = 2;
 
-/// In one line and without the marks of Markdown.
 /// The beginning of a text without its formatting, for three lines.
 ///
 /// It ends with a whole word. `text_ellipsis` counts letters as if every line was full to the end, so with long words
@@ -49,16 +48,29 @@ impl Assistant {
     }
 
     fn set_news(&mut self, news: Vec<Notification>, cx: &mut Context<Self>) {
-        for gone in self.news.iter().filter(|old| news.iter().all(|new| new.id != old.id)) {
-            let id = card(gone.id);
-            cx.defer(move |cx| take_back(&id, cx));
+        if self.listens {
+            for gone in self.news.iter().filter(|old| news.iter().all(|new| new.id != old.id)) {
+                let id = card(gone.id);
+                cx.defer(move |cx| take_back(&id, cx));
+            }
+            set_badge(ASSISTANT.id, news.len(), cx);
         }
         self.news = news;
-        set_badge(ASSISTANT.id, self.news.len(), cx);
         cx.notify();
     }
 
     pub(crate) fn hear(&mut self, news: Notification, cx: &mut Context<Self>) {
+        let id = news.id;
+        if self.listens {
+            self.nudge_about(&news, cx);
+        }
+        let mut all = std::mem::take(&mut self.news);
+        all.retain(|other| other.id != id);
+        all.insert(0, news);
+        self.set_news(all, cx);
+    }
+
+    fn nudge_about(&self, news: &Notification, cx: &mut Context<Self>) {
         let id = news.id;
         let shown = Nudge {
             id: card(id),
@@ -71,16 +83,14 @@ impl Assistant {
             },
             stays: Duration::from_secs(if news.urgent { 600 } else { 20 }),
             open: Rc::new(move |cx| {
-                go_to(ASSISTANT.id, cx);
-                keep(cx, Self::new).update(cx, |this, cx| this.open_news(id, cx));
+                let open = move |window: &mut Window, cx: &mut App| {
+                    Self::of(window, cx).update(cx, |this, cx| this.open_news(id, cx));
+                };
+                go_to_and(ASSISTANT.id, open, cx);
             }),
             or: None,
         };
         cx.defer(move |cx| nudge(shown, cx));
-        let mut all = std::mem::take(&mut self.news);
-        all.retain(|other| other.id != id);
-        all.insert(0, news);
-        self.set_news(all, cx);
     }
 
     pub(crate) fn news_read(&mut self, ids: &[Uuid], cx: &mut Context<Self>) {
@@ -172,9 +182,4 @@ impl Assistant {
                     )),
             )
     }
-}
-
-/// The assistant hears of news for as long as somebody is signed in, wherever they are in the app.
-pub fn start(cx: &mut App) {
-    keep(cx, Assistant::new);
 }

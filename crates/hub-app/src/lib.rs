@@ -4,7 +4,8 @@
 //! - [`online`] runs a call to the hub and brings the answer back to the user interface.
 //! - [`Loaded`] is something that comes from the hub and may still be on its way. [`Loaded::follow`] keeps it up to date
 //!   when somebody else changes it.
-//! - [`keep`] holds on to something while people go to other places in the app.
+//! - [`keep`] holds on to something while people go to other places in the app, and [`keep_in`] to what one window shows.
+//! - [`open_window`] gives something a window of its own, such as a chat or a photo.
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
@@ -22,17 +23,24 @@ mod nudge;
 mod online;
 pub mod open;
 mod section;
+mod windows;
 pub mod words;
 
 pub use facts::{HomeLocation, HomeWeather};
-pub use kept::{keep, let_go};
+pub use kept::{keep, keep_in, let_go};
 pub use loaded::Loaded;
 pub use news::{HubIs, on_any_change, on_change};
 pub use nudge::{Nudge, nudge, nudges, take_back};
 pub use online::{Online, follow, online};
-pub use section::{Badges, Destination, Goal, Section, go_to, go_to_screen, go_to_screen_called, set_badge};
+pub use section::{
+    Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called, set_badge,
+};
+pub use windows::{
+    APP_ID, OwnWindow, close_own_windows, frame, open_window, own_window, remember_window, save_windows, show_window,
+    shown_in, tear_off, usual_place, windows_to_reopen,
+};
 
-use gpui_kit::{App, BorrowAppContext, Global, SharedString, Window};
+use gpui_kit::{App, BorrowAppContext, Global, SharedString};
 use hub_client::{
     Error, Session,
     protocol::{Me, TEST_HOME_PORT},
@@ -67,19 +75,14 @@ pub fn failure(error: &Error, cx: &mut App) -> SharedString {
     words::explain(error)
 }
 
-/// The window of the app, which comes to the front when somebody follows a [`nudge`].
-pub fn set_window(window: &Window, cx: &mut App) {
-    cx.set_global(nudge::AppWindow(Some(window.window_handle())));
-}
-
 pub fn init(cx: &mut App) {
     cx.set_global(Online::start());
     cx.set_global(SignedOut::default());
     cx.set_global(Destination::default());
     cx.set_global(HomeLocation::default());
     cx.set_global(HomeWeather::default());
-    cx.set_global(nudge::AppWindow(None));
     news::init(cx);
+    windows::init(cx);
 }
 
 /// Who to sign in at the start, to try things out: `HOMEHUB_SIGN_IN=bob:123` is Bob in the test home on this computer,

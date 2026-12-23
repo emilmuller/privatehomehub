@@ -250,7 +250,7 @@ impl Render for Quick {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let height = px(46.);
+        let height = cx.style().metrics.control_height;
         let understood = self.draft.clone().map(|draft| self.understood(&draft, cx));
         let text = self.text.clone();
         div()
@@ -261,18 +261,18 @@ impl Render for Quick {
                     .id("quick")
                     .flex()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(px(8.))
                     .h(height)
-                    .px(px(16.))
-                    .rounded(height / 2.)
+                    .px(px(9.))
+                    .rounded(style.metrics.control_radius)
                     .border_1()
                     .border_color(if understood.is_some() { c.accent } else { c.control_border })
                     .bg(c.field)
                     .on_click(move |_, window, cx: &mut App| text.update(cx, |text, cx| text.focus(window, cx)))
                     .child(if self.saving {
-                        progress_ring("saving", px(18.), cx).into_any_element()
+                        progress_ring("saving", px(14.), cx).into_any_element()
                     } else {
-                        Icon::Sparkle.size(px(18.)).text_color(c.accent_text).into_any_element()
+                        Icon::Sparkle.size(px(14.)).text_color(c.accent_text).into_any_element()
                     })
                     .child(
                         div().flex_1().min_w_0().child(
@@ -282,7 +282,7 @@ impl Render for Quick {
                                 .focus_bordered(false)
                                 .aria_label("Add an event in your own words")
                                 .px(px(0.))
-                                .text_size(px(15.)),
+                                .text_size(style.metrics.body),
                         ),
                     )
                     .when(understood.is_some(), |this| {
@@ -301,9 +301,10 @@ impl Render for Quick {
             )
             .children(understood.map(|panel| {
                 deferred(
-                    div().absolute().top(height + px(6.)).left_0().w(px(560.)).child(drop_in("understood-in", panel)),
+                    div().absolute().top(height + px(6.)).right_0().w(px(440.)).child(drop_in("understood-in", panel)),
                 )
                 .with_priority(1)
+                .beyond_window()
             }))
     }
 }

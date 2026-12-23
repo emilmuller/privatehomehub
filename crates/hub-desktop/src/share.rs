@@ -14,8 +14,8 @@ struct Share {
 
 /// `done` runs once the user has decided to go on.
 pub fn ask(done: impl FnOnce(&mut App) + 'static, window: &mut Window, cx: &mut App) {
-    let share = cx.new(|_| Share { asks: true, done: Some(Box::new(done)) });
-    open_dialog("Share this computer", px(440.), share, None, window, cx);
+    let share = |_: &mut Window, cx: &mut App| cx.new(|_| Share { asks: true, done: Some(Box::new(done)) });
+    open_dialog("Share this computer", px(440.), share, window, cx);
 }
 
 impl Share {

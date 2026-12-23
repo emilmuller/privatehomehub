@@ -1,9 +1,10 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_dialog, region,
+    ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_beside, open_dialog,
+    region,
 };
 use uuid::Uuid;
 
@@ -28,16 +29,32 @@ pub struct Details {
 }
 
 impl Details {
-    pub fn open(occurrence: Occurrence, editable: bool, known: Known, window: &mut Window, cx: &mut gpui_kit::App) {
+    pub fn open(occurrence: Occurrence, editable: bool, known: Known, window: &mut Window, cx: &mut App) {
+        Self::show(occurrence, editable, false, known, window, cx);
+    }
+
+    /// Asks which ones of a repeating event should go.
+    pub fn open_to_delete(occurrence: Occurrence, known: Known, window: &mut Window, cx: &mut App) {
+        Self::show(occurrence, true, true, known, window, cx);
+    }
+
+    fn show(
+        occurrence: Occurrence,
+        editable: bool,
+        deleting: bool,
+        known: Known,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let title = occurrence.title.clone();
-        let view = cx.new(|cx: &mut Context<Self>| {
+        let make = move |cx: &mut Context<Self>| {
             if editable && let Some(id) = occurrence.event {
                 let session = Account::session(cx);
                 Loaded::fetch(cx, |this: &mut Self| &mut this.event, async move { session.event(id).await });
             }
-            Self { occurrence, event: Loaded::Loading, known, editable, deleting: false, busy: false, trouble: None }
-        });
-        open_dialog(title, px(460.), view, None, window, cx);
+            Self { occurrence, event: Loaded::Loading, known, editable, deleting, busy: false, trouble: None }
+        };
+        open_beside(title, px(420.), |_, cx| cx.new(make), window, cx);
     }
 
     fn repeats(&self) -> bool {
@@ -50,8 +67,8 @@ impl Details {
         // The form is about the occurrence that was clicked, and not about the first one.
         details.when = self.occurrence.when.clone();
         let (known, original) = (self.known.clone(), self.occurrence.original);
-        close_dialog(window, cx);
         Editor::open(details, Some((event, original)), known, window, cx);
+        close_dialog(window, cx);
     }
 
     fn delete(&mut self, scope: Scope, window: &mut Window, cx: &mut Context<Self>) {
@@ -212,11 +229,10 @@ struct Move {
     known: Known,
 }
 
-pub fn ask_which_to_move(moved: Occurrence, when: When, known: Known, window: &mut Window, cx: &mut gpui_kit::App) {
+pub fn ask_which_to_move(moved: Occurrence, when: When, known: Known, window: &mut Window, cx: &mut App) {
     let longer_or_shorter = moved.when.start() == when.start();
     let title = format!("{} {}", if longer_or_shorter { "Change" } else { "Move" }, moved.title);
-    let view = cx.new(|_| Move { moved, when, known });
-    open_dialog(title, px(440.), view, None, window, cx);
+    open_dialog(title, px(440.), |_, cx| cx.new(|_| Move { moved, when, known }), window, cx);
 }
 
 impl Render for Move {

@@ -125,6 +125,10 @@ pub struct Colors {
 
     /// Behind everything, until the picture is there.
     pub window: Hsla,
+    /// Where the work is done: lies on the frame of the window and fills it to the edges.
+    pub pane: Hsla,
+    /// A list beside it.
+    pub side: Hsla,
     /// Lies over the blurred picture, so that text on it reads well.
     pub mist: Hsla,
     /// Glass: what holds things that belong together.
@@ -165,10 +169,10 @@ pub struct Metrics {
     pub control_radius: Pixels,
     pub button_radius: Pixels,
     pub card_radius: Pixels,
-    pub nav_height: Pixels,
-    pub nav_width: Pixels,
-    /// When there is only room for icons.
-    pub nav_narrow: Pixels,
+    /// One line of a list.
+    pub row_height: Pixels,
+    /// The strip of icons at the edge of a main window.
+    pub rail_width: Pixels,
     pub title_bar_height: Pixels,
 
     pub caption: Pixels,
@@ -205,7 +209,7 @@ impl ActiveStyle for App {
     }
 }
 
-/// Onest for reading, Fraunces for greetings, titles and large numbers.
+/// Onest where the system has no font of its own for reading, Fraunces for greetings and large numbers.
 const FONTS: [&[u8]; 5] = [
     include_bytes!("../fonts/Onest-Regular.ttf"),
     include_bytes!("../fonts/Onest-Medium.ttf"),
@@ -243,27 +247,32 @@ impl Style {
 
     fn new(platform: Platform, dark: bool, fonts: &[String]) -> Self {
         let installed = |names: &[&'static str]| names.iter().copied().find(|name| fonts.iter().any(|f| f == name));
+        // What the rest of the desktop is written in. An app in another font looks like a page from somewhere else.
+        let text = match platform {
+            Platform::Windows => ["Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI"].as_slice(),
+            Platform::MacOs => &["SF Pro Text", ".AppleSystemUIFont"],
+            Platform::Gnome => &["Adwaita Sans", "Cantarell"],
+        };
         let mono = ["Cascadia Mono", "SF Mono", "Adwaita Mono", "Consolas", "Menlo", "DejaVu Sans Mono"];
         Self {
             platform,
             dark,
             colors: if dark { evening() } else { day() },
             metrics: Metrics {
-                control_height: px(36.),
-                control_radius: px(11.),
-                button_radius: px(12.),
-                card_radius: px(20.),
-                nav_height: px(42.),
-                nav_width: px(236.),
-                nav_narrow: px(70.),
-                title_bar_height: px(44.),
-                caption: px(12.5),
-                body: px(14.),
-                subtitle: px(21.),
-                title: px(40.),
-                display: px(58.),
+                control_height: px(30.),
+                control_radius: px(6.),
+                button_radius: px(6.),
+                card_radius: px(9.),
+                row_height: px(32.),
+                rail_width: px(72.),
+                title_bar_height: px(46.),
+                caption: px(12.),
+                body: px(13.5),
+                subtitle: px(15.),
+                title: px(22.),
+                display: px(50.),
             },
-            text_font: "Onest".into(),
+            text_font: installed(text).unwrap_or("Onest").into(),
             display_font: "Fraunces".into(),
             mono_font: installed(&mono).unwrap_or(".SystemUIFont").into(),
             window_font: (platform == Platform::Windows)
@@ -379,6 +388,8 @@ fn evening() -> Colors {
         subtle_pressed: clear(LIGHT, 0.045),
         divider: clear(LIGHT, 0.08),
         window: rgb(0x121832),
+        pane: rgb(0x181d38),
+        side: rgb(0x141930),
         mist: clear(NIGHT, 0.62),
         card: clear(0x2a3160, 0.40),
         card_border: clear(LIGHT, 0.09),
@@ -424,6 +435,8 @@ fn day() -> Colors {
         subtle_pressed: clear(0x3c3264, 0.10),
         divider: clear(0x282850, 0.09),
         window: rgb(0xe9eef7),
+        pane: rgb(0xfdfdfe),
+        side: rgb(0xf5f7fb),
         mist: clear(0xfaf8f5, 0.70),
         card: clear(LIGHT, 0.56),
         card_border: clear(LIGHT, 0.78),
@@ -444,11 +457,11 @@ fn day() -> Colors {
 /// The type ramp. Sizes, weights and fonts that belong together.
 pub trait StyledText: Styled + Sized {
     fn text_caption(self, style: &Style) -> Self {
-        self.text_size(style.metrics.caption).line_height(px(17.)).text_color(style.colors.text_secondary)
+        self.text_size(style.metrics.caption).line_height(px(16.)).text_color(style.colors.text_secondary)
     }
 
     fn text_body(self, style: &Style) -> Self {
-        self.text_size(style.metrics.body).line_height(px(20.)).text_color(style.colors.text)
+        self.text_size(style.metrics.body).line_height(px(19.)).text_color(style.colors.text)
     }
 
     /// For emoji that stand alone. Other fonts have some of them too, but only in black.
@@ -467,11 +480,12 @@ pub trait StyledText: Styled + Sized {
     }
 
     fn text_subtitle(self, style: &Style) -> Self {
-        self.heading(style, style.metrics.subtitle)
+        self.text_strong(style).text_size(style.metrics.subtitle)
     }
 
     fn text_title(self, style: &Style) -> Self {
-        self.heading(style, style.metrics.title)
+        let size = style.metrics.title;
+        self.text_strong(style).text_size(size).line_height(size * 1.3)
     }
 
     fn text_display(self, style: &Style) -> Self {

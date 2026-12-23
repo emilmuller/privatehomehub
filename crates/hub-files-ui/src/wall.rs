@@ -4,7 +4,7 @@ use hub_client::protocol::WallPhoto;
 use jiff::{civil::Date, tz::TimeZone};
 
 /// Between photos.
-pub const GAP: f32 = 6.0;
+pub const GAP: f32 = 4.0;
 const HEADING: f32 = 92.0;
 
 /// A strip of the wall, from one edge to the other.

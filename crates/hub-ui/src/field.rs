@@ -41,7 +41,7 @@ impl Field {
         self
     }
 
-    /// Round and without its label, which only a screen reader still says. For where a placeholder is enough.
+    /// Slim and without its label, which only a screen reader still says. For where a placeholder is enough.
     pub fn bare(mut self) -> Self {
         self.bare = true;
         self
@@ -81,8 +81,8 @@ impl RenderOnce for Field {
         let c = &style.colors;
         let focused = self.state.focus_handle(cx).is_focused(window) && !self.disabled;
         let failed = self.error.is_some();
-        let height = style.metrics.control_height + px(8.);
-        let radius = if self.bare { height / 2. } else { style.metrics.control_radius };
+        let height = style.metrics.control_height + if self.bare { px(0.) } else { px(4.) };
+        let radius = style.metrics.control_radius;
         let state = self.state.clone();
         let id = ElementId::from(("field", self.state.entity_id()));
         let line = if failed { c.critical } else { c.accent };
@@ -106,17 +106,17 @@ impl RenderOnce for Field {
             .relative()
             .flex()
             .items_center()
-            .gap(px(11.))
+            .gap(px(8.))
             .h(height)
             .w_full()
-            .px(px(14.))
+            .px(px(10.))
             .rounded(radius)
             .border_1()
             .text_body(&style)
             .on_click(move |_, window, cx| state.update(cx, |state, cx| state.focus(window, cx)))
             .children(
                 self.icon
-                    .map(|icon| icon.size(px(17.)).text_color(if focused { c.accent_text } else { c.text_secondary })),
+                    .map(|icon| icon.size(px(15.)).text_color(if focused { c.accent_text } else { c.text_secondary })),
             )
             .child(div().flex().items_center().flex_1().min_w_0().h_full().child(input))
             .warm(&id, focused || failed, move |this, t| {
@@ -138,7 +138,7 @@ impl RenderOnce for Field {
             .flex()
             .flex_col()
             .w_full()
-            .gap(px(7.))
+            .gap(px(5.))
             .when(!self.bare, |this| {
                 this.child(
                     div()

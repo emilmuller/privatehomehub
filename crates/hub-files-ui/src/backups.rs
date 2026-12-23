@@ -13,7 +13,7 @@ use hub_client::{
     protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, Segmented, StyledText, Tone, close_dialog,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog,
     dialog_buttons, dialog_content, glass, motion::Rise, open_dialog, page, progress_ring, row,
 };
 use uuid::Uuid;
@@ -90,21 +90,19 @@ impl BackupsPage {
     }
 
     fn choose_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let form = cx.new(|cx| DiskForm::new(Purpose::Copy, window, cx));
-        open_dialog("A copy on another disk", px(540.), form, None, window, cx);
+        open_dialog("A copy on another disk", px(540.), move |window, cx| cx.new(|cx| DiskForm::new(Purpose::Copy, window, cx)), window, cx);
     }
 
     fn choose_service(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.overview.ready().map_or(0, |overview| overview.bytes);
-        let form = cx.new(|cx| ServiceForm::new(Purpose::Copy, now, cx));
-        open_dialog("A copy somewhere else", px(600.), form, None, window, cx);
+        open_dialog("A copy somewhere else", px(600.), move |_, cx| cx.new(|cx| ServiceForm::new(Purpose::Copy, now, cx)), window, cx);
     }
 
     fn choose_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(overview) = self.overview.ready() else { return };
         let (own, now) = (overview.home.own, overview.bytes);
-        let form = cx.new(|_| HomeForm { own, now, busy: false, trouble: None });
-        open_dialog("Where should your files live?", px(540.), form, None, window, cx);
+        let form = HomeForm { own, now, busy: false, trouble: None };
+        open_dialog("Where should your files live?", px(540.), |_, cx| cx.new(|_| form), window, cx);
     }
 
     /// The first thing to know: is everything safe?
@@ -516,11 +514,10 @@ fn capital_price(offer: &Offer) -> String {
 impl Render for BackupsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let text =
+        let purpose =
             "Where your files live, and where copies are. Everything is sealed, so others see nothing but noise.";
-        let page = page("backups", "Storage", text, cx);
         let Some(overview) = self.overview.ready().cloned() else {
-            return page.child(self.overview.show(cx, |_| div().into_any_element()));
+            return page("backups", "Storage", purpose, self.overview.show(cx, |_| div().into_any_element()), cx);
         };
         let (icon, good, title, text) = self.verdict(&overview);
         let color = if good { style.colors.success } else { style.colors.caution };
@@ -534,15 +531,15 @@ impl Render for BackupsPage {
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .size(px(54.))
+                    .size(px(42.))
                     .rounded_full()
                     .bg(color.opacity(0.16))
-                    .child(icon.size(px(26.)).text_color(color)),
+                    .child(icon.size(px(20.)).text_color(color)),
             )
             .child(
                 div()
                     .min_w_0()
-                    .child(div().text_title(&style).text_size(px(25.)).child(title))
+                    .child(div().text_title(&style).child(title))
                     .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text)),
             )
             .rise("verdict", 0);
@@ -557,12 +554,11 @@ impl Render for BackupsPage {
                     }),
                 )))
         });
-        page.child(
-            div()
+        page("backups", "Storage", purpose, div()
                 .flex()
                 .flex_col()
                 .gap(px(20.))
-                .max_w(PAGE_WIDTH)
+                
                 .children(
                     self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)),
                 )
@@ -570,8 +566,7 @@ impl Render for BackupsPage {
                 .children(frozen)
                 .child(self.stations(&overview, cx))
                 .children(self.places(&overview, cx))
-                .child(self.recovery_key(cx)),
-        )
+                .child(self.recovery_key(cx)), cx)
     }
 }
 
@@ -670,16 +665,14 @@ impl Render for HomeForm {
         let now = self.now;
         let disk = choice(1, Icon::Disk, "On another disk", "A larger one, or a drive in your network").on_click(
             cx.listener(|_, _, window, cx| {
+                open_dialog("Your files on another disk", px(540.), move |window, cx| cx.new(|cx| DiskForm::new(Purpose::Home, window, cx)), window, cx);
                 close_dialog(window, cx);
-                let form = cx.new(|cx| DiskForm::new(Purpose::Home, window, cx));
-                open_dialog("Your files on another disk", px(540.), form, None, window, cx);
             }),
         );
         let service = choice(2, Icon::Cloud, "With a service", "Never full, but you pay for it every month").on_click(
             cx.listener(move |_, _, window, cx| {
+                open_dialog("Your files with a service", px(600.), move |_, cx| cx.new(|cx| ServiceForm::new(Purpose::Home, now, cx)), window, cx);
                 close_dialog(window, cx);
-                let form = cx.new(|cx| ServiceForm::new(Purpose::Home, now, cx));
-                open_dialog("Your files with a service", px(600.), form, None, window, cx);
             }),
         );
         let home = (!self.own).then(|| {
@@ -1063,7 +1056,7 @@ impl ServiceForm {
                         let _ = this.update(cx, |this, cx| this.ask(index, cx));
                     })),
             )
-            .child(dialog_content(div().flex().flex_col().gap(px(8.)).children(rows), window))
+            .child(dialog_content(div().flex().flex_col().gap(px(8.)).children(rows), window, cx))
             .into_any_element()
     }
 }
@@ -1100,7 +1093,7 @@ impl Render for ServiceForm {
                         Button::new("site", "Go there").icon(Icon::Globe).on_click(move |_, _, cx| cx.open_url(site)),
                     ),
             )
-            .child(dialog_content(fields, window))
+            .child(dialog_content(fields, window, cx))
             .children(
                 self.trouble.clone().map(|words| Notice::new(Tone::Critical, "This does not work yet").text(words)),
             )

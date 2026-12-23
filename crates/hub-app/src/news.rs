@@ -30,13 +30,24 @@ pub enum HubIs {
 
 impl Global for HubIs {}
 
+/// Whether somebody is signed in at the moment.
+struct SomebodyIsIn(bool);
+
+impl Global for SomebodyIsIn {}
+
 impl Account {
+    /// Whether anybody is signed in. What they had open must not be shown any more once they are not.
+    pub fn is_in(cx: &App) -> bool {
+        cx.try_global::<SomebodyIsIn>().is_some_and(|is_in| is_in.0)
+    }
+
     /// Makes this the account that the app works for, and starts to hear what changes on its hub.
     pub fn enter(self, cx: &mut App) {
         let mut changes = follow(cx, self.session.changes_and_silences());
         let_go(cx);
         hush(cx);
         cx.set_global(self);
+        cx.set_global(SomebodyIsIn(true));
         cx.set_global(HubIs::There);
         let news = cx.global::<TheNews>().0.clone();
         news.update(cx, |news, cx| {
@@ -64,6 +75,7 @@ impl Account {
 
     /// Stops listening. The rest goes when somebody else enters.
     pub fn leave(cx: &mut App) {
+        cx.set_global(SomebodyIsIn(false));
         cx.global::<TheNews>().0.clone().update(cx, |news, _| news.0 = None);
         TheFacts::forget(cx);
         let_go(cx);

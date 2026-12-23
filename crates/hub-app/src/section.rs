@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
 
-use gpui_kit::{AnyView, App, BorrowAppContext, Global, SharedString, Window};
+use gpui_kit::{AnyView, App, BorrowAppContext, Global, Hsla, SharedString, Task, Window};
 use hub_client::protocol::Role;
 use hub_ui::Icon;
 use uuid::Uuid;
@@ -9,6 +9,27 @@ use crate::Account;
 
 /// Makes something to look at. It is made anew at every visit. [`Account::session`] gives it the session.
 type Open = fn(&mut Window, &mut App) -> AnyView;
+
+/// Looks for words, in small letters, and answers with the best things first.
+pub type Find = fn(&str, &mut App) -> Task<Vec<Hit>>;
+
+/// How to make something new in a section, in a window that shows it.
+#[derive(Clone, Copy)]
+pub struct Create {
+    pub name: &'static str,
+    pub make: fn(&mut Window, &mut App),
+}
+
+/// Something that the search for everything found.
+#[derive(Clone)]
+pub struct Hit {
+    pub icon: Icon,
+    pub color: Option<Hsla>,
+    pub title: SharedString,
+    pub note: SharedString,
+    /// Shows it, from the window that is in front.
+    pub open: Rc<dyn Fn(&mut Window, &mut App)>,
+}
 
 /// A place to go in the app, such as the calendar. Every feature brings its own and the app lists them on the left.
 ///
@@ -29,11 +50,14 @@ pub struct Section {
     pub setting: bool,
     pub glance: Option<Open>,
     pub start: Option<fn(&mut App)>,
+    pub reopen: Option<fn(&str, &mut App)>,
+    pub find: Option<Find>,
+    pub create: Option<Create>,
 }
 
 impl Section {
     pub const fn new(id: &'static str, name: &'static str, icon: Icon, open: Open) -> Self {
-        Self { id, name, icon, open, owner_only: false, setting: false, glance: None, start: None }
+        Self { id, name, icon, open, owner_only: false, setting: false, glance: None, start: None, reopen: None, find: None, create: None }
     }
 
     /// Only for whoever runs the hub. The hub checks this too, so it only keeps the list tidy.
@@ -62,6 +86,25 @@ impl Section {
         self
     }
 
+    /// Opens something of it in a window of its own again after the app was closed, such as a chat. It gets what stood
+    /// behind the first colon of [`OwnWindow::key`](crate::OwnWindow), and only keys that begin with the id of the section.
+    pub const fn reopens(mut self, reopen: fn(&str, &mut App)) -> Self {
+        self.reopen = Some(reopen);
+        self
+    }
+
+    /// What the search for everything finds in it.
+    pub const fn finds(mut self, find: Find) -> Self {
+        self.find = Some(find);
+        self
+    }
+
+    /// Makes something new in it, such as an event. `name` says what, and Ctrl+N does it.
+    pub const fn creates(mut self, name: &'static str, make: fn(&mut Window, &mut App)) -> Self {
+        self.create = Some(Create { name, make });
+        self
+    }
+
     pub fn is_for_me(&self, cx: &App) -> bool {
         !self.owner_only || cx.global::<Account>().me.role == Role::Owner
     }
@@ -78,9 +121,11 @@ pub enum Goal {
     ScreenCalled(SharedString),
 }
 
-/// Where somebody asked to go. The app watches it.
+type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
+
+/// Where somebody asked to go, and what should happen there. The app takes it, and chooses the window for it.
 #[derive(Default)]
-pub struct Destination(pub Option<Goal>);
+pub struct Destination(pub Option<(Goal, Option<Then>)>);
 
 impl Global for Destination {}
 
@@ -103,17 +148,26 @@ pub fn set_badge(section: &'static str, count: usize, cx: &mut App) {
     }
 }
 
+fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
+    cx.update_global::<Destination, _>(|destination, _| destination.0 = Some((goal, then)));
+}
+
 /// Opens another section, from anywhere in the app.
 pub fn go_to(section: &'static str, cx: &mut App) {
-    cx.update_global::<Destination, _>(|destination, _| destination.0 = Some(Goal::Section(section)));
+    go(Goal::Section(section), None, cx);
+}
+
+/// The same, and then does something in the window that shows it. [`keep_in`](crate::keep_in) finds the page there.
+pub fn go_to_and(section: &'static str, then: impl FnOnce(&mut Window, &mut App) + 'static, cx: &mut App) {
+    go(Goal::Section(section), Some(Box::new(then)), cx);
 }
 
 /// Opens a screen that the AI made.
 pub fn go_to_screen(screen: Uuid, cx: &mut App) {
-    cx.update_global::<Destination, _>(|destination, _| destination.0 = Some(Goal::Screen(screen)));
+    go(Goal::Screen(screen), None, cx);
 }
 
 /// Opens a screen that the AI made and that people know by this name.
 pub fn go_to_screen_called(name: SharedString, cx: &mut App) {
-    cx.update_global::<Destination, _>(|destination, _| destination.0 = Some(Goal::ScreenCalled(name)));
+    go(Goal::ScreenCalled(name), None, cx);
 }

@@ -10,7 +10,7 @@ use std::{
 
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
-use hub_app::{Account, Nudge, follow, go_to, keep, nudge, online, set_badge, take_back};
+use hub_app::{Account, Nudge, follow, keep, nudge, online, set_badge, shown_in, take_back};
 use hub_client::{
     Chats as Client, Error, Session,
     messenger::{Address, Body, ChatKind, ChatView, Content, Error as ChatError, MemberRole, Message, View, Wish},
@@ -133,7 +133,7 @@ impl Chats {
         self.told.insert(chat.id, number);
         let is_news = self.online_since.is_some_and(|since| since.elapsed() > CATCH_UP);
         // Whoever looks at the app sees it there.
-        if !is_news || number <= chat.read || cx.active_window().is_some() {
+        if !is_news || number <= chat.read || sees(chat.id, cx) {
             return;
         }
         let who = first_name(&last.name);
@@ -147,10 +147,7 @@ impl Chats {
             title: title.into(),
             words: Rc::new(move || words.clone()),
             stays: Duration::from_secs(9),
-            open: Rc::new(move |cx| {
-                page::Messages::of(cx).update(cx, |page, cx| page.show_soon(chat, cx));
-                go_to(MESSAGES.id, cx);
-            }),
+            open: Rc::new(move |cx| page::show_chat(chat, cx)),
             or: None,
         };
         cx.defer(move |cx| nudge(nudge_it, cx));
@@ -225,6 +222,14 @@ impl Chats {
             online(cx, async move { client.tell_writing(chat).await }).detach();
         }
     }
+}
+
+/// Whether somebody looks at a window that shows this chat, or that says that there is something new.
+fn sees(chat: Uuid, cx: &App) -> bool {
+    let Some(window) = cx.active_window() else { return false };
+    // Only the main windows have the strip with the numbers.
+    let Some(shown) = shown_in(window.window_id(), cx) else { return true };
+    shown == MESSAGES.id || shown == page::window_of(chat)
 }
 
 async fn open(session: Session) -> Result<Client, Error> {

@@ -8,7 +8,7 @@ use gpui_kit::{
 use hub_app::{Account, HomeLocation, Loaded, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
-    ActiveStyle, Button, Choice, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons,
+    ActiveStyle, Asked, Button, Choice, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons,
     dialog_content, open_dialog, region,
 };
 use jiff::{
@@ -59,9 +59,12 @@ pub struct CalendarEditor {
 impl CalendarEditor {
     pub fn open(existing: Option<Calendar>, known: Known, window: &mut Window, cx: &mut App) {
         let heading = if existing.is_some() { "Change calendar" } else { "New calendar" };
-        let view = cx.new(|cx| Self::new(existing, known, window, cx));
-        let focus = view.read(cx).name.focus_handle(cx);
-        open_dialog(heading, px(640.), view, Some(focus), window, cx);
+        let make = |window: &mut Window, cx: &mut App| {
+            let view = cx.new(|cx| Self::new(existing, known, window, cx));
+            let focus = view.read(cx).name.focus_handle(cx);
+            Asked::focused(view, focus)
+        };
+        open_dialog(heading, px(580.), make, window, cx);
     }
 
     fn new(existing: Option<Calendar>, known: Known, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -722,7 +725,7 @@ impl Render for CalendarEditor {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(dialog_content(form, window))
+            .child(dialog_content(form, window, cx))
             .children(self.good.clone().map(|words| Notice::new(Tone::Success, words)))
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(self.buttons(cx))

@@ -13,8 +13,8 @@ use hub_client::Error;
 use hub_client::protocol::ProblemCode;
 use hub_client::protocol::screens::{Act, Doing, Look, Screen, Touch};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Notice, PAGE_WIDTH, Picked, StyledText, Tone, close_dialog, dialog_buttons, menu,
-    motion::Rise, open_dialog,
+    ActiveStyle, Asked, Button, Icon, Kind, Notice, PAGE_WIDTH, Picked, StyledText, Tone, Toolbar, close_dialog,
+    dialog_buttons, menu, motion::Rise, open_dialog, screen,
 };
 use serde_json::{Map, Value};
 
@@ -161,9 +161,15 @@ impl ScreenPage {
             Act::Form(form) => {
                 let title = form.title.clone().or_else(|| form.button.clone()).unwrap_or_default();
                 let page = cx.weak_entity();
-                let view = cx.new(|cx| FormView::new((**form).clone(), true, page, window, cx));
-                let focus = view.read(cx).focus(cx);
-                open_dialog(title, px(440.), view, focus, window, cx);
+                let form = (**form).clone();
+                let make = move |window: &mut Window, cx: &mut App| {
+                    let view = cx.new(|cx| FormView::new(form, true, page, window, cx));
+                    match view.read(cx).focus(cx) {
+                        Some(focus) => Asked::focused(view, focus),
+                        None => view.into(),
+                    }
+                };
+                open_dialog(title, px(440.), make, window, cx);
             }
             Act::Ask(words) => hub_chat_ui::ask(words.clone(), cx),
             Act::Screen(name) => {
@@ -214,9 +220,8 @@ impl ScreenPage {
         input
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
         let style = cx.style();
-        let c = &style.colors;
         let options = vec![
             Picked::from("Change it with the AI").icon(Icon::Sparkle).note("Say what should be different"),
             Picked::from("Remove this screen").icon(Icon::Delete).note("What it shows stays").divided(),
@@ -229,47 +234,12 @@ impl ScreenPage {
             });
         };
         let more = Button::icon_only("more", Icon::More, "What can be done with this screen");
-        div()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .pb(px(26.))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(48.))
-                    .rounded(px(16.))
-                    .bg(c.glow)
-                    .border_1()
-                    .border_color(c.glow_border)
-                    .child(icon(&self.screen.icon).size(px(23.)).text_color(c.accent_text)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(div().text_title(&style).truncate().child(self.screen.name.clone()))
-                    .when(self.screen.private, |this| {
-                        this.child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap(px(6.))
-                                .pt(px(10.))
-                                .text_caption(&style)
-                                .child(Icon::Lock.size(px(13.)))
-                                .child("Only you"),
-                        )
-                    }),
-            )
-            .child(menu("screen-menu", more, Anchor::TopRight, options, pick))
+        let sign = icon(&self.screen.icon).size(px(17.)).text_color(style.colors.accent_text);
+        let mut toolbar = Toolbar::new(self.screen.name.clone()).lead(div().pr(px(3.)).child(sign));
+        if self.screen.private {
+            toolbar = toolbar.detail("Only you");
+        }
+        toolbar.right(menu("screen-menu", more, Anchor::TopRight, options, pick))
     }
 
     /// People do not have to know what is wrong, only that somebody can fix it.
@@ -327,7 +297,7 @@ impl Render for ScreenPage {
         let nothing_to_wait_for = self.broken.is_some() && self.look.ready().is_none();
         let inside =
             parts.unwrap_or_else(|| if nothing_to_wait_for { div().into_any_element() } else { rest(self, cx) });
-        div()
+        let body = div()
             .relative()
             .size_full()
             .child(
@@ -337,15 +307,15 @@ impl Render for ScreenPage {
                         .flex_col()
                         .w_full()
                         .max_w(PAGE_WIDTH + px(64.))
-                        .px(px(32.))
-                        .pt(px(20.))
+                        .px(px(24.))
+                        .pt(px(18.))
                         .pb(px(80.))
-                        .child(self.header(cx))
                         .children(self.repair())
                         .child(inside),
                 ),
             )
-            .children(self.saying(cx))
+            .children(self.saying(cx));
+        screen(self.toolbar(cx), body, cx)
     }
 }
 
@@ -382,8 +352,8 @@ fn confirm_first(question: String, doing: Doing, window: &mut Window, cx: &mut C
     let then = Box::new(move |_: &mut Window, cx: &mut App| {
         let _ = page.update(cx, |page, cx| page.fetch(Some(doing.clone()), cx));
     });
-    let view = cx.new(|_| Sure { question: question.into(), yes: "Yes".into(), then });
-    open_dialog("Are you sure?", px(400.), view, None, window, cx);
+    let sure = Sure { question: question.into(), yes: "Yes".into(), then };
+    open_dialog("Are you sure?", px(400.), |_, cx| cx.new(|_| sure), window, cx);
 }
 
 fn ask_to_remove(screen: &Screen, window: &mut Window, cx: &mut Context<ScreenPage>) {
@@ -406,8 +376,8 @@ fn ask_to_remove(screen: &Screen, window: &mut Window, cx: &mut Context<ScreenPa
         })
         .detach();
     });
-    let view = cx.new(|_| Sure { question: question.into(), yes: "Remove".into(), then });
-    open_dialog(format!("Remove {}?", screen.name), px(420.), view, None, window, cx);
+    let sure = Sure { question: question.into(), yes: "Remove".into(), then };
+    open_dialog(format!("Remove {}?", screen.name), px(420.), |_, cx| cx.new(|_| sure), window, cx);
 }
 
 /// Where people say what should be different. The AI does it in a conversation.
@@ -445,7 +415,7 @@ fn ask_for_change(name: String, window: &mut Window, cx: &mut Context<ScreenPage
     use gpui_kit::Focusable;
 
     let title = format!("Change {name}");
-    let view = cx.new(|cx| {
+    let make = |window: &mut Window, cx: &mut Context<Wish>| {
         let hint = "Such as: sort it by shop, or add a column for who buys it";
         let text = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         cx.subscribe_in(&text, window, |this: &mut Wish, _, event, window, cx| {
@@ -455,9 +425,13 @@ fn ask_for_change(name: String, window: &mut Window, cx: &mut Context<ScreenPage
         })
         .detach();
         Wish { name, text }
-    });
-    let focus = view.read(cx).text.focus_handle(cx);
-    open_dialog(title, px(480.), view, Some(focus), window, cx);
+    };
+    let make = |window: &mut Window, cx: &mut App| {
+        let view = cx.new(|cx| make(window, cx));
+        let focus = view.read(cx).text.focus_handle(cx);
+        Asked::focused(view, focus)
+    };
+    open_dialog(title, px(460.), make, window, cx);
 }
 
 /// For a part that a newer hub made and this app cannot draw.

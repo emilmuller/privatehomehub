@@ -3,7 +3,7 @@
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use gpui_kit::{App, Context, SharedString, Task};
-use hub_app::{Account, Nudge, go_to, keep, nudge, nudges, on_change, online, take_back};
+use hub_app::{Account, Nudge, keep, nudge, nudges, on_change, online, take_back};
 use hub_client::protocol::calendar::*;
 use hub_ui::{ActiveStyle, Icon};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
@@ -172,8 +172,7 @@ impl Reminders {
         let open = {
             let occurrence = occurrence.clone();
             Rc::new(move |cx: &mut App| {
-                page::show_soon(occurrence.clone(), cx);
-                go_to(crate::CALENDAR.id, cx);
+                page::show(occurrence.clone(), cx);
             })
         };
         let again = {

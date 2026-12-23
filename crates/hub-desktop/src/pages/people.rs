@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, Section, failure, online, words::until};
 use hub_client::protocol::{InviteCreated, PersonSummary, Role, clean_name};
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Field, Icon, Notice, PAGE_WIDTH, StyledText, Tone, page, row};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Field, Icon, Notice, StyledText, Tone, page, row};
 use uuid::Uuid;
 
 pub const PEOPLE: Section =
@@ -183,12 +183,10 @@ impl Render for People {
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
         let text = "Family, friends and everybody else your home should remember.";
-        page("people", "People", text, cx).child(
-            div()
+        page("people", "People", text, div()
                 .flex()
                 .flex_col()
                 .gap(px(16.))
-                .max_w(PAGE_WIDTH)
                 .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
                 .children(self.invitation(cx))
                 .child(list)
@@ -216,7 +214,6 @@ impl Render for People {
                     } else {
                         "The person who runs the hub can invite them to use the apps."
                     })),
-                ),
-        )
+                ), cx)
     }
 }

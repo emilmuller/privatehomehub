@@ -5,8 +5,8 @@ use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window
 use hub_app::{Account, Loaded, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Choice, DateField, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog,
-    date_state, dialog_buttons, dialog_content, open_dialog, region, switch,
+    ActiveStyle, Asked, Avatar, Button, Choice, DateField, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog,
+    date_state, dialog_buttons, dialog_content, open_beside, region, switch,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -134,9 +134,12 @@ impl Editor {
         cx: &mut App,
     ) {
         let heading = if existing.is_some() { "Change event" } else { "New event" };
-        let view = cx.new(|cx| Self::new(details, existing, known, window, cx));
-        let focus = view.read(cx).title.focus_handle(cx);
-        open_dialog(heading, px(600.), view, Some(focus), window, cx);
+        let make = |window: &mut Window, cx: &mut App| {
+            let view = cx.new(|cx| Self::new(details, existing, known, window, cx));
+            let focus = view.read(cx).title.focus_handle(cx);
+            Asked::focused(view, focus)
+        };
+        open_beside(heading, px(540.), make, window, cx);
     }
 
     fn new(
@@ -766,7 +769,7 @@ impl Render for Editor {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(dialog_content(content, window))
+            .child(dialog_content(content, window, cx))
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(buttons)
     }

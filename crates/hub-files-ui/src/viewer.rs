@@ -5,23 +5,24 @@ use std::{sync::Arc, time::Duration};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, CursorStyle, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent, MouseButton,
+    AnyElement, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent, MouseButton,
     Pixels, Point, Role, ScrollEvent, SharedString, Window, anchored, black, deferred, div, hsla, linear_color_stop,
     linear_gradient, point, px, size, transparent_black, white,
 };
-use hub_app::{Account, Loaded, failure, on_change, online, words};
+use hub_app::{Account, Loaded, OwnWindow, failure, on_change, online, open_window, words};
 use hub_client::{
     Error, Session,
     protocol::{Album, Comment, Face, FileDetails, NewTag, Person, PreviewSize, Space, Tag, WallPhoto},
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Field, Icon, Kind, Picked, StyledText, TitleBar, details_row, menu_at,
+    ActiveStyle, Avatar, Button, Field, Icon, Kind, Picked, Platform, StyledText, TitleBar, details_row, menu_at,
     progress_ring_on,
 };
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 use crate::{
+    files::as_photo,
     cover::{between, filling, follow, photo},
     motion::{Glide, Rise, mix, spring},
     pick,
@@ -29,10 +30,10 @@ use crate::{
     tile,
 };
 
-const SHEET: f32 = 356.;
+const SHEET: f32 = 320.;
 /// The row of small photos at the bottom.
-const STRIP: f32 = 86.;
-const SMALL: f32 = 54.;
+const STRIP: f32 = 68.;
+const SMALL: f32 = 42.;
 const NEAREST: f32 = 6.;
 
 pub enum ViewerEvent {
@@ -53,6 +54,8 @@ struct Spot {
 }
 
 pub struct Viewer {
+    /// It has a window of its own, instead of lying over the page it came from.
+    alone: bool,
     photos: Arc<Vec<WallPhoto>>,
     index: usize,
     people: Vec<Person>,
@@ -105,6 +108,7 @@ impl Viewer {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let mut this = Self {
+            alone: false,
             photos,
             index,
             people,
@@ -135,6 +139,30 @@ impl Viewer {
         on_change(cx, &["files", "albums", "tags", "talk"], |this, cx| this.load(cx));
         Loaded::follow(cx, &["albums"], |this: &mut Self| &mut this.albums, async |session| session.albums().await);
         this
+    }
+
+    /// Shows photos in a window of their own, which stays open while people go on.
+    pub fn apart(photos: Arc<Vec<WallPhoto>>, index: usize, people: Vec<Person>, cx: &mut App) {
+        let Some(photo) = photos.get(index) else { return };
+        let what = OwnWindow::new(format!("photos:{}", photo.id), "Photo", 1000., 740.);
+        let make = move |window: &mut Window, cx: &mut App| {
+            let viewer = cx.new(|cx| Self { alone: true, ..Self::new(photos, index, None, people, window, cx) });
+            window
+                .subscribe(&viewer, cx, |_, event, window, _| {
+                    if matches!(event, ViewerEvent::Closed) {
+                        window.remove_window();
+                    }
+                })
+                .detach();
+            viewer
+        };
+        open_window(what, make, cx);
+    }
+
+    fn go_apart(&mut self, cx: &mut Context<Self>) {
+        let (photos, index, people) = (self.photos.clone(), self.index, self.people.clone());
+        cx.defer(move |cx| Self::apart(photos, index, people, cx));
+        self.close(cx);
     }
 
     pub fn current(&self) -> Uuid {
@@ -350,7 +378,9 @@ impl Viewer {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        if self.closing.is_none() {
+        if self.alone {
+            cx.emit(ViewerEvent::Closed);
+        } else if self.closing.is_none() {
             self.closing = Some(Rise::now(240));
             cx.emit(ViewerEvent::Closing(self.current()));
             cx.notify();
@@ -557,16 +587,15 @@ impl Viewer {
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(42.))
-            .rounded_full()
-            .bg(faint(0.1))
-            .hover(|this| this.bg(faint(0.2)))
+            .size(px(32.))
+            .rounded(px(7.))
+            .hover(|this| this.bg(faint(0.14)))
             .active(|this| this.bg(faint(0.14)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 on_click(this, window, cx);
             }))
-            .child(icon.size(px(19.)).text_color(white()))
+            .child(icon.size(px(17.)).text_color(white()))
             .into_any_element()
     }
 
@@ -586,32 +615,42 @@ impl Viewer {
             .flex_none()
             .items_center()
             .justify_center()
-            .gap(px(8.))
-            .h(px(42.))
-            .min_w(px(42.))
-            .px(px(12.))
-            .rounded_full()
-            .bg(faint(0.1))
-            .hover(|this| this.bg(faint(0.2)))
+            .gap(px(7.))
+            .h(px(32.))
+            .min_w(px(32.))
+            .px(px(8.))
+            .rounded(px(7.))
+            .hover(|this| this.bg(faint(0.14)))
             .on_click(cx.listener(|this, _, _, cx| this.love(cx)))
             .child(if loved {
-                Icon::Loved.size(px(19.)).text_color(hsla(0.98, 0.9, 0.68, 1.))
+                Icon::Loved.size(px(17.)).text_color(hsla(0.98, 0.9, 0.68, 1.))
             } else {
-                Icon::Heart.size(px(19.)).text_color(white())
+                Icon::Heart.size(px(17.)).text_color(white())
             })
             .when(hearts > 0, |this| this.child(div().text_body(&style).text_color(white()).child(hearts.to_string())));
+        let mac = style.platform == Platform::MacOs;
+        let detail = format!("{}, {} of {}", taken.strftime("%H:%M"), self.index + 1, self.photos.len());
+        let tools = |this: Div| this.relative().occlude().flex().flex_none().items_center().gap(px(2.));
         div()
             .flex()
+            .size_full()
             .items_center()
-            .gap(px(10.))
-            .px(px(24.))
-            .h(px(58.))
-            .child(Self::glass_button("close", Icon::Back, "Back", cx, |this, _, cx| this.close(cx)))
+            .gap(px(8.))
+            .pl(px(if mac { 84. } else { 10. }))
+            .pr(px(8.))
+            .when(!self.alone, |this| {
+                this.child(tools(div()).child(Self::glass_button("close", Icon::Back, "Back", cx, |this, _, cx| {
+                    this.close(cx);
+                })))
+            })
             .child(
                 div()
+                    .flex()
                     .flex_1()
                     .min_w_0()
-                    .pl(px(8.))
+                    .items_baseline()
+                    .gap(px(9.))
+                    .pl(px(6.))
                     .child(
                         div()
                             .text_subtitle(&style)
@@ -619,19 +658,24 @@ impl Viewer {
                             .truncate()
                             .child(taken.strftime("%A %-d %B %Y").to_string()),
                     )
-                    .child(div().text_caption(&style).text_color(faint(0.65)).child(format!(
-                        "{}, {} of {}",
-                        taken.strftime("%H:%M"),
-                        self.index + 1,
-                        self.photos.len()
-                    ))),
+                    .child(div().flex_none().text_caption(&style).text_color(faint(0.6)).child(detail)),
             )
-            .child(heart)
-            .child(Self::glass_button("save", Icon::Download, "Save a copy", cx, |this, _, cx| this.save(cx)))
-            .child(Self::glass_button("trash", Icon::Delete, "Move to the trash", cx, |this, _, cx| this.trash(cx)))
-            .child(Self::glass_button("info", Icon::Info, "About this photo", cx, |this, _, cx| {
-                this.toggle_sheet(cx);
-            }))
+            .child(
+                tools(div())
+                    .child(heart)
+                    .child(Self::glass_button("save", Icon::Download, "Save a copy", cx, |this, _, cx| this.save(cx)))
+                    .child(Self::glass_button("trash", Icon::Delete, "Move to the trash", cx, |this, _, cx| {
+                        this.trash(cx);
+                    }))
+                    .child(Self::glass_button("info", Icon::Info, "About this photo", cx, |this, _, cx| {
+                        this.toggle_sheet(cx);
+                    }))
+                    .when(!self.alone, |this| {
+                        this.child(Self::glass_button("apart", Icon::Apart, "Its own window", cx, |this, _, cx| {
+                            this.go_apart(cx);
+                        }))
+                    }),
+            )
     }
 
     /// The photos around this one.
@@ -934,6 +978,23 @@ impl Viewer {
     }
 }
 
+/// Opens the window of a photo again after the app was closed.
+pub fn reopen(photo: &str, cx: &mut App) {
+    let Ok(photo) = photo.parse::<Uuid>() else { return };
+    let session = Account::session(cx);
+    let answer = online(cx, async move { tokio::try_join!(session.details(photo), session.people()) });
+    cx.spawn(async move |cx| {
+        let Ok((details, people)) = answer.await else { return };
+        let people = people.into_iter().map(|person| person.person).collect();
+        cx.update(|cx| {
+            if let Some(photo) = as_photo(&details.file) {
+                Viewer::apart(Arc::new(vec![photo]), 0, people, cx);
+            }
+        });
+    })
+    .detach();
+}
+
 fn faint(opacity: f32) -> Hsla {
     Hsla { a: opacity, ..white() }
 }
@@ -966,11 +1027,11 @@ impl Render for Viewer {
         let style = cx.style();
         let whole = window.viewport_size();
         let sheet = self.sheet.at(window, cx);
-        let top = style.metrics.title_bar_height + px(58.);
+        let top = style.metrics.title_bar_height;
         let side = px(SHEET * sheet);
         let room = Bounds::new(
-            point(px(24.), top + px(8.)),
-            size(whole.width - px(48.) - side, whole.height - top - px(STRIP + 20.)),
+            point(px(12.), top + px(6.)),
+            size(whole.width - px(24.) - side, whole.height - top - px(STRIP + 12.)),
         );
         let zoom = self.zoom.at(window, cx);
         // How much of it may be behind what lies around it.
@@ -996,7 +1057,7 @@ impl Render for Viewer {
             Some(from) => between(from, resting, there),
             None => resting,
         };
-        let radius = px(mix(tile::RADIUS.as_f32(), if zoom > 1. { 0. } else { 14. }, there));
+        let radius = px(mix(tile::RADIUS.as_f32(), if zoom > 1. { 0. } else { 6. }, there));
         let fade = if self.from.is_some() { 1. } else { there };
 
         let mut frames: Vec<AnyElement> = Vec::new();
@@ -1151,8 +1212,7 @@ impl Render for Viewer {
                             .left_0()
                             .right_0()
                             .opacity(loose)
-                            .child(TitleBar::new().in_the_dark())
-                            .child(self.bar(cx)),
+                            .child(TitleBar::new().in_the_dark().child(self.bar(cx))),
                     )
                     .child(
                         div()
@@ -1167,9 +1227,9 @@ impl Render for Viewer {
                         this.child(
                             div()
                                 .absolute()
-                                .top(top + px(8.))
-                                .bottom(px(20.))
-                                .right(px(20. - (1. - sheet * there) * SHEET))
+                                .top(top + px(6.))
+                                .bottom(px(12.))
+                                .right(px(12. - (1. - sheet * there) * SHEET))
                                 .opacity(there)
                                 .child(self.sheet(covered, cx)),
                         )

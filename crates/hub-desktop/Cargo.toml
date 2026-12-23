@@ -22,6 +22,7 @@ hub-files-ui.workspace = true
 hub-messages-ui.workspace = true
 hub-screens-ui.workspace = true
 hub-ui.workspace = true
+interprocess.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -30,6 +31,9 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 zxcvbn.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tray-icon.workspace = true
 
 [build-dependencies]
 embed-resource.workspace = true

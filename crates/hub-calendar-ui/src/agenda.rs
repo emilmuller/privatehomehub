@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, div, px};
 use hub_client::protocol::calendar::Occurrence;
-use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, StyledText, glass, region};
+use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, StyledText, region};
 use jiff::civil::Date;
 
 use crate::{
@@ -50,12 +50,12 @@ pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
                         div()
                             .text_body(&style)
                             .text_color(style.colors.text_secondary)
-                            .child("Six quiet weeks. Type something above, or enjoy it."),
+                            .child("Six quiet weeks. Enjoy it, or type something at the top."),
                     ),
             )
         })
         .child(
-            div().flex().flex_col().gap(px(10.)).max_w(PAGE_WIDTH).children(
+            div().flex().flex_col().gap(px(10.)).max_w(PAGE_WIDTH).px(px(20.)).py(px(16.)).children(
                 days.into_iter().map(|(day, list)| draw_day(page, day, list, &tints, cx)).collect::<Vec<_>>(),
             ),
         )
@@ -96,7 +96,7 @@ fn draw_day(
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .size(px(38.))
+                        .size(px(32.))
                         .rounded_full()
                         .text_subtitle(&style)
                         .when(is_today, |this| this.bg(c.accent).text_color(c.on_accent))
@@ -116,10 +116,9 @@ fn draw_day(
             div()
                 .flex_1()
                 .min_w_0()
-                .rounded(style.metrics.card_radius)
-                .relative()
-                .child(glass(style.metrics.card_radius))
-                .p(px(5.))
+                .border_t_1()
+                .border_color(c.divider)
+                .py(px(4.))
                 .children(rows),
         )
         .into_any_element()
@@ -148,7 +147,7 @@ fn row(
         .flex()
         .items_center()
         .gap(px(12.))
-        .min_h(px(38.))
+        .min_h(px(32.))
         .px(px(10.))
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))

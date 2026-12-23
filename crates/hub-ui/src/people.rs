@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, Pixels, Role, SharedString, Window, div,
+    App, BoxShadow, ClickEvent, ElementId, Hsla, Pixels, Role, SharedString, Window, div,
     linear_color_stop, linear_gradient, px, rgb, transparent_black,
 };
 
@@ -12,7 +12,7 @@ use crate::{
     button::OnClick,
     focus::KeyboardFocus,
     motion::{Warm, blend, hovered},
-    nav_is_narrow, progress_ring_on,
+    progress_ring_on,
 };
 
 /// A person as a coloured circle with initials. The same name always gets the same colour.
@@ -268,13 +268,12 @@ impl RenderOnce for Portrait {
 pub struct Profile {
     id: ElementId,
     name: SharedString,
-    note: SharedString,
     open: bool,
 }
 
 impl Profile {
-    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, note: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), name: name.into(), note: note.into(), open: false }
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), name: name.into(), open: false }
     }
 }
 
@@ -297,7 +296,6 @@ impl RenderOnce for Profile {
         let hovered = hovered(&self.id, window, cx);
         let lit = self.open || *hovered.read(cx);
         let over = style.colors.subtle_hover;
-        let narrow = nav_is_narrow(window);
         div()
             .id(self.id.clone())
             .role(Role::Button)
@@ -305,11 +303,10 @@ impl RenderOnce for Profile {
             .relative()
             .flex()
             .items_center()
-            .gap(px(11.))
+            .justify_center()
             .w_full()
-            .p(if narrow { px(5.) } else { px(8.) })
+            .h(px(48.))
             .rounded(radius)
-            .cursor_pointer()
             .track_focus(&focus.handle)
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |hovered, cx| {
@@ -317,19 +314,7 @@ impl RenderOnce for Profile {
                     cx.notify();
                 });
             })
-            .child(Avatar::new(self.name.clone()).size(px(36.)))
-            .when(!narrow, |this| {
-                this.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_strong(&style).font_weight(FontWeight::SEMIBOLD).truncate().child(self.name))
-                        .child(div().text_caption(&style).truncate().child(self.note)),
-                )
-                .child(Icon::MoreUpDown.size(px(15.)).text_color(style.colors.text_secondary))
-            })
+            .child(Avatar::new(self.name.clone()).size(px(30.)))
             .children(focus.ring(radius, &style))
             .warm(&self.id, lit, move |this, light| this.bg(blend(transparent_black(), over, light)))
     }

@@ -1,10 +1,9 @@
 use std::{rc::Rc, time::Duration};
 
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, Pixels, Role,
-    SharedString, SpringAnimation, Transformation, Window, div, percentage, px, svg, transparent_black,
+    Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, FontWeight, Hsla,
+    MouseButton, Pixels, Point, Role, SharedString, SpringAnimation, Transformation, Window, div, percentage, px, svg, transparent_black,
 };
 
 use crate::{
@@ -294,39 +293,52 @@ impl RenderOnce for Door {
     }
 }
 
-/// In a window narrower than this, the pages need the room more than the names of the places to go do.
-const ROOM_FOR_NAMES: Pixels = px(1080.);
+/// How high each place in a [`Rail`] is.
+const PLACE: Pixels = px(52.);
+const BETWEEN: Pixels = px(2.);
 
-/// Whether the navigation only shows icons.
-pub fn nav_is_narrow(window: &Window) -> bool {
-    window.viewport_size().width < ROOM_FOR_NAMES
-}
+type OnMenu = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
 
-/// What the navigation takes away from the width of the window.
-pub fn nav_width(window: &Window, cx: &App) -> Pixels {
-    let metrics = &cx.style().metrics;
-    if nav_is_narrow(window) { metrics.nav_narrow } else { metrics.nav_width }
-}
-
-/// One place to go in the navigation on the left. Its name is a tooltip when there is only room for the icon.
+/// One place to go in the strip of icons.
 #[derive(IntoElement)]
-pub struct NavItem {
+pub struct RailItem {
     id: ElementId,
     icon: Icon,
     label: SharedString,
     selected: bool,
     badge: usize,
     on_click: OnClick,
+    on_menu: Option<OnMenu>,
+    on_apart: Option<OnClick>,
+    torn: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
-impl NavItem {
+/// A place that somebody pulls out of the strip of icons.
+pub struct Torn {
+    icon: Icon,
+    label: SharedString,
+    /// Gives it a window of its own.
+    pub open: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+impl RailItem {
     pub fn new(
         id: impl Into<ElementId>,
         icon: Icon,
         label: impl Into<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), icon, label: label.into(), selected: false, badge: 0, on_click: Rc::new(on_click) }
+        Self {
+            id: id.into(),
+            icon,
+            label: label.into(),
+            selected: false,
+            badge: 0,
+            on_click: Rc::new(on_click),
+            on_menu: None,
+            on_apart: None,
+            torn: None,
+        }
     }
 
     /// How many new things are there. Nothing is shown for none.
@@ -339,21 +351,57 @@ impl NavItem {
         self.selected = selected;
         self
     }
+
+    /// Called with where somebody clicked with the right button.
+    pub fn on_menu(mut self, on_menu: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.on_menu = Some(Rc::new(on_menu));
+        self
+    }
+
+    /// Gives it a window of its own: with the middle button, with Ctrl and a click, or by pulling it out of the window.
+    pub fn on_apart(mut self, open: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        let open: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(open);
+        self.torn = Some(open.clone());
+        self.on_apart = Some(Rc::new(move |_, window, cx| open(window, cx)));
+        self
+    }
 }
 
-impl RenderOnce for NavItem {
+impl Render for Torn {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(34.))
+            .px(px(12.))
+            .rounded(style.metrics.card_radius)
+            .bg(c.flyout)
+            .border_1()
+            .border_color(c.glow_border)
+            .shadow_lg()
+            .font_family(style.text_font.clone())
+            .text_body(&style)
+            .child(self.icon.size(px(16.)).text_color(c.accent_text))
+            .child(self.label.clone())
+    }
+}
+
+impl RenderOnce for RailItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
-        let radius = style.metrics.control_radius + px(2.);
+        let radius = style.metrics.control_radius + px(1.);
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let hovered = hovered(&self.id, window, cx);
-        let on_click = self.on_click;
+        let (on_click, on_apart) = (self.on_click, self.on_apart);
+        let beside = on_apart.clone();
         let lit = self.selected || *hovered.read(cx);
         let id = self.id.clone();
-        let narrow = nav_is_narrow(window);
-        let name = self.label.clone();
         let (cold, warm, over) = (style.colors.text_secondary, style.colors.text, style.colors.subtle_hover);
         let over = if self.selected { transparent_black() } else { over };
+        let torn = self.torn.map(|open| (self.icon, self.label.clone(), open));
         div()
             .id(self.id)
             .role(Role::Tab)
@@ -362,13 +410,13 @@ impl RenderOnce for NavItem {
             .relative()
             .flex()
             .flex_none()
+            .flex_col()
             .items_center()
-            .gap(px(13.))
-            .h(style.metrics.nav_height)
-            .px(px(14.))
+            .justify_center()
+            .gap(px(4.))
+            .h(PLACE)
+            .w_full()
             .rounded(radius)
-            .text_body(&style)
-            .font_weight(FontWeight::MEDIUM)
             .track_focus(&focus.handle)
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |hovered, cx| {
@@ -376,17 +424,42 @@ impl RenderOnce for NavItem {
                     cx.notify();
                 });
             })
-            .on_click(move |event, window, cx| on_click(event, window, cx))
-            .child(if self.selected {
-                self.icon.size(px(18.)).text_color(style.colors.accent_text)
-            } else {
-                self.icon.size(px(18.))
+            .on_click(move |event, window, cx| match &beside {
+                Some(apart) if event.modifiers().secondary(cx) => apart(event, window, cx),
+                _ => on_click(event, window, cx),
             })
-            .when(!narrow, |this| this.child(div().flex_1().min_w_0().truncate().child(self.label)))
-            .when(narrow, |this| this.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx)))
+            .when_some(on_apart, |this, apart| {
+                this.on_aux_click(move |event, window, cx| {
+                    if event.is_middle_click() {
+                        apart(event, window, cx);
+                    }
+                })
+            })
+            .when_some(self.on_menu, |this, on_menu| {
+                this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                    cx.stop_propagation();
+                    on_menu(event.position, window, cx);
+                })
+            })
+            .when_some(torn, |this, (icon, label, open)| {
+                this.on_drag(Torn { icon, label, open }, |torn, _, _, cx| {
+                    let Torn { icon, label, open } = torn;
+                    let (icon, label, open) = (*icon, label.clone(), open.clone());
+                    cx.new(|_| Torn { icon, label, open })
+                })
+            })
+            .child(self.icon.size(px(20.)).when(self.selected, |this| this.text_color(style.colors.accent_text)))
+            .child(
+                div()
+                    .max_w_full()
+                    .truncate()
+                    .text_size(px(10.5))
+                    .line_height(px(13.))
+                    .font_weight(if self.selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                    .child(self.label),
+            )
             .children((self.badge > 0).then(|| {
-                // Without words there is only room for it on the corner of the icon.
-                div().when(narrow, |this| this.absolute().top(px(1.)).right(px(1.))).child(badge(self.badge, &style))
+                div().absolute().top(px(3.)).right(px(9.)).child(badge(self.badge, &style))
             }))
             .children(focus.ring(radius, &style))
             .warm(&id, lit, move |this, light| {
@@ -404,52 +477,51 @@ pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
         .flex_none()
         .items_center()
         .justify_center()
-        .min_w(px(20.))
-        .h(px(20.))
-        .px(px(6.))
+        .min_w(px(16.))
+        .h(px(16.))
+        .px(px(4.))
         .rounded_full()
         .bg(c.lamp())
         .shadow(vec![BoxShadow::new(px(0.), px(2.), c.accent.opacity(0.35)).blur_radius(px(8.))])
-        .text_size(px(11.5))
-        .line_height(px(20.))
+        .text_size(px(10.))
+        .line_height(px(16.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c.on_accent)
         .child(count)
 }
 
-/// The places to go, with a light that glides to the one you are at.
+/// The strip of icons, with a light that glides to the place somebody is at.
 #[derive(IntoElement, Default)]
-pub struct Navigation {
-    items: Vec<NavItem>,
+pub struct Rail {
+    items: Vec<RailItem>,
 }
 
-impl Navigation {
-    pub fn new(items: impl IntoIterator<Item = NavItem>) -> Self {
+impl Rail {
+    pub fn new(items: impl IntoIterator<Item = RailItem>) -> Self {
         Self { items: items.into_iter().collect() }
     }
 }
 
-impl RenderOnce for Navigation {
+impl RenderOnce for Rail {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let (height, gap) = (style.metrics.nav_height, px(3.));
         let at = self.items.iter().position(|item| item.selected);
+        let lamp = c.accent;
         let light = at.map(|index| {
             div()
                 .absolute()
                 .left_0()
                 .right_0()
-                .h(height)
-                .rounded(style.metrics.control_radius + px(2.))
-                .bg(c.glow_along())
-                .border_1()
-                .border_color(c.glow_border)
+                .h(PLACE)
+                .rounded(style.metrics.control_radius + px(1.))
+                .bg(c.subtle_pressed)
+                .child(div().absolute().left_0().top(px(16.)).bottom(px(16.)).w(px(3.)).rounded_full().bg(lamp))
                 .with_spring("light", SpringAnimation::new(GLIDE).to(index as f32), move |this, place| {
-                    this.top((height + gap) * place)
+                    this.top((PLACE + BETWEEN) * place)
                 })
         });
-        div().relative().flex().flex_col().gap(gap).children(light).children(self.items)
+        div().relative().flex().flex_col().gap(BETWEEN).children(light).children(self.items)
     }
 }
 

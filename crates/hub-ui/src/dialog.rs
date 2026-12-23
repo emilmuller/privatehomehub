@@ -1,53 +1,243 @@
-use std::{cell::Cell, rc::Rc};
+//! Questions and forms. Each is a small window of its own, so it can be moved away from what it is about, and it is as
+//! high as what is in it.
 
-use gpui_kit::component::WindowExt;
+use std::{collections::HashMap, rc::Rc};
+
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, App, Context, FocusHandle, Pixels, SharedString, Window, px};
+use gpui_kit::{
+    AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Role, SharedString,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, actions, canvas,
+    div, point, px, size,
+};
 
-use crate::{ActiveStyle, Button, Kind, StyledText};
+use crate::{ActiveStyle, Button, Kind, Platform, Style, StyledText, frame::drag_area, window::close_button};
 
-/// Opens a window inside the window, for something to finish before going on. `focus` is where typing should start.
+actions!(dialog, [CloseDialog]);
+
+const KEYS: &str = "Dialog";
+const TITLE: Pixels = px(42.);
+
+pub(crate) fn init(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("escape", CloseDialog, Some(KEYS))]);
+}
+
+/// What a dialog shows, and where typing should start.
+pub struct Asked {
+    view: AnyView,
+    focus: Option<FocusHandle>,
+}
+
+impl<V: Into<AnyView>> From<V> for Asked {
+    fn from(view: V) -> Self {
+        Self { view: view.into(), focus: None }
+    }
+}
+
+impl Asked {
+    pub fn focused(view: impl Into<AnyView>, focus: FocusHandle) -> Self {
+        Self { view: view.into(), focus: Some(focus) }
+    }
+}
+
+/// How high dialogs were the last time, so that they open at the right size.
+#[derive(Default)]
+struct Heights(HashMap<SharedString, Pixels>);
+
+impl Global for Heights {}
+
+/// The dialogs that are open.
+#[derive(Default)]
+struct Open(Vec<AnyWindowHandle>);
+
+impl Global for Open {}
+
+/// Opens a dialog. The window it belongs to waits until it is closed.
 ///
-/// The view draws everything under the title, its buttons included. [`dialog_buttons`] puts those in the order of the
-/// platform.
-pub fn open_dialog(
+/// `make` makes the view, in the window of the dialog. The view draws everything under the title, its buttons included.
+/// [`dialog_buttons`] puts those in the order of the platform.
+pub fn open_dialog<A: Into<Asked>>(
     title: impl Into<SharedString>,
     width: Pixels,
-    view: impl Into<AnyView>,
-    focus: Option<FocusHandle>,
+    make: impl FnOnce(&mut Window, &mut App) -> A + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (title, view) = (title.into(), view.into());
-    let focus = Cell::new(focus);
-    window.open_dialog(cx, move |dialog, window, cx| {
-        if let Some(focus) = focus.take() {
-            window.focus(&focus, cx);
-        }
-        let style = cx.style();
-        dialog
-            .w(width)
-            .bg(style.colors.flyout)
-            .rounded(style.metrics.card_radius)
-            .p(px(26.))
-            // Enter belongs to the view, which knows what is filled in and what comes next. It would close this otherwise.
-            .on_ok(|_, _, _| false)
-            .title(gpui_kit::div().pb(px(10.)).text_subtitle(&style).child(title.clone()))
-            .child(view.clone())
+    open(title.into(), width, WindowKind::Dialog, make, window, cx);
+}
+
+/// The same for something that people look at or fill in while they go on using the app, such as an event.
+pub fn open_beside<A: Into<Asked>>(
+    title: impl Into<SharedString>,
+    width: Pixels,
+    make: impl FnOnce(&mut Window, &mut App) -> A + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open(title.into(), width, WindowKind::Floating, make, window, cx);
+}
+
+fn open<A: Into<Asked>>(
+    title: SharedString,
+    width: Pixels,
+    kind: WindowKind,
+    make: impl FnOnce(&mut Window, &mut App) -> A + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let height = cx.default_global::<Heights>().0.get(&title).copied().unwrap_or(px(320.));
+    let whole = size(width, height);
+    let around = window.bounds();
+    let mut origin = point(around.center().x - width / 2., around.center().y - height / 2.);
+    let display = window.display(cx);
+    if let Some(screen) = display.as_ref().map(|display| display.visible_bounds()) {
+        origin.x = origin.x.min(screen.right() - width).max(screen.left());
+        origin.y = origin.y.min(screen.bottom() - height).max(screen.top());
+    }
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.clone()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(14.), px(13.))),
+        }),
+        app_owns_titlebar_drag: true,
+        kind,
+        is_resizable: false,
+        is_minimizable: false,
+        display_id: display.map(|display| display.id()),
+        window_decorations: Some(WindowDecorations::Client),
+        ..Default::default()
+    };
+    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+        let Asked { view, focus } = make(window, cx).into();
+        cx.new(|cx| DialogWindow::new(title, view, focus, window, cx))
     });
+    cx.spawn(async move |cx| match opening.await {
+        Ok((handle, _)) => cx.update(|cx| cx.default_global::<Open>().0.push(handle)),
+        Err(error) => tracing::error!(%error, "a dialog could not be opened"),
+    })
+    .detach();
 }
 
-/// Closes the dialog on top.
-pub fn close_dialog(window: &mut Window, cx: &mut App) {
-    window.close_dialog(cx);
+/// Closes the dialog that this is the window of.
+pub fn close_dialog(window: &mut Window, _: &mut App) {
+    window.remove_window();
 }
 
-/// What a dialog asks. Scrolls if the window is too small for it, so that the buttons under it always stay in view.
-pub fn dialog_content(content: impl IntoElement, window: &Window) -> impl IntoElement {
-    // The title, the buttons, a line that says what went wrong, and some air around the dialog.
-    let most = window.viewport_size().height - px(280.);
+/// Closes all of them, because whoever they are for has left.
+pub fn close_dialogs(cx: &mut App) {
+    for dialog in std::mem::take(&mut cx.default_global::<Open>().0) {
+        // The dialog may be the one that asks.
+        cx.defer(move |cx| drop(dialog.update(cx, |_, window, _| window.remove_window())));
+    }
+}
+
+struct DialogWindow {
+    title: SharedString,
+    view: AnyView,
+    here: FocusHandle,
+    _follows: [Subscription; 4],
+}
+
+impl DialogWindow {
+    fn new(
+        title: SharedString,
+        view: AnyView,
+        focus: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let here = cx.focus_handle();
+        window.focus(focus.as_ref().unwrap_or(&here), cx);
+        window.activate_window();
+        Self { title, view, here, _follows: Style::follow_system(window, cx) }
+    }
+}
+
+/// The most that fits on the screen.
+fn most(window: &Window, cx: &App) -> Pixels {
+    window.display(cx).map_or(px(720.), |display| display.visible_bounds().size.height - px(80.))
+}
+
+impl Render for DialogWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let mac = style.platform == Platform::MacOs;
+        let title = self.title.clone();
+        let most = most(window, cx);
+        // Tells how high everything is, and makes the window fit.
+        let measure = canvas(
+            move |bounds: Bounds<Pixels>, window, cx| {
+                let wanted = bounds.size.height.ceil().min(most);
+                let now = window.viewport_size();
+                if (now.height - wanted).abs() > px(1.) {
+                    cx.default_global::<Heights>().0.insert(title, wanted);
+                    window.defer(cx, move |window, _| window.resize(size(now.width, wanted)));
+                }
+            },
+            |_, (), _, _| (),
+        )
+        .absolute()
+        .inset_0();
+        div()
+            .id("dialog")
+            .role(Role::Dialog)
+            .aria_label(self.title.clone())
+            .key_context(KEYS)
+            .track_focus(&self.here)
+            .on_action(cx.listener(|_, _: &CloseDialog, window, cx| {
+                // A list that is open inside of it goes first.
+                if !window.has_active_dialog(cx) {
+                    window.remove_window();
+                }
+            }))
+            .size_full()
+            .overflow_y_scroll()
+            .bg(c.flyout)
+            .font_family(style.text_font.clone())
+            .text_body(&style)
+            .when(!cfg!(any(target_os = "windows", target_os = "macos")), |this| {
+                this.border_1().border_color(cx.theme().border)
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .child(measure)
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_none()
+                            .h(TITLE)
+                            .child(drag_area())
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .items_center()
+                                    .pl(px(if mac { 84. } else { 22. }))
+                                    .child(div().text_subtitle(&style).truncate().child(self.title.clone())),
+                            )
+                            .when(!mac, |this| this.child(close_button(&style, window))),
+                    )
+                    .child(div().relative().px(px(22.)).pt(px(8.)).pb(px(20.)).child(self.view.clone())),
+            )
+    }
+}
+
+/// What a dialog asks. Scrolls if the screen is too small for it, so that the buttons under it always stay in view.
+pub fn dialog_content(content: impl IntoElement, window: &Window, cx: &App) -> impl IntoElement {
+    // The title, the buttons and a line that says what went wrong.
+    let most = most(window, cx) - px(170.);
     // Rings around whatever has the focus need a little room at the sides.
-    gpui_kit::div().id("dialog-content").max_h(most).mx(px(-6.)).px(px(6.)).overflow_y_scroll().child(content)
+    div().id("dialog-content").max_h(most).mx(px(-6.)).px(px(6.)).overflow_y_scroll().child(content)
 }
 
 /// The buttons at the end of a dialog: `main` does it, `other` leaves it. Windows has the main one first, macOS and
@@ -59,17 +249,15 @@ pub fn dialog_buttons(
     cx: &App,
 ) -> impl IntoElement {
     let (main, other) = (main.into_any_element(), other.into_any_element());
-    let main_first = cx.style().platform == crate::Platform::Windows;
+    let main_first = cx.style().platform == Platform::Windows;
     let pair = if main_first { [main, other] } else { [other, main] };
-    gpui_kit::div()
+    div()
         .flex()
         .items_center()
         .gap(px(8.))
         .pt(px(8.))
-        // The main button has a glow, which the dialog would cut off.
-        .pb(px(4.))
         .children(aside)
-        .child(gpui_kit::div().flex_1())
+        .child(div().flex_1())
         .children(pair)
 }
 
@@ -93,11 +281,9 @@ impl Sure {
         cx: &mut App,
     ) {
         let sure = Self { words: words.into(), yes: yes.into(), no: no.into(), act: Rc::new(act) };
-        let sure = cx.new(|_| sure);
-        open_dialog(title, px(440.), sure, None, window, cx);
+        open_dialog(title, px(420.), |_, cx| cx.new(|_| sure), window, cx);
     }
 }
-
 impl Render for Sure {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let act = self.act.clone();

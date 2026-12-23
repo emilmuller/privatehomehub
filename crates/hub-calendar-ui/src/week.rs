@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, MouseButton, Pixels, Point, SharedString, Window, div, px, relative};
+use gpui_kit::{AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div, px, relative};
 use hub_client::protocol::calendar::{EventStatus, Occurrence, When};
-use hub_ui::{ActiveStyle, StyledText, glass, region};
+use hub_ui::{ActiveStyle, StyledText, region};
 use jiff::{
     SpanRelativeTo, Unit,
     civil::{Date, Time},
@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// The height of an hour.
-pub const HOUR: f32 = 54.;
+pub const HOUR: f32 = 48.;
 pub const LABELS: f32 = 56.;
 /// A day has to be this wide to show from when to when something is.
 const ROOM_FOR_ENDS: f32 = 130.;
@@ -57,7 +57,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
     for bar in bars.iter().filter(|bar| bar.lane < lanes) {
         let occurrence = &visible[bar.index];
         let tint = tints.of(occurrence, cx);
-        let radius = px(if style.metrics.control_radius > px(6.) { 6. } else { 4. });
+        let radius = px(4.);
         let (first, _) = layout::days(occurrence, &page.zone);
         let (drawn_from, width) = (days[bar.from], (page.room.get().0 - LABELS) / count as f32);
         let grab = move |at: Point<Pixels>| grab_in_days(first, drawn_from, at.x, width);
@@ -100,11 +100,6 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
         .flex_col()
         .overflow_hidden()
         .relative()
-        .rounded(style.metrics.card_radius)
-        .child(glass(style.metrics.card_radius))
-        // Keeps the square ends of what scrolls away from the round corners of the glass.
-        .px(px(8.))
-        .pb(px(8.))
         .child(
             div()
                 .flex()
@@ -193,7 +188,17 @@ fn whole_day(day: Date, cx: &mut Context<CalendarPage>) -> AnyElement {
         .border_l_1()
         .border_color(c.divider)
         .hover(|this| this.bg(c.subtle_hover))
-        .on_click(cx.listener(move |this, _, window, cx| this.new_event(day.at(9, 0, 0, 0), true, window, cx)))
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            if event.click_count() == 2 {
+                this.new_event(day.at(9, 0, 0, 0), true, window, cx);
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.empty_menu(day.at(9, 0, 0, 0), true, event.position, window, cx);
+            }),
+        )
         .drag_over::<Dragged>(move |this, _, _, _| this.bg(highlight))
         .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
             let occurrence = &dragged.occurrence;
@@ -284,7 +289,17 @@ fn column(
             .right_0()
             .when(half % 2 == 0 && half > 0, |this| this.border_t_1().border_color(c.divider))
             .hover(|this| this.bg(c.subtle_hover))
-            .on_click(cx.listener(move |this, _, window, cx| this.new_event(time, false, window, cx)))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if event.click_count() == 2 {
+                    this.new_event(time, false, window, cx);
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.empty_menu(time, false, event.position, window, cx);
+                }),
+            )
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.pull = Some(Pull::new_event(time))))
             .into_any_element()
     });

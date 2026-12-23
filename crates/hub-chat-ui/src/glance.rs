@@ -3,7 +3,7 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Subscription, Window, div, px};
-use hub_app::{go_to, keep};
+use hub_app::go_to;
 use hub_client::protocol::ai::ConversationState;
 use hub_ui::{ActiveStyle, Field, Light, StyledText};
 
@@ -11,14 +11,14 @@ use crate::{ASSISTANT, page::Assistant};
 
 pub struct Glance {
     text: Entity<InputState>,
-    /// The page itself, which knows everything already and keeps up to date.
+    /// The one that listens, which knows everything already and keeps up to date.
     assistant: Entity<Assistant>,
     _changes: [Subscription; 2],
 }
 
 impl Glance {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let assistant = keep(cx, Assistant::new);
+        let assistant = Assistant::listening(cx);
         let text = cx.new(|cx| InputState::new(window, cx).placeholder("Ask anything"));
         let changes = [
             cx.observe(&assistant, |_, _, cx| cx.notify()),
@@ -29,10 +29,10 @@ impl Glance {
                     return;
                 }
                 text.update(cx, |text, cx| text.set_value("", window, cx));
-                if this.assistant.read(cx).is_ready() {
-                    this.assistant.update(cx, |assistant, cx| assistant.ask(words, cx));
+                match this.assistant.read(cx).is_ready() {
+                    true => crate::ask(words, cx),
+                    false => go_to(ASSISTANT.id, cx),
                 }
-                go_to(ASSISTANT.id, cx);
             }),
         ];
         Self { text, assistant, _changes: changes }

@@ -110,7 +110,10 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 
 - `Account::session(cx)` gives the page its `Session`.
 - `online(cx, call)` runs a call to the hub on tokio and returns a GPUI task with the answer. `Loaded::fetch` does the same and puts the answer in the page, and `Loaded::show` draws it, the wait for it, or what went wrong.
-- `keep(cx, make)` holds on to something for as long as the person is signed in, so that a page is still as they left it.
+- `keep(cx, make)` holds on to something for as long as the person is signed in. `keep_in(window, cx, make)` does that for one window. Pages are kept that way, because two windows can show the same section, and an input of gpui works only in the window it was made in.
+- `screen(Toolbar::new("Files").right(add), body, cx)` puts a page together. The toolbar is the title bar of the window too. `side` puts a list beside the page, and `status_bar` a line under it.
+- `open_menu` shows what a right click offers, `open_dialog` asks something, and `open_beside` shows something while people go on using the app.
+- `Section::finds` makes a section part of the search for everything, `creates` says what Ctrl+N makes, and `reopens` brings back the smaller windows of a section, such as one chat, when the app starts again.
 - `failure(&error, cx)` turns an error into words and notices when the user was signed out. `words` also has dates and sizes.
 - `cx.style()` has the colours, sizes and fonts of the platform. Use them and the controls in `hub-ui` instead of your own, and add what is missing there, so that it exists once and suits Windows, macOS and GNOME.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
@@ -151,7 +154,11 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 ## The desktop app
 
-**The look.** The window looks out on the home: the house, under the sky that is outside right now, at the place where the family lives. Sunrise, dusk, the moon and the season follow from the date and the coordinates, so it is summer in Sydney when it is winter in Oslo, and there is no snow in Singapore. Everything is drawn with vectors and gradients in `hub-ui/src/house`, so it is sharp at every size. Pages lie in front of it on glass. `hub-ui` holds the colours, sizes, fonts, controls and the movement. No other crate defines its own.
+**Windows.** Any number of main windows can be open, and everything in the strip on the left can have a window of its own: people pull it out, or right-click it. So can one chat, one photo or one screen. `hub-app/src/windows.rs` opens those, remembers where they were and what was open, by person. `hub-desktop/src/desk.rs` knows all of them and decides which one shows what somebody asked for. Pages never do that themselves, they call `go_to`. Dialogs are real windows as well.
+
+**Without a window** the app goes on, so that reminders and messages still come. On Windows there is an icon by the clock (`tray.rs`), on a Mac the Dock. On Linux the app ends with its last window. Opening the app again shows the one that runs (`single.rs`).
+
+**The look.** The window looks out on the home: the house, under the sky that is outside right now, at the place where the family lives. Sunrise, dusk, the moon and the season follow from the date and the coordinates, so it is summer in Sydney when it is winter in Oslo, and there is no snow in Singapore. Everything is drawn with vectors and gradients in `hub-ui/src/house`, so it is sharp at every size. Home shows it. Everywhere else it only gives the strip on the left its light, and the page fills the rest of the window. `hub-ui` holds the colours, sizes, fonts, controls and the movement. No other crate defines its own.
 
 **Movement** answers at once and never makes anybody wait. What follows the pointer is a spring, so that it can change its mind halfway. If the system is set to show no animations, there are none.
 

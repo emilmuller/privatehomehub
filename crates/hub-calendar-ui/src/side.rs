@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FontWeight, SharedString, div, px, transparent_black};
+use gpui_kit::{AnyElement, Context, FontWeight, SharedString, Window, div, px, transparent_black};
 use hub_client::protocol::calendar::{Audience, Calendar, CalendarContent};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, glass, region};
+use hub_ui::{ActiveStyle, Button, Icon, Edge, StyledText, region, side, side_title};
 use jiff::{ToSpan, civil::Date};
 
 use crate::{
@@ -12,8 +12,12 @@ use crate::{
     words,
 };
 
-/// The panel on the right: a small month to get around quickly, and the calendars.
-pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
+/// For [`hub_ui::side_width`].
+pub const NAME: &str = "calendar-panel";
+pub const WIDTH: f32 = 236.;
+
+/// The panel on the left: a small month to get around quickly, and the calendars.
+pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let of = |wanted: fn(&Calendar) -> bool| page.calendars.iter().filter(move |calendar| wanted(calendar));
     let is_combined = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Combined { .. });
@@ -48,38 +52,24 @@ pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
                 .into_any_element(),
         );
     }
-    let panel = div()
-        .id("calendar-side")
-        .size_full()
-        .overflow_y_scroll()
-        .px(px(12.))
-        .py(px(16.))
-        .flex()
-        .flex_col()
-        .gap(px(18.))
-        .child(small_month(page, cx))
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .pl(px(8.))
-                .child(div().flex_1().text_strong(&style).child("Calendars"))
-                .child(Button::icon_only("add-calendar", Icon::Add, "Add a calendar").on_click(
-                    cx.listener(|this, _, window, cx| CalendarEditor::open(None, this.known(cx), window, cx)),
-                )),
-        )
-        .children(groups);
-    let radius = style.metrics.card_radius;
-    div()
-        .flex_none()
-        .w(px(262.))
-        .h_full()
-        .pt(px(16.))
-        .pr(px(20.))
-        .pb(px(20.))
-        .child(div().relative().size_full().rounded(radius).child(glass(radius)).child(panel))
-        .into_any_element()
+    let add = Button::icon_only("add-calendar", Icon::Add, "Add a calendar")
+        .on_click(cx.listener(|this, _, window, cx| CalendarEditor::open(None, this.known(cx), window, cx)));
+    let content = div().size_full().flex().flex_col().child(side_title("Calendar", add, window, cx)).child(
+        div()
+            .id("calendar-side")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(8.))
+            .pt(px(2.))
+            .pb(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(small_month(page, cx))
+            .children(groups),
+    );
+    side(NAME, Edge::Left, WIDTH, content, cx).into_any_element()
 }
 
 fn small_month(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
@@ -107,7 +97,7 @@ fn small_month(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElemen
             let day = words::days_after(start, week * 7 + day);
             small_day(page, day, highlights && from <= day && day < to, cx)
         });
-        div().flex().h(px(30.)).children(days.collect::<Vec<_>>())
+        div().flex().h(px(26.)).children(days.collect::<Vec<_>>())
     });
     let weeks: Vec<_> = weeks.collect();
     div()
@@ -154,9 +144,9 @@ fn small_day(page: &CalendarPage, day: Date, inside: bool, cx: &mut Context<Cale
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(28.))
+                .size(px(24.))
                 .rounded_full()
-                .text_size(px(12.))
+                .text_size(px(11.5))
                 .text_color(match (is_today, outside) {
                     (true, _) => c.on_accent,
                     (_, true) => c.text_disabled,
@@ -186,8 +176,8 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(18.))
-        .rounded(px(if combined { 9. } else { 5. }))
+        .size(px(16.))
+        .rounded(px(if combined { 8. } else { 4. }))
         .border_2()
         .border_color(tint.solid)
         .bg(if on { tint.solid } else { transparent_black() })
@@ -199,7 +189,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
         .flex()
         .items_center()
         .gap(px(10.))
-        .h(px(32.))
+        .h(px(28.))
         .pl(px(8.))
         .pr(px(2.))
         .rounded(style.metrics.control_radius)

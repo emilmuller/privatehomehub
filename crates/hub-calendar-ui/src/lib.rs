@@ -31,7 +31,13 @@ use hub_ui::Icon;
 const TOPICS: &[&str] = &["calendars", "events", "entities", "links", "people", "places", "followed_calendars"];
 
 pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calendar, |window, cx| {
-    cx.new(|cx| page::CalendarPage::new(window, cx)).into()
+    let page = page::CalendarPage::of(window, cx);
+    page.update(cx, |page, cx| page.focus_days(window, cx));
+    page.into()
 })
 .glance(|_, cx| cx.new(next::Next::new).into())
-.starts(reminders::start);
+.starts(reminders::start)
+.finds(page::find_everywhere)
+.creates("New event", |window, cx| {
+    page::CalendarPage::of(window, cx).update(cx, |page, cx| page.new_event_soon(cx));
+});

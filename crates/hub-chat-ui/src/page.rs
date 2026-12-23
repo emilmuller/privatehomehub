@@ -5,10 +5,10 @@ use std::{collections::HashMap, path::PathBuf};
 use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, Context, Entity, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient,
+    Anchor, AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient,
     px,
 };
-use hub_app::{Account, Loaded, failure, follow, online};
+use hub_app::{Account, Loaded, OwnWindow, failure, follow, keep, keep_in, online, open_window};
 use hub_client::protocol::{
     Role,
     ai::{
@@ -16,11 +16,12 @@ use hub_client::protocol::{
         ConversationState, Notification,
     },
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, glow, menu, shine};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, Toolbar, glow, menu, shine};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
+    ASSISTANT,
     composer::{Composer, Said},
     hands,
     list::Finder,
@@ -32,6 +33,11 @@ use crate::{
 };
 
 pub struct Assistant {
+    /// Whether this is the one that hears from the hub and tells everybody else: the pages in the windows, the strip
+    /// on the left, and whoever is busy with something else.
+    pub(crate) listens: bool,
+    /// The conversation this window is for. It shows nothing else then.
+    only: Option<Uuid>,
     status: Loaded<AiStatus>,
     pub(crate) conversations: Loaded<Vec<Conversation>>,
     /// The open conversation. A new one when empty.
@@ -54,18 +60,50 @@ pub struct Assistant {
     subscriptions: Vec<Subscription>,
 }
 
+impl EventEmitter<AiEvent> for Assistant {}
+
 impl Assistant {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut events = follow(cx, Account::session(cx).ai().events());
-        cx.spawn(async move |this, cx| {
-            while let Some(event) = events.recv().await {
-                if this.update(cx, |this, cx| this.apply(event, cx)).is_err() {
-                    break;
+    /// The one that hears from the hub, for as long as somebody is signed in.
+    pub fn listening(cx: &mut App) -> Entity<Self> {
+        keep(cx, |cx| {
+            let mut events = follow(cx, Account::session(cx).ai().events());
+            cx.spawn(async move |this, cx| {
+                while let Some(event) = events.recv().await {
+                    let heard = this.update(cx, |this: &mut Self, cx| {
+                        this.apply(event.clone(), cx);
+                        cx.emit(event);
+                    });
+                    if heard.is_err() {
+                        break;
+                    }
                 }
-            }
+            })
+            .detach();
+            Self::new(true, None, cx)
         })
-        .detach();
+    }
+
+    /// The page in this window.
+    pub fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
+        Self::shown(None, window, cx)
+    }
+
+    fn shown(only: Option<Uuid>, window: &mut Window, cx: &mut App) -> Entity<Self> {
+        let listening = Self::listening(cx);
+        keep_in(window, cx, |_, cx| {
+            let mut this = Self::new(false, only, cx);
+            this.subscriptions.push(cx.subscribe(&listening, |this, _, event, cx| this.apply(event.clone(), cx)));
+            if let Some(only) = only {
+                this.show(only, cx);
+            }
+            this
+        })
+    }
+
+    fn new(listens: bool, only: Option<Uuid>, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
+            listens,
+            only,
             status: Loaded::Loading,
             conversations: Loaded::Loading,
             open: None,
@@ -76,7 +114,7 @@ impl Assistant {
             setup: None,
             model: None,
             computer: None,
-            shows_list: true,
+            shows_list: only.is_none(),
             finder: Finder::default(),
             subscriptions: Vec::new(),
         };
@@ -241,6 +279,13 @@ impl Assistant {
         .detach();
         self.setup = Some(setup);
         cx.notify();
+    }
+
+    /// Gives a conversation a window of its own.
+    pub(crate) fn open_apart(&self, id: Uuid, cx: &mut Context<Self>) {
+        let all = self.conversations.ready().map(Vec::as_slice).unwrap_or_default();
+        let title = all.iter().find(|one| one.id == id).map(|one| one.title.clone()).unwrap_or_default();
+        cx.defer(move |cx| open_apart(id, title.into(), cx));
     }
 
     /// Which AI answers here.
@@ -423,11 +468,12 @@ impl Render for Assistant {
             Loaded::Ready(_) => {}
             other => {
                 let waiting = other.show(cx, |_| div().into_any_element());
-                return page.flex_col().p(px(40.)).child(waiting);
+                return page.flex_col().child(Toolbar::new(ASSISTANT.name).bare()).child(div().p(px(40.)).child(waiting));
             }
         }
         if let Some(setup) = &self.setup {
-            return page.child(setup.clone());
+            let setup = div().flex_1().min_h_0().child(setup.clone());
+            return page.flex_col().bg(style.colors.pane).child(Toolbar::new(ASSISTANT.name).bare()).child(setup);
         }
         let composer = match &self.composer {
             Some(composer) => composer.clone(),
@@ -465,26 +511,33 @@ impl Render for Assistant {
             }
         });
 
+        let working = self.open.as_ref().and_then(|open| open.read(cx).id);
+
         // Before anything was said the field is in the middle. It glides down with the first words.
         let is_new = self.open.is_none();
         let rise = transition("rise", if is_new { 1.0_f32 } else { 0. }, smooth(), window, cx);
         let calm = transition("calm", if is_new { 1.0_f32 } else { 0. }, quick(), window, cx);
-        let header = div()
-            .flex()
-            .items_center()
-            .flex_none()
-            .gap(px(8.))
-            .h(px(56.))
-            .px(px(12.))
-            .child(
-                Button::icon_only("list", Icon::Panel, if self.shows_list { "Hide the list" } else { "Show the list" })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.shows_list = !this.shows_list;
-                        cx.notify();
-                    })),
-            )
-            .child(div().flex_1().min_w_0().truncate().text_strong(&style).children(title))
-            .children(self.model_menu(cx));
+        let mut toolbar = Toolbar::new(title.unwrap_or_default()).bare();
+        if self.only.is_none() {
+            let list = if self.shows_list { "Hide the list" } else { "Show the list" };
+            let toggle = Button::icon_only("list", Icon::Panel, list).on_click(cx.listener(|this, _, _, cx| {
+                this.shows_list = !this.shows_list;
+                cx.notify();
+            }));
+            toolbar = toolbar.lead(div().ml(px(-8.)).occlude().child(toggle));
+        }
+        if self.shows_list {
+            toolbar = toolbar.inner();
+        }
+        if let Some(models) = self.model_menu(cx) {
+            toolbar = toolbar.right(models);
+        }
+        if let Some(id) = working.filter(|_| self.only.is_none()) {
+            toolbar = toolbar.right(
+                Button::icon_only("apart", Icon::Apart, "Open in its own window")
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_apart(id, cx))),
+            );
+        }
         let middle = match &self.open {
             Some(open) => div().size_full().child(open.clone()).into_any_element(),
             None => self.greeting(cx).into_any_element(),
@@ -510,7 +563,7 @@ impl Render for Assistant {
                         .child(shine(glow::violet(), px(420.), 0.12)),
                 )
             })
-            .child(header)
+            .child(toolbar)
             // Words that scroll away end at a line that fades out to both sides, not in the middle of nowhere.
             .child(div().flex().flex_none().h(px(1.)).px(px(28.)).opacity(1. - calm).children([90., 270.].map(|to| {
                 div().flex_1().h_full().bg(linear_gradient(
@@ -530,8 +583,39 @@ impl Render for Assistant {
                     .overflow_hidden()
                     .when(calm > 0., |this| this.child(div().opacity(calm).child(self.ideas(cx)))),
             );
-        let Some(mind) = &self.mind else { return page.child(self.list(window, cx)).child(talk) };
-        let mind = div().flex_1().min_w_0().h_full().pt(px(20.)).child(mind.clone());
-        page.child(self.list(window, cx)).child(mind)
+        let list = self.only.is_none().then(|| self.list(window, cx));
+        let toolbar_of_mind = Toolbar::new("Behind the scenes");
+        let main = match &self.mind {
+            Some(mind) => div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(if self.shows_list { toolbar_of_mind.inner() } else { toolbar_of_mind })
+                .child(div().flex_1().min_h_0().child(mind.clone())),
+            None => talk,
+        };
+        page.bg(style.colors.pane).children(list).child(main)
+    }
+}
+
+/// The key of the window that shows only this conversation.
+pub(crate) fn window_of(conversation: Uuid) -> SharedString {
+    format!("{}:{conversation}", ASSISTANT.id).into()
+}
+
+fn open_apart(conversation: Uuid, title: SharedString, cx: &mut App) {
+    let title = if title.is_empty() { ASSISTANT.name.into() } else { title };
+    open_window(
+        OwnWindow::new(window_of(conversation), title, 680., 760.),
+        move |window, cx| Assistant::shown(Some(conversation), window, cx),
+        cx,
+    );
+}
+
+pub fn reopen(conversation: &str, cx: &mut App) {
+    if let Ok(conversation) = conversation.parse() {
+        open_apart(conversation, "".into(), cx);
     }
 }

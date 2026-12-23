@@ -1,8 +1,8 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, FontWeight, Hsla, MouseButton, Pixels, Role, SharedString, Size, TitlebarOptions, Window,
+    AnyElement, App, FontWeight, Hsla, MouseButton, Pixels, Role, SharedString, Size, TitlebarOptions, Window,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, div, point, px, rgb,
-    size,
+
 };
 
 use crate::{ActiveStyle, Platform, Style, StyledText};
@@ -39,15 +39,29 @@ pub fn remove_system_shadow(window: &Window) {
     let _ = window;
 }
 
+/// Lets a program that runs already bring its window to the front, which Windows allows only to the one in use.
+pub fn let_others_come_to_front() {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+        // SAFETY: it takes a number and touches no memory of ours.
+        #[allow(unsafe_code)]
+        let done = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        if let Err(error) = done {
+            tracing::warn!(%error, "the running app may stay in the background");
+        }
+    }
+}
+
 /// How every window of the app opens: with room for our own title bar.
-pub fn app_window_options(title: &str, app_id: &str, wanted: Size<Pixels>, cx: &App) -> WindowOptions {
+pub fn app_window_options(title: SharedString, app_id: &str, bounds: WindowBounds, least: Size<Pixels>) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, wanted, cx))),
-        window_min_size: Some(size(px(860.), px(620.))),
+        window_bounds: Some(bounds),
+        window_min_size: Some(least),
         titlebar: Some(TitlebarOptions {
-            title: Some(SharedString::from(title.to_owned())),
+            title: Some(title),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(14.), px(13.))),
+            traffic_light_position: Some(point(px(14.), px(15.))),
         }),
         app_owns_titlebar_drag: true,
         app_id: Some(app_id.to_owned()),
@@ -166,12 +180,22 @@ impl Control {
     }
 }
 
-fn window_buttons(style: &Style, window: &Window) -> impl IntoElement {
+pub(crate) fn window_buttons(style: &Style, window: &Window) -> impl IntoElement + use<> {
     let middle = if window.is_maximized() { Control::Restore } else { Control::Maximize };
+    controls(&[Control::Minimize, middle, Control::Close], style, window)
+}
+
+/// The only button that a dialog has.
+pub(crate) fn close_button(style: &Style, window: &Window) -> impl IntoElement + use<> {
+    controls(&[Control::Close], style, window)
+}
+
+fn controls(controls: &[Control], style: &Style, window: &Window) -> impl IntoElement + use<> {
     let fluent = style.platform == Platform::Windows;
     let active = window.is_window_active();
-    div().flex().flex_none().h_full().when(!fluent, |this| this.items_center().gap(px(10.)).pr(px(12.))).children(
-        [Control::Minimize, middle, Control::Close].map(|control| {
+    // Above the area that moves the window, which would answer for them otherwise.
+    div().relative().occlude().flex().flex_none().h_full().when(!fluent, |this| this.items_center().gap(px(10.)).pr(px(12.))).children(
+        controls.iter().map(|&control| {
             let button = div()
                 .id(control.name())
                 .role(Role::Button)
@@ -191,7 +215,7 @@ fn window_buttons(style: &Style, window: &Window) -> impl IntoElement {
             } else {
                 round_button(button, control, color, style)
             }
-        }),
+        }).collect::<Vec<_>>(),
     )
 }
 

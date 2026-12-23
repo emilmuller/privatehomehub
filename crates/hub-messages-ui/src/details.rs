@@ -3,7 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, FontWeight, Window, div, px};
 use hub_client::messenger::{Address, ChatKind, ChatView, Content, MemberRole, Wish};
-use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, Sure, glass, menu};
+use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, Sure, menu};
 use uuid::Uuid;
 
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
     start::{AddPeople, Describe, SafetyNumber, ai_switch},
 };
 
-pub const WIDTH: f32 = 300.;
+pub const WIDTH: f32 = 288.;
 
 pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement {
     let style = cx.style();
@@ -77,19 +77,14 @@ pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement 
             .icon(Icon::Edit)
             .on_click(move |_, window, cx| Describe::ask(id, title.clone(), emoji.clone(), window, cx))
     };
-    let radius = style.metrics.card_radius;
     div()
-        .relative()
-        .w(px(WIDTH - 12.))
-        .h_full()
-        .rounded(radius)
-        .child(glass(radius))
-        .child(
-            div()
                 .id("details")
-                .relative()
-                .size_full()
+                .w(px(WIDTH))
+                .h_full()
                 .overflow_y_scroll()
+                .bg(c.side)
+                .border_l_1()
+                .border_color(c.divider)
                 .p(px(18.))
                 .flex()
                 .flex_col()
@@ -101,7 +96,7 @@ pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement 
                         .items_center()
                         .pt(px(10.))
                         .gap(px(12.))
-                        .child(face(chat, px(88.), cx))
+                        .child(face(chat, px(72.), cx))
                         .child(div().text_subtitle(&style).text_center().child(chat.title.clone()))
                         .when(is_group && can_change, |this| this.child(describe)),
                 )
@@ -144,8 +139,7 @@ pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement 
                             Sure::ask("Leave this chat?", words, "Leave", "Stay", leave, window, cx);
                         },
                     )))
-                }),
-        )
+                })
         .into_any_element()
 }
 

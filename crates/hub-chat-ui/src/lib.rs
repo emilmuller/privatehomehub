@@ -24,20 +24,31 @@ mod transcript;
 
 use gpui_kit::App;
 use gpui_kit::prelude::*;
-use hub_app::{Section, go_to, keep};
+use hub_app::{Section, go_to_and};
 use hub_ui::Icon;
 
-/// Stays open while people go to other places in the app, so that nothing is loaded twice.
+use page::Assistant;
+
+/// Stays as it is while people go to other places in the app, so that nothing is loaded twice.
 pub const ASSISTANT: Section =
-    Section::new("assistant", "Assistant", Icon::Sparkle, |_, cx| keep(cx, page::Assistant::new).into())
+    Section::new("assistant", "Assistant", Icon::Sparkle, |window, cx| Assistant::of(window, cx).into())
         .starts(|cx| {
             hands::start(cx);
-            news::start(cx);
+            // It hears of news for as long as somebody is signed in, whatever windows are open.
+            Assistant::listening(cx);
         })
-        .glance(|window, cx| cx.new(|cx| glance::Glance::new(window, cx)).into());
+        .glance(|window, cx| cx.new(|cx| glance::Glance::new(window, cx)).into())
+        .reopens(page::reopen)
+        .finds(list::find_everywhere)
+        .creates("New conversation", |window, cx| {
+            Assistant::of(window, cx).update(cx, |assistant, cx| assistant.start_new(window, cx));
+        });
 
 /// Asks the AI in a new conversation, from anywhere in the app, and shows it.
 pub fn ask(words: String, cx: &mut App) {
-    keep(cx, page::Assistant::new).update(cx, |assistant, cx| assistant.ask(words, cx));
-    go_to(ASSISTANT.id, cx);
+    go_to_and(
+        ASSISTANT.id,
+        move |window, cx| Assistant::of(window, cx).update(cx, |assistant, cx| assistant.ask(words, cx)),
+        cx,
+    );
 }

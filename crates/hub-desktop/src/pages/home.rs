@@ -5,7 +5,7 @@ use gpui_kit::{
 use hub_app::{Account, HomeLocation, Loaded, Section, go_to, go_to_screen};
 use hub_client::protocol::{PersonSummary, Role};
 use hub_screens_ui::Screens;
-use hub_ui::{ActiveStyle, Icon, StyledText, Tile, motion::Rise, nav_width, outlook};
+use hub_ui::{ActiveStyle, Icon, StyledText, Tile, Toolbar, motion::Rise, outlook, page_width};
 use jiff::ZonedDateTime;
 
 use super::people::{PEOPLE, TOPICS};
@@ -15,8 +15,8 @@ pub const HOME: Section =
     Section::new("home", "Home", Icon::Home, |window, cx| cx.new(|cx| Home::new(window, cx)).into());
 
 /// Between the tiles and the edges.
-const EDGE: Pixels = px(32.);
-const GAP: Pixels = px(16.);
+const EDGE: Pixels = px(28.);
+const GAP: Pixels = px(12.);
 /// What a tile needs to say something.
 const TILE: Pixels = px(200.);
 
@@ -156,8 +156,8 @@ fn tile_name(icon: Icon, name: impl Into<SharedString>, cx: &App) -> impl IntoEl
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tiles: Vec<_> = self.glances.iter().enumerate().map(|(i, glance)| self.tile(i, glance, cx)).collect();
-        let width = window.viewport_size().width - nav_width(window, cx) - EDGE * 2.;
-        div().id("home").size_full().overflow_y_scroll().child(
+        let width = page_width(window, cx) - EDGE * 2.;
+        let body = div().id("home").flex_1().min_h_0().w_full().overflow_y_scroll().child(
             div()
                 .flex()
                 .flex_col()
@@ -165,10 +165,12 @@ impl Render for Home {
                 .min_h_full()
                 .gap(px(40.))
                 .px(EDGE)
-                .pt(px(24.))
-                .pb(px(32.))
+                .pt(px(14.))
+                .pb(EDGE)
                 .child(div().flex().flex_col().gap(px(22.)).child(self.greeting(cx)).children(self.notes(window, cx)))
                 .child(rows(tiles, width)),
-        )
+        );
+        // The sky goes on behind the title bar.
+        div().size_full().flex().flex_col().child(Toolbar::new("").bare()).child(body)
     }
 }

@@ -1,22 +1,23 @@
 //! The files of the family and one's own: folders to click through, drag things into, and share.
 
-use std::{ops::Range, sync::Arc, time::Duration};
+use std::{ops::Range, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnimationExt, AnyElement, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable, KeyDownEvent,
+    Anchor, AnimationExt, AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, SpringAnimation, SpringConfig, Task,
     UniformListScrollHandle, Window, div, px, uniform_list,
 };
-use hub_app::{Account, Loaded, Section, failure, go_to, on_change, online, open, words};
+use hub_app::{Account, Hit, Loaded, Section, failure, go_to, go_to_and, keep_in, on_change, online, open, words};
 use hub_client::{
     Error, Session,
     protocol::{ChangeFile, Destination, File, FileKind, NewFolder, Space, WallPhoto},
 };
 use hub_ui::{
-    ActiveStyle, Button, Field, Icon, Kind, Notice, Picked, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
-    menu, menu_at, nav_width, open_dialog, progress_ring,
+    ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Picked, StyledText, Tone, Toolbar, close_dialog,
+    dialog_buttons, menu, open_dialog, open_menu, page_width, progress_ring, screen, side, side_item, side_title,
+    side_width, status_bar,
 };
 use uuid::Uuid;
 
@@ -32,15 +33,22 @@ use crate::{
 };
 
 pub const FILES: Section =
-    Section::new("files", "Files", Icon::Folder, |window, cx| cx.new(|cx| FilesPage::new(window, cx)).into());
+    Section::new("files", "Files", Icon::Folder, |window, cx| {
+        let page = keep_in(window, cx, FilesPage::new);
+        window.focus(&page.read(cx).focus.clone(), cx);
+        page.into()
+    })
+    .finds(find_everywhere);
 
-const TABS: &[&str] = &["For everyone", "Only me", "Trash"];
-const EDGE: f32 = 36.;
-const GAP: f32 = 14.;
+const EDGE: f32 = 16.;
+const GAP: f32 = 8.;
 /// A card is at least this wide.
-const CARD: f32 = 176.;
-const CARD_HEIGHT: f32 = 188.;
-const PICTURE: f32 = 124.;
+const CARD: f32 = 140.;
+const CARD_HEIGHT: f32 = 156.;
+const PICTURE: f32 = 100.;
+const LINE: f32 = 30.;
+/// The columns of the list after the name: when it came, and how large it is.
+const COLUMNS: [f32; 2] = [150., 90.];
 const LIFT: SpringConfig = SpringConfig::new(420., 34., 1.);
 
 #[derive(Clone, PartialEq)]
@@ -83,8 +91,10 @@ struct FilesPage {
     outdated: bool,
     arrived: Rise,
     waiting: Rise,
-    /// What a right click was on, and where.
-    asked: Option<(Vec<File>, Point<Pixels>)>,
+    /// Lines with everything there is to know, instead of pictures.
+    as_list: bool,
+    /// How many are next to each other, for the arrow keys.
+    columns: usize,
     chosen: Chosen,
     /// On its way to be opened by another program.
     opening: Option<Uuid>,
@@ -118,7 +128,8 @@ impl FilesPage {
             outdated: false,
             arrived: Rise::now(260),
             waiting: Rise::now(1200),
-            asked: None,
+            as_list: false,
+            columns: 1,
             chosen: Chosen::default(),
             opening: None,
             viewer: None,
@@ -194,7 +205,6 @@ impl FilesPage {
         self.showing = to;
         self.shown = Loaded::Loading;
         self.trouble = None;
-        self.asked = None;
         self.chosen.clear();
         self.arrived = Rise::now(260);
         self.waiting = Rise::now(1200);
@@ -242,7 +252,6 @@ impl FilesPage {
             return;
         }
         match event.keystroke.key.as_str() {
-            "escape" | "backspace" if self.asked.is_some() => self.asked = None,
             "escape" if !self.chosen.is_empty() => self.chosen.clear(),
             "escape" => self.up(window, cx),
             "a" if event.keystroke.modifiers.secondary(cx) && self.focus.is_focused(window) => {
@@ -253,6 +262,25 @@ impl FilesPage {
                 self.act(deed, &self.all_chosen(), window, cx);
             }
             "backspace" if self.focus.is_focused(window) => self.up(window, cx),
+            "enter" if self.focus.is_focused(window) => {
+                if let [file] = self.all_chosen().as_slice() {
+                    self.click(file, window, cx);
+                }
+            }
+            "f2" => {
+                if let [file] = self.all_chosen().as_slice() {
+                    self.rename(file, window, cx);
+                }
+            }
+            key @ ("left" | "right" | "up" | "down") if self.focus.is_focused(window) => {
+                let by = match key {
+                    "left" => -1,
+                    "right" => 1,
+                    "up" => -(self.columns as isize),
+                    _ => self.columns as isize,
+                };
+                self.step(by, cx);
+            }
             _ => return,
         }
         cx.stop_propagation();
@@ -274,6 +302,31 @@ impl FilesPage {
             (_, FileKind::Photo) if file.has_preview => self.look_at(file.id, window, cx),
             _ if open::is_program(&file.name) => self.save(file, cx),
             _ => self.open(file, cx),
+        }
+    }
+
+    /// Chooses the one that is this far from the last one.
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let Some(shown) = self.shown.ready().filter(|shown| !shown.files.is_empty()) else { return };
+        let now = self.chosen.last().and_then(|last| shown.files.iter().position(|file| file.id == last));
+        let next = now.map_or(0, |now| now.saturating_add_signed(by).min(shown.files.len() - 1));
+        self.chosen.only(shown.files[next].id);
+        let place = next + usize::from(shown.photos.is_some() && !self.as_list);
+        self.scroll.scroll_to_item(place / self.columns, gpui_kit::ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
+    /// One click chooses, two open, as people are used to from the files on their computer.
+    fn press(&mut self, index: usize, file: &File, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = event.modifiers();
+        window.focus(&self.focus, cx);
+        if event.click_count() == 2 {
+            self.click(file, window, cx);
+        } else if keys.secondary(cx) || keys.shift {
+            self.choose(index, keys.shift, cx);
+        } else {
+            self.chosen.only(file.id);
+            cx.notify();
         }
     }
 
@@ -394,21 +447,21 @@ impl FilesPage {
 
     fn rename(&mut self, file: &File, window: &mut Window, cx: &mut Context<Self>) {
         let (page, id) = (cx.entity().downgrade(), file.id);
-        let form = cx.new(|cx| {
+        let now = file.name.clone();
+        let form = move |window: &mut Window, cx: &mut Context<NameForm>| {
             NameForm::new("Name", "Rename", window, cx, move |name, window, cx| {
                 close_dialog(window, cx);
                 let change = ChangeFile { name: Some(name), ..Default::default() };
                 let _ = page.update(cx, |page, cx| page.change(id, change, cx));
             })
-            .starting_with(&file.name, window, cx)
-        });
-        let focus = form.focus_handle(cx);
-        open_dialog("Another name", px(440.), form, Some(focus), window, cx);
+            .starting_with(&now, window, cx)
+        };
+        pick::ask_name("Another name", form, window, cx);
     }
 
     fn make_folder(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         let page = cx.entity().downgrade();
-        let form = cx.new(|cx| {
+        let form = move |window: &mut Window, cx: &mut Context<NameForm>| {
             NameForm::new("Name", "Create", window, cx, move |name, window, cx| {
                 close_dialog(window, cx);
                 let folder = NewFolder { space: target.space, parent: target.folder, name };
@@ -417,9 +470,8 @@ impl FilesPage {
                     page.call(cx, async move { session.create_folder(&folder).await.map(drop) });
                 });
             })
-        });
-        let focus = form.focus_handle(cx);
-        open_dialog("New folder", px(440.), form, Some(focus), window, cx);
+        };
+        pick::ask_name("New folder", form, window, cx);
     }
 
     fn erase(&mut self, files: &[File], window: &mut Window, cx: &mut Context<Self>) {
@@ -428,8 +480,7 @@ impl FilesPage {
             files => format!("Delete {} for good?", things(files.len() as u64)),
         };
         let (page, files) = (cx.entity().downgrade(), files.to_vec());
-        let sure = cx.new(|_| Sure { page, files });
-        open_dialog(title, px(460.), sure, None, window, cx);
+        open_dialog(title, px(440.), |_, cx| cx.new(|_| Sure { page, files }), window, cx);
     }
 
     fn deeds(&self, files: &[File]) -> Vec<Deed> {
@@ -441,6 +492,7 @@ impl FilesPage {
         let open = match file.kind {
             FileKind::Folder => vec![Deed::Open],
             _ if open::is_program(&file.name) => vec![Deed::Save],
+            FileKind::Photo => vec![Deed::Open, Deed::Apart, Deed::Save],
             _ => vec![Deed::Open, Deed::Save],
         };
         open.into_iter().chain([Deed::Rename, share, Deed::Trash]).collect()
@@ -451,8 +503,12 @@ impl FilesPage {
             (Deed::Open, [file]) => self.click(file, window, cx),
             (Deed::Save, [file]) => self.save(file, cx),
             (Deed::Rename, [file]) => self.rename(file, window, cx),
+            (Deed::Apart, [file]) => {
+                let id = file.id.to_string();
+                cx.defer(move |cx| crate::viewer::reopen(&id, cx));
+            }
             // These are only offered for one.
-            (Deed::Open | Deed::Save | Deed::Rename, _) => {}
+            (Deed::Open | Deed::Apart | Deed::Save | Deed::Rename, _) => {}
             (Deed::Share, _) => self.move_to(files, Space::Household, None, cx),
             (Deed::Hide, _) => self.move_to(files, Space::Private, None, cx),
             (Deed::Trash, _) => self.call_each(files, cx, |session, id| async move { session.move_to_trash(id).await }),
@@ -483,79 +539,111 @@ impl FilesPage {
             this.chosen.clear();
             cx.notify();
         });
-        bar(files.len(), |_, _| buttons, none, window, cx)
+        // One that was only clicked is no reason to put something in the way.
+        bar(if files.len() > 1 { files.len() } else { 0 }, |_, _| buttons, none, window, cx)
     }
 
-    fn header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let tab = match &self.showing {
-            Showing::Folder(Space::Household, _) | Showing::Found(_) => 0,
-            Showing::Folder(Space::Private, _) => 1,
-            Showing::Trash => 2,
+    /// The places to go. Things can be dropped on them.
+    fn places(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = cx.style().colors.clone();
+        let is_in = |wanted: Space| matches!(&self.showing, Showing::Folder(space, _) if *space == wanted);
+        let of = |space, id, icon, name, cx: &mut Context<Self>| {
+            let c = c.clone();
+            side_item(id, icon, name, None, is_in(space), cx)
+                .drag_over::<Dragged>(move |this, _, _, _| this.bg(c.glow).text_color(c.accent_text))
+                .on_drop(cx.listener(move |this, dragged: &Dragged, _, cx| this.put_into(dragged, space, None, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.go(Showing::Folder(space, Vec::new()), window, cx);
+                }))
         };
-        let this = cx.entity().downgrade();
-        let tabs = Segmented::new("file-tabs", TABS, tab, move |index, window, cx| {
-            let to = match index {
-                0 => Showing::Folder(Space::Household, Vec::new()),
-                1 => Showing::Folder(Space::Private, Vec::new()),
-                _ => Showing::Trash,
-            };
-            let _ = this.update(cx, |this, cx| this.go(to, window, cx));
-        });
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(20.))
-            .h(px(76.))
-            .px(px(EDGE))
-            .child(div().text_title(&style).child("Files"))
-            .child(tabs)
-            .child(div().flex_1())
-            .child(
-                div()
-                    .w(px(300.))
-                    .flex_shrink(1.)
-                    .min_w(px(140.))
-                    .child(Field::new(&self.search, "Search").bare().icon(Icon::Search)),
-            )
-            .children(self.showing.target().map(|target| {
-                let uploads = self.uploads.clone();
-                let page = cx.entity().downgrade();
-                let options = vec![
-                    Picked::from("New folder").icon(Icon::Folder),
-                    Picked::from("Files from this computer").icon(Icon::File).divided(),
-                    Picked::from("A folder with everything in it").icon(Icon::Upload),
-                ];
-                let trigger = Button::new("add", "Add").icon(Icon::Add).primary();
-                menu("add-menu", trigger, Anchor::TopRight, options, move |index, window, cx| match index {
-                    0 => {
-                        let _ = page.update(cx, |page, cx| page.make_folder(target, window, cx));
-                    }
-                    1 => pick::ask_for(uploads.clone(), target, Wanted::Files, cx),
-                    _ => pick::ask_for(uploads.clone(), target, Wanted::Folder, cx),
-                })
+        let trash = side_item("trash-place", Icon::Delete, "Trash", None, self.showing == Showing::Trash, cx)
+            .on_drop(cx.listener(|this, dragged: &Dragged, window, cx| {
+                this.act(Deed::Trash, &dragged.0.clone(), window, cx);
             }))
+            .on_click(cx.listener(|this, _, window, cx| this.go(Showing::Trash, window, cx)));
+        let content = div().size_full().flex().flex_col().child(side_title("Files", div(), window, cx)).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .px(px(8.))
+                .child(of(Space::Household, "for-everyone", Icon::People, "For everyone", cx))
+                .child(of(Space::Private, "only-me", Icon::Lock, "Only me", cx))
+                .child(trash),
+        );
+        side("file-places-list", Edge::Left, 208., content, cx)
+    }
+
+    fn toolbar(&self, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
+        let inside = matches!(&self.showing, Showing::Folder(_, path) if !path.is_empty());
+        let mut toolbar = Toolbar::new(match &self.showing {
+            Showing::Trash => "Trash".into(),
+            Showing::Found(text) => SharedString::from(format!("“{text}”")),
+            Showing::Folder(..) => "".into(),
+        });
+        if inside || matches!(self.showing, Showing::Found(_)) {
+            let up = Button::icon_only("up", Icon::Named("arrow-up"), "Up")
+                .on_click(cx.listener(|this, _, window, cx| this.up(window, cx)));
+            toolbar = toolbar.lead(div().ml(px(-8.)).occlude().child(up));
+        }
+        if let Some(trail) = self.trail(cx) {
+            toolbar = toolbar.left(trail);
+        }
+        let (icon, name) = match self.as_list {
+            true => (Icon::Named("layout-grid"), "Show pictures"),
+            false => (Icon::Named("list"), "Show a list"),
+        };
+        let look = Button::icon_only("look", icon, name).on_click(cx.listener(|this, _, _, cx| {
+            this.as_list = !this.as_list;
+            this.scroll = UniformListScrollHandle::new();
+            cx.notify();
+        }));
+        let width = (room - px(520.)).clamp(px(120.), px(260.));
+        let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
+        toolbar = toolbar.inner().right(look).right(div().w(width).px(px(4.)).child(search));
+        let Some(target) = self.showing.target() else { return toolbar };
+        let uploads = self.uploads.clone();
+        let page = cx.entity().downgrade();
+        let options = vec![
+            Picked::from("New folder").icon(Icon::Folder),
+            Picked::from("Files from this computer").icon(Icon::File).divided(),
+            Picked::from("A folder with everything in it").icon(Icon::Upload),
+        ];
+        let trigger = Button::new("add", "Add").icon(Icon::Add).primary();
+        let add = menu("add-menu", trigger, Anchor::TopRight, options, move |index, window, cx| match index {
+            0 => {
+                let _ = page.update(cx, |page, cx| page.make_folder(target, window, cx));
+            }
+            1 => pick::ask_for(uploads.clone(), target, Wanted::Files, cx),
+            _ => pick::ask_for(uploads.clone(), target, Wanted::Folder, cx),
+        });
+        toolbar.right(div().pr(px(4.)).child(add))
+    }
+
+    /// How much there is, and how much of it is chosen.
+    fn status(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let files = self.shown.ready().map_or(&[][..], |shown| &shown.files);
+        let size = |files: &mut dyn Iterator<Item = &File>| words::size(files.map(|file| file.size).sum::<u64>() as i64);
+        let chosen = (!self.chosen.is_empty()).then(|| {
+            let bytes = size(&mut files.iter().filter(|file| self.chosen.contains(&file.id)));
+            format!("{} chosen, {bytes}", self.chosen.len())
+        });
+        let words = match self.showing {
+            Showing::Trash => Some("Things stay here for 30 days. Until then you can put them back."),
+            _ => None,
+        };
+        status_bar(cx)
+            .child(things(files.len() as u64))
+            .children(chosen)
+            .child(div().flex_1())
+            .children(words)
     }
 
     /// Where we are, as a way back. Things can be dropped on every step of it.
     fn trail(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let style = cx.style();
-        let row = div().flex().flex_none().items_center().gap(px(4.)).h(px(44.)).px(px(EDGE - 10.)).pb(px(10.));
-        let quiet = |text: SharedString| div().px(px(10.)).text_caption(&style).child(text);
-        let (space, path) = match &self.showing {
-            Showing::Trash => {
-                let words = "Things stay here for 30 days. Until then you can put them back.";
-                return Some(row.child(quiet(words.into())).into_any_element());
-            }
-            Showing::Found(text) => {
-                let count = self.shown.ready()?.files.len();
-                let text = format!("{} for “{text}”", things(count as u64));
-                return Some(row.child(quiet(text.into())).into_any_element());
-            }
-            Showing::Folder(_, path) if path.is_empty() => return None,
-            Showing::Folder(space, path) => (*space, path),
-        };
+        let Showing::Folder(space, path) = &self.showing else { return None };
+        let space = *space;
         let first = if space == Space::Household { "For everyone" } else { "Only me" };
         let mut steps = vec![(None, SharedString::from(first))];
         steps.extend(path.iter().map(|(id, name)| (Some(*id), name.clone())));
@@ -564,15 +652,15 @@ impl FilesPage {
             let c = style.colors.clone();
             let step = div()
                 .id(("step", depth))
-                .px(px(10.))
-                .h(px(32.))
+                .px(px(7.))
+                .h(px(28.))
                 .flex()
                 .items_center()
-                .rounded(px(10.))
+                .rounded(style.metrics.control_radius)
                 .text_body(&style)
                 .child(name);
             let step = if depth == last {
-                step.text_strong(&style)
+                step.text_subtitle(&style)
             } else {
                 step.role(Role::Link)
                     .cursor_pointer()
@@ -589,7 +677,8 @@ impl FilesPage {
                 .then(|| Icon::ChevronRight.size(px(14.)).text_color(style.colors.text_tertiary).into_any_element());
             [Some(step.into_any_element()), arrow].into_iter().flatten()
         });
-        Some(row.children(steps.collect::<Vec<_>>()).into_any_element())
+        let row = div().flex().items_center().gap(px(1.)).ml(px(-8.)).children(steps.collect::<Vec<_>>());
+        Some(row.into_any_element())
     }
 
     fn card(&self, index: usize, file: &File, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -601,14 +690,13 @@ impl FilesPage {
         let is_hovered = *hovered.read(cx);
         let picture = as_photo(file)
             .filter(|_| file.has_preview)
-            .map(|it| photo(&it, false, px(11.), 1., &self.pictures, window, cx));
+            .map(|it| photo(&it, false, px(5.), 1., &self.pictures, window, cx));
         let (name, inside) = (file.name.clone(), file.inside.unwrap_or_default());
         let text = match file.kind {
             FileKind::Folder => things(inside),
             _ => format!("{}, {}", words::size(file.size as i64), words::ago(file.trashed_at.unwrap_or(file.added_at))),
         };
-        let asked = self.asked.as_ref().is_some_and(|(asked, _)| asked.iter().any(|file| file.id == id));
-        let (chosen, choosing) = (self.chosen.contains(&id), !self.chosen.is_empty());
+        let (chosen, choosing) = (self.chosen.contains(&id), self.chosen.len() > 1);
         let for_click = file.clone();
         let for_menu = file.clone();
         let for_button = file.clone();
@@ -616,13 +704,14 @@ impl FilesPage {
         let space = file.space;
         let glow = c.clone();
 
-        card(&style)
+        card()
             .id(id)
             .role(Role::Button)
             .aria_label(file.name.clone())
-            .when(!trash, |this| this.cursor_pointer())
-            .when(asked || chosen, |this| this.bg(c.glow).border_color(c.glow_border))
-            .hover(|this| this.bg(c.control_hover))
+            .map(|this| match chosen {
+                true => this.bg(c.accent.opacity(0.14)).border_color(c.accent.opacity(0.45)),
+                false => this.hover(|this| this.bg(c.subtle_hover)),
+            })
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |hovered, cx| {
                     *hovered = *over;
@@ -630,18 +719,13 @@ impl FilesPage {
                 })
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                let keys = event.modifiers();
-                if choosing || keys.secondary(cx) || keys.shift {
-                    this.choose(index, keys.shift, cx);
-                } else {
-                    this.click(&for_click, window, cx);
-                }
+                this.press(index, &for_click, event, window, cx);
             }))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.asked = Some((this.meant(&for_menu), event.position));
-                    cx.notify();
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_menu(&for_menu, event.position, window, cx);
                 }),
             )
             .when(!trash, |this| {
@@ -687,8 +771,8 @@ impl FilesPage {
                 div()
                     .flex()
                     .items_center()
-                    .h(px(CARD_HEIGHT - PICTURE - 14.))
-                    .pl(px(8.))
+                    .h(px(CARD_HEIGHT - PICTURE - 10.))
+                    .pl(px(5.))
                     .child(
                         div()
                             .flex_1()
@@ -700,12 +784,11 @@ impl FilesPage {
                         div().p(px(8.)).child(progress_ring("opening", px(16.), cx)).into_any_element()
                     } else {
                         div()
-                            .opacity(if is_hovered || asked { 1. } else { 0. })
+                            .opacity(if is_hovered { 1. } else { 0. })
                             .child(Button::icon_only((ElementId::from(id), "more"), Icon::More, "More").on_click(
-                                cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                cx.listener(move |this, event: &ClickEvent, window, cx| {
                                     cx.stop_propagation();
-                                    this.asked = Some((this.meant(&for_button), event.position()));
-                                    cx.notify();
+                                    this.open_menu(&for_button, event.position(), window, cx);
                                 }),
                             ))
                             .into_any_element()
@@ -725,6 +808,119 @@ impl FilesPage {
             .into_any_element()
     }
 
+    fn open_menu(&mut self, file: &File, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.chosen.contains(&file.id) {
+            self.chosen.only(file.id);
+        }
+        let files = self.all_chosen();
+        let deeds = self.deeds(&files);
+        let options: Vec<Picked> = deeds.iter().map(|deed| deed.picked()).collect();
+        let page = cx.weak_entity();
+        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+            let _ = page.update(cx, |page, cx| page.act(deeds[index], &files, window, cx));
+        };
+        open_menu(at, options, pick, window, cx);
+        cx.notify();
+    }
+
+    /// One file as a line.
+    fn line(&self, index: usize, file: &File, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = style.colors.clone();
+        let (id, space) = (file.id, file.space);
+        let is_folder = file.kind == FileKind::Folder;
+        let trash = self.showing == Showing::Trash;
+        let chosen = self.chosen.contains(&id);
+        let (for_click, for_menu, glow) = (file.clone(), file.clone(), c.clone());
+        let picture = as_photo(file).filter(|_| file.has_preview).map(|it| {
+            div().relative().size(px(20.)).child(photo(&it, false, px(3.), 1., &self.pictures, window, cx))
+        });
+        let icon = match file.kind {
+            FileKind::Folder => Icon::Folder,
+            FileKind::Photo => Icon::Photos,
+            FileKind::Video => Icon::Video,
+            FileKind::File => Icon::File,
+        };
+        let size = match file.kind {
+            FileKind::Folder => things(file.inside.unwrap_or_default()),
+            _ => words::size(file.size as i64).to_string(),
+        };
+        let quiet = |words: SharedString, width: f32| {
+            div().flex_none().w(px(width)).truncate().text_caption(&style).child(words)
+        };
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(file.name.clone())
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .h(px(LINE))
+            .mx(px(EDGE - 8.))
+            .px(px(8.))
+            .rounded(px(4.))
+            .map(|this| match chosen {
+                true => this.bg(c.accent.opacity(0.14)),
+                false => this.hover(|this| this.bg(c.subtle_hover)),
+            })
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.press(index, &for_click, event, window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_menu(&for_menu, event.position, window, cx);
+                }),
+            )
+            .when(!trash, |this| {
+                this.on_drag(Dragged(self.meant(file).into()), |dragged, grabbed, _, cx| {
+                    cx.new(|_| Carried { files: dragged.0.clone(), grabbed })
+                })
+            })
+            .when(is_folder && !trash, |this| {
+                this.can_drop(move |dragged, _, _| {
+                    dragged.downcast_ref::<Dragged>().is_some_and(|it| it.0.iter().all(|file| file.id != id))
+                })
+                .drag_over::<Dragged>(move |this, _, _, _| this.bg(glow.glow))
+                .on_drop(cx.listener(move |this, dragged: &Dragged, _, cx| {
+                    this.put_into(dragged, space, Some(id), cx);
+                }))
+            })
+            .child(div().flex().flex_none().justify_center().w(px(20.)).map(|this| match (picture, self.opening) {
+                (_, Some(opening)) if opening == id => this.child(progress_ring("opening", px(14.), cx)),
+                (Some(picture), _) => this.child(picture),
+                _ => {
+                    let color = if is_folder { c.accent_text } else { c.text_secondary };
+                    this.child(icon.size(px(16.)).text_color(color))
+                }
+            }))
+            .child(div().flex_1().min_w_0().truncate().text_body(&style).child(file.name.clone()))
+            .child(quiet(words::ago(file.trashed_at.unwrap_or(file.added_at)).into(), COLUMNS[0]))
+            .child(quiet(size.into(), COLUMNS[1]))
+            .into_any_element()
+    }
+
+    /// What the columns of the list are.
+    fn names_of_columns(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let when = if self.showing == Showing::Trash { "Deleted" } else { "Added" };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(10.))
+            .h(px(28.))
+            .px(px(EDGE))
+            .border_b_1()
+            .border_color(style.colors.divider)
+            .text_caption(&style)
+            .text_color(style.colors.text_tertiary)
+            .child(div().flex_1().pl(px(30.)).child("Name"))
+            .child(div().flex_none().w(px(COLUMNS[0])).child(when))
+            .child(div().flex_none().w(px(COLUMNS[1])).child("Size"))
+    }
+
     fn choose(&mut self, index: usize, range: bool, cx: &mut Context<Self>) {
         let Some(shown) = self.shown.ready() else { return };
         self.chosen.choose(index, range, shown.files.iter().map(|file| file.id));
@@ -733,17 +929,17 @@ impl FilesPage {
 
     /// Stands for all photos, which have a place of their own.
     fn photos_card(&self, photos: &Photos, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        const TILTED: [(f32, f32, f32); 3] = [(-30., 9., 0.78), (30., 9., 0.78), (0., 0., 1.)];
+        const TILTED: [(f32, f32, f32); 3] = [(-26., 8., 0.78), (26., 8., 0.78), (0., 0., 1.)];
         let style = cx.style();
         let c = style.colors.clone();
         let prints = photos.newest.iter().rev().zip(TILTED.iter().skip(3 - photos.newest.len()));
         let prints = prints.map(|(it, (aside, down, size))| {
-            let (width, height) = (92. * size, 84. * size);
+            let (width, height) = (76. * size, 70. * size);
             div()
                 .absolute()
                 .left(gpui_kit::relative(0.5))
                 .ml(px(aside - width / 2.))
-                .top(px(18. + down))
+                .top(px(14. + down))
                 .w(px(width))
                 .h(px(height))
                 .rounded(px(10.))
@@ -753,21 +949,24 @@ impl FilesPage {
                 .child(photo(it, false, px(7.), 1., &self.pictures, window, cx))
         });
         let prints: Vec<_> = prints.collect();
-        card(&style)
+        card()
             .id("all-photos")
             .role(Role::Link)
             .aria_label("Photos")
-            .cursor_pointer()
-            .hover(|this| this.bg(c.control_hover))
-            .on_click(|_, _, cx| go_to("photos", cx))
+            .hover(|this| this.bg(c.subtle_hover))
+            .on_click(|event, _, cx| {
+                if event.click_count() == 2 {
+                    go_to("photos", cx);
+                }
+            })
             .child(div().relative().h(px(PICTURE)).children(prints))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .justify_center()
-                    .h(px(CARD_HEIGHT - PICTURE - 14.))
-                    .pl(px(8.))
+                    .h(px(CARD_HEIGHT - PICTURE - 10.))
+                    .pl(px(5.))
                     .child(div().text_strong(&style).child("Photos"))
                     .child(div().text_caption(&style).child(match photos.count {
                         1 => "1 photo".to_owned(),
@@ -834,30 +1033,46 @@ impl FilesPage {
                 return div().flex().justify_center().pt(px(110.)).opacity(shown).child(ring).into_any_element();
             }
         };
+        if self.as_list && !shown.files.is_empty() {
+            self.columns = 1;
+            let lines = cx.processor(|this: &mut Self, range: Range<usize>, window, cx| {
+                let Some(shown) = this.shown.ready().cloned() else { return Vec::new() };
+                let files = shown.files.iter().enumerate().skip(range.start).take(range.len());
+                files.map(|(index, file)| this.line(index, file, window, cx)).collect()
+            });
+            let list = uniform_list("lines", shown.files.len(), lines).track_scroll(&self.scroll).size_full();
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(self.names_of_columns(cx))
+                .child(div().flex_1().min_h_0().pt(px(4.)).child(list))
+                .into_any_element();
+        }
         let count = shown.files.len() + usize::from(shown.photos.is_some());
         if count == 0 {
             return self.nothing(cx);
         }
-        let width = (window.viewport_size().width - nav_width(window, cx)).as_f32() - 2. * EDGE;
+        let list = side_width("file-places-list", 208., cx);
+        let width = page_width(window, cx).as_f32() - list - 2. * EDGE;
         let columns = ((width + GAP) / (CARD + GAP)).floor().max(1.) as usize;
+        self.columns = columns;
         let list = cx.processor(move |this: &mut Self, rows, window, cx| this.rows(rows, columns, window, cx));
         uniform_list("files", count.div_ceil(columns), list).track_scroll(&self.scroll).size_full().into_any_element()
     }
 }
 
 /// What a card looks like, whatever is on it.
-fn card(style: &hub_ui::Style) -> gpui_kit::Div {
-    let c = &style.colors;
+fn card() -> gpui_kit::Div {
     div()
         .relative()
         .flex()
         .flex_col()
         .h(px(CARD_HEIGHT))
-        .p(px(6.))
-        .rounded(px(17.))
-        .bg(c.control)
+        .p(px(4.))
+        .rounded(px(8.))
         .border_1()
-        .border_color(c.card_border)
+        .border_color(gpui_kit::transparent_black())
 }
 
 fn path_of(showing: &Showing) -> &[(Uuid, SharedString)] {
@@ -867,7 +1082,7 @@ fn path_of(showing: &Showing) -> &[(Uuid, SharedString)] {
     }
 }
 
-fn as_photo(file: &File) -> Option<WallPhoto> {
+pub fn as_photo(file: &File) -> Option<WallPhoto> {
     matches!(file.kind, FileKind::Photo | FileKind::Video).then(|| WallPhoto {
         id: file.id,
         space: file.space,
@@ -878,6 +1093,42 @@ fn as_photo(file: &File) -> Option<WallPhoto> {
         taken_at: file.taken_at,
         glimpse: file.glimpse.clone(),
     })
+}
+
+/// For the search for everything: files, and photos by what is on them.
+fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
+    let (session, words) = (Account::session(cx), words.to_owned());
+    let answer = online(cx, async move { session.search(None, &words).await });
+    cx.spawn(async move |_| {
+        let Ok(found) = answer.await else { return Vec::new() };
+        let hits = found.files.into_iter().take(8).map(|file| {
+            let (icon, what) = match file.kind {
+                FileKind::Folder => (Icon::Folder, "Folder".to_owned()),
+                FileKind::Photo => (Icon::Photos, words::ago(file.taken_at).to_string()),
+                FileKind::Video => (Icon::Video, words::ago(file.taken_at).to_string()),
+                FileKind::File => (Icon::File, words::size(file.size as i64).to_string()),
+            };
+            Hit { icon, color: None, title: file.name.clone().into(), note: what.into(), open: Rc::new(move |_, cx| show(&file, cx)) }
+        });
+        hits.collect()
+    })
+}
+
+/// Opens a file from anywhere in the app.
+fn show(file: &File, cx: &mut App) {
+    if file.kind == FileKind::Photo && file.has_preview {
+        return crate::viewer::reopen(&file.id.to_string(), cx);
+    }
+    let file = file.clone();
+    let show = move |window: &mut Window, cx: &mut App| {
+        keep_in(window, cx, FilesPage::new).update(cx, |page, cx| match file.kind {
+            FileKind::Folder => {
+                page.go(Showing::Folder(file.space, vec![(file.id, file.name.clone().into())]), window, cx);
+            }
+            _ => page.click(&file, window, cx),
+        });
+    };
+    go_to_and(FILES.id, show, cx);
 }
 
 fn things(count: u64) -> String {
@@ -923,6 +1174,7 @@ async fn fetch(session: Session, showing: Showing) -> Result<Shown, Error> {
 #[derive(Clone, Copy)]
 enum Deed {
     Open,
+    Apart,
     Save,
     Rename,
     Share,
@@ -935,12 +1187,13 @@ enum Deed {
 impl Deed {
     /// Whether it makes sense for more than one.
     fn for_many(self) -> bool {
-        !matches!(self, Self::Open | Self::Save | Self::Rename)
+        !matches!(self, Self::Open | Self::Apart | Self::Save | Self::Rename)
     }
 
     fn looks(self) -> (Icon, &'static str) {
         match self {
             Self::Open => (Icon::Eye, "Open"),
+            Self::Apart => (Icon::Apart, "Open in its own window"),
             Self::Save => (Icon::Download, "Save a copy"),
             Self::Rename => (Icon::Edit, "Rename"),
             Self::Share => (Icon::People, "Share with everyone at home"),
@@ -1027,25 +1280,6 @@ impl Render for FilesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let arrived = self.arrived.at(window, cx);
         let content = self.content(window, cx);
-        let asked = self.asked.clone().map(|(files, place)| {
-            let deeds = self.deeds(&files);
-            let options: Vec<Picked> = deeds.iter().map(|deed| deed.picked()).collect();
-            let (page, closing) = (cx.entity().downgrade(), cx.entity().downgrade());
-            menu_at(
-                place,
-                &options,
-                move |index, window, cx| {
-                    let _ = page.update(cx, |page, cx| page.act(deeds[index], &files, window, cx));
-                },
-                move |_, cx| {
-                    let _ = closing.update(cx, |page, cx| {
-                        page.asked = None;
-                        cx.notify();
-                    });
-                },
-                cx,
-            )
-        });
         let page = div()
             .id("files-page")
             .relative()
@@ -1054,25 +1288,41 @@ impl Render for FilesPage {
             .flex_col()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            .child(self.header(cx))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    // On nothing. A click on something chooses that right after.
+                    if !event.modifiers.modified() && this.chosen.len() == 1 {
+                        this.chosen.clear();
+                        cx.notify();
+                    }
+                    window.focus(&this.focus, cx);
+                }),
+            )
             .children(self.trouble.clone().map(|words| {
-                div().px(px(EDGE)).pb(px(12.)).child(Notice::new(Tone::Critical, "That did not work").text(words))
+                div().px(px(EDGE)).pt(px(12.)).child(Notice::new(Tone::Critical, "That did not work").text(words))
             }))
-            .children(self.trail(cx))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .opacity(arrived)
-                    .child(div().size_full().pt(px(4. + 14. * (1. - arrived))).child(content)),
+                    .child(div().size_full().pt(px(if self.as_list { 0. } else { 12. } + 10. * (1. - arrived))).child(content)),
             )
+            .child(self.status(cx))
             .children(self.actions(window, cx))
-            .children(asked)
             .child(self.uploads.clone())
             .children(self.viewer.clone());
-        match self.showing.target() {
+        let page = match self.showing.target() {
             Some(target) => drop_zone(page, self.uploads.clone(), Some(target), false, cx),
             None => page,
-        }
+        };
+        let room = page_width(window, cx) - px(side_width("file-places-list", 208., cx));
+        let screen = screen(self.toolbar(room, cx), page, cx);
+        div()
+            .size_full()
+            .flex()
+            .child(self.places(window, cx))
+            .child(div().flex_1().min_w_0().h_full().child(screen))
     }
 }

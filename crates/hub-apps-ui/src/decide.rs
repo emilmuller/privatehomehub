@@ -12,7 +12,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
+    ActiveStyle, Asked, Button, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
     open_dialog, switch,
 };
 
@@ -65,7 +65,7 @@ impl Decide {
             allowed.areas.insert(only.id.clone(), Access::Read);
         }
         let is_new = matches!(about, About::New);
-        let view = cx.new(|cx| {
+        let make = move |window: &mut Window, cx: &mut Context<Self>| {
             let name = cx.new(|cx| InputState::new(window, cx).placeholder("Thunderbird on my laptop"));
             cx.subscribe_in(&name, window, |this: &mut Self, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } if this.is_complete(cx) => this.save(window, cx),
@@ -74,9 +74,13 @@ impl Decide {
             })
             .detach();
             Self { page, about, areas, addresses, allowed, name, busy: false, trouble: None, password: None }
-        });
-        let focus = is_new.then(|| view.read(cx).name.focus_handle(cx));
-        open_dialog(title, px(520.), view, focus, window, cx);
+        };
+        let make = move |window: &mut Window, cx: &mut App| -> Asked {
+            let view = cx.new(|cx| make(window, cx));
+            let focus = view.read(cx).name.focus_handle(cx);
+            if is_new { Asked::focused(view, focus) } else { view.into() }
+        };
+        open_dialog(title, px(520.), make, window, cx);
     }
 
     fn is_complete(&self, cx: &App) -> bool {

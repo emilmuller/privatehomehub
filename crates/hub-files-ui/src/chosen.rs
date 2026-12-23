@@ -40,6 +40,17 @@ impl Chosen {
         }
     }
 
+    /// Chooses this one and no other.
+    pub fn only(&mut self, id: Uuid) {
+        self.ids = HashSet::from([id]);
+        self.anchor = Some(id);
+    }
+
+    /// The one that was chosen last.
+    pub fn last(&self) -> Option<Uuid> {
+        self.anchor
+    }
+
     pub fn choose_all(&mut self, shown: impl IntoIterator<Item = Uuid>) {
         self.ids = shown.into_iter().collect();
     }
@@ -99,10 +110,10 @@ pub fn bar(
         .flex()
         .items_center()
         .gap(px(6.))
-        .h(px(56.))
-        .pl(px(20.))
-        .pr(px(10.))
-        .rounded_full()
+        .h(px(44.))
+        .pl(px(16.))
+        .pr(px(8.))
+        .rounded(px(12.))
         .border_1()
         .border_color(style.colors.card_border)
         .bg(style.colors.flyout)
@@ -110,7 +121,7 @@ pub fn bar(
         .child(div().text_strong(&style).pr(px(10.)).child(format!("{count} chosen")))
         .children(actions)
         .child(Button::icon_only("chosen-none", Icon::Close, "Choose nothing").on_click(on_none));
-    let place = div().absolute().left_0().right_0().bottom(px(24. - 80. * (1. - up)));
+    let place = div().absolute().left_0().right_0().bottom(px(38. - 90. * (1. - up)));
     Some(place.flex().justify_center().child(bar).into_any_element())
 }
 
@@ -124,7 +135,7 @@ pub fn choose_button(
     cx: &App,
 ) -> impl IntoElement {
     let c = &cx.style().colors;
-    let round = div().flex().items_center().justify_center().size(px(22.)).rounded_full().border_2();
+    let round = div().flex().items_center().justify_center().size(px(18.)).rounded_full().border_2();
     div()
         .id((id, "choose"))
         .role(Role::CheckBox)
@@ -133,11 +144,11 @@ pub fn choose_button(
         .absolute()
         .top_0()
         .left_0()
-        .p(px(9.))
+        .p(px(7.))
         .opacity(if visible || chosen { 1. } else { 0. })
         .on_click(on_click)
         .child(if chosen {
-            round.bg(c.accent).border_color(white()).child(Icon::Check.size(px(12.)).text_color(c.on_accent))
+            round.bg(c.accent).border_color(white()).child(Icon::Check.size(px(10.)).text_color(c.on_accent))
         } else {
             round.border_color(ring).bg(fill)
         })

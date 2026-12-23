@@ -523,25 +523,18 @@ impl Render for Mind {
             _ => self.allowed(cx),
         };
         div().id("mind").size_full().overflow_y_scroll().child(
-            div().flex().justify_center().px(px(24.)).pb(px(48.)).child(
+            div().flex().justify_center().px(px(24.)).pt(px(16.)).pb(px(48.)).child(
                 div()
                     .w_full()
                     .max_w(px(WIDTH + 24.))
                     .flex()
                     .flex_col()
-                    .gap(px(20.))
+                    .gap(px(16.))
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(div().text_title(&style).child("Behind the scenes"))
-                            .child(
-                                div()
-                                    .text_body(&style)
-                                    .text_color(style.colors.text_secondary)
-                                    .child("What your AI does, knows and may do. You can change all of it."),
-                            ),
+                            .text_body(&style)
+                            .text_color(style.colors.text_secondary)
+                            .child("What your AI does, knows and may do. You can change all of it."),
                     )
                     .child(div().flex().child(parts))
                     .children(self.trouble())

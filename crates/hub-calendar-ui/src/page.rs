@@ -5,16 +5,16 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, Point, ScrollHandle,
     SharedString, Task, WeakEntity, Window, actions, canvas, div, px,
 };
-use hub_app::{Account, failure, on_change, online};
+use hub_app::{Account, Hit, failure, go_to_and, keep_in, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Notice, Segmented, StyledText, Tone, motion::Rise, nav_is_narrow, passing, region,
+    ActiveStyle, Button, Icon, Notice, Picked, Segmented, Tone, Toolbar, open_menu, page_width, passing, region, screen,
+    side_width, status_bar,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -24,7 +24,7 @@ use jiff::{
 use uuid::Uuid;
 
 use crate::{
-    TOPICS,
+    CALENDAR, TOPICS,
     details::{self, Details},
     drag::Landing,
     editor::Editor,
@@ -113,8 +113,9 @@ pub struct CalendarPage {
     pub pressed: Rc<Cell<Point<Pixels>>>,
     /// The last change that can be taken back: its name, what it was, and when it stops being shown.
     undo: Option<(Uuid, SharedString, Task<()>)>,
-    /// Whether the panel is over the days, in a window without room for both next to each other.
-    panel_open: bool,
+    /// Whether the calendars are next to the days, once somebody has said so. Otherwise it depends on the room.
+    panel: Option<bool>,
+    wanted: Option<Wanted>,
     quick: Entity<Quick>,
     focus: FocusHandle,
     loaded: bool,
@@ -128,19 +129,58 @@ pub struct CalendarPage {
     _clock: Task<()>,
 }
 
-/// An occurrence that somebody wants to see from elsewhere in the app. The page takes it.
-#[derive(Default)]
-struct Wanted(Option<Occurrence>);
+/// Something to show as soon as the page knows its calendars.
+enum Wanted {
+    Occurrence(Box<Occurrence>),
+    /// The one of this event on this day.
+    Event(Uuid, Date),
+    New,
+}
 
-impl Global for Wanted {}
+/// Shows an occurrence, from anywhere in the app.
+pub fn show(occurrence: Occurrence, cx: &mut App) {
+    let day = occurrence.when.start().date();
+    show_wanted(day, Wanted::Occurrence(Box::new(occurrence)), cx);
+}
 
-/// Shows an occurrence as soon as the page is there and knows its calendars.
-pub fn show_soon(occurrence: Occurrence, cx: &mut App) {
-    cx.set_global(Wanted(Some(occurrence)));
+fn show_wanted(day: Date, wanted: Wanted, cx: &mut App) {
+    let show = move |window: &mut Window, cx: &mut App| {
+        CalendarPage::of(window, cx).update(cx, |page, cx| {
+            page.wanted = Some(wanted);
+            page.go(day, cx);
+        });
+    };
+    go_to_and(CALENDAR.id, show, cx);
+}
+
+/// For the search for everything.
+pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
+    let (session, words) = (Account::session(cx), words.to_owned());
+    let answer = online(cx, async move { session.search_events(&words).await });
+    cx.spawn(async move |_| {
+        let today = ZonedDateTime::now().date();
+        let hits = answer.await.unwrap_or_default().into_iter().take(6).map(|event| {
+            let (id, day) = (event.id, event.details.when.start().date());
+            let when = words::when(&event.details.when, today);
+            Hit {
+                icon: Icon::Calendar,
+                color: None,
+                title: event.details.title.into(),
+                note: event.repeats.map_or(when.clone(), |repeats| format!("{when}, {repeats}")).into(),
+                open: Rc::new(move |_, cx| show_wanted(day, Wanted::Event(id, day), cx)),
+            }
+        });
+        hits.collect()
+    })
 }
 
 impl CalendarPage {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The page in this window.
+    pub fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
+        keep_in(window, cx, Self::new)
+    }
+
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         bind_keys(cx);
         let user = cx.global::<Account>().me.user_id;
         let kept = cx.try_global::<Kept>().filter(|kept| kept.user == user).cloned().unwrap_or_default();
@@ -167,8 +207,7 @@ impl CalendarPage {
                 }
             }
         });
-        let wanted = cx.default_global::<Wanted>().0.as_ref().map(|occurrence| occurrence.when.start().date());
-        let day = wanted.unwrap_or(now.date());
+        let day = now.date();
         let mut page = Self {
             view: kept.view,
             day,
@@ -188,7 +227,8 @@ impl CalendarPage {
             landing: None,
             pressed: Rc::default(),
             undo: None,
-            panel_open: false,
+            panel: None,
+            wanted: None,
             quick,
             focus,
             loaded: false,
@@ -405,6 +445,12 @@ impl CalendarPage {
         self.edit_new(crate::editor::empty(calendar, when), window, cx);
     }
 
+    /// Opens an empty event as soon as that is possible.
+    pub fn new_event_soon(&mut self, cx: &mut Context<Self>) {
+        self.wanted = Some(Wanted::New);
+        cx.notify();
+    }
+
     fn new_event_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hour = if self.day == self.today { (self.now.hour() + 1).min(23) } else { 9 };
         self.new_event(self.day.at(hour, 0, 0, 0), false, window, cx);
@@ -416,6 +462,69 @@ impl CalendarPage {
 
     pub fn open(&mut self, occurrence: &Occurrence, window: &mut Window, cx: &mut Context<Self>) {
         Details::open(occurrence.clone(), self.is_editable(occurrence), self.known(cx), window, cx);
+    }
+
+    /// What can be done with an event without opening it.
+    pub fn event_menu(&self, occurrence: &Occurrence, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut options = vec![
+            Picked::from("Open").icon(Icon::Calendar),
+            Picked::from("Show this day").icon(Icon::Clock),
+        ];
+        if self.is_editable(occurrence) {
+            options.push(Picked::from("Delete").icon(Icon::Delete).divided());
+        }
+        let (this, occurrence) = (cx.weak_entity(), occurrence.clone());
+        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| match index {
+                0 => this.open(&occurrence, window, cx),
+                1 => this.open_day(this.zone.to_datetime(occurrence.starts_at).date(), cx),
+                _ if occurrence.original.is_some() => {
+                    Details::open_to_delete(occurrence.clone(), this.known(cx), window, cx);
+                }
+                _ => this.delete(&occurrence, cx),
+            });
+        };
+        open_menu(at, options, pick, window, cx);
+    }
+
+    /// What can be done with an empty day or hour.
+    pub fn empty_menu(
+        &self,
+        time: DateTime,
+        whole_day: bool,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let options =
+            vec![Picked::from("New event here").icon(Icon::Add), Picked::from("Show this day").icon(Icon::Clock)];
+        let this = cx.weak_entity();
+        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| match index {
+                0 => this.new_event(time, whole_day, window, cx),
+                _ => this.open_day(time.date(), cx),
+            });
+        };
+        open_menu(at, options, pick, window, cx);
+    }
+
+    fn delete(&mut self, occurrence: &Occurrence, cx: &mut Context<Self>) {
+        let Some(id) = occurrence.event else { return };
+        let (undo, words) = (Uuid::now_v7(), format!("Deleted {}", occurrence.title));
+        let delete = DeleteEvent { scope: Scope::All, original: None, undo: Some(undo) };
+        let session = Account::session(cx);
+        let call = online(cx, async move { session.delete_event(id, &delete).await });
+        cx.spawn(async move |this, cx| {
+            let answer = call.await;
+            this.update(cx, |this, cx| {
+                match answer {
+                    Ok(()) => this.can_undo(undo, words, cx),
+                    Err(error) => this.not_moved = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
     }
 
     /// Moves an event to another day or time, as if it had been edited.
@@ -523,7 +632,7 @@ impl CalendarPage {
     fn heading(&self) -> (String, String) {
         match self.view {
             View::Day => (self.day.strftime("%-d %B").to_string(), self.day.strftime("%A").to_string()),
-            View::Month => (self.day.strftime("%B").to_string(), self.day.strftime(" %Y").to_string()),
+            View::Month => (self.day.strftime("%B").to_string(), self.day.strftime("%Y").to_string()),
             View::Week => {
                 let (from, to) = self.range();
                 words::span(from, words::days_after(to, -1))
@@ -532,81 +641,62 @@ impl CalendarPage {
         }
     }
 
-    fn header(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let (heading, year) = self.heading();
+    fn toolbar(&self, shows_panel: bool, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
+        let (heading, detail) = self.heading();
         let view = VIEWS.iter().position(|view| *view == self.view).unwrap_or_default();
         let pick = cx.listener(|this, index: &usize, _, cx| this.show(VIEWS[*index], cx));
         let arrow = |id, icon, name, by| {
             Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.step(by, cx)))
         };
-        let title = div()
-            .flex()
-            .items_baseline()
-            .heading(&style, px(if narrow { 32. } else { 38. }))
-            .child(div().min_w_0().truncate().child(heading))
-            .child(
-                div()
-                    .flex_none()
-                    .pl(px(10.))
-                    .font_weight(gpui_kit::FontWeight::LIGHT)
-                    .text_color(style.colors.text_secondary)
-                    .child(year.trim().to_owned()),
-            );
+        let panel = Button::icon_only("panel", Icon::Panel, if shows_panel { "Hide the calendars" } else { "Calendars" })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.panel = Some(!shows_panel);
+                cx.notify();
+            }));
+        let new = cx.listener(|this, _, window, cx| this.new_event_now(window, cx));
+        let new = if room > px(980.) {
+            Button::new("new", "New event").icon(Icon::Add).primary().on_click(new)
+        } else {
+            Button::icon_only("new", Icon::Add, "New event").on_click(new)
+        };
+        let mut toolbar = Toolbar::new(heading)
+            .detail(detail.trim().to_owned())
+            .lead(div().ml(px(-8.)).occlude().child(panel))
+            .left(arrow("back", Icon::ChevronLeft, "Earlier", -1))
+            .left(Button::new("today", "Today").on_click(cx.listener(|this, _, _, cx| this.go(this.today, cx))))
+            .left(arrow("on", Icon::ChevronRight, "Later", 1));
+        if room > px(760.) {
+            let width = (room - px(700.)).clamp(px(180.), px(320.));
+            toolbar = toolbar.right(div().w(width).pr(px(4.)).child(self.quick.clone()));
+        }
+        toolbar = toolbar
+            .right(Segmented::new("view", VIEW_NAMES, view, move |index, window, cx| pick(&index, window, cx)))
+            .right(div().px(px(4.)).child(new));
+        if shows_panel { toolbar.inner() } else { toolbar }
+    }
+
+    /// What is next, and how much there is.
+    fn status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let next = self.next_up(cx).map(|(color, words)| {
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .text_body(&style)
-                .text_color(style.colors.text_secondary)
-                .child(div().flex_none().size(px(8.)).rounded_full().bg(color))
+                .min_w_0()
+                .gap(px(7.))
+                .child(div().flex_none().size(px(7.)).rounded_full().bg(color))
                 .child(div().min_w_0().truncate().child(words))
         });
-        div()
-            .flex()
-            .flex_none()
-            .flex_col()
-            .gap(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(4.))
-                    .child(
-                        div().flex().flex_col().flex_1().min_w_0().gap(px(6.)).mt(px(-3.)).child(title).children(next),
-                    )
-                    .child(arrow("back", Icon::ChevronLeft, "Earlier", -1))
-                    .child(
-                        Button::new("today", "Today").on_click(cx.listener(|this, _, _, cx| this.go(this.today, cx))),
-                    )
-                    .child(arrow("on", Icon::ChevronRight, "Later", 1))
-                    .child(div().w(px(6.)))
-                    .child(
-                        Button::new("new", "New event")
-                            .primary()
-                            .icon(Icon::Add)
-                            .on_click(cx.listener(|this, _, window, cx| this.new_event_now(window, cx))),
-                    )
-                    .when(narrow, |this| {
-                        this.child(
-                            Button::icon_only("panel", Icon::Panel, "Calendars").selected(self.panel_open).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.panel_open = !this.panel_open;
-                                    cx.notify();
-                                }),
-                            ),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(div().flex_1().min_w_0().child(self.quick.clone()))
-                    .child(Segmented::new("view", VIEW_NAMES, view, move |index, window, cx| pick(&index, window, cx))),
-            )
+        let (from, to) = self.range();
+        let is_in = |occurrence: &Occurrence| {
+            let (first, last) = layout::days(occurrence, &self.zone);
+            last >= from && first < to
+        };
+        let count = match self.visible().iter().filter(|occurrence| is_in(occurrence)).count() {
+            0 => "Nothing planned".to_owned(),
+            1 => "1 event".to_owned(),
+            count => format!("{count} events"),
+        };
+        status_bar(cx).children(next).child(div().flex_1()).child(div().flex_none().child(count))
     }
 
     /// What is on now or comes next, in a few words, and the colour that goes with it.
@@ -646,10 +736,24 @@ impl CalendarPage {
 impl Render for CalendarPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Its details need the names and colors of the calendars.
-        if !self.calendars.is_empty()
-            && let Some(wanted) = cx.default_global::<Wanted>().0.take()
-        {
-            cx.defer_in(window, move |this, window, cx| this.open(&wanted, window, cx));
+        if !self.calendars.is_empty() && self.loaded {
+            match self.wanted.take() {
+                Some(Wanted::Occurrence(wanted)) => {
+                    cx.defer_in(window, move |this, window, cx| this.open(&wanted, window, cx));
+                }
+                Some(Wanted::New) => cx.defer_in(window, |this, window, cx| this.new_event_now(window, cx)),
+                Some(Wanted::Event(id, day)) => {
+                    let is_it = |other: &&Occurrence| {
+                        other.event == Some(id) && layout::days(other, &self.zone).0 == day
+                    };
+                    match self.occurrences.iter().find(is_it).cloned() {
+                        Some(found) => cx.defer_in(window, move |this, window, cx| this.open(&found, window, cx)),
+                        // That day is still on its way.
+                        None => self.wanted = Some(Wanted::Event(id, day)),
+                    }
+                }
+                None => {}
+            }
         }
         let content: AnyElement = match self.view {
             View::Month => crate::month::draw(self, cx),
@@ -662,32 +766,18 @@ impl Render for CalendarPage {
                 Button::new("undo", "Undo").icon(Icon::Undo).on_click(cx.listener(|this, _, _, cx| this.undo(cx)));
             passing(*id, words.clone(), button, cx)
         });
-        let narrow = nav_is_narrow(window);
-        // Over the days it starts below the button that opened it.
-        let panel = (!narrow || self.panel_open).then(|| crate::side::draw(self, cx));
-        let panel = panel.map(|panel| if narrow { side_over(panel).into_any_element() } else { panel });
-        div()
-            .size_full()
-            .relative()
+        let room = page_width(window, cx);
+        let shows_panel = self.panel.unwrap_or(room > px(820.));
+        let panel = shows_panel.then(|| crate::side::draw(self, window, cx));
+        let room = if shows_panel { room - px(side_width(crate::side::NAME, crate::side::WIDTH, cx)) } else { room };
+        let trouble = self.not_moved.clone().or(self.trouble.clone());
+        let trouble = trouble.map(|words| div().px(px(12.)).py(px(8.)).child(Notice::new(Tone::Caution, words)));
+        let body = div()
             .flex()
+            .flex_col()
+            .size_full()
+            .children(trouble)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .relative()
-                    .gap(px(14.))
-                    .pl(px(24.))
-                    .pr(px(20.))
-                    .pt(px(16.))
-                    .pb(px(20.))
-                    .child(self.header(narrow, cx))
-                    .children(
-                        self.not_moved.clone().or(self.trouble.clone()).map(|words| Notice::new(Tone::Caution, words)),
-                    )
-                    .child(
                         div()
                             .id("calendar-grid")
                             .track_focus(&self.focus)
@@ -708,20 +798,11 @@ impl Render for CalendarPage {
                             .child(self.measure(cx))
                             .child(slide_in(("view", count), from, content))
                             .children(undo),
-                    ),
             )
-            .children(panel)
+            .child(self.status(cx));
+        let screen = screen(self.toolbar(shows_panel, room, cx), body, cx);
+        div().size_full().flex().children(panel).child(div().flex_1().min_w_0().h_full().child(screen))
     }
-}
-
-fn side_over(panel: AnyElement) -> impl IntoElement {
-    div()
-        .absolute()
-        .top(px(58.))
-        .right_0()
-        .bottom_0()
-        .occlude()
-        .child(div().h_full().child(panel).rise("panel-over", 0))
 }
 
 fn bind_keys(cx: &mut App) {

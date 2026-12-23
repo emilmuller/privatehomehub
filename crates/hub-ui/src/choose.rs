@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use crate::{
     ActiveStyle, Avatar, Icon, Style, StyledText,
@@ -12,14 +12,14 @@ use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::time_field::{HourCycle, TimePrecision};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, Entity, Font, FontWeight, Hsla,
-    Pixels, Point, Role, SharedString, SpringAnimation, StyleRefinement, TextRun, Toggled, Window, anchored, deferred,
+    Anchor, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, Entity, Font, FontWeight, Global, Hsla,
+    Pixels, Point, Role, SharedString, SpringAnimation, StyleRefinement, TextRun, Toggled, Window, WindowId, anchored, deferred,
     div, px, transparent_black,
 };
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-const MENU_RADIUS: Pixels = px(16.);
+const MENU_RADIUS: Pixels = px(8.);
 
 /// Something small that floats next to what opened it and goes away with a click elsewhere or with Escape.
 ///
@@ -61,11 +61,12 @@ pub struct Picked {
     person: bool,
     note: Option<SharedString>,
     divided: bool,
+    keys: Option<SharedString>,
 }
 
 impl<T: Into<SharedString>> From<T> for Picked {
     fn from(text: T) -> Self {
-        Self { text: text.into(), color: None, icon: None, person: false, note: None, divided: false }
+        Self { text: text.into(), color: None, icon: None, person: false, note: None, divided: false, keys: None }
     }
 }
 
@@ -90,6 +91,12 @@ impl Picked {
     /// With small words under it.
     pub fn note(mut self, note: impl Into<SharedString>) -> Self {
         self.note = Some(note.into());
+        self
+    }
+
+    /// With the keys that do the same, such as `Ctrl+N`.
+    pub fn keys(mut self, keys: impl Into<SharedString>) -> Self {
+        self.keys = Some(keys.into());
         self
     }
 
@@ -212,8 +219,46 @@ pub fn menu_at(
         .children(rows.collect::<Vec<_>>())
         .on_mouse_down_out(move |_, window, cx| on_close(window, cx));
     deferred(anchored().position(place).snap_to_window_with_margin(px(8.)).child(list))
+        .beyond_window()
         .with_priority(2)
         .into_any_element()
+}
+
+/// The menu that is open in a window after a right click.
+struct OpenMenu {
+    place: Point<Pixels>,
+    options: Vec<Picked>,
+    on_pick: OnPick,
+}
+
+#[derive(Default)]
+struct OpenMenus(HashMap<WindowId, OpenMenu>);
+
+impl Global for OpenMenus {}
+
+/// Opens a list of things to do where somebody clicked with the right button. The window draws it with [`menu_layer`].
+pub fn open_menu(
+    place: Point<Pixels>,
+    options: Vec<Picked>,
+    on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let id = window.window_handle().window_id();
+    cx.default_global::<OpenMenus>().0.insert(id, OpenMenu { place, options, on_pick: Rc::new(on_pick) });
+    window.refresh();
+}
+
+/// The menu that is open in this window. Every window of the app has this on top.
+pub fn menu_layer(window: &Window, cx: &App) -> Option<AnyElement> {
+    let id = window.window_handle().window_id();
+    let open = cx.try_global::<OpenMenus>()?.0.get(&id)?;
+    let on_pick = open.on_pick.clone();
+    let close = move |window: &mut Window, cx: &mut App| {
+        cx.default_global::<OpenMenus>().0.remove(&id);
+        window.refresh();
+    };
+    Some(menu_at(open.place, &open.options, move |index, window, cx| on_pick(index, window, cx), close, cx))
 }
 
 fn options_list(
@@ -263,8 +308,8 @@ fn menu_row(
         .flex_none()
         .items_center()
         .gap(px(10.))
-        .min_h(style.metrics.control_height)
-        .px(px(12.))
+        .min_h(px(28.))
+        .px(px(10.))
         .rounded(style.metrics.control_radius)
         .text_body(style)
         .when(option.note.is_some(), |this| this.py(px(6.)))
@@ -286,6 +331,9 @@ fn menu_row(
                 .child(option.text.clone())
                 .children(option.note.clone().map(|note| div().text_caption(style).child(note))),
         )
+        .children(option.keys.clone().map(|keys| {
+            div().flex_none().pl(px(18.)).text_caption(style).text_color(c.text_tertiary).child(keys)
+        }))
         .when(selected, |this| this.child(Icon::Check.size(px(14.)).text_color(c.accent_text)))
 }
 
@@ -324,7 +372,7 @@ impl RenderOnce for Shown {
             .items_center()
             .gap(px(10.))
             .w_full()
-            .h(style.metrics.control_height + px(8.))
+            .h(style.metrics.control_height + px(4.))
             .px(px(14.))
             .rounded(style.metrics.control_radius)
             .border_1()
@@ -386,7 +434,7 @@ impl RenderOnce for Segmented {
         for name in &self.options {
             let run = TextRun { len: name.len(), font: font.clone(), color: c.text, ..Default::default() };
             let text = window.text_system().shape_line(name.clone(), style.metrics.body, &[run], None);
-            let width = text.width.as_f32().ceil() + 30.;
+            let width = text.width.as_f32().ceil() + 22.;
             places.push((end, width));
             end += width;
         }
@@ -473,8 +521,8 @@ struct Switch {
 
 impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        const TRACK: f32 = 42.;
-        const THUMB: f32 = 18.;
+        const TRACK: f32 = 38.;
+        const THUMB: f32 = 14.;
         let style = cx.style();
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let (on, on_change, colors) = (self.on, self.on_change, style.colors.clone());
@@ -568,7 +616,7 @@ impl RenderOnce for DateField {
                 div()
                     .flex()
                     .items_center()
-                    .h(style.metrics.control_height + px(8.))
+                    .h(style.metrics.control_height + px(4.))
                     .px(px(4.))
                     .rounded(style.metrics.control_radius)
                     .border_1()

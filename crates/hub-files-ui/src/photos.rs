@@ -9,15 +9,16 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton,
-    Pixels, Role, ScrollEvent, ScrollHandle, SharedString, Task, Window, div, point, px, size, white,
+    MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Task, Window, div, point, px, size, white,
 };
-use hub_app::{Account, Loaded, Section, failure, on_change, online};
+use hub_app::{Account, Loaded, Section, failure, keep_in, on_change, online};
 use hub_client::{
     Error, Session,
     protocol::{Album, ChangeFile, Destination, Guess, InPhotos, NewTag, Person, PersonSummary, Space, WallPhoto},
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, progress_ring, switch,
+    ActiveStyle, Avatar, Button, Edge, Field, Icon, Kind, Notice, Picked, StyledText, Tone, Toolbar, open_menu,
+    page_width, progress_ring, screen, side, side_item, side_title, side_width, switch,
 };
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -30,21 +31,25 @@ use crate::{
     pictures::Pictures,
     tile::{Being, tile},
     uploads::{Uploads, drop_zone},
-    viewer::{Viewer, ViewerEvent},
+    viewer::{self, Viewer, ViewerEvent},
     wall::{GAP, Wall, What},
 };
 
 pub const PHOTOS: Section =
-    Section::new("photos", "Photos", Icon::Photos, |window, cx| cx.new(|cx| Photos::new(window, cx)).into())
-        .glance(|_, cx| cx.new(crate::glance::Newest::new).into());
+    Section::new("photos", "Photos", Icon::Photos, |window, cx| {
+        let page = keep_in(window, cx, Photos::new);
+        window.focus(&page.read(cx).focus.clone(), cx);
+        page.into()
+    })
+    .glance(|_, cx| cx.new(crate::glance::Newest::new).into())
+    .reopens(viewer::reopen);
 
-const TABS: &[&str] = &["Timeline", "Albums", "People"];
-const EDGE: f32 = 36.;
+const EDGE: f32 = 16.;
 /// Room for the years on the right.
-const RAIL: f32 = 60.;
+const RAIL: f32 = 56.;
 /// How high rows can be.
 const ROWS: [f32; 6] = [96., 132., 176., 228., 300., 400.];
-const MEMORIES: f32 = 252.;
+const MEMORIES: f32 = 196.;
 
 #[derive(Clone, PartialEq)]
 enum Showing {
@@ -450,6 +455,57 @@ impl Photos {
         cx.notify();
     }
 
+    /// What can be done with a photo, or with all that are chosen if it is one of them.
+    fn photo_menu(
+        &mut self,
+        index: usize,
+        photo: Uuid,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.chosen.contains(&photo) {
+            self.chosen.clear();
+        }
+        let shown = self.shown.iter().flat_map(|shown| shown.iter());
+        let is_private = shown.into_iter().any(|it| it.id == photo && it.space == Space::Private);
+        let (to, words, icon) = match is_private {
+            true => (Space::Household, "Share with everyone at home", Icon::People),
+            false => (Space::Private, "Only for me", Icon::Lock),
+        };
+        let options = vec![
+            Picked::from("Open").icon(Icon::Eye),
+            Picked::from("Open in its own window").icon(Icon::Apart),
+            Picked::from("Choose").icon(Icon::Check).divided(),
+            Picked::from(words).icon(icon),
+            Picked::from("Move to the trash").icon(Icon::Delete).divided(),
+        ];
+        let this = cx.weak_entity();
+        let pick = move |picked: usize, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                if picked >= 3 && !this.chosen.contains(&photo) {
+                    this.chosen.only(photo);
+                }
+                match picked {
+                    0 => this.open(index, window, cx),
+                    1 => this.open_apart(index, cx),
+                    2 => this.choose(index, false, cx),
+                    3 => this.move_chosen(to, cx),
+                    _ => this.trash(cx),
+                }
+            });
+        };
+        open_menu(at, options, pick, window, cx);
+        cx.notify();
+    }
+
+    fn open_apart(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(shown) = self.shown.clone() else { return };
+        let people = self.people.ready().into_iter().flat_map(|all| &all.people);
+        let people = people.map(|person| person.person.clone()).collect();
+        cx.defer(move |cx| Viewer::apart(shown, index, people, cx));
+    }
+
     fn trash(&mut self, cx: &mut Context<Self>) {
         self.with_chosen(cx, |session, id| async move { session.move_to_trash(id).await });
     }
@@ -461,87 +517,122 @@ impl Photos {
         });
     }
 
-    fn header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let tab = match self.showing {
-            Showing::Albums | Showing::Album(_) => 1,
-            Showing::People | Showing::Person(_) => 2,
-            _ => 0,
+    /// The places to go: everything over time, everybody, and the albums.
+    fn places(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let count = self.wall.ready().map(|wall| SharedString::from(wall.len().to_string()));
+        let at = |is_here: bool, to: Showing, item: gpui_kit::Stateful<gpui_kit::Div>, cx: &mut Context<Self>| {
+            item.when(!is_here, |this| {
+                this.on_click(cx.listener(move |this, _, window, cx| this.go(to.clone(), window, cx)))
+            })
         };
-        let this = cx.entity().downgrade();
-        let tabs = Segmented::new("photo-tabs", TABS, tab, move |index, window, cx| {
-            let to = [Showing::Timeline, Showing::Albums, Showing::People][index].clone();
-            let _ = this.update(cx, |this, cx| this.go(to, window, cx));
-        });
-        let uploads = self.uploads.clone();
-        div()
+        let now = &self.showing;
+        let is_time = matches!(now, Showing::Timeline | Showing::Memory(_) | Showing::Found(_));
+        let is_exactly = |to: &Showing| now == to;
+        let mut items = vec![
+            at(
+                is_exactly(&Showing::Timeline),
+                Showing::Timeline,
+                side_item("timeline", Icon::Photos, "All photos", count, is_time, cx),
+                cx,
+            ),
+            at(
+                is_exactly(&Showing::People),
+                Showing::People,
+                side_item(
+                    "people",
+                    Icon::People,
+                    "People",
+                    None,
+                    matches!(now, Showing::People | Showing::Person(_)),
+                    cx,
+                ),
+                cx,
+            ),
+            at(
+                is_exactly(&Showing::Albums),
+                Showing::Albums,
+                side_item("albums", Icon::Album, "Albums", None, is_exactly(&Showing::Albums), cx),
+                cx,
+            ),
+        ];
+        for album in self.albums.ready().into_iter().flatten() {
+            let to = Showing::Album(album.id);
+            let icon = if album.space == Space::Private { Icon::Lock } else { Icon::Named("image") };
+            let count = Some(album.count.to_string().into());
+            let item = side_item(album.id, icon, album.name.clone(), count, is_exactly(&to), cx).pl(px(24.));
+            items.push(at(is_exactly(&to), to, item, cx));
+        }
+        let content = div()
+            .size_full()
             .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(20.))
-            .h(px(76.))
-            .px(px(EDGE))
-            .child(div().text_title(&style).child("Photos"))
-            .child(tabs)
-            .child(div().flex_1())
+            .flex_col()
+            .child(side_title("Photos", div(), window, cx))
             .child(
                 div()
-                    .w(px(340.))
-                    .flex_shrink(1.)
-                    .min_w(px(160.))
-                    .child(Field::new(&self.search, "Search").bare().icon(Icon::Search)),
-            )
-            .child(pick::upload_button(uploads))
+                    .id("photo-places")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .gap(px(1.))
+                    .px(px(8.))
+                    .pb(px(12.))
+                    .children(items),
+            );
+        side("photo-places-list", Edge::Left, 208., content, cx)
     }
 
-    /// The name of the place, when it is not one of the tabs.
-    fn heading(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let style = cx.style();
-        let count = self.shown.as_ref().map(|shown| shown.len());
-        let (title, text): (SharedString, SharedString) = match &self.showing {
-            Showing::Timeline | Showing::Albums | Showing::People => return None,
+    fn toolbar(&self, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
+        let (title, detail) = self.heading();
+        let mut toolbar = Toolbar::new(title).detail(detail).inner();
+        if self.showing != Showing::Timeline {
+            let back = self.back();
+            let back = Button::icon_only("back", Icon::Back, "Back")
+                .on_click(cx.listener(move |this, _, window, cx| this.go(back.clone(), window, cx)));
+            toolbar = toolbar.lead(div().ml(px(-8.)).occlude().child(back));
+        }
+        if let Some(recognition) = self.recognition(cx) {
+            toolbar = toolbar.right(div().pr(px(8.)).child(recognition));
+        }
+        if self.is_wall() && room > px(720.) {
+            let zoom = |id, icon, name, by| {
+                Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.resize_rows(by, cx)))
+            };
+            toolbar = toolbar
+                .right(zoom("smaller", Icon::Named("zoom-out"), "Smaller", -1))
+                .right(zoom("larger", Icon::Named("zoom-in"), "Larger", 1));
+        }
+        let width = (room - px(560.)).clamp(px(120.), px(260.));
+        let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
+        toolbar
+            .right(div().w(width).px(px(4.)).child(search))
+            .right(div().pr(px(4.)).child(pick::upload_button(self.uploads.clone())))
+    }
+
+    /// The name of the place, and what is there.
+    fn heading(&self) -> (SharedString, SharedString) {
+        let count = self.shown.as_ref().map_or_else(SharedString::default, |shown| photos(shown.len() as u64));
+        match &self.showing {
+            Showing::Timeline => ("All photos".into(), count),
+            Showing::Albums => ("Albums".into(), "".into()),
+            Showing::People => ("People".into(), "".into()),
             Showing::Album(id) => {
-                let album = self.albums.ready()?.iter().find(|album| album.id == *id)?;
-                (album.name.clone().into(), self.span()?)
+                let album = self.albums.ready().and_then(|all| all.iter().find(|album| album.id == *id));
+                let name = album.map(|album| album.name.clone()).unwrap_or_default();
+                (name.into(), self.span().unwrap_or(count))
             }
             Showing::Person(id) => {
-                let person = self.people.ready()?.people.iter().find(|person| person.person.id == *id)?;
-                (person.person.name.clone().into(), photos(count? as u64))
+                let person = self.people.ready().and_then(|all| all.people.iter().find(|it| it.person.id == *id));
+                (person.map(|person| person.person.name.clone()).unwrap_or_default().into(), count)
             }
-            Showing::Memory(year) => (format!("Around this day in {year}").into(), photos(count? as u64)),
-            Showing::Found(text) => (format!("“{text}”").into(), photos(count? as u64)),
-        };
-        let unseen = matches!(self.showing, Showing::Found(_)) && self.unseen > 0;
-        let back = self.back();
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .px(px(EDGE))
-                .pt(px(4.))
-                .pb(px(18.))
-                .child(
-                    Button::icon_only("back", Icon::Back, "Back")
-                        .on_click(cx.listener(move |this, _, window, cx| this.go(back.clone(), window, cx))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_subtitle(&style).child(title))
-                        .child(div().text_caption(&style).child(text)),
-                )
-                .children(self.recognition(cx).map(|it| div().flex_1().flex().justify_end().child(it)))
-                .when(unseen, |this| {
-                    this.child(div().flex_1()).child(
-                        div()
-                            .text_caption(&style)
-                            .child(format!("Your hub still has to look at {}", photos(self.unseen))),
-                    )
-                })
-                .into_any_element(),
-        )
+            Showing::Memory(year) => (format!("Around this day in {year}").into(), count),
+            Showing::Found(text) if self.unseen > 0 => {
+                let rest = format!("{count}. Your hub still has to look at {}", photos(self.unseen));
+                (format!("“{text}”").into(), rest.into())
+            }
+            Showing::Found(text) => (format!("“{text}”").into(), count),
+        }
     }
 
     /// Whether the person whose photos these are is recognised, and the switch for it if it is up to whoever is here.
@@ -576,7 +667,7 @@ impl Photos {
 
     fn card(&self, n: usize, card: Card, height: Pixels, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let radius = px(16.);
+        let radius = style.metrics.card_radius;
         let cover = self.wall.ready().and_then(|wall| wall.iter().find(|photo| photo.id == card.cover)).cloned();
         let hovered = window.use_keyed_state(("card", n), cx, |_, _| false);
         let lift = crate::motion::spring(("card-lift", n), f32::from(*hovered.read(cx)), window, cx);
@@ -622,11 +713,11 @@ impl Photos {
         let mut cards = cards.into_iter().enumerate().peekable();
         while cards.peek().is_some() {
             let mut row: Vec<AnyElement> =
-                cards.by_ref().take(columns).map(|(n, card)| self.card(n, card, px(220.), window, cx)).collect();
+                cards.by_ref().take(columns).map(|(n, card)| self.card(n, card, px(168.), window, cx)).collect();
             row.extend((row.len()..columns).map(|_| div().flex_1().min_w(px(120.)).into_any_element()));
-            rows.push(div().flex().gap(px(16.)).children(row));
+            rows.push(div().flex().gap(px(12.)).children(row));
         }
-        div().flex().flex_col().gap(px(16.)).px(px(EDGE)).pt(px(8.)).pb(px(48.)).children(rows).into_any_element()
+        div().flex().flex_col().gap(px(12.)).px(px(EDGE)).pt(px(14.)).pb(px(48.)).children(rows).into_any_element()
     }
 
     fn strips(&self, shown: &Arc<Vec<WallPhoto>>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -649,10 +740,11 @@ impl Photos {
                         .flex()
                         .items_end()
                         .gap(px(10.))
-                        .child(div().text_title(&style).child(month.strftime("%B").to_string()))
+                        .child(div().text_title(&style).text_size(px(20.)).child(month.strftime("%B").to_string()))
                         .child(
                             div()
                                 .text_title(&style)
+                                .text_size(px(20.))
                                 .font_weight(gpui_kit::FontWeight::LIGHT)
                                 .text_color(style.colors.text_tertiary)
                                 .child(month.strftime("%Y").to_string()),
@@ -688,8 +780,13 @@ impl Photos {
                                 }
                             });
                         };
-                        elements
-                            .push(tile(photo, place, being, &self.pictures, on_click, window, cx).into_any_element());
+                        let id = photo.id;
+                        let on_menu = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            this.photo_menu(index, id, event.position, window, cx);
+                        });
+                        let tile = tile(photo, place, being, &self.pictures, on_click, window, cx)
+                            .on_mouse_down(MouseButton::Right, on_menu);
+                        elements.push(tile.into_any_element());
                     }
                 }
             }
@@ -898,7 +995,7 @@ impl Photos {
                 .enumerate()
                 .map(|(n, card)| self.card(n, card, px(MEMORIES - 12.), window, cx))
                 .collect();
-            div().h(px(MEMORIES)).pl(px(EDGE)).pr(px(RAIL)).flex().gap(px(16.)).children(cards)
+            div().h(px(MEMORIES)).pl(px(EDGE)).pr(px(RAIL)).flex().gap(px(12.)).pt(px(12.)).children(cards)
         });
         let strips = self.strips(&shown, window, cx);
         div().children(lead).child(div().relative().h(px(self.layout.height + 60.)).children(strips)).into_any_element()
@@ -912,7 +1009,7 @@ impl Photos {
             .map(|person| {
                 let id = person.person.id;
                 let portrait = self.known(id).and_then(|known| known.portrait);
-                let ring = px(148.);
+                let ring = px(112.);
                 let portrait = match portrait.and_then(|it| Some((self.photo(it.file)?, it.face))) {
                     Some((of, Some(face))) => {
                         div().relative().size(ring).child(portrait_of(of, face, ring / 2., &self.pictures, window, cx))
@@ -931,8 +1028,8 @@ impl Photos {
                     .flex_col()
                     .items_center()
                     .gap(px(12.))
-                    .p(px(18.))
-                    .rounded(px(20.))
+                    .p(px(12.))
+                    .rounded(style.metrics.card_radius)
                     .cursor_pointer()
                     .hover(|this| this.bg(style.colors.subtle_hover))
                     .active(|this| this.bg(style.colors.subtle_pressed))
@@ -952,11 +1049,12 @@ impl Photos {
         div()
             .flex()
             .flex_col()
-            .gap(px(26.))
+            .gap(px(20.))
+            .pt(px(16.))
             .pb(px(48.))
             .children(self.questions(window, cx))
             .children(self.invitation(cx))
-            .child(div().flex().flex_wrap().gap(px(12.)).px(px(EDGE - 18.)).children(people))
+            .child(div().flex().flex_wrap().gap(px(12.)).px(px(EDGE - 12.)).children(people))
             .into_any_element()
     }
 
@@ -970,7 +1068,7 @@ impl Photos {
 
     /// Faces that the hub thinks it knows, side by side, to say yes or no to.
     fn questions(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        const SIDE: f32 = 148.;
+        const SIDE: f32 = 120.;
         let style = cx.style();
         let c = style.colors.clone();
         let everybody = self.people.ready()?;
@@ -1007,7 +1105,7 @@ impl Photos {
                 .flex_col()
                 .gap(px(10.))
                 .p(px(8.))
-                .rounded(px(22.))
+                .rounded(px(12.))
                 .bg(c.control)
                 .border_1()
                 .border_color(c.card_border)
@@ -1081,8 +1179,8 @@ impl Photos {
                 .flex()
                 .items_center()
                 .gap(px(18.))
-                .p(px(20.))
-                .rounded(px(20.))
+                .p(px(16.))
+                .rounded(style.metrics.card_radius)
                 .bg(c.glow)
                 .border_1()
                 .border_color(c.glow_border)
@@ -1197,7 +1295,6 @@ impl Render for Photos {
         };
         let arrived = self.arrived.at(window, cx);
         let content = self.content(width, window, cx);
-        let heading = self.heading(cx);
         let page = div()
             .id("photos-page")
             .relative()
@@ -1225,11 +1322,9 @@ impl Render for Photos {
                     cx.notify();
                 }),
             )
-            .child(self.header(cx))
             .children(self.trouble.clone().map(|words| {
-                div().px(px(EDGE)).pb(px(12.)).child(Notice::new(Tone::Critical, "That did not work").text(words))
+                div().px(px(EDGE)).pt(px(12.)).child(Notice::new(Tone::Critical, "That did not work").text(words))
             }))
-            .children(heading)
             .child(
                 div()
                     .relative()
@@ -1254,6 +1349,13 @@ impl Render for Photos {
             )
             .children(self.actions(window, cx));
         let page = page.child(self.uploads.clone()).children(self.viewer.clone());
-        drop_zone(page, self.uploads.clone(), None, true, cx)
+        let page = drop_zone(page, self.uploads.clone(), None, true, cx);
+        let room = page_width(window, cx) - px(side_width("photo-places-list", 208., cx));
+        let screen = screen(self.toolbar(room, cx), page, cx);
+        div()
+            .size_full()
+            .flex()
+            .child(self.places(window, cx))
+            .child(div().flex_1().min_w_0().h_full().child(screen))
     }
 }

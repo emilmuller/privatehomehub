@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, BorderStyle, Bounds, BoxShadow, Corners, Hsla, Pixels, Point, canvas, px, quad};
 
-use crate::{ActiveStyle, Style, house::Frosted};
+use crate::{ActiveStyle, Style, house::{Frosted, Glazed}};
 
 /// A sheet of glass, as large as what it is put in. That has to be `relative`, with the glass as its first child.
 ///
@@ -69,7 +69,8 @@ fn sheet(radius: Pixels, light: f32, shadows: impl Fn(Hsla) -> [BoxShadow; 2] + 
 
 /// What is seen through the glass. It hides the shadow of the glass itself, too.
 fn behind(bounds: Bounds<Pixels>, radii: Corners<Pixels>, style: &Style, window: &mut gpui_kit::Window, cx: &App) {
-    let Some(Frosted { picture, size }) = cx.try_global::<Frosted>() else {
+    let id = window.window_handle().window_id();
+    let Some(Glazed { picture, size }) = cx.try_global::<Frosted>().and_then(|frosted| frosted.0.get(&id)) else {
         window.paint_quad(quad(
             bounds,
             radii,

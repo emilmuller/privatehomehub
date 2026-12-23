@@ -2,7 +2,7 @@
 
 use std::{fs, io, path::PathBuf};
 
-use gpui_kit::{App, BorrowAppContext};
+use gpui_kit::{App, BorrowAppContext, Global};
 use hub_ui::{Appearance, Place, home_place, set_place};
 use serde::{Deserialize, Serialize};
 
@@ -14,12 +14,20 @@ struct Look {
     appearance: Appearance,
     /// Where the sun shone last, so that it does not jump when somebody comes in. Rounded, because anybody can read it.
     sky: Option<Place>,
+    /// Whether somebody was told that the app goes on by the clock when all its windows are closed.
+    said_it_stays: bool,
 }
+
+/// The same, while the app runs.
+struct SaidItStays(bool);
+
+impl Global for SaidItStays {}
 
 pub fn init(cx: &mut App) {
     let look = load();
     cx.set_global(look.appearance);
     set_place(look.sky, cx);
+    cx.set_global(SaidItStays(look.said_it_stays));
 }
 
 pub fn set_appearance(appearance: Appearance, cx: &mut App) {
@@ -27,11 +35,22 @@ pub fn set_appearance(appearance: Appearance, cx: &mut App) {
     save(cx);
 }
 
+/// Whether it is time to say that the app goes on without a window. That is so only once.
+#[cfg(target_os = "windows")]
+pub fn says_it_stays(cx: &mut App) -> bool {
+    let is_new = !std::mem::replace(&mut cx.global_mut::<SaidItStays>().0, true);
+    if is_new {
+        save(cx);
+    }
+    is_new
+}
+
 /// Remembers what is on the screen now.
 pub fn save(cx: &App) {
     let round = |degrees: f64| (degrees * 2.).round() / 2.;
     let sky = home_place(cx).map(|place| Place { latitude: round(place.latitude), longitude: round(place.longitude) });
-    let look = Look { appearance: *cx.global::<Appearance>(), sky };
+    let said_it_stays = cx.global::<SaidItStays>().0;
+    let look = Look { appearance: *cx.global::<Appearance>(), sky, said_it_stays };
     let write = || {
         let file = file().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
         fs::create_dir_all(file.parent().unwrap_or(&file))?;

@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Task, Window, div, px};
 use hub_app::{Account, HomeLocation, failure, online};
 use hub_client::protocol::Location;
-use hub_ui::{ActiveStyle, Field, Icon, Notice, StyledText, Tone, close_dialog, open_dialog, progress_ring};
+use hub_ui::{ActiveStyle, Asked, Field, Icon, Notice, StyledText, Tone, close_dialog, open_dialog, progress_ring};
 
 /// Somebody who stops typing for this long wants to see what there is.
 const PAUSE: Duration = Duration::from_millis(600);
@@ -21,9 +21,12 @@ struct Locate {
 }
 
 pub fn ask(window: &mut Window, cx: &mut App) {
-    let locate = cx.new(|cx| Locate::new(window, cx));
-    let focus = locate.read(cx).words.focus_handle(cx);
-    open_dialog("Where is home?", px(520.), locate, Some(focus), window, cx);
+    let make = |window: &mut Window, cx: &mut App| {
+        let locate = cx.new(|cx| Locate::new(window, cx));
+        let focus = locate.read(cx).words.focus_handle(cx);
+        Asked::focused(locate, focus)
+    };
+    open_dialog("Where is home?", px(520.), make, window, cx);
 }
 
 impl Locate {

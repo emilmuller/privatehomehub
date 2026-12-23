@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Pixels, Point, SharedString, div, px, relative};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div, px, relative};
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
-use hub_ui::{ActiveStyle, StyledText, glass, region};
+use hub_ui::{ActiveStyle, StyledText, region};
 use jiff::civil::Date;
 
 use crate::{
@@ -66,15 +66,10 @@ pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
                 .min_h_0()
                 .overflow_hidden()
                 .relative()
-                .rounded(style.metrics.card_radius)
-                .child(glass(style.metrics.card_radius))
                 .children(
                     weeks
                         .iter()
-                        .enumerate()
-                        .map(|(index, start)| {
-                            week(page, *start, (index == 0, index + 1 == weeks.len()), &items, lanes, &tints, cx)
-                        })
+                        .map(|start| week(page, *start, &items, lanes, &tints, cx))
                         .collect::<Vec<_>>(),
                 ),
         )
@@ -100,7 +95,6 @@ impl Item {
 fn week(
     page: &CalendarPage,
     start: Date,
-    (top, bottom): (bool, bool),
     items: &[Item],
     lanes: usize,
     tints: &Tints,
@@ -112,7 +106,7 @@ fn week(
     let (shown, more) = fit(bars, lanes);
 
     let mut row =
-        div().relative().flex().flex_1().min_h_0().when(!top, |this| this.border_t_1().border_color(c.divider)).child(
+        div().relative().flex().flex_1().min_h_0().border_t_1().border_color(c.divider).child(
             div()
                 .flex_none()
                 .w(px(WEEK_NUMBERS))
@@ -124,13 +118,7 @@ fn week(
                 .child(words::week_number(words::days_after(start, 3)).to_string()),
         );
     for column in 0..7 {
-        row = row.child({
-            let cell = day_cell(page, words::days_after(start, column), cx);
-            let radius = style.metrics.card_radius;
-            // Nothing shows outside the round corners of the glass.
-            cell.when(top && column == 6, |this| this.rounded_tr(radius))
-                .when(bottom && column == 6, |this| this.rounded_br(radius))
-        });
+        row = row.child(day_cell(page, words::days_after(start, column), cx));
     }
     let mut over = div().absolute().top_0().bottom_0().left(px(WEEK_NUMBERS)).right_0();
     for bar in shown {
@@ -231,7 +219,17 @@ fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> g
         .border_color(c.divider)
         .when(weekend || outside, |this| this.bg(c.subtle_pressed.opacity(0.6)))
         .hover(|this| this.bg(c.subtle_hover))
-        .on_click(cx.listener(move |this, _, window, cx| this.new_event(day.at(9, 0, 0, 0), true, window, cx)))
+        .when(day == page.day && !is_today, |this| this.bg(c.accent.opacity(0.08)))
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
+            2 => this.new_event(day.at(9, 0, 0, 0), true, window, cx),
+            _ => this.go(day, cx),
+        }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.empty_menu(day.at(9, 0, 0, 0), true, event.position, window, cx);
+            }),
+        )
         .drag_over::<Dragged>(move |this, _, _, _| this.bg(highlight))
         .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
             this.move_to(&dragged.occurrence, dragged.start_on(day, &this.zone), window, cx);
@@ -290,7 +288,7 @@ fn chip(
     let over = page.zone.to_datetime(occurrence.ends_at) <= page.now;
     let tint = tints.of(occurrence, cx);
     let tint = if over { tint.faded(&style) } else { tint };
-    let radius = px(if style.metrics.control_radius > px(6.) { 6. } else { 4. });
+    let radius = px(4.);
     let (first, _) = layout::days(occurrence, &page.zone);
     let (drawn_from, width) = (words::days_after(week, bar.from as i32), (page.room.get().0 - WEEK_NUMBERS) / 7.);
     let grab = move |at: Point<Pixels>| grab_in_days(first, drawn_from, at.x, width);
@@ -343,7 +341,7 @@ pub fn event(
     grab: impl Fn(Point<Pixels>) -> i64 + 'static,
     cx: &mut Context<CalendarPage>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let opened = occurrence.clone();
+    let (opened, with_menu) = (occurrence.clone(), occurrence.clone());
     let title = SharedString::from(occurrence.title.clone());
     div()
         .id(id)
@@ -355,6 +353,13 @@ pub fn event(
             cx.stop_propagation();
             this.open(&opened, window, cx);
         }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.event_menu(&with_menu, event.position, window, cx);
+            }),
+        )
         .when(page.is_editable(occurrence), |this| {
             let (down, moved) = (page.pressed.clone(), page.pressed.clone());
             let page = cx.weak_entity();
