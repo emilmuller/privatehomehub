@@ -67,6 +67,12 @@ pub enum Body {
         text: String,
         keeps_from: Option<Uuid>,
     },
+    /// After a pause the provider remembers nothing and reads everything again. From here on the AI sees everything
+    /// before `keeps_from` without the details of its steps, and what it thought before this entry is gone. Not shown
+    /// to people.
+    Pause {
+        keeps_from: Uuid,
+    },
 }
 
 impl Body {
@@ -80,7 +86,8 @@ impl Body {
             | Self::Background { .. }
             | Self::Notice { .. }
             | Self::Result { .. }
-            | Self::Summary { .. } => String::new(),
+            | Self::Summary { .. }
+            | Self::Pause { .. } => String::new(),
         }
     }
 }

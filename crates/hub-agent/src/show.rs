@@ -19,7 +19,7 @@ pub fn report(title: &str, answer: &str) -> String {
 /// None for what is only between the hub and the AI.
 pub fn entry(entry: &Entry) -> Option<Shown> {
     let body = match &entry.body {
-        Body::Setup { .. } | Body::Background { .. } => return None,
+        Body::Setup { .. } | Body::Background { .. } | Body::Pause { .. } => return None,
         Body::Person { content, .. } => EntryBody::Person { content: content.clone() },
         Body::Notice { text, .. } => match text.split_once(IS_DONE) {
             Some((helper, report)) if helper.starts_with(HELPER) => EntryBody::Notice {
