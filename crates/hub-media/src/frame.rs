@@ -68,7 +68,15 @@ impl<R: Read + Seek> Video<R> {
         Ok(Self { file, len, mp4, track, turn })
     }
 
-    fn track(&self) -> &Track {
+    pub fn index(&self) -> &Mp4 {
+        &self.mp4
+    }
+
+    pub fn turn(&self) -> Orientation {
+        self.turn
+    }
+
+    pub fn track(&self) -> &Track {
         &self.mp4.tracks()[&self.track]
     }
 

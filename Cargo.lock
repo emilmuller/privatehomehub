@@ -6060,9 +6060,11 @@ name = "hub-media"
 version = "0.1.0"
 dependencies = [
  "heifer",
+ "heifer-hevc-dec",
  "hub-protocol",
  "image",
  "jiff 1.1.1",
+ "memchr",
  "moxcms",
  "nom-exif",
  "re_mp4",
