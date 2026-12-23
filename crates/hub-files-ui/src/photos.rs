@@ -15,7 +15,9 @@ use gpui_kit::{
 use hub_app::{Account, DraggedFiles, Loaded, Section, can_undo, failure, keep_in, on_change, online, show};
 use hub_client::{
     Error, Session,
-    protocol::{Album, ChangeFile, Destination, Guess, InPhotos, NewTag, Person, PersonSummary, Space, WallPhoto},
+    protocol::{
+        Album, ChangeFile, Destination, Guess, HomeShows, InPhotos, NewTag, Person, PersonSummary, Space, WallPhoto,
+    },
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Edge, Field, Icon, Kind, Notice, Picked, StyledText, Tone, Toolbar, open_menu,
@@ -28,6 +30,7 @@ use crate::{
     chosen::{Chosen, bar, each},
     cover::{follow, photo, portrait as portrait_of, shade},
     motion::{Rise, mix},
+    on_home::show_on_home,
     pick,
     pictures::Pictures,
     tile::{Being, tile},
@@ -473,15 +476,28 @@ impl Photos {
             true => (Space::Household, "Share with everyone at home", Icon::People),
             false => (Space::Private, "Only for me", Icon::Lock),
         };
-        let options = vec![
+        let mut options = vec![
             Picked::from("Open").icon(Icon::Eye),
             Picked::from("Open in its own window").icon(Icon::Apart),
             Picked::from("Choose").icon(Icon::Check).divided(),
             Picked::from(words).icon(icon),
             Picked::from("Move to the trash").icon(Icon::Delete).divided(),
         ];
+        // A video would not hold still behind words, and there is only one place for a photo.
+        let is_video = self.shown.iter().flat_map(|shown| shown.iter()).any(|it| it.id == photo && it.video);
+        if !is_video && self.chosen.len() <= 1 {
+            options.push(Picked::from("Show on Home").icon(Icon::Home));
+            let last = options.len() - 1;
+            // Next to who may see it, away from the trash.
+            options.swap(last - 1, last);
+        }
+        let on_home = options.len() - 2;
+        let has_home = options.len() == 6;
         let this = cx.weak_entity();
         let pick = move |picked: usize, window: &mut Window, cx: &mut App| {
+            if has_home && picked == on_home {
+                return show_on_home(HomeShows::Photo(photo), cx);
+            }
             let _ = this.update(cx, |this, cx| {
                 if picked >= 3 && !this.chosen.contains(&photo) {
                     this.chosen.only(photo);
@@ -571,6 +587,7 @@ impl Photos {
             let icon = if album.space == Space::Private { Icon::Lock } else { Icon::Named("image") };
             let count = Some(album.count.to_string().into());
             let item = side_item(album.id, icon, album.name.clone(), count, is_exactly(&to), cx).pl(px(24.));
+            let item = item.on_mouse_down(MouseButton::Right, album_menu(album.id));
             items.push(at(is_exactly(&to), to, item, cx));
         }
         let content = div().size_full().flex().flex_col().child(side_title("Photos", div(), window, cx)).child(
@@ -681,6 +698,7 @@ impl Photos {
         let hovered = window.use_keyed_state(("card", n), cx, |_, _| false);
         let lift = crate::motion::spring(("card-lift", n), f32::from(*hovered.read(cx)), window, cx);
         let opens = card.opens;
+        let album = if let Showing::Album(id) = &opens { Some(*id) } else { None };
         div()
             .id(("card", n))
             .role(Role::Button)
@@ -699,6 +717,7 @@ impl Photos {
                 })
             })
             .on_click(cx.listener(move |this, _, window, cx| this.go(opens.clone(), window, cx)))
+            .when_some(album, |this, album| this.on_mouse_down(MouseButton::Right, album_menu(album)))
             .children(cover.map(|cover| photo(&cover, false, radius, mix(1., 1.05, lift), &self.pictures, window, cx)))
             .child(shade(radius, 0.72))
             .child(
@@ -1364,6 +1383,15 @@ impl Render for Photos {
         let room = page_width(window, cx) - px(side_width("photo-places-list", 208., cx));
         let screen = screen(self.toolbar(room, cx), page, cx);
         div().size_full().flex().child(self.places(window, cx)).child(div().flex_1().min_w_0().h_full().child(screen))
+    }
+}
+
+/// What can be done with an album.
+fn album_menu(album: Uuid) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) {
+    move |event, window, cx| {
+        cx.stop_propagation();
+        let options = vec![Picked::from("Show on Home").icon(Icon::Home)];
+        open_menu(event.position, options, move |_, _, cx| show_on_home(HomeShows::Album(album), cx), window, cx);
     }
 }
 

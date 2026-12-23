@@ -12,11 +12,11 @@ use gpui_kit::{
 use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change, online, show, words};
 use hub_client::{
     Error, Session,
-    protocol::{Album, Comment, Face, FileDetails, NewTag, Person, PreviewSize, Space, Tag, WallPhoto},
+    protocol::{Album, Comment, Face, FileDetails, HomeShows, NewTag, Person, PreviewSize, Space, Tag, WallPhoto},
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Field, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row,
-    menu_at, on_photo, page_bounds, progress_ring_on, window_menu_button,
+    menu_at, on_photo, open_menu, page_bounds, progress_ring_on, window_menu_button,
 };
 use jiff::tz::TimeZone;
 use uuid::Uuid;
@@ -26,6 +26,7 @@ use crate::{
     cover::{between, filling, follow, photo},
     files::{as_photo, habits::Habits},
     motion::{Glide, Rise, mix, spring},
+    on_home::show_on_home,
     photos::out_of_the_trash,
     pick,
     pictures::{Pictures, open_file},
@@ -549,6 +550,28 @@ impl Viewer {
             }))
             .child(face)
             .into_any_element()
+    }
+
+    fn menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        type Does = fn(&mut Viewer, &mut Window, &mut Context<Viewer>);
+        let mut all: Vec<(Picked, Does)> = Vec::new();
+        if !self.photos[self.index].video {
+            let show: Does = |this, _, cx| show_on_home(HomeShows::Photo(this.current()), cx);
+            all.push((Picked::from("Show on Home").icon(Icon::Home), show));
+        }
+        all.push((Picked::from("Save a copy").icon(Icon::Download), |this, _, cx| this.save(cx)));
+        if !self.alone {
+            all.push((Picked::from("Open in its own window").icon(Icon::Apart), |this, _, cx| this.go_apart(cx)));
+        }
+        let full = Icon::Named(if window.is_fullscreen() { "fullscreen-exit" } else { "fullscreen" });
+        all.push((Picked::from("Full screen").icon(full).keys("F11"), |_, window, _| window.toggle_fullscreen()));
+        all.push((Picked::from("Move to the trash").icon(Icon::Delete).divided(), |this, _, cx| this.trash(cx)));
+        let (options, does): (Vec<Picked>, Vec<Does>) = all.into_iter().unzip();
+        let this = cx.weak_entity();
+        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| does[index](this, window, cx));
+        };
+        open_menu(at, options, pick, window, cx);
     }
 
     fn trash(&mut self, cx: &mut Context<Self>) {
@@ -1399,6 +1422,12 @@ impl Render for Viewer {
                                     cx.notify();
                                 }
                             }))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|this, event: &gpui_kit::MouseDownEvent, window, cx| {
+                                    this.menu(event.position, window, cx);
+                                }),
+                            )
                             .on_mouse_up(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {

@@ -253,7 +253,7 @@ async fn all_in(
     let mut folders = vec![(path, target)];
     while let Some((path, target)) = folders.pop() {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let folder = NewFolder { space: target.space, parent: target.folder, name };
+        let folder = NewFolder { space: target.space, parent: target.folder, name, keep_out_of_photos: false };
         let folder = session.create_folder(&folder).await.map_err(std::io::Error::other)?;
         let target = Target { folder: Some(folder.id), ..target };
         let mut entries = tokio::fs::read_dir(&path).await?;

@@ -477,7 +477,11 @@ impl Drive {
         }
         let id = self.thing(from).await?;
         self.fits(folder, &name, matches!(source, Place::Folder(..)))?;
-        let change = hub_protocol::ChangeFile { name: Some(name), move_to: Some(self.destination(folder)) };
+        let change = hub_protocol::ChangeFile {
+            name: Some(name),
+            move_to: Some(self.destination(folder)),
+            ..Default::default()
+        };
         self.files.change(&self.me, id, change).await.map(drop)
     }
 
@@ -527,7 +531,7 @@ impl Drive {
         let (folder, name) = self.target(path).await?;
         self.fits(folder, &name, true)?;
         let to = self.destination(folder);
-        let new = NewFolder { space: to.space, parent: to.parent, name };
+        let new = NewFolder { space: to.space, parent: to.parent, name, keep_out_of_photos: false };
         self.files.create_folder(&self.me, new).await.map(drop)
     }
 

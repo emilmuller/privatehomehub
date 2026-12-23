@@ -32,6 +32,7 @@ pub(crate) struct Item {
     pub has_preview: bool,
     pub glimpse: Option<Vec<u8>>,
     pub inside: Option<i64>,
+    pub out_of_photos: bool,
     pub uploaded_by: Uuid,
     pub added_at: SqlTimestamp,
     pub trashed_at: Option<SqlTimestamp>,
@@ -43,6 +44,7 @@ macro_rules! items {
         concat!(
             "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, i.width, i.height, i.seconds,
                     i.taken_at, i.latitude, i.longitude, i.uploaded_by, i.added_at, i.trashed_at,
+                    i.out_of_photos,
                     p.source is not null as has_preview, p.glimpse,
                     case when i.kind = 'folder' then
                         (select count(*) from items c where c.parent = i.id and c.trashed_at is not distinct from i.trashed_at)
@@ -92,6 +94,7 @@ impl Item {
             has_preview: self.has_preview,
             glimpse: self.glimpse.map(Into::into),
             inside: self.inside.map(|n| n as u64),
+            keep_out_of_photos: self.out_of_photos,
             uploaded_by: self.uploaded_by,
             added_at: self.added_at.to_jiff(),
             trashed_at: self.trashed_at.map(SqlTimestamp::to_jiff),
@@ -170,6 +173,7 @@ impl Files {
         };
         let items: Vec<Item> = sqlx::query_as(items!(
             "where i.audience = any($1) and i.kind in ('photo', 'video') and i.trashed_at is null
+               and (i.parent = any(array(select id from out_of_photos))) is not true
                and ($2::timestamptz is null or (i.taken_at, i.id) < ($2, $3))
              order by i.taken_at desc, i.id desc limit $4"
         ))
@@ -190,6 +194,7 @@ impl Files {
             "select i.id, i.audience, i.kind = 'video', i.seconds, i.width, i.height, i.taken_at, p.glimpse
              from items i left join previews p on p.source = i.blob and p.size = 'small'
              where i.audience = any($1) and i.kind in ('photo', 'video') and i.trashed_at is null
+               and (i.parent = any(array(select id from out_of_photos))) is not true
              order by i.taken_at desc, i.id desc",
         )
         .bind(viewer.audiences())
@@ -229,12 +234,14 @@ impl Files {
         let audience = viewer.audience(folder.space);
         self.check_folder(audience, folder.parent).await?;
         let id: Uuid = sqlx::query_scalar(
-            "insert into items (audience, parent, kind, name, uploaded_by) values ($1, $2, 'folder', $3, $4) returning id",
+            "insert into items (audience, parent, kind, name, uploaded_by, out_of_photos)
+             values ($1, $2, 'folder', $3, $4, $5) returning id",
         )
         .bind(audience)
         .bind(folder.parent)
         .bind(name)
         .bind(viewer.user)
+        .bind(folder.keep_out_of_photos)
         .fetch_one(&self.0.pool)
         .await?;
         self.home_changed();
@@ -263,6 +270,17 @@ impl Files {
                 .bind(clean_file_name(&name)?)
                 .execute(&self.0.pool)
                 .await?;
+        }
+        if let Some(keep_out) = change.keep_out_of_photos {
+            if item.kind != "folder" {
+                return Err(FilesError::BadRequest("Only a folder can be kept out of Photos".into()));
+            }
+            sqlx::query("update items set out_of_photos = $2 where id = $1")
+                .bind(id)
+                .bind(keep_out)
+                .execute(&self.0.pool)
+                .await?;
+            self.0.new_faces.notify_one();
         }
         if let Some(destination) = change.move_to {
             self.move_item(viewer, &item, destination).await?;
@@ -337,12 +355,12 @@ impl Files {
         sqlx::query(
             "with copies as (select * from unnest($1::uuid[], $2::uuid[]) as c (old, new))
              insert into items (id, audience, parent, kind, name, mime, blob, width, height, seconds, taken_at,
-                                latitude, longitude, uploaded_by)
+                                latitude, longitude, uploaded_by, out_of_photos)
              select c.new, $3, case when i.id = $4 then $5 else p.new end, i.kind,
                     case when i.id = $4 then $6 else i.name end, i.mime,
                     (select there.id from blobs here join blobs there on there.content = here.content
                      where here.id = i.blob and there.audience = $3),
-                    i.width, i.height, i.seconds, i.taken_at, i.latitude, i.longitude, $7
+                    i.width, i.height, i.seconds, i.taken_at, i.latitude, i.longitude, $7, i.out_of_photos
              from copies c join items i on i.id = c.old left join copies p on p.old = i.parent",
         )
         .bind(&old)
