@@ -48,7 +48,7 @@ async fn names(session: &Session, tree: &Tree) -> (Vec<String>, usize) {
 async fn only_what_changed() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    let folder = |space, parent, name: &str| NewFolder { space, parent, name: name.into() };
+    let folder = |space, parent, name: &str| NewFolder { space, parent, name: name.into(), keep_out_of_photos: false };
     let taxes = emil.create_folder(&folder(Space::Household, None, "Taxes")).await.unwrap();
     let diary = emil.create_folder(&folder(Space::Private, None, "Diary")).await.unwrap();
     let letter = send(&emil, b"Dear", NewUpload { parent: Some(taxes.id), ..new("letter.txt", b"Dear", None) });
@@ -122,7 +122,7 @@ async fn nobody_overwrites_somebody_else() {
     assert_eq!(refusal(old), ProblemCode::Conflict);
 
     // Deleting a folder only deletes what was seen in it.
-    let folder = NewFolder { space: Space::Household, parent: None, name: "Lists".into() };
+    let folder = NewFolder { space: Space::Household, parent: None, name: "Lists".into(), keep_out_of_photos: false };
     let folder = emil.create_folder(&folder).await.unwrap();
     let tree = emil.tree(None).await.unwrap();
     let latest = tree.items.iter().find(|item| item.id == folder.id).unwrap().revision;

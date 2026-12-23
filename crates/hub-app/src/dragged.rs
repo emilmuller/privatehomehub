@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, FontWeight, SharedString, Task, Window, div, px};
+use gpui_kit::{App, Context, FontWeight, Pixels, Point, SharedString, Task, Window, div, px};
 use hub_client::Error;
 use hub_ui::{ActiveStyle, Icon, StyledText};
 use uuid::Uuid;
@@ -16,12 +16,19 @@ pub struct DraggedFiles {
     pub ids: Arc<[Uuid]>,
     icon: Icon,
     name: SharedString,
+    /// Where the pointer took hold of what is dragged.
+    held: Point<Pixels>,
 }
 
 impl DraggedFiles {
     /// `name` is what stands next to the pointer.
     pub fn new(ids: impl Into<Arc<[Uuid]>>, icon: Icon, name: impl Into<SharedString>) -> Self {
-        Self { ids: ids.into(), icon, name: name.into() }
+        Self { ids: ids.into(), icon, name: name.into(), held: Point::default() }
+    }
+
+    /// What goes with the pointer. `held` is where that took hold, as the listener of a drag gets it.
+    pub fn held(&self, held: Point<Pixels>) -> Self {
+        Self { held, ..self.clone() }
     }
 
     /// Brings them to this computer, for a place that can only take them from there, such as a chat, where they are
@@ -61,7 +68,7 @@ impl Render for DraggedFiles {
         let style = cx.style();
         let c = &style.colors;
         let count = self.ids.len();
-        div()
+        let label = div()
             .flex()
             .items_center()
             .gap(px(8.))
@@ -89,6 +96,8 @@ impl Render for DraggedFiles {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(count.to_string()),
                 )
-            })
+            });
+        // A photo is much larger than this, so without it the label would be where the photo has its corner.
+        div().pl(self.held.x + px(14.)).pt(self.held.y + px(10.)).child(label)
     }
 }

@@ -35,6 +35,7 @@ mod people;
 mod region;
 mod style;
 mod system;
+mod taskbar;
 mod tick;
 mod window;
 mod window_icon;
@@ -70,12 +71,14 @@ pub use region::{Region, region};
 pub use style::{
     ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, home_place, outlook, set_place, set_weather,
 };
+pub use system::has_material;
+pub use taskbar::{TaskbarGroup, set_taskbar_group};
 pub use tick::Tick;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, remove_system_shadow,
     see_through, window_buttons,
 };
-pub use window_icon::{set_window_face, set_window_icon};
+pub use window_icon::{icon_file, icon_png, set_window_face, set_window_icon};
 
 use gpui_kit::App;
 

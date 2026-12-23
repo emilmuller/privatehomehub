@@ -1,11 +1,12 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Section, failure, online};
 use hub_client::{
     Error,
     protocol::{Role, StartByItself, clean_name},
 };
+use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{
     ActiveStyle, Appearance, Button, Card, Field, Icon, Notice, Segmented, StyledText, Tone, page, row, switch,
 };
@@ -23,6 +24,7 @@ pub struct YourHome {
     /// Whether the hub starts with its computer. The owner knows, if the hub can do that at all.
     starts: Loaded<Option<StartByItself>>,
     trouble: Option<SharedString>,
+    photo: Entity<PhotoOfTheDay>,
 }
 
 impl YourHome {
@@ -46,7 +48,9 @@ impl YourHome {
                 |session| async move { session.starts_by_itself().await },
             );
         }
-        Self { name, saving: false, starts: Loaded::Loading, trouble: None }
+        let photo = cx.new(PhotoOfTheDay::new);
+        cx.observe(&photo, |_, _, cx| cx.notify()).detach();
+        Self { name, saving: false, starts: Loaded::Loading, trouble: None, photo }
     }
 
     /// The new name, if there is one.
@@ -196,14 +200,33 @@ impl YourHome {
             Segmented::new("look", &["Like the system", "With the sun", "Light", "Dark"], selected, |index, _, cx| {
                 look::set_appearance(LOOKS[index], cx);
             });
-        Card::new().flush().child(row(
-            Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
-            "Look on this computer",
-            words,
-            vec![pick.into_any_element()],
-            true,
-            cx,
-        ))
+        Card::new()
+            .flush()
+            .child(row(
+                Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
+                "Look on this computer",
+                words,
+                vec![pick.into_any_element()],
+                true,
+                cx,
+            ))
+            .children(self.photo_on_home(cx))
+    }
+}
+
+impl YourHome {
+    fn photo_on_home(&self, cx: &App) -> Vec<AnyElement> {
+        const ROWS: [(Icon, &str, &str); 2] = [
+            (Icon::Photos, "The photo on Home", "Everybody has their own. Private ones only show up if you pick them."),
+            (Icon::Clock, "How long it stays", "Right on the photo you can always say “Not this one”."),
+        ];
+        PhotoOfTheDay::choices(&self.photo, cx)
+            .into_iter()
+            .zip(ROWS)
+            .map(|(choice, (icon, title, words))| {
+                row(icon.size(px(24.)), title, words, vec![choice], false, cx).into_any_element()
+            })
+            .collect()
     }
 }
 

@@ -22,7 +22,7 @@ mod windows {
     use std::{rc::Rc, sync::Arc, time::Duration};
 
     use gpui_kit::{App, Global};
-    use hub_app::{Account, Nudge, nudge};
+    use hub_app::{About, Account, Nudge, nudge};
     use hub_ui::Icon;
     use tokio::sync::mpsc;
     use tray_icon::{
@@ -101,11 +101,9 @@ mod windows {
                 nudge(
                     Nudge {
                         id: "still-here".into(),
-                        icon: Icon::Bell,
-                        color: None,
+                        about: About::App,
                         title: "Still here, by the clock".into(),
-                        words: Rc::new(|| "Reminders and messages keep coming.".into()),
-                        stays: Duration::from_secs(12),
+                        words: "Reminders and messages keep coming.".into(),
                         open: Rc::new(desk::show_home),
                         or: Some(("Close completely".into(), Rc::new(commands::quit))),
                     },

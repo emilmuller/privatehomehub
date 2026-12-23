@@ -1,262 +1,248 @@
-//! Getting somebody's attention, also while the app is behind other windows: a small card of glass in the corner of the
-//! screen, like the ones the system shows, but one of ours, so that it can stay until it is no longer true.
+//! Getting somebody's attention, also while the app is behind other windows or has none: with the notifications of the
+//! system, so that they follow its rules, such as for quiet hours, and can be found again in its list.
+//!
+//! There are few of them. They are only for what somebody would be sorry to miss, and never for what is in front of
+//! them or what they just did themselves.
 
-use std::{rc::Rc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-use gpui_kit::prelude::*;
-use gpui_kit::{
-    Animation, AnimationExt, AnyWindowHandle, App, Bounds, Context, DisplayId, Global, Hsla, Pixels, Role,
-    SharedString, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, px,
-    size,
-};
-use hub_ui::{
-    ActiveStyle, Button, FLOATING_SHADOW, Icon, StyledText, floating_sheet,
-    motion::{PAGE, settle},
-    remove_system_shadow,
-};
+use gpui_kit::{App, Global, SharedString, SystemNotification, SystemNotificationAction};
+use hub_ui::icon_png;
+use serde::{Deserialize, Serialize};
+
+use crate::windows::APP_ID;
 
 type Then = Rc<dyn Fn(&mut App)>;
+
+/// What a nudge is about. People can turn each of them off on a computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum About {
+    Messages,
+    Reminders,
+    Assistant,
+    /// The app itself. Hardly ever, and always.
+    App,
+}
 
 /// Something worth looking up for.
 #[derive(Clone)]
 pub struct Nudge {
     /// Another one with the same id takes its place, and [`take_back`] finds it.
     pub id: SharedString,
-    pub icon: Icon,
-    /// The color of what it is about, or lamplight.
-    pub color: Option<Hsla>,
+    pub about: About,
     pub title: SharedString,
-    /// Asked again from time to time, because `in 5 minutes` does not stay true.
-    pub words: Rc<dyn Fn() -> SharedString>,
-    /// How long it stays if nobody does anything.
-    pub stays: Duration,
+    /// They may be read much later, so they say when something is and not how long that takes.
+    pub words: SharedString,
     /// What a click on it does. Going somewhere brings a window to the front, or opens one.
     pub open: Then,
     /// A second thing to do without opening the app, such as being told again later.
     pub or: Option<(SharedString, Then)>,
 }
 
-const WIDTH: Pixels = px(372.);
-const HEIGHT: Pixels = px(112.);
-/// Room for the shadow. Cards on top of each other share it, so that none covers another.
-const AROUND: Pixels = FLOATING_SHADOW;
-/// More than this at once is noise. The others wait for a free place.
-const MOST: usize = 4;
+/// From this many of one kind on, within a while, they become one.
+const MANY: usize = 3;
+const WHILE: Duration = Duration::from_secs(5 * 60);
+/// Somebody who writes ten messages in a row makes one sound and not ten: for this long, nothing new comes up about a
+/// chat that is up already, or about all of them.
+const BREATH: Duration = Duration::from_secs(60);
+/// The id of the button for the second thing to do.
+const OR: &str = "or";
 
-/// What is on the screen, by place, from the bottom up.
 #[derive(Default)]
-struct Shown {
-    places: [Option<Place>; MOST],
-    waiting: Vec<Nudge>,
+struct Nudges {
+    /// Those that the system has and when each came up, the newest last.
+    up: Vec<(Nudge, Instant)>,
+    /// Kinds of which there is only one for all of them now, and when that came up.
+    together: BTreeMap<About, Instant>,
+    off: BTreeSet<About>,
 }
 
-struct Place {
-    id: SharedString,
-    /// Drops the window with it, also one that is still opening.
-    window: Option<AnyWindowHandle>,
-    _opening: Task<()>,
+impl Global for Nudges {}
+
+pub(crate) fn init(cx: &mut App) {
+    let read = || serde_json::from_slice(&fs::read(file()?).ok()?).ok();
+    cx.set_global(Nudges { off: read().unwrap_or_default(), ..Default::default() });
+    cx.set_app_identity(APP_ID, "Private Home Hub");
+    if cfg!(windows)
+        && let Err(error) = show_our_icon(cx)
+    {
+        tracing::warn!(%error, "notifications have no icon");
+    }
+    cx.on_system_notification_response(|response, cx| {
+        let Some(nudge) = find(&response.tag, cx) else { return };
+        let then = match (&response.action_id, &nudge.or) {
+            (Some(action), Some((_, then))) if action.as_ref() == OR => then.clone(),
+            _ => nudge.open.clone(),
+        };
+        if let Some(about) = all_of(&response.tag) {
+            forget_kind(about, cx);
+        } else {
+            take_back(&nudge.id, cx);
+        }
+        // Whatever it does may ask for the app, too.
+        cx.defer(move |cx| then(cx));
+    });
 }
 
-impl Global for Shown {}
+/// Windows only knows the name of the app so far.
+fn show_our_icon(cx: &App) -> io::Result<()> {
+    let folder = crate::folder().ok_or_else(|| io::Error::other("this user has no folder for app data"))?.join("icons");
+    let picture = icon_png("homehub", 96, cx).ok_or_else(|| io::Error::other("the icon cannot be painted"))?;
+    let path = folder.join("homehub.png");
+    fs::create_dir_all(&folder)?;
+    fs::write(&path, picture)?;
+    #[cfg(windows)]
+    windows_registry::CURRENT_USER
+        .create(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))
+        .and_then(|key| key.set_string("IconUri", path.to_string_lossy().as_ref()))
+        .map_err(io::Error::other)?;
+    Ok(())
+}
 
 pub fn nudge(nudge: Nudge, cx: &mut App) {
-    take_back(&nudge.id, cx);
-    let shown = cx.default_global::<Shown>();
-    let Some(free) = shown.places.iter().position(Option::is_none) else {
-        shown.waiting.push(nudge);
+    let (about, id) = (nudge.about, nudge.id.clone());
+    let nudges = cx.global_mut::<Nudges>();
+    if nudges.off.contains(&about) {
         return;
-    };
-    let id = nudge.id.clone();
-    let options = options(free, cx);
-    // Without the usual root, which would fill the corners around the glass.
-    let opening = cx.open_window(options, move |window, cx| {
-        remove_system_shadow(window);
-        cx.new(|cx| Card::new(nudge, cx))
+    }
+    let before = nudges.up.extract_if(.., |(other, _)| other.id == id).last().map(|(_, since)| since);
+    let calm = about == About::Messages && before.is_some_and(|since| since.elapsed() < BREATH);
+    nudges.up.push((nudge.clone(), before.filter(|_| calm).unwrap_or_else(Instant::now)));
+    let kind = || nudges.up.iter().filter(|(other, _)| other.about == about);
+    // Reminders are for different moments, so each of them counts.
+    let merges = matches!(about, About::Messages | About::Assistant);
+    if let Some(since) = nudges.together.get(&about) {
+        if since.elapsed() >= BREATH {
+            show_together(about, cx);
+        }
+        return;
+    }
+    if merges && kind().filter(|(_, since)| since.elapsed() < WHILE).count() >= MANY {
+        let alone: Vec<_> = kind().map(|(other, _)| other.id.clone()).collect();
+        for id in alone {
+            cx.dismiss_system_notification(&id).detach();
+        }
+        return show_together(about, cx);
+    }
+    if calm {
+        return;
+    }
+    let actions = nudge.or.iter().map(|(label, _)| SystemNotificationAction { id: OR.into(), label: label.clone() });
+    cx.show_system_notification(SystemNotification {
+        tag: id,
+        title: nudge.title,
+        body: nudge.words,
+        actions: actions.collect(),
     });
-    let opening = cx.spawn(async move |cx| match opening.await {
-        Ok(window) => cx.update(|cx| {
-            if let Some(place) = &mut cx.default_global::<Shown>().places[free] {
-                place.window = Some(window.into());
-            }
-        }),
-        Err(error) => tracing::warn!(%error, "a nudge could not be shown"),
-    });
-    cx.default_global::<Shown>().places[free] = Some(Place { id, window: None, _opening: opening });
 }
 
-/// It is no longer true, or somebody has seen to it.
+/// One for all of a kind: who they are from, the newest first.
+fn show_together(about: About, cx: &mut App) {
+    let nudges = cx.global_mut::<Nudges>();
+    nudges.together.insert(about, Instant::now());
+    let mut from: Vec<&str> = Vec::new();
+    for (nudge, _) in nudges.up.iter().rev().filter(|(nudge, _)| nudge.about == about) {
+        if !from.contains(&nudge.title.as_ref()) {
+            from.push(&nudge.title);
+        }
+    }
+    let title = match about {
+        About::Messages => format!("New messages in {} chats", from.len()),
+        _ => format!("{} things from your assistant", from.len()),
+    };
+    let body = from.join(", ").into();
+    cx.show_system_notification(SystemNotification {
+        tag: tag_of(about),
+        title: title.into(),
+        body,
+        actions: Vec::new(),
+    });
+}
+
+fn tag_of(about: About) -> SharedString {
+    format!("all-{about:?}").into()
+}
+
+fn all_of(tag: &str) -> Option<About> {
+    [About::Messages, About::Assistant].into_iter().find(|about| tag_of(*about) == tag)
+}
+
+/// The nudge that somebody clicked, or the newest of those that are one.
+fn find(tag: &str, cx: &App) -> Option<Nudge> {
+    let up = cx.global::<Nudges>().up.iter().map(|(nudge, _)| nudge);
+    match all_of(tag) {
+        Some(about) => up.rev().find(|nudge| nudge.about == about).cloned(),
+        None => up.rev().find(|nudge| nudge.id == tag).cloned(),
+    }
+}
+
+/// It is no longer true, or somebody has seen to it, maybe on another device.
 pub fn take_back(id: &str, cx: &mut App) {
-    let shown = cx.default_global::<Shown>();
-    shown.waiting.retain(|nudge| nudge.id != id);
-    let Some(place) = shown.places.iter_mut().find(|place| place.as_ref().is_some_and(|place| place.id == id)) else {
-        return;
-    };
-    let window = place.take().and_then(|place| place.window);
-    let next = (!shown.waiting.is_empty()).then(|| shown.waiting.remove(0));
-    if let Some(window) = window {
-        // The window may be the one that asks.
-        cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.remove_window())));
-    }
-    if let Some(next) = next {
-        nudge(next, cx);
+    let nudges = cx.global_mut::<Nudges>();
+    let Some(at) = nudges.up.iter().position(|(nudge, _)| nudge.id == id) else { return };
+    let about = nudges.up.remove(at).0.about;
+    if !nudges.together.contains_key(&about) {
+        cx.dismiss_system_notification(id).detach();
+    } else if !nudges.up.iter().any(|(nudge, _)| nudge.about == about) {
+        forget_kind(about, cx);
     }
 }
 
-/// Which ones there are, whether on the screen or still waiting.
-pub fn nudges(cx: &mut App) -> Vec<SharedString> {
-    let shown = cx.default_global::<Shown>();
-    let places = shown.places.iter().flatten().map(|place| place.id.clone());
-    places.chain(shown.waiting.iter().map(|nudge| nudge.id.clone())).collect()
+fn forget_kind(about: About, cx: &mut App) {
+    let nudges = cx.global_mut::<Nudges>();
+    let gone: Vec<_> = nudges.up.extract_if(.., |(nudge, _)| nudge.about == about).map(|(nudge, _)| nudge.id).collect();
+    if nudges.together.remove(&about).is_some() {
+        cx.dismiss_system_notification(&tag_of(about)).detach();
+    } else {
+        for id in gone {
+            cx.dismiss_system_notification(&id).detach();
+        }
+    }
+}
+
+/// Which ones there are.
+pub fn nudges(cx: &App) -> Vec<SharedString> {
+    cx.global::<Nudges>().up.iter().map(|(nudge, _)| nudge.id.clone()).collect()
 }
 
 /// Takes all of them away, so that nobody reads what was meant for somebody else.
 pub(crate) fn hush(cx: &mut App) {
-    cx.default_global::<Shown>().waiting.clear();
-    for id in nudges(cx) {
-        take_back(&id, cx);
+    for about in [About::Messages, About::Reminders, About::Assistant, About::App] {
+        forget_kind(about, cx);
     }
 }
 
-fn options(place: usize, cx: &App) -> WindowOptions {
-    let display = cx.primary_display();
-    let screen = display.as_ref().map_or_else(Bounds::default, |display| display.visible_bounds());
-    let whole = size(WIDTH + AROUND * 2., HEIGHT + AROUND * 2.);
-    let up = (HEIGHT + AROUND) * place as f32;
-    let origin = point(screen.right() - whole.width, screen.bottom() - whole.height - up);
-    let display_id: Option<DisplayId> = display.map(|display| display.id());
-    WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
-        titlebar: None,
-        // Whoever is typing somewhere else goes on doing that.
-        focus: false,
-        show: true,
-        kind: WindowKind::PopUp,
-        is_movable: false,
-        is_resizable: false,
-        display_id,
-        window_background: WindowBackgroundAppearance::Transparent,
-        ..Default::default()
+/// Whether this computer tells about these.
+pub fn tells_about(about: About, cx: &App) -> bool {
+    !cx.global::<Nudges>().off.contains(&about)
+}
+
+pub fn tell_about(about: About, tells: bool, cx: &mut App) {
+    let nudges = cx.global_mut::<Nudges>();
+    if tells {
+        nudges.off.remove(&about);
+    } else {
+        nudges.off.insert(about);
+        forget_kind(about, cx);
+    }
+    let off = &cx.global::<Nudges>().off;
+    let write = || {
+        let file = file().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
+        fs::create_dir_all(file.parent().unwrap_or(&file))?;
+        fs::write(file, serde_json::to_vec(off)?)
+    };
+    if let Err(error) = write() {
+        tracing::warn!(%error, "what to tell about could not be saved");
     }
 }
 
-struct Card {
-    nudge: Nudge,
-    under_pointer: bool,
-    _clock: Task<()>,
-}
-
-impl Card {
-    fn new(nudge: Nudge, cx: &mut Context<Self>) -> Self {
-        const STEP: Duration = Duration::from_secs(1);
-        let clock = cx.spawn(async move |this, cx| {
-            let mut left = Duration::ZERO;
-            loop {
-                cx.background_executor().timer(STEP).await;
-                let there = this.update(cx, |this: &mut Self, cx| {
-                    // Nobody likes what they are reading to go away.
-                    if !this.under_pointer {
-                        left += STEP;
-                    }
-                    if left >= this.nudge.stays {
-                        let id = this.nudge.id.clone();
-                        cx.defer(move |cx| take_back(&id, cx));
-                    }
-                    cx.notify();
-                });
-                if there.is_err() {
-                    return;
-                }
-            }
-        });
-        Self { nudge, under_pointer: false, _clock: clock }
-    }
-}
-
-impl Render for Card {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let radius = style.metrics.card_radius;
-        let color = self.nudge.color.unwrap_or(c.waiting);
-        let Nudge { id, open, or, .. } = self.nudge.clone();
-
-        let close = {
-            let id = id.clone();
-            Button::icon_only("close", Icon::Close, "Close").on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                take_back(&id, cx);
-            })
-        };
-        let or = or.map(|(label, then)| {
-            let id = id.clone();
-            Button::new("or", label).on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                take_back(&id, cx);
-                then(cx);
-            })
-        });
-        let sign = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(42.))
-            .rounded(px(13.))
-            .bg(color.opacity(if style.dark { 0.26 } else { 0.16 }))
-            .text_color(color)
-            .child(self.nudge.icon.size(px(20.)));
-        let card = div()
-            .id("nudge")
-            .role(Role::Alert)
-            .aria_label(self.nudge.title.clone())
-            .relative()
-            .flex()
-            .flex_col()
-            .justify_center()
-            .w(WIDTH)
-            .h(HEIGHT)
-            .px(px(16.))
-            .rounded(radius)
-            .cursor_pointer()
-            .on_hover(cx.listener(|this, over, _, cx| {
-                this.under_pointer = *over;
-                cx.notify();
-            }))
-            .on_click(move |_, _, cx| {
-                take_back(&id, cx);
-                open(cx);
-            })
-            .child(floating_sheet(radius))
-            .child(
-                div().relative().flex().items_center().gap(px(14.)).child(sign).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(3.))
-                        .child(
-                            div()
-                                .pr(px(22.))
-                                .text_body(&style)
-                                .text_strong(&style)
-                                .truncate()
-                                .child(self.nudge.title.clone()),
-                        )
-                        .child(div().text_caption(&style).truncate().child((self.nudge.words)()))
-                        .children(or.map(|or| div().flex().pt(px(5.)).child(or))),
-                ),
-            )
-            .child(div().absolute().top(px(8.)).right(px(8.)).child(close));
-        div()
-            .size_full()
-            .p(AROUND)
-            .font_family(style.text_font.clone())
-            .text_body(&style)
-            .text_color(c.text)
-            .child(card)
-            .with_animation("comes-in", Animation::new(PAGE).with_easing(settle), |this, t| {
-                this.opacity(t).relative().left(px(28. * (1. - t)))
-            })
-    }
+fn file() -> Option<PathBuf> {
+    Some(crate::folder()?.join("quiet.json"))
 }

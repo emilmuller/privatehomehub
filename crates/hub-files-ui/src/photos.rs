@@ -12,7 +12,7 @@ use gpui_kit::{
     MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Task, Window, div, point, px, size,
     white,
 };
-use hub_app::{Account, DraggedFiles, Loaded, Section, can_undo, failure, keep_in, on_change, online, show};
+use hub_app::{Account, DraggedFiles, Loaded, Section, failure, gone, keep_in, on_change, online, show};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -833,7 +833,9 @@ impl Photos {
                             .on_mouse_down(MouseButton::Right, on_menu)
                             // With Shift, a frame begins on a photo too: there is little room between them.
                             .when(!window.modifiers().shift, |tile| {
-                                tile.on_drag(self.dragged(id, &all_chosen), |files, _, _, cx| cx.new(|_| files.clone()))
+                                tile.on_drag(self.dragged(id, &all_chosen), |files, held, _, cx| {
+                                    cx.new(|_| files.held(held))
+                                })
                             });
                         elements.push(tile.into_any_element());
                     }
@@ -1451,5 +1453,5 @@ pub fn out_of_the_trash(ids: Vec<Uuid>, cx: &mut App) {
         }
         Ok(())
     };
-    can_undo(words, back, cx);
+    gone(words, back, cx);
 }

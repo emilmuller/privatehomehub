@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, Point, ScrollHandle,
     SharedString, Task, Window, actions, canvas, div, px,
 };
-use hub_app::{Account, Hit, can_undo, failure, go_to_and, keep_in, on_change, online};
+use hub_app::{Account, Hit, can_undo, failure, go_to_and, gone, keep_in, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{
     ActiveStyle, Button, Icon, Notice, Picked, Segmented, Tone, Toolbar, open_menu, page_width, region, screen,
@@ -143,9 +143,9 @@ enum Wanted {
     New,
 }
 
-/// Offers to take a change back that was just made.
-pub fn undoable(undo: Uuid, words: impl Into<SharedString>, cx: &mut App) {
-    can_undo(words, move |session| async move { session.undo_event_change(undo).await }, cx);
+/// Lets people take a change back that they just made.
+pub fn undoable(undo: Uuid, cx: &mut App) {
+    can_undo(move |session| async move { session.undo_event_change(undo).await }, cx);
 }
 
 /// Shows an occurrence, from anywhere in the app.
@@ -524,7 +524,7 @@ impl CalendarPage {
             let answer = call.await;
             this.update(cx, |this, cx| {
                 match answer {
-                    Ok(()) => undoable(undo, words, cx),
+                    Ok(()) => gone(words, move |session| async move { session.undo_event_change(undo).await }, cx),
                     Err(error) => this.not_moved = Some(failure(&error, cx)),
                 }
                 cx.notify();
@@ -562,7 +562,6 @@ impl CalendarPage {
         self.asked += 1;
 
         let undo = Uuid::now_v7();
-        let words = format!("{}: {}", moved.title, words::when(&when, self.today));
         let session = Account::session(cx);
         let call = online(cx, async move {
             let event = session.event(id).await?;
@@ -574,7 +573,7 @@ impl CalendarPage {
             let answer = call.await;
             this.update(cx, |this, cx| {
                 match answer {
-                    Ok(_) => undoable(undo, words, cx),
+                    Ok(_) => undoable(undo, cx),
                     Err(error) => {
                         this.not_moved = Some(failure(&error, cx));
                         // Back to where it was.
