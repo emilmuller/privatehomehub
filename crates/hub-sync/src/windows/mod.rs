@@ -1,0 +1,406 @@
+//! The folder in Windows Explorer, by the way that OneDrive uses too: the Cloud Files API. Every file is there with its
+//! name, size and date from the start, and Windows asks for the content the moment somebody opens it.
+//!
+//! What something is stands in the file system, next to the file: Windows keeps a few bytes for us with each one. So it
+//! stays known however often it is renamed or moved.
+
+mod answers;
+mod root;
+mod scan;
+
+use std::{
+    collections::HashMap,
+    ffi::OsStr,
+    fs::{self, File, OpenOptions},
+    io,
+    mem::ManuallyDrop,
+    os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::{AsRawHandle, FromRawHandle},
+    },
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::SystemTime,
+};
+
+use cloud_filter::{
+    ext::FileExt,
+    metadata::Metadata,
+    placeholder::{ConvertOptions, PinOptions, PinState, Placeholder, PlaceholderInfo, UpdateOptions},
+    placeholder_create_info::{BatchCreate, PlaceholderCreateInfo},
+    utility::FileTime,
+};
+use windows::{
+    Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{
+            DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_PINNED, FILE_ATTRIBUTE_REPARSE_POINT,
+            FILE_ATTRIBUTE_UNPINNED, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+            FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+            FILE_SHARE_READ, FileDispositionInfoEx, MOVE_FILE_FLAGS, MoveFileExW, SetFileInformationByHandle,
+        },
+    },
+    core::HSTRING,
+};
+
+use crate::{
+    disk::{Disk, Entry, Facts, Rel, Version, join},
+    place::{Tag, is_litter},
+};
+
+pub use root::{Mounted, Root};
+
+/// What Windows is asked to do with the content of a file, by the menu in Explorer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wish {
+    /// "Always keep on this device"
+    Keep,
+    /// "Free up space"
+    Free,
+}
+
+pub struct WindowsDisk {
+    /// With `\\?\` in front, so that paths can be longer than 260 letters.
+    root: PathBuf,
+    /// What is known about files that have not changed since, by key. Opening each one takes a while.
+    known: Mutex<HashMap<u64, (i64, Entry)>>,
+    /// By folder.
+    wishes: Mutex<HashMap<String, Vec<(String, Wish)>>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// So that the kind of an error can be asked for. Windows wraps its error codes into others.
+fn plain(error: windows::core::Error) -> io::Error {
+    let code = error.code().0 as u32;
+    if code >> 16 == 0x8007 { io::Error::from_raw_os_error((code & 0xFFFF) as i32) } else { io::Error::other(error) }
+}
+
+fn changed() -> io::Error {
+    io::Error::other("somebody changed it")
+}
+
+fn time(time: SystemTime) -> FileTime {
+    // Windows counts from 1601, and a photo may have any date.
+    FileTime::try_from(time).ok().filter(|time| *time > FileTime::UNIX_EPOCH).unwrap_or(FileTime::UNIX_EPOCH)
+}
+
+fn tag_of(info: Option<&PlaceholderInfo>) -> Option<Tag> {
+    str::from_utf8(info?.blob()).ok()?.parse().ok()
+}
+
+/// Uses what belongs to somebody else as a file for a moment.
+fn as_file<T>(placeholder: &Placeholder, work: impl FnOnce(&File) -> io::Result<T>) -> io::Result<T> {
+    let handle = placeholder.win32_handle().map_err(plain)?;
+    // SAFETY: The handle is open for as long as `handle` lives, and is not closed here.
+    #[allow(unsafe_code)]
+    let file = ManuallyDrop::new(unsafe { File::from_raw_handle(handle.as_raw_handle()) });
+    work(&file)
+}
+
+fn version_of(file: &File) -> io::Result<Version> {
+    let facts = scan::facts(file)?;
+    // Every change has a number of its own on NTFS. Where there are none, the time has to do.
+    let change = file.usn().ok().filter(|usn| *usn != 0).unwrap_or(facts.changed);
+    Ok(Version { key: facts.key, change })
+}
+
+impl WindowsDisk {
+    pub fn new(root: &Path) -> io::Result<Self> {
+        // Gives it the prefix, too.
+        let root = fs::canonicalize(root)?;
+        Ok(Self { root, known: Mutex::default(), wishes: Mutex::default() })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn at(&self, path: &Rel) -> PathBuf {
+        let mut all = self.root.clone();
+        all.extend(path.split('/').filter(|name| !name.is_empty()));
+        all
+    }
+
+    /// Only to look at what Windows knows about it. Neither fetches anything nor is in the way of anybody.
+    fn peek(path: &Path) -> io::Result<Placeholder> {
+        let mut options = OpenOptions::new();
+        options.access_mode(FILE_READ_ATTRIBUTES.0);
+        options.custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0);
+        Ok(options.open(path)?.into())
+    }
+
+    /// To change what Windows knows about it. Nobody else can write to a file in the meantime.
+    fn hold(&self, path: &Path, is_dir: bool) -> io::Result<Placeholder> {
+        let options = Placeholder::options().write_access();
+        let options = if is_dir { options } else { options.exclusive() };
+        let held = options.open(path).map_err(plain)?;
+        let key = as_file(&held, |file| Ok(scan::facts(file)?.key))?;
+        lock(&self.known).remove(&key);
+        Ok(held)
+    }
+
+    fn is_dir(path: &Path) -> io::Result<bool> {
+        Ok(fs::symlink_metadata(path)?.file_attributes() & FILE_ATTRIBUTE_DIRECTORY.0 != 0)
+    }
+
+    fn look(&self, folder: &Path, seen: &scan::Seen) -> io::Result<Entry> {
+        if let Some((changed, entry)) = lock(&self.known).get(&seen.key)
+            && *changed == seen.changed
+        {
+            return Ok(Entry { name: seen.name.clone(), whole: seen.is_whole(), ..entry.clone() });
+        }
+        let is_dir = seen.attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
+        let path = folder.join(&seen.name);
+        let info = Self::peek(&path)?.info().map_err(plain)?;
+        let tag = tag_of(info.as_ref());
+        let in_sync = info.as_ref().is_some_and(PlaceholderInfo::is_in_sync);
+        if is_dir && tag.is_some() && !in_sync {
+            // Windows forgets it when something in a folder changes, and then Explorer says that it waits for us.
+            let held = Placeholder::options().write_access().open(&path);
+            if let Err(error) = held.and_then(|mut held| held.mark_in_sync(true, None).map(drop)) {
+                tracing::debug!(%error, "a folder looks as if it waits");
+            }
+        }
+        let entry = Entry {
+            name: seen.name.clone(),
+            is_dir,
+            key: seen.key,
+            tag,
+            changed: !is_dir && !in_sync,
+            whole: seen.is_whole(),
+            size: seen.size,
+            modified: seen.modified,
+        };
+        lock(&self.known).insert(seen.key, (seen.changed, entry.clone()));
+        Ok(entry)
+    }
+
+    fn hydrate(path: &Path) -> io::Result<()> {
+        let mut options = OpenOptions::new();
+        options.access_mode(FILE_READ_ATTRIBUTES.0).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
+        Placeholder::from(options.open(path)?).hydrate(..).map_err(plain)
+    }
+}
+
+impl Disk for WindowsDisk {
+    fn list(&self, folder: &Rel) -> io::Result<Vec<Entry>> {
+        let path = self.at(folder);
+        let mut entries = Vec::new();
+        let mut wishes = Vec::new();
+        for seen in scan::folder(&path)? {
+            let attributes = seen.attributes;
+            let is_link = attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 && scan::is_link(seen.reparse);
+            if is_link {
+                // It leads to somewhere else, and what is there is not ours.
+                continue;
+            }
+            let entry = match self.look(&path, &seen) {
+                Ok(entry) => entry,
+                // Gone since. Whoever took it away will be heard of.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            if !entry.is_dir && entry.tag.is_some() {
+                if attributes & FILE_ATTRIBUTE_PINNED.0 != 0 && !entry.whole {
+                    wishes.push((entry.name.clone(), Wish::Keep));
+                } else if attributes & FILE_ATTRIBUTE_UNPINNED.0 != 0 && entry.whole && !entry.changed && entry.size > 0
+                {
+                    wishes.push((entry.name.clone(), Wish::Free));
+                }
+            }
+            entries.push(entry);
+        }
+        lock(&self.wishes).insert(folder.into(), wishes);
+        Ok(entries)
+    }
+
+    fn make_folder(&self, at: &Rel, tag: &Tag) -> io::Result<()> {
+        let path = self.at(at);
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        let now = time(SystemTime::now());
+        let new = PlaceholderCreateInfo::new(name)
+            .metadata(Metadata::directory().created(now).written(now).changed(now).accessed(now))
+            .has_no_children()
+            .mark_in_sync()
+            .blob(tag.to_string().into_bytes());
+        new.create(folder).map(drop).map_err(plain)
+    }
+
+    fn make_files(&self, folder: &Rel, files: &[(String, Tag, Facts)]) -> Vec<io::Result<()>> {
+        let new = |(name, tag, facts): &(String, Tag, Facts)| {
+            let then = time(facts.modified);
+            PlaceholderCreateInfo::new(OsStr::new(name))
+                .metadata(Metadata::file().size(facts.size).created(then).written(then).changed(then).accessed(then))
+                .mark_in_sync()
+                .blob(tag.to_string().into_bytes())
+        };
+        let mut new: Vec<_> = files.iter().map(new).collect();
+        // Each one says for itself whether it worked.
+        let _ = new.create(self.at(folder));
+        new.iter().map(|new| new.result().map(drop).map_err(plain)).collect()
+    }
+
+    fn renew(&self, at: &Rel, tag: &Tag, facts: Facts) -> io::Result<()> {
+        let mut held = self.hold(&self.at(at), false)?;
+        let info = held.info().map_err(plain)?;
+        if tag_of(info.as_ref()).is_none() || !info.as_ref().is_some_and(PlaceholderInfo::is_in_sync) {
+            return Err(changed());
+        }
+        // Windows does not let go of what somebody wants to keep. So for a moment nobody does, and then it is fetched
+        // again.
+        let kept = info.is_some_and(|info| info.pin_state() == PinState::Pinned);
+        if kept {
+            held.mark_pin(PinState::Unspecified, PinOptions::default()).map_err(plain)?;
+        }
+        let then = time(facts.modified);
+        let blob = tag.to_string().into_bytes();
+        let new = UpdateOptions::default()
+            .metadata(Metadata::file().size(facts.size).written(then).changed(then))
+            .blob(&blob)
+            .update_if_in_sync()
+            .mark_in_sync();
+        // An empty file has nothing to let go of.
+        let new = if facts.size > 0 { new.dehydrate() } else { new };
+        let done = held.update(new, None).map(drop).map_err(plain);
+        if kept {
+            held.mark_pin(PinState::Pinned, PinOptions::default()).map_err(plain)?;
+        }
+        done
+    }
+
+    fn put_tag(&self, at: &Rel, tag: &Tag, same_as: Option<Version>) -> io::Result<()> {
+        let path = self.at(at);
+        let is_dir = Self::is_dir(&path)?;
+        let mut held = self.hold(&path, is_dir)?;
+        let same = match same_as {
+            Some(version) => Some(as_file(&held, version_of)? == version),
+            None => is_dir.then_some(true),
+        };
+        let blob = tag.to_string().into_bytes();
+        if held.info().map_err(plain)?.is_none() {
+            let new = ConvertOptions::default().blob(blob);
+            let new = if same == Some(true) { new.mark_in_sync() } else { new };
+            held.convert_to_placeholder(new, None).map_err(plain)?;
+        } else {
+            let new = UpdateOptions::default().blob(&blob);
+            let new = match same {
+                Some(true) => new.mark_in_sync(),
+                Some(false) => new.mark_not_in_sync(),
+                None => new,
+            };
+            held.update(new, None).map_err(plain)?;
+        }
+        Ok(())
+    }
+
+    fn take_tag(&self, at: &Rel) -> io::Result<()> {
+        let path = self.at(at);
+        let is_dir = Self::is_dir(&path)?;
+        if !is_dir {
+            // Without the tag, nobody knows any more where the rest would come from.
+            Self::hydrate(&path)?;
+        }
+        let mut held = self.hold(&path, is_dir)?;
+        if held.info().map_err(plain)?.is_some() {
+            held.update(UpdateOptions::default().remove_blob().mark_not_in_sync(), None).map_err(plain)?;
+        }
+        Ok(())
+    }
+
+    fn rename(&self, from: &Rel, to: &Rel) -> io::Result<()> {
+        let (from, to) = (HSTRING::from(self.at(from).as_os_str()), HSTRING::from(self.at(to).as_os_str()));
+        // The one of the standard library replaces what is there.
+        // SAFETY: Both are paths that end with a zero.
+        #[allow(unsafe_code)]
+        unsafe { MoveFileExW(&from, &to, MOVE_FILE_FLAGS(0)) }.map_err(plain)
+    }
+
+    fn remove_file(&self, at: &Rel) -> io::Result<()> {
+        // Nobody can write to it from here on, and it is this file that goes, whatever is at the path by then.
+        let mut options = OpenOptions::new();
+        options.access_mode(DELETE.0 | FILE_READ_ATTRIBUTES.0);
+        options.share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0);
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
+        let file = Placeholder::from(options.open(self.at(at))?);
+        let info = file.info().map_err(plain)?;
+        if tag_of(info.as_ref()).is_none() || !info.is_some_and(|info| info.is_in_sync()) {
+            return Err(changed());
+        }
+        let file = File::try_from(file).map_err(plain)?;
+        let how = FILE_DISPOSITION_INFO_EX {
+            Flags: FILE_DISPOSITION_INFO_EX_FLAGS(
+                FILE_DISPOSITION_FLAG_DELETE.0
+                    | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0
+                    | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE.0,
+            ),
+        };
+        // SAFETY: The handle is open, and the size is the one of what is handed over.
+        #[allow(unsafe_code)]
+        unsafe {
+            SetFileInformationByHandle(
+                HANDLE(file.as_raw_handle()),
+                FileDispositionInfoEx,
+                (&raw const how).cast(),
+                size_of_val(&how) as u32,
+            )
+        }
+        .map_err(plain)
+    }
+
+    fn remove_folder(&self, at: &Rel) -> io::Result<()> {
+        let path = self.at(at);
+        let inside = fs::read_dir(&path)?.collect::<io::Result<Vec<_>>>()?;
+        if inside.iter().any(|entry| !entry.file_name().to_str().is_some_and(is_litter)) {
+            return Err(io::ErrorKind::DirectoryNotEmpty.into());
+        }
+        for entry in inside {
+            fs::remove_file(entry.path())?;
+        }
+        fs::remove_dir(path)
+    }
+
+    fn open(&self, at: &Rel) -> io::Result<(File, Version)> {
+        // Not while somebody has it open to write.
+        let file =
+            OpenOptions::new().read(true).share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0).open(self.at(at))?;
+        let version = version_of(&file)?;
+        Ok((file, version))
+    }
+
+    fn version(&self, at: &Rel) -> io::Result<Version> {
+        let file = File::try_from(Self::peek(&self.at(at))?).map_err(plain)?;
+        version_of(&file)
+    }
+
+    /// Fetches what somebody wants to keep on this computer, and frees what they don't need here.
+    fn tend(&self) -> bool {
+        let Some((path, wish)) = ({
+            let mut wishes = lock(&self.wishes);
+            let folder = wishes.iter().find(|(_, wishes)| !wishes.is_empty()).map(|(folder, _)| folder.clone());
+            folder.and_then(|folder| {
+                let (name, wish) = wishes.get_mut(&folder)?.pop()?;
+                Some((join(&folder, &name), wish))
+            })
+        }) else {
+            return false;
+        };
+        let result = match wish {
+            Wish::Keep => Self::hydrate(&self.at(&path)),
+            Wish::Free => self
+                .hold(&self.at(&path), false)
+                .and_then(|held| as_file(&held, |file| file.dehydrate(..).map_err(plain))),
+        };
+        match result {
+            Ok(()) => tracing::debug!(path, ?wish, "done as they wish"),
+            // It is wished for again when the folder is looked at the next time.
+            Err(error) => tracing::debug!(path, ?wish, %error, "a wish has to wait"),
+        }
+        true
+    }
+}

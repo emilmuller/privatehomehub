@@ -1,0 +1,281 @@
+//! One person, in a window of their own: what is on with them, photos of them, and what can be done for them.
+
+use std::time::Duration;
+
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, ClickEvent, ClipboardItem, Context, Entity, SharedString, Window, div, px};
+use hub_app::{Account, HomePeople, Loaded, Sign, Thing, failure, now_showing, online, words::until};
+use hub_calendar_ui::{Birthday, With, birthdays, next_with, set_birthday};
+use hub_client::protocol::{InviteCreated, PersonSummary, Role};
+use hub_files_ui::{Shown, choose_picture, photos_of};
+use hub_messages_ui::{can_write_to, write_to};
+use hub_ui::{ActiveStyle, Avatar, Button, Changeable, Field, Icon, Notice, StyledText, Tone, Toolbar};
+use uuid::Uuid;
+
+use super::{PEOPLE, TOPICS};
+
+/// The key, the title and the sign of a window about somebody.
+fn known(person: Uuid, cx: &App) -> (String, SharedString, Sign) {
+    let name: SharedString = HomePeople::name(person, cx).unwrap_or(PEOPLE.name).to_owned().into();
+    (format!("{}:{person}", PEOPLE.id), name.clone(), Sign::Face { name, person: Some(person) })
+}
+
+pub fn thing(person: Uuid, cx: &mut App) -> Thing {
+    let (key, name, sign) = known(person, cx);
+    Thing::new(key, name, sign, (620., 780.), move |window, cx| cx.new(|cx| Person::new(person, window, cx)))
+}
+
+pub fn capital(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
+struct Person {
+    id: Uuid,
+    people: Loaded<Vec<PersonSummary>>,
+    birthdays: Loaded<Vec<Birthday>>,
+    next: Entity<With>,
+    photos: Entity<Shown>,
+    /// The day they were born, while somebody writes it.
+    born: Entity<InputState>,
+    asks: bool,
+    invite: Option<InviteCreated>,
+    copied: bool,
+    busy: bool,
+    trouble: Option<SharedString>,
+}
+
+impl Person {
+    fn new(id: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
+        Loaded::follow(cx, &["people", "calendars"], |this: &mut Self| &mut this.birthdays, birthdays);
+        // Windows come back before the hub has said who is at home, and names change.
+        let say = move |window: &mut Window, cx: &mut App| {
+            let (key, name, sign) = known(id, cx);
+            now_showing(key, name, sign, window, cx);
+        };
+        window.defer(cx, say);
+        cx.observe_global_in::<HomePeople>(window, move |_, window, cx| say(window, cx)).detach();
+        let born = cx.new(|cx| InputState::new(window, cx).placeholder("3 May 2014"));
+        cx.subscribe_in(&born, window, |this, _, event: &InputEvent, _, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.save_birthday(cx);
+            }
+        })
+        .detach();
+        Self {
+            id,
+            people: Loaded::Loading,
+            birthdays: Loaded::Loading,
+            next: next_with(id, cx),
+            photos: photos_of(id, cx),
+            born,
+            asks: false,
+            invite: None,
+            copied: false,
+            busy: false,
+            trouble: None,
+        }
+    }
+
+    fn save_birthday(&mut self, cx: &mut Context<Self>) {
+        let text = self.born.read(cx).value().trim().to_owned();
+        if text.is_empty() || self.busy {
+            return;
+        }
+        self.busy = true;
+        self.trouble = None;
+        let call = online(cx, set_birthday(Account::session(cx), self.id, text));
+        cx.spawn(async move |this, cx| {
+            let answer = call.await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                match answer {
+                    Ok(Some(_)) => this.asks = false,
+                    Ok(None) => {
+                        this.trouble = Some("Write the whole date, with the year, such as 3 May 2014.".into());
+                    }
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn invite(&mut self, cx: &mut Context<Self>) {
+        self.busy = true;
+        self.trouble = None;
+        let (session, id) = (Account::session(cx), self.id);
+        let call = online(cx, async move { session.invite(id).await });
+        cx.spawn(async move |this, cx| {
+            let answer = call.await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                match answer {
+                    Ok(link) => this.invite = Some(link),
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        let Some(link) = &self.invite else { return };
+        cx.write_to_clipboard(ClipboardItem::new_string(link.link.clone()));
+        self.copied = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            this.update(cx, |this, cx| {
+                this.copied = false;
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Their face and name, and what can be done.
+    fn top(&self, person: &PersonSummary, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let style = cx.style();
+        let me = &cx.global::<Account>().me;
+        let (is_me, is_owner) = (me.person.id == self.id, me.role == Role::Owner);
+        let has_account = person.account.is_some();
+        let name = person.person.name.clone();
+        let avatar = Avatar::new(name.clone()).of(self.id).size(px(112.));
+        // Everybody chooses their own, and the owner chooses for those who cannot.
+        let avatar = if is_me || (is_owner && !has_account) {
+            let label = if is_me { "Choose your picture".to_owned() } else { format!("Choose a picture of {name}") };
+            let person = person.person.clone();
+            let choose = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                choose_picture(person.clone(), None, window, cx);
+            };
+            Changeable::new("face", label, avatar, choose).into_any_element()
+        } else {
+            avatar.into_any_element()
+        };
+        let birthday = self.birthdays.ready().and_then(|all| all.iter().find(|birthday| birthday.person == self.id));
+        let words =
+            birthday.map(|birthday| format!("{} on {}", capital(&birthday.words), birthday.day.strftime("%A %-d %B")));
+        let role = match &person.account {
+            Some(_) if is_me => Some("This is you"),
+            Some(account) if account.role == Role::Owner => Some("Runs the hub"),
+            Some(_) => None,
+            None => Some("Has no account"),
+        };
+        let words = words.into_iter().chain(role.map(Into::into)).collect::<Vec<_>>().join(" · ");
+        let id = self.id;
+        let write = (!is_me && can_write_to(id, cx)).then(|| {
+            Button::new("write", "Write").primary().icon(Icon::Comment).on_click(move |_, _, cx| write_to(id, cx))
+        });
+        let ask = (self.birthdays.ready().is_some() && birthday.is_none() && !self.asks).then(|| {
+            Button::new("birthday", "Add their birthday".replace("their", if is_me { "your" } else { "their" }))
+                .icon(Icon::Named("birthday"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.asks = true;
+                    this.born.update(cx, |born, cx| born.focus(window, cx));
+                    cx.notify();
+                }))
+        });
+        let invite = (is_owner && !has_account && self.invite.is_none()).then(|| {
+            Button::new("invite", "Invite")
+                .icon(Icon::Link)
+                .busy(self.busy && !self.asks)
+                .on_click(cx.listener(|this, _, _, cx| this.invite(cx)))
+        });
+        div().flex().items_center().gap(px(24.)).child(avatar).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().heading(&style, px(34.)).truncate().child(name))
+                .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
+                .child(div().flex().flex_wrap().gap(px(8.)).pt(px(14.)).children(write).children(ask).children(invite)),
+        )
+    }
+
+    fn birthday_field(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .flex()
+            .items_end()
+            .gap(px(8.))
+            .child(div().w(px(240.)).child(Field::new(&self.born, "Born on").disabled(self.busy)))
+            .child(
+                Button::new("save", "Save")
+                    .primary()
+                    .large()
+                    .busy(self.busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.save_birthday(cx))),
+            )
+            .child(Button::new("never-mind", "Cancel").large().on_click(cx.listener(|this, _, _, cx| {
+                this.asks = false;
+                this.trouble = None;
+                cx.notify();
+            })))
+    }
+
+    fn invitation(&self, name: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let link = self.invite.as_ref()?;
+        let style = cx.style();
+        let words = format!("Send it to {name} and nobody else. It works once, until {}.", until(link.expires_at));
+        let address = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_caption(&style)
+            .font_family(style.mono_font.clone())
+            .child(link.link.clone());
+        let copy = Button::new("copy", if self.copied { "Copied" } else { "Copy link" })
+            .primary()
+            .icon(if self.copied { Icon::Check } else { Icon::Copy })
+            .on_click(cx.listener(|this, _, _, cx| this.copy(cx)));
+        Some(
+            Notice::new(Tone::Success, "The invitation is ready")
+                .text(words)
+                .child(div().flex().items_center().gap(px(12.)).pt(px(10.)).child(address).child(copy)),
+        )
+    }
+}
+
+impl Render for Person {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let person =
+            self.people.ready().map(|people| people.iter().find(|person| person.person.id == self.id).cloned());
+        let part = |words: &'static str, body: gpui_kit::AnyElement| {
+            div().flex().flex_col().gap(px(10.)).child(div().text_strong(&style).child(words)).child(body)
+        };
+        let body = match person {
+            None => self.people.show(cx, |_| div().into_any_element()),
+            Some(None) => Notice::new(Tone::Info, "This person is not here any more").into_any_element(),
+            Some(Some(person)) => div()
+                .flex()
+                .flex_col()
+                .gap(px(28.))
+                .child(self.top(&person, cx))
+                .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+                .when(self.asks, |this| this.child(self.birthday_field(cx)))
+                .children(self.invitation(&person.person.name, cx))
+                .child(part("Coming up", div().mx(px(-12.)).child(self.next.clone()).into_any_element()))
+                .child(part("Photos", self.photos.clone().into_any_element()))
+                .into_any_element(),
+        };
+        div().size_full().flex().flex_col().bg(style.colors.pane).child(Toolbar::new("").bare()).child(
+            div()
+                .id("person")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px(px(32.))
+                .pt(px(8.))
+                .pb(px(32.))
+                .child(div().max_w(px(760.)).mx_auto().child(body)),
+        )
+    }
+}

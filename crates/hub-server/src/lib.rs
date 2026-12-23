@@ -33,6 +33,7 @@ use hub_messages::Messages;
 use hub_papers::{Papers, Reader};
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
 use hub_screens::Screens;
+use hub_sources::Sources;
 use hub_vault::VaultError;
 use hub_weather::WeatherService;
 use hub_web::Gate;
@@ -74,6 +75,7 @@ pub struct Hub {
     backup_work: JoinHandle<()>,
     message_work: JoinHandle<()>,
     paper_work: JoinHandle<()>,
+    source_work: JoinHandle<()>,
     chat_ai: ChatAi,
     chat_ai_work: JoinHandle<()>,
     live: Live,
@@ -133,9 +135,11 @@ impl Hub {
             live.clone(),
         )?;
         let calendar_providers = hub_calendar::Providers::new(vec![Arc::new(weather.clone())]);
+        // Only one, because each writes all of it.
+        let safe = secrets.safe()?;
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
-            safe: secrets.safe()?,
+            safe: safe.clone(),
             home: databases.home.clone(),
             restore_points: databases.restore_points.clone(),
             databases: databases.accounts.clone(),
@@ -184,6 +188,7 @@ impl Hub {
             calendars.clone(),
             letter_reader(agents.clone()),
         );
+        let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         let readers = readers(&databases).await?;
         if let Err(error) = hub_screens::move_in(&databases.home).await {
             tracing::warn!(%error, "the home begins without its list of chores");
@@ -201,6 +206,7 @@ impl Hub {
             agents: agents.clone(),
             messages: messages.clone(),
             papers: papers.clone(),
+            sources: sources.clone(),
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
             live: live.clone(),
             map: place::Map::new()?,
@@ -247,6 +253,7 @@ impl Hub {
             backup_work: tokio::spawn(backups.work()),
             message_work: tokio::spawn(messages.work()),
             paper_work: tokio::spawn(papers.work(readers)),
+            source_work: tokio::spawn(sources.work()),
             chat_ai_work: tokio::spawn(chat_ai.clone().work()),
             chat_ai,
             live,
@@ -279,6 +286,7 @@ impl Hub {
         self.backup_work.abort();
         self.message_work.abort();
         self.paper_work.abort();
+        self.source_work.abort();
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?.and(self.outside.await?);
         self.databases.close().await?;

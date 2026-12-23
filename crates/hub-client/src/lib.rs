@@ -23,6 +23,7 @@ mod old_chats;
 mod papers;
 mod screens;
 mod session;
+mod sources;
 
 pub use ai::Ai;
 pub use attach::{Prepared, Source, open_picture};
