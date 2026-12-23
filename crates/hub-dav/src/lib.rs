@@ -3,6 +3,7 @@
 //! A feature describes each thing it has as a list of properties. This crate reads what a program asks for, picks the
 //! right ones and writes the answer. It knows nothing about where things are stored.
 
+mod read;
 mod xml;
 
 use std::borrow::Cow;
@@ -13,6 +14,7 @@ use axum::{
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
+pub use read::{Said, read_answers, sync_token};
 pub use roxmltree;
 pub use xml::{APPLE, CALDAV, CALENDAR_SERVER, DAV, Element, Name};
 
@@ -31,6 +33,16 @@ pub fn path_of(href: &str) -> Option<String> {
         None => href,
     };
     Some(percent_decode_str(path.trim()).decode_utf8().ok()?.into_owned())
+}
+
+/// Where something is: the address of a server's answer and what it wrote there. The same place is always written the
+/// same way, although servers do not agree on which letters need to be escaped.
+pub fn place(base: &str, href: &str) -> Option<String> {
+    let mut url = url::Url::parse(base).ok()?.join(href).ok()?;
+    let parts = url.path().split('/').map(|part| percent_decode_str(part).collect::<Vec<u8>>());
+    let path: Vec<String> = parts.map(|part| percent_encoding::percent_encode(&part, IN_PATHS).to_string()).collect();
+    url.set_path(&path.join("/"));
+    Some(url.into())
 }
 
 /// Whether a program also wants to know about what is inside. Without the header it would want everything below, which
@@ -202,6 +214,24 @@ mod tests {
         assert!(allows("if-match", "*", now) && !allows("if-match", "*", None));
         assert!(!allows("if-none-match", "*", now) && allows("if-none-match", "*", None));
         assert!(may_overwrite(&HeaderMap::new(), now));
+    }
+
+    #[test]
+    fn reads_what_other_servers_say() {
+        let text = r#"<multistatus xmlns="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+            <response><href>/cal/a%40b/</href>
+                <propstat><prop><resourcetype><collection/><c:calendar/></resourcetype><displayname>Team</displayname></prop>
+                    <status>HTTP/1.1 200 OK</status></propstat>
+                <propstat><prop><getetag/></prop><status>HTTP/1.1 404 Not Found</status></propstat></response>
+            <response><href>/cal/old.ics</href><status>HTTP/1.1 404 Not Found</status></response>
+            <sync-token>urn:7</sync-token></multistatus>"#;
+        let document = roxmltree::Document::parse(text).unwrap();
+        let [team, old] = &read_answers(&document)[..] else { panic!() };
+        assert!(team.is_a(CALDAV, "calendar") && !team.is_a(CALDAV, "schedule-inbox"));
+        assert_eq!((team.text(DAV, "displayname"), team.property(DAV, "getetag").is_none()), (Some("Team"), true));
+        assert_eq!((old.status, sync_token(&document)), (Some(StatusCode::NOT_FOUND), Some("urn:7")));
+        let base = "https://cal.example/dav/";
+        assert_eq!(place(base, team.href).unwrap(), place(base, "https://cal.example:443/cal/a@b/").unwrap());
     }
 
     #[test]

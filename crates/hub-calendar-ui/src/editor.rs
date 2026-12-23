@@ -639,7 +639,7 @@ impl Editor {
             .known
             .calendars
             .iter()
-            .filter(|calendar| calendar.details.content == CalendarContent::Events)
+            .filter(|calendar| calendar.details.content.can_change())
             .collect();
         let ids: Vec<Uuid> = own.iter().map(|calendar| calendar.id).collect();
         let options = own.iter().map(|calendar| {
