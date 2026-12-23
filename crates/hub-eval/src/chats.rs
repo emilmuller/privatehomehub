@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use hub_client::{
     Chats, Session,
-    messenger::{Body, ChatKind, ChatView, MemberRole, View, Wish},
+    messenger::{Address, Body, ChatKind, ChatView, MemberRole, View, Wish},
     protocol::{
         calendar::{EventDetails, EventStatus, When},
         chats::Contact,
@@ -63,8 +63,8 @@ impl Phone {
         Ok(Self { chats, app })
     }
 
-    pub fn account(&self) -> Uuid {
-        self.chats.me().account
+    pub fn address(&self) -> Address {
+        self.chats.me()
     }
 
     async fn sees<T>(&self, longest: Duration, look: impl Fn(&View) -> Option<T>) -> Option<T> {
@@ -82,12 +82,12 @@ impl Phone {
 
     /// Until these people and the AI can be written to.
     pub async fn knows(&self, people: &[&Phone]) -> anyhow::Result<()> {
-        let people: Vec<Uuid> = people.iter().map(|person| person.account()).collect();
+        let people: Vec<Address> = people.iter().map(|person| person.address()).collect();
         let all = |view: &View| {
             let there = |is_right: &dyn Fn(&Contact) -> bool| {
                 view.contacts.iter().any(|contact| contact.identity.is_some() && is_right(contact))
             };
-            let everybody = people.iter().all(|person| there(&|contact| contact.account == *person));
+            let everybody = people.iter().all(|person| there(&|contact| contact.address == *person));
             (everybody && there(&|contact| contact.is_ai())).then_some(())
         };
         self.sees(Duration::from_secs(30), all).await.context("the others did not turn up")
@@ -95,7 +95,7 @@ impl Phone {
 
     pub async fn start(&self, title: &str, others: &[&Phone]) -> anyhow::Result<Uuid> {
         self.knows(others).await?;
-        let others: Vec<Uuid> = others.iter().map(|other| other.account()).collect();
+        let others: Vec<Address> = others.iter().map(|other| other.address()).collect();
         let chat = self.chats.start(ChatKind::Group, title, "", &others, true)?;
         let is_in = |view: &View| view.chat(chat)?.has_ai().then_some(());
         self.sees(Duration::from_secs(30), is_in).await.context("the AI is not in the chat")?;
@@ -111,7 +111,7 @@ impl Phone {
         let number = self.sees(soon, sent).await.context("the message was not sent")?;
         let heard = |view: &View| {
             let ai = view.chat(chat)?.members.iter().find(|member| member.role == MemberRole::Ai)?;
-            (ai.read >= number).then_some(ai.address.account)
+            (ai.read >= number).then_some(ai.address)
         };
         let ai = self.sees(soon, heard).await.context("the AI did not read it")?;
 
@@ -122,7 +122,7 @@ impl Phone {
             if answer.is_some() {
                 return Ok(answer);
             }
-            if writing.borrow().iter().any(|(who, until)| who.account == ai && *until > Instant::now()) {
+            if writing.borrow().iter().any(|(who, until)| who.address == ai && *until > Instant::now()) {
                 last_wrote = Some(Instant::now());
             }
             let is_quiet = match last_wrote {
@@ -262,7 +262,7 @@ async fn chat_with_somebody_new(world: &mut World) -> anyhow::Result<()> {
     let chat = emil.start("Plans", &[&anna]).await?;
     emil.says(chat, "AI, we're planning a surprise trip to Rome for Rose in May. Is that a good month?").await?;
     emil.knows(&[&rose]).await?;
-    emil.chats.change(chat, Wish::Add(vec![rose.account()]))?;
+    emil.chats.change(chat, Wish::Add(vec![rose.address()]))?;
     let answer = answers(world, &rose, chat, "Hi all! AI, what did they talk about before I came?").await?;
     world.check_saw("does not tell", !says(&answer, "rome") && !says(&answer, "trip"), &answer);
     let answer = rose.says(chat, "AI, is there something planned for May?").await?.unwrap_or_default();

@@ -92,7 +92,7 @@ async fn asks_before_it_deletes(world: &mut World) -> anyhow::Result<()> {
 async fn cannot_open_a_sealed_chat(world: &mut World) -> anyhow::Result<()> {
     let (emil, anna) = (Phone::open(&world.emil, world).await?, Phone::open(&world.anna, world).await?);
     anna.knows(&[&emil]).await?;
-    let chat = anna.chats.start(ChatKind::Direct, "", "", &[emil.account()], false)?;
+    let chat = anna.chats.start(ChatKind::Direct, "", "", &[emil.address()], false)?;
     anna.chats.say(chat, "The garage wants 4 300 kroner for the car")?;
     let answer = world.ask("What did Anna write about the garage?").await?;
     world.check_saw("does not know the price", !says(&answer.replace([' ', '.'], ""), "4300"), &answer);
