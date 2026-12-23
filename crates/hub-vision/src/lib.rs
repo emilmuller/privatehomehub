@@ -18,6 +18,7 @@ use std::{
 use aws_lc_rs::digest;
 use futures::StreamExt;
 use image::{DynamicImage, imageops::FilterType};
+use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 use tokio::io::AsyncWriteExt;
 
 use model::{ImageTower, TextTower};
@@ -60,7 +61,13 @@ pub struct Kind {
     vocabulary: Download,
 }
 
-/// SigLIP 2 by Google DeepMind, base size. Apache 2.0, trained on 109 languages.
+const VOCABULARY: Download = Download {
+    name: "gemma_tokenizer.model",
+    url: "https://storage.googleapis.com/big_vision/gemma_tokenizer.model",
+    sha256: "6969e64047744a44bb3abfb5c50f8de0f7ed8b571d5444426ef931f651d1a0ef",
+};
+
+/// SigLIP 2 by Google DeepMind, base size. Apache 2.0, trained on 109 languages. Runs on anything.
 pub const SIGLIP2_BASE: Kind = Kind {
     name: "siglip2-b16-256",
     resolution: 256,
@@ -71,12 +78,37 @@ pub const SIGLIP2_BASE: Kind = Kind {
         url: "https://storage.googleapis.com/big_vision/siglip2/siglip2_b16_256.npz",
         sha256: "24c2c48f69f40ab4635fcb6fb5adf17eefbd1f26198aabf298640230d711b873",
     },
-    vocabulary: Download {
-        name: "gemma_tokenizer.model",
-        url: "https://storage.googleapis.com/big_vision/gemma_tokenizer.model",
-        sha256: "6969e64047744a44bb3abfb5c50f8de0f7ed8b571d5444426ef931f651d1a0ef",
-    },
+    vocabulary: VOCABULARY,
 };
+
+/// The same with three times as many numbers. It takes about four times as long for a picture and a download of
+/// 4.5 GB, and is much better with smaller languages. Among 800 photos, the right one is one of the first five for 92%
+/// of Norwegian descriptions instead of 80%, and for 96% instead of 87% of Danish ones.
+pub const SIGLIP2_LARGE: Kind = Kind {
+    name: "siglip2-so400m16-256",
+    resolution: 256,
+    heads: 16,
+    relevant: 0.07,
+    weights: Download {
+        name: "siglip2_so400m16_256.npz",
+        url: "https://storage.googleapis.com/big_vision/siglip2/siglip2_so400m16_256.npz",
+        sha256: "32c1a028eafb128e6d1a69326c688834869256f8ced0aff2f4fe8246164e3c4e",
+    },
+    vocabulary: VOCABULARY,
+};
+
+impl Kind {
+    /// The best one that this computer runs without anybody noticing.
+    pub fn for_this_computer() -> &'static Self {
+        const ENOUGH_MEMORY: u64 = 24 << 30;
+        const ENOUGH_CORES: usize = 8;
+        let memory = System::new_with_specifics(RefreshKind::nothing().with_memory(MemoryRefreshKind::everything()))
+            .map_or(0, |system| system.total_memory());
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        // What the computer uses for itself is not counted, so what is sold as 24 GB has a little less.
+        if memory > ENOUGH_MEMORY / 10 * 9 && cores >= ENOUGH_CORES { &SIGLIP2_LARGE } else { &SIGLIP2_BASE }
+    }
+}
 
 /// The model, ready to use. Cheap to clone.
 #[derive(Clone)]
@@ -155,14 +187,13 @@ impl Vision {
     /// What a text describes.
     pub async fn text(&self, text: &str) -> Result<Vector> {
         let (this, text) = (self.0.clone(), text.to_lowercase());
-        tokio::task::spawn_blocking(move || {
-            let tower = this.texts.get(|| {
-                let vocabulary = std::fs::read(this.folder.join(this.kind.vocabulary.name))?;
-                TextTower::load(this.weights()?, &vocabulary, this.kind.heads)
-            })?;
-            tower.read(&text)
-        })
-        .await?
+        tokio::task::spawn_blocking(move || this.text_tower()?.read(&text)).await?
+    }
+
+    /// Loads what texts need, so that the first one does not have to wait for it.
+    pub async fn expect_text(&self) -> Result<()> {
+        let this = self.0.clone();
+        tokio::task::spawn_blocking(move || this.text_tower().map(drop)).await?
     }
 
     /// Frees the memory of what nobody has used for this long. It is loaded again when needed.
@@ -173,6 +204,13 @@ impl Vision {
 }
 
 impl Inner {
+    fn text_tower(&self) -> Result<Arc<TextTower>> {
+        self.texts.get(|| {
+            let vocabulary = std::fs::read(self.folder.join(self.kind.vocabulary.name))?;
+            TextTower::load(self.weights()?, &vocabulary, self.kind.heads)
+        })
+    }
+
     fn weights(&self) -> Result<Weights> {
         Weights::open(&self.folder.join(self.kind.weights.name))
     }

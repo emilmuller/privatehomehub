@@ -5,6 +5,8 @@ Put these into the folder this runs in, and point PYTHONPATH at https://github.c
 - caffeine.jpg, fried_fish.jpeg, cow_beach2.jpg, authors.jpg and robosign.jpg from
   https://storage.googleapis.com/big_vision/siglip/
 
+For the large model, use siglip2_so400m16_256.npz, So400m/16, So400m and 1152 below, and set HUB_TEST_LARGE.
+
 Needs: pip install numpy "jax[cpu]" flax sentencepiece einops ml_collections pillow scipy
 """
 import sys,json,types,importlib.machinery

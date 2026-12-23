@@ -1,11 +1,12 @@
 //! Where copies of everything are kept, for the owner of the hub.
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, Entity, SharedString, WeakEntity, Window, div, linear_color_stop,
     linear_gradient, px,
 };
+use gpui_kit::{App, Focusable};
 use hub_app::{Account, Loaded, Section, failure, on_change, online, words};
 use hub_client::{
     Error, Session,
@@ -89,7 +90,7 @@ impl BackupsPage {
     }
 
     fn choose_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let form = cx.new(DiskForm::new);
+        let form = cx.new(|cx| DiskForm::new(window, cx));
         open_dialog("A copy on another disk", px(540.), form, None, window, cx);
     }
 
@@ -545,15 +546,24 @@ fn add<V: 'static>(
     .detach();
 }
 
+/// Where on the hub's computer copies can go.
+#[derive(Clone, Copy, PartialEq)]
+enum Spot {
+    Disk(usize),
+    /// What is written into the field.
+    Folder,
+}
+
 struct DiskForm {
     disks: Loaded<Vec<Disk>>,
-    chosen: Option<usize>,
+    chosen: Option<Spot>,
+    folder: Entity<InputState>,
     busy: bool,
     trouble: Option<SharedString>,
 }
 
 impl DiskForm {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // One that is plugged in now is there a moment later.
         cx.spawn(async move |this, cx| {
             loop {
@@ -568,15 +578,38 @@ impl DiskForm {
             }
         })
         .detach();
-        Self { disks: Loaded::Loading, chosen: None, busy: false, trouble: None }
+        let example = if cfg!(windows) { r"\\server\backup" } else { "/mnt/backup" };
+        let folder = cx.new(|cx| InputState::new(window, cx).placeholder(example));
+        cx.observe(&folder, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&folder, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.done(window, cx);
+            }
+        })
+        .detach();
+        Self { disks: Loaded::Loading, chosen: None, folder, busy: false, trouble: None }
+    }
+
+    fn place(&self, cx: &App) -> Option<NewBackup> {
+        let (name, path) = match self.chosen? {
+            Spot::Disk(index) => {
+                let disk = self.disks.ready()?.get(index)?;
+                (disk.name.clone(), disk.folder.clone())
+            }
+            Spot::Folder => {
+                let path = self.folder.read(cx).value().trim().to_owned();
+                // The hub may run on another system, so both kinds of separators count.
+                let name = path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(&path);
+                (name.to_owned(), path.into())
+            }
+        };
+        (!name.is_empty()).then_some(NewBackup { name, place: PlaceConfig::Folder(Folder { path }) })
     }
 
     fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let disk = self.chosen.and_then(|index| self.disks.ready()?.get(index)).cloned();
-        let Some(disk) = disk.filter(|_| !self.busy) else { return };
+        let Some(new) = self.place(cx).filter(|_| !self.busy) else { return };
         self.busy = true;
         self.trouble = None;
-        let new = NewBackup { name: disk.name, place: PlaceConfig::Folder(Folder { path: disk.folder }) };
         add(new, window, cx, |this, words| {
             this.busy = false;
             this.trouble = Some(words);
@@ -605,6 +638,36 @@ fn option(id: (&'static str, usize), chosen: bool, style: &hub_ui::Style) -> gpu
         .when(!chosen, |this| this.hover(|this| this.bg(c.control_hover)))
 }
 
+impl DiskForm {
+    /// Not everything is a disk of its own: a drive in the network, for example, or a folder another program copies.
+    fn other_folder(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let c = style.colors.clone();
+        let chosen = self.chosen == Some(Spot::Folder);
+        let row =
+            option(("other-folder", 0), chosen, &style)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.chosen != Some(Spot::Folder) {
+                        this.chosen = Some(Spot::Folder);
+                        window.focus(&this.folder.focus_handle(cx), cx);
+                        cx.notify();
+                    }
+                }))
+                .child(Icon::Folder.size(px(22.)).text_color(c.text_secondary))
+                .child(
+                    div().flex_1().min_w_0().child(div().text_strong(&style).child("Another folder")).child(
+                        div().text_caption(&style).child("On a network drive, or one that another program copies"),
+                    ),
+                );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(row)
+            .when(chosen, |this| this.child(Field::new(&self.folder, "Its whole path on the computer the hub runs on")))
+    }
+}
+
 impl Render for DiskForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -620,9 +683,9 @@ impl Render for DiskForm {
                         words::size(disk.bytes as i64),
                         if disk.holds_the_hub { ". The hub itself is on it, so both could break at once" } else { "" }
                     );
-                    option(("disk", index), self.chosen == Some(index), &style)
+                    option(("disk", index), self.chosen == Some(Spot::Disk(index)), &style)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.chosen = Some(index);
+                            this.chosen = Some(Spot::Disk(index));
                             cx.notify();
                         }))
                         .child(Icon::Disk.size(px(22.)).text_color(c.text_secondary))
@@ -650,7 +713,7 @@ impl Render for DiskForm {
                                 .pt(px(6.))
                                 .child(progress_ring("waiting", px(16.), cx))
                                 .child(
-                                    div().text_body(&style).text_color(c.text_secondary).child(
+                                    div().flex_1().min_w_0().text_body(&style).text_color(c.text_secondary).child(
                                         "Plug a USB disk into the computer the hub runs on, and it shows up here.",
                                     ),
                                 ),
@@ -667,13 +730,13 @@ impl Render for DiskForm {
                 "The hub makes a folder of its own on it and touches nothing else. You can unplug the disk whenever you \
                  like. The hub catches up when it is back.",
             ))
-            .child(list)
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, "This disk does not work").text(words)))
+            .child(div().flex().flex_col().gap(px(8.)).child(list).child(self.other_folder(cx)))
+            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, "This place does not work").text(words)))
             .child(dialog_buttons(
-                Button::new("use-disk", "Copy to this disk")
+                Button::new("use-disk", "Copy it here")
                     .primary()
                     .busy(self.busy)
-                    .disabled(self.chosen.is_none())
+                    .disabled(self.place(cx).is_none())
                     .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
                 Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,

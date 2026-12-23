@@ -157,6 +157,7 @@ impl Files {
 
     /// All photos and videos at once, newest first, but only what it takes to lay them out.
     pub async fn wall(&self, viewer: &Viewer) -> Result<Vec<WallPhoto>> {
+        self.0.eyes.wake();
         type Row = (Uuid, Uuid, bool, Option<f32>, Option<i32>, Option<i32>, SqlTimestamp, Option<Vec<u8>>);
         let rows: Vec<Row> = sqlx::query_as(
             "select i.id, i.audience, i.kind = 'video', i.seconds, i.width, i.height, i.taken_at, p.glimpse
