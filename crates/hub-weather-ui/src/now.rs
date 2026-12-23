@@ -12,7 +12,7 @@ pub fn draw(
     forecast: &Forecast,
     now: Timestamp,
     zone: &TimeZone,
-    clock: Option<String>,
+    clock: String,
     vista: &Entity<Vista>,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -44,7 +44,7 @@ pub fn draw(
 #[derive(IntoElement)]
 struct Front {
     hour: WeatherHour,
-    clock: Option<String>,
+    clock: String,
     range: Option<String>,
     about: SharedString,
 }
@@ -65,7 +65,7 @@ impl RenderOnce for Front {
                 div()
                     .flex()
                     .flex_col()
-                    .children(clock.map(|clock| div().text_caption(&style).child(clock)))
+                    .child(div().text_caption(&style).child(clock))
                     .child(
                         div()
                             .flex()
