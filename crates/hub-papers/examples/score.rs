@@ -230,7 +230,7 @@ fn ask(model: Model, spent: Arc<Mutex<f64>>) -> Box<Ask> {
     Box::new(move |system, tools, messages| {
         let (client, model, spent) = (client.clone(), model.clone(), spent.clone());
         Box::pin(async move {
-            let request = Request { system, tools, messages, conversation: None, max_output: None };
+            let request = Request { system, tools, messages, conversation: None, titles: false, max_output: None };
             let reply = client.reply(&model, &request, |_| {}).await?;
             *spent.lock().unwrap() += hub_ai::cost(&model, reply.usage);
             Ok(reply)

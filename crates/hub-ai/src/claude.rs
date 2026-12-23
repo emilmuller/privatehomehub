@@ -50,7 +50,8 @@ pub async fn models(endpoint: &Endpoint) -> Result<Vec<OfferedModel>> {
 }
 
 pub async fn reply(model: &Model, request: &Request<'_>, mut on_piece: impl FnMut(Piece)) -> Result<Reply> {
-    let features = Features::of(model);
+    let mut features = Features::of(model);
+    features.titles = features.adaptive && request.titles;
     let mut params: MessageCreateParams =
         serde_json::from_value(body(model, request, features)).map_err(|error| Error::Rejected(error.to_string()))?;
     for beta in features.betas() {
@@ -153,6 +154,8 @@ struct Features {
     adaptive: bool,
     /// Reasoning is only valid in the conversation it was made in.
     bound_thinking: bool,
+    /// Says in a few words what it thinks about while it does.
+    titles: bool,
     /// Another Claude may take over when this one refuses by mistake.
     fallback: bool,
 }
@@ -181,6 +184,7 @@ impl Features {
             original,
             adaptive: original && !old,
             bound_thinking: original && !before_binding,
+            titles: false,
             fallback: is(&["fable-5-1", "fable-5-2", "opus-5", "sonnet-5-5", "sonnet-5-6"]),
         }
     }
@@ -188,7 +192,8 @@ impl Features {
     fn betas(self) -> impl Iterator<Item = &'static str> {
         let bound = self.bound_thinking.then_some("thinking-binding-controls-2026-08-01");
         let fallback = self.fallback.then_some("server-side-fallback-2026-07-01");
-        bound.into_iter().chain(fallback)
+        let titles = self.titles.then_some("thinking-display-titles-2026-12-01");
+        bound.into_iter().chain(fallback).chain(titles)
     }
 }
 
@@ -214,6 +219,11 @@ fn body(model: &Model, request: &Request<'_>, features: Features) -> Value {
         tools.push(json!({ "type": "web_search_20260318", "name": "web_search", "max_uses": 8 }));
     }
     if features.original {
+        // The tools are most of what is said before every conversation. Remembered by themselves, they also help
+        // conversations with other instructions.
+        if let Some(last) = tools.last_mut() {
+            last["cache_control"] = remember.clone();
+        }
         system["cache_control"] = remember.clone();
     }
     let mut body = json!({
@@ -229,7 +239,8 @@ fn body(model: &Model, request: &Request<'_>, features: Features) -> Value {
         body["cache_control"] = remember;
     }
     if features.adaptive {
-        body["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
+        body["thinking"] =
+            json!({ "type": "adaptive", "display": if features.titles { "titles" } else { "summarized" } });
         body["output_config"] = json!({ "effort": model.effort.name() });
     }
     if features.bound_thinking {
@@ -322,5 +333,44 @@ fn stream_error(error: StreamError) -> Error {
             Error::from_reply(0, message, event.retry_after())
         }
         _ => Error::unavailable(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Endpoint, ToolDefinition};
+
+    #[test]
+    fn asks_for_titles_and_lets_the_tools_be_remembered() {
+        let endpoint = Endpoint { protocol: Protocol::Claude, base_url: None, api_key: Some("key".into()) };
+        let model = Model {
+            endpoint,
+            name: "claude-opus-5-6".into(),
+            context_window: 1_000_000,
+            max_output: 8000,
+            web_search: true,
+            effort: Default::default(),
+        };
+        let tools =
+            [ToolDefinition { name: "query".into(), description: "Asks".into(), input: json!({ "type": "object" }) }];
+        let messages = [Message::user("Hello")];
+        let request = Request {
+            system: "Help",
+            tools: &tools,
+            messages: &messages,
+            conversation: None,
+            titles: true,
+            max_output: None,
+        };
+        let mut features = Features::of(&model);
+        features.titles = true;
+        assert!(features.betas().any(|beta| beta.contains("titles")));
+        let params: MessageCreateParams = serde_json::from_value(body(&model, &request, features)).unwrap();
+        let sent = serde_json::to_value(&params).unwrap();
+        assert_eq!(sent["thinking"]["display"], "titles");
+        assert_eq!(sent["tools"][0].get("cache_control"), None);
+        assert_eq!(sent["tools"][1]["cache_control"]["type"], "ephemeral");
+        assert_eq!(sent["system"][0]["cache_control"]["type"], "ephemeral");
     }
 }

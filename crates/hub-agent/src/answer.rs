@@ -21,6 +21,9 @@ use crate::{
     hidden, tools,
 };
 
+/// In characters.
+const LONGEST_TITLE: usize = 80;
+
 /// Puts together an answer from what is in the books.
 pub struct Composer {
     account: Arc<Account>,
@@ -55,7 +58,9 @@ impl Composer {
             let is_new = match events.recv().await {
                 Ok(event) => match event.event {
                     AiEvent::Entry { conversation, .. } if conversation == self.talk => true,
-                    AiEvent::Text { conversation, .. } | AiEvent::DraftDropped { conversation }
+                    AiEvent::Text { conversation, .. }
+                    | AiEvent::Thinking { conversation, .. }
+                    | AiEvent::DraftDropped { conversation }
                         if conversation == self.talk =>
                     {
                         false
@@ -68,9 +73,10 @@ impl Composer {
             if is_new && let Err(error) = self.read().await {
                 tracing::warn!("An answer cannot be shown while it is written: {error:#}");
             }
-            let draft = self.account.draft(self.talk).map(|draft| draft.text).unwrap_or_default();
+            let draft = self.account.draft(self.talk).unwrap_or_default();
             let mut answer = self.so_far.clone();
-            answer.parts.extend(worth_showing(&draft).map(|text| AnswerPart::Text { text: text.into() }));
+            answer.parts.extend(thoughts(&draft.thinking));
+            answer.parts.extend(worth_showing(&draft.text).map(|text| AnswerPart::Text { text: text.into() }));
             if !answer.parts.is_empty() && last.as_ref() != Some(&answer) {
                 tell(answer.clone());
                 last = Some(answer);
@@ -110,6 +116,9 @@ impl Composer {
                             && let Some(words) = tools::shown_words(&call.name, &call.input)
                         {
                             answer.parts.push(AnswerPart::Text { text: words.into() });
+                        }
+                        if let Part::Thinking { text } = part {
+                            answer.parts.extend(thoughts(text));
                         }
                         answer.parts.extend(self.part(part));
                     }
@@ -184,6 +193,14 @@ fn find<'a>(path: &'a [Entry], id: &str) -> Option<&'a hub_ai::ToolCall> {
     })
 }
 
+/// The titles of what the AI thought about. Some models give whole texts instead, which are not for everybody to read.
+fn thoughts(text: &str) -> impl Iterator<Item = AnswerPart> {
+    let titles = text.lines().map(|line| line.trim().trim_matches('*')).filter(|line| !line.is_empty());
+    titles
+        .filter(|line| line.chars().count() <= LONGEST_TITLE)
+        .map(|line| AnswerPart::Thought { title: hidden::text(line) })
+}
+
 /// Leaves out how the AI says that it says nothing, also while it is only beginning to say it.
 fn worth_showing(text: &str) -> Option<&str> {
     let text = text.trim();
@@ -228,6 +245,14 @@ pub async fn step(account: &Account, talk: Uuid, id: &str) -> anyhow::Result<Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thoughts_are_titles_and_never_whole_texts() {
+        let text = "\n\nComparing the sources\n\n\n**Drawing the chart**\n".to_owned() + &"A long text. ".repeat(10);
+        let titles: Vec<_> = thoughts(&text).collect();
+        let title = |title: &str| AnswerPart::Thought { title: title.into() };
+        assert_eq!(titles, [title("Comparing the sources"), title("Drawing the chart")]);
+    }
 
     #[test]
     fn quiet_never_shows_up() {

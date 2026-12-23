@@ -280,7 +280,8 @@ impl ChatAi {
             while so_far.changed().await.is_ok() {
                 let answer = so_far.borrow_and_update().clone();
                 // Nobody asked, so it may still decide to say nothing.
-                if is_called || answer.parts.iter().any(|part| !matches!(part, AnswerPart::Step { .. })) {
+                let says = |part: &AnswerPart| !matches!(part, AnswerPart::Step { .. } | AnswerPart::Thought { .. });
+                if is_called || answer.parts.iter().any(says) {
                     self.show(&known, letter, answers(), &answer);
                 }
             }

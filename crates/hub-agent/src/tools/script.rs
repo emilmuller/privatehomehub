@@ -161,27 +161,35 @@ fn start<'js>(
             const call = __call, write = __write;
             delete globalThis.__call;
             delete globalThis.__write;
-            const show = value => typeof value === 'string' ? value : value instanceof Error ? String(value) : JSON.stringify(value);
+            const whole = (_, value) => typeof value === 'string' ? value.toWellFormed() : value;
+            const json = value => JSON.stringify(value, whole);
+            const show = value => typeof value === 'string' ? value : value instanceof Error ? String(value) : json(value);
             globalThis.hub = new Proxy({
                 rows(database, sql) {
-                    const text = call('query', JSON.stringify({ database, sql }));
+                    const text = call('query', json({ database, sql }));
                     return text.split('\\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
                 },
-            }, { get: (own, name) => own[name] ?? (input => call(String(name), JSON.stringify(input ?? {}))) });
+            }, { get: (own, name) => own[name] ?? (input => call(String(name), json(input ?? {}))) });
             globalThis.console = {};
             for (const kind of ['log', 'info', 'warn', 'error', 'debug'])
-                console[kind] = (...values) => write(...values.map(value => String(show(value))));
+                console[kind] = (...values) => write(...values.map(value => String(show(value)).toWellFormed()));
         })()",
     )?;
-    let promise: Promise<'js> = ctx.eval(format!("(async () => {{\n{code}\n}})()"))?;
+    let promise: Promise<'js> = ctx.eval(format!(
+        "(async () => {{\n{code}\n}})().catch(error => {{
+            if (error instanceof Error) error.message = error.message.toWellFormed();
+            throw error;
+        }})"
+    ))?;
     let value: JsValue<'js> = promise.finish()?;
     if value.is_undefined() {
         return Ok(String::new());
     }
+    // JavaScript can cut a text in the middle of an emoji, and half of one is not valid text here.
     if let Some(text) = value.as_string() {
-        return text.to_string();
+        return text.to_string_lossy();
     }
-    Ok(ctx.json_stringify(value)?.map(|text| text.to_string()).transpose()?.unwrap_or_default())
+    Ok(ctx.json_stringify(value)?.map(|text| text.to_string_lossy()).transpose()?.unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -193,7 +201,7 @@ mod tests {
         std::thread::spawn(move || {
             while let Some(request) = incoming.blocking_recv() {
                 let result = match request.name.as_str() {
-                    "query" => Ok("{\"n\":1}\n{\"n\":2}".into()),
+                    "query" if request.input["sql"].is_string() => Ok("{\"n\":1}\n{\"n\":2}".into()),
                     name => Err(format!("no {name}")),
                 };
                 request.reply.send(result).unwrap();
@@ -208,6 +216,11 @@ mod tests {
         assert_eq!(run("console.log('a', {b: 1}); return await Promise.resolve([1])").unwrap(), "a {\"b\":1}\n[1]");
         assert_eq!(run("try { await hub.nope() } catch (e) { return e.message }").unwrap(), "no nope");
         assert!(run("return hub.nope()").unwrap_err().contains("no nope"));
+        let half = "'\u{1f600}'.slice(0, 1)";
+        assert!(run(&format!("return 'a' + {half}")).unwrap().starts_with('a'));
+        assert!(run(&format!("console.log('a' + {half}, [{half}]); return [{half}]")).unwrap().starts_with('a'));
+        assert_eq!(run(&format!("return hub.rows('home', {half}).length")).unwrap(), "2");
+        assert!(run(&format!("throw new Error('oh no' + {half})")).unwrap_err().contains("oh no"));
         assert!(run("return nothing").unwrap_err().contains("nothing"));
         assert_eq!(run("return typeof fetch + typeof require + typeof __call").unwrap(), "undefined".repeat(3));
         assert!(run("const big = []; while (true) big.push(new Array(1000).fill(1))").is_err());
