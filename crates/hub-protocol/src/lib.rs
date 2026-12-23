@@ -9,6 +9,7 @@ mod bytes;
 pub mod calendar;
 pub mod chats;
 mod edit;
+mod facts;
 mod files;
 mod home_photos;
 mod key;
@@ -26,6 +27,7 @@ pub mod weather;
 
 pub use bytes::Bytes;
 pub use edit::{Crop, Edit, MOST_TILT};
+pub use facts::{PhotoFacts, TakenIn};
 pub use files::*;
 pub use home_photos::*;
 pub use key::HubKey;

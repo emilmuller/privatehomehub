@@ -23,6 +23,7 @@ mod today;
 mod uploads;
 mod viewer;
 mod wall;
+mod when_where;
 
 pub use backups::BACKUPS;
 pub use element::{Shown, element, photos_of};

@@ -1707,6 +1707,18 @@ async fn it_puts_photos_and_files_in_order() {
     ask(&anna, annas, "change_files", json!({ "change": "bring_back", "ids": [ids[2]] })).await;
     assert!(anna.file(ids[2]).await.unwrap().trashed_at.is_none());
 
+    let input = json!({ "change": "taken_at", "photos": [ids[2]], "taken_at": "1994-07-12T15:00:00" });
+    let (moved, _) = ask(&anna, annas, "arrange_photos", input).await;
+    assert!(moved.contains("taken_at 2026-07-01"), "{moved}");
+    let (named, _) =
+        ask(&anna, annas, "arrange_photos", json!({ "change": "taken_in", "photos": [ids[2]], "town": "Oslo" })).await;
+    assert!(named.contains("Oslo, Norway"), "{named}");
+    let changed = anna.file(ids[2]).await.unwrap();
+    assert!(
+        changed.taken_at.to_string().starts_with("1994-07-12") && changed.location == "Oslo, Norway",
+        "{changed:?}"
+    );
+
     // The family only sees something of Emil's when he says so.
     let ai = emil.ai();
     let emils = new_chat(&ai).await;

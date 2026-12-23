@@ -17,7 +17,8 @@ use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change
 use hub_client::{
     Error, Session,
     protocol::{
-        Album, Comment, Face, File, FileDetails, HomeShows, NewTag, Person, PreviewSize, Space, Tag, WallPhoto,
+        Album, Comment, Face, File, FileDetails, HomeShows, Location, NewTag, Person, PreviewSize, Space, Tag,
+        WallPhoto,
     },
 };
 use hub_ui::{
@@ -39,7 +40,7 @@ use crate::{
     pictures::{Pictures, open_file},
     portrait::choose_picture,
     slides::{Slides, can_show, is_ready},
-    tile,
+    tile, when_where,
 };
 
 /// How long the longer side of a photo that moves is here. More than most phones record.
@@ -732,6 +733,16 @@ impl Viewer {
         cx.notify();
     }
 
+    /// Says when and where it was taken.
+    fn ask_when_and_where(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let file = self.details.ready().filter(|_| !self.stale).map(|details| &details.file);
+        let place = file.and_then(|file| {
+            let (latitude, longitude) = file.place?;
+            Some(Location { address: file.location.clone(), latitude, longitude, country: None })
+        });
+        when_where::ask(&self.photos[self.index..=self.index], place, window, cx);
+    }
+
     /// Somebody may have turned or cropped the photo, here or somewhere else.
     fn follow_edit(&mut self, file: &File, cx: &mut Context<Self>) {
         let Some(new) = as_photo(file) else { return };
@@ -872,6 +883,9 @@ impl Viewer {
                 this.edit(window, cx)
             }));
         }
+        all.push((Picked::from("When and where").icon(Icon::Calendar), |this, window, cx| {
+            this.ask_when_and_where(window, cx)
+        }));
         if can_show(&self.photos) && self.slides.is_none() {
             let play = Picked::from("Slideshow").icon(Icon::Named("play")).keys("F5");
             all.push((play, |this, window, cx| this.show_slides(false, window, cx)));
@@ -1336,12 +1350,25 @@ impl Viewer {
                         ),
                 )
                 .child(
-                    div().flex().flex_col().gap(px(8.)).child(part("Details").pb(px(2.))).children(
-                        facts
-                            .into_iter()
-                            .filter(|(_, value)| !value.is_empty())
-                            .map(|(name, value)| details_row(name, value, false, &style)),
-                    ),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(part("Details").pb(px(2.)))
+                        .children(
+                            facts
+                                .into_iter()
+                                .filter(|(_, value)| !value.is_empty())
+                                .map(|(name, value)| details_row(name, value, false, &style)),
+                        )
+                        .child(
+                            div().ml(px(-10.)).child(
+                                Button::new("when-and-where", "When and where")
+                                    .icon(Icon::Calendar)
+                                    .kind(Kind::Subtle)
+                                    .on_click(cx.listener(|this, _, window, cx| this.ask_when_and_where(window, cx))),
+                            ),
+                        ),
                 )
                 .into_any_element()
         });

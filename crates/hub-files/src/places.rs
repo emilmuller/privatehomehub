@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use hub_places::Atlas;
 use uuid::Uuid;
 
-use crate::{Files, Result, fold::Folded};
+use crate::{Files, Result, facts::full_name, fold::Folded};
 
 /// So many photos get the name of their place at once.
 const BATCH: i64 = 5000;
@@ -32,11 +32,7 @@ impl Files {
                     let spot = ((latitude * 200.).round() as i32, (longitude * 200.).round() as i32);
                     let name = known.entry(spot).or_insert_with(|| {
                         let place = atlas.name(latitude, longitude);
-                        let parts = place.map(|place| [place.town, place.region, place.country]).unwrap_or_default();
-                        let mut parts: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-                        // "Oslo, Oslo, Norway"
-                        parts.dedup();
-                        parts.join(", ")
+                        place.map(full_name).unwrap_or_default()
                     });
                     (id, name.clone())
                 };

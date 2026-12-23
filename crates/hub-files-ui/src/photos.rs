@@ -46,6 +46,7 @@ use crate::{
     uploads::{Uploads, drop_zone},
     viewer::{self, Viewer, ViewerEvent},
     wall::{GAP, Wall, What},
+    when_where,
 };
 
 pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |window, cx| {
@@ -1108,6 +1109,13 @@ impl Photos {
             .icon(icon)
             .kind(Kind::Subtle)
             .on_click(cx.listener(move |this, _, _, cx| this.move_chosen(to, cx)));
+        let when = Button::icon_only("chosen-when", Icon::Calendar, "When and where").on_click(cx.listener(
+            |this, _, window, cx| {
+                let chosen = this.shown.iter().flat_map(|shown| shown.iter());
+                let chosen: Vec<_> = chosen.filter(|photo| this.chosen.contains(&photo.id)).cloned().collect();
+                when_where::ask(&chosen, None, window, cx);
+            },
+        ));
         let trash = Button::icon_only("chosen-trash", Icon::Delete, "Move to the trash")
             .on_click(cx.listener(|this, _, _, cx| this.trash(cx)));
         let none = cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1119,6 +1127,7 @@ impl Photos {
                 into_album.into_any_element(),
                 person.into_any_element(),
                 space.into_any_element(),
+                when.into_any_element(),
                 trash.into_any_element(),
             ]
         };

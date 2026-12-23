@@ -10,6 +10,7 @@ mod drive;
 mod edits;
 mod error;
 mod faces;
+mod facts;
 mod fold;
 mod history;
 mod home_photos;
