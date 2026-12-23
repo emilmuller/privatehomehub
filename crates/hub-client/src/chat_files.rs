@@ -67,7 +67,7 @@ impl Session {
     {
         let (id, key): (_, [u8; 32]) = (Uuid::now_v7(), random_bytes());
         let path = format!("/chats/{chat}/files/{id}");
-        self.send(Method::PUT, &path, |request| request.body(Body::wrap_stream(seal(Locker::new(&key))))).await?;
+        self.send_large(Method::PUT, &path, |request| request.body(Body::wrap_stream(seal(Locker::new(&key))))).await?;
         Ok(SentFile { id, key: key.to_vec().into() })
     }
 
@@ -106,7 +106,7 @@ impl Session {
     }
 
     async fn ask_for(&self, chat: Uuid, file: &SentFile) -> Result<Response, Error> {
-        self.send(Method::GET, &format!("/chats/{chat}/files/{}", file.id), |request| request).await
+        self.send_large(Method::GET, &format!("/chats/{chat}/files/{}", file.id), |request| request).await
     }
 }
 

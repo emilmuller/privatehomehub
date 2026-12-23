@@ -82,17 +82,26 @@ async fn a_known_device_gets_to_the_hub() {
 async fn nobody_else_does() {
     let (door, known) = hub(0).await;
     let stranger = Way::open(&[3; 32], door.place()).await;
-    // It may take a moment longer to hear the answer than to get there.
     if let Ok(stranger) = stranger {
         assert!(says(&stranger, b"let me in").await.map_or(true, |heard| heard.is_empty()));
-        assert!(matches!(stranger.check().await, Err(AwayError::TurnedAway)));
+        is_turned_away(&stranger).await;
     }
 
     let way = Way::open(&DEVICE, door.place()).await.unwrap();
     assert_eq!(says(&way, b"hello").await.unwrap(), b"hello");
     known.0.lock().unwrap().clear();
     assert!(says(&way, b"still me").await.map_or(true, |heard| heard.is_empty()));
-    assert!(matches!(way.check().await, Err(AwayError::TurnedAway)));
+    is_turned_away(&way).await;
+}
+
+/// It takes a moment longer to hear the answer than to get to the door.
+async fn is_turned_away(way: &Way) {
+    let answer = async {
+        while !matches!(way.check().await, Err(AwayError::TurnedAway)) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), answer).await.expect("the hub says that it does not know this device");
 }
 
 #[tokio::test(flavor = "multi_thread")]

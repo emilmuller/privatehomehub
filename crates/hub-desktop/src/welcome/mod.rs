@@ -199,7 +199,7 @@ impl Welcome {
     /// Somebody this computer knows wants to come in.
     fn let_in(&mut self, known: Known, window: &mut Window, cx: &mut Context<Self>) {
         let again = match &known.saved {
-            Some(saved) if saved.is_open() => Again::Session(saved.clone()),
+            Some(saved) if saved.is_open() => Again::Session(saved.clone().into()),
             _ => Again::Hub(known.clone().into()),
         };
         self.who = Some(known);

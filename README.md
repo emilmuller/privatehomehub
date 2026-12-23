@@ -71,11 +71,15 @@ An AI app that speaks MCP only needs the address ending in `/mcp`. It opens a pa
 
 These addresses work on the computer that runs the hub. To use them on other devices, let something with a certificate lead there, for example `tailscale serve 7480`, and start the hub with `--apps-address https://<name>.ts.net`. An AI app that runs on somebody else's servers, such as Claude or ChatGPT on the web, can only reach an address that is open to the whole internet, for example with `tailscale funnel 7480`.
 
+## Use the app away from home
+
+Open **Settings**, then **Your home**, and switch on **Away from home**. Nobody has to change a router or make an account anywhere. From then on the app finds the hub from everywhere, on every device that somebody signed in on, and people who live elsewhere can use an invitation. Nobody else gets as far as the sign-in. It is off until the owner switches it on.
+
 ## Connect with the homes of friends
 
 Open **Homes** in the app and invite a home. You get a message to send to your friends, and they paste it under **Homes** in theirs. Nobody has to change a router or make an account anywhere. Each home sees nothing of the other but the people who want to be found, until somebody shares something with it, and the owner can end a connection at any time.
 
-The hubs find each other through a relay, which sees only sealed packets. Until you name one of your own with `--relay https://relay.example.com`, these are the public ones of [iroh](https://www.iroh.computer), which are meant for trying things out. With `iroh-relay` you can run one on any small server. A hub that never invited or accepted a home does not go out into the internet for this at all.
+Hubs, and devices that are not at home, find each other through a relay, which sees only sealed packets. Until you name one of your own with `--relay https://relay.example.com`, these are the public ones of [iroh](https://www.iroh.computer), which are meant for trying things out. With `iroh-relay` you can run one on any small server. A hub that never invited or accepted a home, and whose owner did not switch on **Away from home**, does not go out into the internet for this at all.
 
 ## Look after it
 

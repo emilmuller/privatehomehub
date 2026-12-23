@@ -173,7 +173,7 @@ impl Hub {
     }
 
     async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
-        let (http, address) = self.road.now();
+        let (http, address) = self.road.now(false);
         read(http.post(url(&address, path)).json(body).send().await?).await
     }
 }

@@ -25,7 +25,7 @@ pub enum Start {
 /// What to try once more when a hub does not answer.
 #[derive(Clone)]
 pub enum Again {
-    Session(SavedSession),
+    Session(Box<SavedSession>),
     /// The hub of somebody who used this computer before.
     Hub(Box<Known>),
 }
@@ -60,7 +60,7 @@ pub async fn new_here() -> Option<Start> {
 pub async fn try_again(again: Again) -> Start {
     match &again {
         Again::Session(saved) => {
-            let session = match Session::restore(saved.clone()).await {
+            let session = match Session::restore(SavedSession::clone(saved)).await {
                 Ok(session) => session,
                 Err(error) => return Start::Unreachable(again, error),
             };
