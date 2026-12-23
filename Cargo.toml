@@ -17,12 +17,14 @@ hub-dav = { path = "crates/hub-dav" }
 hub-crypto = { path = "crates/hub-crypto" }
 hub-tls = { path = "crates/hub-tls" }
 hub-postgres = { path = "crates/hub-postgres" }
+hub-weather = { path = "crates/hub-weather" }
 hub-vault = { path = "crates/hub-vault" }
 hub-icons = { path = "crates/hub-icons" }
 hub-emoji = { path = "crates/hub-emoji" }
 hub-home = { path = "crates/hub-home" }
 hub-blobs = { path = "crates/hub-blobs" }
 hub-live = { path = "crates/hub-live" }
+hub-elements-ui = { path = "crates/hub-elements-ui" }
 hub-files = { path = "crates/hub-files" }
 hub-media = { path = "crates/hub-media" }
 hub-backup = { path = "crates/hub-backup" }

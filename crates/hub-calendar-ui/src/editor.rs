@@ -14,7 +14,13 @@ use jiff::{
 };
 use uuid::Uuid;
 
-use crate::{details::which, page::Known, special, tint::Tint, words};
+use crate::{
+    details::which,
+    page::{Known, undoable},
+    special,
+    tint::Tint,
+    words,
+};
 
 /// An event with nothing but a time.
 pub fn empty(calendar: Uuid, when: When) -> EventDetails {
@@ -422,7 +428,7 @@ impl Editor {
                 match answer {
                     Ok(_) => {
                         if let Some(words) = changed {
-                            let _ = this.known.page.update(cx, |page, cx| page.can_undo(undo, words, cx));
+                            undoable(undo, words, cx);
                         }
                         close_dialog(window, cx);
                     }
@@ -588,7 +594,7 @@ impl Editor {
                     }
                     cx.notify();
                 }))
-                .child(Avatar::new(person.name.clone()).size(px(24.)))
+                .child(Avatar::new(person.name.clone()).of(id).size(px(24.)))
                 .child(person.name.split_whitespace().next().unwrap_or_default().to_owned())
                 .into_any_element()
         });

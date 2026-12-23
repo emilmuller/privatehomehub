@@ -84,7 +84,7 @@ pub fn filling(image: Arc<RenderImage>, radius: Pixels, zoom: f32) -> gpui_kit::
 }
 
 /// `place` says where all of the image goes. Only what is inside of the frame is drawn.
-fn framed(
+pub fn framed(
     image: Arc<RenderImage>,
     radius: Pixels,
     place: impl Fn(Bounds<Pixels>, Size<DevicePixels>) -> Bounds<Pixels> + 'static,

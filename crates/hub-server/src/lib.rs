@@ -14,7 +14,6 @@ mod run;
 mod secrets;
 mod start_by_itself;
 mod throttle;
-mod weather;
 
 use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
@@ -34,6 +33,7 @@ use hub_messages::Messages;
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
 use hub_screens::Screens;
 use hub_vault::VaultError;
+use hub_weather::WeatherService;
 use hub_web::Gate;
 use jiff::SignedDuration;
 use tokio::task::JoinHandle;
@@ -66,6 +66,7 @@ pub struct Hub {
     schedule: JoinHandle<()>,
     calendars: Calendars,
     calendar_work: JoinHandle<()>,
+    weather_work: JoinHandle<()>,
     file_work: JoinHandle<()>,
     agents: Agents,
     ai_work: JoinHandle<()>,
@@ -121,7 +122,15 @@ impl Hub {
         )
         .await?;
 
-        let calendar_providers = hub_calendar::Providers::new(vec![]);
+        let service = config.weather_service.clone().unwrap_or_else(|| hub_weather::YR.into());
+        let weather = WeatherService::open(
+            data.join("weather"),
+            service,
+            databases.home.clone(),
+            databases.vault.clone(),
+            live.clone(),
+        )?;
+        let calendar_providers = hub_calendar::Providers::new(vec![Arc::new(weather.clone())]);
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             safe: secrets.safe()?,
@@ -166,6 +175,10 @@ impl Hub {
         let calendars =
             Calendars::new(databases.home.clone(), databases.private_homes.clone(), internet, calendar_providers);
 
+        if let Err(error) = hub_screens::move_in(&databases.home).await {
+            tracing::warn!(%error, "the home begins without its list of chores");
+        }
+
         let app = App {
             gate: Gate::new(databases.vault.clone()),
             vault: databases.vault.clone(),
@@ -180,7 +193,7 @@ impl Hub {
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
             live: live.clone(),
             map: place::Map::new()?,
-            forecast: weather::Forecast::new()?,
+            weather: weather.clone(),
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(passwords),
             logins: Arc::default(),
@@ -215,6 +228,7 @@ impl Hub {
                 databases.private_homes.clone(),
             )),
             calendar_work: tokio::spawn(calendars.clone().keep_up()),
+            weather_work: tokio::spawn(weather.keep_up()),
             calendars,
             file_work: tokio::spawn(files.work()),
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
@@ -241,6 +255,7 @@ impl Hub {
     pub async fn stop(self) -> anyhow::Result<()> {
         self.schedule.abort();
         self.calendar_work.abort();
+        self.weather_work.abort();
         self.file_work.abort();
         self.ai_work.abort();
         self.chat_ai_work.abort();

@@ -27,9 +27,14 @@ impl TestHub {
     }
 
     pub async fn start_on(listen: &str) -> Self {
+        Self::start_with(|config| config.listen = listen.parse().unwrap()).await
+    }
+
+    pub async fn start_with(change: impl FnOnce(&mut Config)) -> Self {
         let _ = tracing_subscriber::fmt().with_env_filter("warn,hub_server=info").with_test_writer().try_init();
         let folder = tempfile::tempdir().unwrap();
-        let config = config(folder.path(), listen);
+        let mut config = config(folder.path(), "127.0.0.1:0");
+        change(&mut config);
         let running = Hub::start(&config).await.unwrap();
         Self { config, running, folder }
     }
@@ -65,6 +70,7 @@ pub fn config(data: &Path, listen: &str) -> Config {
         models: std::env::var_os("HUB_TEST_VISION").map(PathBuf::from),
         no_photo_search: std::env::var_os("HUB_TEST_VISION").is_none(),
         allow_local_web: true,
+        weather_service: None,
     }
 }
 

@@ -64,6 +64,10 @@ pub struct Config {
     /// could otherwise trick it into using them.
     #[arg(long, env = "HOMEHUB_ALLOW_LOCAL_WEB", global = true)]
     pub allow_local_web: bool,
+
+    /// Ask this address for the weather instead of Yr. It has to answer in the same way.
+    #[arg(long, env = "HOMEHUB_WEATHER_SERVICE", global = true, hide = true, value_name = "URL")]
+    pub weather_service: Option<String>,
 }
 
 impl Config {
@@ -89,6 +93,7 @@ impl Config {
             models,
             no_photo_search,
             allow_local_web,
+            weather_service,
         } = self;
         if database_url.is_some() {
             return Ok(None);
@@ -101,6 +106,7 @@ impl Config {
         }
         arguments.extend(addresses.iter().map(|address| format!("--address={address}")));
         arguments.extend(apps_addresses.iter().map(|address| format!("--apps-address={address}")));
+        arguments.extend(weather_service.iter().map(|address| format!("--weather-service={address}")));
         let switches =
             [("unlisted", unlisted), ("no-photo-search", no_photo_search), ("allow-local-web", allow_local_web)];
         arguments.extend(switches.iter().filter(|(_, on)| **on).map(|(name, _)| format!("--{name}")));

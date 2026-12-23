@@ -2,10 +2,11 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{ClipboardItem, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{App, ClickEvent, ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, Section, failure, online, words::until};
 use hub_client::protocol::{InviteCreated, PersonSummary, Role, clean_name};
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Field, Icon, Notice, StyledText, Tone, page, row};
+use hub_files_ui::choose_picture;
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Changeable, Field, Icon, Notice, StyledText, Tone, page, row};
 use uuid::Uuid;
 
 pub const PEOPLE: Section =
@@ -112,7 +113,7 @@ impl People {
         cx.notify();
     }
 
-    fn person(&self, person: &PersonSummary, first: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn person(&self, person: &PersonSummary, index: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let me = &cx.global::<Account>().me;
         let owner = me.role == Role::Owner;
         let id = person.person.id;
@@ -133,7 +134,22 @@ impl People {
             let button = Button::new(SharedString::from(id.to_string()), "Invite").icon(Icon::Link).busy(making);
             actions.push(button.on_click(invite).into_any_element());
         }
-        row(Avatar::new(name.clone()).size(px(40.)), name, text, actions, first, cx)
+        let avatar = Avatar::new(name.clone()).of(id).size(px(40.));
+        let mine = id == me.person.id;
+        // Everybody chooses their own, and the owner chooses for those who cannot.
+        let avatar = if mine || (owner && person.account.is_none()) {
+            let person = person.person.clone();
+            let choose = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                choose_picture(person.clone(), None, window, cx);
+            };
+            let button = Button::new(("picture", index), "Picture").icon(Icon::Smile).on_click(choose.clone());
+            actions.insert(0, button.into_any_element());
+            let label = if mine { "Choose your picture".to_owned() } else { format!("Choose a picture of {name}") };
+            Changeable::new(("face", index), label, avatar, choose).into_any_element()
+        } else {
+            avatar.into_any_element()
+        };
+        row(avatar, name, text, actions, index == 0, cx)
     }
 
     fn invitation(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -176,7 +192,7 @@ impl Render for People {
             Loaded::Ready(people) => {
                 let mut card = Card::new().flush();
                 for (i, person) in people.iter().enumerate() {
-                    card = card.child(self.person(person, i == 0, cx));
+                    card = card.child(self.person(person, i, cx));
                 }
                 card.into_any_element()
             }

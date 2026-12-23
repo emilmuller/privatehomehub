@@ -1,18 +1,9 @@
-//! Draws the screens that the AI makes.
-//!
-//! The hub says what is to be seen, as [`Part`](hub_client::protocol::screens::Part)s, and this crate gives it the look
-//! of the rest of the app. So nothing the AI makes can look out of place.
+//! The screens that the AI makes, in windows and tabs. What is on them is drawn by `hub-elements-ui`.
 //!
 //! - [`Screens`] knows which ones there are, and [`thing`] shows one of them.
-//! - `page` is one of them: what it remembers, and what happens when somebody presses something.
-//! - `draw`, `items`, `chart` and `form` draw the parts.
+//! - `page` is one of them: its name, and what can be done with it.
 
-mod chart;
-mod draw;
-mod form;
-mod items;
 mod page;
-mod paint;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Window, div};
@@ -21,6 +12,7 @@ use hub_client::protocol::screens::{Glances, Screen};
 use hub_ui::{Icon, Toolbar, screen};
 use uuid::Uuid;
 
+pub use hub_elements_ui::icon;
 pub use page::ScreenPage;
 
 /// All screens this person has, kept up to date for as long as they are signed in.
@@ -124,9 +116,4 @@ impl Render for Shown {
             None => screen(Toolbar::new(""), div(), cx).into_any_element(),
         }
     }
-}
-
-/// The icon of a screen, or one that goes with anything.
-pub fn icon(name: &str) -> Icon {
-    Icon::named(name).unwrap_or(Icon::Named("layout-grid"))
 }

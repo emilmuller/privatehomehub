@@ -77,7 +77,7 @@ impl Files {
         Ok(Album { id, space: album.space, name, count: 0, cover: None })
     }
 
-    async fn album_audience(&self, viewer: &Viewer, album: Uuid) -> Result<Uuid> {
+    pub(crate) async fn album_audience(&self, viewer: &Viewer, album: Uuid) -> Result<Uuid> {
         sqlx::query_scalar("select audience from albums where id = $1 and audience = any($2)")
             .bind(album)
             .bind(viewer.audiences())

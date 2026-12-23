@@ -33,7 +33,7 @@ use hub_client::{
     Error, Session,
     protocol::{File, FileKind, Space, WallPhoto},
 };
-use hub_ui::{ActiveStyle, Icon, Notice, Tone, page_width, screen, side_width};
+use hub_ui::{ActiveStyle, Icon, Lasso, Notice, Tone, page_width, screen, side_width};
 use uuid::Uuid;
 
 use crate::{
@@ -46,7 +46,6 @@ use crate::{
 };
 use bar::Typing;
 use habits::{Habits, View};
-use items::Frame;
 use places::{Folders, Where};
 
 pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window, cx| {
@@ -126,7 +125,7 @@ pub struct Explorer {
     /// Something new that wants a name as soon as it is here.
     unnamed: Option<Uuid>,
     renaming: Option<Renaming>,
-    frame: Option<Frame>,
+    lasso: Option<Lasso<Uuid>>,
     /// Whether the last press was on something.
     on_item: bool,
     /// The letters somebody types to get to a file.
@@ -191,7 +190,7 @@ impl Explorer {
             expected: Vec::new(),
             unnamed: None,
             renaming: None,
-            frame: None,
+            lasso: None,
             on_item: false,
             letters: (String::new(), Instant::now()),
             typing: None,
@@ -542,7 +541,8 @@ fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     })
 }
 
-fn open_from_anywhere(file: &File, cx: &mut App) {
+/// Opens a file from anywhere in the app.
+pub fn open_from_anywhere(file: &File, cx: &mut App) {
     if file.kind == FileKind::Photo && file.has_preview {
         return crate::viewer::reopen(&file.id.to_string(), cx);
     }
@@ -562,7 +562,7 @@ fn open_from_anywhere(file: &File, cx: &mut App) {
     show_and(around, Some(Box::new(open)), cx);
 }
 
-fn icon_of(file: &File) -> Icon {
+pub fn icon_of(file: &File) -> Icon {
     match file.kind {
         FileKind::Folder => Icon::Folder,
         FileKind::Photo => Icon::Photos,

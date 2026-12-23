@@ -15,12 +15,14 @@ mod button;
 mod choose;
 mod colors;
 mod dialog;
+mod faces;
 mod field;
 mod file_icon;
 mod focus;
 mod frame;
 mod glass;
 mod icon;
+mod lasso;
 mod light;
 pub mod motion;
 mod name;
@@ -43,6 +45,7 @@ pub use choose::{
 };
 pub use colors::Colors;
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
+pub use faces::{Face, Faces, face_icon};
 pub use field::Field;
 pub use file_icon::FileIcon;
 pub use frame::{
@@ -52,6 +55,7 @@ pub use frame::{
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, paper, well};
 pub use icon::{Assets, Icon, logo};
+pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
 pub use on_photo::{OnPhoto, on_photo};
@@ -61,7 +65,7 @@ pub use parts::{
     Card, Door, Launcher, Notice, Tile, Tone, badge, details_row, glance, progress_ring, progress_ring_on,
 };
 pub use passing::passing;
-pub use people::{Avatar, Portrait, Profile, colors_of};
+pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
 pub use region::{Region, region};
 pub use style::{
     ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, home_place, outlook, set_place, set_weather,
@@ -81,4 +85,5 @@ pub fn init(cx: &mut App) {
     style::init(cx);
     dialog::init(cx);
     choose::init(cx);
+    cx.set_global(Faces::default());
 }

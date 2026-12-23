@@ -1,16 +1,17 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, SharedString, WeakEntity, Window, div, px};
 use hub_app::{Account, Loaded, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
     ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_beside, open_dialog,
     region,
 };
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
     editor::{Editor, reminder},
-    page::Known,
+    page::{CalendarPage, Known, undoable},
     quick::faces,
     tint::Tint,
     words,
@@ -78,7 +79,7 @@ impl Details {
                 match answer {
                     Ok(()) => {
                         let words = format!("Deleted {}", this.occurrence.title);
-                        let _ = this.known.page.update(cx, |page, cx| page.can_undo(undo, words, cx));
+                        undoable(undo, words, cx);
                         close_dialog(window, cx);
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),
@@ -115,8 +116,9 @@ impl Details {
             lines.push(line(Icon::Place, text(o.location.clone())));
         }
         if !o.people.is_empty() {
-            let names: Vec<String> = o.people.iter().filter_map(|person| self.known.name(person.person)).collect();
-            let content = div().flex().items_center().gap(px(10.)).child(faces(names.clone())).child(names.join(", "));
+            let people: Vec<_> = o.people.iter().filter_map(|person| self.known.person(person.person)).collect();
+            let names: Vec<_> = people.iter().map(|person| person.name.as_str()).collect();
+            let content = div().flex().items_center().gap(px(10.)).child(faces(&people)).child(names.join(", "));
             lines.push(line(Icon::People, content.into_any_element()));
         }
         if !o.reminders.is_empty() {
@@ -219,13 +221,19 @@ pub fn which<V: 'static>(
 struct Move {
     moved: Occurrence,
     when: When,
-    known: Known,
+    page: WeakEntity<CalendarPage>,
 }
 
-pub fn ask_which_to_move(moved: Occurrence, when: When, known: Known, window: &mut Window, cx: &mut App) {
+pub fn ask_which_to_move(
+    moved: Occurrence,
+    when: When,
+    page: WeakEntity<CalendarPage>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let longer_or_shorter = moved.when.start() == when.start();
     let title = format!("{} {}", if longer_or_shorter { "Change" } else { "Move" }, moved.title);
-    open_dialog(title, px(440.), |_, cx| cx.new(|_| Move { moved, when, known }), window, cx);
+    open_dialog(title, px(440.), |_, cx| cx.new(|_| Move { moved, when, page }), window, cx);
 }
 
 impl Render for Move {
@@ -236,7 +244,9 @@ impl Render for Move {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(div().text_body(&style).child(format!("To {}", words::when(&self.when, self.known.today))))
+            .child(
+                div().text_body(&style).child(format!("To {}", words::when(&self.when, ZonedDateTime::now().date()))),
+            )
             .child(which(
                 "It repeats. Which ones should change?",
                 labels,
@@ -245,7 +255,7 @@ impl Render for Move {
                 cx,
                 |this, scope, window, cx| {
                     let (moved, when) = (this.moved.clone(), this.when.clone());
-                    let _ = this.known.page.update(cx, |page, cx| page.save_move(moved, when, scope, cx));
+                    let _ = this.page.update(cx, |page, cx| page.save_move(moved, when, scope, cx));
                     close_dialog(window, cx);
                 },
             ))

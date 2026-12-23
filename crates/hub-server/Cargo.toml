@@ -43,6 +43,7 @@ hub-safe.workspace = true
 hub-screens.workspace = true
 hub-tls.workspace = true
 hub-vault.workspace = true
+hub-weather.workspace = true
 hub-web.workspace = true
 if-addrs.workspace = true
 interprocess.workspace = true

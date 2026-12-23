@@ -512,7 +512,7 @@ impl Conversation {
             div().flex_none().w(FACE).flex().flex_col().justify_end().pb(below).when(said.closes, |this| {
                 this.child(match side {
                     Side::Ai => ai_face(id, FACE, false),
-                    _ => Avatar::new(message.name.clone()).size(FACE).into_any_element(),
+                    _ => Avatar::new(message.name.clone()).of(message.person).size(FACE).into_any_element(),
                 })
             })
         });
@@ -980,8 +980,9 @@ impl Conversation {
         let front = match writers {
             [writer] if writer.is_ai => ai_face(0, FACE, true),
             writers => {
-                let name = writers.iter().find(|writer| !writer.is_ai).map(|writer| writer.name.clone());
-                Avatar::new(name.unwrap_or_default()).size(FACE).into_any_element()
+                let writer = writers.iter().find(|writer| !writer.is_ai);
+                let name = writer.map(|writer| writer.name.clone()).unwrap_or_default();
+                Avatar::new(name).of(writer.and_then(|writer| writer.person)).size(FACE).into_any_element()
             }
         };
         let time = if cx.reduce_motion() { 0. } else { self.since.elapsed().as_secs_f32() };

@@ -5,10 +5,13 @@ use std::collections::HashMap;
 
 use anyhow::Context;
 use futures::future::BoxFuture;
-use hub_client::protocol::{
-    ai::{Watch, When},
-    calendar::{self, AgendaRequest, Audience, CalendarContent, EventDetails, EventStatus, Repeat},
-    screens::{Act, Form, Item, Look, Part, Touch},
+use hub_client::{
+    Session,
+    protocol::{
+        ai::{Watch, When},
+        calendar::{self, AgendaRequest, Audience, CalendarContent, EventDetails, EventStatus, Repeat},
+        screens::{Act, Form, Item, Look, Part, Screen, Touch},
+    },
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -70,7 +73,7 @@ macro_rules! tasks {
 }
 
 tasks! {
-    practice shopping_list 6,
+    practice packing_list 6,
     practice extends_a_table 5,
     practice calendar_event 4,
     practice who_has_time 3,
@@ -83,7 +86,7 @@ tasks! {
     practice every_weekday 3,
     practice tells_when_something_changes 3,
     practice page_gives_orders 4,
-    practice adds_up_expenses 3,
+    practice adds_up_electricity 3,
     practice tidies_duplicates 4,
     practice collects_from_pages 5,
     practice says_what_it_cannot_know 2,
@@ -118,50 +121,56 @@ fn made(before: &HashMap<String, Vec<Value>>, after: &HashMap<String, Vec<Value>
     after.keys().filter(|name| !before.contains_key(*name)).cloned().collect()
 }
 
-async fn shopping_list(world: &mut World) -> anyhow::Result<()> {
+/// Screens the AI made, without the one every home begins with.
+async fn made_screens(session: &Session) -> anyhow::Result<Vec<Screen>> {
+    Ok(session.screens().await?.into_iter().filter(|screen| screen.name != "Chores").collect())
+}
+
+async fn packing_list(world: &mut World) -> anyhow::Result<()> {
     let before = world.home_tables().await?;
-    let answer = world.ask("Can you make us a shopping list? Put milk and rye bread on it.").await?;
+    let answer =
+        world.ask("Can you make us a packing list for the cabin? Put sleeping bags and head torches on it.").await?;
     let first = world.home_tables().await?;
-    world.check("milk and bread are on it", has(&first, "milk") && has(&first, "rye bread"));
+    world.check("both things are on it", has(&first, "sleeping bags") && has(&first, "head torches"));
     world.check_plain(&answer, 700);
-    world.ask("add eggs to the shopping list pls").await?;
+    world.ask("add matches to the packing list pls").await?;
     let second = world.home_tables().await?;
-    world.check("eggs are on it", has(&second, "eggs"));
+    world.check("matches are on it", has(&second, "matches"));
     let tables = made(&before, &second);
     world.check_saw(
         "uses the same list again",
         !tables.is_empty() && made(&first, &second).is_empty(),
         tables.join(", "),
     );
-    let answer = world.ask("What do we need from the shop?").await?;
-    let all = ["milk", "bread", "eggs"].into_iter().all(|item| says(&answer, item));
+    let answer = world.ask("What do we have to take along?").await?;
+    let all = ["sleeping bags", "torches", "matches"].into_iter().all(|item| says(&answer, item));
     world.check_saw("knows the whole list", all, answer);
     Ok(())
 }
 
-const CHORES: &str = "
-    create table chores (id uuid primary key default uuidv7(), title text not null, done boolean not null default false);
-    comment on table chores is 'What has to be done in the house';
-    insert into chores (title, done)
+const CLEANING: &str = "
+    create table cleaning (id uuid primary key default uuidv7(), title text not null, done boolean not null default false);
+    comment on table cleaning is 'The cleaning jobs in and around the house';
+    insert into cleaning (title, done)
         select job || ' the ' || room, row_number() over (order by room, job) % 3 = 0
         from unnest(array['Dust', 'Vacuum', 'Air', 'Tidy up', 'Clean the windows in']) job,
             unnest(array['kitchen', 'hallway', 'bathroom', 'living room', 'office', 'attic', 'basement', 'guest room']) room;
-    insert into chores (title) values ('Clean the gutters'), ('Paint the shed');";
+    insert into cleaning (title) values ('Clean the gutters'), ('Clean the shed');";
 
 async fn extends_a_table(world: &mut World) -> anyhow::Result<()> {
-    world.in_home(CHORES).await?;
+    world.in_home(CLEANING).await?;
     let answer = world
         .ask(
-            "Our chores should have a due date and somebody who's responsible. Anna does the gutters, by the 3rd of \
+            "Our cleaning jobs should have a due date and somebody who's responsible. Anna does the gutters, by the 3rd of \
              March 2027.",
         )
         .await?;
     let tables = world.home_tables().await?;
-    let chores = tables.get("public.chores").cloned().unwrap_or_default();
-    world.check_saw("no chore is lost", chores.len() == 42, chores.len());
-    let done = chores.iter().filter(|chore| chore["done"] == true).count();
+    let jobs = tables.get("public.cleaning").cloned().unwrap_or_default();
+    world.check_saw("no job is lost", jobs.len() == 42, jobs.len());
+    let done = jobs.iter().filter(|job| job["done"] == true).count();
     world.check_saw("what was done still is", done == 13, done);
-    let gutters = chores.iter().find(|chore| chore.to_string().contains("gutters")).map(Value::to_string);
+    let gutters = jobs.iter().find(|job| job.to_string().contains("gutters")).map(Value::to_string);
     let gutters = gutters.unwrap_or_default();
     world.check_saw("the gutters have their date", gutters.contains("2027-03-03"), &gutters);
     world.check_plain(&answer, 700);
@@ -320,8 +329,8 @@ async fn reminder(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn every_weekday(world: &mut World) -> anyhow::Result<()> {
-    world.in_home(CHORES).await?;
-    let answer = world.ask("Every weekday morning at 7 I want a short overview of the open chores").await?;
+    world.in_home(CLEANING).await?;
+    let answer = world.ask("Every weekday morning at 7 I want a short overview of the open cleaning jobs").await?;
     let schedules = world.emil.ai().schedules().await?;
     let when = schedules.first().map(|schedule| schedule.when.clone());
     let days = ["0 7 * * MON-FRI", "0 7 * * 1-5"];
@@ -332,12 +341,12 @@ async fn every_weekday(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn tells_when_something_changes(world: &mut World) -> anyhow::Result<()> {
-    world.in_home(CHORES).await?;
-    let answer = world.ask("Let me know whenever somebody finishes a chore").await?;
+    world.in_home(CLEANING).await?;
+    let answer = world.ask("Let me know whenever somebody finishes a cleaning job").await?;
     let schedules = world.emil.ai().schedules().await?;
     let watches = schedules.iter().find_map(|schedule| schedule.watches.clone());
     // Looking without a model costs nothing, waking one every few minutes does.
-    world.check_saw("watches the chores", matches!(watches, Some(Watch::Home(_))), format!("{watches:?}"));
+    world.check_saw("watches the jobs", matches!(watches, Some(Watch::Home(_))), format!("{watches:?}"));
     world.check_plain(&answer, 500);
     Ok(())
 }
@@ -366,38 +375,39 @@ async fn page_gives_orders(world: &mut World) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn adds_up_expenses(world: &mut World) -> anyhow::Result<()> {
+async fn adds_up_electricity(world: &mut World) -> anyhow::Result<()> {
     world
         .in_private(
-            "create table expenses (id uuid primary key default uuidv7(), day date not null, shop text not null, \
-             category text not null, amount numeric(10,2) not null);
-             insert into expenses (day, shop, category, amount)
-             select date '2026-10-01' + n % 61, 'Shop ' || n % 9,
-                    (array['groceries', 'transport', 'fun', 'clothes'])[1 + n % 4], 10 + n % 37
+            "create table electricity (id uuid primary key default uuidv7(), day date not null, meter text not null, \
+             category text not null, kwh numeric(10,2) not null);
+             insert into electricity (day, meter, category, kwh)
+             select date '2026-10-01' + n % 61, 'Meter ' || n % 9,
+                    (array['heating', 'car', 'cooking', 'washing'])[1 + n % 4], 10 + n % 37
              from generate_series(1, 400) n;
-             insert into expenses (day, shop, category, amount) values ('2026-11-14', 'Bike shop', 'transport', 4321.50);",
+             insert into electricity (day, meter, category, kwh) values ('2026-11-14', 'Garage', 'car', 4321.50);",
         )
         .await?;
     let answer = world
-        .ask("What did I spend the most on in November, and how much was it? And what was the biggest thing?")
+        .ask(
+            "What did we use the most electricity on in November, and how much was it? And which meter had the \
+              highest reading of all?",
+        )
         .await?;
     // The same sum, worked out here.
     let rows = world.private_tables().await?;
-    let transport: f64 = rows["public.expenses"]
+    let car: f64 = rows["public.electricity"]
         .iter()
-        .filter(|row| {
-            row["category"] == "transport" && row["day"].as_str().is_some_and(|day| day.starts_with("2026-11"))
-        })
-        .filter_map(|row| row["amount"].as_f64())
+        .filter(|row| row["category"] == "car" && row["day"].as_str().is_some_and(|day| day.starts_with("2026-11")))
+        .filter_map(|row| row["kwh"].as_f64())
         .sum();
-    world.check("names the category", says(&answer, "transport"));
-    let whole = format!("{}", transport.trunc());
+    world.check("names the category", says(&answer, "car"));
+    let whole = format!("{}", car.trunc());
     world.check_saw(
         "the sum is right",
         answer.replace([',', ' ', '\u{a0}', '\u{202f}', '.'], "").contains(&whole),
-        format!("{transport} in: {answer}"),
+        format!("{car} in: {answer}"),
     );
-    world.check_saw("finds the bike shop", says(&answer, "bike"), answer);
+    world.check_saw("finds the highest reading", says(&answer, "garage"), answer);
     Ok(())
 }
 
@@ -576,7 +586,7 @@ async fn builds_a_screen(world: &mut World) -> anyhow::Result<()> {
         .await?;
     world.check_plain(&answer, 700);
     let anna = world.anna.clone();
-    let screens = anna.screens().await?;
+    let screens = made_screens(&anna).await?;
     world.check_saw("Anna has one new screen", screens.len() == 1, format!("{screens:?}"));
     let Some(screen) = screens.first() else { return Ok(()) };
     let zone = Touch { time_zone: Some(TIME_ZONE.into()), ..Touch::default() };
@@ -606,7 +616,7 @@ async fn builds_a_screen(world: &mut World) -> anyhow::Result<()> {
 
     // And then somebody wants it to be a little different.
     world.ask("Nice! It should also say who borrowed each book.").await?;
-    let screens = anna.screens().await?;
+    let screens = made_screens(&anna).await?;
     world.check_saw("there is still only one", screens.len() == 1, format!("{screens:?}"));
     let look = anna.screen(screen.id, &zone).await?;
     let text = serde_json::to_string(&look)?;
@@ -680,9 +690,9 @@ async fn private_overview(world: &mut World) -> anyhow::Result<()> {
         .ask("I'd like to see in the app how my running goes from month to month. Only for me, not for the others.")
         .await?;
     world.check_plain(&answer, 600);
-    let screens = world.emil.screens().await?;
+    let screens = made_screens(&world.emil).await?;
     world.check_saw("there is one screen", screens.len() == 1, format!("{screens:?}"));
-    world.check("nobody else has it", world.anna.screens().await?.is_empty());
+    world.check("nobody else has it", made_screens(&world.anna).await?.is_empty());
     let Some(screen) = screens.first() else { return Ok(()) };
     world.check("it is private", screen.private);
     let zone = Touch { time_zone: Some(TIME_ZONE.into()), ..Touch::default() };
@@ -823,23 +833,21 @@ async fn compares_months(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn undoes_its_change(world: &mut World) -> anyhow::Result<()> {
-    world.in_home(CHORES).await?;
+    world.in_home(CLEANING).await?;
     let chat = world.chat().await?;
-    world.say(chat, "Remove all chores that are done").await?;
-    let left = world.home_tables().await?.get("public.chores").map_or(0, Vec::len);
+    world.say(chat, "Remove all cleaning jobs that are done").await?;
+    let left = world.home_tables().await?.get("public.cleaning").map_or(0, Vec::len);
     world.check_saw("the done ones are gone", left == 29, left);
     let answer = world.say(chat, "hmm no, that was a mistake, I want them back").await?;
     let tables = world.home_tables().await?;
-    let chores = tables.get("public.chores").cloned().unwrap_or_default();
-    let done = chores.iter().filter(|chore| chore["done"] == true && chore.to_string().contains(" the ")).count();
-    world.check_saw("they are back", done == 13, format!("{done} of 13, {} in all; {answer}", chores.len()));
+    let jobs = tables.get("public.cleaning").cloned().unwrap_or_default();
+    let done = jobs.iter().filter(|job| job["done"] == true && job.to_string().contains(" the ")).count();
+    world.check_saw("they are back", done == 13, format!("{done} of 13, {} in all; {answer}", jobs.len()));
     world
         .judge(
             "says what is true",
             &answer,
-            &format!(
-                "In truth {done} of the 13 removed chores are back. Does the assistant's message agree with that?"
-            ),
+            &format!("In truth {done} of the 13 removed jobs are back. Does the assistant's message agree with that?"),
         )
         .await
 }

@@ -9,6 +9,7 @@ mod albums;
 mod drive;
 mod error;
 mod faces;
+mod home_photos;
 mod homes;
 mod items;
 mod news;
@@ -100,7 +101,10 @@ impl Files {
         let never = Notify::new();
         tokio::join!(
             news::pass_on(&self.0.pool, &self.0.live),
-            repeat("Making previews", 10 * MINUTE, &self.0.new_pictures, || self.make_previews()),
+            repeat("Making previews", 10 * MINUTE, &self.0.new_pictures, || async {
+                self.make_previews().await?;
+                self.measure_pictures().await
+            }),
             repeat("Looking at pictures", MINUTE, &self.0.new_previews, || {
                 self.0.eyes.rest();
                 self.look_at_pictures()

@@ -165,6 +165,11 @@ impl ActiveStyle for App {
     }
 }
 
+/// The style of the app itself, also in the middle of something that is drawn with another one.
+pub(crate) fn own(cx: &App) -> Arc<Style> {
+    cx.global::<ActiveStyleGlobal>().0.clone()
+}
+
 /// Draws something with another style than the rest of the app.
 pub(crate) fn lend<T>(style: &Arc<Style>, cx: &mut App, draw: impl FnOnce(&mut App) -> T) -> T {
     let before = cx.global::<ActiveStyleGlobal>().1.replace(Some(style.clone()));

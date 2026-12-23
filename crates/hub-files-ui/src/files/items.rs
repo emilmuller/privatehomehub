@@ -1,18 +1,18 @@
 //! The files themselves: as pictures in three sizes, or as a list with columns.
 
-use std::{collections::HashSet, ops::Range, time::Duration};
+use std::{collections::HashSet, ops::Range};
 
 use gpui_kit::component::input::Escape;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, CursorStyle, DragMoveEvent, ElementId, Empty, ExternalPaths, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, SharedString, Stateful, Window, canvas, div,
-    point, px, uniform_list,
+    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, DragMoveEvent, ElementId, Empty, ExternalPaths,
+    MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, Window, div, px, uniform_list,
 };
 use hub_app::{DraggedFiles, Loaded, is_anything_done, undo, words};
 use hub_client::protocol::{File, FileKind, Space};
 use hub_ui::{
-    ActiveStyle, Button, Field, FileIcon, Icon, Kind, Notice, Picked, StyledText, Tone, open_menu, progress_ring,
+    ActiveStyle, Button, Field, FileIcon, Icon, Kind, Lasso, Lassoed, Notice, Picked, StyledText, Tone, begin_lasso,
+    lasso, open_menu, progress_ring,
 };
 use uuid::Uuid;
 
@@ -36,23 +36,35 @@ use crate::{
 
 const HEAD: f32 = 28.;
 
-/// A frame that somebody draws around files with the mouse. Its corners move along when the files are scrolled.
-pub struct Frame {
-    from: (f32, f32),
-    to: (f32, f32),
-    /// Where the pointer is on the window.
-    pointer: Point<Pixels>,
-    /// What was chosen before and stays so.
-    kept: HashSet<Uuid>,
-    scrolls: bool,
-}
-
 /// The edge of a column while somebody pulls it.
 struct ColumnDrag(Column);
 
 impl Render for ColumnDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
+    }
+}
+
+impl Lassoed for Explorer {
+    type Id = Uuid;
+
+    fn lasso(&mut self) -> &mut Option<Lasso<Uuid>> {
+        &mut self.lasso
+    }
+
+    fn within(&self, area: Bounds<Pixels>, window: &Window, cx: &Context<Self>) -> Vec<Uuid> {
+        let ids = self.ids();
+        let corner = |at: Point<Pixels>| (at.x.as_f32(), at.y.as_f32());
+        let touched = self.grid(window, cx).touched(corner(area.origin), corner(area.bottom_right()), ids.len());
+        touched.into_iter().map(|index| ids[index]).collect()
+    }
+
+    fn choose(&mut self, ids: HashSet<Uuid>, _: &mut Context<Self>) {
+        self.chosen.choose_all(ids);
+    }
+
+    fn finished(&mut self, cx: &mut Context<Self>) {
+        self.look_aside(cx);
     }
 }
 
@@ -122,7 +134,7 @@ impl Explorer {
             .mt(px(if details { 4. } else { 12. }))
             .overflow_hidden()
             .child(list)
-            .children(self.frame(cx));
+            .children(lasso(self.lasso.as_ref(), cx));
         div().size_full().flex().flex_col().children(head).child(area).into_any_element()
     }
 
@@ -562,122 +574,16 @@ impl Explorer {
         }
         self.finish_renaming(true, cx);
         window.focus(&self.focus, cx);
-        let list = self.scroll.0.borrow().base_handle.clone();
         let more = event.modifiers.secondary(cx) || event.modifiers.shift;
         if !more {
             self.chosen.clear();
             self.look_aside(cx);
         }
-        if list.bounds().contains(&event.position) && !self.files().is_empty() {
-            let from = self.on_list(event.position);
-            let kept = if more { self.chosen.iter().copied().collect() } else { HashSet::new() };
-            self.frame = Some(Frame { from, to: from, pointer: event.position, kept, scrolls: false });
+        if !self.files().is_empty() {
+            let list = self.scroll.0.borrow().base_handle.clone();
+            let chosen: Vec<Uuid> = self.chosen.iter().copied().collect();
+            begin_lasso(self, &list, chosen, event, cx);
         }
-        cx.notify();
-    }
-
-    /// A place on the window as one on the list, which may be scrolled.
-    fn on_list(&self, at: Point<Pixels>) -> (f32, f32) {
-        let list = self.scroll.0.borrow().base_handle.clone();
-        let at = at - list.bounds().origin - list.offset();
-        (at.x.as_f32(), at.y.as_f32())
-    }
-
-    fn stretch(&mut self, pointer: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let to = self.on_list(pointer);
-        let grid = self.grid(window, cx);
-        let ids = self.ids();
-        let list = self.scroll.0.borrow().base_handle.bounds();
-        let Some(frame) = &mut self.frame else { return };
-        (frame.pointer, frame.to) = (pointer, to);
-        let touched = grid.touched(frame.from, frame.to, ids.len());
-        self.chosen.choose_all(frame.kept.iter().copied().chain(touched.into_iter().map(|index| ids[index])));
-        let outside = pointer.y < list.top() || pointer.y > list.bottom();
-        if outside && !frame.scrolls {
-            frame.scrolls = true;
-            self.scroll_along(window, cx);
-        }
-        cx.notify();
-    }
-
-    /// Goes on while a frame reaches over the top or the bottom, faster the further it does.
-    fn scroll_along(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_millis(16)).await;
-                let goes_on = this.update_in(cx, |this, window, cx| {
-                    let list = this.scroll.0.borrow().base_handle.clone();
-                    let (bounds, offset) = (list.bounds(), list.offset());
-                    let Some(frame) = &mut this.frame else { return false };
-                    let pointer = frame.pointer;
-                    let over = (pointer.y - bounds.bottom()).max(px(0.)) + (pointer.y - bounds.top()).min(px(0.));
-                    if over == px(0.) {
-                        frame.scrolls = false;
-                        return false;
-                    }
-                    let by = (over * 0.3).clamp(px(-28.), px(28.));
-                    let y = (offset.y - by).clamp(-list.max_offset().y.abs(), px(0.));
-                    if y != offset.y {
-                        list.set_offset(point(offset.x, y));
-                        this.stretch(pointer, window, cx);
-                    }
-                    true
-                });
-                if !goes_on.unwrap_or(false) {
-                    return;
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn frame(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let frame = self.frame.as_ref()?;
-        let c = cx.style().colors.clone();
-        let offset = self.scroll.0.borrow().base_handle.offset();
-        let (from, to) = (frame.from, frame.to);
-        let (left, top) = (from.0.min(to.0) + offset.x.as_f32(), from.1.min(to.1) + offset.y.as_f32());
-        let (width, height) = ((from.0 - to.0).abs(), (from.1 - to.1).abs());
-        let page = cx.entity();
-        let follow = canvas(
-            |_, _, _| {},
-            move |_, (), window, _| {
-                let moving = page.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    if !phase.bubble() {
-                        return;
-                    }
-                    moving.update(cx, |page, cx| match event.pressed_button {
-                        Some(MouseButton::Left) => page.stretch(event.position, window, cx),
-                        // It was let go outside of the window.
-                        _ => page.let_go(cx),
-                    });
-                });
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                    if phase.capture() {
-                        page.update(cx, |page, cx| page.let_go(cx));
-                    }
-                });
-            },
-        );
-        let drawn = (width > 2. || height > 2.).then(|| {
-            div()
-                .absolute()
-                .left(px(left))
-                .top(px(top))
-                .w(px(width))
-                .h(px(height))
-                .rounded(px(3.))
-                .border_1()
-                .border_color(c.accent.opacity(0.8))
-                .bg(c.accent.opacity(0.12))
-        });
-        Some(div().absolute().inset_0().child(follow.absolute().size_full()).children(drawn).into_any_element())
-    }
-
-    fn let_go(&mut self, cx: &mut Context<Self>) {
-        self.frame = None;
-        self.look_aside(cx);
         cx.notify();
     }
 
@@ -751,7 +657,7 @@ impl Explorer {
     pub fn actions(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         // While a frame is drawn, it would be in the way.
         let room = self.room(window, cx);
-        let files = if self.frame.is_some() { Vec::new() } else { self.all_chosen() };
+        let files = if self.lasso.is_some() { Vec::new() } else { self.all_chosen() };
         // One can do more, but not with a button for each.
         let deeds: Vec<Deed> = self.deeds(&files, cx).into_iter().filter(|deed| deed.for_many()).collect();
         let buttons: Vec<AnyElement> = deeds

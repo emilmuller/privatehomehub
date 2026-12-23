@@ -7,13 +7,14 @@ use hub_protocol::{
         NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission, Queued, Schedule,
         ScheduleChange,
     },
+    screens::{Look, Touch},
 };
 use reqwest::Method;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{Error, Session, hub::read};
+use crate::{Error, Session, hub::read, time_zone};
 
 /// Talks to the hub's AI, see [`Session::ai`].
 #[derive(Clone)]
@@ -68,6 +69,13 @@ impl Ai {
 
     pub async fn conversation(&self, id: Uuid) -> Result<ConversationDetails, Error> {
         self.get(&format!("/conversations/{id}")).await
+    }
+
+    /// Shows a piece of an answer, after doing something with it if there is something to do. It is known by the call
+    /// that made it.
+    pub async fn piece(&self, conversation: Uuid, call: &str, touch: &Touch) -> Result<Look, Error> {
+        let touch = Touch { time_zone: Some(time_zone()), ..touch.clone() };
+        self.post(&format!("/conversations/{conversation}/pieces/{call}"), &touch).await
     }
 
     pub async fn start(&self, new: &NewConversation) -> Result<Conversation, Error> {

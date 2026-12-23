@@ -91,6 +91,8 @@ pub struct Message {
     pub number: Option<i64>,
     pub at: Timestamp,
     pub from: Address,
+    /// `None` for the AI and for people from other homes.
+    pub person: Option<Uuid>,
     /// Who that is, by the name they have now.
     pub name: String,
     pub is_mine: bool,
@@ -263,9 +265,10 @@ impl Folding<'_> {
     fn push(&mut self, id: Uuid, number: Option<i64>, at: Timestamp, from: Address, body: Body) {
         let is_ai = self.names.row.state.ai().is_some_and(|ai| ai.address == from)
             || self.names.contact(from).is_some_and(Contact::is_ai);
-        let name = self.names.of(from);
+        let person = self.names.contact(from).and_then(|contact| contact.person);
+        let (name, is_mine) = (self.names.of(from), from == self.names.me);
         self.places.insert(id, self.messages.len());
-        self.messages.push(Message { id, number, at, from, name, is_mine: from == self.names.me, is_ai, body });
+        self.messages.push(Message { id, number, at, from, person, name, is_mine, is_ai, body });
     }
 
     fn add(&mut self, id: Uuid, number: Option<i64>, at: Timestamp, from: Address, content: &Content, failed: bool) {

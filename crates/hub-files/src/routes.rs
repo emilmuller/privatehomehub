@@ -13,11 +13,12 @@ use axum::{
     routing::{get, post, put},
 };
 use hub_protocol::{
-    Album, Bytes, ChangeFile, Comment, Destination, Face, File, FileDetails, FolderPlace, Found, InPhotos, NewAlbum,
-    NewComment, NewFolder, NewTag, NewUpload, PreviewSize, Role, Seen, Space, Tag, Tree, UploadState, WallPhoto,
+    Album, Bytes, ChangeFile, Comment, Destination, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
+    HomePhotos, InPhotos, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PreviewSize, Role, Seen, Space, Tag,
+    Tree, UploadState, WallPhoto,
 };
 use hub_web::{ApiError, Gate, SignedIn};
-use jiff::Timestamp;
+use jiff::{Timestamp, civil::Date};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -57,6 +58,8 @@ where
         .route("/folders", get(folders).post(create_folder))
         .route("/photos", get(photos))
         .route("/photos/wall", get(wall))
+        .route("/photos/home", get(home_photos).put(choose_for_home))
+        .route("/photos/home/never/{id}", put(never_on_home).delete(allow_on_home))
         .route("/search", get(search))
         .route("/people/{id}/photos", get(photos_of))
         .route("/trash", get(trash))
@@ -186,6 +189,31 @@ async fn photos(As(files, me): As, Query(q): Query<PhotosQuery>) -> Reply<Vec<Fi
 
 async fn wall(As(files, me): As) -> Reply<Vec<WallPhoto>> {
     Ok(Json(files.wall(&me).await?))
+}
+
+#[derive(Deserialize)]
+struct DayQuery {
+    /// Where the person is. The hub may be somewhere else.
+    today: Date,
+}
+
+async fn home_photos(As(files, me): As, Query(q): Query<DayQuery>) -> Reply<HomePhotos> {
+    Ok(Json(files.home_photos(&me, q.today).await?))
+}
+
+async fn choose_for_home(As(files, me): As, body: Sent<HomeChoice>) -> Result<StatusCode, ApiError> {
+    files.choose_for_home(&me, body?.0).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn never_on_home(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.never_on_home(&me, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn allow_on_home(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.allow_on_home(&me, id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

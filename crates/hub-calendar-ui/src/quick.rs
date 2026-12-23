@@ -1,10 +1,10 @@
-use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Window, deferred, div, px};
 use hub_app::{Account, failure, online};
-use hub_client::protocol::calendar::*;
+use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, progress_ring, region};
 use jiff::{ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
@@ -20,7 +20,7 @@ pub enum QuickEvent {
 /// Adds an event from a sentence. What it understands is shown while you type.
 pub struct Quick {
     text: Entity<InputState>,
-    calendars: Rc<Vec<Calendar>>,
+    calendars: Arc<Vec<Calendar>>,
     /// Where events go, if somebody picked one.
     calendar: Option<Uuid>,
     draft: Option<EventDraft>,
@@ -40,10 +40,10 @@ impl Quick {
             _ => {}
         })
         .detach();
-        Self { text, calendars: Rc::default(), calendar: None, draft: None, asked: 0, saving: false, trouble: None }
+        Self { text, calendars: Arc::default(), calendar: None, draft: None, asked: 0, saving: false, trouble: None }
     }
 
-    pub fn set_calendars(&mut self, calendars: Rc<Vec<Calendar>>, _: TimeZone, cx: &mut Context<Self>) {
+    pub fn set_calendars(&mut self, calendars: Arc<Vec<Calendar>>, _: TimeZone, cx: &mut Context<Self>) {
         self.calendars = calendars;
         cx.notify();
     }
@@ -310,6 +310,7 @@ impl Render for Quick {
 }
 
 /// People as small circles.
-pub fn faces(names: impl IntoIterator<Item = String>) -> impl IntoElement {
-    div().flex().gap(px(4.)).children(names.into_iter().map(|name| Avatar::new(name).size(px(24.))).collect::<Vec<_>>())
+pub fn faces(people: &[Person]) -> impl IntoElement {
+    let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(px(24.));
+    div().flex().gap(px(4.)).children(people.iter().map(face).collect::<Vec<_>>())
 }
