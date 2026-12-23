@@ -19,6 +19,7 @@ use hub_client::{
         Bytes, HubLink, ProblemCode,
         ai::*,
         chats::{Chat, Contact, NewPosition, NewSignal, SealedPosition, SealedSignal},
+        screens::Touch,
     },
 };
 use uuid::Uuid;
@@ -421,8 +422,15 @@ async fn model(owner: &Session, script: fn(&str) -> &'static str) -> Arc<Mutex<V
         let last = request["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
         let say = script(&last);
         seen.lock().unwrap().push(text);
+        let piece = json!({ "title": "The bikes", "place": "home", "last": true,
+            "code": "function view() { return [list([{ title: 'Red' }])]; }" });
+        let delta = match say {
+            "a piece" => json!({ "tool_calls": [{ "index": 0, "id": "the-piece", "type": "function",
+                "function": { "name": "show", "arguments": piece.to_string() } }] }),
+            _ => json!({ "content": say }),
+        };
         let chunks = [
-            json!({ "choices": [{ "delta": { "content": say } }] }),
+            json!({ "choices": [{ "delta": delta }] }),
             json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }),
         ];
         let events =
@@ -461,6 +469,8 @@ async fn the_ai_is_a_member_like_any_other() {
     let (emil, anna) = family(&hub).await;
     let seen = model(&emil, |last| match () {
         () if last.contains("Should the AI speak?") && last.contains("the dentist") => "speak",
+        () if last.contains("Should the AI speak?") && last.contains("which bikes") => "speak",
+        () if last.contains("which bikes") => "a piece",
         () if last.contains("Should the AI speak?") => "quiet",
         () if last.contains("the dentist") => "On Friday at **ten**.",
         () => "[quiet]",
@@ -510,8 +520,23 @@ async fn the_ai_is_a_member_like_any_other() {
     emil.chats.say(group, "We will give Leo a bike. When is the dentist?").unwrap();
     emil.reads(group, "On Friday at **ten**.").await;
     assert!(asked("a bike") > 0);
+
+    // What it made is for those who are in the chat, and its steps are too.
+    emil.chats.say(group, "Show us which bikes there are").unwrap();
+    anna.reads(group, "The bikes").await;
+    let touch = Touch::default();
+    assert_eq!(anna.session.ai().chat_step(group, "the-piece").await.unwrap().name, "show");
+    assert_eq!(anna.session.ai().chat_piece(group, "the-piece", &touch).await.unwrap().parts.len(), 1);
+    let looks_in = async |who: &Person| {
+        let ai = who.session.ai();
+        let refused = ai.chat_piece(group, "the-piece", &touch).await.map(drop).map_err(common::refusal);
+        assert_eq!(refused, ai.chat_step(group, "the-piece").await.map(drop).map_err(common::refusal));
+        refused
+    };
+    assert_eq!(looks_in(&leo).await, Err(ProblemCode::NotFound));
     emil.chats.change(group, Wish::Add(vec![leo.account])).unwrap();
     leo.sees("the group", |view| view.chat(group).map(drop)).await;
+    assert_eq!(looks_in(&leo).await, Err(ProblemCode::NotFound));
     let before = asked("a bike");
     leo.chats.say(group, "Hello! When is the dentist?").unwrap();
     leo.reads(group, "On Friday at **ten**.").await;

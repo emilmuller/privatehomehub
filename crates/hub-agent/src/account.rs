@@ -233,7 +233,7 @@ impl Account {
         repeats: bool,
     ) -> sqlx::Result<()> {
         if let Some(chat) = self.chat() {
-            chat.say(format!("**{title}**\n{text}"));
+            chat.say(format!("**{title}**\n\n{text}").into());
             return Ok(());
         }
         // People never see the conversation of a helper by itself.

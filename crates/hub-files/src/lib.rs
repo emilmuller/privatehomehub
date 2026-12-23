@@ -17,6 +17,7 @@ mod items;
 mod meanings;
 mod news;
 mod on_calendar;
+mod order;
 mod previews;
 mod routes;
 mod search;
@@ -41,6 +42,7 @@ use uuid::Uuid;
 pub use access::Viewer;
 pub use drive::{AREA, outside_router};
 pub use error::{FilesError, Result};
+pub use order::{Diary, DiaryDay};
 pub use routes::router;
 pub use texts::{FileText, Passage, Passages, TextPage};
 
@@ -63,6 +65,9 @@ struct Inner {
     new_previews: Notify,
     new_faces: Notify,
     new_texts: Notify,
+    /// Photos have arrived, and the model has seen them.
+    new_order: Notify,
+    order: order::Order,
     home_changed: Notify,
     drive: drive::Shared,
     /// Uploads that are receiving or finishing right now, because two requests must not write to one file.
@@ -106,6 +111,8 @@ impl Files {
             new_previews: Notify::new(),
             new_faces: Notify::new(),
             new_texts: Notify::new(),
+            new_order: Notify::new(),
+            order: Default::default(),
             home_changed: Notify::new(),
             drive: Default::default(),
             busy: Default::default(),
@@ -136,6 +143,7 @@ impl Files {
             }),
             repeat("Recognising people", 10 * MINUTE, &self.0.new_faces, || self.recognise_people()),
             repeat("Reading files", 10 * MINUTE, &self.0.new_texts, || self.read_texts()),
+            repeat("Keeping photos in order", 10 * MINUTE, &self.0.new_order, || self.keep_order()),
             repeat("Updating the home databases", MINUTE, &self.0.home_changed, || self.update_homes()),
             repeat("Emptying the trash", 60 * MINUTE, &never, || self.sweep()),
         );

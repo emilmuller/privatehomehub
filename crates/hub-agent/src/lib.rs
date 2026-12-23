@@ -5,6 +5,7 @@
 //! up. [`books`] is where all of it is written down.
 
 mod account;
+mod answer;
 mod books;
 mod chat;
 mod clock;
@@ -24,7 +25,7 @@ mod topics;
 mod whereabouts;
 mod work;
 
-pub use chat::{Member, Room, Said, Spoken, calls};
+pub use chat::{Member, Room, Said, Spoken, TouchError, calls};
 pub use mcp::AREA;
 pub use routes::{outside_router, router};
 pub use whereabouts::Located;

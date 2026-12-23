@@ -13,7 +13,7 @@ use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use uuid::Uuid;
 
-use crate::{Files, FilesError, Result, Viewer};
+use crate::{Files, FilesError, Result, Viewer, order::sorts};
 
 /// As many as an app gets. Enough to change every time for a day.
 const MOST: usize = 60;
@@ -217,13 +217,9 @@ impl Files {
         .bind(model)
         .fetch_all(&self.0.pool)
         .await?;
-        let notions: Vec<(String, Vec<u8>)> = sqlx::query_as("select words, vector from notions where model = $1")
-            .bind(model)
-            .fetch_all(&self.0.pool)
-            .await?;
         Ok(Taste {
             pictures: pictures.into_iter().map(|(source, bytes)| (source, Vector::from_bytes(&bytes))).collect(),
-            notions: notions.into_iter().map(|(words, bytes)| (words, Vector::from_bytes(&bytes))).collect(),
+            notions: self.notions().await?,
         })
     }
 
@@ -246,7 +242,9 @@ impl Files {
              from items i join previews p on p.source = i.blob and p.size = 'small' and p.glimpse is not null
              left join looks l on l.source = i.blob
              where i.audience = any($1) and i.kind = 'photo' and i.trashed_at is null
-               and ($2::uuid is not null or $3::uuid is not null or (i.parent = any(array(select id from out_of_photos))) is not true)
+               and ($2::uuid is not null or $3::uuid is not null
+                    or (i.parent = any(array(select id from out_of_photos))) is not true and i.sort is null
+                       and (i.stack is null or i.stack = i.id))
                and ($2::uuid is null or exists (select from album_items ai where ai.album = $2 and ai.item = i.id))
                and ($3::uuid is null or i.id = $3)
                and not exists (select from never_on_home n where n.user_id = $4 and n.item = i.id)",
@@ -302,6 +300,15 @@ impl Files {
         }
     }
 
+    /// What the model makes of the texts that pictures are compared with.
+    pub(crate) async fn notions(&self) -> Result<HashMap<String, Vector>> {
+        let notions: Vec<(String, Vec<u8>)> = sqlx::query_as("select words, vector from notions where model = $1")
+            .bind(self.0.eyes.kind.name)
+            .fetch_all(&self.0.pool)
+            .await?;
+        Ok(notions.into_iter().map(|(words, bytes)| (words, Vector::from_bytes(&bytes))).collect())
+    }
+
     /// Asks the model once what it makes of the texts above.
     pub(crate) async fn learn_notions(&self, vision: &Vision) -> Result<()> {
         let model = self.0.eyes.kind.name;
@@ -309,7 +316,8 @@ impl Files {
             .bind(model)
             .fetch_all(&self.0.pool)
             .await?;
-        for words in NICE.into_iter().chain(NOT_NICE).filter(|words| !known.iter().any(|known| known == words)) {
+        let all = NICE.into_iter().chain(NOT_NICE).chain(sorts::texts());
+        for words in all.filter(|words| !known.iter().any(|known| known == words)) {
             let vector = vision.text(words).await?.to_bytes();
             sqlx::query("insert into notions (model, words, vector) values ($1, $2, $3) on conflict do nothing")
                 .bind(model)
@@ -348,10 +356,7 @@ impl Taste {
 
 /// Computers and phones say so in the name. The model finds the others.
 pub(crate) fn is_screenshot(name: &str) -> bool {
-    let name = name.to_lowercase();
-    ["screenshot", "screen shot", "skjermbilde", "schermafbeelding", "bildschirmfoto", "scan"]
-        .iter()
-        .any(|word| name.starts_with(word))
+    sorts::is_named_screenshot(name) || name.to_lowercase().starts_with("scan")
 }
 
 impl Row {
@@ -385,6 +390,8 @@ impl Candidate {
             height: row.height.map(|n| n as u32),
             taken_at: row.taken_at.to_jiff(),
             glimpse: Some(row.glimpse.into()),
+            moves: false,
+            alike: 0,
         };
         HomePhoto { photo, reason: self.reason }
     }

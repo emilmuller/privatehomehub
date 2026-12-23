@@ -7,12 +7,14 @@ mod facts;
 mod frame;
 mod looks;
 mod moving;
+mod named;
 mod picture;
 
 pub use clip::{Clip, Shot};
 pub use facts::{Facts, facts, kind};
 pub use frame::{video_previews, video_still};
 pub use looks::{Looks, looks};
+pub use named::taken_at;
 pub use picture::{MAX_PICTURE, Previews, face, open, previews};
 
 pub type Result<T, E = MediaError> = std::result::Result<T, E>;

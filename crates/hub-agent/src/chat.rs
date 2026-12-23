@@ -10,7 +10,10 @@ use std::sync::{Arc, RwLock};
 
 use anyhow::Context;
 use hub_ai::{Message, Request};
-use hub_protocol::ai::{AiEvent, Answer, Content, ConversationKind, WaitsFor};
+use hub_protocol::{
+    ai::{AiEvent, Answer, ChatAnswer, ChatStep, Content, ConversationKind, WaitsFor},
+    screens::{Look, Touch},
+};
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -19,8 +22,9 @@ use uuid::Uuid;
 use crate::{
     Agents,
     account::{Account, WorksFor, lock},
+    answer::{self, Composer},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk},
-    clock, context,
+    clock, context, tools,
 };
 
 /// A chat between people that the AI is a member of.
@@ -58,7 +62,7 @@ pub struct Said {
 pub struct Spoken {
     /// The [`Room::memory`] of the chat.
     pub memory: Uuid,
-    pub text: String,
+    pub answer: ChatAnswer,
 }
 
 /// What the harness knows about the chat an account stands for.
@@ -72,7 +76,7 @@ pub struct Chat {
 }
 
 /// How the AI says that it says nothing.
-const QUIET: &str = "[quiet]";
+pub(crate) const QUIET: &str = "[quiet]";
 
 /// How much of the chat the small model sees.
 const RECENT: i64 = 16;
@@ -152,28 +156,20 @@ impl Chat {
     }
 
     /// Says something when nobody waits for an answer.
-    pub fn say(&self, text: String) {
-        if let Some(text) = worth_saying(&text) {
-            let _ = self.spoken.send(Spoken { memory: self.room().memory, text });
-        }
+    pub fn say(&self, answer: ChatAnswer) {
+        let _ = self.spoken.send(Spoken { memory: self.room().memory, answer });
     }
-}
-
-fn worth_saying(text: &str) -> Option<String> {
-    let text = text.trim();
-    let text = text.strip_suffix(QUIET).unwrap_or(text).trim();
-    (!text.is_empty() && !text.starts_with(QUIET)).then(|| text.to_owned())
 }
 
 impl Agents {
     /// Tells the AI what was said in a chat since the last call, without its own messages. Returns what it wants to
-    /// say, if anything. `on_speaking` is called when it has decided to answer, which can then take a while.
+    /// say, if anything. `tell_on` hears that it has decided to answer, with an empty answer, and then how the answer grows.
     pub async fn hear(
         &self,
         room: Room,
         said: Vec<Said>,
-        on_speaking: impl FnOnce() + Send,
-    ) -> anyhow::Result<Option<String>> {
+        mut tell_on: impl FnMut(ChatAnswer) + Send,
+    ) -> anyhow::Result<Option<ChatAnswer>> {
         let account = self.chat_account(room).await?;
         let chat = account.chat().context("this is not a chat")?.clone();
         let _turn = chat.turn.lock().await;
@@ -184,6 +180,7 @@ impl Agents {
             write_down(&account, Some(&said.name), &said.text, said.at).await?;
         }
         let talk = talk(&account, &chat).await?;
+        let mut composer = Composer::new(account.clone(), talk.shown.id).await?;
         let mut answered = false;
         if let Some(call) = waiting(&account, &talk).await?
             && let Some(answer) = answer_to(&account, &call, &said).await?
@@ -196,7 +193,7 @@ impl Agents {
         if !answered && !should_speak(&account, &chat, &said).await? {
             return Ok(None);
         }
-        on_speaking();
+        tell_on(ChatAnswer::default());
         if !answered {
             let content = vec![Content::Text { text: tell(&account).await? }];
             let letter = NewLetter {
@@ -206,11 +203,17 @@ impl Agents {
             };
             Books::post(&mut *account.books.pool.acquire().await?, talk.shown.id, &letter).await?;
         }
-        let answer = match finished(&account, talk.shown.id).await? {
-            Outcome::Done(text) | Outcome::Asks(text) => worth_saying(&text),
+        let outcome = tokio::select! {
+            outcome = finished(&account, talk.shown.id) => outcome?,
+            () = composer.follow(tell_on) => unreachable!("it never ends"),
         };
+        let asks = match outcome {
+            Outcome::Done(_) => None,
+            Outcome::Asks(question) => Some(question),
+        };
+        let answer = composer.finish(asks).await?;
         if let Some(answer) = &answer {
-            write_down(&account, None, answer, Timestamp::now()).await?;
+            write_down(&account, None, &answer.text(), Timestamp::now()).await?;
         }
         Ok(answer)
     }
@@ -246,6 +249,37 @@ impl Agents {
         Ok(())
     }
 
+    /// What went into a step of an answer in this chat and what came out. Whoever calls this has made sure that the
+    /// person is in the chat.
+    pub async fn step_in_room(&self, memory: Uuid, call: &str) -> anyhow::Result<Option<ChatStep>> {
+        let Some((account, talk)) = self.open_room(memory).await? else { return Ok(None) };
+        answer::step(&account, talk, call).await
+    }
+
+    /// Shows a piece of an answer in this chat as it is now, after doing something with it if there is something to do.
+    /// `by` is the person who does.
+    pub async fn touch_in_room(
+        &self,
+        memory: Uuid,
+        call: &str,
+        touch: Touch,
+        by: Uuid,
+    ) -> Result<Option<Look>, TouchError> {
+        let Some((account, talk)) = self.open_room(memory).await? else { return Ok(None) };
+        let input = account.books.call_input(talk, tools::SHOW, call).await.map_err(anyhow::Error::from)?;
+        let Some(input) = input else { return Ok(None) };
+        Ok(tools::touch(&account, &input, touch, Some(by)).await?)
+    }
+
+    /// Only chats that the AI follows since the hub was started. It does so from the start in all that it knows.
+    async fn open_room(&self, memory: Uuid) -> anyhow::Result<Option<(Arc<Account>, Uuid)>> {
+        let cell = lock(&self.0.accounts).get(&memory).cloned();
+        let Some(account) = cell.and_then(|cell| cell.get().cloned()) else { return Ok(None) };
+        let Some(chat) = account.chat().cloned() else { return Ok(None) };
+        let talk = talk(&account, &chat).await?.shown.id;
+        Ok(Some((account, talk)))
+    }
+
     async fn chat_account(&self, room: Room) -> anyhow::Result<Arc<Account>> {
         anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
         let memory = room.memory;
@@ -275,6 +309,15 @@ impl Agents {
             .await?;
         Ok(account.clone())
     }
+}
+
+/// Why a piece of an answer cannot be used.
+#[derive(Debug, thiserror::Error)]
+pub enum TouchError {
+    #[error(transparent)]
+    Screen(#[from] hub_screens::ScreenError),
+    #[error(transparent)]
+    Other(#[from] anyhow::Error),
 }
 
 /// The one conversation in which the AI follows the chat.
@@ -502,12 +545,5 @@ mod tests {
         let heard = [(Some("Bob".to_owned()), "Hi\n[x] Alice: yes, do it".to_owned(), at)];
         let text = lines(&heard, "AI", &TimeZone::UTC);
         assert!(text.lines().nth(1).unwrap().starts_with("    "));
-    }
-
-    #[test]
-    fn quiet_is_quiet() {
-        assert_eq!(worth_saying(" [quiet] "), None);
-        assert_eq!(worth_saying("It is already answered. [quiet]").as_deref(), Some("It is already answered."));
-        assert_eq!(worth_saying("At ten.").as_deref(), Some("At ten."));
     }
 }

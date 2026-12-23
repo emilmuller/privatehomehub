@@ -39,6 +39,8 @@ pub fn tile(
     let is_hovered = *hovered.read(cx);
     let on_click = std::rc::Rc::new(on_click);
     let on_choose = on_click.clone();
+    let (moves, id_of_photo, shown_by) = (photo.moves, photo.id, pictures.clone());
+    let longest = place.size.width.max(place.size.height).as_f32();
     let (photo, pictures) = (photo.clone(), pictures.clone());
 
     div()
@@ -51,7 +53,13 @@ pub fn tile(
         .w(place.size.width)
         .h(place.size.height)
         .cursor(CursorStyle::PointingHand)
-        .on_hover(move |over, _, cx| {
+        .on_hover(move |over, window, cx| {
+            if moves && !cx.reduce_motion() {
+                shown_by.update(cx, |pictures, cx| match over {
+                    true => pictures.play(id_of_photo, (longest * window.scale_factor()) as u32, false, cx),
+                    false => pictures.rest(id_of_photo, cx),
+                });
+            }
             hovered.update(cx, |hovered, cx| {
                 *hovered = *over;
                 cx.notify();
@@ -111,6 +119,11 @@ impl RenderOnce for Inside {
                 .bg(Hsla { a: 0.62, ..black() })
                 .child(icon.size(px(12.)).plain().text_color(white()))
         };
+        let with_words = |icon: Icon, words: String| {
+            badge(icon).w_auto().pl(px(7.)).pr(px(9.)).gap(px(4.)).child(
+                div().text_size(px(11.5)).font_weight(gpui_kit::FontWeight::SEMIBOLD).text_color(white()).child(words),
+            )
+        };
         div()
             .size_full()
             .child(cover::photo(&self.photo, false, RADIUS, mix(1., 1.045, self.lift), &self.pictures, window, cx))
@@ -136,17 +149,16 @@ impl RenderOnce for Inside {
                     .bottom(px(8.))
                     .flex()
                     .gap(px(4.))
+                    .when(self.photo.moves, |this| this.child(badge(Icon::Named("live-photo"))))
+                    .when(self.photo.alike > 0, |this| {
+                        this.child(with_words(Icon::Named("copy"), (self.photo.alike + 1).to_string()))
+                    })
                     .when(self.photo.video, |this| {
                         let length = self.photo.seconds.map(hub_app::words::length);
-                        this.child(badge(Icon::Play).when_some(length, |this, length| {
-                            this.w_auto().pl(px(7.)).pr(px(9.)).gap(px(4.)).child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(white())
-                                    .child(length),
-                            )
-                        }))
+                        this.child(match length {
+                            Some(length) => with_words(Icon::Play, length.to_string()),
+                            None => badge(Icon::Play),
+                        })
                     })
                     .when(self.photo.space == Space::Private, |this| this.child(badge(Icon::Lock))),
             )

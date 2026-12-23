@@ -46,7 +46,8 @@ impl Files {
                     (array_agg(i.id order by i.taken_at desc) filter (where i.id is not null))[1] as cover
              from albums a
              left join album_items ai on ai.album = a.id
-             left join items i on i.id = ai.item and i.trashed_at is null
+             left join items i on i.id = ai.item and i.trashed_at is null and (i.stack is null or i.stack = i.id
+                 or not exists (select from album_items best where best.album = a.id and best.item = i.stack))
              where a.audience = any($1) group by a.id order by max(i.taken_at) desc nulls first, a.id",
         )
         .bind(viewer.audiences())
@@ -86,6 +87,17 @@ impl Files {
             .ok_or(FilesError::NotFound)
     }
 
+    pub async fn rename_album(&self, viewer: &Viewer, album: Uuid, name: &str) -> Result<()> {
+        self.album_audience(viewer, album).await?;
+        sqlx::query("update albums set name = $2, named_by_hub = false where id = $1")
+            .bind(album)
+            .bind(clean_name(name)?)
+            .execute(&self.0.pool)
+            .await?;
+        self.home_changed();
+        Ok(())
+    }
+
     /// Deletes the album. The photos stay.
     pub async fn delete_album(&self, viewer: &Viewer, album: Uuid) -> Result<()> {
         self.album_audience(viewer, album).await?;
@@ -94,10 +106,13 @@ impl Files {
         Ok(())
     }
 
+    /// Without photos that are nearly equal to a better one in it.
     pub async fn album(&self, viewer: &Viewer, album: Uuid, after: i64) -> Result<Vec<File>> {
         self.album_audience(viewer, album).await?;
         let items: Vec<Item> = sqlx::query_as(items!(
             "join album_items ai on ai.item = i.id where ai.album = $1 and i.trashed_at is null
+               and (i.stack is null or i.stack = i.id
+                    or not exists (select from album_items best where best.album = $1 and best.item = i.stack))
              order by i.taken_at, i.id limit $2 offset $3"
         ))
         .bind(album)
@@ -118,6 +133,11 @@ impl Files {
             // Quietly sharing a private photo would be the worst possible surprise.
             return Err(FilesError::BadRequest("Share the photo with the household first".into()));
         }
+        sqlx::query("delete from not_in_albums where album = $1 and item = $2")
+            .bind(album)
+            .bind(item.id)
+            .execute(&self.0.pool)
+            .await?;
         sqlx::query("insert into album_items (album, item) values ($1, $2) on conflict do nothing")
             .bind(album)
             .bind(item.id)
@@ -128,11 +148,15 @@ impl Files {
 
     pub async fn remove_from_album(&self, viewer: &Viewer, album: Uuid, item: Uuid) -> Result<()> {
         self.album_audience(viewer, album).await?;
-        sqlx::query("delete from album_items where album = $1 and item = $2")
-            .bind(album)
-            .bind(item)
-            .execute(&self.0.pool)
-            .await?;
+        // The hub does not put it there again.
+        sqlx::query(
+            "with gone as (delete from album_items where album = $1 and item = $2 returning album, item)
+             insert into not_in_albums (album, item) select album, item from gone on conflict do nothing",
+        )
+        .bind(album)
+        .bind(item)
+        .execute(&self.0.pool)
+        .await?;
         Ok(())
     }
 

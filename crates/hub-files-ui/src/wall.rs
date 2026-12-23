@@ -157,6 +157,8 @@ mod tests {
             height: Some(height),
             taken_at: taken.parse().unwrap(),
             glimpse: None,
+            moves: false,
+            alike: 0,
         }
     }
 
