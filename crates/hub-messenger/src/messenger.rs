@@ -286,7 +286,9 @@ impl<P: Post> Messenger<P> {
             news.chats |= changed.concerns(&[CHATS, "devices"]);
             news.contacts |= changed.concerns(PEOPLE);
             news.positions |= changed.concerns(&[POSITIONS]);
-            if news.chats || news.contacts || news.positions {
+            // The hub may have started again, and it writes no position down.
+            news.here |= changed.topics.is_none();
+            if news.chats || news.contacts || news.positions || news.here {
                 self.0.wake.notify_one();
             }
         }
