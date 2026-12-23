@@ -19,6 +19,7 @@ mod events;
 mod files;
 mod hub;
 mod nearby;
+mod papers;
 mod screens;
 mod session;
 

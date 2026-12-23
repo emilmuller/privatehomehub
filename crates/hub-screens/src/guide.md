@@ -36,6 +36,7 @@ function glance() {
 - `view(state)` returns what is to be seen. It can only read. Return an array; `null` and `false` in it are left out, and plain text is fine.
 - `actions` holds what people can do. An action gets one object with what you passed on and what was typed, and `state` second. It runs in one transaction, and `throw new Error("That is on the list already")` undoes it and shows the message. Returning a text shows it for a moment.
 - `glance()` is optional: the one thing worth knowing on the Home page, or `null` when there is nothing to say.
+- `calendar(from, to)` is optional, for a screen whose things have a day: whoever wants to can then see them in the calendar. It returns items like those of a list with `day: "2026-12-24"`, and if they have one `time: "17:00"` and `minutes`. `check` is what ticking there does, and `move: act("move", { id })` is what dragging to another day does: the action gets the new `day`, and `time` if it has one. Return only what is between the two days, both included.
 - `state` is an object that stays while somebody looks at the screen, for each person on their own. Keep choices there, not data.
 
 ## What makes a screen good

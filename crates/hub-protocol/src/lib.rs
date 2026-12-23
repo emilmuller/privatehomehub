@@ -14,6 +14,7 @@ mod link;
 mod live;
 mod messages;
 mod names;
+pub mod papers;
 mod place;
 mod problem;
 pub mod screens;

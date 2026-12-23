@@ -19,9 +19,9 @@ pub use routes::router;
 pub use run::{Attempt, Reach, Result as Ran, Task, Viewer, run};
 
 use hub_home::{Home, HomeError, PrivateHomes};
-use hub_protocol::screens::{Glances, Look, Screen, Touch};
+use hub_protocol::screens::{Dated, Doing, Glances, Look, Screen, Touch};
 use hub_web::ApiError;
-use jiff::tz::TimeZone;
+use jiff::{civil::Date, tz::TimeZone};
 use serde_json::Map;
 use uuid::Uuid;
 
@@ -55,6 +55,17 @@ pub struct Row {
     pub icon: String,
     pub about: String,
     pub code: String,
+}
+
+impl Row {
+    fn shown(self, private: bool) -> Screen {
+        Screen { id: self.screen, name: self.name, icon: self.icon, about: self.about, private }
+    }
+}
+
+/// Whether it defines the function that fills the calendar.
+fn has_calendar(code: &str) -> bool {
+    ["function calendar(", "const calendar ", "calendar ="].iter().any(|start| code.contains(start))
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -171,9 +182,7 @@ impl Screens {
     async fn list(&self, asking: Asking) -> Result<Vec<Screen>, ScreenError> {
         let own = self.private.open(asking.user).await?.home;
         let (shared, private) = tokio::try_join!(list(&self.family), list(&own))?;
-        let shown = |private: bool| {
-            move |row: Row| Screen { id: row.screen, name: row.name, icon: row.icon, about: row.about, private }
-        };
+        let shown = |private: bool| move |row: Row| row.shown(private);
         Ok(shared.into_iter().map(shown(false)).chain(private.into_iter().map(shown(true))).collect())
     }
 
@@ -184,6 +193,41 @@ impl Screens {
         let (reach, row) = self.find(&own, id).await?;
         let mut ran = run(reach, &row.code, &viewer, touch.state, task).await?;
         ran.looks.pop().ok_or(ScreenError::NotFound)
+    }
+
+    /// The screens that put something into the calendar, for somebody with this account.
+    pub async fn with_calendar(&self, user: Uuid) -> Result<Vec<Screen>, ScreenError> {
+        let own = self.private.open(user).await?.home;
+        let (shared, private) = tokio::try_join!(list(&self.family), list(&own))?;
+        let all = shared.into_iter().map(|row| (row, false)).chain(private.into_iter().map(|row| (row, true)));
+        let dated = all.filter(|(row, _)| has_calendar(&row.code));
+        Ok(dated.map(|(row, private)| row.shown(private)).collect())
+    }
+
+    /// What a screen puts into the calendar from the first to the last day, both included, for whoever looks.
+    pub async fn calendar(
+        &self,
+        (user, person): (Uuid, Uuid),
+        screen: Uuid,
+        (from, to): (Date, Date),
+        zone: Option<&str>,
+    ) -> Result<Vec<Dated>, ScreenError> {
+        let own = self.private.open(user).await?.home;
+        let (reach, row) = self.find(&own, screen).await?;
+        let viewer = self.viewer(Asking { user, person }, zone).await?;
+        Ok(run(reach, &row.code, &viewer, Map::new(), Task::Calendar(from, to)).await?.dated)
+    }
+
+    /// Runs an action of a screen from outside of it, such as a tick in the calendar.
+    pub async fn act(
+        &self,
+        (user, person): (Uuid, Uuid),
+        screen: Uuid,
+        doing: Doing,
+        zone: Option<&str>,
+    ) -> Result<Look, ScreenError> {
+        let touch = Touch { act: Some(doing), time_zone: zone.map(str::to_owned), ..Touch::default() };
+        self.touch(Asking { user, person }, screen, touch).await
     }
 
     /// What there is to say on Home. A screen that fails has nothing to say there.

@@ -28,10 +28,22 @@ const actions = {
         sql`update entities set name = ${name} where id = ${id}`;
         sql`update chores set who = ${who || null}::uuid, due = ${due || null}::date where id = ${id}`;
     },
+    move({ id, day }) { sql`update chores set due = ${day}::date where id = ${id}`; },
     tick({ id, done }) { sql`update chores set done_at = case when ${done} then now() end where id = ${id}`; },
     remove({ id }) { sql`delete from entities where id = ${id}`; return "Deleted"; },
 };
 function glance() {
     const [{ n }] = sql`select count(*)::int as n from chores where done_at is null`;
     return n ? { big: `${n} to do`, small: "Chores" } : null;
+}
+
+function calendar(from, to) {
+    return sql`
+        select c.id, t.name, c.due, c.done_at is not null as done, p.name as person from chores c
+        join entities t using (id) left join entities p on p.id = c.who
+        where c.due between ${from}::date and ${to}::date order by t.name limit 500`
+        .map(c => ({
+            title: c.name, day: c.due, person: c.person, icon: "chores", checked: c.done,
+            check: act("tick", { id: c.id, done: !c.done }), move: act("move", { id: c.id }),
+        }));
 }

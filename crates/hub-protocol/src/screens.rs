@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use jiff::civil::Date;
+use jiff::civil::{Date, Time};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -296,6 +296,23 @@ pub struct Item {
     pub buttons: Vec<Button>,
     /// What is passed on when it is dropped on another column.
     pub drag: Option<Map<String, Value>>,
+}
+
+/// One thing of a screen that belongs to a day, for the calendar.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Dated {
+    pub day: Date,
+    /// None for the whole day.
+    #[serde(default)]
+    pub time: Option<Time>,
+    /// How long it takes.
+    #[serde(default)]
+    pub minutes: Option<u32>,
+    /// What moving it to another day does, with the new `day` and `time` in `values`.
+    #[serde(default, rename = "move")]
+    pub to_move: Option<Act>,
+    #[serde(flatten)]
+    pub item: Item,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
