@@ -6,6 +6,7 @@ mod auth;
 mod config;
 mod control;
 mod databases;
+mod diary;
 mod live;
 mod manage;
 mod nearby;
@@ -50,6 +51,7 @@ pub use start_by_itself::StartByItself;
 
 use app::{About, App};
 use databases::Databases;
+use diary::HomeDiary;
 use nearby::Sign;
 use secrets::Secrets;
 
@@ -164,6 +166,13 @@ impl Hub {
             files: files.clone(),
             atlas: atlas.clone(),
         })?;
+        files.set_diary(Arc::new(HomeDiary {
+            home: databases.home.clone(),
+            private_homes: databases.private_homes.clone(),
+            vault: databases.vault.clone(),
+            providers: calendar_providers.clone(),
+            agents: agents.clone(),
+        }));
         let messages = Messages::open(
             databases.messages.clone(),
             databases.vault.clone(),

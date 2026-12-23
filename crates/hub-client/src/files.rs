@@ -3,9 +3,9 @@ use std::{ops::Range, path::Path, time::Duration};
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
 use hub_protocol::{
-    Album, ChangeFile, Comment, Destination, Face, File, FileDetails, FolderPlace, Found, HomeChoice, HomePhotos,
-    InPhotos, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, Photos, PreviewSize, Seen, Space, Tag, Tree,
-    UploadState, WallPhoto,
+    Album, ChangeFile, Comment, Deed, Destination, Face, File, FileDetails, FolderPlace, Found, HomeChoice, HomePhotos,
+    InPhotos, KeepsOrder, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PhotoSort, Photos, PreviewSize, Rename,
+    Seen, Space, Tag, Tree, UploadState, WallPhoto,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use reqwest::{Method, header::RANGE};
@@ -112,7 +112,12 @@ impl Session {
         self.simple(Method::DELETE, format!("/files/{id}")).await
     }
 
-    /// The same, but only if it still is what the person saw. Otherwise the hub refuses with a conflict.
+    /// The same for a photo as Photos shows it: one that moves takes its video along.
+    pub async fn move_photo_to_trash(&self, id: Uuid) -> Result<(), Error> {
+        self.simple(Method::DELETE, format!("/files/{id}?whole=true")).await
+    }
+
+    /// The same as [`move_to_trash`](Self::move_to_trash), but only if it still is what the person saw. Otherwise the hub refuses with a conflict.
     pub async fn move_to_trash_if(&self, id: Uuid, seen: Seen) -> Result<(), Error> {
         self.simple(Method::DELETE, format!("/files/{id}?things={}&latest={}", seen.things, seen.latest)).await
     }
@@ -265,6 +270,11 @@ impl Session {
         Ok(self.send(Method::GET, &path, |request| request.header(RANGE, &range)).await?.bytes().await?)
     }
 
+    /// The whole video of a photo that moves. It is only a few seconds long.
+    pub async fn motion(&self, id: Uuid) -> Result<Bytes, Error> {
+        Ok(self.send(Method::GET, &format!("/files/{id}/motion"), |request| request).await?.bytes().await?)
+    }
+
     /// Part of a file as it arrives, but only if the file still holds what the caller knows of. `of` is the BLAKE3 of that.
     /// Otherwise the hub refuses with a conflict.
     pub async fn content_of(
@@ -299,6 +309,57 @@ impl Session {
 
     pub async fn album(&self, id: Uuid, after: usize) -> Result<Vec<File>, Error> {
         self.get(&format!("/albums/{id}?after={after}")).await
+    }
+
+    pub async fn rename_album(&self, id: Uuid, name: &str) -> Result<(), Error> {
+        let name = Rename { name: name.to_owned() };
+        self.send(Method::PATCH, &format!("/albums/{id}"), |request| request.json(&name)).await.map(drop)
+    }
+
+    /// Screenshots or papers, which the wall leaves out.
+    pub async fn photos_apart(&self, sort: PhotoSort) -> Result<Vec<WallPhoto>, Error> {
+        let sort = match sort {
+            PhotoSort::Screenshot => "screenshot",
+            PhotoSort::Paper => "paper",
+        };
+        self.get(&format!("/photos/apart/{sort}")).await
+    }
+
+    /// Says what a photo is. With `None` it is one among all others.
+    pub async fn sort_photo(&self, id: Uuid, sort: Option<PhotoSort>) -> Result<(), Error> {
+        self.send(Method::PUT, &format!("/files/{id}/sort"), |request| request.json(&sort)).await.map(drop)
+    }
+
+    /// All that show nearly the same as a photo, together with it and the best first.
+    pub async fn photos_alike(&self, id: Uuid) -> Result<Vec<WallPhoto>, Error> {
+        self.get(&format!("/files/{id}/alike")).await
+    }
+
+    pub async fn choose_best(&self, id: Uuid) -> Result<(), Error> {
+        self.simple(Method::PUT, format!("/files/{id}/alike")).await
+    }
+
+    /// Takes a photo out of those that show nearly the same.
+    pub async fn show_alone(&self, id: Uuid) -> Result<(), Error> {
+        self.simple(Method::DELETE, format!("/files/{id}/alike")).await
+    }
+
+    /// What the hub did to keep photos in order, the last first.
+    pub async fn deeds(&self) -> Result<Vec<Deed>, Error> {
+        self.get("/photos/order").await
+    }
+
+    /// Takes back something the hub did, or has it done after all.
+    pub async fn undo_deed(&self, id: Uuid, undone: bool) -> Result<(), Error> {
+        self.simple(if undone { Method::DELETE } else { Method::PUT }, format!("/photos/order/{id}")).await
+    }
+
+    pub async fn keeps_order(&self) -> Result<Vec<KeepsOrder>, Error> {
+        self.get("/photos/order/spaces").await
+    }
+
+    pub async fn set_keeps_order(&self, keeps: KeepsOrder) -> Result<(), Error> {
+        self.send(Method::PUT, "/photos/order/spaces", |request| request.json(&keeps)).await.map(drop)
     }
 
     pub async fn delete_album(&self, id: Uuid) -> Result<(), Error> {

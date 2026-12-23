@@ -19,6 +19,8 @@ use hub_client::{
 use image::{Frame, RgbaImage, imageops::FilterType};
 use uuid::Uuid;
 
+use crate::moving::Movement;
+
 /// At the same time. More would only make the ones in view wait for each other.
 const LOADING: usize = 8;
 /// In bytes, for everything not in view. A small preview takes about a megabyte, a large one eight.
@@ -50,6 +52,7 @@ pub struct Pictures {
     failed: HashSet<Key>,
     bytes: usize,
     clock: u64,
+    pub(crate) movement: Option<Movement>,
 }
 
 struct Shared(Entity<Pictures>);
@@ -74,6 +77,7 @@ impl Pictures {
             failed: HashSet::new(),
             bytes: 0,
             clock: 0,
+            movement: None,
         });
         cx.set_global(Shared(pictures.clone()));
         pictures

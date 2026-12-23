@@ -17,6 +17,7 @@ hub-blobs.workspace = true
 hub-calendar.workspace = true
 hub-home.workspace = true
 hub-live.workspace = true
+hub-places.workspace = true
 hub-media.workspace = true
 hub-protocol.workspace = true
 hub-reader.workspace = true

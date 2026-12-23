@@ -99,6 +99,7 @@ impl Files {
                     self.learn_notions(open().await?).await?;
                 }
                 self.0.eyes.looking.store(!failed.is_empty(), Ordering::Relaxed);
+                self.0.new_order.notify_one();
                 return Ok(());
             };
             let vision = open().await?;
@@ -262,7 +263,9 @@ impl Files {
 
         let ids: Vec<Uuid> = found.into_iter().map(|(id, ..)| id).collect();
         let files: Vec<Item> = sqlx::query_as(items!(
-            "where i.id = any($1) and i.audience = any($2) and i.trashed_at is null order by array_position($1, i.id)"
+            "where i.id = any($1) and i.audience = any($2) and i.trashed_at is null
+               and i.id not in (select id from motions)
+               and (i.stack is null or i.stack = i.id or i.stack <> all($1)) order by array_position($1, i.id)"
         ))
         .bind(ids)
         .bind(&audiences)

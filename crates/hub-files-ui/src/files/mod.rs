@@ -517,6 +517,8 @@ pub fn as_photo(file: &File) -> Option<WallPhoto> {
         height: file.height,
         taken_at: file.taken_at,
         glimpse: file.glimpse.clone(),
+        moves: file.moves,
+        alike: 0,
     })
 }
 

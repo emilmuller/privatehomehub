@@ -44,6 +44,7 @@ struct Row {
     sharp: Option<f32>,
     hearts: i64,
     people: i64,
+    moves: bool,
 }
 
 impl Provider for Files {
@@ -104,11 +105,13 @@ impl Files {
         let rows: Vec<Row> = sqlx::query_as(
             "select i.id, i.audience, i.name, i.blob, i.kind = 'video' as video, i.seconds, i.width, i.height, i.taken_at,
                     p.glimpse, l.sharp, (select count(*) from hearts h where h.item = i.id) as hearts,
-                    (select count(*) from tags t where t.item = i.id) as people
+                    (select count(*) from tags t where t.item = i.id) as people,
+                    i.motion is not null or i.motion_at is not null as moves
              from items i join previews p on p.source = i.blob and p.size = 'small' and p.glimpse is not null
              left join looks l on l.source = i.blob
              where i.audience = any($1) and i.kind in ('photo', 'video') and i.trashed_at is null
                and i.taken_at >= $2 and i.taken_at < $3
+               and i.sort is null and (i.stack is null or i.stack = i.id) and i.id not in (select id from motions)
                and (i.parent = any(array(select id from out_of_photos))) is not true
                and ($4::uuid is null or exists (
                        select from album_items ai join albums a on a.id = ai.album
@@ -177,6 +180,8 @@ impl Row {
             height: self.height.map(|n| n as u32),
             taken_at: self.taken_at.to_jiff(),
             glimpse: Some(self.glimpse.into()),
+            moves: self.moves,
+            alike: 0,
         }
     }
 }
