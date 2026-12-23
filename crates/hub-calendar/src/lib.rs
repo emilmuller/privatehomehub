@@ -115,6 +115,33 @@ impl Stores {
     }
 }
 
+/// What is on, for whoever holds these two databases, such as the AI of the person they belong to.
+pub struct Overview {
+    /// All that were looked at, also those with nothing in them.
+    pub calendars: Vec<Calendar>,
+    pub agenda: Agenda,
+    pub people: Vec<KnownPerson>,
+}
+
+/// Looks through all calendars of the family, and `with_own` through the person's own ones too.
+pub async fn overview(family: Home, own: Home, with_own: bool, mut request: AgendaRequest) -> Result<Overview> {
+    let stores = Stores {
+        family: Store::open(family, Audience::Family).await?,
+        private: Store::open(own, Audience::OnlyMe).await?,
+    };
+    let mut calendars = stores.calendars().await?;
+    calendars.retain(|calendar| with_own || calendar.audience == Audience::Family);
+    let is_there = |id: &Uuid| calendars.iter().any(|calendar| calendar.id == *id);
+    if let Some(unknown) = request.calendars.iter().find(|id| !is_there(id)) {
+        return invalid(format!("There is no calendar {unknown}"));
+    }
+    if request.calendars.is_empty() {
+        request.calendars = calendars.iter().map(|calendar| calendar.id).collect();
+    }
+    let agenda = if calendars.is_empty() { Agenda::default() } else { agenda::agenda(&stores, &request).await? };
+    Ok(Overview { calendars, agenda, people: stores.family.known_people().await? })
+}
+
 /// Puts the tables of the calendar into a database. Whoever opens a database does this before the AI can use it.
 pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
     Store::open(home, audience).await.map(drop)

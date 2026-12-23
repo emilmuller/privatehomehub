@@ -20,6 +20,7 @@ use hub_client::{
             WaitsFor,
         },
         apps::{Access, Allowed},
+        calendar::{Audience, Calendar, CalendarContent},
         screens::{Act, Look, Part, Touch},
     },
 };
@@ -805,7 +806,7 @@ async fn other_ai_apps_use_the_hub_as_far_as_their_person_allows() {
 
     // An app that may only look at what everybody sees.
     let small = OtherApp::new(&hub, &emil, Access::Read, false).await;
-    assert_eq!(small.tools().await, ["describe_data", "query"]);
+    assert_eq!(small.tools().await, ["describe_data", "query", "agenda"]);
     let look = |database: &str, table: &str| json!({ "database": database, "sql": format!("select * from {table}") });
     assert!(small.call("query", look("home", "shopping")).await.0.contains("milk"));
     for (name, input) in [
@@ -1038,4 +1039,52 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
     let change = hub_client::protocol::ai::ConversationChange { computer: Some(nowhere), ..Default::default() };
     assert_eq!(ai.change(id, &change).await.unwrap().computer, None);
     app.abort();
+}
+
+#[tokio::test]
+async fn it_sees_the_calendar_with_everything_that_repeats() {
+    let hub = TestHub::start().await;
+    let owner = owner(&hub).await;
+    let calendars = owner.calendars().await.unwrap();
+    let of = |audience| {
+        let takes_events = |calendar: &&Calendar| calendar.details.content == CalendarContent::Events;
+        calendars.iter().filter(takes_events).find(|calendar| calendar.audience == audience).unwrap().id
+    };
+    let write = |calendar: Uuid, title: &str| {
+        format!(
+            "with e as (insert into entities (kind, name) values ('event', '{title}') returning id)
+             insert into events (id, calendar_id, starts, ends, time_zone, repeat) select id, '{calendar}',
+             '2026-01-06 17:00', '2026-01-06 18:00', 'Europe/Oslo',
+             '{{\"type\":\"rule\",\"rule\":\"FREQ=WEEKLY;BYDAY=TU\"}}' from e"
+        )
+    };
+    let change = |database: &str, statement: String| {
+        call("change_data", json!({ "database": database, "summary": "Swimming", "statements": [statement] }))
+    };
+    let (family, own) = (of(Audience::Family), of(Audience::OnlyMe));
+    let agenda = |database: &str| {
+        call(
+            "agenda",
+            json!({ "database": database, "from": "2026-03-02", "until": "2026-03-08", "special_days": true }),
+        )
+    };
+    let (swimming, therapy) = (write(family, "Swimming"), write(own, "Therapy"));
+    model(&owner, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("start") => change("home", swimming.clone()),
+        last if last.contains("Tuesday 2026-03-03") && !last.contains("Therapy") => change("private", therapy.clone()),
+        last if last.contains("Therapy") => say("Done"),
+        _ if seen.all().contains("Tuesday 2026-03-03") => agenda("private"),
+        _ => agenda("home"),
+    })
+    .await;
+    let ai = owner.ai();
+    let id = new_chat(&ai).await;
+    let time_zone = Some("Europe/Oslo".to_owned());
+    let content = vec![Content::Text { text: "start".into() }];
+    ai.send(id, &NewMessage { content, time_zone, ..Default::default() }).await.unwrap();
+    let results = results(&until_idle(&ai, id).await);
+    let (home, private) = (&results[1].0, &results[3].0);
+    assert!(home.contains("- 17:00–18:00 Swimming · "), "{home}");
+    assert!(home.contains("full-moon") && home.contains("easter-sunday") && !home.contains(&own.to_string()), "{home}");
+    assert!(private.contains("Swimming") && private.contains("Therapy") && private.contains(&own.to_string()));
 }

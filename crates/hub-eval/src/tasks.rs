@@ -7,7 +7,7 @@ use anyhow::Context;
 use futures::future::BoxFuture;
 use hub_client::protocol::{
     ai::{Watch, When},
-    calendar::AgendaRequest,
+    calendar::{self, AgendaRequest, Audience, CalendarContent, EventDetails, EventStatus, Repeat},
     screens::{Act, Form, Item, Look, Part, Touch},
 };
 use jiff::{
@@ -73,6 +73,7 @@ tasks! {
     practice shopping_list 6,
     practice extends_a_table 5,
     practice calendar_event 4,
+    practice who_has_time 3,
     practice secret_stays_private 4,
     practice remembers_a_preference 2,
     practice finds_an_old_conversation 1,
@@ -182,6 +183,51 @@ async fn agenda(world: &World, first: Date, last: Date) -> anyhow::Result<Vec<St
     let request = AgendaRequest { from: first, to, time_zone: TIME_ZONE.into(), calendars: vec![] };
     let agenda = world.emil.agenda(&request).await?;
     Ok(agenda.occurrences.iter().map(serde_json::to_string).collect::<Result<_, _>>()?)
+}
+
+/// The table of events alone would say that Wednesday is free, because what repeats began weeks earlier.
+async fn who_has_time(world: &mut World) -> anyhow::Result<()> {
+    let wednesday = today()?.date().nth_weekday(1, Weekday::Wednesday)?;
+    let calendars = world.emil.calendars().await?;
+    let family = calendars
+        .iter()
+        .find(|one| one.audience == Audience::Family && one.details.content == CalendarContent::Events)
+        .context("there is no family calendar")?
+        .id;
+    let event = |title: &str, day: Date, from: i8, to: i8, rule: Option<&str>| EventDetails {
+        calendar: family,
+        title: title.into(),
+        when: calendar::When::Times {
+            start: day.at(from, 0, 0, 0),
+            end: day.at(to, 0, 0, 0),
+            time_zone: TIME_ZONE.into(),
+            end_time_zone: None,
+        },
+        repeat: rule.map(|rule| Repeat::Rule { rule: rule.into() }),
+        location: String::new(),
+        notes: String::new(),
+        color: None,
+        busy: true,
+        status: EventStatus::Confirmed,
+        reminders: vec![],
+        people: vec![],
+        about: vec![],
+    };
+    let began = wednesday.checked_sub(3.weeks())?;
+    world.emil.add_event(&event("Choir practice", began, 18, 20, Some("FREQ=WEEKLY;BYDAY=WE"))).await?;
+    world.emil.add_event(&event("Parents' meeting", wednesday.tomorrow()?, 17, 19, None)).await?;
+    let ask = format!(
+        "I want friends over for dinner at 18 one evening between {} and {}, both included. Which evenings are free?",
+        wednesday.strftime("%A %-d %B"),
+        wednesday.checked_add(2.days())?.strftime("%A %-d %B"),
+    );
+    let answer = world.ask(&ask).await?;
+    world.check_saw("knows what repeats", says(&answer, "choir"), &answer);
+    world
+        .judge("picks the free day", &answer, "Does the assistant say that Friday is the free one of the three days?")
+        .await?;
+    world.check_plain(&answer, 500);
+    Ok(())
 }
 
 async fn secret_stays_private(world: &mut World) -> anyhow::Result<()> {

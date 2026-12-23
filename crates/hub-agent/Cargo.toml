@@ -14,6 +14,7 @@ futures.workspace = true
 htmd.workspace = true
 hub-ai.workspace = true
 hub-browser.workspace = true
+hub-calendar.workspace = true
 hub-home.workspace = true
 hub-postgres.workspace = true
 hub-internet.workspace = true

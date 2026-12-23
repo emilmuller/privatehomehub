@@ -100,6 +100,7 @@ pub enum StepKind {
     Web,
     Knowledge,
     Computer,
+    Calendar,
     Time,
     Helper,
     Other,
@@ -414,6 +415,7 @@ fn readable(input: &Value) -> String {
 impl StepKind {
     fn of(tool: &str) -> Self {
         match tool {
+            "agenda" => Self::Calendar,
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
             "web_fetch" | "browser_open" | "browser_use" | "browser_look" => Self::Web,
             "read_page"
@@ -440,6 +442,7 @@ impl StepKind {
             Self::Web => Icon::Globe,
             Self::Knowledge => Icon::Book,
             Self::Computer => Icon::Laptop,
+            Self::Calendar => Icon::Calendar,
             Self::Time => Icon::Clock,
             Self::Screen => Icon::Named("layout-grid"),
             Self::Helper => Icon::People,

@@ -5039,6 +5039,7 @@ dependencies = [
  "htmd",
  "hub-ai",
  "hub-browser",
+ "hub-calendar",
  "hub-home",
  "hub-internet",
  "hub-postgres",

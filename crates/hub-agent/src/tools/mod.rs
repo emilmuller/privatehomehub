@@ -6,6 +6,7 @@
 
 mod ask;
 mod browser;
+mod calendar;
 mod computer;
 mod data;
 mod delegate;
@@ -197,6 +198,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<data::DescribeData>(),
         hidden::<data::Query>(),
         hidden::<data::ChangeData>(),
+        hidden::<calendar::LookAtAgenda>(),
         hidden::<memory::Remember>(),
         hidden::<memory::Recall>(),
         hidden::<memory::Forget>(),
@@ -244,10 +246,12 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_tidying = talk.shown.kind == ConversationKind::Tidying;
     // In a chat, a question is simply something to say.
     let is_screen = tool.name().ends_with("_screen");
+    let is_calendar = tool.name() == <calendar::LookAtAgenda as Job>::NAME;
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
     tool.is_offered(talk)
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_screen || screen::can_build(account, talk.shown.kind))
+        && (!is_calendar || account.chat().is_none_or(|chat| !chat.has_guests()))
         && (!is_question || account.chat().is_none())
 }
 
