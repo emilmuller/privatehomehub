@@ -1,0 +1,318 @@
+//! The way between two devices, or between a device and the hub that passes a call on.
+//!
+//! This is WebRTC without a browser and without SDP: it tries all addresses both sides have and takes the best way
+//! (ICE), encrypts what travels (DTLS), resends what got lost, and finds out how much fits through without filling up
+//! the buffers of routers, which is what makes calls late.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::{IpAddr, SocketAddr},
+    time::{Duration, Instant},
+};
+
+use serde::{Deserialize, Serialize};
+use str0m::{
+    Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig,
+    bwe::{Bitrate, BweKind},
+    config::{DtlsVersion, Fingerprint},
+    format::{Codec, FormatParams},
+    ice::IceCreds,
+    media::{Frequency, KeyframeRequestKind, MediaKind, Mid},
+    net::{Protocol, Receive},
+    rtp::{RtpWrite, SeqNo, Ssrc},
+};
+
+use crate::{CallError, Result, keys::Kind};
+
+/// What two devices tell each other before they can connect. It travels as a signal in the chat: sealed for its members
+/// and signed, so nobody else can answer in the name of a device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Terms {
+    name: String,
+    password: String,
+    fingerprint: String,
+    /// Where the device can be reached.
+    places: Vec<String>,
+}
+
+/// A stream on a line. A hub passes the streams of many people on over one line, so they are counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Lane {
+    pub whose: u16,
+    pub kind: Kind,
+}
+
+impl Lane {
+    fn mid(self) -> Mid {
+        Mid::from(format!("{}-{}", self.whose, self.kind as u8).as_str())
+    }
+
+    /// The same on both sides. Each lane has two: one for packets and one for those that are sent again.
+    fn ssrc(self) -> Ssrc {
+        Ssrc::from((1 + u32::from(self.whose)) << 8 | (self.kind as u32) << 1)
+    }
+
+    fn again(self) -> Ssrc {
+        Ssrc::from(*self.ssrc() | 1)
+    }
+
+    fn of(ssrc: Ssrc) -> Option<Self> {
+        let whose = u16::try_from((*ssrc >> 8).checked_sub(1)?).ok()?;
+        let kind = Kind::ALL.into_iter().find(|kind| *kind as u32 == (*ssrc & 0xff) >> 1)?;
+        Some(Self { whose, kind })
+    }
+}
+
+#[derive(Debug)]
+pub enum Step {
+    /// Nothing to do until then, unless something arrives or is sent.
+    Wait(Instant),
+    Transmit {
+        from: SocketAddr,
+        to: SocketAddr,
+        data: Vec<u8>,
+    },
+    Connected,
+    /// Nothing gets through. The line keeps trying, and says [`Step::Connected`] when it does again.
+    Interrupted,
+    Arrived {
+        lane: Lane,
+        time: u32,
+        data: Vec<u8>,
+    },
+    /// So many bits per second fit through.
+    Room(u32),
+    /// Somebody needs a picture that they can begin with.
+    WholeWanted(Lane),
+    Health(Health),
+}
+
+/// How the line is doing, about once a second.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Health {
+    /// How long there and back takes.
+    pub round_trip: Option<Duration>,
+    /// The share of our packets that got lost, from 0 to 1.
+    pub loss: f32,
+}
+
+/// Kinds of packets. What is in them is sealed, so the names of the codecs mean nothing.
+const SOUND: (u8, u8) = (96, 97);
+const PICTURE: (u8, u8) = (98, 99);
+
+/// What a line has room for before anybody measured it. It takes less than a second to find out that there is more, and
+/// much longer to drain a line that was given too much.
+pub const FIRST_GUESS: u32 = 600_000;
+
+/// The same between two devices in one network.
+const FIRST_GUESS_NEAR: u32 = 5_000_000;
+
+/// Whether two addresses look like the same network. A wrong answer only makes the beginning of a call a little worse.
+fn is_near(one: SocketAddr, other: SocketAddr) -> bool {
+    match (one.ip(), other.ip()) {
+        (IpAddr::V4(one), IpAddr::V4(other)) => one.is_private() && one.octets()[..3] == other.octets()[..3],
+        (IpAddr::V6(one), IpAddr::V6(other)) => one.octets()[..8] == other.octets()[..8],
+        _ => false,
+    }
+}
+
+pub struct Line {
+    rtc: Rtc,
+    /// The one that called. Settles who begins each step, which both sides have to agree on.
+    starts: bool,
+    sending: BTreeSet<Lane>,
+    receiving: BTreeSet<Lane>,
+    numbers: BTreeMap<Lane, SeqNo>,
+    places: Vec<SocketAddr>,
+}
+
+impl Line {
+    pub fn new(now: Instant, places: &[SocketAddr], starts: bool) -> Self {
+        let mut config = RtcConfig::new()
+            .clear_codecs()
+            .set_rtp_mode(true)
+            .set_dtls_version(DtlsVersion::Dtls13)
+            .enable_bwe(Some(Bitrate::from(u64::from(FIRST_GUESS))))
+            .set_send_buffer_audio(100)
+            .set_send_buffer_video(4000)
+            .set_stats_interval(Some(Duration::from_secs(1)));
+        for ((first, again), codec) in [(SOUND, Codec::Opus), (PICTURE, Codec::H264)] {
+            let (rate, channels) = match codec {
+                Codec::Opus => (Frequency::FORTY_EIGHT_KHZ, Some(2)),
+                _ => (Frequency::NINETY_KHZ, None),
+            };
+            let format = FormatParams::default();
+            config.codec_config().add_config(first.into(), Some(again.into()), codec, rate, channels, format);
+        }
+        let mut rtc = config.build(now);
+        for place in places {
+            match Candidate::host(*place, "udp") {
+                Ok(candidate) => _ = rtc.add_local_candidate(candidate),
+                Err(error) => tracing::debug!("An address cannot be used for calls: {error}"),
+            }
+        }
+        let mut direct = rtc.direct_api();
+        direct.set_ice_controlling(starts);
+        // Each side tells the other when every packet arrived, to find out how much fits through.
+        direct.enable_twcc_feedback();
+        Self {
+            rtc,
+            starts,
+            sending: BTreeSet::new(),
+            receiving: BTreeSet::new(),
+            numbers: BTreeMap::new(),
+            places: places.to_vec(),
+        }
+    }
+
+    pub fn terms(&mut self) -> Terms {
+        let direct = self.rtc.direct_api();
+        let IceCreds { ufrag: name, pass: password } = direct.local_ice_credentials();
+        let fingerprint = direct.local_dtls_fingerprint().to_string();
+        let places = self.places.iter().filter_map(|place| Candidate::host(*place, "udp").ok());
+        Terms { name, password, fingerprint, places: places.map(|place| place.to_sdp_string()).collect() }
+    }
+
+    /// Begins to connect. Only once for each line.
+    pub fn agree(&mut self, theirs: &Terms) -> Result<()> {
+        let fingerprint: Fingerprint =
+            theirs.fingerprint.parse().map_err(|_| CallError::Terms("its fingerprint makes no sense"))?;
+        for place in theirs.places.iter().take(32) {
+            self.reach(place);
+        }
+        let theirs_are = theirs.places.iter().filter_map(|place| Candidate::from_sdp_string(place).ok());
+        if theirs_are.map(|place| place.addr()).any(|place| self.places.iter().any(|mine| is_near(*mine, place))) {
+            self.rtc.bwe().reset(Bitrate::from(u64::from(FIRST_GUESS_NEAR)));
+        }
+        let mut direct = self.rtc.direct_api();
+        direct.set_remote_ice_credentials(IceCreds { ufrag: theirs.name.clone(), pass: theirs.password.clone() });
+        direct.set_remote_fingerprint(fingerprint);
+        direct.start_dtls(self.starts)?;
+        Ok(())
+    }
+
+    /// Another address of the other device.
+    pub fn reach(&mut self, place: &str) {
+        match Candidate::from_sdp_string(place) {
+            Ok(place) => self.rtc.add_remote_candidate(place),
+            Err(error) => tracing::debug!("The other device has an address that makes no sense: {error}"),
+        }
+    }
+
+    /// Both sides call this before anything is sent on a lane.
+    pub fn expect(&mut self, lane: Lane) {
+        if self.receiving.insert(lane) {
+            self.declare(lane);
+            let mut direct = self.rtc.direct_api();
+            direct.expect_stream_rx(lane.ssrc(), Some(lane.again()), lane.mid(), None);
+        }
+    }
+
+    pub fn open(&mut self, lane: Lane) {
+        if self.sending.insert(lane) {
+            self.declare(lane);
+            let mut direct = self.rtc.direct_api();
+            let stream = direct.declare_stream_tx(lane.ssrc(), Some(lane.again()), lane.mid(), None);
+            let kept = if lane.kind.is_sound() { 100 } else { 4000 };
+            // A line that loses a lot needs a lot sent again. The estimate of what fits through counts that in.
+            stream.set_rtx_cache(kept, Duration::from_secs(1), Some(0.5));
+        }
+    }
+
+    fn declare(&mut self, lane: Lane) {
+        if self.rtc.media(lane.mid()).is_none() {
+            let kind = if lane.kind.is_sound() { MediaKind::Audio } else { MediaKind::Video };
+            self.rtc.direct_api().declare_media(lane.mid(), kind);
+        }
+    }
+
+    /// Sends a packet. `time` is when it was recorded: in samples for sound, in 90,000ths of a second for pictures.
+    pub fn send(&mut self, now: Instant, lane: Lane, time: u32, last: bool, data: Vec<u8>) {
+        let number = self.numbers.entry(lane).or_insert_with(|| SeqNo::from(0));
+        let kind = if lane.kind.is_sound() { SOUND.0 } else { PICTURE.0 };
+        let packet = RtpWrite::new(kind.into(), number.inc(), time, now, data).marker(last).nackable(true);
+        match self.rtc.direct_api().stream_tx(&lane.ssrc()) {
+            Some(stream) => stream.write_rtp(packet),
+            None => tracing::debug!("{lane:?} is not open"),
+        }
+    }
+
+    /// Whether to ask again for what got lost. Only makes sense when that is quick enough to still be of use.
+    pub fn ask_again(&mut self, lane: Lane, ask: bool) {
+        if let Some(stream) = self.rtc.direct_api().stream_rx(&lane.ssrc()) {
+            stream.suppress_nack(!ask);
+        }
+    }
+
+    /// How long the oldest packet has been waiting to be sent.
+    pub fn waits(&mut self, now: Instant, lane: Lane) -> Duration {
+        let mut direct = self.rtc.direct_api();
+        let first = direct.stream_tx(&lane.ssrc()).and_then(|stream| stream.queue_info()?.first_unsent());
+        first.map_or(Duration::ZERO, |first| now.saturating_duration_since(first))
+    }
+
+    /// How much would be sent if everything fitted, in bits per second. The line only looks for that much room.
+    pub fn want(&mut self, bits: u32) {
+        self.rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::from(u64::from(bits)));
+    }
+
+    pub fn ask_for_whole(&mut self, lane: Lane) {
+        if let Some(stream) = self.rtc.direct_api().stream_rx(&lane.ssrc()) {
+            stream.request_keyframe(KeyframeRequestKind::Pli);
+        }
+    }
+
+    /// Something arrived from the network. What makes no sense is ignored, because anybody can send anything.
+    pub fn arrived(&mut self, now: Instant, from: SocketAddr, to: SocketAddr, data: &[u8]) -> Result<()> {
+        let Ok(packet) = Receive::new(Protocol::Udp, from, to, data) else { return Ok(()) };
+        let input = Input::Receive(now, packet);
+        if self.rtc.accepts(&input) {
+            self.rtc.handle_input(input)?;
+        }
+        Ok(())
+    }
+
+    pub fn tick(&mut self, now: Instant) -> Result<()> {
+        Ok(self.rtc.handle_input(Input::Timeout(now))?)
+    }
+
+    /// What to do next. Has to be asked again until it says [`Step::Wait`].
+    pub fn step(&mut self) -> Result<Step> {
+        loop {
+            let event = match self.rtc.poll_output()? {
+                Output::Timeout(until) => return Ok(Step::Wait(until)),
+                Output::Transmit(packet) => {
+                    let (from, to) = (packet.source, packet.destination);
+                    return Ok(Step::Transmit { from, to, data: packet.contents.into() });
+                }
+                Output::Event(event) => event,
+            };
+            return Ok(match event {
+                Event::Connected => Step::Connected,
+                Event::IceConnectionStateChange(IceConnectionState::Disconnected) => Step::Interrupted,
+                Event::IceConnectionStateChange(IceConnectionState::Connected | IceConnectionState::Completed)
+                    if self.rtc.is_connected() =>
+                {
+                    Step::Connected
+                }
+                Event::RtpPacket(packet) => {
+                    let Some(lane) = Lane::of(packet.header.ssrc) else { continue };
+                    Step::Arrived { lane, time: packet.header.timestamp, data: packet.payload.to_vec() }
+                }
+                Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
+                    Step::Room(estimate.as_u64().min(u64::from(u32::MAX)) as u32)
+                }
+                Event::KeyframeRequest(request) => match self.sending.iter().find(|lane| lane.mid() == request.mid) {
+                    Some(lane) => Step::WholeWanted(*lane),
+                    None => continue,
+                },
+                Event::PeerStats(stats) => {
+                    let way = stats.selected_candidate_pair.and_then(|pair| pair.current_round_trip_time);
+                    let round_trip = stats.rtt.or(way);
+                    Step::Health(Health { round_trip, loss: stats.egress_loss_fraction.unwrap_or(0.) })
+                }
+                _ => continue,
+            });
+        }
+    }
+}

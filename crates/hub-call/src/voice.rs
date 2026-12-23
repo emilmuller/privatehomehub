@@ -6,7 +6,7 @@
 //! second again, in very few bits (DRED). What is missing even then is continued by a small network inside of Opus.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, VecDeque},
     sync::Arc,
 };
 
@@ -164,7 +164,7 @@ struct Decoders;
 impl AudioDecoderFactory for Decoders {
     fn make_decoder(&self, _: &SdpAudioFormat) -> Option<Box<dyn AudioDecoder>> {
         let decoder = Decoder::new().inspect_err(|error| tracing::error!("Sound cannot be played: {error}")).ok()?;
-        Some(Box::new(OpusVoice { decoder, seen: BTreeSet::new(), newest: None, pasts: BTreeMap::new() }))
+        Some(Box::new(OpusVoice { decoder, seen: BTreeMap::new(), newest: None, pasts: BTreeMap::new() }))
     }
 }
 
@@ -174,8 +174,8 @@ const MEMORY: i64 = RATE as i64;
 /// Opus for NetEQ. When a packet arrives and some before it did not, it also offers those, from the past it carries.
 struct OpusVoice {
     decoder: Decoder,
-    /// Times of what arrived in the last second, counted without ever starting again at zero.
-    seen: BTreeSet<i64>,
+    /// When what arrived in the last second begins and ends, counted without ever starting again at zero.
+    seen: BTreeMap<i64, i64>,
     newest: Option<i64>,
     /// The pasts that something in the buffer may still need, by the time of the packet they came with.
     pasts: BTreeMap<i64, Past>,
@@ -218,9 +218,11 @@ impl OpusVoice {
     fn offer_past(&mut self, now: i64, length: usize, data: &[u8]) -> Result<VecDeque<Offer>> {
         let mut offers = VecDeque::new();
         // Nothing before the first packet is missing.
-        let Some(&first) = self.seen.first() else { return Ok(offers) };
+        let Some((&first, _)) = self.seen.first_key_value() else { return Ok(offers) };
         let step = length as i64;
-        let missing = |time: &i64| *time > first && !self.seen.contains(time);
+        // Packets can have different lengths, so what is missing need not begin where a packet would.
+        let covered = |time: i64| self.seen.range(..time + step).next_back().is_some_and(|(_, end)| *end > time);
+        let missing = |time: &i64| *time > first && !covered(*time);
         let gaps: Vec<i64> = (1..=MEMORY / step).map(|n| now - n * step).filter(missing).collect();
         if gaps.is_empty() {
             return Ok(offers);
@@ -245,7 +247,7 @@ impl AudioDecoder for OpusVoice {
             tracing::debug!("The past of a packet could not be read: {error}");
             VecDeque::new()
         });
-        self.seen.insert(now);
+        self.seen.insert(now, now + length as i64);
         self.newest = self.newest.max(Some(now));
         let old = self.newest.map_or(0, |newest| newest - MEMORY);
         self.seen = self.seen.split_off(&old);

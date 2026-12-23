@@ -16,6 +16,7 @@ flowchart LR
     client --> crypto[hub-crypto]
     client --> messenger[hub-messenger]
     messenger --> crypto
+    call[hub-call] --> sound[hub-sound]
     server[hub-server] --> web[hub-web]
     server --> tls
     server --> messages[hub-messages]
@@ -82,6 +83,8 @@ flowchart LR
 | `hub-screens` | Screens that the AI builds: runs their programs and says what is to be seen |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
+| `hub-sound` | Clean sound: takes out echo and noise, and makes everybody equally loud |
+| `hub-call` | Calls: carries voices and pictures over good and bad networks, sealed from end to end. No I/O. |
 | `hub-messenger` | One device's part in chats: encryption, what it remembers, keeping up. Used by apps and by the AI of the home. |
 | `hub-chat-ai` | The AI as a member of chats: its own keys and device, when it listens, what it says |
 | `hub-live` | Tells every open app what has changed, the moment it does |
@@ -366,7 +369,32 @@ The originals are ordinary files in a private folder, and the paper and its prop
 
 **A group without an admin** goes to whoever has been in it for the longest time. Every device works that out by itself and refuses any other choice.
 
-**Later.** An `Address` names a home and an account, and so do the certificates of devices, so people of other homes can become members once hubs can pass letters to each other: one hub gives the order, the others fetch. Calls get their keys from the group of the chat (the MLS exporter) and their signals as letters.
+**Later.** An `Address` names a home and an account, and so do the certificates of devices, so people of other homes can become members once hubs can pass letters to each other: one hub gives the order, the others fetch. 
+
+## Calls
+
+Two people talk directly from device to device, so what they say never makes a detour and the hub has nothing to do. `hub-sound` makes sound clean, `hub-call` carries it. Neither opens a socket or looks at a clock, so a minute of a call over a bad network is tried in a second, the same way every time: `cargo run -p hub-call --example call_score` prints how late voice and pictures are, what is missing and how much fits.
+
+**Sound** passes through three things before anybody hears it: echo of what the device itself plays (AEC3 from WebRTC), everything that is not a voice (DeepFilterNet3, the version with 10 ms of delay), and one loudness for quiet and loud people. The network was chosen by measuring four on real speech with vacuum cleaners, keyboards, babies and dogs. DPDFNet cleans a little better but adds 50 ms, and that is felt in every answer. There are two outputs: one for people, and one with only the echo removed, for the assistant.
+
+**The voice** is Opus with up to 96 kbit/s, in packets of 10 or 20 ms. NetEQ from WebRTC holds back as little as the network allows. When packets get lost, the ones after them bring the last second again in very few bits (DRED), so at 20 % loss only 2 % has to be made up instead of 17 %.
+
+**The way** is WebRTC without a browser and without SDP (`str0m`): it tries all addresses, resends what got lost, and measures how much fits through. `budget` splits that. The voice comes first and always gets what it needs.
+
+**Pictures** say how many pictures back the one is that they build on. Nothing builds on every second one, so when one of those is lost, nobody notices, and nobody has to ask for a new beginning. When there is little room, there are fewer pictures instead of blurred ones.
+
+**Keys.** DTLS around a call is not safe from quantum computers yet. That does not matter, because sound and pictures are sealed before they get there, with AES-256 and a key from the group of the chat (the MLS exporter, label and id of the call as context). Every device has a key of its own for each stream, made from a random number for each time it joins, so counting is enough for unique nonces. When somebody comes or goes, everything is sealed with the next key at once, and the last one opens what was on the way for three more seconds. Every member of a chat knows the key of a call: one of them who also controls the network could speak in the name of another. SFrame and Signal accept the same.
+
+**What was wrong with the first plan**, and what became of it:
+
+- *Compressing with the graphics card only.* Not everybody has one that can. The order is graphics card, then the processor with fewer pictures.
+- *All calls through the hub.* Simpler, but a hub is a small computer, and it would add delay to every call. Only groups go through it, because a device cannot send its picture seven times. The hub passes on and never opens or compresses anything.
+- *Asking for a whole new picture whenever something is lost.* Whole pictures are big, so this made bad lines worse: 15 pauses in half a minute on bad Wi-Fi. With pictures that nothing builds on there is one at most.
+- *Beginning with a lot, because homes have fast networks.* On a phone it filled the line, and the voice was late for half a minute. Now only devices in the same network begin fast.
+- *Resending lost pieces of the voice.* Over a long way they arrive when it is too late and make NetEQ wait for the next ones too: 142 ms instead of 84. It now depends on how long the way is.
+- *Two noise filters in a row.* Windows and headsets have their own. Sound is asked for raw where the system allows it.
+
+**Not built yet**: camera, compressing pictures, screen sharing, signals and the window of a call. After that groups through the hub, then other homes. A connection between homes goes the same way as at home once both hubs can tell each other the addresses of the devices.
 
 ## Backups
 

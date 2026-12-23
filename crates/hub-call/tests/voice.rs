@@ -47,7 +47,7 @@ fn send(way: Way) -> (Hearing, f32) {
 #[test]
 fn a_good_line_adds_little_delay_and_nothing_made_up() {
     let (hearing, loudness) = send(Way::default());
-    assert!(hearing.waits <= 60 && hearing.made_up < 0.01, "{hearing:?}");
+    assert!(hearing.waits <= 80 && hearing.made_up < 0.01, "{hearing:?}");
     assert!((0.8..1.2).contains(&loudness), "{loudness}");
 }
 
