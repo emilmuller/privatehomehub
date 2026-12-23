@@ -4,9 +4,12 @@
 use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::SharedString;
-use hub_client::protocol::ai::{
-    AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationState, Draft, Entry, EntryBody,
-    Made, Queued, WaitsFor,
+use hub_client::protocol::{
+    ai::{
+        self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Content, Conversation,
+        ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, WaitsFor,
+    },
+    screens::Look,
 };
 use jiff::Timestamp;
 use serde_json::Value;
@@ -73,13 +76,20 @@ pub struct Shown {
     pub title: SharedString,
     /// Whether it takes something from a database, so that it can change by itself.
     pub is_live: bool,
+    /// What it showed when it was made, if that came with the answer.
+    pub look: Option<Arc<Look>>,
 }
 
 impl Shown {
     fn of(tool: &str, call: &str, input: &Value) -> Option<Self> {
         let code = input["code"].as_str().filter(|_| tool == "show")?;
         let is_live = code.contains("sql");
-        Some(Self { call: call.to_owned().into(), title: input["title"].as_str()?.to_owned().into(), is_live })
+        Some(Self {
+            call: call.to_owned().into(),
+            title: input["title"].as_str()?.to_owned().into(),
+            is_live,
+            look: None,
+        })
     }
 }
 
@@ -271,6 +281,80 @@ impl Talk {
         };
         details.entries.into_iter().for_each(|entry| talk.add(entry));
         talk
+    }
+
+    /// An answer in a chat between people, as a conversation of its own.
+    pub fn of_answer(answer: &ChatAnswer, at: Timestamp, is_writing: bool) -> Self {
+        let state = if is_writing { ConversationState::Working } else { ConversationState::Idle };
+        let conversation = Conversation {
+            id: Uuid::nil(),
+            title: String::new(),
+            kind: ConversationKind::Chat,
+            parent: None,
+            call: None,
+            state,
+            problem: None,
+            model: None,
+            computer: None,
+            archived: false,
+            created_at: at,
+            updated_at: at,
+        };
+        let details = ConversationDetails { conversation, entries: vec![], calls: vec![], queued: vec![], draft: None };
+        let mut talk = Self::new(details);
+        talk.places.push((Uuid::nil(), at, 0));
+        let call = |id: &str, kind, title: &str, shown| Piece::Call {
+            id: id.to_owned(),
+            kind,
+            title: title.to_owned().into(),
+            input: SharedString::default(),
+            given: Arc::default(),
+            built: None,
+            shown,
+        };
+        let mut parts = answer.parts.iter().peekable();
+        while let Some(part) = parts.next() {
+            match part {
+                AnswerPart::Text { text } if is_writing && parts.peek().is_none() => talk.draft.text.clone_from(text),
+                AnswerPart::Text { text } if text.trim().is_empty() => {}
+                AnswerPart::Text { text } => talk.pieces.push(Piece::Text(text.trim().to_owned().into())),
+                AnswerPart::Step { call: id, name, title, state } => {
+                    if *state != protocol::StepState::Working {
+                        let has_failed = *state == protocol::StepState::Failed;
+                        talk.results.insert(id.clone(), (SharedString::default(), has_failed));
+                    }
+                    talk.pieces.push(call(id, StepKind::of(name), title, None));
+                }
+                AnswerPart::Piece { call: id, title, look, is_live } => {
+                    let shown = Shown {
+                        call: id.clone().into(),
+                        title: title.clone().into(),
+                        is_live: *is_live,
+                        look: Some(Arc::new(look.clone())),
+                    };
+                    talk.results.insert(id.clone(), (SharedString::default(), false));
+                    talk.pieces.push(call(id, StepKind::Showing, title, Some(shown)));
+                }
+                AnswerPart::Unknown(_) => {}
+            }
+        }
+        talk.pieces.extend(answer.made.clone().map(Piece::Made));
+        talk
+    }
+
+    /// What went into a step and what came out, for one that came without that.
+    pub fn look_into(&mut self, step: &str, found: &ChatStep) {
+        for piece in &mut self.pieces {
+            if let Piece::Call { id, input, given, .. } = piece
+                && id == step
+            {
+                *input = readable(&found.input).into();
+                *given = Arc::new(found.input.clone());
+            }
+        }
+        if let Some((output, _)) = self.results.get_mut(step) {
+            *output = found.output.clone().unwrap_or_default().into();
+        }
     }
 
     pub fn is_working(&self) -> bool {

@@ -2,7 +2,7 @@
 //! nothing, so it can be tested without a window.
 
 use gpui_kit::SharedString;
-use hub_chat_ui::days::day_name;
+use hub_chat_ui::{days::day_name, written::in_words};
 use hub_client::messenger::{Address, Body, CallEnd, ChatKind, ChatView, Delivery, Event, Message};
 use jiff::{SignedDuration, ZonedDateTime, tz::TimeZone};
 use unicode_segmentation::UnicodeSegmentation;
@@ -67,9 +67,9 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
     let mut rows = vec![Row::Beginning];
     let mut day = None;
     let mut is_new = false;
-    let messages = &chat.messages;
+    let messages: Vec<&Message> = chat.messages.iter().chain(&chat.growing).collect();
     let last_mine = messages.iter().rposition(|message| message.is_mine && is_said(message));
-    for (index, message) in messages.iter().enumerate() {
+    for (index, &message) in messages.iter().enumerate() {
         let date = message.at.to_zoned_datetime(zone.clone()).date();
         if day.replace(date) != Some(date) {
             rows.push(Row::Day(day_name(date, now.date()).into()));
@@ -95,9 +95,9 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
                     && b.duration_since(a) < SAME_BREATH
             })
         };
-        let opens = !together(index.checked_sub(1).and_then(|before| messages.get(before)))
+        let opens = !together(index.checked_sub(1).and_then(|before| messages.get(before)).copied())
             || matches!(rows.last(), Some(Row::New));
-        let closes = !together(messages.get(index + 1));
+        let closes = !together(messages.get(index + 1).copied());
         let delivery = match &message.body {
             Body::Text { delivery, .. } | Body::Location { delivery, .. } if message.is_mine => Some(*delivery),
             _ => None,
@@ -115,6 +115,8 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
             Some(word) => format!("{time} · {word}").into(),
             None => time.to_string().into(),
         });
+        // What the AI says has its own line for that, with the model.
+        let note = note.filter(|_| !message.is_ai);
         rows.push(Row::Said(Box::new(Said {
             message: message.clone(),
             opens,
@@ -123,6 +125,8 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
             note,
         })));
     }
+    // What it writes is there to be seen already.
+    let writers: Vec<Writer> = writers.into_iter().filter(|writer| !writer.is_ai || chat.growing.is_empty()).collect();
     if !writers.is_empty() {
         rows.push(Row::Writing(writers));
     }
@@ -183,7 +187,7 @@ pub fn in_short(message: &Message) -> String {
             }
             files => format!("📎 {} files", files.len()),
         },
-        Body::Text { text, .. } => text.split_whitespace().collect::<Vec<_>>().join(" "),
+        Body::Text { text, .. } => in_words(text),
         Body::Location { .. } => "📍 Live location".into(),
         Body::Call { .. } => call_in_words(message)
             .map(|(video, words)| format!("{} {words}", if video { "📹" } else { "📞" }))
@@ -230,24 +234,6 @@ pub fn is_only_emoji(text: &str) -> bool {
         emojis::get(part).is_some()
     });
     all && (1..=3).contains(&count)
-}
-
-/// The addresses of web pages in a text, as ranges of bytes.
-pub fn links(text: &str) -> Vec<std::ops::Range<usize>> {
-    let mut found = Vec::new();
-    let mut start = 0;
-    for part in text.split_inclusive(char::is_whitespace) {
-        let word = part.trim_end();
-        let inner = word.trim_start_matches(['(', '<', '"', '“']);
-        let skipped = word.len() - inner.len();
-        let inner = inner.trim_end_matches(['.', ',', ')', '!', '?', ':', ';', '>', '"', '”']);
-        let rest = inner.strip_prefix("https://").or_else(|| inner.strip_prefix("http://"));
-        if rest.is_some_and(|rest| !rest.is_empty()) {
-            found.push(start + skipped..start + skipped + inner.len());
-        }
-        start += part.len();
-    }
-    found
 }
 
 pub fn find(rows: &[Row], message: Uuid) -> Option<usize> {
@@ -378,12 +364,5 @@ mod tests {
         assert!(!is_only_emoji("ok 👍"));
         assert!(!is_only_emoji(""));
         assert!(!is_only_emoji("5"));
-    }
-
-    #[test]
-    fn links_are_found_without_what_is_around_them() {
-        let text = "Look (https://example.com/a?b=c), or http://x.no. Not https:// though";
-        let found: Vec<_> = links(text).into_iter().map(|range| &text[range]).collect();
-        assert_eq!(found, ["https://example.com/a?b=c", "http://x.no"]);
     }
 }

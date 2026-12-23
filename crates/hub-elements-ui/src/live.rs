@@ -57,6 +57,8 @@ pub struct Live {
     pub(crate) drawings: HashMap<String, (String, Entity<Drawing>)>,
     /// What somebody said after it, when the conversation went on.
     answer: Option<SharedString>,
+    /// What it shows did not come from the hub just now.
+    is_picture: bool,
     /// Boxes that were ticked a moment ago. They look ticked before the hub has said so.
     pub(crate) ticked: HashMap<String, bool>,
     said: Option<Said>,
@@ -69,6 +71,11 @@ pub struct Live {
 struct Said {
     words: SharedString,
     tone: Tone,
+}
+
+/// The hub does not have it, or has it but not for this person.
+fn is_out_of_reach(error: &Error) -> bool {
+    matches!(error, Error::Refused(problem) if matches!(problem.code, ProblemCode::NotFound | ProblemCode::NotAllowed))
 }
 
 impl Live {
@@ -88,12 +95,22 @@ impl Live {
             own: HashMap::new(),
             drawings: HashMap::new(),
             answer: None,
+            is_picture: false,
             ticked: HashMap::new(),
             said: None,
             broken: None,
             sayings: 0,
         };
         this.fetch(None, cx);
+        this
+    }
+
+    /// Shows this until the hub says what it is like now. It stays if the hub does not let this person have more, for
+    /// example because it is a hub of somebody else.
+    pub fn from_picture(program: Program, look: Look, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(program, cx);
+        this.look = Loaded::Ready(look);
+        this.is_picture = true;
         this
     }
 
@@ -136,12 +153,19 @@ impl Live {
                         }
                         if asked > this.shown {
                             this.shown = asked;
+                            this.is_picture = false;
                             this.show(look);
                         }
                     }
                     Err(Error::Refused(problem)) if problem.code == ProblemCode::BadRequest => {
                         this.ticked.clear();
                         this.broken = Some(problem.title);
+                    }
+                    Err(error) if this.is_picture && is_out_of_reach(&error) => {
+                        this.ticked.clear();
+                        if acts {
+                            this.say("This can't be used any more, only looked at.".into(), Tone::Caution, cx);
+                        }
                     }
                     Err(error) => {
                         let words = failure(&error, cx);

@@ -29,6 +29,7 @@ pub mod talk;
 mod timeline;
 mod topics;
 mod transcript;
+pub mod written;
 
 use gpui_kit::App;
 use hub_app::{Section, go_to_and};
@@ -39,6 +40,7 @@ pub use mind::MIND;
 pub use model::ModelInUse;
 pub use naming::Naming;
 pub use page::{Assistant, Back, ComeForward};
+pub use transcript::{InChat, Moved, Shape, Transcript};
 
 /// One of the chats in Messages, so it has no window of its own. Only its topics can have one.
 pub const ASSISTANT: Section =

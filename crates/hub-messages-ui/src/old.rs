@@ -13,6 +13,7 @@ use hub_app::{Account, Loaded, Thing, failure, keep, keep_in, online, words};
 use hub_chat_ui::{
     bubble::{self, Side, WIDEST, WIDTH},
     days::{between, day_name},
+    written::Writings,
 };
 use hub_client::{OldChat, OldMessage, protocol::chats::OLD_CHATS};
 use hub_ui::{
@@ -26,7 +27,7 @@ use crate::{
     conversation::{FACE, aside},
     faces::emblem,
     rows::{SAME_BREATH, first_name, is_only_emoji, is_same_day},
-    sent::{Files, written},
+    sent::Files,
 };
 
 /// The next page is on its way before somebody gets to it.
@@ -101,6 +102,7 @@ pub struct OldTalk {
     is_inner: bool,
     chats: Entity<OldChats>,
     files: Entity<Files>,
+    writings: Writings,
     /// How wide the chat is.
     pub room: Pixels,
     /// Pages that are not open yet. The last one is next.
@@ -132,6 +134,7 @@ impl OldTalk {
             is_inner,
             chats,
             files,
+            writings: Writings::default(),
             room: px(WIDTH),
             closed: 0,
             before: 0,
@@ -286,7 +289,8 @@ impl OldTalk {
             let room = self.room;
             let files = self.files.update(cx, |files, cx| files.of(&message.files, id, side, room, window, cx));
             let words = (!message.text.trim().is_empty())
-                .then(|| div().px(px(15.)).py(px(9.)).child(written(id, &message.text, ink, cx)));
+                .then(|| self.writings.draw(id, &message.text, ink, side == Side::Mine, cx))
+                .map(|words| div().px(px(15.)).py(px(9.)).child(words));
             let left_out = message.is_left_out.then(|| {
                 div()
                     .px(px(15.))
