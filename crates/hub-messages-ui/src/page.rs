@@ -16,14 +16,14 @@ use hub_chat_ui::{
     motion::{quick, smooth},
 };
 use hub_client::{
-    messenger::{Body, ChatView, MemberRole},
+    messenger::{Body, ChatView, MemberRole, Message},
     protocol::ai::ConversationState,
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Field, Icon, Light, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge,
     motion::Rise, open_menu, page_width, progress_ring, screen, side, side_title, side_width,
 };
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
@@ -346,6 +346,26 @@ impl Messages {
         let about = if self.shows_details { "Hide the details" } else { "About this chat" };
         let mut toolbar =
             Toolbar::new(chat.title.clone()).lead(div().pr(px(4.)).child(face(chat, px(28.), cx))).detail(words);
+        let now = Timestamp::now();
+        let live = chat.messages.iter().rev().filter(
+            |message| matches!(&message.body, Body::Location { sharing, .. } if sharing.can_see && !sharing.is_over(now)),
+        );
+        let live: Vec<&Message> = live.collect();
+        if let [newest, ..] = live.as_slice() {
+            let name = match live.as_slice() {
+                [one] if one.is_mine => "You share where you are".to_owned(),
+                [one] => format!("{} shares where they are", first_name(&one.name)),
+                more => format!("{} share where they are", more.len()),
+            };
+            let newest = newest.id;
+            let lead = cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                if let Some(open) = &this.open {
+                    open.update(cx, |open, cx| open.lead_to(newest, cx));
+                }
+            });
+            let button = Button::icon_only("live-locations", Icon::Named("place"), name).on_click(lead);
+            toolbar = toolbar.right(div().text_color(c.waiting_text).child(button));
+        }
         if let Some(ai) = ai {
             toolbar = toolbar.right(div().pr(px(6.)).child(ai));
         }
@@ -543,7 +563,7 @@ pub fn can_write_to(person: Uuid, cx: &mut App) -> bool {
     account_of(person, cx).is_some()
 }
 
-fn account_of(person: Uuid, cx: &mut App) -> Option<Uuid> {
+pub fn account_of(person: Uuid, cx: &mut App) -> Option<Uuid> {
     let chats = Chats::of(cx);
     let chats = chats.read(cx);
     let me = chats.me().map(|me| me.account);
@@ -566,7 +586,7 @@ pub fn write_to(person: Uuid, cx: &mut App) {
 }
 
 /// The chat with nobody but this account.
-fn direct(chats: &Chats, account: Uuid) -> Option<Uuid> {
+pub fn direct(chats: &Chats, account: Uuid) -> Option<Uuid> {
     chats.view().chats.iter().find_map(|chat| {
         let is_theirs = chat.kind == hub_client::messenger::ChatKind::Direct
             && others(chat).any(|member| member.address.account == account);

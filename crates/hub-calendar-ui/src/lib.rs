@@ -29,6 +29,7 @@ mod tasks;
 mod tint;
 mod week;
 mod words;
+mod world;
 
 pub use element::element;
 use gpui_kit::prelude::*;

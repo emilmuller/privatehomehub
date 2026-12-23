@@ -9,7 +9,7 @@ use hub_app::{Account, HomePeople, Loaded, Sign, Thing, failure, now_showing, on
 use hub_calendar_ui::{Birthday, With, birthdays, next_with, set_birthday};
 use hub_client::protocol::{InviteCreated, PersonSummary, Role};
 use hub_files_ui::{Shown, choose_picture, photos_of};
-use hub_messages_ui::{can_write_to, write_to};
+use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
 use hub_ui::{ActiveStyle, Avatar, Button, Changeable, Field, Icon, Notice, StyledText, Tone, Toolbar, flyout, smooth};
 use uuid::Uuid;
 
@@ -37,6 +37,8 @@ struct Person {
     birthdays: Loaded<Vec<Birthday>>,
     next: Entity<With>,
     photos: Entity<Shown>,
+    where_is: Entity<WhereIs>,
+    share: Entity<ShareWith>,
     /// The day they were born, while somebody writes it.
     born: Entity<InputState>,
     asks: bool,
@@ -70,6 +72,8 @@ impl Person {
             birthdays: Loaded::Loading,
             next: next_with(id, cx),
             photos: photos_of(id, cx),
+            where_is: cx.new(|cx| WhereIs::new(id, cx)),
+            share: cx.new(|cx| ShareWith::new(id, cx)),
             born,
             asks: false,
             invite: None,
@@ -183,7 +187,20 @@ impl Person {
                 .flex_col()
                 .child(div().heading(&style, px(34.)).truncate().child(name))
                 .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
-                .child(div().flex().flex_wrap().gap(px(8.)).pt(px(14.)).children(write).children(invite).children(ask)),
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .pt(px(14.))
+                        .children(
+                            write.map(|write| {
+                                div().flex().flex_wrap().gap(px(8.)).child(write).child(self.share.clone())
+                            }),
+                        )
+                        .children(invite)
+                        .children(ask),
+                ),
         )
     }
 
@@ -302,6 +319,7 @@ impl Render for Person {
                 .flex_col()
                 .gap(px(28.))
                 .child(self.top(&person, cx))
+                .child(smooth("where").in_gap(px(28.)).child(self.where_is.clone()))
                 .child(part(
                     "Coming up",
                     smooth("next").child(div().mx(px(-12.)).child(self.next.clone())).into_any_element(),

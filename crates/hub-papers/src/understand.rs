@@ -52,7 +52,7 @@ pub struct Found {
 }
 
 /// How often a model may try to fill in the form. Small ones sometimes get it wrong the first time.
-const TRIES: usize = 2;
+const TRIES: usize = 3;
 
 pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Result<Understood> {
     let (is_text, is_cut, text) = (letter.is_text(), letter.is_cut, letter.text());
@@ -62,6 +62,7 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
     let mut messages = vec![Message::User { content }];
 
     let mut form = None;
+    let mut last = String::new();
     for _ in 0..TRIES {
         let reply = ask(INSTRUCTIONS, &[tool()], &messages).await?;
         anyhow::ensure!(reply.stop != Stop::Refused, "The AI did not want to read this");
@@ -77,13 +78,14 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
             },
             None => "Nothing was written down. Call sort_letter.".into(),
         };
+        last.clone_from(&wrong);
         messages.push(Message::Assistant(reply));
         messages.push(match call {
             Some(call) => Message::Tool { call_id: call.id, name: call.name, output: wrong, is_error: true },
             None => Message::user(wrong),
         });
     }
-    let form = form.ok_or_else(|| anyhow::anyhow!("The AI could not make sense of this"))?;
+    let form = form.ok_or_else(|| anyhow::anyhow!(last).context("The AI could not make sense of this"))?;
 
     let written = form.written.as_ref().and_then(|day| settle(day, known.today)).map(|settled| settled.date);
     // A letter from the future has a date that was read wrong.

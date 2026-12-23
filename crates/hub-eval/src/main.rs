@@ -8,6 +8,7 @@ mod model;
 #[macro_use]
 mod tasks;
 mod chats;
+mod topics;
 mod world;
 
 use std::{
@@ -95,6 +96,7 @@ async fn main() -> anyhow::Result<()> {
     let everyday = tasks::ALL.iter().map(|task| (Place::Assistant, task));
     let chosen: Vec<_> = everyday
         .chain(chats::ALL.iter().map(|task| (Place::Chat, task)))
+        .chain(topics::ALL.iter().map(|task| (Place::Topics, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {
             [] => args.set.has(*place, task),
             names => names.iter().any(|name| task.name.contains(name.as_str())),

@@ -14,8 +14,9 @@ use std::{
 use hub_crypto::account::AccountKey;
 use hub_protocol::{
     Changed,
-    chats::{CHATS, CONTACTS, Writing},
+    chats::{CHATS, CONTACTS, POSITIONS, Sealed, Writing},
 };
+use jiff::Timestamp;
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
@@ -26,6 +27,7 @@ use crate::{
     identity::{Address, safety_number},
     post::Post,
     view::View,
+    whereabouts::{ForAi, Position, Sharing},
 };
 
 /// How often to start over with a letter when the chat keeps changing.
@@ -57,6 +59,12 @@ struct Inner<P> {
     core: Mutex<Core>,
     view: watch::Sender<View>,
     writing: watch::Sender<HashMap<Writing, Instant>>,
+    /// Where those are who share it, by the id of the share.
+    positions: watch::Sender<HashMap<Uuid, Position>>,
+    /// Where this device is, while it shares that.
+    here: Mutex<Option<Position>>,
+    /// The shares from here as they were when their position was sent.
+    told: Mutex<Vec<Sharing>>,
     told_writing: Mutex<HashMap<Uuid, Instant>>,
     wake: Notify,
     news: Mutex<News>,
@@ -69,6 +77,19 @@ struct News {
     chats: bool,
     /// How far the person has read, to tell the others.
     read: HashMap<Uuid, i64>,
+    /// Somebody moved.
+    positions: bool,
+    /// This device moved.
+    here: bool,
+    /// Shares that the hub has to forget, with their chats.
+    ended: Vec<(Uuid, Uuid)>,
+}
+
+impl News {
+    /// Everything has to be looked at again.
+    fn everything(&mut self) {
+        (self.contacts, self.chats, self.positions, self.here) = (true, true, true, true);
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -86,9 +107,12 @@ impl<P: Post> Messenger<P> {
             core: Mutex::new(core),
             view,
             writing: watch::Sender::default(),
+            positions: watch::Sender::default(),
+            here: Mutex::default(),
+            told: Mutex::default(),
             told_writing: Mutex::default(),
             wake: Notify::new(),
-            news: Mutex::new(News { contacts: true, chats: true, read: HashMap::new() }),
+            news: Mutex::new(News { contacts: true, chats: true, positions: true, ..News::default() }),
         })))
     }
 
@@ -113,6 +137,11 @@ impl<P: Post> Messenger<P> {
         self.0.writing.subscribe()
     }
 
+    /// Where everybody is who shares it with this person, by the id of the share, now and whenever they move.
+    pub fn positions(&self) -> watch::Receiver<HashMap<Uuid, Position>> {
+        self.0.positions.subscribe()
+    }
+
     /// A number to compare with this person, over the phone for example. `None` if they cannot be reached yet.
     pub fn safety_number(&self, account: Uuid) -> Option<String> {
         let core = lock(&self.0.core);
@@ -122,7 +151,16 @@ impl<P: Post> Messenger<P> {
 
     fn show(&self, core: &mut Core) {
         let online = self.0.view.borrow().online;
-        self.0.view.send_replace(core.view(online));
+        // This also finds out which shares go on.
+        let view = core.view(online);
+        let going_on: HashSet<Uuid> = core.sharing().map(|sharing| sharing.id).collect();
+        self.0.positions.send_if_modified(|positions| {
+            let before = positions.len();
+            positions.retain(|share, _| going_on.contains(share));
+            positions.len() != before
+        });
+        // Last, so that whoever sees that a share is over finds no position of it any more.
+        self.0.view.send_replace(view);
     }
 
     fn set_online(&self, online: bool) {
@@ -163,6 +201,46 @@ impl<P: Post> Messenger<P> {
         self.act(|core| core.add_job(chat, Task::Change(wish))).map(drop)
     }
 
+    /// Begins to share where this device is, with everybody who is in the chat now, and with the AI of the home if
+    /// `with_ai`. It has to say so with [`Messenger::be_at`] from then on. Returns the id of the share.
+    pub fn share_location(&self, chat: Uuid, until: Option<Timestamp>, with_ai: bool) -> Result<Uuid, Error> {
+        self.act(|core| core.share(chat, until, with_ai))
+    }
+
+    /// Lets people see it who came into the chat later.
+    pub fn share_location_with(&self, chat: Uuid, share: Uuid, people: &[Uuid]) -> Result<(), Error> {
+        self.act(|core| core.share_with(chat, share, people))
+    }
+
+    pub fn share_location_until(&self, chat: Uuid, share: Uuid, until: Option<Timestamp>) -> Result<(), Error> {
+        self.act(|core| core.share_until(chat, share, until))
+    }
+
+    /// The AI knows it only to help those who can see it.
+    pub fn share_location_with_ai(&self, chat: Uuid, share: Uuid, with_ai: bool) -> Result<(), Error> {
+        self.act(|core| core.share_with_ai(chat, share, with_ai))
+    }
+
+    /// Opens what somebody sealed for the AI of the home. Works for nobody else.
+    pub fn open_for_ai(&self, chat: Uuid, share: Uuid, sealed: &Sealed) -> Result<ForAi, Error> {
+        lock(&self.0.core).open_for_ai(chat, share, sealed)
+    }
+
+    pub fn stop_sharing_location(&self, chat: Uuid, share: Uuid) -> Result<(), Error> {
+        self.act(|core| core.stop_sharing(chat, share))?;
+        lock(&self.0.news).ended.push((chat, share));
+        self.0.wake.notify_one();
+        Ok(())
+    }
+
+    /// Where this device is. Goes to those with whom it shares that, and nowhere if there are none. Worth saying every
+    /// now and then without moving too, so that the others see that it is still true.
+    pub fn be_at(&self, position: Position) {
+        *lock(&self.0.here) = Some(position);
+        lock(&self.0.news).here = true;
+        self.0.wake.notify_one();
+    }
+
     /// Sends a message again that failed, or gives it up.
     pub fn deal_with_failed(&self, message: Uuid, again: bool) -> Result<(), Error> {
         self.act(|core| core.deal_with_failed(message, again))
@@ -201,7 +279,8 @@ impl<P: Post> Messenger<P> {
             let mut news = lock(&self.0.news);
             news.chats |= changed.concerns(&[CHATS, "devices"]);
             news.contacts |= changed.concerns(PEOPLE);
-            if news.chats || news.contacts {
+            news.positions |= changed.concerns(&[POSITIONS]);
+            if news.chats || news.contacts || news.positions {
                 self.0.wake.notify_one();
             }
         }
@@ -231,17 +310,19 @@ impl<P: Post> Messenger<P> {
                 Ok(()) => {
                     failures = 0;
                     self.set_online(true);
-                    self.0.wake.notified().await;
+                    let over = self.next_end();
+                    tokio::select! {
+                        () = self.0.wake.notified() => {}
+                        // Nobody else says when the time of a share is up.
+                        () = tokio::time::sleep(over) => self.show(&mut lock(&self.0.core)),
+                    }
                 }
                 Err(PostError::SignedOut) => return,
                 Err(error) => {
                     tracing::debug!("The chats could not be brought up to date: {error}");
                     self.set_online(false);
                     // Everything has to be looked at again, because nobody knows how far it got.
-                    {
-                        let mut news = lock(&self.0.news);
-                        (news.chats, news.contacts) = (true, true);
-                    }
+                    lock(&self.0.news).everything();
                     failures = (failures + 1).min(6);
                     tokio::time::sleep(Duration::from_millis(250 << failures)).await;
                 }
@@ -249,8 +330,17 @@ impl<P: Post> Messenger<P> {
         }
     }
 
+    /// How long until a share is over. Computers that sleep count differently, so it never waits for long.
+    fn next_end(&self) -> Duration {
+        let now = Timestamp::now();
+        let core = lock(&self.0.core);
+        let ends = core.sharing().filter_map(|sharing| sharing.until);
+        let next = ends.map(|until| until.duration_since(now).unsigned_abs() + Duration::from_millis(5)).min();
+        next.unwrap_or(Duration::MAX).min(Duration::from_secs(60 * 60))
+    }
+
     async fn round(&self) -> Result<(), PostError> {
-        let News { contacts, chats, read } = std::mem::take(&mut *lock(&self.0.news));
+        let News { contacts, chats, read, positions, here, ended } = std::mem::take(&mut *lock(&self.0.news));
         if contacts {
             self.fetch_contacts().await?;
         }
@@ -271,6 +361,23 @@ impl<P: Post> Messenger<P> {
             }
         }
         self.work_off().await?;
+        for (chat, share) in ended {
+            match self.0.post.end_position(chat, share).await {
+                Ok(()) | Err(PostError::NotFound | PostError::Refused(_)) => {}
+                Err(error) => {
+                    lock(&self.0.news).ended.push((chat, share));
+                    return Err(error);
+                }
+            }
+        }
+        // Whoever was let in or left out should not have to wait until this device moves.
+        let is_told = lock(&self.0.core).shared_from_here().eq(lock(&self.0.told).iter());
+        if here || !is_told {
+            self.tell_position().await?;
+        }
+        if positions || chats {
+            self.fetch_positions().await?;
+        }
         if chats || contacts {
             self.read_archive().await?;
             self.tidy().await?;
@@ -499,6 +606,82 @@ impl<P: Post> Messenger<P> {
                 }
             }
         }
+    }
+
+    async fn fetch_positions(&self) -> Result<(), PostError> {
+        if !lock(&self.0.core).sharing().any(|sharing| sharing.can_see) {
+            return Ok(());
+        }
+        let sealed = self.0.post.positions().await?;
+        let mut core = lock(&self.0.core);
+        for sealed in sealed {
+            match core.open_position(&sealed) {
+                Ok(Some(position)) => {
+                    self.0.positions.send_modify(|all| {
+                        all.insert(sealed.share, position);
+                    });
+                }
+                Ok(None) => {}
+                // Such as one with a new key, whose letter is not here yet. It is looked at again when that comes.
+                Err(error) => tracing::debug!("A position does not open: {error}"),
+            }
+        }
+        Ok(())
+    }
+
+    /// Says where this device is to those who may know.
+    async fn tell_position(&self) -> Result<(), PostError> {
+        let Some(position) = *lock(&self.0.here) else { return Ok(()) };
+        let mut shares: Vec<(Uuid, Uuid)> =
+            lock(&self.0.core).shared_from_here().map(|sharing| (sharing.chat, sharing.id)).collect();
+        for _ in 0..TRIES {
+            let mut has_new_keys = false;
+            for (chat, share) in &shares {
+                match lock(&self.0.core).renew_share(*chat, *share) {
+                    Ok(is_new) => has_new_keys |= is_new,
+                    Err(error) => tracing::warn!("A share cannot get a new key: {error}"),
+                }
+            }
+            if has_new_keys {
+                self.work_off().await?;
+            }
+            let mut again = Vec::new();
+            for (chat, share) in shares {
+                let sealed = lock(&self.0.core).seal_position(chat, share, &position);
+                let sealed = match sealed {
+                    Ok(sealed) => sealed,
+                    Err(error) => {
+                        tracing::debug!("There is no position to send to chat {chat}: {error}");
+                        continue;
+                    }
+                };
+                match self.0.post.put_position(chat, share, &sealed).await {
+                    Ok(()) => {
+                        // It may have ended while this was on its way.
+                        let core = lock(&self.0.core);
+                        if core.shared_from_here().any(|sharing| sharing.id == share) {
+                            self.0.positions.send_modify(|all| {
+                                all.insert(share, position);
+                            });
+                        }
+                    }
+                    Err(PostError::NotFound) => {}
+                    Err(PostError::Conflict) => {
+                        self.fetch_chats().await?;
+                        self.catch_up(chat).await?;
+                        again.push((chat, share));
+                    }
+                    Err(PostError::Refused(why)) => tracing::warn!("The hub refused a position: {why}"),
+                    Err(error) => return Err(error),
+                }
+            }
+            if again.is_empty() {
+                break;
+            }
+            shares = again;
+        }
+        *lock(&self.0.told) = lock(&self.0.core).shared_from_here().cloned().collect();
+        Ok(())
     }
 
     async fn tidy(&self) -> Result<(), PostError> {

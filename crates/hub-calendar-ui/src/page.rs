@@ -39,6 +39,7 @@ use crate::{
     tasks::{self, done},
     tint::Tint,
     words,
+    world::Elsewhere,
 };
 
 actions!(calendar, [GoToday, GoBack, GoOn, ShowDay, ShowWeek, ShowMonth, ShowAgenda, NewEvent]);
@@ -114,6 +115,8 @@ pub struct CalendarPage {
     pub small: Date,
     pub hours: ScrollHandle,
     pub sky: Days,
+    /// The places elsewhere whose hours are next to those here.
+    pub elsewhere: Vec<Elsewhere>,
     /// How much room there was for the days when they were last drawn.
     pub room: Rc<Cell<(f32, f32)>>,
     /// What somebody is drawing over the hours.
@@ -241,6 +244,7 @@ impl CalendarPage {
             small: day.first_of_month(),
             hours,
             sky: Days::default(),
+            elsewhere: Vec::new(),
             room: Rc::new(Cell::new((620., 520.))),
             pull: None,
             landing: None,
@@ -259,6 +263,8 @@ impl CalendarPage {
         };
         page.load_calendars(cx);
         page.load(cx);
+        page.load_elsewhere(cx);
+        on_change(cx, &["world_places"], |this, cx| this.load_elsewhere(cx));
         on_change(cx, TOPICS, |this, cx| {
             this.load(cx);
             this.load_calendars(cx);

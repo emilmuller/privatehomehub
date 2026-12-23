@@ -88,6 +88,8 @@ pub struct Laid {
     /// Set if the height was not up to the children in this frame.
     held: bool,
     moving: bool,
+    /// How much of the gap above it there is, see [`Smooth::in_gap`].
+    part: f32,
 }
 
 impl ParentElement for Smooth {
@@ -150,7 +152,7 @@ impl Element for Smooth {
             ..Style::default()
         };
         let layout = window.request_layout(style, [place], cx);
-        (layout, Laid { inside, place, held: held.is_some(), moving })
+        (layout, Laid { inside, place, held: held.is_some(), moving, part })
     }
 
     fn prepaint(
@@ -178,6 +180,10 @@ impl Element for Smooth {
             });
             if starts || laid.moving {
                 TO_COME.set(TO_COME.get() + wanted - bounds.size.height);
+            }
+            // Children can turn out to be nothing, which only shows when they are laid out.
+            if wanted == px(0.) && laid.part == 1. {
+                window.request_animation_frame();
             }
             if starts {
                 window.request_animation_frame();

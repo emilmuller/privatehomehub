@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::{
     account::Account,
     books::{Books, NewLetter, Origin},
-    clock, tools,
+    clock, tools, whereabouts,
 };
 
 const MOST_SCHEDULES: i64 = 100;
@@ -96,7 +96,7 @@ pub async fn create(
     ensure!(count < MOST_SCHEDULES, "There are {count} schedules already. Remove some first");
     let seen = match &new.watches {
         // What is there now is what later looks are compared with. This also shows right away if it does not work.
-        Some(watch) => Some(look(account, watch).await?),
+        Some(watch) => look(account, watch, None).await?,
         None => None,
     };
     let conversation = match conversation {
@@ -175,6 +175,7 @@ fn first(when: &When, watches: bool, time_zone: &str) -> anyhow::Result<Timestam
 
 /// Runs for as long as the hub does. `news` tells about changes in the databases that this account can read.
 pub async fn run(account: Arc<Account>, mut news: Listening) {
+    let mut whereabouts = account.hub.whereabouts.listen();
     loop {
         let wait = match fire_due(&account).await {
             Ok(wait) => wait,
@@ -191,8 +192,13 @@ pub async fn run(account: Arc<Account>, mut news: Listening) {
                 if changed.is_none() {
                     return; // The hub stops.
                 }
-                if let Err(error) = look_at_data(&account).await {
+                if let Err(error) = look_at_data(&account, &["home", "private"]).await {
                     tracing::error!("Looking at what is watched failed: {error:#}");
+                }
+            }
+            Ok(()) = whereabouts.changed() => {
+                if let Err(error) = look_at_data(&account, &["person"]).await {
+                    tracing::error!("Looking at where people are failed: {error:#}");
                 }
             }
         }
@@ -204,17 +210,18 @@ pub async fn run(account: Arc<Account>, mut news: Listening) {
 /// Only those that look every few minutes, because that means as soon as possible. Whoever chose eight in the morning
 /// wants to hear about it at eight. The AI may well change what it watches, so it is never woken up like this twice
 /// within [`SHORTEST_GAP`], but as soon as that is over.
-async fn look_at_data(account: &Account) -> anyhow::Result<()> {
+async fn look_at_data(account: &Account, sorts: &[&str]) -> anyhow::Result<()> {
     let pool = &account.books.pool;
     let watching: Vec<Row> = sqlx::query_as(
-        "select * from schedules where enabled and rule::jsonb ? 'every_minutes' and watches::jsonb ?| array['home', 'private']",
+        "select * from schedules where enabled and rule::jsonb ? 'every_minutes' and watches::jsonb ?| $1",
     )
+    .bind(sorts)
     .fetch_all(pool)
     .await?;
     for row in watching {
         let Some(watch) = &row.watches else { continue };
         // A look that fails is counted and reported when it is due anyway.
-        let Ok(seen) = look(account, &watch.0).await else { continue };
+        let Ok(Some(seen)) = look(account, &watch.0, row.seen.as_deref()).await else { continue };
         if row.seen.as_ref() != Some(&seen) {
             sqlx::query(
                 "update schedules set next_at = least(next_at, greatest(now(), woke_at + make_interval(secs => $2)))
@@ -252,16 +259,23 @@ async fn fire(account: &Arc<Account>, row: Row) -> anyhow::Result<()> {
     let due = row.next_at.map(|at| at.to_jiff());
     let now = Timestamp::now();
     let looked = match &row.watches {
-        Some(watch) => Some(look(account, &watch.0).await),
+        Some(watch) => Some(look(account, &watch.0, row.seen.as_deref()).await),
         None => None,
     };
     let (changed, seen, problem) = match looked {
         None => (true, None, None),
-        Some(Ok(seen)) => (row.seen.as_ref() != Some(&seen), Some(seen), None),
+        Some(Ok(None)) => (false, row.seen.clone(), None),
+        Some(Ok(Some(seen))) => (row.seen.as_ref() != Some(&seen), Some(seen), None),
         Some(Err(error)) => (false, row.seen.clone(), Some(error.to_string())),
     };
+    let person = row.watches.as_ref().and_then(|watch| match &watch.0 {
+        Watch::Person(person) => Some(person),
+        _ => None,
+    });
+    let news = person.zip(seen.as_deref()).map(|(watch, now)| whereabouts::is_news(watch, row.seen.as_deref(), now));
+    let (changed, is_over) = news.unwrap_or((changed, false));
     let zone = clock::zone(&row.time_zone);
-    let next = clock::next(&row.rule.0, &zone, now).unwrap_or_default();
+    let next = clock::next(&row.rule.0, &zone, now).unwrap_or_default().filter(|_| !is_over);
 
     let mut tx = account.books.pool.begin().await?;
     let still_due = sqlx::query(
@@ -292,7 +306,9 @@ async fn fire(account: &Arc<Account>, row: Row) -> anyhow::Result<()> {
             text.push_str(" This was its last time.");
         }
         text.push_str(&format!("\n\n{}", row.instructions));
-        if let (Some(seen), Some(before)) = (&seen, &row.seen) {
+        if let (Some(watch), Some(seen)) = (person, &seen) {
+            text.push_str(&format!("\n\n{}", whereabouts::say(watch, seen)));
+        } else if let (Some(seen), Some(before)) = (&seen, &row.seen) {
             text.push_str(&format!(
                 "\n\nWhat it watches has changed.\nBefore:\n{}\n\nNow:\n{}",
                 tools::cut(before, 6000),
@@ -314,13 +330,14 @@ async fn fire(account: &Arc<Account>, row: Row) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// What the watched thing looks like right now.
-async fn look(account: &Account, watch: &Watch) -> anyhow::Result<String> {
+/// What the watched thing looks like right now. `None` if that cannot be known at the moment.
+async fn look(account: &Account, watch: &Watch, before: Option<&str>) -> anyhow::Result<Option<String>> {
     let seen = match watch {
         Watch::WebPage(address) => account.hub.web.text(address).await,
         Watch::Home(query) => tools::look(&account.home, query).await,
         Watch::Private(query) => tools::look(&account.private, query).await,
+        Watch::Person(watch) => return Ok(account.hub.whereabouts.look(account, watch, before).map(str::to_owned)),
     };
     let seen = seen.map_err(|failure| anyhow::anyhow!(failure.0))?;
-    Ok(seen.replace('\0', "").chars().take(200_000).collect())
+    Ok(Some(seen.replace('\0', "").chars().take(200_000).collect()))
 }

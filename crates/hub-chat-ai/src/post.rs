@@ -55,6 +55,18 @@ impl Post for InHouse {
         self.messages.writing(self.me, chat).await.map_err(problem)
     }
 
+    async fn positions(&self) -> Result<Vec<SealedPosition>, PostError> {
+        self.messages.positions(self.me).await.map_err(problem)
+    }
+
+    async fn put_position(&self, chat: Uuid, share: Uuid, position: &NewPosition) -> Result<(), PostError> {
+        self.messages.put_position(self.me, chat, share, position).await.map_err(problem)
+    }
+
+    async fn end_position(&self, chat: Uuid, share: Uuid) -> Result<(), PostError> {
+        self.messages.end_position(self.me, chat, share).await.map_err(problem)
+    }
+
     async fn archive(&self, after: i64) -> Result<ArchivePage, PostError> {
         self.messages.archive(self.me, after).await.map_err(problem)
     }

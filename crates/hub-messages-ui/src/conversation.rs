@@ -1,5 +1,7 @@
 //! One chat, from its beginning to who is writing right now.
 
+mod location;
+
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -29,6 +31,7 @@ use hub_client::{
     messenger::{Attachment, Body, ChatKind, ChatView, Content, Delivery, Message, Quote},
 };
 use hub_elements_ui::{ready, with_figures};
+use hub_map_ui::MapView;
 use hub_ui::{
     ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, colors_of, glass, motion::Rise,
     progress_ring, progress_ring_on,
@@ -40,6 +43,7 @@ use crate::{
     chats::Chats,
     composer::{About, Composer, Sent},
     faces::{ai_face, face, others},
+    how_long::HowLong,
     photo,
     pictures::Pictures,
     rows::{self, QUICK, Row, Said, Writer, first_name, in_short, is_only_emoji, links, rows},
@@ -63,6 +67,10 @@ pub struct Conversation {
     scroller: Entity<MessageScrollerState>,
     /// What the AI said, laid out.
     texts: HashMap<Uuid, Entity<TextViewState>>,
+    /// The small maps with those who share where they are, by the id of the share.
+    maps: HashMap<Uuid, Entity<MapView>>,
+    /// The share that gets another end at the moment.
+    changing: Option<(Uuid, Entity<HowLong>)>,
     /// The number of the last letter that had been seen when the chat was opened.
     new_after: Option<i64>,
     popup: Option<Popup>,
@@ -124,6 +132,8 @@ impl Conversation {
             born: HashMap::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom)),
             texts: HashMap::new(),
+            maps: HashMap::new(),
+            changing: None,
             new_after: None,
             popup: None,
             shining: None,
@@ -162,6 +172,7 @@ impl Conversation {
         let end = new.iter().rev().zip(self.rows.iter().rev()).take(rest).take_while(|(a, b)| a == b).count();
         let (old_end, new_end) = (self.rows.len() - end, new.len() - end);
         if start == old_end && start == new_end {
+            self.keep_locations(cx);
             cx.notify();
             return;
         }
@@ -190,6 +201,7 @@ impl Conversation {
                 scroller.splice(start..old_end, new_end - start, cx);
             }
         });
+        self.keep_locations(cx);
         cx.notify();
     }
 
@@ -451,7 +463,10 @@ impl Conversation {
         let tools = self.tools(message, group.clone(), cx);
 
         let note = said.note.clone().map(|note| {
-            let has_failed = matches!(message.body, Body::Text { delivery: Delivery::Failed, .. });
+            let has_failed = matches!(
+                message.body,
+                Body::Text { delivery: Delivery::Failed, .. } | Body::Location { delivery: Delivery::Failed, .. }
+            );
             div()
                 .flex()
                 .gap(px(8.))
@@ -553,6 +568,16 @@ impl Conversation {
         let frame =
             div().id(("bubble", id)).max_w(px(bubble::WIDEST)).min_w_0().on_mouse_down(MouseButton::Right, open);
         let (text, edited, answers, files) = match &message.body {
+            Body::Location { sharing, .. } => {
+                let card = self.location(message, sharing, side, cx);
+                let is_on_its_way = message.number.is_none();
+                return frame
+                    .relative()
+                    .child(bubble::background(side, corners, lit, cx))
+                    .when(is_on_its_way, |this| this.opacity(0.7))
+                    .child(div().relative().text_color(ink).child(card))
+                    .into_any_element();
+            }
             Body::Text { text, edited, answers, files, .. } => (text, *edited, answers, files),
             body => {
                 let words = match body {

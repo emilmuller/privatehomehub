@@ -3,6 +3,8 @@
 use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 
+use crate::Weather;
+
 /// What is known about one place.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Forecast {
@@ -89,6 +91,33 @@ impl WeatherHour {
             + 0.000_852_82 * f * damp * damp
             - 0.000_001_99 * f * f * damp * damp;
         ((felt - 32.0) / 1.8).max(t)
+    }
+}
+
+impl WeatherHour {
+    /// The same for drawing a picture of it.
+    pub fn outside(&self) -> Weather {
+        let falls = match self.sky.strength {
+            Strength::Light => 0.35,
+            Strength::Normal => 0.65,
+            Strength::Heavy => 1.0,
+        };
+        let (rain, snow) = match self.sky.kind {
+            Sky::Rain => (falls, 0.0),
+            Sky::Snow => (0.0, falls),
+            Sky::Sleet => (falls / 2.0, falls / 2.0),
+            _ => (0.0, 0.0),
+        };
+        Weather {
+            temperature: self.temperature,
+            clouds: self.clouds,
+            rain,
+            snow,
+            fog: self.sky.kind == Sky::Fog,
+            thunder: self.sky.thunder,
+            // Weather services do not say. Where it is this warm, none is left.
+            snow_on_ground: (self.temperature > 12.0).then_some(false),
+        }
     }
 }
 
