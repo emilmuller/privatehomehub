@@ -42,6 +42,7 @@ use crate::{
     composer::{About, Composer, Sent},
     faces::{ai_face, face, others},
     how_long::HowLong,
+    places::Places,
     rows::{self, QUICK, Row, Said, Writer, call_in_words, first_name, in_short, is_only_emoji, rows},
     sent::{Files, number, written},
 };
@@ -73,7 +74,7 @@ pub struct Conversation {
     popup: Option<Popup>,
     shining: Option<(Uuid, Instant)>,
     since: Instant,
-    _changes: [Subscription; 3],
+    _changes: [Subscription; 4],
 }
 
 /// Stands for a row, wherever it moves.
@@ -103,8 +104,15 @@ impl Conversation {
     pub fn new(id: Uuid, chats: Entity<Chats>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer = cx.new(|cx| Composer::new(id, chats.clone(), window, cx));
         let files = cx.new(|cx| Files::new(id, cx));
+        let places = Places::of(cx);
         let changes = [
             cx.observe(&chats, |this, _, cx| this.arrange(cx)),
+            cx.observe(&places, |this, _, cx| {
+                if this.has_live_locations() {
+                    this.keep_locations(cx);
+                    cx.notify();
+                }
+            }),
             cx.observe(&files, |_, _, cx| cx.notify()),
             cx.subscribe(&composer, |this, _, Sent, cx| {
                 this.new_after = None;
