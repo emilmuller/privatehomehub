@@ -2,7 +2,7 @@
 //! are.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -10,7 +10,8 @@ use std::{
 
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
-use hub_app::{About, Account, Nudge, follow, keep, nudge, online, set_badge, shown_in, take_back};
+use hub_app::{About, Account, Nudge, follow, keep, nudge, nudge_all, online, set_badge, shown_in, take_back};
+use hub_chat_ui::Assistant;
 use hub_client::{
     Chats as Client, Error, Session,
     messenger::{
@@ -39,6 +40,10 @@ pub struct Chats {
     online_since: Option<Instant>,
     /// The newest message in each chat that somebody was told about in the corner of the screen.
     told: HashMap<Uuid, i64>,
+    /// Whether the chats are here as they were the last time.
+    knows: bool,
+    /// Chats with something in them that came in while this computer was off or had no connection.
+    missed: HashSet<Uuid>,
     trouble: Option<SharedString>,
 }
 
@@ -55,6 +60,8 @@ impl Chats {
 
     fn new(cx: &mut Context<Self>) -> Self {
         let session = Account::session(cx);
+        let assistant = Assistant::listening(cx);
+        cx.observe(&assistant, |this, _, cx| this.count(cx)).detach();
         let opened = online(cx, open(session.clone()));
         cx.spawn(async move |this, cx| {
             let client = match opened.await {
@@ -84,6 +91,8 @@ impl Chats {
             writing: HashMap::new(),
             online_since: None,
             told: HashMap::new(),
+            knows: false,
+            missed: HashSet::new(),
             trouble: None,
         }
     }
@@ -91,13 +100,14 @@ impl Chats {
     fn hear(&mut self, news: News, cx: &mut Context<Self>) {
         match news {
             News::View(view) => {
-                set_badge(MESSAGES.id, view.unread(), cx);
                 match view.online {
                     true => drop(self.online_since.get_or_insert_with(Instant::now)),
                     false => self.online_since = None,
                 }
                 view.chats.iter().for_each(|chat| self.tell_about(chat, cx));
                 self.view = view;
+                self.knows = true;
+                self.count(cx);
             }
             News::Writing(writing) => {
                 self.writing = writing;
@@ -115,6 +125,12 @@ impl Chats {
         cx.notify();
     }
 
+    /// The assistant is one of the chats, also in how much is new.
+    fn count(&self, cx: &mut Context<Self>) {
+        let assistant = Assistant::listening(cx).read(cx).unread();
+        set_badge(MESSAGES.id, self.view.unread() + assistant, cx);
+    }
+
     /// Says what is new while the app is behind other windows or there is no time to look.
     fn tell_about(&mut self, chat: &Arc<ChatView>, cx: &mut Context<Self>) {
         let id = format!("chat-{}", chat.id);
@@ -125,31 +141,44 @@ impl Chats {
             }
             return;
         }
-        let is_said =
-            |message: &&Message| !message.is_mine && !matches!(message.body, Body::Event(_) | Body::TakenBack);
-        let Some(last) = chat.messages.iter().rfind(is_said) else { return };
+        let Some(last) = newest(chat) else { return };
         let Some(number) = last.number.filter(|number| self.told.get(&chat.id).is_none_or(|told| told < number)) else {
             return;
         };
         self.told.insert(chat.id, number);
         let is_news = self.online_since.is_some_and(|since| since.elapsed() > CATCH_UP);
         // Whoever looks at the app sees it there.
-        if !is_news || number <= chat.read || sees(chat.id, cx) {
+        if number <= chat.read || sees(chat.id, cx) {
             return;
         }
-        let who = first_name(&last.name);
-        let title = if others(chat).count() > 1 { format!("{who} · {}", chat.title) } else { last.name.clone() };
-        let words = SharedString::from(in_short(last));
-        let chat = chat.id;
-        let nudge_it = Nudge {
-            id: id.into(),
-            about: About::Messages,
-            title: title.into(),
-            words,
-            open: Rc::new(move |cx| page::show_chat(chat, cx)),
-            or: None,
-        };
-        cx.defer(move |cx| nudge(nudge_it, cx));
+        if is_news {
+            let news = in_the_corner(chat, last);
+            return cx.defer(move |cx| nudge(news, cx));
+        }
+        // What was on this computer already is nothing that anybody missed.
+        if !self.knows {
+            return;
+        }
+        if self.missed.is_empty() {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(CATCH_UP).await;
+                this.update(cx, |this, cx| this.tell_missed(cx))
+            })
+            .detach();
+        }
+        self.missed.insert(chat.id);
+    }
+
+    /// Somebody who has no window of the app open does not see the numbers either, so they are told once, about all of it
+    /// together.
+    fn tell_missed(&mut self, cx: &mut Context<Self>) {
+        let missed = std::mem::take(&mut self.missed);
+        if !cx.windows().is_empty() {
+            return;
+        }
+        let chats = self.view.chats.iter().filter(|chat| missed.contains(&chat.id) && chat.unread > 0);
+        let news: Vec<_> = chats.filter_map(|chat| Some(in_the_corner(chat, newest(chat)?))).collect();
+        cx.defer(move |cx| nudge_all(news, cx));
     }
 
     // Looking
@@ -234,6 +263,26 @@ fn sees(chat: Uuid, cx: &App) -> bool {
     // Only the main windows have the strip with the numbers.
     let Some(shown) = shown_in(window.window_id(), cx) else { return true };
     shown == MESSAGES.id || shown == page::window_of(chat)
+}
+
+/// The last thing that somebody else said.
+fn newest(chat: &ChatView) -> Option<&Message> {
+    let is_said = |message: &&Message| !message.is_mine && !matches!(message.body, Body::Event(_) | Body::TakenBack);
+    chat.messages.iter().rfind(is_said)
+}
+
+fn in_the_corner(chat: &ChatView, last: &Message) -> Nudge {
+    let who = first_name(&last.name);
+    let title = if others(chat).count() > 1 { format!("{who} · {}", chat.title) } else { last.name.clone() };
+    let id = chat.id;
+    Nudge {
+        id: format!("chat-{id}").into(),
+        about: About::Messages,
+        title: title.into(),
+        words: in_short(last).into(),
+        open: Rc::new(move |cx| page::show_chat(id, cx)),
+        or: None,
+    }
 }
 
 async fn open(session: Session) -> Result<Client, Error> {

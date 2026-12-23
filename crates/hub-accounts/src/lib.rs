@@ -53,7 +53,14 @@ enum Login {
 impl Account {
     pub fn new(user: Uuid, service: &str, username: &str, password: &str) -> Self {
         let login = Login::Password { password: password.into() };
-        Self { id: Uuid::now_v7(), user, service: service.into(), username: username.into(), login, uses: BTreeMap::new() }
+        Self {
+            id: Uuid::now_v7(),
+            user,
+            service: service.into(),
+            username: username.into(),
+            login,
+            uses: BTreeMap::new(),
+        }
     }
 
     /// What proves to the service who asks.

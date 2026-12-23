@@ -6,12 +6,19 @@ use gpui_kit::base::motion::transition;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, Role,
-    SharedString, Subscription, Task, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, Role,
+    SharedString, Stateful, Subscription, Task, Window, div, px,
 };
 use hub_app::{Hit, Sign, Thing, go_to_and, keep_in, now_showing, own_window, show};
-use hub_chat_ui::motion::{quick, smooth};
-use hub_client::messenger::{Body, ChatView, MemberRole};
+use hub_chat_ui::{
+    ASSISTANT, Assistant, Back, ComeForward,
+    days::short_time,
+    motion::{quick, smooth},
+};
+use hub_client::{
+    messenger::{Body, ChatView, MemberRole},
+    protocol::ai::ConversationState,
+};
 use hub_ui::{
     ActiveStyle, Button, Edge, Field, Icon, Light, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge,
     motion::Rise, open_menu, page_width, progress_ring, screen, side, side_title, side_width,
@@ -24,9 +31,9 @@ use crate::{
     chats::Chats,
     conversation::Conversation,
     details::{self, details},
-    faces::{face, others},
+    faces::{ai_face, face, others},
     glance::last_words,
-    rows::{first_name, in_short, short_time},
+    rows::{first_name, in_short},
     start::NewChat,
 };
 
@@ -41,13 +48,17 @@ pub struct Messages {
     known: HashMap<Uuid, Entity<Conversation>>,
     /// The one this window is for. It shows nothing else then.
     only: Option<Uuid>,
+    /// The chat with the assistant, first in the list.
+    assistant: Option<Entity<Assistant>>,
+    /// Whether it is the open one.
+    is_with_assistant: bool,
     search: Entity<InputState>,
     shows_details: bool,
     /// There is only room for the list, so chats open in windows next to it.
     is_narrow: bool,
     /// Counts what was opened, so that each one moves into view.
     visit: usize,
-    _changes: [Subscription; 2],
+    _changes: Vec<Subscription>,
 }
 
 impl Messages {
@@ -59,13 +70,27 @@ impl Messages {
     fn new(only: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let chats = Chats::of(cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
-        let changes =
-            [cx.observe(&chats, |_, _, cx| cx.notify()), cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify())];
+        let mut changes = vec![
+            cx.observe(&chats, |_, _, cx| cx.notify()),
+            cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
+        ];
+        let assistant = only.is_none().then(|| Assistant::of(window, cx));
+        if let Some(assistant) = &assistant {
+            changes.push(cx.observe(assistant, |_, _, cx| cx.notify()));
+            changes.push(cx.subscribe(assistant, |this, _, _: &ComeForward, cx| {
+                if !std::mem::replace(&mut this.is_with_assistant, true) {
+                    this.visit += 1;
+                }
+                cx.notify();
+            }));
+        }
         let mut this = Self {
             chats,
             open: None,
             known: HashMap::new(),
             only,
+            assistant,
+            is_with_assistant: false,
             search,
             shows_details: false,
             is_narrow: page_width(window, cx) < NARROW,
@@ -108,11 +133,23 @@ impl Messages {
             }
         };
         conversation.read(cx).composer.clone().update(cx, |composer, cx| composer.focus(window, cx));
-        if !is_open {
+        if !is_open || self.is_with_assistant {
             self.visit += 1;
         }
+        self.is_with_assistant = false;
         self.open = Some(conversation);
         cx.notify();
+    }
+
+    fn show_assistant(&mut self, topic: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(assistant) = &self.assistant else { return };
+        assistant.update(cx, |assistant, cx| {
+            match topic {
+                Some(topic) => assistant.show(topic, cx),
+                None => assistant.show_all(cx),
+            }
+            assistant.write(window, cx);
+        });
     }
 
     pub fn start(&mut self, with: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
@@ -130,8 +167,10 @@ impl Messages {
         let words = self.search.read(cx).value().trim().to_lowercase();
         let view = self.chats.read(cx).view().clone();
         let now = ZonedDateTime::now();
-        let selected = self.open.as_ref().filter(|_| !self.is_narrow).map(|open| open.read(cx).id);
+        let selected = self.open.as_ref().filter(|_| !self.is_narrow && !self.is_with_assistant);
+        let selected = selected.map(|open| open.read(cx).id);
         let mut lines: Vec<AnyElement> = Vec::new();
+        lines.extend(self.assistant_line(&words, &now, cx));
         for chat in &view.chats {
             let found = (!words.is_empty()).then(|| find(chat, &words));
             if matches!(found, Some(None)) {
@@ -188,11 +227,7 @@ impl Messages {
         now: &ZonedDateTime,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
         let id = chat.id;
-        let is_selected = selected == Some(id);
-        let is_new = chat.unread > 0;
         let writers = self.chats.read(cx).writers(chat);
         let words = match (writers.as_slice(), found) {
             (_, Some(found)) => found,
@@ -200,23 +235,16 @@ impl Messages {
             ([_, ..], _) => "Several are writing…".into(),
             _ => last_words(chat).unwrap_or_else(|| "Say hello".into()),
         };
-        let is_lively = !writers.is_empty();
-        div()
-            .id(ElementId::Uuid(id))
-            .role(Role::Tab)
-            .aria_label(chat.title.clone())
-            .aria_selected(is_selected)
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(10.))
-            .h(px(54.))
-            .px(px(9.))
-            .rounded(style.metrics.control_radius)
-            .map(|this| match is_selected {
-                true => this.bg(c.selected),
-                false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
-            })
+        let entry = Entry {
+            title: chat.title.clone().into(),
+            words: words.into(),
+            at: Some(chat.at),
+            unread: chat.unread,
+            is_lively: !writers.is_empty(),
+            is_selected: selected == Some(id),
+        };
+        entry
+            .draw(ElementId::Uuid(id), face(chat, px(36.), cx), now, cx)
             .when(chat.gone, |this| this.opacity(0.55))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
                 2 => open_apart(id, cx),
@@ -237,59 +265,42 @@ impl Messages {
                     open_menu(event.position, options, pick, window, cx);
                 }),
             )
-            .child(face(chat, px(36.), cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_body(&style)
-                                    .font_weight(if is_new { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                                    .child(chat.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_caption(&style)
-                                    .text_size(px(11.))
-                                    .text_color(if is_new { c.waiting_text } else { c.text_tertiary })
-                                    .child(short_time(chat.at, now)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .h(px(18.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_caption(&style)
-                                    .text_color(match (is_lively, is_new) {
-                                        (true, _) => c.accent_text,
-                                        (_, true) => c.text,
-                                        _ => c.text_secondary,
-                                    })
-                                    .child(words),
-                            )
-                            .when(is_new, |this| this.child(badge(chat.unread, &style))),
-                    ),
-            )
             .into_any_element()
+    }
+
+    /// The assistant is somebody to write to like the others, and always the first. While somebody searches it is there
+    /// when one of its topics has the words in its name.
+    fn assistant_line(&self, words: &str, now: &ZonedDateTime, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let assistant = self.assistant.as_ref()?.read(cx);
+        let found = match words.is_empty() {
+            true => None,
+            false => Some(assistant.topic_called(words).or_else(|| {
+                let is_it = ASSISTANT.name.to_lowercase().contains(words);
+                is_it.then(|| (None, assistant.last_words(cx).map(|(words, _)| words).unwrap_or_default()))
+            })?),
+        };
+        let topic = found.as_ref().and_then(|(topic, _)| *topic);
+        let last = assistant.last_words(cx);
+        let busy = assistant.at_hand().map(|topic| topic.state == ConversationState::Working);
+        let words: SharedString = match (found, busy, &last) {
+            (Some((_, found)), ..) => found,
+            (_, Some(true), _) => "Is working on it…".into(),
+            (_, Some(false), _) => "Has a question for you".into(),
+            (_, _, Some((words, _))) => words.clone(),
+            _ => "Ask me anything".into(),
+        };
+        let entry = Entry {
+            title: ASSISTANT.name.into(),
+            words,
+            at: last.map(|(_, at)| at),
+            unread: assistant.unread(),
+            is_lively: busy.is_some(),
+            is_selected: self.is_with_assistant && !self.is_narrow,
+        };
+        let line = entry
+            .draw("assistant".into(), ai_face(0, px(36.), busy == Some(true)), now, cx)
+            .on_click(cx.listener(move |this, _, window, cx| this.show_assistant(topic, window, cx)));
+        Some(line.into_any_element())
     }
 
     fn header(&self, chat: &ChatView, cx: &mut Context<Self>) -> Toolbar {
@@ -299,7 +310,7 @@ impl Messages {
         let words = match (names.len(), chat.gone) {
             (_, true) => "You are not in it any more".to_owned(),
             (2.., _) => names.join(", "),
-            _ => "Only for the two of you".to_owned(),
+            _ => "Sealed. Only the two of you can read it".to_owned(),
         };
         let has_ai = chat.has_ai();
         let ai = has_ai.then(|| {
@@ -326,8 +337,11 @@ impl Messages {
                 .child(Light::new("header-light", px(11.)))
                 .child(div().text_caption(&style).text_color(c.text).child("The AI is here"))
         });
-        let words =
-            if has_ai && names.len() < 2 && !chat.gone { "The two of you and the AI".to_owned() } else { words };
+        let words = if has_ai && names.len() < 2 && !chat.gone {
+            "Sealed. The two of you and the AI can read it".to_owned()
+        } else {
+            words
+        };
         let id = chat.id;
         let about = if self.shows_details { "Hide the details" } else { "About this chat" };
         let mut toolbar =
@@ -408,7 +422,7 @@ impl Messages {
                     .text_body(&style)
                     .text_size(px(15.))
                     .text_color(style.colors.text_secondary)
-                    .child("What you write is only for them."),
+                    .child("What you write to somebody is sealed. Only they can read it, not even the hub."),
             )
             .child(div().relative().mt(px(26.)).flex().flex_wrap().justify_center().gap(px(10.)).children(people))
             .child(
@@ -419,6 +433,78 @@ impl Messages {
                 ),
             )
             .into_any_element()
+    }
+}
+
+/// One chat in the list.
+struct Entry {
+    title: SharedString,
+    /// What was said last, or what goes on.
+    words: SharedString,
+    at: Option<jiff::Timestamp>,
+    unread: usize,
+    is_lively: bool,
+    is_selected: bool,
+}
+
+impl Entry {
+    fn draw(self, id: ElementId, face: AnyElement, now: &ZonedDateTime, cx: &App) -> Stateful<Div> {
+        let style = cx.style();
+        let c = &style.colors;
+        let is_new = self.unread > 0;
+        let time = self.at.map(|at| {
+            div()
+                .flex_none()
+                .text_caption(&style)
+                .text_size(px(11.))
+                .text_color(if is_new { c.waiting_text } else { c.text_tertiary })
+                .child(short_time(at, now))
+        });
+        let title = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_body(&style)
+            .font_weight(if is_new { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+            .child(self.title.clone());
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_caption(&style)
+            .text_color(match (self.is_lively, is_new) {
+                (true, _) => c.accent_text,
+                (_, true) => c.text,
+                _ => c.text_secondary,
+            })
+            .child(self.words);
+        let number = is_new.then(|| badge(self.unread, &style));
+        div()
+            .id(id)
+            .role(Role::Tab)
+            .aria_label(self.title)
+            .aria_selected(self.is_selected)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(10.))
+            .h(px(54.))
+            .px(px(9.))
+            .rounded(style.metrics.control_radius)
+            .map(|this| match self.is_selected {
+                true => this.bg(c.selected),
+                false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
+            })
+            .child(face)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().flex().items_center().gap(px(8.)).child(title).children(time))
+                    .child(div().flex().items_center().gap(px(8.)).h(px(18.)).child(words).children(number)),
+            )
     }
 }
 
@@ -558,8 +644,26 @@ impl Render for Messages {
         let shows = self.shows_details && chat.is_some();
         let width = transition("details", if shows { details::WIDTH } else { 0. }, smooth(), window, cx);
         let strength = transition("details-strength", if shows { 1.0_f32 } else { 0. }, quick(), window, cx);
-        let shows_list = self.only.is_none() && !view.chats.is_empty();
+        let shows_list = self.only.is_none();
         self.is_narrow = page_width(window, cx) < NARROW;
+        if let Some(assistant) = &self.assistant {
+            let this = cx.weak_entity();
+            let back: Back = Rc::new(move |_, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.is_with_assistant = false;
+                    cx.notify();
+                });
+            });
+            let (is_in_front, is_narrow) = (self.is_with_assistant, self.is_narrow);
+            assistant.update(cx, |assistant, _| {
+                assistant.stand(is_in_front, !is_narrow, Some(back).filter(|_| is_narrow));
+            });
+            if self.is_with_assistant {
+                let chat = div().flex_1().min_w_0().h_full().child(assistant.clone()).rise(("visit", self.visit), 0);
+                let list = (!is_narrow).then(|| self.list(window, cx));
+                return div().size_full().flex().children(list).child(chat);
+            }
+        }
         if self.is_narrow && shows_list {
             return div().size_full().child(self.list(window, cx));
         }

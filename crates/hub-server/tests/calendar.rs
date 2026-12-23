@@ -11,6 +11,7 @@ use axum::{
     routing::get,
 };
 use common::{TestHub, family, owner, refusal};
+use hub_client::protocol::Location;
 use hub_client::{
     Error, Session,
     protocol::{
@@ -562,4 +563,24 @@ async fn chores_are_in_a_calendar_of_their_own() {
     // It is only offered once.
     emil.delete_calendar(chores.id).await.unwrap();
     assert!(emil.calendars().await.unwrap().iter().all(|calendar| calendar.details.name != "Chores"));
+}
+
+#[tokio::test]
+async fn each_person_has_places_elsewhere() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let jaipur = Location {
+        address: "Jaipur, Rajasthan, India".into(),
+        latitude: 26.9155,
+        longitude: 75.819,
+        country: Some("IN".into()),
+    };
+    emil.add_world_place(&jaipur).await.unwrap();
+    emil.add_world_place(&jaipur).await.unwrap();
+    let known = emil.world_places().await.unwrap();
+    let [place] = &known[..] else { panic!("{known:?}") };
+    assert_eq!((place.name.as_str(), place.time_zone.as_str()), ("Jaipur", "Asia/Kolkata"));
+    assert!(anna.world_places().await.unwrap().is_empty(), "nobody else sees them");
+    emil.remove_world_place(place.id).await.unwrap();
+    assert!(emil.world_places().await.unwrap().is_empty());
 }

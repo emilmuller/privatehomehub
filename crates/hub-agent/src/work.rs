@@ -446,7 +446,7 @@ impl Thread {
             return Ok(Next::Again);
         }
         if is_chat && run.origin() == Origin::Person && !account.is_watched() && !answer.is_empty() {
-            account.notify(Some(talk.shown.id), &talk.shown.title, &tools::first_words(&answer, 240), false).await?;
+            account.point_to(talk.shown.id, &talk.shown.title, &tools::first_words(&answer, 240), false).await?;
         }
         let answers = self.path().iter().filter(|entry| matches!(entry.body, Body::Person { .. })).count();
         if is_chat && answers == 1 {
@@ -467,7 +467,11 @@ impl Thread {
         let matters = matters && self.account.chat().is_none();
         if matters && !self.account.is_watched() {
             let title = format!("Problem with “{}”", talk.shown.title);
-            self.account.notify(Some(talk.shown.id), &title, problem, false).await?;
+            match talk.shown.kind {
+                ConversationKind::Chat => self.account.point_to(talk.shown.id, &title, problem, false).await?,
+                // Nobody looks at the work itself.
+                _ => self.account.notify(Some(talk.shown.id), &title, problem, false).await?,
+            }
         }
         Ok(Next::Again)
     }
@@ -634,7 +638,7 @@ impl Thread {
         }
         if let Some(question) = question.filter(|_| !account.is_watched() || talk.shown.kind != ConversationKind::Chat)
         {
-            account.notify(Some(talk.shown.id), "I need an answer from you", question, true).await?;
+            account.point_to(talk.shown.id, "I need an answer from you", question, true).await?;
         }
         Ok(())
     }

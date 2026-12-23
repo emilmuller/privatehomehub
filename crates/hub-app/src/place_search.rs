@@ -23,6 +23,7 @@ pub struct PlaceSearch {
     found: Option<Vec<Location>>,
     searching: Option<Task<()>>,
     trouble: Option<SharedString>,
+    bare: bool,
 }
 
 /// Another place was picked, or the field was made empty.
@@ -56,7 +57,13 @@ impl PlaceSearch {
             _ => {}
         })
         .detach();
-        Self { label: label.into(), words, chosen, found: None, searching: None, trouble: None }
+        Self { label: label.into(), words, chosen, found: None, searching: None, trouble: None, bare: false }
+    }
+
+    /// Without a label, and empty again once a place was picked: a way to go somewhere, and not something to fill in.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
     }
 
     fn search(&mut self, pause: Duration, cx: &mut Context<Self>) {
@@ -96,9 +103,10 @@ impl PlaceSearch {
     }
 
     fn choose(&mut self, location: Location, window: &mut Window, cx: &mut Context<Self>) {
-        self.words.update(cx, |words, cx| words.set_value(location.address.clone(), window, cx));
+        let shown = if self.bare { String::new() } else { location.address.clone() };
+        self.words.update(cx, |words, cx| words.set_value(shown, window, cx));
         (self.found, self.searching) = (None, None);
-        self.chosen = Some(location.clone());
+        self.chosen = (!self.bare).then(|| location.clone());
         cx.emit(PlacePicked(Some(location)));
         cx.notify();
     }
@@ -146,6 +154,8 @@ impl PlaceSearch {
 
 impl Render for PlaceSearch {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let field = Field::new(&self.words, self.label.clone()).icon(Icon::Search);
+        let field = if self.bare { field.bare() } else { field };
         let below = if self.searching.is_some() {
             let ring = progress_ring("searching", px(24.), cx);
             Some(div().flex().justify_center().py(px(14.)).child(ring).into_any_element())
@@ -156,7 +166,7 @@ impl Render for PlaceSearch {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(Field::new(&self.words, self.label.clone()).icon(Icon::Search))
+            .child(field)
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, words)))
             .children(below)
     }
