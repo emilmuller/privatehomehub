@@ -8,7 +8,7 @@ use hub_client::protocol::calendar::*;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{TOPICS, layout, next, open::open_event_from_afar, words};
+use crate::{TOPICS, layout, open::open_event_from_afar, words};
 
 /// How far ahead to look. The longest reminder people can choose is a week.
 const DAYS: i32 = 30;
@@ -196,12 +196,17 @@ impl Reminders {
 
 /// Such as `In 20 minutes · 14:15 · Swimming hall`.
 fn say(occurrence: &Occurrence, now: Timestamp, zone: &TimeZone) -> String {
-    let when = next::when(occurrence, now, zone);
-    let mut parts = vec![words::capital(&when)];
-    let time = hub_ui::region().time(zone.to_datetime(occurrence.starts_at).time());
-    if !layout::is_bar(occurrence) && when.starts_with("in ") {
-        parts.push(time);
-    }
+    // The day and the hour, because "in 5 minutes" is wrong as soon as somebody reads it later.
+    let starts = zone.to_datetime(occurrence.starts_at);
+    let day = match (starts.date() - zone.to_datetime(now).date()).get_days() {
+        ..=0 => "Today".to_owned(),
+        1 => "Tomorrow".to_owned(),
+        2..7 => starts.strftime("%A").to_string(),
+        _ => starts.strftime("%A %-d %B").to_string(),
+    };
+    let is_whole_day = layout::is_bar(occurrence);
+    let when = if is_whole_day { day } else { format!("{day} at {}", hub_ui::region().time(starts.time())) };
+    let mut parts = vec![when];
     if !occurrence.location.is_empty() {
         parts.push(occurrence.location.clone());
     }
@@ -211,6 +216,7 @@ fn say(occurrence: &Occurrence, now: Timestamp, zone: &TimeZone) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::next;
 
     #[test]
     fn reminds_once_and_only_of_what_matters() {
@@ -238,6 +244,6 @@ mod tests {
         let mut dentist = next::tests::event("2026-12-22T09:20:00Z", "2026-12-22T10:00:00Z");
         dentist.location = "Main Street 1".into();
         let words = say(&dentist, "2026-12-22T09:00:00Z".parse().unwrap(), &zone);
-        assert!(words.starts_with("In 20 minutes · 10:20") && words.ends_with(" · Main Street 1"), "{words}");
+        assert!(words.starts_with("Today at 10:20") && words.ends_with(" · Main Street 1"), "{words}");
     }
 }
