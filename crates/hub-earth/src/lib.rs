@@ -53,14 +53,20 @@ struct View {
 }
 
 impl Earth {
-    /// With the colours that the season has at that moment. Computers without a graphics card have none of this.
-    pub fn new(moment: Timestamp) -> Result<Self> {
-        let gpu = Gpu::find()?;
+    /// With the colours that the season has at that moment. A computer can have several graphics cards, and the one that
+    /// draws the window is awake anyway, so say what it is called if you know. Without any, there is no earth.
+    pub fn new(moment: Timestamp, card: Option<&str>) -> Result<Self> {
+        let gpu = Gpu::find(card)?;
         let shader = gpu.shader(include_str!("earth.wgsl"));
         let ball = gpu.painter(&shader, "corner", "picture", None);
         let stars = gpu.painter(&shader, "star", "speck", Some(heaven::STARS));
         let pictures = Pictures::of(moment, &gpu)?;
         Ok(Self { gpu, ball, stars, pictures, canvas: None })
+    }
+
+    /// Whether a graphics card draws it. The processor can as well, but needs all of its strength for it.
+    pub fn is_light_work(&self) -> bool {
+        self.gpu.is_real
     }
 
     pub fn draw(&mut self, shot: &Shot) -> Result<Picture> {
