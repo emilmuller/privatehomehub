@@ -5,19 +5,22 @@
 <meta name="color-scheme" content="light dark">
 <title>This app cannot be connected</title>
 <style nonce="{{nonce}}">
-  @font-face { font-family: Onest; src: url(/oauth/fonts/text); }
-  @font-face { font-family: Fraunces; src: url(/oauth/fonts/title); }
-  :root { --text: #1d2440; --card: #ffffffa6; --edge: #ffffffc7; --sky: linear-gradient(#83b2e6, #b9d7f2 52%, #f0e4d6); }
+  /* Like the app: the font and the greys of the system. */
+  :root {
+    --text: #1b1b1b; --quiet: #5f5f5f; --page: #f3f3f3; --card: #fff; --edge: #0000001a;
+  }
   @media (prefers-color-scheme: dark) {
-    :root { --text: #f4f1ea; --card: #2a316066; --edge: #ffffff17; --sky: linear-gradient(#070b20, #121a3c 55%, #2b2a4c); }
+    :root {
+      --text: #fff; --quiet: #c8c8c8; --page: #202020; --card: #2b2b2b; --edge: #ffffff1a;
+    }
   }
   * { box-sizing: border-box; }
   body {
-    min-height: 100vh; margin: 0; padding: 24px; display: grid; place-items: center; color: var(--text);
-    font: 16px/1.5 Onest, system-ui, sans-serif; background: var(--sky) fixed;
+    min-height: 100vh; margin: 0; padding: 24px; display: grid; place-items: center;
+    font: 15px/1.5 system-ui, sans-serif; color: var(--text); background: var(--page);
   }
-  main { max-width: 456px; padding: 32px; border: 1px solid var(--edge); border-radius: 24px; background: var(--card); }
-  h1 { font: 30px/1.16 Fraunces, serif; margin: 0 0 10px; text-wrap: balance; }
+  main { max-width: 456px; padding: 32px; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); }
+  h1 { font: 600 28px/1.25 system-ui, sans-serif; margin: 0 0 10px; text-wrap: balance; }
   p { margin: 0; }
 </style>
 <main>
