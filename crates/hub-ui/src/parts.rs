@@ -2,8 +2,9 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, FontWeight, Hsla,
-    MouseButton, Pixels, Point, Role, SharedString, SpringAnimation, Transformation, Window, div, percentage, px, svg, transparent_black,
+    Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, FontWeight, Hsla, MouseButton,
+    Pixels, Point, Role, SharedString, SpringAnimation, Transformation, Window, div, percentage, px, svg,
+    transparent_black,
 };
 
 use crate::{
@@ -458,9 +459,9 @@ impl RenderOnce for RailItem {
                     .font_weight(if self.selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                     .child(self.label),
             )
-            .children((self.badge > 0).then(|| {
-                div().absolute().top(px(3.)).right(px(9.)).child(badge(self.badge, &style))
-            }))
+            .children(
+                (self.badge > 0).then(|| div().absolute().top(px(3.)).right(px(9.)).child(badge(self.badge, &style))),
+            )
             .children(focus.ring(radius, &style))
             .warm(&id, lit, move |this, light| {
                 this.text_color(blend(cold, warm, light)).bg(blend(transparent_black(), over, light))

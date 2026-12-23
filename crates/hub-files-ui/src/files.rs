@@ -32,13 +32,12 @@ use crate::{
     viewer::{Viewer, ViewerEvent},
 };
 
-pub const FILES: Section =
-    Section::new("files", "Files", Icon::Folder, |window, cx| {
-        let page = keep_in(window, cx, FilesPage::new);
-        window.focus(&page.read(cx).focus.clone(), cx);
-        page.into()
-    })
-    .finds(find_everywhere);
+pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window, cx| {
+    let page = keep_in(window, cx, FilesPage::new);
+    window.focus(&page.read(cx).focus.clone(), cx);
+    page.into()
+})
+.finds(find_everywhere);
 
 const EDGE: f32 = 16.;
 const GAP: f32 = 8.;
@@ -623,7 +622,8 @@ impl FilesPage {
     /// How much there is, and how much of it is chosen.
     fn status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let files = self.shown.ready().map_or(&[][..], |shown| &shown.files);
-        let size = |files: &mut dyn Iterator<Item = &File>| words::size(files.map(|file| file.size).sum::<u64>() as i64);
+        let size =
+            |files: &mut dyn Iterator<Item = &File>| words::size(files.map(|file| file.size).sum::<u64>() as i64);
         let chosen = (!self.chosen.is_empty()).then(|| {
             let bytes = size(&mut files.iter().filter(|file| self.chosen.contains(&file.id)));
             format!("{} chosen, {bytes}", self.chosen.len())
@@ -632,11 +632,7 @@ impl FilesPage {
             Showing::Trash => Some("Things stay here for 30 days. Until then you can put them back."),
             _ => None,
         };
-        status_bar(cx)
-            .child(things(files.len() as u64))
-            .children(chosen)
-            .child(div().flex_1())
-            .children(words)
+        status_bar(cx).child(things(files.len() as u64)).children(chosen).child(div().flex_1()).children(words)
     }
 
     /// Where we are, as a way back. Things can be dropped on every step of it.
@@ -832,9 +828,9 @@ impl FilesPage {
         let trash = self.showing == Showing::Trash;
         let chosen = self.chosen.contains(&id);
         let (for_click, for_menu, glow) = (file.clone(), file.clone(), c.clone());
-        let picture = as_photo(file).filter(|_| file.has_preview).map(|it| {
-            div().relative().size(px(20.)).child(photo(&it, false, px(3.), 1., &self.pictures, window, cx))
-        });
+        let picture = as_photo(file)
+            .filter(|_| file.has_preview)
+            .map(|it| div().relative().size(px(20.)).child(photo(&it, false, px(3.), 1., &self.pictures, window, cx)));
         let icon = match file.kind {
             FileKind::Folder => Icon::Folder,
             FileKind::Photo => Icon::Photos,
@@ -1108,7 +1104,13 @@ fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
                 FileKind::Video => (Icon::Video, words::ago(file.taken_at).to_string()),
                 FileKind::File => (Icon::File, words::size(file.size as i64).to_string()),
             };
-            Hit { icon, color: None, title: file.name.clone().into(), note: what.into(), open: Rc::new(move |_, cx| show(&file, cx)) }
+            Hit {
+                icon,
+                color: None,
+                title: file.name.clone().into(),
+                note: what.into(),
+                open: Rc::new(move |_, cx| show(&file, cx)),
+            }
         });
         hits.collect()
     })
@@ -1302,13 +1304,9 @@ impl Render for FilesPage {
             .children(self.trouble.clone().map(|words| {
                 div().px(px(EDGE)).pt(px(12.)).child(Notice::new(Tone::Critical, "That did not work").text(words))
             }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .opacity(arrived)
-                    .child(div().size_full().pt(px(if self.as_list { 0. } else { 12. } + 10. * (1. - arrived))).child(content)),
-            )
+            .child(div().flex_1().min_h_0().opacity(arrived).child(
+                div().size_full().pt(px(if self.as_list { 0. } else { 12. } + 10. * (1. - arrived))).child(content),
+            ))
             .child(self.status(cx))
             .children(self.actions(window, cx))
             .child(self.uploads.clone())
@@ -1319,10 +1317,6 @@ impl Render for FilesPage {
         };
         let room = page_width(window, cx) - px(side_width("file-places-list", 208., cx));
         let screen = screen(self.toolbar(room, cx), page, cx);
-        div()
-            .size_full()
-            .flex()
-            .child(self.places(window, cx))
-            .child(div().flex_1().min_w_0().h_full().child(screen))
+        div().size_full().flex().child(self.places(window, cx)).child(div().flex_1().min_w_0().h_full().child(screen))
     }
 }

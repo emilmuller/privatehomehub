@@ -12,9 +12,9 @@ use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::time_field::{HourCycle, TimePrecision};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, Entity, Font, FontWeight, Global, Hsla,
-    Pixels, Point, Role, SharedString, SpringAnimation, StyleRefinement, TextRun, Toggled, Window, WindowId, anchored, deferred,
-    div, px, transparent_black,
+    Anchor, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, Entity, Font, FontWeight, Global,
+    Hsla, Pixels, Point, Role, SharedString, SpringAnimation, StyleRefinement, TextRun, Toggled, Window, WindowId,
+    anchored, deferred, div, px, transparent_black,
 };
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -331,9 +331,12 @@ fn menu_row(
                 .child(option.text.clone())
                 .children(option.note.clone().map(|note| div().text_caption(style).child(note))),
         )
-        .children(option.keys.clone().map(|keys| {
-            div().flex_none().pl(px(18.)).text_caption(style).text_color(c.text_tertiary).child(keys)
-        }))
+        .children(
+            option
+                .keys
+                .clone()
+                .map(|keys| div().flex_none().pl(px(18.)).text_caption(style).text_color(c.text_tertiary).child(keys)),
+        )
         .when(selected, |this| this.child(Icon::Check.size(px(14.)).text_color(c.accent_text)))
 }
 

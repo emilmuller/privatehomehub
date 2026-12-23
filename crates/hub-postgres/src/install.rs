@@ -36,7 +36,11 @@ pub(crate) async fn ensure_installed(root: &Path) -> anyhow::Result<PathBuf> {
     let name = format!("embedded-postgres-binaries-{}", build.platform);
     let url = format!("https://repo1.maven.org/maven2/io/zonky/test/postgres/{name}/{VERSION}/{name}-{VERSION}.jar");
     tracing::info!("Downloading PostgreSQL {VERSION}. This happens only once.");
-    let archive = reqwest::get(&url)
+    // Maven Central refuses programs that do not say what they are.
+    let client = reqwest::Client::builder().user_agent("PrivateHomeHub").build()?;
+    let archive = client
+        .get(&url)
+        .send()
         .await
         .and_then(|reply| reply.error_for_status())
         .with_context(|| format!("PostgreSQL could not be downloaded from {url}"))?

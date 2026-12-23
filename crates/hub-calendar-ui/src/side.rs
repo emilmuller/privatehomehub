@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, SharedString, Window, div, px, transparent_black};
 use hub_client::protocol::calendar::{Audience, Calendar, CalendarContent};
-use hub_ui::{ActiveStyle, Button, Icon, Edge, StyledText, region, side, side_title};
+use hub_ui::{ActiveStyle, Button, Edge, Icon, StyledText, region, side, side_title};
 use jiff::{ToSpan, civil::Date};
 
 use crate::{

@@ -5,9 +5,9 @@ use std::{sync::Arc, time::Duration};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent, MouseButton,
-    Pixels, Point, Role, ScrollEvent, SharedString, Window, anchored, black, deferred, div, hsla, linear_color_stop,
-    linear_gradient, point, px, size, transparent_black, white,
+    AnyElement, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent,
+    MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Window, anchored, black, deferred, div, hsla,
+    linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
 use hub_app::{Account, Loaded, OwnWindow, failure, on_change, online, open_window, words};
 use hub_client::{
@@ -22,8 +22,8 @@ use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 use crate::{
-    files::as_photo,
     cover::{between, filling, follow, photo},
+    files::as_photo,
     motion::{Glide, Rise, mix, spring},
     pick,
     pictures::{Pictures, open_file},

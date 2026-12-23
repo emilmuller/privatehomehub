@@ -35,13 +35,12 @@ pub use button::{Button, Kind, Link};
 pub use choose::{
     Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, switch,
 };
-pub use dialog::{
-    Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog,
-};
+pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
 pub use field::Field;
 pub use frame::{
-    drag_area,
-    Edge, KnownSides, Toolbar, page_width, rail, screen, set_rail, side, side_width, side_widths, status_bar, side_heading, side_item, side_title};
+    Edge, KnownSides, Toolbar, drag_area, page_width, rail, screen, set_rail, side, side_heading, side_item,
+    side_title, side_width, side_widths, status_bar,
+};
 pub use glass::{FLOATING_SHADOW, floating_glass, glass};
 pub use house::{Backdrop, Place, Sky, Weather};
 pub use icon::{Assets, Icon, logo};

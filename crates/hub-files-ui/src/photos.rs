@@ -9,7 +9,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton,
-    MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Task, Window, div, point, px, size, white,
+    MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Task, Window, div, point, px, size,
+    white,
 };
 use hub_app::{Account, Loaded, Section, failure, keep_in, on_change, online};
 use hub_client::{
@@ -35,14 +36,13 @@ use crate::{
     wall::{GAP, Wall, What},
 };
 
-pub const PHOTOS: Section =
-    Section::new("photos", "Photos", Icon::Photos, |window, cx| {
-        let page = keep_in(window, cx, Photos::new);
-        window.focus(&page.read(cx).focus.clone(), cx);
-        page.into()
-    })
-    .glance(|_, cx| cx.new(crate::glance::Newest::new).into())
-    .reopens(viewer::reopen);
+pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |window, cx| {
+    let page = keep_in(window, cx, Photos::new);
+    window.focus(&page.read(cx).focus.clone(), cx);
+    page.into()
+})
+.glance(|_, cx| cx.new(crate::glance::Newest::new).into())
+.reopens(viewer::reopen);
 
 const EDGE: f32 = 16.;
 /// Room for the years on the right.
@@ -562,24 +562,19 @@ impl Photos {
             let item = side_item(album.id, icon, album.name.clone(), count, is_exactly(&to), cx).pl(px(24.));
             items.push(at(is_exactly(&to), to, item, cx));
         }
-        let content = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(side_title("Photos", div(), window, cx))
-            .child(
-                div()
-                    .id("photo-places")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .gap(px(1.))
-                    .px(px(8.))
-                    .pb(px(12.))
-                    .children(items),
-            );
+        let content = div().size_full().flex().flex_col().child(side_title("Photos", div(), window, cx)).child(
+            div()
+                .id("photo-places")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .gap(px(1.))
+                .px(px(8.))
+                .pb(px(12.))
+                .children(items),
+        );
         side("photo-places-list", Edge::Left, 208., content, cx)
     }
 
@@ -599,9 +594,12 @@ impl Photos {
             let zoom = |id, icon, name, by| {
                 Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.resize_rows(by, cx)))
             };
-            toolbar = toolbar
-                .right(zoom("smaller", Icon::Named("zoom-out"), "Smaller", -1))
-                .right(zoom("larger", Icon::Named("zoom-in"), "Larger", 1));
+            toolbar = toolbar.right(zoom("smaller", Icon::Named("zoom-out"), "Smaller", -1)).right(zoom(
+                "larger",
+                Icon::Named("zoom-in"),
+                "Larger",
+                1,
+            ));
         }
         let width = (room - px(560.)).clamp(px(120.), px(260.));
         let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
@@ -1352,10 +1350,6 @@ impl Render for Photos {
         let page = drop_zone(page, self.uploads.clone(), None, true, cx);
         let room = page_width(window, cx) - px(side_width("photo-places-list", 208., cx));
         let screen = screen(self.toolbar(room, cx), page, cx);
-        div()
-            .size_full()
-            .flex()
-            .child(self.places(window, cx))
-            .child(div().flex_1().min_w_0().h_full().child(screen))
+        div().size_full().flex().child(self.places(window, cx)).child(div().flex_1().min_w_0().h_full().child(screen))
     }
 }

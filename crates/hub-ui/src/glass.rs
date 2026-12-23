@@ -1,7 +1,10 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, BorderStyle, Bounds, BoxShadow, Corners, Hsla, Pixels, Point, canvas, px, quad};
 
-use crate::{ActiveStyle, Style, house::{Frosted, Glazed}};
+use crate::{
+    ActiveStyle, Style,
+    house::{Frosted, Glazed},
+};
 
 /// A sheet of glass, as large as what it is put in. That has to be `relative`, with the glass as its first child.
 ///

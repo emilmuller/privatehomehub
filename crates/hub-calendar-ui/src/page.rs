@@ -13,8 +13,8 @@ use gpui_kit::{
 use hub_app::{Account, Hit, failure, go_to_and, keep_in, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Notice, Picked, Segmented, Tone, Toolbar, open_menu, page_width, passing, region, screen,
-    side_width, status_bar,
+    ActiveStyle, Button, Icon, Notice, Picked, Segmented, Tone, Toolbar, open_menu, page_width, passing, region,
+    screen, side_width, status_bar,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -466,10 +466,8 @@ impl CalendarPage {
 
     /// What can be done with an event without opening it.
     pub fn event_menu(&self, occurrence: &Occurrence, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let mut options = vec![
-            Picked::from("Open").icon(Icon::Calendar),
-            Picked::from("Show this day").icon(Icon::Clock),
-        ];
+        let mut options =
+            vec![Picked::from("Open").icon(Icon::Calendar), Picked::from("Show this day").icon(Icon::Clock)];
         if self.is_editable(occurrence) {
             options.push(Picked::from("Delete").icon(Icon::Delete).divided());
         }
@@ -648,11 +646,12 @@ impl CalendarPage {
         let arrow = |id, icon, name, by| {
             Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.step(by, cx)))
         };
-        let panel = Button::icon_only("panel", Icon::Panel, if shows_panel { "Hide the calendars" } else { "Calendars" })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.panel = Some(!shows_panel);
-                cx.notify();
-            }));
+        let panel =
+            Button::icon_only("panel", Icon::Panel, if shows_panel { "Hide the calendars" } else { "Calendars" })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.panel = Some(!shows_panel);
+                    cx.notify();
+                }));
         let new = cx.listener(|this, _, window, cx| this.new_event_now(window, cx));
         let new = if room > px(980.) {
             Button::new("new", "New event").icon(Icon::Add).primary().on_click(new)
@@ -743,9 +742,8 @@ impl Render for CalendarPage {
                 }
                 Some(Wanted::New) => cx.defer_in(window, |this, window, cx| this.new_event_now(window, cx)),
                 Some(Wanted::Event(id, day)) => {
-                    let is_it = |other: &&Occurrence| {
-                        other.event == Some(id) && layout::days(other, &self.zone).0 == day
-                    };
+                    let is_it =
+                        |other: &&Occurrence| other.event == Some(id) && layout::days(other, &self.zone).0 == day;
                     match self.occurrences.iter().find(is_it).cloned() {
                         Some(found) => cx.defer_in(window, move |this, window, cx| this.open(&found, window, cx)),
                         // That day is still on its way.
@@ -778,26 +776,26 @@ impl Render for CalendarPage {
             .size_full()
             .children(trouble)
             .child(
-                        div()
-                            .id("calendar-grid")
-                            .track_focus(&self.focus)
-                            .key_context(KEYS)
-                            .on_action(cx.listener(|this, _: &GoToday, _, cx| this.go(this.today, cx)))
-                            .on_action(cx.listener(|this, _: &GoBack, _, cx| this.step(-1, cx)))
-                            .on_action(cx.listener(|this, _: &GoOn, _, cx| this.step(1, cx)))
-                            .on_action(cx.listener(|this, _: &ShowDay, _, cx| this.show(View::Day, cx)))
-                            .on_action(cx.listener(|this, _: &ShowWeek, _, cx| this.show(View::Week, cx)))
-                            .on_action(cx.listener(|this, _: &ShowMonth, _, cx| this.show(View::Month, cx)))
-                            .on_action(cx.listener(|this, _: &ShowAgenda, _, cx| this.show(View::Agenda, cx)))
-                            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
-                            .on_action(cx.listener(|this, _: &NewEvent, window, cx| this.new_event_now(window, cx)))
-                            .flex_1()
-                            .min_h_0()
-                            .relative()
-                            .overflow_hidden()
-                            .child(self.measure(cx))
-                            .child(slide_in(("view", count), from, content))
-                            .children(undo),
+                div()
+                    .id("calendar-grid")
+                    .track_focus(&self.focus)
+                    .key_context(KEYS)
+                    .on_action(cx.listener(|this, _: &GoToday, _, cx| this.go(this.today, cx)))
+                    .on_action(cx.listener(|this, _: &GoBack, _, cx| this.step(-1, cx)))
+                    .on_action(cx.listener(|this, _: &GoOn, _, cx| this.step(1, cx)))
+                    .on_action(cx.listener(|this, _: &ShowDay, _, cx| this.show(View::Day, cx)))
+                    .on_action(cx.listener(|this, _: &ShowWeek, _, cx| this.show(View::Week, cx)))
+                    .on_action(cx.listener(|this, _: &ShowMonth, _, cx| this.show(View::Month, cx)))
+                    .on_action(cx.listener(|this, _: &ShowAgenda, _, cx| this.show(View::Agenda, cx)))
+                    .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
+                    .on_action(cx.listener(|this, _: &NewEvent, window, cx| this.new_event_now(window, cx)))
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .overflow_hidden()
+                    .child(self.measure(cx))
+                    .child(slide_in(("view", count), from, content))
+                    .children(undo),
             )
             .child(self.status(cx));
         let screen = screen(self.toolbar(shows_panel, room, cx), body, cx);

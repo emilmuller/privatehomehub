@@ -3,13 +3,13 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, ElementId, Entity, Focusable, FontWeight, Role,
-    SharedString, Subscription, Toggled, Window, div, px,
+    Anchor, AnyElement, App, Context, ElementId, Entity, Focusable, FontWeight, Role, SharedString, Subscription,
+    Toggled, Window, div, px,
 };
 use hub_client::protocol::chats::Contact;
 use hub_ui::{
-    ActiveStyle, Asked, Avatar, Button, Field, Icon, Kind, Light, StyledText, close_dialog, dialog_buttons, dialog_content,
-    flyout, open_dialog, switch,
+    ActiveStyle, Asked, Avatar, Button, Field, Icon, Kind, Light, StyledText, close_dialog, dialog_buttons,
+    dialog_content, flyout, open_dialog, switch,
 };
 use uuid::Uuid;
 
@@ -63,7 +63,16 @@ impl NewChat {
             ];
             // A different one each time makes groups easy to tell apart.
             let emoji = EMBLEMS[Uuid::now_v7().as_bytes()[15] as usize % EMBLEMS.len()].into();
-            Self { chats, chosen, name, emoji, picker, with_ai: true, started: Some(Box::new(started)), _changes: changes }
+            Self {
+                chats,
+                chosen,
+                name,
+                emoji,
+                picker,
+                with_ai: true,
+                started: Some(Box::new(started)),
+                _changes: changes,
+            }
         };
         open_dialog("New chat", px(480.), |window, cx| cx.new(|cx| make(window, cx)), window, cx);
     }

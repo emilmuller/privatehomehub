@@ -138,7 +138,11 @@ impl Render for RestorePoints {
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
         let text = "The hub makes one every day. If the AI ever messes something up, go back to how it was.";
-        page("restore-points", "Restore points", text, div()
+        page(
+            "restore-points",
+            "Restore points",
+            text,
+            div()
                 .flex()
                 .flex_col()
                 .gap(px(16.))
@@ -163,6 +167,8 @@ impl Render for RestorePoints {
                             ),
                     ),
                 )
-                .child(list), cx)
+                .child(list),
+            cx,
+        )
     }
 }

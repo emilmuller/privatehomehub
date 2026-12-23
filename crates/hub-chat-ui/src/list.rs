@@ -6,8 +6,8 @@ use gpui_kit::base::motion::transition;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FontWeight, HighlightStyle, MouseButton, MouseDownEvent, Pixels, Point, SharedString,
-    Subscription, Task, Window, div, px,
+    AnyElement, App, Context, Entity, FontWeight, HighlightStyle, MouseButton, MouseDownEvent, Pixels, Point,
+    SharedString, Subscription, Task, Window, div, px,
 };
 use hub_app::{Account, Hit, Loaded, failure, go_to_and, online, own_window, show_window};
 use hub_client::protocol::ai::{Conversation, ConversationChange, ConversationKind, ConversationState, Found};
@@ -80,7 +80,13 @@ impl Assistant {
             .child(self.behind(cx));
         // It keeps its width while it moves away, so that no word jumps to another line.
         let list = div().w(px(whole)).h_full().child(side("conversations-list", Edge::Left, LIST_WIDTH, content, cx));
-        div().flex_none().w(px(whole * shown)).h_full().when(shown < 1., |this| this.overflow_hidden()).child(list).into_any_element()
+        div()
+            .flex_none()
+            .w(px(whole * shown))
+            .h_full()
+            .when(shown < 1., |this| this.overflow_hidden())
+            .child(list)
+            .into_any_element()
     }
 
     fn find_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Field {
@@ -498,7 +504,8 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         })
     };
     let listening = Assistant::listening(cx);
-    let hit = |name: &str, note: SharedString, open| Hit { icon: Icon::Sparkle, color: None, title: title(name), note, open };
+    let hit =
+        |name: &str, note: SharedString, open| Hit { icon: Icon::Sparkle, color: None, title: title(name), note, open };
     let mut hits: Vec<Hit> = Vec::new();
     let mut known = Vec::new();
     for conversation in listening.read(cx).named(&words).take(4) {

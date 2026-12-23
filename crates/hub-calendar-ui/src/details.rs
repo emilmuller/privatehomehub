@@ -38,14 +38,7 @@ impl Details {
         Self::show(occurrence, true, true, known, window, cx);
     }
 
-    fn show(
-        occurrence: Occurrence,
-        editable: bool,
-        deleting: bool,
-        known: Known,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    fn show(occurrence: Occurrence, editable: bool, deleting: bool, known: Known, window: &mut Window, cx: &mut App) {
         let title = occurrence.title.clone();
         let make = move |cx: &mut Context<Self>| {
             if editable && let Some(id) = occurrence.event {

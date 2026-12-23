@@ -4,14 +4,14 @@ use gpui_kit::{Action, AnyWindowHandle, App, KeyBinding, Window, actions};
 use hub_app::{Account, save_windows, shown_in};
 use serde::Deserialize;
 
-use crate::{desk, search, shell::{Place, places}};
+use crate::{
+    desk, search,
+    shell::{Place, places},
+};
 
 actions!(
     app,
-    [
-        NewMainWindow, Search, OpenSettings, CloseWindow, OpenApart, GoBack, GoForward, Create, FullScreen, Quit,
-        ShowApp
-    ]
+    [NewMainWindow, Search, OpenSettings, CloseWindow, OpenApart, GoBack, GoForward, Create, FullScreen, Quit, ShowApp]
 );
 
 /// Goes to the place with this number in the strip.
@@ -19,10 +19,24 @@ actions!(
 #[action(namespace = app, no_json)]
 pub struct Go(pub usize);
 
+/// With the key that shortcuts begin with: Command on a Mac and Ctrl elsewhere.
+macro_rules! main_key {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
+    };
+}
+
 /// The keys for the places in the strip, from the top.
 const PLACES: [&str; 9] = [
-    "secondary-1", "secondary-2", "secondary-3", "secondary-4", "secondary-5", "secondary-6", "secondary-7",
-    "secondary-8", "secondary-9",
+    main_key!("1"),
+    main_key!("2"),
+    main_key!("3"),
+    main_key!("4"),
+    main_key!("5"),
+    main_key!("6"),
+    main_key!("7"),
+    main_key!("8"),
+    main_key!("9"),
 ];
 
 /// How this system writes a shortcut.
@@ -36,16 +50,16 @@ pub fn keys(windows: &'static str) -> String {
 
 pub fn init(cx: &mut App) {
     let mut bindings = vec![
-        KeyBinding::new("secondary-shift-n", NewMainWindow, None),
-        KeyBinding::new("secondary-k", Search, None),
-        KeyBinding::new("secondary-,", OpenSettings, None),
-        KeyBinding::new("secondary-w", CloseWindow, None),
-        KeyBinding::new("secondary-shift-o", OpenApart, None),
+        KeyBinding::new(main_key!("shift-n"), NewMainWindow, None),
+        KeyBinding::new(main_key!("k"), Search, None),
+        KeyBinding::new(main_key!(","), OpenSettings, None),
+        KeyBinding::new(main_key!("w"), CloseWindow, None),
+        KeyBinding::new(main_key!("shift-o"), OpenApart, None),
         KeyBinding::new("alt-left", GoBack, None),
         KeyBinding::new("alt-right", GoForward, None),
-        KeyBinding::new("secondary-n", Create, None),
+        KeyBinding::new(main_key!("n"), Create, None),
         KeyBinding::new("f11", FullScreen, None),
-        KeyBinding::new("secondary-q", Quit, None),
+        KeyBinding::new(main_key!("q"), Quit, None),
     ];
     bindings.extend(PLACES.iter().zip(1..).map(|(keys, number)| KeyBinding::new(keys, Go(number), None)));
     cx.bind_keys(bindings);

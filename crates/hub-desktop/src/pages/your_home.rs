@@ -7,8 +7,7 @@ use hub_client::{
     protocol::{Role, StartByItself, clean_name},
 };
 use hub_ui::{
-    ActiveStyle, Appearance, Button, Card, Field, Icon, Notice, Segmented, StyledText, Tone, page, row,
-    switch,
+    ActiveStyle, Appearance, Button, Card, Field, Icon, Notice, Segmented, StyledText, Tone, page, row, switch,
 };
 
 use crate::{locate, look};
@@ -208,13 +207,19 @@ impl YourHome {
 impl Render for YourHome {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        page("your-home", "Your home", "What it is called, where it is, and how the app looks.", div()
+        page(
+            "your-home",
+            "Your home",
+            "What it is called, where it is, and how the app looks.",
+            div()
                 .flex()
                 .flex_col()
                 .gap(px(16.))
                 .text_body(&style)
                 .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
                 .child(self.home(cx))
-                .child(self.look(cx)), cx)
+                .child(self.look(cx)),
+            cx,
+        )
     }
 }

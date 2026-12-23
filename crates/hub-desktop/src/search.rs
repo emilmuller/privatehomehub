@@ -17,11 +17,7 @@ use hub_ui::{
     remove_system_shadow,
 };
 
-use crate::{
-    commands::keys,
-    desk,
-    shell::SECTIONS,
-};
+use crate::{commands::keys, desk, shell::SECTIONS};
 
 actions!(finder, [Up, Down, Take, Leave]);
 
@@ -293,11 +289,18 @@ fn known(cx: &mut App) -> Vec<Hit> {
     let mine = || SECTIONS.iter().filter(|section| section.is_for_me(cx));
     let mut known = Vec::new();
     for (index, section) in mine().filter(|section| !section.setting).enumerate() {
-        let note = if index < 9 { [
-            "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9",
-        ][index] } else { "" };
+        let note = if index < 9 {
+            ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9"][index]
+        } else {
+            ""
+        };
         let id = section.id;
-        known.push(hit(section.icon, section.name.into(), keys(note).into(), Rc::new(move |_, cx| hub_app::go_to(id, cx))));
+        known.push(hit(
+            section.icon,
+            section.name.into(),
+            keys(note).into(),
+            Rc::new(move |_, cx| hub_app::go_to(id, cx)),
+        ));
     }
     for section in mine() {
         if let Some(create) = section.create {

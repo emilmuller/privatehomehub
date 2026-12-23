@@ -5,8 +5,8 @@ use std::{collections::HashMap, path::PathBuf};
 use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient,
-    px,
+    Anchor, AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, linear_color_stop,
+    linear_gradient, px,
 };
 use hub_app::{Account, Loaded, OwnWindow, failure, follow, keep, keep_in, online, open_window};
 use hub_client::protocol::{
@@ -468,7 +468,10 @@ impl Render for Assistant {
             Loaded::Ready(_) => {}
             other => {
                 let waiting = other.show(cx, |_| div().into_any_element());
-                return page.flex_col().child(Toolbar::new(ASSISTANT.name).bare()).child(div().p(px(40.)).child(waiting));
+                return page
+                    .flex_col()
+                    .child(Toolbar::new(ASSISTANT.name).bare())
+                    .child(div().p(px(40.)).child(waiting));
             }
         }
         if let Some(setup) = &self.setup {

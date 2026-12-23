@@ -2,7 +2,9 @@ use std::rc::Rc;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div, px, relative};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div, px, relative,
+};
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
 use hub_ui::{ActiveStyle, StyledText, region};
 use jiff::civil::Date;
@@ -66,12 +68,7 @@ pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
                 .min_h_0()
                 .overflow_hidden()
                 .relative()
-                .children(
-                    weeks
-                        .iter()
-                        .map(|start| week(page, *start, &items, lanes, &tints, cx))
-                        .collect::<Vec<_>>(),
-                ),
+                .children(weeks.iter().map(|start| week(page, *start, &items, lanes, &tints, cx)).collect::<Vec<_>>()),
         )
         .into_any_element()
 }
@@ -105,18 +102,17 @@ fn week(
     let bars = layout::bars(items.iter().enumerate().map(|(i, item)| (i, item.first, item.last)), start, 7);
     let (shown, more) = fit(bars, lanes);
 
-    let mut row =
-        div().relative().flex().flex_1().min_h_0().border_t_1().border_color(c.divider).child(
-            div()
-                .flex_none()
-                .w(px(WEEK_NUMBERS))
-                .pt(px(9.))
-                .text_center()
-                .text_caption(&style)
-                .text_size(px(10.5))
-                .text_color(c.text_tertiary)
-                .child(words::week_number(words::days_after(start, 3)).to_string()),
-        );
+    let mut row = div().relative().flex().flex_1().min_h_0().border_t_1().border_color(c.divider).child(
+        div()
+            .flex_none()
+            .w(px(WEEK_NUMBERS))
+            .pt(px(9.))
+            .text_center()
+            .text_caption(&style)
+            .text_size(px(10.5))
+            .text_color(c.text_tertiary)
+            .child(words::week_number(words::days_after(start, 3)).to_string()),
+    );
     for column in 0..7 {
         row = row.child(day_cell(page, words::days_after(start, column), cx));
     }

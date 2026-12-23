@@ -251,14 +251,7 @@ pub fn dialog_buttons(
     let (main, other) = (main.into_any_element(), other.into_any_element());
     let main_first = cx.style().platform == Platform::Windows;
     let pair = if main_first { [main, other] } else { [other, main] };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .pt(px(8.))
-        .children(aside)
-        .child(div().flex_1())
-        .children(pair)
+    div().flex().items_center().gap(px(8.)).pt(px(8.)).children(aside).child(div().flex_1()).children(pair)
 }
 
 /// Asks before something that others notice or that cannot be undone.

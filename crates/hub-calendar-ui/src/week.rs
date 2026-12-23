@@ -1,5 +1,8 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div, px, relative};
+use gpui_kit::{
+    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div, px,
+    relative,
+};
 use hub_client::protocol::calendar::{EventStatus, Occurrence, When};
 use hub_ui::{ActiveStyle, StyledText, region};
 use jiff::{

@@ -13,8 +13,8 @@ use hub_client::{
     protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog,
-    dialog_buttons, dialog_content, glass, motion::Rise, open_dialog, page, progress_ring, row,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
+    dialog_content, glass, motion::Rise, open_dialog, page, progress_ring, row,
 };
 use uuid::Uuid;
 
@@ -90,12 +90,24 @@ impl BackupsPage {
     }
 
     fn choose_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        open_dialog("A copy on another disk", px(540.), move |window, cx| cx.new(|cx| DiskForm::new(Purpose::Copy, window, cx)), window, cx);
+        open_dialog(
+            "A copy on another disk",
+            px(540.),
+            move |window, cx| cx.new(|cx| DiskForm::new(Purpose::Copy, window, cx)),
+            window,
+            cx,
+        );
     }
 
     fn choose_service(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.overview.ready().map_or(0, |overview| overview.bytes);
-        open_dialog("A copy somewhere else", px(600.), move |_, cx| cx.new(|cx| ServiceForm::new(Purpose::Copy, now, cx)), window, cx);
+        open_dialog(
+            "A copy somewhere else",
+            px(600.),
+            move |_, cx| cx.new(|cx| ServiceForm::new(Purpose::Copy, now, cx)),
+            window,
+            cx,
+        );
     }
 
     fn choose_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -554,11 +566,14 @@ impl Render for BackupsPage {
                     }),
                 )))
         });
-        page("backups", "Storage", purpose, div()
+        page(
+            "backups",
+            "Storage",
+            purpose,
+            div()
                 .flex()
                 .flex_col()
                 .gap(px(20.))
-                
                 .children(
                     self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)),
                 )
@@ -566,7 +581,9 @@ impl Render for BackupsPage {
                 .children(frozen)
                 .child(self.stations(&overview, cx))
                 .children(self.places(&overview, cx))
-                .child(self.recovery_key(cx)), cx)
+                .child(self.recovery_key(cx)),
+            cx,
+        )
     }
 }
 
@@ -665,13 +682,25 @@ impl Render for HomeForm {
         let now = self.now;
         let disk = choice(1, Icon::Disk, "On another disk", "A larger one, or a drive in your network").on_click(
             cx.listener(|_, _, window, cx| {
-                open_dialog("Your files on another disk", px(540.), move |window, cx| cx.new(|cx| DiskForm::new(Purpose::Home, window, cx)), window, cx);
+                open_dialog(
+                    "Your files on another disk",
+                    px(540.),
+                    move |window, cx| cx.new(|cx| DiskForm::new(Purpose::Home, window, cx)),
+                    window,
+                    cx,
+                );
                 close_dialog(window, cx);
             }),
         );
         let service = choice(2, Icon::Cloud, "With a service", "Never full, but you pay for it every month").on_click(
             cx.listener(move |_, _, window, cx| {
-                open_dialog("Your files with a service", px(600.), move |_, cx| cx.new(|cx| ServiceForm::new(Purpose::Home, now, cx)), window, cx);
+                open_dialog(
+                    "Your files with a service",
+                    px(600.),
+                    move |_, cx| cx.new(|cx| ServiceForm::new(Purpose::Home, now, cx)),
+                    window,
+                    cx,
+                );
                 close_dialog(window, cx);
             }),
         );

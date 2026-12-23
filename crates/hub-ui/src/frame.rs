@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, CursorStyle, Div, DragMoveEvent, ElementId, Empty, FontWeight, Global, MouseButton, Pixels, Role,
-    SharedString, Stateful, Window, WindowControlArea, WindowId, div, px,
+    AnyElement, App, Context, CursorStyle, Div, DragMoveEvent, ElementId, Empty, FontWeight, Global, MouseButton,
+    Pixels, Role, SharedString, Stateful, Window, WindowControlArea, WindowId, div, px,
 };
 
 use crate::{ActiveStyle, Icon, Platform, StyledText, window::window_buttons};
@@ -133,7 +133,12 @@ impl RenderOnce for Toolbar {
                                     .child(self.title),
                             )
                             .children(self.detail.map(|detail| {
-                                div().min_w_0().truncate().text_caption(&style).text_color(c.text_tertiary).child(detail)
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_caption(&style)
+                                    .text_color(c.text_tertiary)
+                                    .child(detail)
                             })),
                     )
                     .children(tools(self.left))

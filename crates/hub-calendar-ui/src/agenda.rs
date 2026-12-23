@@ -112,15 +112,7 @@ fn draw_day(
                         .child(distance),
                 ),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .border_t_1()
-                .border_color(c.divider)
-                .py(px(4.))
-                .children(rows),
-        )
+        .child(div().flex_1().min_w_0().border_t_1().border_color(c.divider).py(px(4.)).children(rows))
         .into_any_element()
 }
 

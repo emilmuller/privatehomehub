@@ -193,7 +193,8 @@ impl Render for Backdrop {
         let scene = img(pictures.scene.clone()).size_full();
         let falling = falling::falling(&sky, window.is_window_active());
         let veils = veils(&style);
-        let frosted = cx.try_global::<Frosted>().and_then(|all| all.0.get(&self.window)).map(|frosted| frosted.picture.clone());
+        let frosted =
+            cx.try_global::<Frosted>().and_then(|all| all.0.get(&self.window)).map(|frosted| frosted.picture.clone());
 
         let focus = SpringAnimation::new(FOCUS).to(if self.clear { 0.0_f32 } else { 1.0 });
         let window = div().absolute().inset_0().overflow_hidden().with_spring("focus", focus, move |this, t| {

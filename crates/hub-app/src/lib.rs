@@ -33,7 +33,8 @@ pub use news::{HubIs, on_any_change, on_change};
 pub use nudge::{Nudge, nudge, nudges, take_back};
 pub use online::{Online, follow, online};
 pub use section::{
-    Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called, set_badge,
+    Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
+    set_badge,
 };
 pub use windows::{
     APP_ID, OwnWindow, close_own_windows, frame, open_window, own_window, remember_window, save_windows, show_window,

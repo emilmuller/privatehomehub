@@ -2,7 +2,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, FontWeight, Hsla, MouseButton, Pixels, Role, SharedString, Size, TitlebarOptions, Window,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, div, point, px, rgb,
-
 };
 
 use crate::{ActiveStyle, Platform, Style, StyledText};
@@ -54,7 +53,12 @@ pub fn let_others_come_to_front() {
 }
 
 /// How every window of the app opens: with room for our own title bar.
-pub fn app_window_options(title: SharedString, app_id: &str, bounds: WindowBounds, least: Size<Pixels>) -> WindowOptions {
+pub fn app_window_options(
+    title: SharedString,
+    app_id: &str,
+    bounds: WindowBounds,
+    least: Size<Pixels>,
+) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(bounds),
         window_min_size: Some(least),
@@ -194,29 +198,39 @@ fn controls(controls: &[Control], style: &Style, window: &Window) -> impl IntoEl
     let fluent = style.platform == Platform::Windows;
     let active = window.is_window_active();
     // Above the area that moves the window, which would answer for them otherwise.
-    div().relative().occlude().flex().flex_none().h_full().when(!fluent, |this| this.items_center().gap(px(10.)).pr(px(12.))).children(
-        controls.iter().map(|&control| {
-            let button = div()
-                .id(control.name())
-                .role(Role::Button)
-                .aria_label(control.name())
-                .flex()
-                .items_center()
-                .justify_center()
-                .window_control_area(control.area())
-                // On Windows the system acts on the area above, and shows its snap layouts for it.
-                .when(!cfg!(target_os = "windows"), |this| {
-                    this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(move |_, window, _| control.act(window))
-                });
-            let color = if active { style.colors.text } else { style.colors.text_tertiary };
-            if fluent {
-                fluent_button(button, control, color, style)
-            } else {
-                round_button(button, control, color, style)
-            }
-        }).collect::<Vec<_>>(),
-    )
+    div()
+        .relative()
+        .occlude()
+        .flex()
+        .flex_none()
+        .h_full()
+        .when(!fluent, |this| this.items_center().gap(px(10.)).pr(px(12.)))
+        .children(
+            controls
+                .iter()
+                .map(|&control| {
+                    let button = div()
+                        .id(control.name())
+                        .role(Role::Button)
+                        .aria_label(control.name())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .window_control_area(control.area())
+                        // On Windows the system acts on the area above, and shows its snap layouts for it.
+                        .when(!cfg!(target_os = "windows"), |this| {
+                            this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(move |_, window, _| control.act(window))
+                        });
+                    let color = if active { style.colors.text } else { style.colors.text_tertiary };
+                    if fluent {
+                        fluent_button(button, control, color, style)
+                    } else {
+                        round_button(button, control, color, style)
+                    }
+                })
+                .collect::<Vec<_>>(),
+        )
 }
 
 /// As tall as the title bar, right up in the corner, and a close button that turns red.

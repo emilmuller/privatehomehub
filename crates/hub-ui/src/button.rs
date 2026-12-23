@@ -222,7 +222,8 @@ fn surface(button: Stateful<Div>, kind: Kind, disabled: bool, light: f32, c: &Co
                 ))
                 .border_color(none)
                 .shadow(vec![
-                    BoxShadow::new(px(0.), px(1.), c.accent.opacity(0.25 + 0.2 * light)).blur_radius(px(3. + 4. * light)),
+                    BoxShadow::new(px(0.), px(1.), c.accent.opacity(0.25 + 0.2 * light))
+                        .blur_radius(px(3. + 4. * light)),
                     BoxShadow::new(px(0.), px(1.), white().opacity(0.55)).inset(),
                 ])
         }

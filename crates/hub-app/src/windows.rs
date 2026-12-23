@@ -91,10 +91,7 @@ pub(crate) fn init(cx: &mut App) {
 /// Where a window with this name was last, if that is still on a screen, or else in the middle.
 pub fn usual_place(name: &str, usual: Size<Pixels>, cx: &App) -> WindowBounds {
     if let Some(place) = cx.global::<Places>().windows.get(name) {
-        let bounds = Bounds {
-            origin: point(px(place.x), px(place.y)),
-            size: size(px(place.width), px(place.height)),
-        };
+        let bounds = Bounds { origin: point(px(place.x), px(place.y)), size: size(px(place.width), px(place.height)) };
         // Enough of the title bar has to be there to grab it. Screens come and go.
         let grip = Bounds { origin: bounds.origin, size: size(bounds.size.width, px(40.)) };
         let is_there = cx.displays().iter().any(|display| {

@@ -150,13 +150,19 @@ impl Render for Devices {
             }
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
-        page("devices", "Your devices", "Where you are signed in. Sign out anything you don't use or recognise.", div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
-                    .child(list)
-                    .child(self.way_in(cx))
-                    .child(self.hub(cx)), cx)
+        page(
+            "devices",
+            "Your devices",
+            "Where you are signed in. Sign out anything you don't use or recognise.",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+                .child(list)
+                .child(self.way_in(cx))
+                .child(self.hub(cx)),
+            cx,
+        )
     }
 }

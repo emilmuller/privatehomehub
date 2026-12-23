@@ -148,9 +148,7 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
     let place = match goal {
         Goal::Section(id) => SECTIONS.iter().find(|section| section.id == id).map(Place::Section),
         Goal::Screen(id) => Some(Place::Screen(id)),
-        Goal::ScreenCalled(name) => {
-            Screens::all(cx).read(cx).called(&name).map(|screen| Place::Screen(screen.id))
-        }
+        Goal::ScreenCalled(name) => Screens::all(cx).read(cx).called(&name).map(|screen| Place::Screen(screen.id)),
     };
     let Some(place) = place else { return };
     if let Place::Section(section) = place
@@ -207,11 +205,12 @@ pub fn open_apart(place: Place, at: Option<gpui_kit::Point<gpui_kit::Pixels>>, c
 /// Opens the settings, which are a window of their own, at one of them.
 pub fn open_settings(section: Option<&'static Section>, cx: &mut App) {
     let shown = own_window(SETTINGS, cx);
-    let what = OwnWindow {
-        least: size(px(700.), px(480.)),
-        ..OwnWindow::new(SETTINGS, "Settings", 980., 700.)
-    };
-    open_window(what, move |window, cx| hub_app::keep_in(window, cx, |window, cx| Settings::new(section, window, cx)), cx);
+    let what = OwnWindow { least: size(px(700.), px(480.)), ..OwnWindow::new(SETTINGS, "Settings", 980., 700.) };
+    open_window(
+        what,
+        move |window, cx| hub_app::keep_in(window, cx, |window, cx| Settings::new(section, window, cx)),
+        cx,
+    );
     if let (Some(window), Some(section)) = (shown, section) {
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {

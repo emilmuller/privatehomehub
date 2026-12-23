@@ -37,11 +37,7 @@ pub(crate) fn window_closed(window: WindowId, cx: &mut App) {
     drop(gone);
 }
 
-fn keep_for<T: 'static>(
-    window: Option<WindowId>,
-    cx: &mut App,
-    make: impl FnOnce(&mut Context<T>) -> T,
-) -> Entity<T> {
+fn keep_for<T: 'static>(window: Option<WindowId>, cx: &mut App, make: impl FnOnce(&mut Context<T>) -> T) -> Entity<T> {
     let kind = (window, TypeId::of::<T>());
     let kept = cx.default_global::<Kept>().0.get(&kind).and_then(|entity| entity.downcast_ref::<Entity<T>>()).cloned();
     kept.unwrap_or_else(|| {

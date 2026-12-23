@@ -55,10 +55,8 @@ impl Messages {
     fn new(only: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let chats = Chats::of(cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
-        let changes = [
-            cx.observe(&chats, |_, _, cx| cx.notify()),
-            cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
-        ];
+        let changes =
+            [cx.observe(&chats, |_, _, cx| cx.notify()), cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify())];
         let mut this = Self {
             chats,
             open: None,
@@ -260,7 +258,7 @@ impl Messages {
                                     .min_w_0()
                                     .truncate()
                                     .text_caption(&style)
-                                                                        .text_color(match (is_lively, is_new) {
+                                    .text_color(match (is_lively, is_new) {
                                         (true, _) => c.accent_text,
                                         (_, true) => c.text,
                                         _ => c.text_secondary,
@@ -315,9 +313,8 @@ impl Messages {
             if has_ai && names.len() < 2 && !chat.gone { "The two of you and the AI".to_owned() } else { words };
         let id = chat.id;
         let about = if self.shows_details { "Hide the details" } else { "About this chat" };
-        let mut toolbar = Toolbar::new(chat.title.clone())
-            .lead(div().pr(px(4.)).child(face(chat, px(28.), cx)))
-            .detail(words);
+        let mut toolbar =
+            Toolbar::new(chat.title.clone()).lead(div().pr(px(4.)).child(face(chat, px(28.), cx))).detail(words);
         if let Some(ai) = ai {
             toolbar = toolbar.right(div().pr(px(6.)).child(ai));
         }
@@ -524,9 +521,9 @@ impl Render for Messages {
                 (if shows_list { toolbar.inner() } else { toolbar }, self.welcome(cx))
             }
         };
-        let body = div().size_full().flex().child(div().flex_1().min_w_0().h_full().child(middle)).children(about.map(
-            |about| div().flex_none().w(px(width)).h_full().overflow_hidden().opacity(strength).child(about),
-        ));
+        let body = div().size_full().flex().child(div().flex_1().min_w_0().h_full().child(middle)).children(
+            about.map(|about| div().flex_none().w(px(width)).h_full().overflow_hidden().opacity(strength).child(about)),
+        );
         div()
             .size_full()
             .flex()

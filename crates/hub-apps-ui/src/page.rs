@@ -11,7 +11,9 @@ use hub_client::{
         apps::{AreaInfo, ConnectedApp, ConnectedApps},
     },
 };
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, glass, Toolbar, screen};
+use hub_ui::{
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, Toolbar, glass, screen,
+};
 use uuid::Uuid;
 
 use crate::{

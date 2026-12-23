@@ -57,7 +57,19 @@ pub struct Section {
 
 impl Section {
     pub const fn new(id: &'static str, name: &'static str, icon: Icon, open: Open) -> Self {
-        Self { id, name, icon, open, owner_only: false, setting: false, glance: None, start: None, reopen: None, find: None, create: None }
+        Self {
+            id,
+            name,
+            icon,
+            open,
+            owner_only: false,
+            setting: false,
+            glance: None,
+            start: None,
+            reopen: None,
+            find: None,
+            create: None,
+        }
     }
 
     /// Only for whoever runs the hub. The hub checks this too, so it only keeps the list tidy.

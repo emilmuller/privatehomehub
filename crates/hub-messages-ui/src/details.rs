@@ -78,68 +78,68 @@ pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement 
             .on_click(move |_, window, cx| Describe::ask(id, title.clone(), emoji.clone(), window, cx))
     };
     div()
-                .id("details")
-                .w(px(WIDTH))
-                .h_full()
-                .overflow_y_scroll()
-                .bg(c.side)
-                .border_l_1()
-                .border_color(c.divider)
-                .p(px(18.))
+        .id("details")
+        .w(px(WIDTH))
+        .h_full()
+        .overflow_y_scroll()
+        .bg(c.side)
+        .border_l_1()
+        .border_color(c.divider)
+        .p(px(18.))
+        .flex()
+        .flex_col()
+        .gap(px(18.))
+        .child(
+            div()
                 .flex()
                 .flex_col()
-                .gap(px(18.))
+                .items_center()
+                .pt(px(10.))
+                .gap(px(12.))
+                .child(face(chat, px(72.), cx))
+                .child(div().text_subtitle(&style).text_center().child(chat.title.clone()))
+                .when(is_group && can_change, |this| this.child(describe)),
+        )
+        .when(can_change, |this| {
+            this.child(ai_switch(chat.has_ai(), cx, move |this: &mut Messages, on, cx| {
+                this.chats().read(cx).change(id, Wish::Ai(on));
+            }))
+        })
+        .child(
+            div()
+                .flex()
+                .flex_col()
                 .child(
                     div()
                         .flex()
-                        .flex_col()
                         .items_center()
-                        .pt(px(10.))
-                        .gap(px(12.))
-                        .child(face(chat, px(72.), cx))
-                        .child(div().text_subtitle(&style).text_center().child(chat.title.clone()))
-                        .when(is_group && can_change, |this| this.child(describe)),
+                        .pb(px(4.))
+                        .child(div().flex_1().text_caption(&style).text_color(c.text_tertiary).child(
+                            match chat.members.len() {
+                                1 => "Only you".to_owned(),
+                                count => format!("{count} in this chat"),
+                            },
+                        ))
+                        .when(is_group && can_change, |this| {
+                            this.child(
+                                Button::icon_only("add-people", Icon::PersonAdd, "Add people")
+                                    .on_click(move |_, window, cx| AddPeople::ask(id, window, cx)),
+                            )
+                        }),
                 )
-                .when(can_change, |this| {
-                    this.child(ai_switch(chat.has_ai(), cx, move |this: &mut Messages, on, cx| {
-                        this.chats().read(cx).change(id, Wish::Ai(on));
-                    }))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .pb(px(4.))
-                                .child(div().flex_1().text_caption(&style).text_color(c.text_tertiary).child(
-                                    match chat.members.len() {
-                                        1 => "Only you".to_owned(),
-                                        count => format!("{count} in this chat"),
-                                    },
-                                ))
-                                .when(is_group && can_change, |this| {
-                                    this.child(
-                                        Button::icon_only("add-people", Icon::PersonAdd, "Add people")
-                                            .on_click(move |_, window, cx| AddPeople::ask(id, window, cx)),
-                                    )
-                                }),
-                        )
-                        .children(members.collect::<Vec<_>>()),
-                )
-                .when(is_group && can_change, |this| {
-                    this.child(Button::new("leave", "Leave this chat").icon(Icon::SignOut).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            let chats = this.chats().clone();
-                            let leave = move |cx: &mut App| chats.read(cx).say(id, Content::Leave);
-                            let words = "The others see that you left, and only they can add you again. You can still \
+                .children(members.collect::<Vec<_>>()),
+        )
+        .when(is_group && can_change, |this| {
+            this.child(Button::new("leave", "Leave this chat").icon(Icon::SignOut).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    let chats = this.chats().clone();
+                    let leave = move |cx: &mut App| chats.read(cx).say(id, Content::Leave);
+                    let words = "The others see that you left, and only they can add you again. You can still \
                                          look back at what was said until then.";
-                            Sure::ask("Leave this chat?", words, "Leave", "Stay", leave, window, cx);
-                        },
-                    )))
-                })
+                    Sure::ask("Leave this chat?", words, "Leave", "Stay", leave, window, cx);
+                },
+            )))
+        })
         .into_any_element()
 }
 

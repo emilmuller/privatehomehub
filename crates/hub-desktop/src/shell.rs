@@ -217,7 +217,8 @@ impl Shell {
                 // Pulled out of the window it appears where it was let go.
                 let pointer = window.mouse_position();
                 let size = window.viewport_size();
-                let outside = pointer.x < px(0.) || pointer.y < px(0.) || pointer.x > size.width || pointer.y > size.height;
+                let outside =
+                    pointer.x < px(0.) || pointer.y < px(0.) || pointer.x > size.width || pointer.y > size.height;
                 let at = outside.then(|| window.bounds().origin + pointer);
                 cx.defer(move |cx| desk::open_apart(place, at, cx));
             })
@@ -260,11 +261,8 @@ impl Shell {
                 self.item(Place::Screen(screen.id), icon, screen.name.into(), 0, cx)
             })
             .collect();
-        let made = (!made.is_empty()).then(|| {
-            div()
-                .child(div().h(px(1.)).mx(px(14.)).my(px(8.)).bg(c.divider))
-                .child(Rail::new(made))
-        });
+        let made = (!made.is_empty())
+            .then(|| div().child(div().h(px(1.)).mx(px(14.)).my(px(8.)).bg(c.divider)).child(Rail::new(made)));
         let mac = style.platform == Platform::MacOs;
         let settings = RailItem::new("settings", Icon::Settings, "Settings", |_, _, cx| desk::open_settings(None, cx));
         let is_home = self.place.is(pages::HOME.id);
@@ -280,15 +278,7 @@ impl Shell {
             .border_color(c.divider)
             .bg(if is_home { c.mist } else { c.mist.opacity(0.35) })
             .child(if mac { div().h(style.metrics.title_bar_height).into_any_element() } else { self.app_menu(cx) })
-            .child(
-                div()
-                    .id("places")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(Rail::new(items))
-                    .children(made),
-            )
+            .child(div().id("places").flex_1().min_h_0().overflow_y_scroll().child(Rail::new(items)).children(made))
             .child(settings)
             .child(self.profile(cx))
     }
@@ -355,12 +345,8 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = div().size_full().child(self.page.clone()).rise_for(
-            hub_ui::motion::PAGE,
-            0.,
-            ("page", self.visit),
-            0,
-        );
+        let page =
+            div().size_full().child(self.page.clone()).rise_for(hub_ui::motion::PAGE, 0., ("page", self.visit), 0);
         div()
             .id("shell")
             .flex()

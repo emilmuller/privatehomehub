@@ -3,8 +3,8 @@ use std::rc::Rc;
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, BoxShadow, ClickEvent, ElementId, Hsla, Pixels, Role, SharedString, Window, div,
-    linear_color_stop, linear_gradient, px, rgb, transparent_black,
+    App, BoxShadow, ClickEvent, ElementId, Hsla, Pixels, Role, SharedString, Window, div, linear_color_stop,
+    linear_gradient, px, rgb, transparent_black,
 };
 
 use crate::{

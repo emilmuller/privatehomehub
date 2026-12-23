@@ -19,7 +19,7 @@ pub fn init(cx: &mut App) {
 
 #[cfg(target_os = "windows")]
 mod windows {
-    use std::{rc::Rc, time::Duration};
+    use std::{rc::Rc, sync::Arc, time::Duration};
 
     use gpui_kit::{App, Global};
     use hub_app::{Account, Nudge, nudge};
@@ -76,14 +76,14 @@ mod windows {
                 let _ = clicked.send(Asked::Open);
             }
         }));
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let _ = say.send(match event.id.as_ref() {
                 "search" => Asked::Search,
                 "settings" => Asked::Settings,
                 "quit" => Asked::Quit,
                 _ => Asked::Open,
             });
-        }));
+        })));
         cx.spawn(async move |cx| {
             while let Some(asked) = said.recv().await {
                 cx.update(|cx| match asked {
