@@ -38,6 +38,7 @@ pub mod words;
 pub use dragged::DraggedFiles;
 pub use faces::forget_face;
 pub use facts::{HomeLocation, HomePeople, HomeWeather};
+pub use hub_ui::Sign;
 pub use kept::{keep, keep_in, let_go};
 pub use loaded::Loaded;
 pub use news::{HubIs, on_any_change, on_change};
@@ -51,11 +52,11 @@ pub use section::{
 pub use taskbar::OPEN;
 pub use undo::{can_undo, gone, is_anything_done, undo};
 pub use windows::{
-    APP_ID, Sign, Thing, Things, bring_back, can_bring_back, close_own_windows, close_tab, follow_window,
-    forget_window_set, frame, gather, is_on_top, new_tab, next_tab, now_showing, on_windows_change, open_tab,
-    open_window, open_window_set, own_section, own_window, remember_window, reopen_windows, save_window_set,
-    save_windows, show, show_and, show_twice, show_window, shown_in, stay_on_top, tab_count, tab_to_window, thing,
-    usual_place, window_count, window_sets,
+    APP_ID, Thing, Things, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,
+    frame, gather, is_on_top, new_tab, next_tab, now_showing, on_windows_change, open_tab, open_window,
+    open_window_set, own_section, own_window, remember_window, reopen_windows, save_window_set, save_windows, show,
+    show_and, show_twice, show_window, shown_in, stay_on_top, tab_count, tab_to_window, thing, usual_place,
+    window_count, window_sets,
 };
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};
