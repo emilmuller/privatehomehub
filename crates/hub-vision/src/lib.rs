@@ -9,6 +9,7 @@ mod model;
 mod tokenizer;
 mod vector;
 mod weights;
+mod words;
 
 use std::{
     collections::VecDeque,
@@ -27,6 +28,7 @@ pub use faces::{Faces, Seen};
 use model::{ImageTower, TextTower};
 pub use vector::Vector;
 use weights::Weights;
+pub use words::{Line, Words, text_of};
 
 #[derive(Debug, thiserror::Error)]
 pub enum VisionError {
@@ -40,6 +42,8 @@ pub enum VisionError {
     Damaged(&'static str),
     #[error("the model for faces cannot be used: {0}")]
     Faces(String),
+    #[error("the model for writing cannot be used: {0}")]
+    Words(String),
     #[error("the model crashed")]
     Crashed(#[from] tokio::task::JoinError),
 }

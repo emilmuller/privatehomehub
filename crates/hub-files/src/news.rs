@@ -4,13 +4,14 @@ use std::time::Duration;
 
 use hub_live::{Live, To};
 use sqlx::{PgPool, postgres::PgListener};
+use tokio::sync::mpsc::UnboundedSender;
 
 const CHANNEL: &str = "files";
 
-/// For as long as the hub runs.
-pub(crate) async fn pass_on(pool: &PgPool, live: &Live) {
+/// For as long as the hub runs. `changed` hears whose photos may look different on their calendars.
+pub(crate) async fn pass_on(pool: &PgPool, live: &Live, changed: &UnboundedSender<To>) {
     loop {
-        if let Err(error) = listen(pool, live).await {
+        if let Err(error) = listen(pool, live, changed).await {
             if matches!(error, sqlx::Error::PoolClosed) {
                 return;
             }
@@ -22,7 +23,7 @@ pub(crate) async fn pass_on(pool: &PgPool, live: &Live) {
     }
 }
 
-async fn listen(pool: &PgPool, live: &Live) -> sqlx::Result<()> {
+async fn listen(pool: &PgPool, live: &Live, changed: &UnboundedSender<To>) -> sqlx::Result<()> {
     let mut listener = PgListener::connect_with(pool).await?;
     listener.listen(CHANNEL).await?;
     while let Some(news) = listener.try_recv().await? {
@@ -32,6 +33,7 @@ async fn listen(pool: &PgPool, live: &Live) -> sqlx::Result<()> {
         };
         if let Some(to) = user {
             live.tell(to, topic);
+            let _ = changed.send(to);
         }
     }
     Ok(())

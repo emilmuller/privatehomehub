@@ -2,13 +2,14 @@
 
 use std::{
     io::{self, Read, Write},
+    sync::mpsc,
     thread,
     time::Duration,
 };
 
 use gpui_kit::App;
 use interprocess::local_socket::{ListenerOptions, Name, Stream, prelude::*};
-use tokio::sync::mpsc;
+use tokio::sync::mpsc::unbounded_channel;
 
 use crate::{commands, desk};
 
@@ -27,21 +28,20 @@ pub enum Ask<'a> {
     Nothing,
 }
 
-/// `None` if the app runs already. It does what was asked for then.
+/// An app that is about to end still listens for a moment. So whoever asks waits this long for an answer, and tries this
+/// many times when there is none because the other one is gone.
+const PATIENCE: Duration = Duration::from_secs(5);
+const TRIES: u32 = 20;
+
+/// `None` if the app runs already. It has done what was asked for then.
 pub fn only(ask: &Ask) -> Option<Only> {
     let listen = || -> io::Result<Option<LocalSocketListener>> {
-        if let Ok(mut other) = Stream::connect(name()?) {
-            let key = match ask {
-                Ask::Home => "",
-                Ask::Thing(key) => key,
-                Ask::Nothing => return Ok(None),
-            };
-            // Windows only lets the program that somebody just opened come to the front, unless that one allows it.
-            hub_ui::let_others_come_to_front();
-            let mut asked = vec![SHOW, u8::try_from(key.len()).map_err(io::Error::other)?];
-            asked.extend(key.as_bytes());
-            other.write_all(&asked)?;
-            return Ok(None);
+        for _ in 0..TRIES {
+            let Ok(other) = Stream::connect(name()?) else { break };
+            if does(other, ask)? {
+                return Ok(None);
+            }
+            thread::sleep(Duration::from_millis(100));
         }
         let options = ListenerOptions::new().name(name()?);
         // An app that ended suddenly leaves its file behind.
@@ -57,6 +57,26 @@ pub fn only(ask: &Ask) -> Option<Only> {
             Some(Only(None))
         }
     }
+}
+
+/// Asks the app that runs already. False if it ended before it did anything.
+fn does(mut other: Stream, ask: &Ask) -> io::Result<bool> {
+    let key = match ask {
+        Ask::Home => "",
+        Ask::Thing(key) => key,
+        Ask::Nothing => return Ok(true),
+    };
+    // Windows only lets the program that somebody just opened come to the front, unless that one allows it.
+    hub_ui::let_others_come_to_front();
+    let mut asked = vec![SHOW, u8::try_from(key.len()).map_err(io::Error::other)?];
+    asked.extend(key.as_bytes());
+    if other.write_all(&asked).is_err() {
+        return Ok(false);
+    }
+    let (say, said) = mpsc::channel();
+    thread::spawn(move || say.send(other.read_exact(&mut [0]).is_ok()));
+    // One that is busy shows its window later.
+    Ok(said.recv_timeout(PATIENCE).unwrap_or(true))
 }
 
 /// Closes the app that runs, if there is one, and waits until it is gone. For an update, which cannot replace a program
@@ -84,7 +104,7 @@ pub fn quit_other() {
 impl Only {
     pub fn listen(self, cx: &mut App) {
         let Some(listener) = self.0 else { return };
-        let (say, mut said) = mpsc::unbounded_channel();
+        let (say, mut said) = unbounded_channel();
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut asked = [0];
@@ -93,23 +113,25 @@ impl Only {
                     continue;
                 }
                 let key = if asked[0] == SHOW { read_key(&mut stream).unwrap_or_default() } else { String::new() };
-                if say.send((asked[0], key)).is_err() {
+                if say.send((asked[0], key, stream)).is_err() {
                     return;
-                }
-                // Stays open until this program ends, which is what the other one waits for.
-                if asked[0] == QUIT {
-                    std::mem::forget(stream);
                 }
             }
         });
         cx.spawn(async move |cx| {
-            while let Some((asked, key)) = said.recv().await {
+            while let Some((asked, key, mut other)) = said.recv().await {
                 match asked {
                     SHOW if key.is_empty() => cx.update(desk::show_home),
                     SHOW => cx.update(|cx| desk::open(key, cx)),
-                    QUIT => cx.update(commands::quit),
+                    QUIT => {
+                        // Stays open until this program ends, which is what the other one waits for.
+                        std::mem::forget(other);
+                        return cx.update(commands::quit);
+                    }
                     _ => {}
                 }
+                // Whoever asked may be gone.
+                let _ = other.write_all(&[asked]);
             }
         })
         .detach();

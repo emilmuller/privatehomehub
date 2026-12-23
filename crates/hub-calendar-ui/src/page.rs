@@ -13,9 +13,10 @@ use gpui_kit::{
 };
 use hub_app::{Account, Hit, can_undo, failure, go_to_and, gone, keep_in, on_any_change, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
+use hub_files_ui::Shelf;
 use hub_ui::{
     ActiveStyle, Button, Icon, Notice, Picked, Picture, Segmented, Tone, Toolbar, open_menu, page_width, region,
-    screen, side_width, status_bar,
+    screen, side_width, smooth, status_bar,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -115,6 +116,7 @@ pub struct CalendarPage {
     pub small: Date,
     pub hours: ScrollHandle,
     pub sky: Days,
+    pub shelf: Shelf,
     /// The places elsewhere whose hours are next to those here.
     pub elsewhere: Vec<Elsewhere>,
     /// How much room there was for the days when they were last drawn.
@@ -132,6 +134,8 @@ pub struct CalendarPage {
     focus: FocusHandle,
     loaded: bool,
     trouble: Option<SharedString>,
+    /// Why a calendar is not complete, such as one that comes from the internet.
+    pub problems: HashMap<Uuid, SharedString>,
     /// Why an event did not go where it was dragged.
     pub not_moved: Option<SharedString>,
     /// Goes up with every request, so that a late answer never replaces a newer one.
@@ -244,6 +248,7 @@ impl CalendarPage {
             small: day.first_of_month(),
             hours,
             sky: Days::default(),
+            shelf: Shelf::new(cx),
             elsewhere: Vec::new(),
             room: Rc::new(Cell::new((620., 520.))),
             pull: None,
@@ -255,6 +260,7 @@ impl CalendarPage {
             focus,
             loaded: false,
             trouble: None,
+            problems: HashMap::new(),
             not_moved: None,
             asked: 0,
             moved: (0., 0),
@@ -362,10 +368,9 @@ impl CalendarPage {
                 match answer {
                     Ok(agenda) => {
                         this.occurrences = Arc::new(agenda.occurrences);
-                        this.trouble = agenda.problems.first().map(|problem| {
-                            let name = this.calendar(problem.calendar).map_or("A calendar", |c| &c.details.name);
-                            format!("{name}: {}", problem.reason).into()
-                        });
+                        this.trouble = None;
+                        let problems = agenda.problems.into_iter();
+                        this.problems = problems.map(|it| (it.calendar, it.reason.into())).collect();
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
@@ -398,7 +403,7 @@ impl CalendarPage {
     /// Every event and everything to do that is on and not switched off.
     pub fn visible(&self) -> Vec<Occurrence> {
         let shown = self.shown();
-        let is_visible = |o: &&Occurrence| (o.look.is_event() || done(o).is_some()) && shown.contains(&o.calendar);
+        let is_visible = |o: &&Occurrence| o.look.is_happening() && shown.contains(&o.calendar);
         self.occurrences.iter().filter(is_visible).cloned().collect()
     }
 
@@ -735,6 +740,8 @@ impl CalendarPage {
             last >= from && first < to
         };
         let count = match self.visible().iter().filter(|o| o.look.is_event() && is_in(o)).count() {
+            // Nobody knows yet.
+            0 if !self.loaded => String::new(),
             0 => "Nothing planned".to_owned(),
             1 => "1 event".to_owned(),
             count => format!("{count} events"),
@@ -790,9 +797,9 @@ impl Render for CalendarPage {
             }
         }
         let content: AnyElement = match self.view {
-            View::Month => crate::month::draw(self, cx),
+            View::Month => crate::month::draw(self, window, cx),
             View::Week | View::Day => crate::week::draw(self, window, cx),
-            View::Agenda => crate::agenda::draw(self, cx),
+            View::Agenda => crate::agenda::draw(self, window, cx),
         };
         let (from, count) = self.moved;
         let room = page_width(window, cx);
@@ -805,7 +812,7 @@ impl Render for CalendarPage {
             .flex()
             .flex_col()
             .size_full()
-            .children(trouble)
+            .child(smooth("trouble").children(trouble))
             .child(
                 div()
                     .id("calendar-grid")

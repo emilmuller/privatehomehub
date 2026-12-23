@@ -14,7 +14,7 @@ use hub_client::{
     Ai, Chats, Error, Session,
     messenger::{ChatKind, Position},
     protocol::{
-        Location, ProblemCode,
+        Location, ProblemCode, Space,
         ai::{
             AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, Content, ConversationDetails,
             ConversationKind, ConversationState, EntryBody, NewConversation, NewMessage, PageGoBack, PageName,
@@ -1380,4 +1380,65 @@ async fn what_people_say_finds_its_topic() {
 
     let empty = ai.say_anywhere(&NewMessage::default()).await.unwrap_err();
     assert_eq!(refusal(empty), ProblemCode::BadRequest);
+}
+
+#[tokio::test]
+async fn it_finds_what_is_written_in_files() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let folder = tempfile::tempdir().unwrap();
+    let write = |name: &str, content: &[u8]| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, content).unwrap();
+        path
+    };
+    let invoice = include_bytes!("../../hub-papers/letters/made/boiler-invoice.pdf");
+    let filler = "Alt annet står her.\n".repeat(900);
+    let manual = format!("{filler}Kjøleskapet har fem års garanti fra 2024.\n{filler}");
+    let mut ids = Vec::new();
+    for (path, space) in [
+        (write("scan-0917.pdf", invoice), Space::Household),
+        (write("Papirer.txt", manual.as_bytes()), Space::Household),
+        (write("dagbok.txt", "Garantien for kjøleskapet er en hemmelighet".as_bytes()), Space::Private),
+    ] {
+        ids.push(anna.upload(&path, space, None, |_| {}).await.unwrap().id);
+    }
+    let boiler = ids[0];
+    // The app finds them by their words too, once the hub has read them.
+    let found = async |session: &Session, words: &str| -> Vec<Uuid> {
+        session.search(None, words).await.unwrap().files.iter().map(|file| file.id).collect()
+    };
+    for _ in 0..100 {
+        if found(&anna, "hemmelighet").await == [ids[2]] {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(found(&anna, "skapet garanti").await.len(), 2);
+    assert_eq!(found(&emil, "SKAPET garanti").await, [ids[1]]);
+    assert_eq!(found(&emil, "Northside expansion").await, [boiler]);
+
+    model(&emil, 100_000, move |seen| match seen.last() {
+        last if last.contains("INV-0917") && last.contains("Page 1") => say("In January 2028."),
+        last if last.contains("INV-0917") => call("read_document", json!({ "id": boiler })),
+        last if last.contains("## ") || last.contains("None of these") => say("That is all."),
+        last => call("find_text", json!({ "what": "it", "words": last })),
+    })
+    .await;
+    let ask = async |session: &Session, words: &str| {
+        let ai = session.ai();
+        let id = new_chat(&ai).await;
+        ai.say(id, words).await.unwrap();
+        let details = until_idle(&ai, id).await;
+        results(&details).into_iter().map(|(text, _)| text).collect::<Vec<_>>()
+    };
+    let emils = ask(&emil, "kjoleskap garanti").await;
+    assert!(emils[0].contains("Papirer.txt") && emils[0].contains("fem års garanti fra 2024"), "{}", emils[0]);
+    assert!(!emils[0].contains("dagbok") && !emils[0].contains("hemmelig"), "{}", emils[0]);
+    let annas = ask(&anna, "kjoleskap garanti").await;
+    assert!(annas[0].contains("hemmelighet"), "{}", annas[0]);
+    let read = ask(&emil, "boiler valve").await;
+    assert!(read[1].contains("next service in January 2028"), "{}", read[1]);
+    let nothing = ask(&emil, "zeppelin").await;
+    assert!(nothing[0].contains("None of these words"), "{}", nothing[0]);
 }

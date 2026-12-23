@@ -41,6 +41,7 @@ use std::{
 use hub_ai::{Message, Model, Piece, Reply, Request, ToolDefinition};
 use hub_atlas::Atlas;
 use hub_browser::Browsers;
+use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_live::Live;
 use hub_postgres::AccountDatabases;
@@ -73,6 +74,8 @@ pub struct Setup {
     pub browser_folder: PathBuf,
     /// The parts of the hub that fill calendars.
     pub calendar_providers: hub_calendar::Providers,
+    /// What the AI looks into for the person it works for.
+    pub files: Files,
     /// Says in words where something is.
     pub atlas: Atlas,
 }
@@ -85,6 +88,7 @@ pub struct Shared {
     browsers: Browsers,
     home: Space,
     calendar_providers: hub_calendar::Providers,
+    files: Files,
     atlas: Atlas,
     whereabouts: Whereabouts,
     stopping: AtomicBool,
@@ -140,6 +144,7 @@ impl Agents {
             browsers: Browsers::new(setup.browser_folder, setup.only_public_web),
             home: Space { home: setup.home, restore_points: setup.restore_points },
             calendar_providers: setup.calendar_providers,
+            files: setup.files,
             atlas: setup.atlas,
             whereabouts: Whereabouts::new(),
             stopping: AtomicBool::new(false),

@@ -198,12 +198,18 @@ impl Home {
     }
 
     /// Does nothing if they are not in this database.
-    pub async fn rename_person(&self, id: Uuid, name: &str) -> Result<()> {
+    /// Calls the people it knows by these names. The others stay unknown.
+    pub async fn rename_people(&self, people: &[Person]) -> Result<()> {
+        let (ids, names): (Vec<Uuid>, Vec<&str>) =
+            people.iter().map(|person| (person.id, person.name.as_str())).unzip();
         sqlx::query(
-            "update entities set name = $2, updated_at = now() where id = $1 and exists (select from people where id = $1)",
+            "update entities set name = new.name, updated_at = now()
+             from unnest($1::uuid[], $2::text[]) new (id, name)
+             where entities.id = new.id and entities.name <> new.name
+               and exists (select from people where people.id = new.id)",
         )
-        .bind(id)
-        .bind(name)
+        .bind(ids)
+        .bind(names)
         .execute(&mut *self.connection().await?)
         .await?;
         Ok(())

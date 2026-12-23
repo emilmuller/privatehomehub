@@ -31,8 +31,14 @@ pub struct Databases {
 
 /// What every private database starts with. A feature that keeps private things adds itself here, and to
 /// [`Databases::prepare`] when it also keeps things for the family.
-fn features() -> Vec<Furnish> {
+fn features(family: &Home) -> Vec<Furnish> {
+    let family = family.clone();
     vec![
+        // Somebody may have another name by now.
+        Arc::new(move |home| {
+            let family = family.clone();
+            Box::pin(async move { Ok(home.rename_people(&family.people().await?).await?) })
+        }),
         Arc::new(|home| Box::pin(async { Ok(hub_calendar::furnish(home, Audience::OnlyMe).await?) })),
         Arc::new(|home| Box::pin(async move { Ok(hub_screens::furnish(&home).await?) })),
         Arc::new(|home| Box::pin(async { Ok(hub_papers::furnish(home).await?) })),
@@ -57,7 +63,7 @@ impl Databases {
                 let accounts = AccountDatabases::new(admin, move |role| {
                     secrets.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
                 });
-                let private_homes = PrivateHomes::new(accounts.clone(), features(), live.clone());
+                let private_homes = PrivateHomes::new(accounts.clone(), features(&home), live.clone());
                 Ok(Self { engine, vault, home, restore_points, accounts, private_homes, files, messages, sources })
             }
             Err(error) => {

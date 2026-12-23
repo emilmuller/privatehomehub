@@ -38,6 +38,12 @@ impl Files {
         Ok(Viewer { user, person, is_owner, household, private })
     }
 
+    /// Nobody in particular, who only sees what belongs to everybody at home.
+    pub async fn viewer_of_the_home(&self) -> Result<Viewer> {
+        let household = self.audience_of(None).await?;
+        Ok(Viewer { user: Uuid::nil(), person: Uuid::nil(), is_owner: false, household, private: household })
+    }
+
     async fn audience_of(&self, owner: Option<Uuid>) -> Result<Uuid> {
         const FIND: &str = "select id from audiences where owner is not distinct from $1";
         if let Some(id) = sqlx::query_scalar(FIND).bind(owner).fetch_optional(&self.0.pool).await? {

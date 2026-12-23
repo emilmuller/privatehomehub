@@ -3,7 +3,8 @@ use std::rc::Rc;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div, px, relative,
+    AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, black, div,
+    px, relative, white,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
 use hub_ui::{ActiveStyle, StyledText, region};
@@ -29,10 +30,12 @@ const ROOM_FOR_TIMES: f32 = 128.;
 const ROOM_FOR_NAMES: f32 = 104.;
 /// And from here on also who does something.
 pub const ROOM_FOR_FACES: f32 = 132.;
+/// How dark the ground of white words on a photo is. They can be read even on snow.
+const ON_PHOTO: f32 = 0.58;
 /// In a day that has no room for names at all.
 const MOST_DOTS: usize = 6;
 
-pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
+pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let first = region().first_weekday;
     let weeks = layout::month_weeks(page.day, first);
@@ -67,16 +70,9 @@ pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
                 .text_caption(&style)
                 .children(names.collect::<Vec<_>>()),
         )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_hidden()
-                .relative()
-                .children(weeks.iter().map(|start| week(page, *start, &items, lanes, &tints, cx)).collect::<Vec<_>>()),
-        )
+        .child(div().flex().flex_col().flex_1().min_h_0().overflow_hidden().relative().children(
+            weeks.iter().map(|start| week(page, *start, &items, lanes, &tints, window, cx)).collect::<Vec<_>>(),
+        ))
         .into_any_element()
 }
 
@@ -102,6 +98,7 @@ fn week(
     items: &[Item],
     lanes: usize,
     tints: &Tints,
+    window: &mut Window,
     cx: &mut Context<CalendarPage>,
 ) -> AnyElement {
     let style = cx.style();
@@ -121,7 +118,7 @@ fn week(
             .child(words::week_number(words::days_after(start, 3)).to_string()),
     );
     for column in 0..7 {
-        row = row.child(day_cell(page, words::days_after(start, column), cx));
+        row = row.child(day_cell(page, words::days_after(start, column), window, cx));
     }
     let mut over = div().absolute().top_0().bottom_0().left(px(WEEK_NUMBERS)).right_0();
     for bar in shown {
@@ -171,7 +168,13 @@ fn week(
                         .text_caption(&style)
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .cursor_pointer()
-                        .hover(|this| this.bg(c.subtle_hover))
+                        .map(|this| match page.has_photos(day) {
+                            true => this
+                                .bg(black().opacity(ON_PHOTO))
+                                .text_color(white())
+                                .hover(|this| this.bg(black().opacity(0.72))),
+                            false => this.hover(|this| this.bg(c.subtle_hover)),
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.open_day(day, cx);
@@ -203,15 +206,23 @@ fn fit(bars: Vec<Bar>, lanes: usize) -> (Vec<Bar>, [Vec<usize>; 7]) {
     (shown.collect(), more)
 }
 
-fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> gpui_kit::Stateful<gpui_kit::Div> {
+fn day_cell(
+    page: &CalendarPage,
+    day: Date,
+    window: &mut Window,
+    cx: &mut Context<CalendarPage>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
     let style = cx.style();
     let c = &style.colors;
     let is_today = day == page.today;
     let outside = day.month() != page.day.month();
     let weekend = matches!(day.weekday(), jiff::civil::Weekday::Saturday | jiff::civil::Weekday::Sunday);
     let words = if day.day() == 1 { day.strftime("%-d %b").to_string() } else { day.day().to_string() };
+    let photos = page.photos(day);
+    let on_photo = photos.is_some();
     let color = match (is_today, outside) {
         (true, _) => c.on_accent,
+        _ if on_photo => gpui_kit::white(),
         (_, true) => c.text_disabled,
         _ => c.text,
     };
@@ -246,6 +257,7 @@ fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> g
         .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
             this.move_to(&dragged.occurrence, dragged.start_on(day, &this.zone), window, cx);
         }))
+        .children(photos.map(|photos| crate::photos::behind(page, day, &photos, outside, window, cx)))
         .child(
             div()
                 .absolute()
@@ -324,6 +336,33 @@ fn chip(
         .text_caption(&style)
         .when(!bar.continues_before, |this| this.rounded_l(radius))
         .when(!bar.continues_after, |this| this.rounded_r(radius));
+    let icon = page.icon(occurrence, 14.);
+    if !is_bar && page.has_photos(drawn_from) {
+        // Many small surfaces in all colors would tear the photo apart.
+        let time = region().time(page.zone.to_datetime(occurrence.starts_at).time());
+        let (tint, done) = (tints.of(occurrence, cx), done(occurrence));
+        return element
+            .relative()
+            .pl(px(9.))
+            .bg(black().opacity(ON_PHOTO))
+            .hover(|this| this.bg(black().opacity(0.72)))
+            .text_color(white())
+            .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(tint.solid))
+            .children(icon.filter(|_| done.is_none()))
+            .children(circle(occurrence, 13., tint, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(done == Some(true), |this| this.line_through())
+                    .child(occurrence.title.clone()),
+            )
+            .when(done.is_none() && page.room.get().0 / 7. > ROOM_FOR_TIMES, |this| {
+                this.child(div().flex_none().text_size(px(11.)).opacity(0.85).child(time))
+            })
+            .into_any_element();
+    }
     if let Some(done) = done(occurrence) {
         let c = &style.colors;
         // Late is not over.
@@ -343,7 +382,7 @@ fn chip(
             .when(page.room.get().0 / 7. > ROOM_FOR_FACES, |this| this.children(faces(page, occurrence, 16.)))
             .into_any_element();
     }
-    let icon = page.icon(occurrence, 14.).map(|icon| icon.when(over, |this| this.opacity(0.6)));
+    let icon = icon.map(|icon| icon.when(over, |this| this.opacity(0.6)));
     if is_bar {
         return element
             .children(icon)

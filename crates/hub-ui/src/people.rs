@@ -381,7 +381,8 @@ impl RenderOnce for Portrait {
                     .when(self.locked && !removes, |this| this.child(badge(Icon::Lock, c.text_secondary))),
             )
             .child(div().mt(px(12.)).max_w_full().truncate().text_strong(&style).child(name))
-            .children(self.note.map(|note| div().max_w_full().truncate().text_caption(&style).child(note)))
+            // As high as a line even without a word, because the words may come later.
+            .children(self.note.map(|note| div().h(px(16.)).max_w_full().truncate().text_caption(&style).child(note)))
             .children(focus.ring(radius, &style))
     }
 }

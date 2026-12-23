@@ -85,6 +85,7 @@ async fn fetch(session: Session, what: What) -> Result<Seen, Error> {
         },
         What::Days { from, until, calendars, text } => {
             let mut found = session.agenda(&ask(from, words::days_after(until, 1), calendars)).await?.occurrences;
+            found.retain(|one| one.look.is_happening());
             if let Some(text) = text {
                 found.retain(|one| {
                     one.title.to_lowercase().contains(&text) || one.location.to_lowercase().contains(&text)

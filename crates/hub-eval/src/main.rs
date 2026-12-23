@@ -8,6 +8,7 @@ mod model;
 #[macro_use]
 mod tasks;
 mod chats;
+mod papers;
 mod topics;
 mod world;
 
@@ -92,10 +93,13 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| EnvFilter::new("error,hub_agent::chat=info,hub_chat_ai=warn"));
     tracing_subscriber::fmt().with_env_filter(log).with_writer(std::io::stderr).init();
     let args = Args::parse();
-    let models = Arc::new(args.model.read()?);
+    let models = Arc::new(args.model.read(args.out.join("models"))?);
+    // All hubs use the same one, so it has to be there before they start.
+    hub_vision::Words::open(&models.at_home).await?;
     let everyday = tasks::ALL.iter().map(|task| (Place::Assistant, task));
     let chosen: Vec<_> = everyday
         .chain(chats::ALL.iter().map(|task| (Place::Chat, task)))
+        .chain(papers::ALL.iter().map(|task| (Place::Papers, task)))
         .chain(topics::ALL.iter().map(|task| (Place::Topics, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {
             [] => args.set.has(*place, task),

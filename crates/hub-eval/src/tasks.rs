@@ -40,6 +40,9 @@ pub enum Set {
     /// Whether the hub finds out what something is about.
     Topics,
     HeldOutTopics,
+    /// Questions whose answer is written in a file, or nowhere.
+    Papers,
+    HeldOutPapers,
     All,
 }
 
@@ -50,6 +53,8 @@ pub enum Place {
     Chat,
     /// The one long chat with the AI, without saying what it is about.
     Topics,
+    /// The assistant, with papers to look into.
+    Papers,
 }
 
 impl Set {
@@ -61,6 +66,8 @@ impl Set {
             Self::HeldOutChats => place == Place::Chat && task.held_out,
             Self::Topics => place == Place::Topics && !task.held_out,
             Self::HeldOutTopics => place == Place::Topics && task.held_out,
+            Self::Papers => place == Place::Papers && !task.held_out,
+            Self::HeldOutPapers => place == Place::Papers && task.held_out,
             Self::All => true,
         }
     }
