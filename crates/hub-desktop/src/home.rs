@@ -1,17 +1,19 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AnyView, App, ClickEvent, Context, ElementId, Entity, EventEmitter, Pixels, SharedString,
-    Window, div, px,
+    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, Pixels, SharedString,
+    Window, canvas, div, px,
 };
 use hub_app::{
-    Account, Badges, Create, HomeLocation, Loaded, Section, Thing, go_to, go_to_and, go_to_screen, on_windows_change,
+    Account, Badges, Create, HomeLocation, Loaded, Thing, go_to, go_to_and, go_to_screen, on_windows_change,
     open_window, own_section, show,
 };
+use hub_chat_ui::AtHand;
 use hub_client::protocol::{PersonSummary, Role};
+use hub_files_ui::PhotoOfTheDay;
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Button, Icon, Launcher, Picked, Profile, StyledText, Tile, Toolbar, glass, menu, motion::Rise,
-    open_menu, outlook,
+    ActiveStyle, Backdrop, Button, Icon, Launcher, Light, Picked, Profile, StyledText, Tile, Toolbar, glance, glass,
+    menu, motion::Rise, on_photo, open_menu, outlook,
 };
 use jiff::ZonedDateTime;
 
@@ -27,19 +29,24 @@ use crate::{
     share,
 };
 
-/// Between the tiles and the edges.
-const EDGE: Pixels = px(28.);
+/// Between the words and the edges.
+const EDGE: Pixels = px(40.);
+/// What a part of the sheet has around its words, to light up under the pointer.
+const INNER: Pixels = px(12.);
 /// The same in a narrow window, which has no room to give away.
-const CLOSE: Pixels = px(14.);
+const CLOSE: Pixels = px(20.);
 /// Narrower than this, everything stands in one column, for a window at the edge of the screen.
 const NARROW: Pixels = px(620.);
-const GAP: Pixels = px(12.);
-/// What a tile needs to say something.
-const TILE: Pixels = px(200.);
+/// The least that something to open is wide.
+const LEAST: Pixels = px(68.);
 
-/// Where you start: the house, a warm welcome, the one thing to know about everything else, and all there is to open.
+/// Where you start: a photo of yours with a welcome on it, and one sheet of glass with what is next, who wrote, what
+/// there is to know, and all there is to open.
 pub struct Home {
-    glances: Vec<(Section, AnyView)>,
+    backdrop: Entity<Backdrop>,
+    photo: Entity<PhotoOfTheDay>,
+    at_hand: Entity<AtHand>,
+    glances: Vec<AnyView>,
     screens: Entity<Screens>,
     people: Loaded<Vec<PersonSummary>>,
     /// Everybody who uses this computer.
@@ -49,11 +56,11 @@ pub struct Home {
 impl EventEmitter<Going> for Home {}
 
 impl Home {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(backdrop: Entity<Backdrop>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let glances = places(cx)
             .into_iter()
             .copied()
-            .filter_map(|section| section.glance.map(|glance| (section, glance(window, cx))))
+            .filter_map(|section| section.glance.map(|glance| glance(window, cx)))
             .collect();
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
@@ -62,11 +69,22 @@ impl Home {
         let screens = Screens::all(cx);
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
-        Self { glances, screens, people: Loaded::Loading, known: remember::people() }
+        let photo = cx.new(PhotoOfTheDay::new);
+        cx.observe_in(&photo, window, |this, photo, window, cx| {
+            let image = photo.update(cx, |photo, cx| photo.image(cx));
+            // While the sharp one is on its way there is nothing new to say.
+            if image.is_some() || photo.read(cx).words().is_none() {
+                this.backdrop.update(cx, |backdrop, cx| backdrop.show(image, window, cx));
+            }
+            cx.notify();
+        })
+        .detach();
+        let at_hand = cx.new(AtHand::new);
+        Self { backdrop, photo, at_hand, glances, screens, people: Loaded::Loading, known: remember::people() }
     }
 
-    fn greeting(&self, is_narrow: bool, cx: &Context<Self>) -> impl IntoElement {
-        let style = cx.style();
+    /// Words right on the photo: a welcome, the one field for everything, and what the AI is doing.
+    fn welcome(&self, is_narrow: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
         let now = ZonedDateTime::now();
         let name = &cx.global::<Account>().me.person.name;
         let first_name = name.split_whitespace().next().unwrap_or(name);
@@ -78,109 +96,141 @@ impl Home {
         let today = now.strftime("%A %-d %B").to_string();
         let words = match outlook(cx) {
             Some(outlook) => format!("{today}. {outlook}"),
-            None => today,
+            None => format!("{today}."),
         };
+        let style = cx.style();
+        let size = if is_narrow { px(30.) } else { style.metrics.display };
         div()
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .child(
+                div().text_body(&style).text_size(px(15.)).text_color(gpui_kit::white()).child(words).rise("today", 0),
+            )
             .child(
                 div()
-                    .map(|this| if is_narrow { this.text_title(&style) } else { this.text_display(&style) })
+                    .heading(&style, size)
+                    .text_color(gpui_kit::white())
                     .child(format!("{greeting}, {first_name}"))
-                    .rise("greeting", 0),
+                    .rise("greeting", 1),
             )
-            .child(
-                div().text_body(&style).when(!is_narrow, |this| this.text_size(px(16.))).child(words).rise("today", 2),
-            )
+            .child(div().pt(px(14.)).w_full().max_w(px(440.)).child(ask_field(cx)).rise("ask", 2))
+            .child(div().pt(px(8.)).w_full().max_w(px(440.)).child(self.at_hand.clone()))
     }
 
-    fn tile(&self, turn: usize, (section, view): &(Section, AnyView), cx: &Context<Self>) -> AnyElement {
-        let (id, name) = (section.id, section.name);
-        place(
-            turn,
-            Tile::new(id, format!("Open {name}"), move |_, _, cx| go_to(id, cx))
-                .child(tile_name(section.icon, name, cx))
-                .child(view.clone()),
-        )
-    }
-
-    /// Small things to know or to do. There may be many of them, so they leave the house in view.
-    fn notes(&self, window: &Window, cx: &Context<Self>) -> Option<impl IntoElement> {
-        let mut notes = Vec::new();
+    /// What there is to know at home: the one thing about each screen that the AI made, and what is left to set up.
+    fn at_home(&self, cx: &Context<Self>) -> Option<Div> {
+        let mut lines: Vec<AnyElement> = Vec::new();
         // The hub works without it, but much of what it says about the day only fits once it knows.
         let nobody_said = *cx.global::<HomeLocation>() == HomeLocation::Nowhere;
         if nobody_said && cx.global::<Account>().me.role == Role::Owner {
             let ask = |_: &ClickEvent, window: &mut Window, cx: &mut App| locate::ask(window, cx);
-            notes.push(note("locate", Icon::Place, "Where is home?", "For the sun and the holidays", ask, cx));
+            lines.push(line("locate", "Where is home?", "For the sun and the holidays", ask, cx));
         }
         if self.people.ready().is_some_and(|people| people.len() == 1) {
             let invite = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(PEOPLE.id, cx);
-            notes.push(note("invite", Icon::PersonAdd, "Invite the others", "Only you so far", invite, cx));
+            lines.push(line("invite", "Invite the others", "Only you so far", invite, cx));
         }
-        // The one thing to know about each screen that the AI made, if it has one.
-        for (screen, glance) in self.screens.read(cx).glances() {
+        for (screen, known) in self.screens.read(cx).glances() {
             let id = screen.id;
             let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to_screen(id, cx);
-            let icon = hub_screens_ui::icon(&screen.icon);
-            let (big, small) = (glance.big.clone(), glance.small.clone());
-            notes.push(note(("screen", id.as_u64_pair().1), icon, big, small, open, cx));
+            lines.push(line(("screen", id.as_u64_pair().1), known.big.clone(), known.small.clone(), open, cx));
         }
-        // Next to the roof. In a low window they only get one row.
-        let beside = window.viewport_size().height > px(700.);
-        let notes: Vec<_> = notes
-            .into_iter()
-            .enumerate()
-            .map(|(turn, note)| div().child(note).rise(("note", turn), turn + 3))
-            .collect();
-        (!notes.is_empty())
-            .then(|| div().flex().flex_wrap().gap(px(10.)).when(beside, |this| this.max_w(px(420.))).children(notes))
+        lines.truncate(3);
+        (!lines.is_empty()).then(|| glance("At home", cx).children(lines))
+    }
+
+    /// Where the photo is from, for whoever wonders.
+    fn caption(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let words = self.photo.read(cx).words()?;
+        let style = cx.style();
+        let (open, other) = (self.photo.clone(), self.photo.clone());
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .child(on_photo(
+                    div()
+                        .id("photo-of-the-day")
+                        .role(gpui_kit::Role::Link)
+                        .px(px(10.))
+                        .py(px(5.))
+                        .rounded(style.metrics.control_radius)
+                        .text_body(&style)
+                        .text_color(gpui_kit::white())
+                        .hover(|this| this.bg(gpui_kit::white().opacity(0.16)))
+                        .on_click(move |_, _, cx| open.update(cx, |photo, cx| photo.open(cx)))
+                        .child(words),
+                ))
+                .child(on_photo(
+                    Button::icon_only("another-photo", Icon::Named("refresh-cw"), "Another photo")
+                        .on_click(move |_, _, cx| other.update(cx, |photo, cx| photo.another(cx))),
+                )),
+        )
     }
 }
 
-fn note(
+/// Looks like a field, and opens the search over everything, which also asks the AI.
+fn ask_field(cx: &App) -> impl IntoElement {
+    let style = cx.style();
+    let radius = style.metrics.card_radius;
+    let c = style.colors.on_photo();
+    div()
+        .id("ask-anything")
+        .role(gpui_kit::Role::Button)
+        .aria_label("Search everything, or ask")
+        .relative()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .h(px(44.))
+        .px(px(14.))
+        .rounded(radius)
+        .on_click(|_, _, cx| search::open(cx))
+        .child(glass(radius))
+        .child(div().absolute().inset_0().rounded(radius).hover(move |this| this.bg(c.subtle_pressed)).id("ask-light"))
+        .child(Light::new("ask-light-itself", px(18.)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_body(&style)
+                .text_size(px(15.))
+                .text_color(c.text_secondary)
+                .child("Ask, search, or say what to do"),
+        )
+        .child(div().text_caption(&style).text_color(c.text_tertiary).child(keys("Ctrl+K")))
+}
+
+fn line(
     id: impl Into<ElementId>,
-    icon: Icon,
     big: impl Into<SharedString>,
     small: impl Into<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> Tile {
+) -> AnyElement {
     let style = cx.style();
     let (big, small) = (big.into(), small.into());
     Tile::new(id, format!("{big}. {small}"), on_click)
-        .slim()
-        .child(icon.size(px(16.)).flex_none().text_color(style.colors.accent_text))
-        .child(div().text_strong(&style).whitespace_nowrap().child(big))
-        .child(div().max_w(px(180.)).text_caption(&style).truncate().child(small))
-}
-
-/// Where a tile stands, and when it appears.
-fn place(turn: usize, tile: Tile) -> AnyElement {
-    div().flex().flex_1().min_w_0().child(tile).rise(("tile", turn), turn + 2).into_any_element()
-}
-
-/// Puts the tiles in as few rows as they fit in, with about the same number in each.
-fn rows(tiles: Vec<AnyElement>, width: Pixels) -> impl IntoElement {
-    let fit = ((width + GAP) / (TILE + GAP)).max(1.) as usize;
-    let columns = tiles.len().div_ceil(tiles.len().div_ceil(fit).max(1)).max(1);
-    let mut tiles = tiles.into_iter().peekable();
-    let mut rows = Vec::new();
-    while tiles.peek().is_some() {
-        rows.push(div().flex().gap(GAP).children(tiles.by_ref().take(columns)));
-    }
-    div().flex().flex_col().gap(GAP).children(rows)
-}
-
-fn tile_name(icon: Icon, name: impl Into<SharedString>, cx: &App) -> impl IntoElement {
-    let style = cx.style();
-    div()
-        .flex()
-        .items_center()
-        .gap(px(9.))
-        .pb(px(16.))
-        .child(icon.size(px(16.)).text_color(style.colors.accent_text))
-        .child(div().text_strong(&style).truncate().child(name.into()))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .child(div().text_strong(&style).whitespace_nowrap().child(big))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_right()
+                        .text_body(&style)
+                        .text_color(style.colors.text_secondary)
+                        .child(small),
+                ),
+        )
+        .into_any_element()
 }
 
 impl Home {
@@ -201,34 +251,18 @@ impl Home {
                 .open(own_section("settings", cx)),
         );
         const GAP: Pixels = px(2.);
-        // In a narrow window they stand in full rows.
-        let room = room - px(14.);
-        let width = if (Launcher::WIDTH + GAP) * (launchers.len() as f32) <= room {
-            Launcher::WIDTH
-        } else {
-            let columns = (room / (px(64.) + GAP)).floor().max(1.);
-            room / columns - GAP
-        };
-        let is_row = width == Launcher::WIDTH;
-        let launchers = launchers.into_iter().map(move |launcher| launcher.width(width));
-        let radius = cx.style().metrics.card_radius;
+        // In one row if they fit, and otherwise in as few full rows as it takes.
+        let count = launchers.len() as f32;
+        let fit = ((room + GAP) / (LEAST + GAP)).floor().max(1.);
+        let rows = (count / fit).ceil();
+        let columns = (count / rows).ceil();
+        let width = ((room + GAP) / columns - GAP).floor();
         div()
-            .relative()
             .flex()
             .flex_none()
-            .child(glass(radius))
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_wrap()
-                    .when(is_row, |this| this.justify_center())
-                    .flex_1()
-                    .gap(GAP)
-                    .p(px(6.))
-                    .children(launchers),
-            )
-            .rise("launchers", 6)
+            .flex_wrap()
+            .gap(GAP)
+            .children(launchers.into_iter().map(move |launcher| launcher.width(width)))
     }
 
     /// Who is here, and everybody else who uses this computer.
@@ -293,41 +327,76 @@ fn launcher(thing: Thing, create: Option<(&'static str, Create)>, cx: &App) -> L
 
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let whole = window.viewport_size().width;
-        let is_narrow = whole < NARROW;
+        let style = cx.style();
+        let whole = window.viewport_size();
+        let is_narrow = whole.width < NARROW;
         let edge = if is_narrow { CLOSE } else { EDGE };
-        let tiles: Vec<_> = self.glances.iter().enumerate().map(|(i, glance)| self.tile(i, glance, cx)).collect();
-        let body = div().id("home").flex_1().min_h_0().w_full().overflow_y_scroll().child(
+        let bar = on_photo(Toolbar::new("").bare().right(self.profile(cx)));
+        let glances = self.glances.iter().cloned().map(IntoElement::into_any_element);
+        let parts: Vec<_> = glances.chain(self.at_home(cx).map(IntoElement::into_any_element)).collect();
+        // In a low window the photo and what there is to open come first.
+        let has_room = whole.height > px(560.) || is_narrow;
+        let parts = has_room.then(|| {
+            div().flex().when(is_narrow, |this| this.flex_col()).gap(px(16.)).pb(px(10.)).children(
+                parts.into_iter().enumerate().map(|(turn, part)| {
+                    let part = div().flex_1().min_w_0().when(is_narrow, |this| this.flex_none()).child(part);
+                    part.rise(("part", turn), turn + 3)
+                }),
+            )
+        });
+        let backdrop = self.backdrop.clone();
+        let shelf = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .px(edge - INNER)
+            .pt(px(18.))
+            .pb(px(8.))
+            .child(glass(px(0.)))
+            // The photo ends where this begins.
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let foot = (window.viewport_size().height - bounds.top()).max(px(0.));
+                        window.defer(cx, move |window, cx| {
+                            backdrop.update(cx, |backdrop, cx| backdrop.end_above(foot, window, cx));
+                        });
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(
+                div().relative().flex().flex_col().children(parts).child(
+                    div()
+                        .pt(px(8.))
+                        .when(has_room, |this| this.border_t_1().border_color(style.colors.divider))
+                        .child(self.launchers(whole.width - (edge - INNER) * 2., cx)),
+                ),
+            );
+        div().id("home").size_full().overflow_y_scroll().child(
             div()
                 .flex()
                 .flex_col()
-                .justify_between()
                 .min_h_full()
-                .gap(if is_narrow { px(20.) } else { px(40.) })
-                .px(edge)
-                .pt(px(14.))
-                .pb(px(14.))
+                .child(bar)
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(22.))
-                        .child(self.greeting(is_narrow, cx))
-                        .children(self.notes(window, cx)),
+                        .flex_1()
+                        .justify_between()
+                        .items_start()
+                        .gap(px(24.))
+                        .px(edge)
+                        .pt(px(6.))
+                        .pb(px(10.))
+                        .child(on_photo(div().w_full().child(self.welcome(is_narrow, cx))))
+                        .child(div().flex().w_full().justify_end().mx(px(-10.)).children(self.caption(cx))),
                 )
-                .child(rows(tiles, whole - edge * 2.)),
-        );
-        let search = Button::new("search", if is_narrow { "Search" } else { "Search everything" })
-            .icon(Icon::Search)
-            .hint(keys("Ctrl+K"))
-            .on_click(|_, _, cx| search::open(cx));
-        // The sky goes on behind the title bar.
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(Toolbar::new("").bare().right(search).right(self.profile(cx)))
-            .child(body)
-            .child(div().flex_none().px(edge).pb(edge).child(self.launchers(whole - edge * 2., cx)))
+                .child(shelf),
+        )
     }
 }

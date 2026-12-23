@@ -1,5 +1,5 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt, Context, Entity, Subscription, Task, Window, div};
+use gpui_kit::{Animation, AnimationExt, Context, Entity, Subscription, Task, Window, div, px};
 use hub_app::{Account, HomeLocation, HubIs, follow_window, frame, online, remember_window};
 use hub_ui::{
     Backdrop, Style,
@@ -46,18 +46,11 @@ impl Desktop {
         subscriptions.push(cx.observe_global::<HomeLocation>(|_, cx| look::save(cx)));
         subscriptions.push(follow_window(window, cx));
         subscriptions.push(remember_window(desk::HOME.into(), window, cx));
-        // Without the hub, nobody is home.
-        subscriptions.push(cx.observe_global::<HubIs>(|this, cx| {
-            if matches!(this.stage, Stage::Inside(_)) {
-                let there = *cx.global::<HubIs>() == HubIs::There;
-                this.backdrop.update(cx, |backdrop, cx| backdrop.turn_lights(there, cx));
-            }
-            cx.notify();
-        }));
+        subscriptions.push(cx.observe_global::<HubIs>(|_, cx| cx.notify()));
         let is_in = Account::is_in(cx);
-        let backdrop = cx.new(|cx| Backdrop::new(is_in, window, cx));
+        let backdrop = cx.new(|cx| Backdrop::new(window, cx));
         let stage = if is_in {
-            Stage::Inside(Self::home(window, cx))
+            Stage::Inside(Self::home(&backdrop, window, cx))
         } else {
             let welcome = cx.new(|cx| Welcome::new(Arrival::Start, Task::ready(()), window, cx));
             cx.subscribe_in(&welcome, window, Self::go).detach();
@@ -66,10 +59,11 @@ impl Desktop {
         Self { backdrop, stage, behind_us: None, _subscriptions: subscriptions }
     }
 
-    fn home(window: &mut Window, cx: &mut Context<Self>) -> Entity<Home> {
+    fn home(backdrop: &Entity<Backdrop>, window: &mut Window, cx: &mut Context<Self>) -> Entity<Home> {
         show_window_menu(window, cx);
         window.set_window_title(&cx.global::<Account>().me.hub.name.clone());
-        let home = cx.new(|cx| Home::new(window, cx));
+        let backdrop = backdrop.clone();
+        let home = cx.new(|cx| Home::new(backdrop, window, cx));
         cx.subscribe_in(&home, window, Self::go).detach();
         home
     }
@@ -79,9 +73,7 @@ impl Desktop {
             Going::Inside(account) => {
                 account.clone().enter(cx);
                 desk::come_in(cx);
-                let home = Self::home(window, cx);
-                // Somebody is home.
-                self.backdrop.update(cx, |backdrop, cx| backdrop.turn_lights(true, cx));
+                let home = Self::home(&self.backdrop, window, cx);
                 if let Stage::Welcome(welcome) = std::mem::replace(&mut self.stage, Stage::Inside(home)) {
                     self.behind_us = Some(welcome);
                     cx.spawn(async move |this, cx| {
@@ -136,7 +128,9 @@ impl Desktop {
         cx.subscribe_in(&welcome, window, Self::go).detach();
         self.stage = Stage::Welcome(welcome);
         self.backdrop.update(cx, |backdrop, cx| {
-            backdrop.turn_lights(false, cx);
+            // The photos of whoever was here are nobody else's business.
+            backdrop.show(None, window, cx);
+            backdrop.end_above(px(0.), window, cx);
         });
         cx.notify();
     }

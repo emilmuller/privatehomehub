@@ -10,7 +10,7 @@ use crate::{
     ActiveStyle, Icon, Style, StyledText,
     button::OnClick,
     focus::KeyboardFocus,
-    glass::{glow_through, paper},
+    glass::paper,
     motion::{Warm, blend, hovered},
 };
 
@@ -54,14 +54,13 @@ impl RenderOnce for Card {
     }
 }
 
-/// A card that leads somewhere, and lights up under the pointer.
+/// A part of a sheet that leads somewhere, and lights up under the pointer.
 #[derive(IntoElement)]
 pub struct Tile {
     id: ElementId,
     name: SharedString,
     children: Vec<AnyElement>,
     on_click: OnClick,
-    slim: bool,
 }
 
 impl Tile {
@@ -71,13 +70,7 @@ impl Tile {
         name: impl Into<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), name: name.into(), children: Vec::new(), on_click: Rc::new(on_click), slim: false }
-    }
-
-    /// Only as high as a line of text and only as wide as what is on it, next to each other.
-    pub fn slim(mut self) -> Self {
-        self.slim = true;
-        self
+        Self { id: id.into(), name: name.into(), children: Vec::new(), on_click: Rc::new(on_click) }
     }
 }
 
@@ -90,43 +83,38 @@ impl ParentElement for Tile {
 impl RenderOnce for Tile {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
-        const SLIM: Pixels = px(42.);
-        let radius = if self.slim { SLIM / 2. } else { style.metrics.card_radius };
+        let c = &style.colors;
+        let radius = style.metrics.control_radius;
         let focus = KeyboardFocus::of(&self.id, window, cx);
-        let hovered = hovered(&self.id, window, cx);
-        let lit = *hovered.read(cx);
         let on_click = self.on_click;
-        // The glass moves, and what the pointer is over does not. Otherwise its lower edge would flicker.
-        let sheet = div().absolute().inset_0().flex().flex_col().warm(&self.id, lit, move |this, light| {
-            this.top(px(-2. * light)).bottom(px(2. * light)).child(glow_through(radius, light))
-        });
         div()
             .id(self.id)
             .role(Role::Link)
             .aria_label(self.name)
             .relative()
             .flex()
-            .map(|this| {
-                if self.slim {
-                    this.items_center().gap(px(9.)).h(SLIM).pl(px(15.)).pr(px(18.))
-                } else {
-                    this.flex_col().w_full().p(px(20.))
-                }
-            })
+            .flex_col()
+            .w_full()
+            .px(px(12.))
+            .py(px(8.))
             .rounded(radius)
-            .cursor_pointer()
+            .hover(|this| this.bg(c.subtle_hover))
+            .active(|this| this.bg(c.subtle_pressed))
             .track_focus(&focus.handle)
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
-                });
-            })
             .on_click(move |event, window, cx| on_click(event, window, cx))
-            .child(sheet)
             .children(self.children)
             .children(focus.ring(radius, &style))
     }
+}
+
+/// What Home shows of one part of the app: quiet words, and under them a few [`Tile`]s.
+pub fn glance(words: impl Into<SharedString>, cx: &App) -> gpui_kit::Div {
+    let style = cx.style();
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .child(div().px(px(12.)).pb(px(6.)).text_caption(&style).font_weight(FontWeight::SEMIBOLD).child(words.into()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,9 +156,9 @@ impl RenderOnce for Notice {
         let style = cx.style();
         let c = &style.colors;
         let (icon, color, background) = match self.tone {
-            Tone::Info => (Icon::Info, c.accent_text, c.info_background),
-            Tone::Success => (Icon::Success, c.success, c.success_background),
-            Tone::Caution => (Icon::Warning, c.caution, c.caution_background),
+            Tone::Info => (Icon::Info, c.text_secondary, c.control_disabled),
+            Tone::Success => (Icon::Success, c.text_secondary, c.control_disabled),
+            Tone::Caution => (Icon::Warning, c.waiting_text, c.waiting_background),
             Tone::Critical => (Icon::Error, c.critical, c.critical_background),
         };
         div()
@@ -250,7 +238,7 @@ impl RenderOnce for Door {
             .justify_center()
             .size(px(44.))
             .rounded_full()
-            .when(opens, |this| this.bg(c.lamp()).text_color(c.on_accent))
+            .when(opens, |this| this.bg(c.accent).text_color(c.on_accent))
             .when(!opens, |this| this.bg(c.subtle_hover).text_color(c.text_secondary))
             .child(Icon::Home.size(px(20.)));
         let words = div()
@@ -288,7 +276,11 @@ impl RenderOnce for Door {
                     .children(focus.ring(radius, &style))
             })
             .warm(&self.id, lit, move |this, light| {
-                this.bg(blend(c.control, c.glow, light)).border_color(blend(c.card_border, c.glow_border, light))
+                this.bg(blend(c.control, c.selected, light)).border_color(blend(
+                    c.card_border,
+                    c.selected_border,
+                    light,
+                ))
             })
     }
 }

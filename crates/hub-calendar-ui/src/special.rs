@@ -54,7 +54,7 @@ pub fn list(
                 .px(px(10.))
                 .py(px(7.))
                 .rounded(style.metrics.control_radius)
-                .when(picked, |this| this.bg(c.accent.opacity(0.14)))
+                .when(picked, |this| this.bg(c.selected))
                 .hover(|this| this.bg(c.subtle_hover))
                 .cursor_pointer()
                 .on_click(move |_, window, cx| on_pick(&clicked, window, cx))

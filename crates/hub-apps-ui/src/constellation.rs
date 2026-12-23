@@ -67,7 +67,7 @@ pub fn constellation(apps: Option<&[ConnectedApp]>, cx: &App) -> impl IntoElemen
         .children(stars.iter().zip(places).take(shown).map(|(star, (x, y, size))| {
             at(x, y, size)
                 .rounded(px(size * 0.26))
-                .when(real, |this| this.shadow(vec![glow(style.colors.card_shadow, 18., 6.)]))
+                .when(real, |this| this.shadow(vec![glow(style.colors.shadow, 18., 6.)]))
                 .when(!real, |this| this.opacity(0.5))
                 .child(tile(&star.name, px(size), cx))
         }))
@@ -78,7 +78,7 @@ pub fn constellation(apps: Option<&[ConnectedApp]>, cx: &App) -> impl IntoElemen
                 .items_center()
                 .justify_center()
                 .rounded(px(size * 0.26))
-                .bg(style.colors.glow)
+                .bg(style.colors.selected)
                 .text_color(style.colors.accent_text)
                 .text_size(px(13.))
                 .child(format!("+{more}"))
@@ -86,7 +86,7 @@ pub fn constellation(apps: Option<&[ConnectedApp]>, cx: &App) -> impl IntoElemen
         .child(
             at(0., 0., HUB)
                 .rounded(px(HUB * 0.24))
-                .shadow(vec![glow(lamp.opacity(0.6), 60., 0.), glow(style.colors.card_shadow, 16., 6.)])
+                .shadow(vec![glow(lamp.opacity(0.6), 60., 0.), glow(style.colors.shadow, 16., 6.)])
                 .child(logo(px(HUB))),
         )
 }

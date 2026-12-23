@@ -769,7 +769,7 @@ struct HubWindow {
     next: usize,
     on_top: bool,
     place: Option<Place>,
-    _follows: [Subscription; 4],
+    _follows: [Subscription; 5],
     _others: [Subscription; 3],
 }
 
@@ -1079,7 +1079,7 @@ impl HubWindow {
                 let title = title.clone();
                 cx.new(|_| DraggedTab { icon, title })
             })
-            .drag_over::<TabRef>(move |this, _, _, _| this.bg(c.glow))
+            .drag_over::<TabRef>(move |this, _, _, _| this.bg(c.selected))
             .on_drop(cx.listener(move |this, _: &TabRef, window, cx| {
                 let at = this.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
                 this.dropped(at, window, cx);
@@ -1124,7 +1124,7 @@ impl HubWindow {
             .flex()
             .justify_center()
             .pt(px(64.))
-            .drag_over::<TabRef>(move |this, _, _, _| this.bg(c.accent.opacity(0.16)))
+            .drag_over::<TabRef>(move |this, _, _, _| this.bg(c.selected))
             .on_drop(cx.listener(|this, _: &TabRef, window, cx| this.dropped(this.tabs.len(), window, cx)))
             .child(
                 div()
@@ -1299,7 +1299,7 @@ pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::
             .justify_center()
             .gap(px(8.))
             .h(px(28.))
-            .bg(c.caution_background)
+            .bg(c.waiting_background)
             .text_caption(&style)
             .text_color(c.text)
             .child(Light::new("looking", px(10.)).working(true))

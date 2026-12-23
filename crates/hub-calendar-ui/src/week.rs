@@ -183,7 +183,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
 /// Where whole days are, above the hours.
 fn whole_day(day: Date, cx: &mut Context<CalendarPage>) -> AnyElement {
     let c = cx.style().colors.clone();
-    let highlight = c.accent.opacity(0.14);
+    let highlight = c.selected;
     div()
         .id(SharedString::from(format!("whole-{day}")))
         .flex_1()

@@ -10,7 +10,7 @@ use gpui_kit::{
     size,
 };
 use hub_ui::{
-    ActiveStyle, Button, FLOATING_SHADOW, Icon, StyledText, floating_glass,
+    ActiveStyle, Button, FLOATING_SHADOW, Icon, StyledText, floating_sheet,
     motion::{PAGE, settle},
     remove_system_shadow,
 };
@@ -177,7 +177,7 @@ impl Render for Card {
         let style = cx.style();
         let c = &style.colors;
         let radius = style.metrics.card_radius;
-        let color = self.nudge.color.unwrap_or(c.accent);
+        let color = self.nudge.color.unwrap_or(c.waiting);
         let Nudge { id, open, or, .. } = self.nudge.clone();
 
         let close = {
@@ -226,7 +226,7 @@ impl Render for Card {
                 take_back(&id, cx);
                 open(cx);
             })
-            .child(floating_glass(radius))
+            .child(floating_sheet(radius))
             .child(
                 div().relative().flex().items_center().gap(px(14.)).child(sign).child(
                     div()

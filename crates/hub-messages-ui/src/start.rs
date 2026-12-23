@@ -227,7 +227,7 @@ fn person(contact: &Contact, is_chosen: bool, cx: &App) -> gpui_kit::Stateful<gp
         .px(px(12.))
         .py(px(9.))
         .rounded(px(16.))
-        .when(is_chosen, |this| this.bg(c.glow))
+        .when(is_chosen, |this| this.bg(c.selected))
         .when(!is_chosen && can_read, |this| this.hover(|this| this.bg(c.subtle_hover)))
         .when(can_read, |this| this.cursor_pointer())
         .when(!can_read, |this| this.opacity(0.5))
@@ -248,7 +248,7 @@ fn person(contact: &Contact, is_chosen: bool, cx: &App) -> gpui_kit::Stateful<gp
                 .rounded_full()
                 .border_1()
                 .border_color(if is_chosen { c.accent } else { c.field_edge })
-                .when(is_chosen, |this| this.bg(c.lamp()).child(Icon::Check.size(px(14.)).text_color(c.on_accent))),
+                .when(is_chosen, |this| this.bg(c.accent).child(Icon::Check.size(px(14.)).text_color(c.on_accent))),
         )
 }
 
@@ -432,9 +432,9 @@ impl Render for SafetyNumber {
                     .gap(px(10.))
                     .py(px(20.))
                     .rounded(px(18.))
-                    .bg(c.glow)
+                    .bg(c.selected)
                     .border_1()
-                    .border_color(c.glow_border)
+                    .border_color(c.selected_border)
                     .font_family(style.mono_font.clone())
                     .font_weight(FontWeight::MEDIUM)
                     .text_size(px(18.))

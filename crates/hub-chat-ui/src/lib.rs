@@ -3,7 +3,7 @@
 //! - [`talk`] turns what the hub sends into what people see. It draws nothing, so it can be tested without a window.
 //! - `transcript` draws one conversation, `composer` is where people write, and `page` puts everything together.
 //! - `list` is every conversation, and how to find, rename and delete one.
-//! - `glance` is the field on Home.
+//! - `glance` is what Home says about it.
 //! - `hands` is how the AI works in folders on this computer.
 //! - `news` is what the AI wants somebody to know, and `mind` shows what it does, knows and may do.
 //! - `setup` is where the owner chooses the AI of the home.
@@ -23,10 +23,10 @@ pub mod talk;
 mod transcript;
 
 use gpui_kit::App;
-use gpui_kit::prelude::*;
 use hub_app::{Section, go_to_and};
 use hub_ui::Icon;
 
+pub use glance::AtHand;
 use page::Assistant;
 
 /// Stays as it is while people go to other places in the app, so that nothing is loaded twice.
@@ -37,7 +37,6 @@ pub const ASSISTANT: Section =
             // It hears of news for as long as somebody is signed in, whatever windows are open.
             Assistant::listening(cx);
         })
-        .glance(|window, cx| cx.new(|cx| glance::Glance::new(window, cx)).into())
         .size(1000., 760.)
         .things(page::thing)
         .finds(list::find_everywhere)

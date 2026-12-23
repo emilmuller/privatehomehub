@@ -86,8 +86,8 @@ impl Section {
         self
     }
 
-    /// What Home shows of it, in a tile that leads here: the one thing somebody wants to know without opening it. There
-    /// is room for about 240 by 80 pixels. Large words are `text_subtitle`, small ones `text_caption`.
+    /// What Home shows of it: the one thing somebody wants to know without opening it. Made with [`hub_ui::glance`], and
+    /// about as high as two lines with two rows of text each.
     pub const fn glance(mut self, glance: Open) -> Self {
         self.glance = Some(glance);
         self

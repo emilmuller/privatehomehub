@@ -172,7 +172,7 @@ impl YourHome {
         );
         row(
             Icon::Cloud.size(px(24.)).text_color(style.colors.text_secondary),
-            "The real weather in the picture",
+            "The weather",
             words,
             vec![pick.into_any_element()],
             false,
@@ -181,18 +181,20 @@ impl YourHome {
     }
 
     fn look(&self, cx: &mut Context<Self>) -> Card {
-        const LOOKS: [Appearance; 3] = [Appearance::Sky, Appearance::Light, Appearance::Dark];
+        const LOOKS: [Appearance; 4] = [Appearance::System, Appearance::Sky, Appearance::Light, Appearance::Dark];
         let style = cx.style();
         let current = *cx.global::<Appearance>();
         let words = match current {
+            Appearance::System => "Light or dark, like the rest of this computer.",
             Appearance::Sky => "Light by day, and dark once the sun is down where you live.",
             Appearance::Light => "Always light, whatever the sun does.",
             Appearance::Dark => "Always dark, whatever the sun does.",
         };
         let selected = LOOKS.iter().position(|look| *look == current).unwrap_or(0);
-        let pick = Segmented::new("look", &["With the sun", "Light", "Dark"], selected, |index, _, cx| {
-            look::set_appearance(LOOKS[index], cx);
-        });
+        let pick =
+            Segmented::new("look", &["Like the system", "With the sun", "Light", "Dark"], selected, |index, _, cx| {
+                look::set_appearance(LOOKS[index], cx);
+            });
         Card::new().flush().child(row(
             Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
             "Look on this computer",

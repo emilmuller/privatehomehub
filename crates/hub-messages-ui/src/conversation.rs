@@ -532,7 +532,7 @@ impl Conversation {
             }
             _ => 0.,
         };
-        let ink = if side == Side::Mine { c.on_accent } else { c.text };
+        let ink = if side == Side::Mine { c.on_said } else { c.text };
         let open = {
             let message = message.clone();
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -685,7 +685,7 @@ impl Conversation {
         let c = &style.colors;
         let message = quote.message;
         let (ink, bar) = match side {
-            Side::Mine => (c.on_accent, c.on_accent.opacity(0.55)),
+            Side::Mine => (c.on_said, c.on_said.opacity(0.55)),
             _ => (c.text, if style.dark { colors_of(&quote.name).0 } else { colors_of(&quote.name).1 }),
         };
         div()
@@ -831,7 +831,7 @@ impl Conversation {
     fn file(&self, file: &Attachment, side: Side, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let ink = if side == Side::Mine { c.on_accent } else { c.text };
+        let ink = if side == Side::Mine { c.on_said } else { c.text };
         let icon = match file.media.split('/').next() {
             Some("video") => Icon::Video,
             Some("image") => Icon::Attach,
@@ -1009,7 +1009,7 @@ impl Conversation {
         let c = &style.colors;
         let radius = px(20.);
         let surface =
-            || div().rounded(radius).bg(c.flyout).border_1().border_color(c.card_border).shadow_lg().occlude();
+            || div().rounded(radius).bg(c.flyout).border_1().border_color(c.flyout_border).shadow_lg().occlude();
         let quick = QUICK.iter().enumerate().map(|(index, emoji)| {
             let message = message.clone();
             div()
@@ -1230,14 +1230,14 @@ fn aside(words: SharedString, cx: &App) -> AnyElement {
 fn new_line(cx: &App) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
-    let line = || div().flex_1().h(px(1.)).bg(c.accent.opacity(0.45));
+    let line = || div().flex_1().h(px(1.)).bg(c.waiting.opacity(0.5));
     div()
         .w_full()
         .flex()
         .items_center()
         .gap(px(12.))
         .child(line())
-        .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).text_color(c.accent_text).child("New"))
+        .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).text_color(c.waiting_text).child("New"))
         .child(line())
         .into_any_element()
 }
@@ -1284,7 +1284,7 @@ impl Render for Conversation {
                 .into_any_element(),
             false => self.composer.clone().into_any_element(),
         };
-        let (glow, line) = (c.glow, c.glow_border);
+        let (glow, line) = (c.selected, c.selected_border);
         div()
             .id("conversation")
             .size_full()

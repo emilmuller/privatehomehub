@@ -13,8 +13,8 @@ use gpui_kit::{
 use hub_app::{Account, Hit, can_undo, failure, go_to_and, keep_in, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Notice, Picked, Segmented, Tone, Toolbar, open_menu, page_width, region,
-    screen, side_width, status_bar,
+    ActiveStyle, Button, Icon, Notice, Picked, Segmented, Tone, Toolbar, open_menu, page_width, region, screen,
+    side_width, status_bar,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -41,7 +41,6 @@ use crate::{
 actions!(calendar, [GoToday, GoBack, GoOn, ShowDay, ShowWeek, ShowMonth, ShowAgenda, NewEvent]);
 
 const KEYS: &str = "Calendar";
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum View {

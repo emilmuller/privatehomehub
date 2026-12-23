@@ -316,8 +316,8 @@ impl CalendarEditor {
                 .rounded(style.metrics.card_radius)
                 .border_1()
                 .border_color(if picked { c.accent } else { c.control_border })
-                .bg(if picked { c.accent.opacity(0.12) } else { c.control })
-                .hover(|this| this.bg(if picked { c.accent.opacity(0.16) } else { c.control_hover }))
+                .bg(if picked { c.selected } else { c.control })
+                .hover(|this| this.bg(if picked { c.selected } else { c.control_hover }))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.content = match index {
@@ -500,7 +500,7 @@ impl CalendarEditor {
                 .h(px(34.))
                 .px(px(10.))
                 .rounded(style.metrics.control_radius)
-                .when(is_picked, |this| this.bg(c.accent.opacity(0.14)))
+                .when(is_picked, |this| this.bg(c.selected))
                 .hover(|this| this.bg(c.subtle_hover))
                 .cursor_pointer()
                 .text_body(&style)

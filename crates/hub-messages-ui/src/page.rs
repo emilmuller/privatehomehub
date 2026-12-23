@@ -213,7 +213,7 @@ impl Messages {
             .px(px(9.))
             .rounded(style.metrics.control_radius)
             .map(|this| match is_selected {
-                true => this.bg(c.glow),
+                true => this.bg(c.selected),
                 false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
             })
             .when(chat.gone, |this| this.opacity(0.55))
@@ -313,9 +313,9 @@ impl Messages {
                 .pl(px(9.))
                 .pr(px(11.))
                 .rounded_full()
-                .bg(c.glow)
+                .bg(c.selected)
                 .border_1()
-                .border_color(c.glow_border)
+                .border_color(c.selected_border)
                 .cursor_pointer()
                 .hover(|this| this.border_color(c.accent))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -340,10 +340,12 @@ impl Messages {
                     .on_click(move |_, _, cx| open_apart(id, cx)),
             );
         }
-        toolbar.right(Button::icon_only("details-button", Icon::Named("properties"), about).on_click(cx.listener(|this, _, _, cx| {
-            this.shows_details = !this.shows_details;
-            cx.notify();
-        })))
+        toolbar.right(Button::icon_only("details-button", Icon::Named("properties"), about).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.shows_details = !this.shows_details;
+                cx.notify();
+            },
+        )))
     }
 
     /// Nothing is open, or there is nothing yet.

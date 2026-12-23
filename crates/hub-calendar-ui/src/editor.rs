@@ -527,7 +527,7 @@ impl Editor {
                     .gap(px(3.))
                     .p(px(12.))
                     .rounded(style.metrics.control_radius)
-                    .bg(c.accent.opacity(if style.dark { 0.16 } else { 0.08 }))
+                    .bg(c.selected)
                     .child(
                         div()
                             .flex()
@@ -575,7 +575,7 @@ impl Editor {
                 .rounded_full()
                 .border_1()
                 .border_color(if picked { c.accent } else { c.control_border })
-                .when(picked, |this| this.bg(c.accent.opacity(0.14)))
+                .when(picked, |this| this.bg(c.selected))
                 .hover(|this| this.bg(c.subtle_hover))
                 .cursor_pointer()
                 .text_body(&style)

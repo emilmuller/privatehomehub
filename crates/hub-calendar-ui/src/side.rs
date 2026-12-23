@@ -143,7 +143,7 @@ fn small_day(page: &CalendarPage, day: Date, inside: bool, cx: &mut Context<Cale
         .flex()
         .items_center()
         .justify_center()
-        .bg(if inside { c.accent.opacity(0.10) } else { transparent_black() })
+        .bg(if inside { c.selected } else { transparent_black() })
         .child(
             div()
                 .id(SharedString::from(format!("small-{day}")))

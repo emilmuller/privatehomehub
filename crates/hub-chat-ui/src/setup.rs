@@ -316,9 +316,9 @@ impl Setup {
                                     .size(px(40.))
                                     .mb(px(16.))
                                     .rounded(px(13.))
-                                    .bg(c.glow)
+                                    .bg(c.selected)
                                     .border_1()
-                                    .border_color(c.glow_border)
+                                    .border_color(c.selected_border)
                                     .child(source.icon().size(px(20.)).text_color(c.accent_text)),
                             )
                             .child(div().pb(px(6.)).text_subtitle(&style).child(source.name()))
@@ -330,7 +330,7 @@ impl Setup {
                                     .gap(px(7.))
                                     .pt(px(12.))
                                     .text_caption(&style)
-                                    .text_color(c.success)
+                                    .text_color(c.text_secondary)
                                     .child(Icon::Success.size(px(14.)))
                                     .child(found)
                             })),
@@ -443,7 +443,7 @@ impl Setup {
                                 .items_center()
                                 .gap(px(8.))
                                 .text_strong(&style)
-                                .text_color(c.success)
+                                .text_color(c.text_secondary)
                                 .child(Icon::Success.size(px(16.)))
                                 .child(match &connected.provider.address {
                                     Some(address) => format!("{} answers at {address}", connected.provider.name),
@@ -563,7 +563,7 @@ impl Setup {
         let bar = part.map(|part| {
             div().h(px(6.)).w_full().rounded_full().bg(c.control).child(
                 div().h_full().w(gpui_kit::relative(part.max(0.02))).rounded_full().bg(if is_low {
-                    c.caution
+                    c.waiting_text
                 } else {
                     c.accent
                 }),

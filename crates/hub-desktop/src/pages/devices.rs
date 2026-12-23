@@ -124,7 +124,7 @@ impl Devices {
         Card::new()
             .flush()
             .child(row(
-                Icon::Shield.size(px(24.)).text_color(style.colors.success),
+                Icon::Shield.size(px(24.)).text_color(style.colors.text_secondary),
                 format!("Connected to {}", me.hub.name),
                 "Your data stays on your own hub, and everything between it and this device is encrypted.",
                 vec![details.into_any_element()],

@@ -31,7 +31,7 @@ pub fn passing(id: impl Into<ElementId>, words: SharedString, action: Option<But
                 .rounded(style.metrics.card_radius)
                 .bg(c.flyout)
                 .border_1()
-                .border_color(c.card_border)
+                .border_color(c.flyout_border)
                 .shadow_lg()
                 .text_body(&style)
                 .child(div().min_w_0().truncate().child(words))

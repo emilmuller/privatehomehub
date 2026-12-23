@@ -41,7 +41,6 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
     window.focus(&page.read(cx).focus.clone(), cx);
     page.into()
 })
-.glance(|_, cx| cx.new(crate::glance::Newest::new).into())
 .size(1180., 780.)
 .things(viewer::thing);
 
@@ -1193,9 +1192,9 @@ impl Photos {
                 .gap(px(18.))
                 .p(px(16.))
                 .rounded(style.metrics.card_radius)
-                .bg(c.glow)
+                .bg(c.selected)
                 .border_1()
-                .border_color(c.glow_border)
+                .border_color(c.selected_border)
                 .child(Icon::Person.size(px(24.)).text_color(c.accent_text))
                 .child(
                     div()

@@ -3,8 +3,8 @@ use std::rc::Rc;
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, Window,
-    div, linear_color_stop, linear_gradient, px, transparent_black, white,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div, px,
+    transparent_black,
 };
 
 use crate::{
@@ -183,7 +183,7 @@ impl RenderOnce for Button {
             .border_1()
             .text_body(&style)
             .text_color(text)
-            .font_weight(if kind == Kind::Primary { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+            .font_weight(FontWeight::NORMAL)
             .when_some(focus.as_ref(), |this, focus| this.track_focus(&focus.handle))
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |hovered, cx| {
@@ -214,24 +214,8 @@ fn surface(button: Stateful<Div>, kind: Kind, disabled: bool, light: f32, c: &Co
         return button.bg(rest).border_color(none);
     }
     match kind {
-        Kind::Primary => {
-            let top = Hsla { l: (c.accent.l + 0.025).min(0.93), ..c.accent };
-            button
-                .bg(linear_gradient(
-                    180.,
-                    linear_color_stop(blend(top, c.accent_hover, light), 0.),
-                    linear_color_stop(blend(c.accent, c.accent_hover, light), 1.),
-                ))
-                .border_color(none)
-                .shadow(vec![
-                    BoxShadow::new(px(0.), px(1.), c.card_shadow.opacity(0.18 + 0.06 * light)).blur_radius(px(2.)),
-                    BoxShadow::new(px(0.), px(1.), white().opacity(0.16)).inset(),
-                ])
-        }
-        Kind::Standard => button
-            .bg(blend(c.control, c.control_hover, light))
-            .border_color(c.control_border)
-            .shadow(vec![BoxShadow::new(px(0.), px(1.), c.control_edge.opacity(0.7)).inset()]),
+        Kind::Primary => button.bg(blend(c.accent, c.accent_hover, light)).border_color(none),
+        Kind::Standard => button.bg(blend(c.control, c.control_hover, light)).border_color(c.control_border),
         Kind::Subtle => button.bg(blend(none, c.subtle_hover, light)).border_color(none),
         Kind::Danger => button.bg(blend(c.control, c.critical_background, light)).border_color(blend(
             c.control_border,

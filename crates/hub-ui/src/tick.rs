@@ -2,8 +2,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, App, BoxShadow, ElementId, Role, SharedString, SpringAnimation, Toggled, Window, div, px,
-    transparent_black,
+    AnimationExt, App, ElementId, Role, SharedString, SpringAnimation, Toggled, Window, div, px, transparent_black,
 };
 
 use crate::{
@@ -56,11 +55,6 @@ impl RenderOnce for Tick {
                 this.border(px(1.6))
                     .border_color(blend(colors.text_disabled, colors.accent, light))
                     .bg(blend(transparent_black(), colors.accent, light))
-                    .shadow(vec![
-                        BoxShadow::new(px(0.), px(3.), colors.accent.opacity(0.4 * light))
-                            .blur_radius(px(8.))
-                            .spread_radius(px(-1.)),
-                    ])
                     // The check grows a little further than it has to and comes back.
                     .child(Icon::Check.size(px((15. * t).max(0.))).text_color(colors.on_accent))
             });

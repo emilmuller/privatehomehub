@@ -6047,6 +6047,8 @@ dependencies = [
 name = "hub-ui"
 version = "0.1.0"
 dependencies = [
+ "ashpd 0.14.3",
+ "futures",
  "gpui-kit",
  "hub-icons",
  "image",

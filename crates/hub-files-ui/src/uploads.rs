@@ -322,7 +322,7 @@ impl Render for Uploads {
                     .p(px(16.))
                     .child(match (busy, failed.is_empty()) {
                         (true, _) => progress_ring("uploading", px(24.), cx).into_any_element(),
-                        (_, true) => Icon::Success.size(px(24.)).text_color(c.success).into_any_element(),
+                        (_, true) => Icon::Success.size(px(24.)).text_color(c.text_secondary).into_any_element(),
                         _ => Icon::Warning.size(px(24.)).text_color(c.critical).into_any_element(),
                     })
                     .child(
@@ -376,7 +376,7 @@ pub fn drop_zone(
     let c = &style.colors;
     let half = |target: Target, icon: Icon, title: SharedString, text: &'static str| {
         let uploads = uploads.clone();
-        let (glow, line) = (c.glow, c.glow_border);
+        let (glow, line) = (c.selected, c.selected_border);
         div().id(title.clone()).relative().flex_1().rounded(px(28.)).child(glass(px(28.))).child(
             div()
                 .id("inside")

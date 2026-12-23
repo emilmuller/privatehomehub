@@ -17,7 +17,9 @@ fn main() {
         let mut picture = Pixmap::new(size, size).expect("it has a size");
         resvg::render(&tree, Transform::identity(), &mut picture.as_mut());
         // Windows only expects PNG for the largest.
-        if size == 256 { picture.encode_png().expect("it can be a PNG") } else {
+        if size == 256 {
+            picture.encode_png().expect("it can be a PNG")
+        } else {
             let pixels: Vec<_> = picture.pixels().iter().map(|pixel| pixel.demultiply()).collect();
             let pixels: Vec<_> = pixels.iter().flat_map(|c| [c.red(), c.green(), c.blue(), c.alpha()]).collect();
             hub_icons::windows_bitmap(size, &pixels)

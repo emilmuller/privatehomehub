@@ -392,10 +392,6 @@ impl Assistant {
         first(ConversationState::Waiting).or_else(|| first(ConversationState::Working))
     }
 
-    pub fn is_ready(&self) -> bool {
-        self.status.ready().is_none_or(|status| status.ready)
-    }
-
     /// What is there before anything was said.
     fn greeting(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
