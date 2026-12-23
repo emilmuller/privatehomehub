@@ -26,8 +26,8 @@ use jiff::{Timestamp, civil::Date, civil::DateTime, tz::TimeZone};
 
 pub use bundle::{Bundle, Entry, Id, Unreadable};
 pub use guide::{GUIDES, Guide};
-pub use journal::{Unfinished, unfinished};
-pub use run::{Choices, Import, Outcome, Progress, State};
+pub use journal::{Unfinished, give_up, unfinished};
+pub use run::{Choices, Count, Import, Outcome, Progress, State};
 
 /// In this order. What one of them takes, the next ones do not see, so the most particular one comes first.
 const READERS: [&dyn Reader; 3] = [&whatsapp::WhatsApp, &calendars::Calendars, &photos::Photos];

@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, Role,
     SharedString, Stateful, Subscription, Task, Window, div, px,
 };
-use hub_app::{Hit, HomeAssistant, Sign, Thing, go_to_and, keep_in, now_showing, own_window, show};
+use hub_app::{BRING, Hit, HomeAssistant, Sign, Thing, go_to, go_to_and, keep_in, now_showing, own_window, show};
 use hub_chat_ui::{
     Assistant, Back, ComeForward,
     days::short_time,
@@ -20,7 +20,7 @@ use hub_client::{
     protocol::ai::ConversationState,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Light, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge,
+    ActiveStyle, Button, Edge, Field, Icon, Kind, Light, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge,
     motion::Rise, open_menu, page_width, progress_ring, screen, side, side_title, side_width,
 };
 use jiff::{Timestamp, ZonedDateTime};
@@ -33,6 +33,7 @@ use crate::{
     details::{self, details},
     faces::{ai_face, face, others},
     glance::last_words,
+    old::{self, OldChats, OldTalk, old_face},
     rows::{first_name, in_short},
     start::NewChat,
 };
@@ -44,6 +45,11 @@ const NARROW: gpui_kit::Pixels = px(700.);
 pub struct Messages {
     chats: Entity<Chats>,
     open: Option<Entity<Conversation>>,
+    /// The one from another app that is shown instead.
+    old: Option<Entity<OldTalk>>,
+    old_chats: Entity<OldChats>,
+    /// They are out of the way at first.
+    shows_old: bool,
     /// Those that were opened since the app started, so that going back to one is instant.
     known: HashMap<Uuid, Entity<Conversation>>,
     /// The one this window is for. It shows nothing else then.
@@ -70,8 +76,10 @@ impl Messages {
     fn new(only: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let chats = Chats::of(cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let old_chats = OldChats::of(cx);
         let mut changes = vec![
             cx.observe(&chats, |_, _, cx| cx.notify()),
+            cx.observe(&old_chats, |_, _, cx| cx.notify()),
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
         ];
         let assistant = only.is_none().then(|| Assistant::of(window, cx));
@@ -87,6 +95,9 @@ impl Messages {
         let mut this = Self {
             chats,
             open: None,
+            old: None,
+            old_chats,
+            shows_old: false,
             known: HashMap::new(),
             only,
             assistant,
@@ -117,7 +128,7 @@ impl Messages {
         if self.is_narrow && self.only.is_none() {
             return open_apart(id, cx);
         }
-        let is_open = self.open.as_ref().is_some_and(|open| open.read(cx).id == id);
+        let is_open = self.old.take().is_none() && self.open.as_ref().is_some_and(|open| open.read(cx).id == id);
         let conversation = match self.known.get(&id) {
             Some(known) => {
                 if !is_open {
@@ -152,6 +163,24 @@ impl Messages {
         });
     }
 
+    fn show_old(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        if self.is_narrow {
+            if let Some(thing) = old::thing(&old::key_of(id), cx) {
+                show(thing, cx);
+            }
+            return;
+        }
+        let was_with_assistant = std::mem::take(&mut self.is_with_assistant);
+        let is_open = self.old.as_ref().is_some_and(|old| old.read(cx).id == id);
+        if !is_open {
+            self.old = Some(cx.new(|cx| OldTalk::new(id, true, cx)));
+        }
+        if !is_open || was_with_assistant {
+            self.visit += 1;
+        }
+        cx.notify();
+    }
+
     pub fn start(&mut self, with: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         let (this, here) = (cx.weak_entity(), window.window_handle());
         let started = move |chat: Uuid, cx: &mut App| {
@@ -167,7 +196,7 @@ impl Messages {
         let words = self.search.read(cx).value().trim().to_lowercase();
         let view = self.chats.read(cx).view().clone();
         let now = ZonedDateTime::now();
-        let selected = self.open.as_ref().filter(|_| !self.is_narrow && !self.is_with_assistant);
+        let selected = self.open.as_ref().filter(|_| !self.is_narrow && !self.is_with_assistant && self.old.is_none());
         let selected = selected.map(|open| open.read(cx).id);
         let mut lines: Vec<AnyElement> = Vec::new();
         lines.extend(self.assistant_line(&words, &now, cx));
@@ -178,6 +207,7 @@ impl Messages {
             }
             lines.push(self.line(chat, found.flatten(), selected, &now, cx));
         }
+        lines.extend(self.old_lines(&words, &now, cx));
         let is_empty = lines.is_empty();
         let new = Button::icon_only("new-chat", Icon::Compose, "New chat")
             .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx)));
@@ -217,6 +247,80 @@ impl Messages {
             return content.bg(style.colors.side).into_any_element();
         }
         side("chats-list", Edge::Left, LIST_WIDTH, content, cx).into_any_element()
+    }
+
+    /// Chats from other apps, under one line that opens them. Whoever looks for something sees them right away.
+    fn old_lines(&self, words: &str, now: &ZonedDateTime, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let style = cx.style();
+        let c = &style.colors;
+        let all = self.old_chats.read(cx).all().to_vec();
+        let found: Vec<_> = all.iter().filter(|chat| chat.title.to_lowercase().contains(words)).collect();
+        if found.is_empty() {
+            return Vec::new();
+        }
+        let is_open = self.shows_old || !words.is_empty();
+        let head = div()
+            .id("from-before")
+            .role(Role::Button)
+            .aria_label("Chats from other apps")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .h(px(34.))
+            .mt(px(8.))
+            .px(px(9.))
+            .rounded(style.metrics.control_radius)
+            .cursor_pointer()
+            .hover(|this| this.bg(c.subtle_hover))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.shows_old = !this.shows_old;
+                cx.notify();
+            }))
+            .child((if is_open { Icon::ChevronDown } else { Icon::ChevronRight }).size(px(14.)))
+            .child(div().flex_1().text_caption(&style).font_weight(FontWeight::SEMIBOLD).child("From before"))
+            .child(div().text_caption(&style).text_color(c.text_tertiary).child(all.len().to_string()))
+            .text_color(c.text_secondary);
+        let mut lines = vec![head.into_any_element()];
+        if !is_open {
+            return lines;
+        }
+        let selected =
+            self.old.as_ref().filter(|_| !self.is_narrow && !self.is_with_assistant).map(|old| old.read(cx).id);
+        for chat in found {
+            let id = chat.id;
+            let is_selected = selected == Some(id);
+            let line = div()
+                .id(ElementId::Uuid(id))
+                .role(Role::Tab)
+                .aria_label(chat.title.clone())
+                .aria_selected(is_selected)
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(10.))
+                .h(px(46.))
+                .px(px(9.))
+                .rounded(style.metrics.control_radius)
+                .map(|this| match is_selected {
+                    true => this.bg(c.selected),
+                    false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.show_old(id, cx)))
+                .child(old_face(chat, px(30.)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().text_body(&style).child(chat.title.clone()))
+                        .child(div().truncate().text_caption(&style).child(chat.service.clone())),
+                )
+                .children(chat.last().map(|last| {
+                    div().flex_none().text_size(px(11.)).text_color(c.text_tertiary).child(short_time(last, now))
+                }));
+            lines.push(line.into_any_element());
+        }
+        lines
     }
 
     fn line(
@@ -375,6 +479,17 @@ impl Messages {
         if let Some(ai) = ai {
             toolbar = toolbar.right(div().pr(px(6.)).child(ai));
         }
+        if hub_calls_ui::can_call(chat) {
+            toolbar = toolbar
+                .right(
+                    Button::icon_only("call", Icon::Named("call"), "Call")
+                        .on_click(move |_, _, cx| hub_calls_ui::call(id, false, cx)),
+                )
+                .right(
+                    Button::icon_only("video-call", Icon::Named("video-call"), "Video call")
+                        .on_click(move |_, _, cx| hub_calls_ui::call(id, true, cx)),
+                );
+        }
         if self.only.is_none() {
             toolbar = toolbar.inner().right(
                 Button::icon_only("apart", Icon::Apart, "Open in its own window")
@@ -408,6 +523,7 @@ impl Messages {
                 .child(progress_ring("opening", px(30.), cx))
                 .into_any_element();
         }
+        let is_new = chats.view().chats.is_empty() && self.old_chats.read(cx).all().is_empty();
         let me = chats.me().map(|me| me.account);
         let contacts = chats.view().contacts.clone();
         let people = contacts
@@ -458,6 +574,11 @@ impl Messages {
                         .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx))),
                 ),
             )
+            .when(is_new, |this| {
+                let bring = Button::new("bring", "Bring old chats along").kind(Kind::Subtle);
+                let bring = bring.icon(Icon::Named("package")).on_click(|_, _, cx| go_to(BRING, cx));
+                this.child(div().relative().mt(px(8.)).child(bring))
+            })
             .into_any_element()
     }
 }
@@ -608,6 +729,9 @@ pub fn open_apart(chat: Uuid, cx: &mut App) {
 
 /// One chat, for a window or a tab.
 pub fn thing(chat: &str, cx: &mut App) -> Option<Thing> {
+    if let Some(old) = old::thing(chat, cx) {
+        return Some(old);
+    }
     Some(thing_of(chat.parse().ok()?, cx))
 }
 
@@ -692,6 +816,19 @@ impl Render for Messages {
         }
         if self.is_narrow && shows_list {
             return div().size_full().child(self.list(window, cx));
+        }
+        // It was deleted, or somebody else signed in.
+        let old = self.old.take_if(|old| !self.old_chats.read(cx).has(old.read(cx).id));
+        drop(old);
+        if let Some(old) = &self.old {
+            let room = page_width(window, cx) - px(side_width("chats-list", LIST_WIDTH, cx));
+            old.update(cx, |old, _| old.room = room);
+            let old = div().size_full().child(old.clone()).rise(("visit", self.visit), 0);
+            return div()
+                .size_full()
+                .flex()
+                .child(self.list(window, cx))
+                .child(div().flex_1().min_w_0().h_full().child(old));
         }
         if let Some(open) = &self.open {
             let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };

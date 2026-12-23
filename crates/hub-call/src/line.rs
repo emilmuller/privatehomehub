@@ -115,7 +115,9 @@ const FIRST_GUESS_NEAR: u32 = 5_000_000;
 /// Whether two addresses look like the same network. A wrong answer only makes the beginning of a call a little worse.
 fn is_near(one: SocketAddr, other: SocketAddr) -> bool {
     match (one.ip(), other.ip()) {
-        (IpAddr::V4(one), IpAddr::V4(other)) => one.is_private() && one.octets()[..3] == other.octets()[..3],
+        (IpAddr::V4(one), IpAddr::V4(other)) => {
+            (one.is_private() || one.is_loopback()) && one.octets()[..3] == other.octets()[..3]
+        }
         (IpAddr::V6(one), IpAddr::V6(other)) => one.octets()[..8] == other.octets()[..8],
         _ => false,
     }

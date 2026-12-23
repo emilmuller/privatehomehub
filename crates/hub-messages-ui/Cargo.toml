@@ -13,6 +13,7 @@ emojis.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true
+hub-calls-ui.workspace = true
 hub-chat-ui.workspace = true
 hub-client.workspace = true
 hub-elements-ui.workspace = true

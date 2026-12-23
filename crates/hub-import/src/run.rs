@@ -189,8 +189,8 @@ impl Import {
             }
         }
         if !self.choices.without_photos {
-            let mut photos =
-                stream::iter(&self.found.things.photos).map(|photo| self.photo(photo)).buffer_unordered(AT_ONCE);
+            let all = &self.found.things.photos;
+            let mut photos = stream::iter(0..all.len()).map(|at| self.photo(&all[at])).buffer_unordered(AT_ONCE);
             while let Some(brought) = photos.next().await {
                 brought?;
             }
@@ -421,11 +421,11 @@ impl Import {
 }
 
 impl Choices {
-    fn has_calendar(&self, calendar: &CalendarFile) -> bool {
+    pub fn has_calendar(&self, calendar: &CalendarFile) -> bool {
         !self.without_calendars.contains(&calendar.name)
     }
 
-    fn has_chat(&self, chat: &Chat) -> bool {
+    pub fn has_chat(&self, chat: &Chat) -> bool {
         !self.without_chats.contains(&chat.title)
     }
 }

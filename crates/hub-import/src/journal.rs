@@ -32,6 +32,14 @@ pub fn unfinished(folder: &Path) -> Option<Unfinished> {
     serde_json::from_slice(&std::fs::read(folder.join(PLAN)).ok()?).ok()
 }
 
+/// Does not go on with it. What has arrived stays, and doing it again later is as quick as going on.
+pub fn give_up(folder: &Path) -> io::Result<()> {
+    match std::fs::remove_file(folder.join(PLAN)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Note {

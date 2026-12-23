@@ -9,7 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
 /// Somebody who writes again within this time goes on with what they were saying.
-const SAME_BREATH: SignedDuration = SignedDuration::from_mins(5);
+pub const SAME_BREATH: SignedDuration = SignedDuration::from_mins(5);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Row {
@@ -133,7 +133,7 @@ fn is_said(message: &Message) -> bool {
     !matches!(message.body, Body::Event(_))
 }
 
-fn is_same_day(a: jiff::Timestamp, b: jiff::Timestamp, zone: &TimeZone) -> bool {
+pub fn is_same_day(a: jiff::Timestamp, b: jiff::Timestamp, zone: &TimeZone) -> bool {
     a.to_zoned_datetime(zone.clone()).date() == b.to_zoned_datetime(zone.clone()).date()
 }
 

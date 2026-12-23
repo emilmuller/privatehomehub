@@ -24,6 +24,8 @@ const CAMERA: Shape = Shape { width: 1920, height: 1080, pace: 60 };
 const SCREEN: Shape = Shape { width: 3840, height: 2160, pace: 60 };
 /// After this long, a better size is tried. A smaller one is taken at once if it has to be.
 const SETTLED: Duration = Duration::from_secs(3);
+/// So often in a row a camera or a screen may fail before somebody is told.
+const MOST_FAILURES: u32 = 4;
 
 /// How large each place is drawn.
 #[derive(Default)]
@@ -136,7 +138,7 @@ impl Sending {
             next: Duration::ZERO,
         };
         thread::spawn(move || {
-            if let Err(error) = film.run(source) {
+            if let Err(error) = film.run_on(&source) {
                 tracing::warn!("{:?} ended: {error}", film.kind);
                 let trouble = match (film.kind, &error) {
                     (Kind::Screen, _) => Trouble::NoScreen,
@@ -176,10 +178,10 @@ enum Filming {
 }
 
 impl Filming {
-    fn start(gpu: &Gpu, source: Source) -> Result<Self, VideoError> {
+    fn start(gpu: &Gpu, source: &Source) -> Result<Self, VideoError> {
         Ok(match source {
             Source::Camera(id) => Self::Camera(Box::new(Camera::open(gpu, id.as_deref(), CAMERA)?)),
-            Source::Screen(id) => Self::Screen(Screen::open(gpu, &id)?),
+            Source::Screen(id) => Self::Screen(Screen::open(gpu, id)?),
             Source::Pretend => {
                 // Two seconds that go around, made before they are needed.
                 let make = |n| gpu.take(&pretend::picture(1280, 720, n));
@@ -231,7 +233,25 @@ struct Film {
 }
 
 impl Film {
-    fn run(&mut self, source: Source) -> Result<(), VideoError> {
+    /// Begins again if something fails that may work the next time: a driver that was updated, a camera that another
+    /// app gives back, a screen that changed its size.
+    fn run_on(&mut self, source: &Source) -> Result<(), VideoError> {
+        let mut failures = 0;
+        loop {
+            let began = Instant::now();
+            let Err(error) = self.run(source) else { return Ok(()) };
+            failures = if began.elapsed() > SETTLED { 1 } else { failures + 1 };
+            if matches!(error, VideoError::NotAllowed) || failures > MOST_FAILURES || self.wishes.stop.load(Relaxed) {
+                return Err(error);
+            }
+            tracing::warn!("{:?} begins again: {error}", self.kind);
+            self.compressor = None;
+            self.wishes.whole.store(true, Relaxed);
+            thread::sleep(Duration::from_millis(150) * failures);
+        }
+    }
+
+    fn run(&mut self, source: &Source) -> Result<(), VideoError> {
         let Abilities { gpu, compresses, .. } = abilities().ok_or(VideoError::None)?;
         let coding = Coding::best(compresses, &self.theirs);
         let mut filming = Filming::start(gpu, source)?;
@@ -273,7 +293,7 @@ impl Film {
         if bits == 0 || !self.wishes.room.load(Relaxed) || at < self.next {
             return Ok(());
         }
-        let pace = if self.kind == Kind::Screen { pace(bits).min(30).max(5) } else { pace(bits) }.min(most);
+        let pace = if self.kind == Kind::Screen { pace(bits).clamp(5, 30) } else { pace(bits) }.min(most);
         let shape = Shape { width: picture.width, height: picture.height, pace };
         let shape = shape.within(SCREEN.height).fitting(coding, bits);
         let is_right = self.compressor.as_ref().is_some_and(|now| {

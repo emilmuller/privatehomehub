@@ -69,6 +69,19 @@ pub fn until(moment: Timestamp) -> String {
     moment.to_zoned_datetime(TimeZone::system()).strftime("%A %-d %B at %H:%M").to_string()
 }
 
+/// How many there are of something, such as `1 photo` or `12,431 photos`.
+pub fn many(count: usize, one: &str, more: &str) -> String {
+    let digits = count.to_string();
+    let mut words = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            words.push(',');
+        }
+        words.push(digit);
+    }
+    format!("{words} {}", if count == 1 { one } else { more })
+}
+
 pub fn size(bytes: i64) -> String {
     let megabytes = bytes as f64 / 1_000_000.0;
     match megabytes {

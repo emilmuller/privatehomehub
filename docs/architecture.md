@@ -26,6 +26,10 @@ flowchart LR
     mapui --> map
     messenger --> crypto
     call[hub-call] --> sound[hub-sound]
+    calls-ui[hub-calls-ui] --> calls[hub-calls]
+    calls --> call
+    calls --> audio[hub-audio]
+    calls --> video[hub-video]
     server[hub-server] --> web[hub-web]
     server --> tls
     server --> messages[hub-messages]
@@ -104,6 +108,10 @@ flowchart LR
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
 | `hub-sound` | Clean sound: takes out echo and noise, and makes everybody equally loud |
 | `hub-call` | Calls: carries voices and pictures over good and bad networks, sealed from end to end. No I/O. |
+| `hub-audio` | Microphones and speakers |
+| `hub-video` | Cameras and screens, and pictures compressed and opened by the graphics card |
+| `hub-calls` | The calls of this device: puts the four above together with the network, on threads of its own |
+| `hub-calls-ui` | The window of a call and the small one that rings |
 | `hub-messenger` | One device's part in chats: encryption, what it remembers, keeping up. Used by apps and by the AI of the home. |
 | `hub-chat-ai` | The AI as a member of chats: its own keys and device, when it listens, what it says |
 | `hub-position` | Where this device is, as its system knows it |
@@ -121,6 +129,7 @@ flowchart LR
 | `hub-earth` | Draws the earth from space, as it is right now |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-map-ui` | A map to put anywhere, with people and places on it |
+| `hub-import-ui` | The page where people bring things along, from files, folders and other systems |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-weather-ui` | The page with the weather |
@@ -288,6 +297,8 @@ With **Settings**, then **Files on this computer**, everything from Files is a f
 - Everything is private until the person shares it.
 - What belongs to a photo is a `part` below it: the original of an edited one, or the clip of a live photo. It moves, is copied and is deleted with the photo.
 - **Old chats** are not chats of ours, because nobody can prove who wrote what. They can be read and do not go on. The device seals them in pages with a key made from the account key, so only the person's own devices can open them, and neither the hub nor the AI can. Messages are recognised by their minute and text, so exports from different phones, with and without pictures, become one chat.
+
+The page for all of it is in Settings (`hub-import-ui`). What it does goes on whichever page people are on, and after the app was closed. Anything else that takes long can show itself in the same quiet way: `hub_app::now_doing` puts a small ring in the title bar of Home for as long as it goes on, and `done_doing` only tells people who have gone on to something else.
 
 **Staying connected** to another system, such as Immich, is the job of `hub-sources`. It runs on the hub, because that is always on. First it writes down everything the other system has, then it brings over two at a time, so an interruption costs little and one photo that does not work holds up no other. It asks for changes every five minutes, and looks at everything again once a week. It only reads there. A change there arrives here, unless somebody changed the same thing here, and what is deleted there stays here. Another system is another `Service`. Google Photos cannot be one: since 2025, apps may only read what they put there themselves.
 
@@ -459,7 +470,13 @@ Two people talk directly from device to device, so what they say never makes a d
 - *Resending lost pieces of the voice.* Over a long way they arrive when it is too late and make NetEQ wait for the next ones too: 142 ms instead of 84. It now depends on how long the way is.
 - *Two noise filters in a row.* Windows and headsets have their own. Sound is asked for raw where the system allows it.
 
-**Not built yet**: camera, compressing pictures, screen sharing, signals and the window of a call. After that groups through the hub, then other homes. A connection between homes goes the same way as at home once both hubs can tell each other the addresses of the devices.
+**Ringing** goes through the chat. A signal is something that only matters for this moment: sealed with a key from the group, signed by the device, always equally large, and forgotten by the hub after a minute. Whoever calls while the other one does the same gets connected without either having to answer.
+
+**The windows** (`hub-calls-ui`) only draw what `hub-calls` says. A picture stays on the graphics card's own path: opened there, made as large as it is drawn, and shown as a texture, so a call costs the rest of the app nothing. A call that comes in while a game, a film or a presentation fills the screen does not ring. The chat says afterwards that somebody called.
+
+`HOMEHUB_PRETEND_CALLS=1` makes calls with made-up sound and pictures. No microphone and no camera is opened then. `cargo run --release -p hub-calls --example call_check` does the same without the app, in numbers.
+
+**Not built yet**: groups through the hub, then other homes. A connection between homes goes the same way as at home once both hubs can tell each other the addresses of the devices.
 
 ## Backups
 

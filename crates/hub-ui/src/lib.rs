@@ -11,6 +11,7 @@
 //! To see the app in another light, start it with `HUB_THEME` set to `light` or `dark`. `HUB_STYLE` set to `windows`,
 //! `macos` or `gnome` shows how it looks on another system.
 
+mod busy;
 mod button;
 mod choose;
 mod colors;
@@ -45,6 +46,7 @@ mod tick;
 mod window;
 mod window_icon;
 
+pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use choose::{
     Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, options, switch,

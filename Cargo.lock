@@ -6157,7 +6157,25 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "hub-calls-ui"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "hub-app",
+ "hub-calls",
+ "hub-client",
+ "hub-ui",
+ "tokio",
+ "tracing",
+ "uuid",
+ "windows 0.62.2",
  "zeroize",
 ]
 
@@ -6289,6 +6307,7 @@ dependencies = [
  "hub-client",
  "hub-elements-ui",
  "hub-files-ui",
+ "hub-import-ui",
  "hub-messages-ui",
  "hub-papers-ui",
  "hub-screens-ui",
@@ -6480,6 +6499,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-import-ui"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "futures",
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-import",
+ "hub-ui",
+ "jiff 1.1.1",
+ "sys-locale",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "hub-internet"
 version = "0.1.0"
 dependencies = [
@@ -6591,6 +6628,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "hub-app",
+ "hub-calls-ui",
  "hub-chat-ui",
  "hub-client",
  "hub-elements-ui",
