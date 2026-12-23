@@ -13,8 +13,9 @@ use super::{
 
 /// After this time every flake and every drop has come back to where it started.
 const LOOP: Duration = Duration::from_secs(120);
-/// More than this nobody sees in something so small.
-const FRAMES_PER_SECOND: f32 = 30.;
+/// Every second picture of an ordinary screen, which is 30. The next one has to be asked for well before it is due, or it
+/// comes too late and only every third is drawn.
+const FRAMES_PER_SECOND: f32 = 45.;
 /// How heavily it snows when the app only knows that it is a cold winter.
 const SOME: f32 = 0.5;
 
