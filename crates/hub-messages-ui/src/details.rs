@@ -3,14 +3,14 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, FontWeight, Window, div, px};
 use hub_client::messenger::{Address, ChatKind, ChatView, Content, MemberRole, Wish};
-use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, glass, menu};
+use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, Sure, glass, menu};
 use uuid::Uuid;
 
 use crate::{
     chats::Chats,
     faces::{face, member_face},
     page::Messages,
-    start::{AddPeople, Describe, SafetyNumber, Sure, ai_switch},
+    start::{AddPeople, Describe, SafetyNumber, ai_switch},
 };
 
 pub const WIDTH: f32 = 300.;

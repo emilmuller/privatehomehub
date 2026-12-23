@@ -2,6 +2,7 @@
 //!
 //! - [`talk`] turns what the hub sends into what people see. It draws nothing, so it can be tested without a window.
 //! - `transcript` draws one conversation, `composer` is where people write, and `page` puts everything together.
+//! - `list` is every conversation, and how to find, rename and delete one.
 //! - `glance` is the field on Home.
 //! - `hands` is how the AI works in folders on this computer.
 //! - `news` is what the AI wants somebody to know, and `mind` shows what it does, knows and may do.
@@ -10,6 +11,7 @@
 mod composer;
 mod glance;
 mod hands;
+mod list;
 pub mod look;
 mod mind;
 pub mod motion;

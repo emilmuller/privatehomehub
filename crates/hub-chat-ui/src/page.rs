@@ -16,31 +16,31 @@ use hub_client::protocol::{
         ConversationState, Notification,
     },
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, glass, glow, menu, shine};
-use jiff::{ToSpan, ZonedDateTime, tz::TimeZone};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, glow, menu, shine};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
     composer::{Composer, Said},
-    hands, look,
-    mind::{Mind, Wish},
+    hands,
+    list::Finder,
+    look,
+    mind::Mind,
     motion::{quick, smooth},
     setup::{Chosen, Setup},
     transcript::Transcript,
 };
 
-const LIST_WIDTH: f32 = 264.;
-
 pub struct Assistant {
     status: Loaded<AiStatus>,
-    conversations: Loaded<Vec<Conversation>>,
+    pub(crate) conversations: Loaded<Vec<Conversation>>,
     /// The open conversation. A new one when empty.
-    open: Option<Entity<Transcript>>,
+    pub(crate) open: Option<Entity<Transcript>>,
     /// Those that were opened since the app started, so that going back to one is instant.
     known: HashMap<Uuid, Entity<Transcript>>,
     composer: Option<Entity<Composer>>,
     /// In view instead of a conversation.
-    mind: Option<Entity<Mind>>,
+    pub(crate) mind: Option<Entity<Mind>>,
     /// What the AI wanted to say and nobody has seen yet, newest first.
     pub(crate) news: Vec<Notification>,
     /// Open while the owner chooses the AI, or as long as there is none.
@@ -49,7 +49,8 @@ pub struct Assistant {
     model: Option<String>,
     /// The folder the next new conversation works in.
     computer: Option<Computer>,
-    shows_list: bool,
+    pub(crate) shows_list: bool,
+    pub(crate) finder: Finder,
     subscriptions: Vec<Subscription>,
 }
 
@@ -76,6 +77,7 @@ impl Assistant {
             model: None,
             computer: None,
             shows_list: true,
+            finder: Finder::default(),
             subscriptions: Vec::new(),
         };
         this.load(cx);
@@ -181,7 +183,15 @@ impl Assistant {
         cx.notify();
     }
 
-    fn start_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows a conversation at the place that was found in it.
+    pub(crate) fn show_place(&mut self, id: Uuid, entry: Uuid, cx: &mut Context<Self>) {
+        self.show(id, cx);
+        if let Some(open) = &self.open {
+            open.update(cx, |open, cx| open.reveal(entry, cx));
+        }
+    }
+
+    pub(crate) fn start_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.know(cx);
         self.mind = None;
         self.open = None;
@@ -192,7 +202,7 @@ impl Assistant {
         self.subscriptions.push(cx.observe(transcript, |_, _, cx| cx.notify()));
     }
 
-    fn write(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn write(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(composer) = &self.composer {
             composer.update(cx, |composer, cx| composer.focus(window, cx));
         }
@@ -294,7 +304,7 @@ impl Assistant {
     }
 
     /// The hub tells every app about it, this one included.
-    fn change(&self, id: Uuid, change: ConversationChange, cx: &mut Context<Self>) {
+    pub(crate) fn change(&self, id: Uuid, change: ConversationChange, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         let answer = online(cx, async move { ai.change(id, &change).await });
         cx.spawn(async move |this, cx| {
@@ -329,213 +339,6 @@ impl Assistant {
 
     pub fn is_ready(&self) -> bool {
         self.status.ready().is_none_or(|status| status.ready)
-    }
-
-    fn put_away(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        let ai = Account::session(cx).ai();
-        let change = ConversationChange { archived: Some(true), ..Default::default() };
-        if self.open.as_ref().is_some_and(|open| open.read(cx).id == Some(id)) {
-            self.open = None;
-        }
-        if let Loaded::Ready(all) = &mut self.conversations
-            && let Some(conversation) = all.iter_mut().find(|conversation| conversation.id == id)
-        {
-            conversation.archived = true;
-        }
-        let answer = online(cx, async move { ai.change(id, &change).await });
-        cx.spawn(async move |this, cx| {
-            if let Err(error) = answer.await {
-                let _ = this.update(cx, |this, cx| {
-                    failure(&error, cx);
-                    this.load(cx);
-                });
-            }
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn list(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let selected = self.open.as_ref().filter(|_| self.mind.is_none()).and_then(|open| open.read(cx).id);
-        let lines = self.conversations.show(cx, |all| {
-            let visible = |conversation: &&Conversation| !conversation.archived;
-            let of = |kind| move |conversation: &&Conversation| conversation.kind == kind;
-            let mut lines: Vec<AnyElement> = Vec::new();
-            let mut heading = None;
-            for conversation in all.iter().filter(visible).filter(of(ConversationKind::Task)).take(6) {
-                if heading.replace("On its own").is_none() {
-                    lines.push(self.heading("On its own", cx).into_any_element());
-                }
-                lines.push(self.line(conversation, selected, cx));
-            }
-            let now = ZonedDateTime::now();
-            for conversation in all.iter().filter(visible).filter(of(ConversationKind::Chat)) {
-                let group = age(&conversation.updated_at.to_zoned_datetime(TimeZone::system()), &now);
-                if heading.replace(group) != Some(group) {
-                    lines.push(self.heading(group, cx).into_any_element());
-                }
-                lines.push(self.line(conversation, selected, cx));
-            }
-            div().flex().flex_col().gap(px(2.)).children(lines).into_any_element()
-        });
-        let width = transition("list", if self.shows_list { LIST_WIDTH } else { 0. }, smooth(), window, cx);
-        div()
-            .flex_none()
-            .w(px(width))
-            .h_full()
-            .pt(px(12.))
-            .pb(px(16.))
-            .overflow_hidden()
-            .child(
-                div()
-                    .relative()
-                    .w(px(LIST_WIDTH - 12.))
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .rounded(style.metrics.card_radius)
-                    .child(glass(style.metrics.card_radius))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .flex_none()
-                            .h(px(56.))
-                            .pl(px(20.))
-                            .pr(px(10.))
-                            .child(div().flex_1().text_strong(&style).child("Conversations"))
-                            .child(
-                                Button::icon_only("new", Icon::Compose, "New conversation")
-                                    .on_click(cx.listener(|this, _, window, cx| this.start_new(window, cx))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("conversations")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .px(px(8.))
-                            .pb(px(12.))
-                            .children(self.news_list(cx))
-                            .child(lines),
-                    )
-                    .child(self.behind(cx)),
-            )
-            .into_any_element()
-    }
-
-    /// The way to everything about the AI itself.
-    fn behind(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
-        let c = &style.colors;
-        div().flex_none().p(px(8.)).border_t_1().border_color(c.divider).child(
-            div()
-                .id("behind")
-                .role(gpui_kit::Role::Button)
-                .aria_label("Behind the scenes")
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .h(px(40.))
-                .px(px(12.))
-                .rounded(style.metrics.control_radius + px(2.))
-                .cursor_pointer()
-                .text_body(&style)
-                .map(|this| match self.mind.is_some() {
-                    true => this.bg(c.glow_along()).text_color(c.text),
-                    false => this.text_color(c.text_secondary).hover(|this| this.bg(c.subtle_hover)),
-                })
-                .on_click(cx.listener(|this, _, window, cx| this.look_behind(window, cx)))
-                .child(Icon::Idea.size(px(16.)).text_color(c.accent_text))
-                .child("Behind the scenes"),
-        )
-    }
-
-    fn look_behind(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mind = cx.new(|cx| Mind::new(window, cx));
-        cx.subscribe(&mind, |this, _, wish, cx| match wish {
-            Wish::Conversation(id) => this.show(*id, cx),
-        })
-        .detach();
-        self.mind = Some(mind);
-        cx.notify();
-    }
-
-    fn heading(&self, words: &'static str, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
-        div()
-            .px(px(12.))
-            .pt(px(14.))
-            .pb(px(4.))
-            .text_caption(&style)
-            .text_color(style.colors.text_tertiary)
-            .child(words)
-    }
-
-    fn line(&self, conversation: &Conversation, selected: Option<Uuid>, cx: &Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let id = conversation.id;
-        let is_selected = selected == Some(id);
-        let title = match conversation.title.trim() {
-            "" => "New conversation".to_owned(),
-            title => title.to_owned(),
-        };
-        let mark = match conversation.state {
-            ConversationState::Working => {
-                Some(Light::new(("light", id.as_u128() as u64), px(12.)).working(true).into_any_element())
-            }
-            ConversationState::Waiting => Some(div().size(px(8.)).rounded_full().bg(c.accent_text).into_any_element()),
-            ConversationState::Failed => Some(Icon::Warning.size(px(12.)).text_color(c.caution).into_any_element()),
-            ConversationState::Idle if self.has_news(id) => {
-                Some(div().size(px(8.)).rounded_full().bg(c.accent_text).into_any_element())
-            }
-            ConversationState::Idle => None,
-        };
-        let group = SharedString::from(format!("line-{id}"));
-        div()
-            .id(("conversation", id.as_u128() as u64))
-            .group(group.clone())
-            .relative()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(px(36.))
-            .pl(px(12.))
-            .pr(px(6.))
-            .rounded(style.metrics.control_radius + px(2.))
-            .cursor_pointer()
-            .map(|this| match is_selected {
-                true => this.bg(c.glow_along()),
-                false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.show(id, cx);
-                this.write(window, cx);
-            }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_body(&style)
-                    .text_color(if is_selected { c.text } else { c.text_secondary })
-                    .child(title),
-            )
-            .children(mark)
-            .child(div().absolute().right(px(4.)).opacity(0.).group_hover(group, |this| this.opacity(1.)).child(
-                div().rounded(px(6.)).bg(c.flyout).child(
-                    Button::icon_only(("put-away", id.as_u128() as u64), Icon::Archive, "Put away").on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.put_away(id, cx);
-                        }),
-                    ),
-                ),
-            ))
-            .into_any_element()
     }
 
     /// What is there before anything was said.
@@ -608,22 +411,6 @@ impl Assistant {
                 .child(icon.size(px(15.)).text_color(c.accent_text))
                 .child(name)
         }))
-    }
-}
-
-/// The heading a conversation of this age stands under.
-fn age(then: &ZonedDateTime, now: &ZonedDateTime) -> &'static str {
-    let (then, today) = (then.date(), now.date());
-    if then >= today {
-        "Today"
-    } else if then >= today.saturating_sub(1.day()) {
-        "Yesterday"
-    } else if then >= today.saturating_sub(7.days()) {
-        "The last week"
-    } else if then >= today.saturating_sub(31.days()) {
-        "The last month"
-    } else {
-        "Earlier"
     }
 }
 

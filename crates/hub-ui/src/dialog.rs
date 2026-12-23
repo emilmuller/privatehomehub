@@ -1,10 +1,10 @@
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::component::WindowExt;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, App, FocusHandle, Pixels, SharedString, Window, px};
+use gpui_kit::{AnyView, App, Context, FocusHandle, Pixels, SharedString, Window, px};
 
-use crate::{ActiveStyle, StyledText};
+use crate::{ActiveStyle, Button, Kind, StyledText};
 
 /// Opens a window inside the window, for something to finish before going on. `focus` is where typing should start.
 ///
@@ -71,4 +71,49 @@ pub fn dialog_buttons(
         .children(aside)
         .child(gpui_kit::div().flex_1())
         .children(pair)
+}
+
+/// Asks before something that others notice or that cannot be undone.
+pub struct Sure {
+    words: SharedString,
+    yes: SharedString,
+    no: SharedString,
+    act: Rc<dyn Fn(&mut App)>,
+}
+
+impl Sure {
+    /// `yes` says what happens, such as “Leave”, and not only yes.
+    pub fn ask(
+        title: impl Into<SharedString>,
+        words: impl Into<SharedString>,
+        yes: &'static str,
+        no: &'static str,
+        act: impl Fn(&mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let sure = Self { words: words.into(), yes: yes.into(), no: no.into(), act: Rc::new(act) };
+        let sure = cx.new(|_| sure);
+        open_dialog(title, px(440.), sure, None, window, cx);
+    }
+}
+
+impl Render for Sure {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let act = self.act.clone();
+        gpui_kit::div()
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .child(gpui_kit::div().text_body(&cx.style()).child(self.words.clone()))
+            .child(dialog_buttons(
+                Button::new("yes", self.yes.clone()).kind(Kind::Primary).on_click(move |_, window, cx| {
+                    close_dialog(window, cx);
+                    act(cx);
+                }),
+                Button::new("no", self.no.clone()).on_click(|_, window, cx| close_dialog(window, cx)),
+                None,
+                cx,
+            ))
+    }
 }

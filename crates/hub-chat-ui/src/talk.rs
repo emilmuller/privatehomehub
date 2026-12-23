@@ -127,6 +127,8 @@ enum Piece {
 pub struct Talk {
     pub conversation: Conversation,
     pieces: Vec<Piece>,
+    /// How many pieces there were before each entry.
+    places: Vec<(Uuid, usize)>,
     last: Option<Uuid>,
     results: HashMap<String, (SharedString, bool)>,
     calls: Vec<Call>,
@@ -150,6 +152,7 @@ impl Talk {
         let mut talk = Self {
             conversation: details.conversation,
             pieces: Vec::new(),
+            places: Vec::new(),
             last: None,
             results: HashMap::new(),
             calls: details.calls,
@@ -218,6 +221,7 @@ impl Talk {
 
     fn add(&mut self, entry: Entry) {
         self.last = Some(entry.id);
+        self.places.push((entry.id, self.pieces.len()));
         match entry.body {
             EntryBody::Person { content } => {
                 self.queued.retain(|queued| queued.content != content);
@@ -293,6 +297,17 @@ impl Talk {
             rows.push(Row::Problem(problem.clone().into()));
         }
         rows.all
+    }
+
+    /// The row that shows what was said in an entry.
+    pub fn row_of(&self, entry: Uuid) -> Option<usize> {
+        let (_, start) = self.places.iter().find(|(id, _)| *id == entry)?;
+        // Each of these pieces is exactly one row.
+        let is_said = |piece: &&Piece| matches!(piece, Piece::Person(_) | Piece::Text(_));
+        let before = self.pieces[..*start].iter().filter(is_said).count();
+        let rows = self.rows().into_iter().enumerate();
+        let mut said = rows.filter(|(_, row)| matches!(row, Row::Person(_) | Row::Answer { .. }));
+        said.nth(before).map(|(index, _)| index)
     }
 
     fn waiting(&self) -> impl Iterator<Item = &Call> {

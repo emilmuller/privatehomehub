@@ -1,7 +1,5 @@
 //! Starting a chat, and adding people to one.
 
-use std::rc::Rc;
-
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -435,46 +433,5 @@ impl Render for SafetyNumber {
                 None,
                 cx,
             ))
-    }
-}
-
-/// Asks before something that others notice.
-pub struct Sure {
-    words: SharedString,
-    yes: SharedString,
-    no: SharedString,
-    act: Rc<dyn Fn(&mut App)>,
-}
-
-impl Sure {
-    pub fn ask(
-        title: impl Into<SharedString>,
-        words: impl Into<SharedString>,
-        yes: &'static str,
-        no: &'static str,
-        act: impl Fn(&mut App) + 'static,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let sure = Self { words: words.into(), yes: yes.into(), no: no.into(), act: Rc::new(act) };
-        let sure = cx.new(|_| sure);
-        open_dialog(title, px(440.), sure, None, window, cx);
-    }
-}
-
-impl Render for Sure {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let act = self.act.clone();
-        div().flex().flex_col().gap(px(18.)).child(div().text_body(&cx.style()).child(self.words.clone())).child(
-            dialog_buttons(
-                Button::new("yes", self.yes.clone()).kind(Kind::Primary).on_click(move |_, window, cx| {
-                    close_dialog(window, cx);
-                    act(cx);
-                }),
-                Button::new("no", self.no.clone()).on_click(|_, window, cx| close_dialog(window, cx)),
-                None,
-                cx,
-            ),
-        )
     }
 }

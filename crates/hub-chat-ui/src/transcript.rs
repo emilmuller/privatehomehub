@@ -2,7 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::base::motion::{MotionReveal, transition};
@@ -34,6 +34,9 @@ use crate::{
 /// As wide as lines can be and still be easy to read.
 pub const WIDTH: f32 = 744.;
 
+/// How long a place that was found is lit up.
+const SHINING: Duration = Duration::from_millis(1600);
+
 pub struct Transcript {
     /// None until the hub has given the conversation one.
     pub id: Option<Uuid>,
@@ -49,6 +52,10 @@ pub struct Transcript {
     /// The row that is opening or closing, and since when.
     folding: Option<(usize, Instant)>,
     copied: Option<(usize, Instant)>,
+    /// Something that was found and should come into view once it is loaded.
+    wanted: Option<Uuid>,
+    /// The row that was found, lit up for a moment.
+    shining: Option<(usize, Instant)>,
     /// Said in the conversation itself, such as that a message did not get to the hub.
     trouble: Option<SharedString>,
 }
@@ -135,8 +142,25 @@ impl Transcript {
             opened: HashSet::new(),
             folding: None,
             copied: None,
+            wanted: None,
+            shining: None,
             trouble: None,
         }
+    }
+
+    /// Scrolls to what was said in this entry.
+    pub fn reveal(&mut self, entry: Uuid, cx: &mut Context<Self>) {
+        self.wanted = Some(entry);
+        self.bring_into_view(cx);
+    }
+
+    fn bring_into_view(&mut self, cx: &mut Context<Self>) {
+        let Some((talk, entry)) = self.talk.ready().zip(self.wanted) else { return };
+        self.wanted = None;
+        let Some(row) = talk.row_of(entry) else { return };
+        self.shining = Some((row, Instant::now()));
+        self.scroller.update(cx, |scroller, cx| scroller.scroll_to_item(row, cx));
+        cx.notify();
     }
 
     pub fn show_trouble(&mut self, words: SharedString, cx: &mut Context<Self>) {
@@ -176,6 +200,7 @@ impl Transcript {
                         }
                         this.talk = Loaded::Ready(talk);
                         this.arrange(!is_first, cx);
+                        this.bring_into_view(cx);
                     }
                     Err(error) => {
                         let words = failure(&error, cx);
@@ -373,7 +398,20 @@ impl Transcript {
         let born = self.born.get(&index).copied();
         let line =
             div().w_full().flex().justify_center().px(px(28.)).pt(px(gap)).when(is_last, |this| this.pb(px(28.)));
-        let block = div().w_full().max_w(px(WIDTH)).child(content);
+        let lit = match self.shining {
+            Some((row, since)) if row == index && since.elapsed() < SHINING => {
+                window.request_animation_frame();
+                1. - since.elapsed().as_secs_f32() / SHINING.as_secs_f32()
+            }
+            _ => 0.,
+        };
+        let block = div().relative().w_full().max_w(px(WIDTH));
+        let block = block
+            .when(lit > 0., |this| {
+                let glow = cx.style().colors.glow.opacity(lit);
+                this.child(div().absolute().inset(px(-10.)).rounded(px(18.)).bg(glow))
+            })
+            .child(content);
         line.child(appear(block, born, px(10.), window, cx)).into_any_element()
     }
 
