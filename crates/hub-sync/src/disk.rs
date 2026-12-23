@@ -2,7 +2,7 @@
 
 use std::{io, time::SystemTime};
 
-use crate::place::Tag;
+use crate::place::{Tag, is_litter};
 
 /// A path below the folder, with `/` between the names. The folder itself is empty.
 pub type Rel = str;
@@ -72,6 +72,12 @@ pub trait Disk: Send + Sync + 'static {
     fn open(&self, at: &Rel) -> io::Result<(std::fs::File, Version)>;
 
     fn version(&self, at: &Rel) -> io::Result<Version>;
+
+    /// Does one thing that somebody asked the system for, such as to keep a file on this computer. `false` if there is
+    /// nothing to do. It may take long.
+    fn tend(&self) -> bool {
+        false
+    }
 }
 
 pub fn join(folder: &Rel, name: &str) -> String {
@@ -84,4 +90,19 @@ pub fn parent(path: &Rel) -> &Rel {
 
 pub fn name(path: &Rel) -> &str {
     path.rsplit_once('/').map_or(path, |(_, name)| name)
+}
+
+/// Takes everything away that the hub has as well. What it does not know stays. `true` if nothing is left.
+pub fn clear(disk: &impl Disk, folder: &Rel) -> io::Result<bool> {
+    let mut empty = true;
+    for entry in disk.list(folder)? {
+        let at = join(folder, &entry.name);
+        let gone = if entry.is_dir {
+            clear(disk, &at)? && disk.remove_folder(&at).is_ok()
+        } else {
+            entry.tag.is_some() && disk.remove_file(&at).is_ok()
+        };
+        empty &= gone || is_litter(&entry.name);
+    }
+    Ok(empty)
 }

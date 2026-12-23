@@ -67,6 +67,8 @@ base64 = "0.23.1"
 blake3 = "1.8.9"
 bytes = "1.11"
 calcard = { version = "0.3.14", default-features = false }
+# The files of the hub in Windows Explorer.
+cloud-filter = "0.1.0"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 croner = { version = "5.1.1", default-features = false, features = ["std", "jiff"] }
 data-encoding = "2.11.1"

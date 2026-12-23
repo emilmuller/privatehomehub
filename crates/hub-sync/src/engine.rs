@@ -608,6 +608,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
             content: Vec::new().into(),
             modified_at: None,
             replaces: None,
+            history: None,
         };
         // What the file is known to be already.
         let mut before = None;
