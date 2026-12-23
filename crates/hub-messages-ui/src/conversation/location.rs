@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, FontWeight, SharedString, div, px};
+use hub_app::HomeAssistant;
 use hub_chat_ui::bubble::Side;
 use hub_client::messenger::{Body, ChatView, MemberRole, Message, Sharing};
 use hub_map_ui::{MapEvent, MapView};
@@ -150,7 +151,7 @@ impl Conversation {
                 .line_height(px(17.))
                 .text_color(quiet)
                 .child(Light::new(("location-light", number(sharing.id)), px(11.)))
-                .child("The AI knows it too")
+                .child(format!("{} knows it too", HomeAssistant::begins(cx)))
         });
         let mine = message.is_mine.then(|| self.steer(sharing, cx));
         let trouble = lost.map(|lost| {
@@ -221,7 +222,10 @@ impl Conversation {
             cx.notify();
         }));
 
-        let ai = if sharing.with_ai { "Do not tell the AI any more" } else { "Tell the AI too" };
+        let ai = match (sharing.with_ai, HomeAssistant::called(cx)) {
+            (true, ai) => format!("Do not tell {ai} any more"),
+            (false, ai) => format!("Tell {ai} too"),
+        };
         let mut options = vec![Picked::from(ai).icon(Icon::Named("assistant"))];
         let late: Vec<(Uuid, String)> =
             self.chat.as_ref().filter(|_| sharing.is_from_here).map_or_else(Vec::new, |chat| late(chat, sharing));

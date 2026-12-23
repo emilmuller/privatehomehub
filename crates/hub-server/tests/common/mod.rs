@@ -31,7 +31,10 @@ impl TestHub {
     }
 
     pub async fn start_with(change: impl FnOnce(&mut Config)) -> Self {
-        let _ = tracing_subscriber::fmt().with_env_filter("warn,hub_server=info").with_test_writer().try_init();
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter("warn,hub_server=info,hub_messenger=debug")
+            .with_test_writer()
+            .try_init();
         let folder = tempfile::tempdir().unwrap();
         let mut config = config(folder.path(), "127.0.0.1:0");
         change(&mut config);
@@ -71,6 +74,7 @@ pub fn config(data: &Path, listen: &str) -> Config {
         no_photo_search: std::env::var_os("HUB_TEST_VISION").is_none(),
         allow_local_web: true,
         weather_service: None,
+        sign_in_service: None,
         // No test needs a map, and the real one is large.
         map: Some("http://127.0.0.1:9/no.pmtiles".into()),
     }

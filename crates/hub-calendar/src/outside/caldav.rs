@@ -48,6 +48,16 @@ impl From<Problem> for Trouble {
     }
 }
 
+impl From<hub_accounts::Error> for Trouble {
+    fn from(error: hub_accounts::Error) -> Self {
+        match error {
+            hub_accounts::Error::SignIn(words) => Self::SignIn(words),
+            hub_accounts::Error::Later(words) => Self::Later(words),
+            other => Self::Later(other.to_string()),
+        }
+    }
+}
+
 /// A calendar as a service describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {

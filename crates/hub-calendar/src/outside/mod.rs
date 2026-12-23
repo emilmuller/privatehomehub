@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use hub_accounts::Account;
 use hub_protocol::{
-    accounts::{NewAccount, SignIn},
+    accounts::{BeginSignIn, FinishSignIn, NewAccount, Registration, SignIn, SignInPage},
     calendar::{
         AccountCalendars, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, ConnectCalendars,
         FoundCalendar, Occurrence, OutsideCalendar,
@@ -65,7 +65,7 @@ impl Calendars {
     /// Finds out what somebody typed or pasted to add a calendar.
     pub async fn find(&self, text: &str, zone: &TimeZone) -> Result<FoundCalendar> {
         let text = text.trim();
-        if let Some(service) = hub_accounts::service_of(text) {
+        if let Some(service) = self.accounts.service_of(text) {
             return Ok(FoundCalendar::Account { service, username: text.into() });
         }
         if !is_link(text) {
@@ -82,7 +82,27 @@ impl Calendars {
 
     /// The services that people can choose from.
     pub fn services(&self) -> Vec<hub_protocol::accounts::Service> {
-        hub_accounts::services()
+        self.accounts.services()
+    }
+
+    /// Lets everybody sign in on the page of a service, now that the service knows this hub.
+    pub fn register(&self, service: &str, registration: Option<&Registration>) -> Result<()> {
+        let is_empty = |text: &str| text.trim().is_empty() || text.contains(char::is_whitespace);
+        if registration.is_some_and(|new| is_empty(&new.id) || new.secret.as_deref().is_some_and(is_empty)) {
+            return invalid("These are not the codes from the service. They have no spaces in them");
+        }
+        Ok(self.accounts.register(service, registration)?)
+    }
+
+    pub fn begin_sign_in(&self, viewer: Viewer, wanted: &BeginSignIn) -> Result<SignInPage> {
+        Ok(self.accounts.begin(viewer.user, wanted)?)
+    }
+
+    /// Somebody signed in on the page of a service.
+    pub async fn finish_sign_in(&self, viewer: Viewer, finish: &FinishSignIn) -> Result<AccountCalendars> {
+        let account = self.accounts.finish(viewer.user, finish).await?;
+        let places = self.accounts.place_for_calendars(&account).into_iter().collect();
+        self.keep_account(viewer, account, places).await
     }
 
     /// Signs in to an account, or again to one that is here already.
@@ -91,21 +111,25 @@ impl Calendars {
         if username.is_empty() || new.password.is_empty() {
             return invalid("It needs a name and a password");
         }
-        match hub_accounts::service(&new.service).map(|service| service.sign_in) {
+        match self.accounts.service(&new.service).map(|service| service.sign_in) {
             Some(SignIn::Password { .. }) => {}
             Some(_) => return invalid("This service does not let the hub in with a password"),
             None => return invalid("The hub does not know this service"),
         }
         // Apple shows its passwords in groups, and people copy the spaces around them.
         let password = new.password.trim();
-        let mut account = Account::new(viewer.user, &new.service, username, password);
+        let account = Account::new(viewer.user, &new.service, username, password);
         let places = hub_accounts::places_for_calendars(&new.service, new.address.as_deref(), username);
         if places.is_empty() {
             return invalid("Where is it? Enter the address of its calendars, which its help pages call CalDAV");
         }
-        let client = Client { internet: &self.internet, key: account.key() };
-        let found = client.calendars(&places).await.map_err(told)?;
+        self.keep_account(viewer, account, places).await
+    }
 
+    /// Keeps an account if there are calendars in it. If it is here already, this is a new way into it.
+    async fn keep_account(&self, viewer: Viewer, mut account: Account, places: Places) -> Result<AccountCalendars> {
+        let client = Client { internet: &self.internet, key: self.accounts.key(&account).await? };
+        let found = client.calendars(&places).await.map_err(told)?;
         let known = self.accounts.of(viewer.user)?.into_iter().find(|known| {
             (&known.service, &known.username) == (&account.service, &account.username)
                 && known.used_for::<Places>(PLACES) == places
@@ -113,7 +137,7 @@ impl Calendars {
         match known {
             Some(known) => {
                 account = self.accounts.change(viewer.user, known.id, |known| {
-                    known.set_password(password);
+                    known.sign_in_like(&account);
                     known.clone()
                 })?;
                 self.worker.start_over(account.used_for::<Uses>(PART).into_keys());
@@ -130,11 +154,25 @@ impl Calendars {
     pub async fn accounts(&self, viewer: Viewer) -> Result<Vec<AccountCalendars>> {
         let accounts = self.accounts.of(viewer.user)?;
         let looks = accounts.iter().map(async |account| {
-            let client = Client { internet: &self.internet, key: account.key() };
-            let found = client.calendars(&account.used_for::<Places>(PLACES)).await;
+            let found = self.calendars_in(account).await;
             self.described(viewer, account, found).await
         });
         futures::future::try_join_all(looks).await
+    }
+
+    /// What is in an account that is here already.
+    async fn calendars_in(&self, account: &Account) -> std::result::Result<Vec<Found>, Trouble> {
+        let places = account.used_for::<Places>(PLACES);
+        let look = async |account: &Account| {
+            Client { internet: &self.internet, key: self.accounts.key(account).await? }.calendars(&places).await
+        };
+        match look(account).await {
+            // The next key may still work.
+            Err(Trouble::SignIn(_)) if self.accounts.was_refused(account)? => {
+                look(&self.accounts.get(account.user, account.id)?).await
+            }
+            found => found,
+        }
     }
 
     async fn described(
@@ -167,18 +205,17 @@ impl Calendars {
             color: found.color.or_else(|| free.next().map(|color| (*color).to_owned())).unwrap_or_default(),
             can_write: found.can_write,
         });
-        Ok(AccountCalendars { account: account.about(), calendars: calendars.collect(), problem })
+        Ok(AccountCalendars { account: self.accounts.about(account), calendars: calendars.collect(), problem })
     }
 
     /// Connects calendars of an account. Their events arrive a moment later.
     pub async fn connect(&self, viewer: Viewer, account: Uuid, wanted: ConnectCalendars) -> Result<Vec<Calendar>> {
         let account = self.accounts.get(viewer.user, account)?;
-        let client = Client { internet: &self.internet, key: account.key() };
-        let found = client.calendars(&account.used_for::<Places>(PLACES)).await.map_err(told)?;
+        let found = self.calendars_in(&account).await.map_err(told)?;
         let described = self.described(viewer, &account, Ok(found)).await?;
         let stores = self.stores(viewer).await?;
         let store = stores.of(wanted.audience);
-        let service = account.service();
+        let service = self.accounts.about(&account).service;
         let mut added = vec![];
         for found in described.calendars {
             if found.calendar.is_some() || !wanted.addresses.contains(&found.address) {
@@ -212,6 +249,7 @@ impl Calendars {
         let account = self.accounts.get(viewer.user, id)?;
         // First, so that nothing can take the end of a calendar for the end of its events.
         self.accounts.remove(viewer.user, id)?;
+        self.accounts.give_back(&account).await;
         let stores = self.stores(viewer).await?;
         for (calendar, used) in account.used_for::<Uses>(PART) {
             let _turn = self.worker.turn(calendar).await;

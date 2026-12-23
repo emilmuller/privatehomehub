@@ -103,6 +103,7 @@ impl Databases {
         restore_points.clean_up().await?;
         let vault = Vault::open(vault.pool(admin), &default_hub_name(), live.clone()).await?;
         let home = Home::open(home.pool(admin), &restore_points, live, To::Everyone).await?;
+        home.ensure_assistant().await?;
         hub_calendar::furnish(home.clone(), Audience::Family).await?;
         hub_screens::furnish(&home).await?;
         Ok((vault, home, restore_points, files.pool(admin), messages.pool(admin), sources.pool(admin)))

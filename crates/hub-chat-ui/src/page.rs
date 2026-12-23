@@ -6,7 +6,7 @@ use std::{collections::HashMap, path::PathBuf, rc::Rc};
 use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Subscription, WeakEntity, Window, WindowId, div, px};
-use hub_app::{Account, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, show};
+use hub_app::{Account, HomeAssistant, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, show};
 use hub_client::protocol::ai::{
     AiEvent, AiStatus, Answer, Computer, Content, Conversation, ConversationChange, ConversationKind,
     ConversationState, Notification, Placed,
@@ -714,13 +714,13 @@ impl Assistant {
             (_, Some(topic)) if !topic.title.is_empty() => SharedString::from(topic.title.clone()),
             (_, Some(_)) => "New topic".into(),
             _ if self.open.is_some() => SharedString::default(),
-            _ => ASSISTANT.name.into(),
+            _ => HomeAssistant::name(cx),
         };
         let mut toolbar = Toolbar::new(title);
         // The chats with people say here who can read them.
         toolbar = match (self.shows_jobs, &self.open) {
             (true, _) => toolbar,
-            (_, Some(_)) => toolbar.detail("Topic with the assistant"),
+            (_, Some(_)) => toolbar.detail(format!("Topic with {}", HomeAssistant::called(cx))),
             _ => toolbar.detail("The hub reads this, to answer you"),
         };
         if self.is_inner {

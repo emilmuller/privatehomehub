@@ -19,7 +19,7 @@ use gpui_kit::{
     ListAlignment, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, StyleRefinement, Subscription,
     Window, anchored, deferred, div, point, px,
 };
-use hub_app::{Account, DraggedFiles, failure, online, open, words::length};
+use hub_app::{Account, DraggedFiles, HomeAssistant, failure, online, open, words::length};
 use hub_chat_ui::{
     bubble::{self, Side, WIDTH},
     days::between,
@@ -413,8 +413,10 @@ impl Conversation {
             (_, [name, ..]) => format!("With {name}."),
         };
         let secret = match chat.has_ai() {
-            true => "Sealed on your devices. Only the people here and the AI can read it.",
-            false => "Sealed on your devices. Only the people here can read it, not even the hub.",
+            true => {
+                format!("Sealed on your devices. Only the people here and {} can read it.", HomeAssistant::called(cx))
+            }
+            false => "Sealed on your devices. Only the people here can read it, not even the hub.".to_owned(),
         };
         div()
             .w_full()

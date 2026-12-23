@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>You can go back now</title>
+<style>
+  :root { color-scheme: light dark; font: 17px/1.5 "Segoe UI Variable", system-ui, sans-serif }
+  body { min-height: 100vh; margin: 0; display: grid; place-content: center; justify-items: center; text-align: center;
+    color: light-dark(#1b1b1f, #f3f3f6);
+    background: radial-gradient(70rem 40rem at 50% -10rem, light-dark(#dfe8ff, #26305c), light-dark(#fbfbfd, #15161c)) }
+  svg { width: 76px; animation: in .5s cubic-bezier(.2, 1.4, .4, 1) }
+  h1 { margin: 22px 0 4px; font-size: 26px; font-weight: 600 }
+  p { margin: 0; opacity: .7 }
+  @keyframes in { from { transform: scale(.6); opacity: 0 } }
+  @media (prefers-reduced-motion: reduce) { svg { animation: none } }
+</style>
+<svg viewBox="0 0 76 76" fill="none"><circle cx="38" cy="38" r="38" fill="#3f7ae0"/>
+<path d="m23 39 10 10 20-22" stroke="#fff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<h1>That's it</h1>
+<p>You can close this page and go back to Private Home Hub.</p>
+</html>
