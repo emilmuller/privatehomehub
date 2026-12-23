@@ -143,7 +143,7 @@ impl Explorer {
                     self.paste(target, cx);
                 }
             }
-            "s" if main => self.save(self.all_chosen(), cx),
+            "s" if main => self.save(self.all_chosen(), window, cx),
             "delete" if keys.shift || self.here == Where::Trash => {
                 self.act(Deed::Erase, &self.all_chosen(), window, cx);
             }

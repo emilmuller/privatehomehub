@@ -123,11 +123,12 @@ async fn rename_person(
     Json(new): Json<NewPerson>,
 ) -> Result<StatusCode, ApiError> {
     may_decide_for(&app, &me, person).await?;
-    let name = clean_name(&new.name)?;
-    app.home.rename_person(person, &name).await?;
-    // Private databases know people as well, if something in there is about them.
-    for (user, _) in app.vault.owners().await? {
-        app.private_homes.open(user).await?.home.rename_person(person, &name).await?;
+    let renamed = [Person { id: person, name: clean_name(&new.name)? }];
+    app.home.rename_people(&renamed).await?;
+    // Private databases know people as well, if something in there is about them. The ones that nobody has opened yet
+    // hear of it when somebody does.
+    for private in app.private_homes.opened() {
+        private.home.rename_people(&renamed).await?;
     }
     app.live.tell(To::Everyone, ACCOUNTS);
     Ok(StatusCode::NO_CONTENT)

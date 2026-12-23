@@ -232,14 +232,14 @@ impl Render for People {
                     let (id, name) = (person.person.id, person.person.name.clone());
                     let call = first_name(&name).to_owned();
                     let open = move |_: &_, _: &mut Window, cx: &mut gpui_kit::App| show(person::thing(id, cx), cx);
-                    Portrait::new(ElementId::Uuid(id), name, call, open).of(id).note(self.note(person, cx))
+                    let portrait = Portrait::new("portrait", name, call, open).of(id).note(self.note(person, cx));
+                    (ElementId::Uuid(id), portrait.into_any_element())
                 });
                 let faces: Vec<_> = faces.collect();
-                let faces = faces.into_iter().map(IntoElement::into_any_element).chain([somebody_else]);
-                let faces = faces
-                    .enumerate()
-                    .map(|(turn, face)| div().child(face).rise(("face", turn), turn))
-                    .collect::<Vec<_>>();
+                let faces = faces.into_iter().chain([("somebody-else-too".into(), somebody_else)]);
+                // Whoever is new comes into view, and the others only make room.
+                let faces =
+                    faces.enumerate().map(|(turn, (id, face))| div().child(face).rise(id, turn)).collect::<Vec<_>>();
                 div()
                     .relative()
                     .flex()
