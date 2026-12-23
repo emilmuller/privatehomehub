@@ -16,6 +16,7 @@ use hub_client::{
 
 use crate::{
     desktop::Going,
+    drives,
     remember::{self, Known, Person},
 };
 use form::{Ask, Form, Strength};
@@ -348,10 +349,15 @@ impl Welcome {
     /// Takes somebody off this computer. Their account stays as it is.
     fn remove(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Known { person, saved } = self.people.remove(index);
+        let folder = drives::take_away(&person, cx);
         remember::forget(&person, cx).detach();
         if let Some(saved) = saved.filter(|saved| saved.is_open()) {
             // Without a connection it still may not be used again from here.
-            online(cx, async move { Session::restore(saved).await?.sign_out().await }).detach();
+            online(cx, async move {
+                folder.await;
+                Session::restore(saved).await?.sign_out().await
+            })
+            .detach();
         }
         if self.people.is_empty() {
             self.before.clear();

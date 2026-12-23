@@ -3,6 +3,7 @@
 mod commands;
 mod desk;
 mod desktop;
+mod drives;
 mod home;
 mod hub_details;
 mod locate;
@@ -15,6 +16,7 @@ mod settings;
 mod share;
 mod shortcuts;
 mod single;
+mod starts;
 mod tray;
 mod welcome;
 mod window_menu;
@@ -35,6 +37,8 @@ fn main() {
         [hub_app::OPEN, key, ..] => Some(key),
         _ => None,
     };
+    // With the computer, so that files can be opened and reminders come.
+    let is_by_itself = asked.first().is_some_and(|asked| asked == starts::BY_ITSELF);
     let Some(only) = single::only(open) else { return };
     let open = open.map(str::to_owned);
     let app = gpui_kit::application().with_assets(hub_ui::Assets);
@@ -51,7 +55,11 @@ fn main() {
         search::init(cx);
         window_menu::init(cx);
         tray::init(cx);
+        drives::init(cx);
         only.listen(cx);
+        if is_by_itself {
+            return;
+        }
         cx.activate(true);
         desk::show_home(cx);
         if let Some(key) = open {
