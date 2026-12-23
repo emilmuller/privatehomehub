@@ -145,7 +145,13 @@ impl HomesPage {
         let more = homes.len().saturating_sub(room);
         let more = (more > 0 && width > 0.).then(|| {
             let words = if more == 1 { "and one more home".to_owned() } else { format!("and {more} more homes") };
-            div().absolute().right(px(18.)).bottom(px(12.)).text_caption(&style).text_color(white().opacity(0.7)).child(words)
+            div()
+                .absolute()
+                .right(px(18.))
+                .bottom(px(12.))
+                .text_caption(&style)
+                .text_color(white().opacity(0.7))
+                .child(words)
         });
         div()
             .relative()
@@ -183,10 +189,20 @@ impl HomesPage {
                     .child("Your families can find each other then. They see only what somebody here shares with them, and you can end it at any time."),
             );
         let ways = if is_owner {
-            let invite = way(Icon::Send, "Invite a home", "You get a message to send to your friends. It works for one home, for a week.", cx)
-                .child(Button::new("invite", "Invite a home").primary().large().wide().on_click(cx.listener(Self::invite)));
-            let accept = way(Icon::Named("mail-open"), "You got an invitation", "Copy the message that your friends sent you, and paste it here.", cx)
-                .child(Button::new("accept", "Use an invitation").large().wide().on_click(cx.listener(Self::accept)));
+            let invite = way(
+                Icon::Send,
+                "Invite a home",
+                "You get a message to send to your friends. It works for one home, for a week.",
+                cx,
+            )
+            .child(Button::new("invite", "Invite a home").primary().large().wide().on_click(cx.listener(Self::invite)));
+            let accept = way(
+                Icon::Named("mail-open"),
+                "You got an invitation",
+                "Copy the message that your friends sent you, and paste it here.",
+                cx,
+            )
+            .child(Button::new("accept", "Use an invitation").large().wide().on_click(cx.listener(Self::accept)));
             div().flex().flex_wrap().gap(px(16.)).child(invite).child(accept).into_any_element()
         } else {
             Notice::new(Tone::Info, "Whoever runs your hub connects it with other homes")
@@ -217,9 +233,10 @@ impl HomesPage {
         let mut card = Card::new().flush();
         for (index, open) in homes.invitations.iter().enumerate() {
             let id = open.id;
-            let take_back = Button::new(("take-back", index), "Take back").on_click(cx.listener(move |this, _, _, cx| {
-                this.run(cx, |session| async move { session.take_back_home_invitation(id).await });
-            }));
+            let take_back =
+                Button::new(("take-back", index), "Take back").on_click(cx.listener(move |this, _, _, cx| {
+                    this.run(cx, |session| async move { session.take_back_home_invitation(id).await });
+                }));
             card = card.child(row(
                 Icon::Send.size(px(20.)).text_color(style.colors.text_secondary),
                 "An invitation is on its way",
@@ -237,12 +254,18 @@ impl HomesPage {
         let content = if homes.homes.is_empty() {
             self.beginning(is_owner, cx)
         } else {
-            let cards = homes.homes.iter().map(|home| {
-                one::card(home, homes, is_owner, self.is_open(home.id), cx).into_any_element()
-            });
+            let cards = homes
+                .homes
+                .iter()
+                .map(|home| one::card(home, homes, is_owner, self.is_open(home.id), cx).into_any_element());
             div().flex().flex_col().gap(px(12.)).children(cards.collect::<Vec<_>>()).into_any_element()
         };
-        div().flex().flex_col().child(smooth("waiting").children(waiting.map(|it| div().pb(px(16.)).child(it)))).child(content).into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .child(smooth("waiting").children(waiting.map(|it| div().pb(px(16.)).child(it))))
+            .child(content)
+            .into_any_element()
     }
 }
 

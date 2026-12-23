@@ -195,13 +195,9 @@ pub fn connected(home: &OtherHome, ours: &str, cx: &App) -> AnyElement {
                 .py(px(10.))
                 .child(sign(&home.name, px(64.)))
                 .child(div().text_title(&style).text_center().child(format!("{} and you are connected", home.name)))
-                .child(
-                    div()
-                        .text_body(&style)
-                        .text_center()
-                        .text_color(style.colors.text_secondary)
-                        .child("They see nothing but the people you chose, until somebody here shares something with them."),
-                ),
+                .child(div().text_body(&style).text_center().text_color(style.colors.text_secondary).child(
+                    "They see nothing but the people you chose, until somebody here shares something with them.",
+                )),
         )
         .child(numbers(&home.name, &home.number, ours, cx))
         .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(COMPARE))

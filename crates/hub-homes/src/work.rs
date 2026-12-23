@@ -95,8 +95,7 @@ impl Homes {
         let router = self.0.router.read().unwrap_or_else(PoisonError::into_inner).clone();
         let router = router.ok_or(BridgeError::Setup("the hub is starting or stopping".into()))?;
         let porter = std::sync::Arc::new(Porter(self.clone()));
-        let bridge =
-            Bridge::open(self.0.identity.clone(), &self.0.secret, &self.0.reach, porter, router).await?;
+        let bridge = Bridge::open(self.0.identity.clone(), &self.0.secret, &self.0.reach, porter, router).await?;
         *self.0.bridge.write().unwrap_or_else(PoisonError::into_inner) = Some(bridge.clone());
         tokio::spawn(self.clone().follow_bridge(bridge.clone()));
         for home in self.0.store.homes().await?.into_iter().filter(|home| home.ended_at.is_none()) {

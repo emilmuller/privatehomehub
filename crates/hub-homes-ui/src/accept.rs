@@ -123,7 +123,12 @@ impl Render for Accept {
                         .flex_1()
                         .min_w_0()
                         .child(div().text_subtitle(&style).truncate().child(link.name.clone()))
-                        .child(div().text_caption(&style).text_color(c.text_secondary).child("wants to connect with your home")),
+                        .child(
+                            div()
+                                .text_caption(&style)
+                                .text_color(c.text_secondary)
+                                .child("wants to connect with your home"),
+                        ),
                 )
                 .children((!self.is_busy).then(|| {
                     Button::icon_only("other", Icon::Close, "Use another invitation")

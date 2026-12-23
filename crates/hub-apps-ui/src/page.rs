@@ -12,7 +12,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Copyable, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, Toolbar, paper, screen, smooth,
+    ActiveStyle, Button, Card, Copyable, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, Toolbar, paper,
+    screen, smooth,
 };
 use uuid::Uuid;
 

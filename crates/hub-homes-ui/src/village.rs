@@ -9,7 +9,8 @@ use std::fmt::Write;
 /// How high the whole picture is.
 pub const HEIGHT: f32 = 288.;
 /// Where homes stand, seen from the middle, the closest first, and how large they are.
-pub const SPOTS: [(f32, f32); 6] = [(172., 0.94), (-172., 0.94), (312., 0.84), (-312., 0.84), (444., 0.76), (-444., 0.76)];
+pub const SPOTS: [(f32, f32); 6] =
+    [(172., 0.94), (-172., 0.94), (312., 0.84), (-312., 0.84), (444., 0.76), (-444., 0.76)];
 /// What a home needs to both sides of its middle, for its name.
 pub const HALF: f32 = 62.;
 
@@ -73,7 +74,8 @@ fn draw(svg: &mut String, houses: &[House], width: f32, height: f32) -> std::fmt
     )?;
     for star in 0..(width * height / 1900.) as u32 {
         let (x, y) = (random(star, 1) * width, random(star, 2).powf(1.4) * height * 0.6);
-        let (size, bright) = (0.4 + random(star, 3).powi(6) * 1.2, (1. - y / (height * 0.66)) * (0.3 + 0.7 * random(star, 4)));
+        let (size, bright) =
+            (0.4 + random(star, 3).powi(6) * 1.2, (1. - y / (height * 0.66)) * (0.3 + 0.7 * random(star, 4)));
         write!(svg, r##"<circle cx="{x:.1}" cy="{y:.1}" r="{size:.2}" fill="#f4f7ff" opacity="{bright:.2}"/>"##)?;
     }
     let (x, y) = (middle + (width * 0.36).min(430.), height * 0.2);
@@ -151,7 +153,10 @@ fn ridge(
 
 /// A tree, of the kinds that grow nearly everywhere: some are round and some are pointed.
 fn plant(svg: &mut String, x: f32, y: f32, size: f32, kind: f32, color: &str) -> std::fmt::Result {
-    write!(svg, r#"<g transform="translate({x:.1} {y:.1}) scale({size:.2})" fill="{color}"><rect x="-1.2" y="-9" width="2.4" height="9"/>"#)?;
+    write!(
+        svg,
+        r#"<g transform="translate({x:.1} {y:.1}) scale({size:.2})" fill="{color}"><rect x="-1.2" y="-9" width="2.4" height="9"/>"#
+    )?;
     svg.write_str(match kind {
         ..0.4 => r#"<path d="M0,-34 C5,-24 8,-14 7.500,-7 Q0,-4 -7.500,-7 C-8,-14 -5,-24 0,-34Z"/>"#,
         ..0.75 => r#"<path d="M-11,-15 a8,8 0 0 1 5,-10 a8,8 0 0 1 13,0 a8,8 0 0 1 4,11 a7,7 0 0 1 -9,5 a8,8 0 0 1 -13,-6Z"/>"#,
@@ -180,7 +185,10 @@ fn lamps(svg: &mut String, middle: f32, from: (f32, f32), to: (f32, f32), lit: b
         let (x, y) = at(lamp as f32 / count as f32);
         let y = y + 2.4;
         if lit {
-            write!(svg, r##"<circle cx="{x:.1}" cy="{y:.1}" r="10" fill="url(#warm)"/><circle cx="{x:.1}" cy="{y:.1}" r="1.9" fill="#ffe7ad"/>"##)?;
+            write!(
+                svg,
+                r##"<circle cx="{x:.1}" cy="{y:.1}" r="10" fill="url(#warm)"/><circle cx="{x:.1}" cy="{y:.1}" r="1.9" fill="#ffe7ad"/>"##
+            )?;
         } else {
             write!(svg, r##"<circle cx="{x:.1}" cy="{y:.1}" r="1.700" fill="#4b5490"/>"##)?;
         }

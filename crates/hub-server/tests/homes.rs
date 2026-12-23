@@ -78,7 +78,8 @@ async fn homes_connect_and_see_what_people_share() {
     assert!(emil.homes().await.unwrap().invitations.is_empty());
 
     // Kari finds Emil and nobody else.
-    let found = sees(&kari, "Emil", |homes| only(homes).map(|home| home.people.clone()).filter(|p| !p.is_empty())).await;
+    let found =
+        sees(&kari, "Emil", |homes| only(homes).map(|home| home.people.clone()).filter(|p| !p.is_empty())).await;
     assert_eq!(found.iter().map(|person| person.name.as_str()).collect::<Vec<_>>(), ["Emil Müller"]);
     assert_eq!(found[0].account, Some(emil.me().await.unwrap().user_id));
     // Anna decides for herself, and nobody else does.

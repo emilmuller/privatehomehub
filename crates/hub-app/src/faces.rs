@@ -102,9 +102,10 @@ impl Looks {
         let hub = session.hub().key();
 
         let homes = self.homes.ready().map(|homes| homes.homes.as_slice()).unwrap_or_default();
-        let elsewhere = homes.iter().flat_map(|home| &home.people).filter_map(|person| {
-            Some((PersonPicture { person: person.id, version: person.picture.clone()? }, true))
-        });
+        let elsewhere = homes
+            .iter()
+            .flat_map(|home| &home.people)
+            .filter_map(|person| Some((PersonPicture { person: person.id, version: person.picture.clone()? }, true)));
         let pictures: Vec<_> = pictures.into_iter().map(|picture| (picture, false)).chain(elsewhere).collect();
         let have: HashSet<Uuid> = pictures.iter().map(|(picture, _)| picture.person).collect();
         let kept = on_this_computer().into_iter().filter(|(person, _)| file(hub, *person).is_some_and(|f| f.exists()));

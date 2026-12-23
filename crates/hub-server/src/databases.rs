@@ -66,7 +66,18 @@ impl Databases {
                     secrets.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
                 });
                 let private_homes = PrivateHomes::new(accounts.clone(), features(&home), live.clone());
-                Ok(Self { engine, vault, home, restore_points, accounts, private_homes, files, messages, sources, homes })
+                Ok(Self {
+                    engine,
+                    vault,
+                    home,
+                    restore_points,
+                    accounts,
+                    private_homes,
+                    files,
+                    messages,
+                    sources,
+                    homes,
+                })
             }
             Err(error) => {
                 if let Some(engine) = engine {

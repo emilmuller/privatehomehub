@@ -109,4 +109,3 @@ async fn picture(State(homes): State<Homes>, _: SignedIn, Path(person): Path<Uui
     let picture = homes.picture(person).await?.ok_or(HomesError::NotFound)?;
     Ok(([(CONTENT_TYPE, "image/jpeg"), (CACHE_CONTROL, "no-store")], picture).into_response())
 }
-

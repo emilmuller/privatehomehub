@@ -42,7 +42,7 @@ use axum::{
     response::Response,
 };
 use futures::{FutureExt, future::BoxFuture};
-use hub_bridge::{Bridge, BridgeError, Doorkeeper, Flow, Place, Reach, Welcome, LAST_WORDS};
+use hub_bridge::{Bridge, BridgeError, Doorkeeper, Flow, LAST_WORDS, Place, Reach, Welcome};
 use hub_crypto::secret::new_secret;
 use hub_home::Home;
 use hub_live::{Live, To};
@@ -301,7 +301,9 @@ impl Homes {
         let path = request.uri().path_and_query().map_or("/", |path| path.as_str());
         *request.uri_mut() = Uri::try_from(format!("/v1{path}")).map_err(|_| HomesError::NotFound)?;
         let bridge = self.bridge()?;
-        let Ok(answer) = bridge.request(hub, request).await_within(PATIENCE).await else { return Err(BridgeError::Away.into()) };
+        let Ok(answer) = bridge.request(hub, request).await_within(PATIENCE).await else {
+            return Err(BridgeError::Away.into());
+        };
         Ok(answer?)
     }
 
@@ -510,7 +512,8 @@ impl Homes {
         if !place.relays.is_empty() {
             place.addresses.clear();
         } else if matches!(self.0.reach, Reach::Internet { .. }) {
-            let why = "Your hub does not get into the internet at the moment, so nobody could find it. Try it again later";
+            let why =
+                "Your hub does not get into the internet at the moment, so nobody could find it. Try it again later";
             return Err(HomesError::Refused(why.into()));
         }
         let link = HomeLink {
@@ -582,7 +585,9 @@ impl Homes {
         };
         let id = self.now_connected(hub, theirs, by, find).await?;
         // Only now do both know each other. Should this get lost, the next connection makes up for it.
-        self.post::<()>(id, "/ready", &()).await.unwrap_or_else(|error| tracing::debug!(%error, "they do not know yet"));
+        self.post::<()>(id, "/ready", &())
+            .await
+            .unwrap_or_else(|error| tracing::debug!(%error, "they do not know yet"));
         tokio::spawn(self.clone().came(hub));
         Ok(id)
     }

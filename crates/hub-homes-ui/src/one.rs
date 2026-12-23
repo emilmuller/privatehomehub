@@ -121,9 +121,13 @@ fn details(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<Homes
         });
     };
     let words = format!("{} can see the name and the picture. Everybody decides that for themselves.", home.name);
-    let finds = part()
-        .child(heading("Who can be found from there", words, cx))
-        .child(who_is_found(&all.decides_for, &found, true, Rc::new(choose), cx));
+    let finds = part().child(heading("Who can be found from there", words, cx)).child(who_is_found(
+        &all.decides_for,
+        &found,
+        true,
+        Rc::new(choose),
+        cx,
+    ));
 
     let others: Vec<_> = home.shares.iter().filter(|share| share.area != PEOPLE).collect();
     let lines = others.iter().map(|share| {
@@ -143,29 +147,23 @@ fn details(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<Homes
             .gap(px(12.))
             .min_h(px(44.))
             .child(div().flex().flex_none().w(px(30.)).justify_center().child(icon.size(px(20.))))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().child(share.label.clone()))
-                    .child(div().text_caption(&style).text_color(c.text_secondary).child(format!(
-                        "{kind}{}, {}",
-                        by.unwrap_or_default(),
-                        ago(share.since)
-                    ))),
-            )
+            .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().child(share.label.clone())).child(
+                div().text_caption(&style).text_color(c.text_secondary).child(format!(
+                    "{kind}{}, {}",
+                    by.unwrap_or_default(),
+                    ago(share.since)
+                )),
+            ))
             .children(take_back)
     });
     let lines: Vec<_> = lines.collect();
-    let sees = part()
-        .child(heading("What else they can see", "What somebody here has shared with them.", cx))
-        .child(if lines.is_empty() {
+    let sees = part().child(heading("What else they can see", "What somebody here has shared with them.", cx)).child(
+        if lines.is_empty() {
             div().text_body(&style).text_color(c.text_secondary).child("Nothing yet.")
         } else {
             div().flex().flex_col().children(lines)
-        });
+        },
+    );
 
     let name = home.name.clone();
     let end = Button::new(("end", index_of(id)), "End the connection").on_click(cx.listener(move |_, _, window, cx| {
@@ -197,7 +195,11 @@ fn details(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<Homes
                 .gap(px(12.))
                 .pt(px(6.))
                 .child(
-                    div().flex_1().text_caption(&style).text_color(c.text_secondary).child(format!("Connected {}", ago(home.since))),
+                    div()
+                        .flex_1()
+                        .text_caption(&style)
+                        .text_color(c.text_secondary)
+                        .child(format!("Connected {}", ago(home.since))),
                 )
                 .children(is_owner.then_some(end)),
         );

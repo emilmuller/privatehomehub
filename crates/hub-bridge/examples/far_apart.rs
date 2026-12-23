@@ -3,9 +3,19 @@
 //!
 //! `far_apart <a|b> <folder that both see> <relay>`
 
-use std::{fs, path::Path, sync::Arc, time::{Duration, Instant}};
+use std::{
+    fs,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use axum::{Router, body::{Body, to_bytes}, extract::Request, routing::get};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    extract::Request,
+    routing::get,
+};
 use futures::{FutureExt, future::BoxFuture};
 use hub_bridge::{Bridge, Doorkeeper, Place, Reach, Relays, Welcome};
 use hub_protocol::HubKey;
@@ -21,7 +31,9 @@ impl Doorkeeper for Everybody {
 
 async fn wait_for(file: &Path) -> String {
     loop {
-        if let Ok(text) = fs::read_to_string(file) && text.ends_with('\n') {
+        if let Ok(text) = fs::read_to_string(file)
+            && text.ends_with('\n')
+        {
             return text;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -95,7 +107,11 @@ async fn main() {
         }
         all.sort();
         println!("a: next to a large file, the slowest small request takes {longest:?}");
-        println!("a: packets there and back: {:?} in the middle, {:?} at most, {lost} of 60 lost", all[all.len() / 2], all.last());
+        println!(
+            "a: packets there and back: {:?} in the middle, {:?} at most, {lost} of 60 lost",
+            all[all.len() / 2],
+            all.last()
+        );
     };
     let large = async {
         let (length, took) = ask("/large").await;

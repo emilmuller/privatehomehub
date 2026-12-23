@@ -73,7 +73,8 @@ pub fn who_is_found(
         let control: AnyElement = if mine {
             let choose = choose.clone();
             let label = if on { "Can be found" } else { "Hidden" };
-            let switch = switch(("found", index_of(id)), label, on, cx, move |on, window, cx| choose(id, on, window, cx));
+            let switch =
+                switch(("found", index_of(id)), label, on, cx, move |on, window, cx| choose(id, on, window, cx));
             // One below the other, whatever they say.
             div().w(px(144.)).child(switch).into_any_element()
         } else {
@@ -123,5 +124,4 @@ pub fn numbers(their_name: &str, theirs: &str, ours: &str, cx: &App) -> impl Int
         .child(number("Number of your home".into(), ours))
 }
 
-pub const COMPARE: &str =
-    "Call them and compare. They see the same two numbers in their app.";
+pub const COMPARE: &str = "Call them and compare. They see the same two numbers in their app.";

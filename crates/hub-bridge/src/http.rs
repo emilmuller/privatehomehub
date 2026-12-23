@@ -8,7 +8,13 @@ use std::{
 
 use axum::{Router, body::Body, extract::Request, response::Response};
 use hub_protocol::HubKey;
-use hyper::{body::Incoming, client, header::{HOST, HeaderValue}, server, service::service_fn};
+use hyper::{
+    body::Incoming,
+    client,
+    header::{HOST, HeaderValue},
+    server,
+    service::service_fn,
+};
 use hyper_util::rt::TokioIo;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use tokio::io::join;

@@ -1,9 +1,7 @@
 //! How apps and what they may do look, wherever they appear.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, BoxShadow, FontWeight, Pixels, div, linear_color_stop, linear_gradient, px, white,
-};
+use gpui_kit::{App, BoxShadow, FontWeight, Pixels, div, linear_color_stop, linear_gradient, px, white};
 use hub_client::protocol::apps::{Access, Allowed, AreaInfo};
 use hub_ui::{ActiveStyle, Icon, StyledText, colors_of};
 
