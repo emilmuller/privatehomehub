@@ -273,11 +273,18 @@ impl Thread {
             return Ok(Next::Again);
         }
 
-        // Whoever has a tool for it does not need the provider's own, which everything else would have to carry along.
-        let model = Model { web_search: model.web_search && !seen.can_search(), ..model };
+        // There is a tool for it. With the provider's own, everything else would have to carry that along.
+        let model = Model { web_search: false, ..model };
+        let job = match talk.shown.kind {
+            _ if account.chat().is_some() => "chat",
+            ConversationKind::Chat => "answer",
+            ConversationKind::Task => "task",
+            ConversationKind::Helper => "helper",
+            ConversationKind::Tidying => "tidying",
+        };
         let conversation = id.to_string();
         // In a chat others see what it thinks about, and nobody can open its thoughts.
-        let request = seen.request(&conversation, account.chat().is_some());
+        let request = seen.request(job, &conversation, account.chat().is_some());
         let draft = std::sync::Mutex::new(String::new());
         let is_calling = std::sync::atomic::AtomicBool::new(false);
         let mut words = None;
@@ -949,6 +956,7 @@ async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
                  without quotes or a full stop, that will help them find it again.",
         tools: &[],
         messages: &messages,
+        job: "title",
         conversation: None,
         titles: false,
         max_output: Some(2000),

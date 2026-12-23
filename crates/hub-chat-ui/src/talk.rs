@@ -126,6 +126,12 @@ pub struct Said {
     pub is_sending: bool,
 }
 
+impl Said {
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.text == other.text && self.images == other.images
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
     pub kind: StepKind,
@@ -257,6 +263,8 @@ pub struct Talk {
     results: HashMap<String, (SharedString, bool)>,
     calls: Vec<Call>,
     queued: Vec<Queued>,
+    /// The message that the AI starts with now. It does not have to wait, so nobody is told that it does.
+    next: Option<Uuid>,
     /// Written here, but the hub has not confirmed it.
     sending: Vec<Said>,
     draft: Draft,
@@ -280,11 +288,13 @@ impl Talk {
             last: None,
             results: HashMap::new(),
             calls: details.calls,
-            queued: details.queued,
+            queued: Vec::new(),
+            next: None,
             sending: Vec::new(),
             draft: details.draft.unwrap_or_default(),
         };
         details.entries.into_iter().for_each(|entry| talk.add(entry));
+        talk.wait(details.queued);
         talk
     }
 
@@ -385,8 +395,16 @@ impl Talk {
             && self.last.is_none_or(|last| last < queued.id)
             && self.queued.iter().all(|other| other.id != queued.id)
         {
-            self.queued.push(queued);
+            self.wait(self.queued.iter().cloned().chain([queued]).collect());
         }
+    }
+
+    fn wait(&mut self, queued: Vec<Queued>) {
+        let is_busy = matches!(self.conversation.state, ConversationState::Working | ConversationState::Waiting);
+        if self.queued.is_empty() && !is_busy {
+            self.next = queued.first().map(|queued| queued.id);
+        }
+        self.queued = queued;
     }
 
     /// Lets the question disappear as soon as it was answered.
@@ -398,7 +416,7 @@ impl Talk {
     pub fn apply(&mut self, event: AiEvent) -> Effect {
         match event {
             AiEvent::Conversation { conversation } => self.conversation = conversation,
-            AiEvent::Queued { queued, .. } => self.queued = queued,
+            AiEvent::Queued { queued, .. } => self.wait(queued),
             AiEvent::Entry { entry, .. } => {
                 if self.last.is_some_and(|last| entry.id <= last) {
                     return Effect::Nothing;
@@ -538,7 +556,9 @@ impl Talk {
             rows.date();
             rows.at = last;
         }
-        if !self.is_working() && self.conversation.state != ConversationState::Waiting {
+        // With a message that begins something new, what was before is done, even if the hub is already at work on it.
+        let begins = self.queued.iter().any(|queued| self.next == Some(queued.id));
+        if begins || !self.is_working() && self.conversation.state != ConversationState::Waiting {
             rows.finish();
         }
         rows.date();
@@ -549,7 +569,7 @@ impl Talk {
         }
         for queued in &self.queued {
             rows.at = made_at(queued.id).unwrap_or(rows.at);
-            rows.push(Row::Person(said(&queued.content, Some(queued.id))));
+            rows.push(Row::Person(said(&queued.content, Some(queued.id).filter(|id| self.next != Some(*id)))));
             rows.date();
         }
         for sending in &self.sending {
@@ -558,7 +578,7 @@ impl Talk {
             rows.date();
         }
         // There is always a sign that something goes on, and always in the same line.
-        if self.is_working() && self.draft.text.trim().is_empty() && !rows.shows_work() {
+        if (self.is_working() || begins) && self.draft.text.trim().is_empty() && !rows.shows_work() {
             match rows.all.last() {
                 Some(Row::Work { .. }) => rows.step(thought(SharedString::default(), StepState::Running)),
                 // It is probably done, and the hub says so in a moment.

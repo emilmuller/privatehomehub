@@ -15,7 +15,7 @@ use gpui_kit::{
 use hub_app::Loaded;
 use hub_client::protocol::ai::{Content, ConversationKind, Notification};
 use hub_elements_ui::{ready, with_figures};
-use hub_ui::{ActiveStyle, Icon, Light, Link, Notice, StyledText, Tone, progress_ring};
+use hub_ui::{ActiveStyle, Icon, Link, Notice, StyledText, Tone, progress_ring};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -57,6 +57,7 @@ struct Pending {
     number: u64,
     content: Vec<Content>,
     said: Said,
+    at: Timestamp,
     /// How often somebody said exactly this before.
     before: usize,
     /// Why it did not get to the hub.
@@ -165,7 +166,7 @@ impl Timeline {
         self.said += 1;
         let said = Said { is_sending: true, ..said(&content, None) };
         let before = self.times_said(&said, cx) + self.pending.iter().filter(|one| one.said == said).count();
-        self.pending.push(Pending { number: self.said, content, said, before, trouble: None });
+        self.pending.push(Pending { number: self.said, content, said, at: Timestamp::now(), before, trouble: None });
         self.arrange(cx);
         self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
         cx.notify();
@@ -188,8 +189,7 @@ impl Timeline {
     }
 
     fn times_said(&self, said: &Said, cx: &Context<Self>) -> usize {
-        let is_it =
-            |row: &&Row| matches!(row, Row::Person(other) if other.text == said.text && other.images == said.images);
+        let is_it = |row: &&Row| matches!(row, Row::Person(other) if other.is_same(said));
         self.transcripts.iter().map(|(transcript, _)| transcript.read(cx).rows().iter().filter(is_it).count()).sum()
     }
 
@@ -199,25 +199,11 @@ impl Timeline {
 
     /// The last thing somebody said, and when, for the list of chats.
     pub fn last_words(&self, cx: &App) -> Option<(SharedString, Timestamp)> {
-        let you = |said: &Said| match said.text.trim() {
-            "" => "You: Picture".into(),
-            text => format!("You: {}", beginning(text)).into(),
-        };
         if let Some(last) = self.pending.last() {
-            return Some((you(&last.said), Timestamp::now()));
+            return Some((transcript::you(&last.said), Timestamp::now()));
         }
         self.items.iter().rev().find_map(|item| match item {
-            Item::Row(transcript, row) => {
-                let transcript = transcript.read(cx);
-                let words = match transcript.rows().get(*row)? {
-                    Row::Person(said) => you(said),
-                    Row::Answer { text, .. } => beginning(text),
-                    _ => return None,
-                };
-                // What is being written right now has no time yet.
-                let at = transcript.dates().get(*row).copied().filter(|at| *at < Timestamp::MAX);
-                Some((words, at.unwrap_or_else(Timestamp::now)))
-            }
+            Item::Row(transcript, row) => transcript.read(cx).words_of(*row),
             Item::Note(id) => {
                 let news = &self.notes.iter().find(|note| note.news.id == *id)?.news;
                 Some((beginning(&news.text), news.created_at))
@@ -272,6 +258,7 @@ impl Timeline {
         if self.is_whole && self.items.is_empty() && self.transcripts.iter().any(is_loading) {
             return;
         }
+        self.hand_over(cx);
         let items = if self.is_whole { self.all_items(cx) } else { self.rows_of_one(cx) };
         let same = |(a, b): &(&Item, &Item)| a == b;
         let start = items.iter().zip(&self.items).take_while(same).count();
@@ -291,11 +278,19 @@ impl Timeline {
         self.transcripts.iter().flat_map(rows).collect()
     }
 
-    fn all_items(&mut self, cx: &Context<Self>) -> Vec<Item> {
-        let mut pending = std::mem::take(&mut self.pending);
-        pending.retain(|one| self.times_said(&one.said, cx) <= one.before);
-        self.pending = pending;
+    /// Lets go of words that their topic has by now.
+    fn hand_over(&mut self, cx: &mut Context<Self>) {
+        let pending = std::mem::take(&mut self.pending);
+        let (there, waiting) = pending.into_iter().partition(|one| self.times_said(&one.said, cx) > one.before);
+        self.pending = waiting;
+        for one in there {
+            for (transcript, _) in &self.transcripts {
+                transcript.update(cx, |transcript, _| transcript.was_seen(&one.said));
+            }
+        }
+    }
 
+    fn all_items(&mut self, cx: &Context<Self>) -> Vec<Item> {
         // When it was, what it is, and which topic it belongs to.
         let mut all: Vec<(Timestamp, Item, Option<Uuid>)> = Vec::new();
         for (transcript, _) in &self.transcripts {
@@ -544,10 +539,11 @@ impl Timeline {
             .flex_col()
             .items_end()
             .child(said_bubble(number, &one.said, shape, !is_failed, &mut self.writings, cx))
+            // As it stays once the topic has it, so that nothing moves then.
+            .children((shape.ends && !is_failed).then(|| under(transcript::clock(one.at), cx)))
             .children(trouble)
             .when(is_last && !is_failed, |this| {
-                let light = Light::new("listening", px(16.)).working(true);
-                this.child(div().w_full().flex().items_center().h(px(34.)).mt(px(8.)).child(light))
+                this.child(div().w_full().mt(px(8.)).child(transcript::status("Thinking", cx)))
             })
             .into_any_element()
     }

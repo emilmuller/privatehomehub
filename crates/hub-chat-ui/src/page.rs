@@ -217,7 +217,12 @@ impl Assistant {
 
     /// Puts into the chat what belongs there: the newest topics, and what the AI said by itself.
     pub(crate) fn fill(&mut self, cx: &mut Context<Self>) {
-        let Some(chat) = self.chat.clone() else { return };
+        let Some(chat) = self.chat.clone() else {
+            // Nobody looks yet, but the list of chats shows what was said last.
+            let newest = self.topics().next().map(|topic| topic.id).filter(|_| self.only.is_none());
+            newest.map(|id| self.transcript(id, cx));
+            return;
+        };
         self.know(cx);
         let gaps_before = self.topics().nth(self.depth).map(|topic| topic.updated_at);
         let is_recent = |one: &&Conversation| gaps_before.is_none_or(|since| one.updated_at > since);
@@ -413,6 +418,11 @@ impl Assistant {
         cx.notify();
     }
 
+    /// Loads the chat before somebody looks at it, so that it is there at once.
+    pub fn get_ready(&mut self, cx: &mut Context<Self>) {
+        self.chat(cx);
+    }
+
     /// The whole chat. It is made when somebody looks at it for the first time.
     fn chat(&mut self, cx: &mut Context<Self>) -> Entity<Timeline> {
         if let Some(chat) = &self.chat {
@@ -589,10 +599,16 @@ impl Assistant {
         if said.is_some() {
             return said;
         }
-        let topic = self.topics().next().map(|topic| (topic.title.clone(), topic.updated_at));
+        let topic = self.topics().next().map(|topic| {
+            let transcript = self.known.get(&topic.id).map(|known| known.read(cx));
+            let words = transcript.map(|known| match known.talk() {
+                Loaded::Loading => String::new(),
+                _ => known.last_words().map_or(topic.title.clone(), |(words, _)| words.to_string()),
+            });
+            (words.unwrap_or_default(), topic.updated_at)
+        });
         let news = self.news.first().map(|news| (beginning(&news.text).to_string(), news.created_at));
         let (words, at) = topic.into_iter().chain(news).max_by_key(|(_, at)| *at)?;
-        let words = if words.trim().is_empty() { "New topic".into() } else { words };
         Some((words.into(), at))
     }
 

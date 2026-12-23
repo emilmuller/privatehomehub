@@ -465,6 +465,7 @@ mod tests {
             system: "Help",
             tools: &tools,
             messages: &messages,
+            job: "test",
             conversation: None,
             titles: true,
             max_output: None,

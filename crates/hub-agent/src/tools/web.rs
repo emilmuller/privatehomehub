@@ -24,7 +24,7 @@ const LARGEST: usize = 8 * 1024 * 1024;
 const PAGE: usize = 25_000;
 
 /// The name of the tool.
-pub const SEARCH: &str = "search_web";
+const SEARCH: &str = "search_web";
 
 /// Between what was found out and the addresses of the pages. Only the hub writes what comes after the last one.
 const PAGES: &str = "\n\nPages that the search found:\n";
@@ -77,6 +77,7 @@ impl Job for SearchWeb {
                 system: SEARCHER,
                 tools: &[],
                 messages: &messages,
+                job: "search",
                 conversation: None,
                 titles: false,
                 max_output: Some(model.max_output.min(8000)),

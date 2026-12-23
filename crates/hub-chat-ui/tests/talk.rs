@@ -138,3 +138,52 @@ fn something_always_says_that_the_ai_is_at_work_and_never_in_another_line() {
     talk.apply(writes(0, "There is."));
     assert!(matches!(&talk.rows()[..], [Row::Person(_), Row::Work { number: 0, .. }, Row::Answer { .. }]));
 }
+
+#[test]
+fn only_words_that_have_to_wait_say_so() {
+    let mut idle = conversation(ConversationState::Idle);
+    let mut talk = talk(None);
+    talk.apply(AiEvent::Conversation { conversation: idle.clone() });
+    let queue = |text: &str| Queued { id: Uuid::now_v7(), content: words(text) };
+    let (first, second) = (queue("Is there milk?"), queue("And bread?"));
+    talk.apply(AiEvent::Queued { conversation: ID, queued: vec![first.clone()] });
+    let is_next =
+        |talk: &Talk| matches!(&talk.rows()[..], [Row::Person(said), Row::Beginning] if said.queued.is_none());
+    assert!(is_next(&talk));
+    idle.state = ConversationState::Working;
+    talk.apply(AiEvent::Conversation { conversation: idle });
+    assert!(is_next(&talk));
+    talk.apply(entry(EntryBody::Person { content: first.content.clone() }));
+    talk.apply(AiEvent::Queued { conversation: ID, queued: vec![] });
+    assert!(is_next(&talk));
+    talk.apply(AiEvent::Queued { conversation: ID, queued: vec![second.clone()] });
+    let rows = talk.rows();
+    assert!(rows.iter().any(|row| matches!(row, Row::Person(said) if said.queued == Some(second.id))));
+}
+
+#[test]
+fn an_answer_stays_done_while_the_next_one_begins() {
+    let mut idle = conversation(ConversationState::Idle);
+    let mut talk = talk(None);
+    talk.apply(entry(EntryBody::Person { content: words("Is there milk?") }));
+    let done = AiPart::Text { text: "There is.".into() };
+    talk.apply(entry(EntryBody::Ai { parts: vec![done], interrupted: false, made: None }));
+    talk.apply(AiEvent::Conversation { conversation: idle.clone() });
+    let before = talk.rows();
+    assert!(matches!(before.last(), Some(Row::Foot { .. })), "{before:?}");
+
+    let next = Queued { id: Uuid::now_v7(), content: words("And bread?") };
+    idle.state = ConversationState::Working;
+    for event in [
+        AiEvent::Queued { conversation: ID, queued: vec![next.clone()] },
+        AiEvent::Conversation { conversation: idle },
+        entry(EntryBody::Person { content: next.content.clone() }),
+        AiEvent::Queued { conversation: ID, queued: vec![] },
+    ] {
+        talk.apply(event);
+        let rows = talk.rows();
+        let (same, new) = rows.split_at(before.len());
+        assert_eq!(same, before);
+        assert!(matches!(new, [Row::Person(_), Row::Beginning]), "{new:?}");
+    }
+}

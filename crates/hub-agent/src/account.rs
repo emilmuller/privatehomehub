@@ -258,6 +258,12 @@ impl Account {
             None => self.books.model().await?,
         };
         let settings = &self.hub.settings;
+        // Nobody waits for it, and it reads a lot for a few sentences, so the small model does it.
+        if talk.kind == ConversationKind::Tidying
+            && let Some(tidier) = settings.tidier()
+        {
+            return Ok(Some(tidier));
+        }
         Ok(settings.model(name.as_deref()).zip(settings.choice(name.as_deref())))
     }
 

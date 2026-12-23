@@ -109,6 +109,8 @@ pub struct Request<'a> {
     pub system: &'a str,
     pub tools: &'a [ToolDefinition],
     pub messages: &'a [Message],
+    /// What it is for, for the log. The model does not see it.
+    pub job: &'static str,
     /// Stays the same for all requests of a conversation. Helps providers to find the remembered beginning.
     pub conversation: Option<&'a str>,
     /// Only short titles of what the model thinks about, but while it thinks. Summaries come when a thought is over.

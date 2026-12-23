@@ -42,6 +42,7 @@ use crate::{
     bubble::{self, Side},
     exactly, look,
     motion::{FOLDING, appear, quick},
+    news::beginning,
     page::Assistant,
     talk::{Built, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn},
     written::Writings,
@@ -490,6 +491,15 @@ impl Transcript {
         cx.notify();
     }
 
+    /// Somebody has seen these words already, and the light below them, so they do not appear once more.
+    pub fn was_seen(&mut self, said: &Said) {
+        let is_it = |row: &Row| matches!(row, Row::Person(other) if other.is_same(said));
+        if let Some(index) = self.rows.iter().rposition(is_it) {
+            let rows = &self.rows;
+            self.born.retain(|row, _| *row != index && rows.get(*row) != Some(&Row::Beginning));
+        }
+    }
+
     fn toggle(&mut self, fold: Fold, row: usize, cx: &mut Context<Self>) {
         if !self.opened.remove(&fold) {
             self.opened.insert(fold);
@@ -553,6 +563,22 @@ impl Transcript {
 
     pub fn rows(&self) -> &[Row] {
         &self.rows
+    }
+
+    /// What was said in a row, for the list of chats, and when.
+    pub fn words_of(&self, row: usize) -> Option<(SharedString, Timestamp)> {
+        let words = match self.rows.get(row)? {
+            Row::Person(said) => you(said),
+            Row::Answer { text, .. } => beginning(text),
+            _ => return None,
+        };
+        // What is being written right now has no time yet.
+        let at = self.dates.get(row).copied().filter(|at| *at < Timestamp::MAX);
+        Some((words, at.unwrap_or_else(Timestamp::now)))
+    }
+
+    pub fn last_words(&self) -> Option<(SharedString, Timestamp)> {
+        (0..self.rows.len()).rev().find_map(|row| self.words_of(row))
     }
 
     pub fn dates(&self) -> &[Timestamp] {
@@ -1219,6 +1245,14 @@ pub fn said_bubble(
         )
 }
 
+/// How somebody's own words look in the list of chats.
+pub fn you(said: &Said) -> SharedString {
+    match said.text.trim() {
+        "" => "You: Picture".into(),
+        text => format!("You: {}", beginning(text)).into(),
+    }
+}
+
 /// The small words under a message.
 pub fn under(words: impl IntoElement, cx: &App) -> AnyElement {
     let style = cx.style();
@@ -1242,7 +1276,7 @@ pub fn message(content: Vec<Content>) -> NewMessage {
 }
 
 /// The light, and what the AI is doing.
-fn status(words: &'static str, cx: &App) -> impl IntoElement + use<> {
+pub fn status(words: &'static str, cx: &App) -> impl IntoElement + use<> {
     div()
         .flex()
         .items_center()

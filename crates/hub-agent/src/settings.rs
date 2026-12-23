@@ -142,6 +142,13 @@ impl Settings {
         self.model(self.get().small_model.as_deref()).map(|model| Model { effort: Effort::Low, ..model })
     }
 
+    /// Who puts the notes in order: the small model, if it can read that much at once.
+    pub fn tidier(&self) -> Option<(Model, AiChoice)> {
+        let model = self.small_model().filter(|model| model.context_window >= 60_000)?;
+        let choice = self.choice(self.get().small_model.as_deref())?;
+        Some((Model { effort: Effort::Medium, ..model }, choice))
+    }
+
     /// Who searches the web for the others: the small one if it can, because there is a lot to read.
     pub fn searcher(&self) -> Option<Model> {
         let small = self.small_model().map(|model| Model { effort: Effort::Medium, ..model });

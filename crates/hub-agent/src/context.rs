@@ -412,15 +412,12 @@ impl Seen {
         seen
     }
 
-    pub fn can_search(&self) -> bool {
-        self.tools.iter().any(|tool| tool.name == tools::SEARCH)
-    }
-
-    pub fn request<'a>(&'a self, conversation: &'a str, titles: bool) -> Request<'a> {
+    pub fn request<'a>(&'a self, job: &'static str, conversation: &'a str, titles: bool) -> Request<'a> {
         Request {
             system: &self.system,
             tools: &self.tools,
             messages: &self.messages,
+            job,
             conversation: Some(conversation),
             titles,
             max_output: None,
@@ -653,6 +650,7 @@ pub async fn summarise(hub: &Shared, model: &Model, path: &[Entry]) -> hub_ai::R
             system: SUMMARISE,
             tools: &[],
             messages: &messages,
+            job: "notes",
             conversation: None,
             titles: false,
             max_output: Some(model.max_output.min(8000)),

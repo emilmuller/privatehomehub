@@ -215,7 +215,15 @@ impl Agents {
         let model = self.0.shared.settings.model(None).ok_or(AskError::NoModel)?;
         // Searching the web would tell others what is in the request.
         let model = Model { web_search: false, effort, ..model };
-        let request = Request { system, tools, messages, conversation: None, titles: false, max_output: None };
+        let request = Request {
+            system,
+            tools,
+            messages,
+            job: "part of the hub",
+            conversation: None,
+            titles: false,
+            max_output: None,
+        };
         Ok(self.0.shared.reply(&model, &request, |_| {}).await?)
     }
 
@@ -226,8 +234,15 @@ impl Agents {
         let messages = [Message::user(facts)];
         // Some models think before they say those few words.
         let max_output = Some(model.max_output.min(2000));
-        let request =
-            Request { system, tools: &[], messages: &messages, conversation: None, titles: false, max_output };
+        let request = Request {
+            system,
+            tools: &[],
+            messages: &messages,
+            job: "few words",
+            conversation: None,
+            titles: false,
+            max_output,
+        };
         let reply = self.0.shared.reply(&model, &request, |_| {}).await.ok()?;
         Some(reply.text().trim().to_owned()).filter(|text| !text.is_empty())
     }
