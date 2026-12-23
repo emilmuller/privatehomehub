@@ -142,6 +142,9 @@ pub struct PersonSummary {
     #[serde(flatten)]
     pub person: Person,
     pub account: Option<Account>,
+    /// Who looks after them for as long as they have no account, next to the owner of the hub.
+    #[serde(default)]
+    pub carers: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +156,12 @@ pub struct Account {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewPerson {
     pub name: String,
+}
+
+/// Everybody who looks after somebody from now on.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Carers {
+    pub people: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

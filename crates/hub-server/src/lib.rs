@@ -209,6 +209,7 @@ impl Hub {
             gate: Gate::new(databases.vault.clone()),
             vault: databases.vault.clone(),
             home: databases.home.clone(),
+            private_homes: databases.private_homes.clone(),
             restore_points: databases.restore_points.clone(),
             files: files.clone(),
             backups: backups.clone(),
