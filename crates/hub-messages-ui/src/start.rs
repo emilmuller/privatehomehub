@@ -227,7 +227,7 @@ fn person(contact: &Contact, is_chosen: bool, cx: &App) -> gpui_kit::Stateful<gp
         .px(px(12.))
         .py(px(9.))
         .rounded(px(16.))
-        .when(is_chosen, |this| this.bg(c.glow_along()))
+        .when(is_chosen, |this| this.bg(c.glow))
         .when(!is_chosen && can_read, |this| this.hover(|this| this.bg(c.subtle_hover)))
         .when(can_read, |this| this.cursor_pointer())
         .when(!can_read, |this| this.opacity(0.5))

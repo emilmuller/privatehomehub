@@ -2,9 +2,8 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, FontWeight, Hsla, MouseButton,
-    Pixels, Point, Role, SharedString, SpringAnimation, Transformation, Window, div, percentage, px, svg,
-    transparent_black,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Hsla, MouseButton, Pixels,
+    Point, Role, SharedString, SpringAnimation, Transformation, Window, div, percentage, px, svg, transparent_black,
 };
 
 use crate::{
@@ -482,12 +481,11 @@ pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
         .h(px(16.))
         .px(px(4.))
         .rounded_full()
-        .bg(c.lamp())
-        .shadow(vec![BoxShadow::new(px(0.), px(2.), c.accent.opacity(0.35)).blur_radius(px(8.))])
+        .bg(c.waiting)
         .text_size(px(10.))
         .line_height(px(16.))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(c.on_accent)
+        .text_color(c.on_waiting)
         .child(count)
 }
 

@@ -158,7 +158,7 @@ impl Assistant {
             .rounded(style.metrics.control_radius + px(2.))
             .border_1()
             .border_color(c.glow_border)
-            .bg(c.glow_along())
+            .bg(c.glow)
             .cursor_pointer()
             .hover(|this| this.border_color(c.accent_text.opacity(0.6)))
             .on_click(cx.listener(move |this, _, _, cx| this.open_news(id, cx)))

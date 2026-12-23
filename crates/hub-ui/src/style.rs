@@ -97,16 +97,20 @@ pub struct Colors {
     pub text_tertiary: Hsla,
     pub text_disabled: Hsla,
 
-    /// Lamplight. For what is selected, and for the one thing to do.
+    /// The blue of the hour after sunset. For what is selected, and for the one thing to do.
     pub accent: Hsla,
     pub accent_hover: Hsla,
     pub accent_pressed: Hsla,
     pub on_accent: Hsla,
     /// The accent colour, adjusted so that it reads well as text.
     pub accent_text: Hsla,
-    /// A breath of lamplight, behind what is selected.
+    /// A breath of it, behind what is selected.
     pub glow: Hsla,
     pub glow_border: Hsla,
+    /// Lamplight. Only for what is new and waits for somebody, so that it is seen at once.
+    pub waiting: Hsla,
+    pub waiting_text: Hsla,
+    pub on_waiting: Hsla,
 
     pub control: Hsla,
     pub control_hover: Hsla,
@@ -151,15 +155,10 @@ pub struct Colors {
 }
 
 impl Colors {
-    /// Lamplight on something solid, brightest at the top.
+    /// Something solid to press, a little brighter at the top.
     pub fn lamp(&self) -> Background {
-        let lighter = Hsla { l: (self.accent.l + 0.05).min(0.93), ..self.accent };
+        let lighter = Hsla { l: (self.accent.l + 0.025).min(0.93), ..self.accent };
         linear_gradient(180., linear_color_stop(lighter, 0.), linear_color_stop(self.accent, 1.))
-    }
-
-    /// Something selected in a list, brightest where the eye starts to read.
-    pub fn glow_along(&self) -> Background {
-        linear_gradient(90., linear_color_stop(self.glow, 0.), linear_color_stop(self.glow.opacity(0.35), 1.))
     }
 }
 
@@ -319,7 +318,7 @@ pub(crate) fn apply(system: WindowAppearance, cx: &mut App) {
         theme.colors.muted_foreground = colors.text_tertiary;
         theme.colors.background = colors.window;
         theme.colors.caret = colors.accent_text;
-        theme.colors.selection = colors.accent.opacity(if style.dark { 0.32 } else { 0.45 });
+        theme.colors.selection = colors.accent.opacity(if style.dark { 0.34 } else { 0.22 });
         theme.colors.border = colors.control_border;
         theme.colors.popover = colors.flyout;
         theme.colors.popover_foreground = colors.text;
@@ -359,98 +358,107 @@ fn clear(value: u32, opacity: f32) -> Hsla {
     Hsla { a: opacity, ..rgb(value) }
 }
 
+/// Graphite. The picture of the house is the only thing with many colours.
 fn evening() -> Colors {
     const LIGHT: u32 = 0xffffff;
-    const LAMP: u32 = 0xffce85;
-    const NIGHT: u32 = 0x0a0e22;
+    const DUSK: u32 = 0x86a3ff;
+    const NIGHT: u32 = 0x0c0d11;
     Colors {
-        text: rgb(0xf4f1ea),
-        text_secondary: clear(0xece8f5, 0.72),
-        text_tertiary: clear(0xece8f5, 0.52),
-        text_disabled: clear(0xece8f5, 0.34),
-        accent: rgb(0xffc873),
-        accent_hover: rgb(0xffd48f),
-        accent_pressed: rgb(0xf2b45c),
-        on_accent: rgb(0x3a2205),
-        accent_text: rgb(LAMP),
-        glow: clear(0xffc46e, 0.17),
-        glow_border: clear(0xffcd82, 0.24),
-        control: clear(LIGHT, 0.08),
-        control_hover: clear(0xffd696, 0.17),
-        control_pressed: clear(0xffd696, 0.10),
-        control_disabled: clear(LIGHT, 0.04),
+        text: rgb(0xf1f2f5),
+        text_secondary: clear(0xe9ebf2, 0.70),
+        text_tertiary: clear(0xe9ebf2, 0.54),
+        text_disabled: clear(0xe9ebf2, 0.34),
+        accent: rgb(DUSK),
+        accent_hover: rgb(0x99b2ff),
+        accent_pressed: rgb(0x718ff0),
+        on_accent: rgb(0x0b1330),
+        accent_text: rgb(0xa9bdff),
+        glow: clear(DUSK, 0.16),
+        glow_border: clear(DUSK, 0.34),
+        waiting: rgb(0xffbe5c),
+        waiting_text: rgb(0xffcb7d),
+        on_waiting: rgb(0x2c1a02),
+        control: clear(LIGHT, 0.065),
+        control_hover: clear(LIGHT, 0.11),
+        control_pressed: clear(LIGHT, 0.045),
+        control_disabled: clear(LIGHT, 0.03),
         control_border: clear(LIGHT, 0.10),
-        control_edge: clear(LIGHT, 0.12),
-        field: clear(NIGHT, 0.34),
-        field_focused: clear(NIGHT, 0.52),
+        control_edge: clear(LIGHT, 0.05),
+        field: clear(NIGHT, 0.32),
+        field_focused: clear(NIGHT, 0.55),
         field_edge: clear(LIGHT, 0.13),
-        subtle_hover: clear(LIGHT, 0.075),
-        subtle_pressed: clear(LIGHT, 0.045),
+        subtle_hover: clear(LIGHT, 0.06),
+        subtle_pressed: clear(LIGHT, 0.10),
         divider: clear(LIGHT, 0.08),
-        window: rgb(0x121832),
-        pane: rgb(0x181d38),
-        side: rgb(0x141930),
-        mist: clear(NIGHT, 0.62),
-        card: clear(0x2a3160, 0.40),
-        card_border: clear(LIGHT, 0.09),
-        card_shadow: clear(0x03061a, 0.5),
-        flyout: rgb(0x1e2446),
-        critical: rgb(0xffa199),
-        critical_background: clear(0xff6e62, 0.15),
-        caution: rgb(0xf8cf5c),
-        caution_background: clear(0xf8cf5c, 0.12),
-        success: rgb(0x93dfb4),
-        success_background: clear(0x6edca0, 0.13),
-        info_background: clear(LIGHT, 0.06),
-        focus_outer: rgb(LAMP),
+        window: rgb(0x15171b),
+        pane: rgb(0x1b1d22),
+        side: rgb(0x17191d),
+        mist: clear(0x15171b, 0.80),
+        card: clear(0x1d2028, 0.66),
+        card_border: clear(LIGHT, 0.10),
+        card_shadow: clear(0x000000, 0.42),
+        flyout: rgb(0x25282f),
+        critical: rgb(0xff9d95),
+        critical_background: clear(0xff6e62, 0.14),
+        caution: rgb(0xf5cc62),
+        caution_background: clear(0xf5cc62, 0.11),
+        success: rgb(0x84d8a8),
+        success_background: clear(0x6edca0, 0.12),
+        info_background: clear(LIGHT, 0.05),
+        focus_outer: rgb(DUSK),
         focus_inner: clear(NIGHT, 0.9),
     }
 }
 
+/// Paper and ink, without a tint.
 fn day() -> Colors {
     const LIGHT: u32 = 0xffffff;
-    const INK: u32 = 0x1d2440;
+    const INK: u32 = 0x191c22;
+    const DUSK: u32 = 0x2f5bd3;
     Colors {
         text: rgb(INK),
-        text_secondary: clear(INK, 0.74),
-        text_tertiary: clear(INK, 0.58),
+        text_secondary: clear(INK, 0.70),
+        text_tertiary: clear(INK, 0.60),
         text_disabled: clear(INK, 0.38),
-        accent: rgb(0xffb547),
-        accent_hover: rgb(0xffc062),
-        accent_pressed: rgb(0xf3a432),
-        on_accent: rgb(0x331d04),
-        accent_text: rgb(0x964a08),
-        glow: clear(0xffe0a8, 0.82),
-        glow_border: clear(0xe09a3a, 0.38),
-        control: clear(LIGHT, 0.66),
-        control_hover: rgb(0xfff4df),
-        control_pressed: rgb(0xffe9c6),
-        control_disabled: clear(LIGHT, 0.32),
-        control_border: clear(0x3c3260, 0.10),
+        accent: rgb(DUSK),
+        accent_hover: rgb(0x3d69e0),
+        accent_pressed: rgb(0x274eb8),
+        on_accent: rgb(LIGHT),
+        accent_text: rgb(0x2850bd),
+        glow: clear(DUSK, 0.095),
+        glow_border: clear(DUSK, 0.28),
+        waiting: rgb(0xffb340),
+        waiting_text: rgb(0x8a5200),
+        on_waiting: rgb(0x2c1a02),
+        control: rgb(LIGHT),
+        control_hover: rgb(0xf4f5f7),
+        control_pressed: rgb(0xe9ebee),
+        control_disabled: clear(INK, 0.03),
+        control_border: clear(INK, 0.14),
         control_edge: clear(LIGHT, 0.9),
-        field: clear(LIGHT, 0.7),
+        field: rgb(LIGHT),
         field_focused: rgb(LIGHT),
-        field_edge: clear(0x282850, 0.16),
-        subtle_hover: clear(0x3c3264, 0.06),
-        subtle_pressed: clear(0x3c3264, 0.10),
-        divider: clear(0x282850, 0.09),
-        window: rgb(0xe9eef7),
-        pane: rgb(0xfdfdfe),
-        side: rgb(0xf5f7fb),
-        mist: clear(0xfaf8f5, 0.70),
-        card: clear(LIGHT, 0.56),
-        card_border: clear(LIGHT, 0.78),
-        card_shadow: clear(0x283c6e, 0.22),
-        flyout: rgb(0xfdfcfa),
-        critical: rgb(0xae241c),
-        critical_background: clear(0xe64632, 0.11),
+        field_edge: clear(INK, 0.17),
+        subtle_hover: clear(INK, 0.05),
+        subtle_pressed: clear(INK, 0.085),
+        divider: clear(INK, 0.10),
+        window: rgb(0xeff0f2),
+        pane: rgb(LIGHT),
+        side: rgb(0xf6f7f8),
+        mist: clear(0xf6f7f8, 0.84),
+        card: clear(LIGHT, 0.74),
+        card_border: clear(LIGHT, 0.80),
+        card_shadow: clear(0x1a2233, 0.20),
+        flyout: rgb(LIGHT),
+        critical: rgb(0xb3261e),
+        critical_background: clear(0xb3261e, 0.08),
         caution: rgb(0x835000),
-        caution_background: clear(0xffbe3c, 0.24),
+        caution_background: clear(0xffb340, 0.20),
         success: rgb(0x1a6743),
-        success_background: clear(0x28aa6e, 0.15),
-        info_background: clear(0x3c3c78, 0.06),
-        focus_outer: rgb(0xb8620e),
-        focus_inner: clear(LIGHT, 0.85),
+        success_background: clear(0x1f8a57, 0.11),
+        info_background: clear(INK, 0.045),
+        focus_outer: rgb(DUSK),
+        focus_inner: clear(LIGHT, 0.9),
     }
 }
 

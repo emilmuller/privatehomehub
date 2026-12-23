@@ -7,14 +7,14 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, Role,
-    SharedString, Subscription, Task, Window, div, linear_color_stop, linear_gradient, px,
+    SharedString, Subscription, Task, Window, div, px,
 };
 use hub_app::{Hit, OwnWindow, go_to_and, keep_in, open_window, own_window, show_window};
 use hub_chat_ui::motion::{quick, smooth};
 use hub_client::messenger::{Body, ChatView, MemberRole};
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Light, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge, glow,
-    motion::Rise, open_menu, page_width, progress_ring, screen, shine, side, side_title, side_width,
+    ActiveStyle, Button, Edge, Field, Icon, Light, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge,
+    motion::Rise, open_menu, page_width, progress_ring, screen, side, side_title, side_width,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -193,7 +193,7 @@ impl Messages {
             .px(px(9.))
             .rounded(style.metrics.control_radius)
             .map(|this| match is_selected {
-                true => this.bg(c.glow_along()),
+                true => this.bg(c.glow),
                 false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
             })
             .when(chat.gone, |this| this.opacity(0.55))
@@ -242,7 +242,7 @@ impl Messages {
                                     .flex_none()
                                     .text_caption(&style)
                                     .text_size(px(11.))
-                                    .text_color(if is_new { c.accent_text } else { c.text_tertiary })
+                                    .text_color(if is_new { c.waiting_text } else { c.text_tertiary })
                                     .child(short_time(chat.at, now)),
                             ),
                     )
@@ -293,15 +293,11 @@ impl Messages {
                 .pl(px(9.))
                 .pr(px(11.))
                 .rounded_full()
-                .bg(linear_gradient(
-                    90.,
-                    linear_color_stop(glow::violet().opacity(0.16), 0.),
-                    linear_color_stop(glow::amber().opacity(0.14), 1.),
-                ))
+                .bg(c.glow)
                 .border_1()
-                .border_color(glow::violet().opacity(0.22))
+                .border_color(c.glow_border)
                 .cursor_pointer()
-                .hover(|this| this.border_color(glow::violet().opacity(0.5)))
+                .hover(|this| this.border_color(c.accent))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.shows_details = !this.shows_details;
                     cx.notify();
@@ -385,17 +381,6 @@ impl Messages {
             .flex_col()
             .items_center()
             .justify_center()
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .child(shine(glow::amber(), px(480.), if style.dark { 0.12 } else { 0.18 }))
-                    .child(shine(glow::rose(), px(420.), if style.dark { 0.08 } else { 0.10 })),
-            )
             .child(div().relative().text_title(&style).child("Who do you want to talk to?"))
             .child(
                 div()

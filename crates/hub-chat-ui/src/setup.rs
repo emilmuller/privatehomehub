@@ -12,8 +12,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Icon, Light, Link, Notice, StyledText, Tile, Tone, glow, menu,
-    motion::Rise, progress_ring, row, shine,
+    ActiveStyle, Button, Card, Choice, Field, Icon, Light, Link, Notice, StyledText, Tile, Tone, menu, motion::Rise,
+    progress_ring, row,
 };
 
 use crate::offers;
@@ -730,17 +730,6 @@ impl Render for Setup {
                 .min_h_full()
                 .gap(px(28.))
                 .p(px(32.))
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .child(shine(glow::amber(), px(520.), 0.10))
-                        .child(shine(glow::violet(), px(460.), 0.12)),
-                )
                 .child(
                     div()
                         .flex()

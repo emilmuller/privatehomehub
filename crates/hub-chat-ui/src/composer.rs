@@ -11,12 +11,11 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, BoxShadow, ClipboardEntry, ClipboardItem, Context, EventEmitter, ExternalPaths, Focusable,
-    Image, PathPromptOptions, Pixels, Role, SharedString, Subscription, Window, div, img, linear_color_stop,
-    linear_gradient, px, white,
+    Image, PathPromptOptions, Pixels, Role, SharedString, Subscription, Window, div, img, px, white,
 };
 use hub_app::Account;
 use hub_client::protocol::ai::{Computer, Content};
-use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, glass, glow, menu};
+use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, glass, menu};
 
 use crate::{hands::Hands, look, motion::quick, transcript::WIDTH};
 
@@ -204,7 +203,7 @@ impl Composer {
             .pl(px(11.))
             .pr(px(3.))
             .rounded_full()
-            .bg(c.glow_along())
+            .bg(c.glow)
             .text_caption(&style)
             .child(Icon::Folder.size(px(14.)).flex_none().text_color(c.accent_text))
             .child(div().truncate().text_color(c.text).child(name(Path::new(&computer.folder))))
@@ -257,16 +256,14 @@ impl Composer {
                     ),
                 )
             })
-            .child(div().absolute().inset_0().rounded_full().opacity(strength).bg(linear_gradient(
-                135.,
-                linear_color_stop(glow::amber(), -0.1),
-                linear_color_stop(glow::rose(), 0.85),
-            )))
-            .child(
-                div().absolute().inset_0().flex().items_center().justify_center().opacity(1. - square).child(
-                    Icon::Up.size(px(17.)).text_color(if is_ready { white() } else { style.colors.text_disabled }),
-                ),
-            )
+            .child(div().absolute().inset_0().rounded_full().opacity(strength).bg(style.colors.accent))
+            .child(div().absolute().inset_0().flex().items_center().justify_center().opacity(1. - square).child(
+                Icon::Up.size(px(17.)).text_color(if is_ready {
+                    style.colors.on_accent
+                } else {
+                    style.colors.text_disabled
+                }),
+            ))
             .child(
                 div()
                     .absolute()
@@ -275,7 +272,7 @@ impl Composer {
                     .items_center()
                     .justify_center()
                     .opacity(square)
-                    .child(div().size(px(11.)).rounded(px(3.)).bg(white())),
+                    .child(div().size(px(11.)).rounded(px(3.)).bg(style.colors.on_accent)),
             )
     }
 }
@@ -342,7 +339,7 @@ impl Render for Composer {
         let pictures: Vec<_> = pictures.collect();
         let folder = self.folder_menu(cx);
         let place = self.computer.as_ref().map(|computer| self.place(computer, cx));
-        let dropped = c.glow_along();
+        let dropped = c.glow;
         let this = cx.weak_entity();
         let text = Textarea::new(&self.text)
             .appearance(false)

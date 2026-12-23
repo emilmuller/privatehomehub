@@ -213,7 +213,7 @@ fn surface(button: Stateful<Div>, kind: Kind, disabled: bool, light: f32, c: &Co
     }
     match kind {
         Kind::Primary => {
-            let top = Hsla { l: (c.accent.l + 0.06).min(0.93), ..c.accent };
+            let top = Hsla { l: (c.accent.l + 0.025).min(0.93), ..c.accent };
             button
                 .bg(linear_gradient(
                     180.,
@@ -222,14 +222,13 @@ fn surface(button: Stateful<Div>, kind: Kind, disabled: bool, light: f32, c: &Co
                 ))
                 .border_color(none)
                 .shadow(vec![
-                    BoxShadow::new(px(0.), px(1.), c.accent.opacity(0.25 + 0.2 * light))
-                        .blur_radius(px(3. + 4. * light)),
-                    BoxShadow::new(px(0.), px(1.), white().opacity(0.55)).inset(),
+                    BoxShadow::new(px(0.), px(1.), c.card_shadow.opacity(0.18 + 0.06 * light)).blur_radius(px(2.)),
+                    BoxShadow::new(px(0.), px(1.), white().opacity(0.16)).inset(),
                 ])
         }
         Kind::Standard => button
             .bg(blend(c.control, c.control_hover, light))
-            .border_color(blend(c.control_border, c.glow_border, light))
+            .border_color(c.control_border)
             .shadow(vec![BoxShadow::new(px(0.), px(1.), c.control_edge.opacity(0.7)).inset()]),
         Kind::Subtle => button.bg(blend(none, c.subtle_hover, light)).border_color(none),
         Kind::Danger => button.bg(blend(c.control, c.critical_background, light)).border_color(blend(

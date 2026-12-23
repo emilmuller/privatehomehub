@@ -276,7 +276,7 @@ impl Assistant {
                 .cursor_pointer()
                 .text_body(&style)
                 .map(|this| match self.mind.is_some() {
-                    true => this.bg(c.glow_along()).text_color(c.text),
+                    true => this.bg(c.glow).text_color(c.text),
                     false => this.text_color(c.text_secondary).hover(|this| this.bg(c.subtle_hover)),
                 })
                 .on_click(cx.listener(|this, _, window, cx| this.look_behind(window, cx)))
@@ -318,10 +318,10 @@ impl Assistant {
             ConversationState::Working => {
                 Some(Light::new(("light", id.as_u128() as u64), px(12.)).working(true).into_any_element())
             }
-            ConversationState::Waiting => Some(div().size(px(8.)).rounded_full().bg(c.accent_text).into_any_element()),
+            ConversationState::Waiting => Some(div().size(px(8.)).rounded_full().bg(c.waiting).into_any_element()),
             ConversationState::Failed => Some(Icon::Warning.size(px(12.)).text_color(c.caution).into_any_element()),
             ConversationState::Idle if self.has_news(id) => {
-                Some(div().size(px(8.)).rounded_full().bg(c.accent_text).into_any_element())
+                Some(div().size(px(8.)).rounded_full().bg(c.waiting).into_any_element())
             }
             ConversationState::Idle if conversation.archived => {
                 Some(Icon::Archive.size(px(13.)).text_color(c.text_tertiary).into_any_element())
@@ -348,7 +348,7 @@ impl Assistant {
             .rounded(style.metrics.control_radius)
             .cursor_pointer()
             .map(|this| match is_selected {
-                true => this.bg(c.glow_along()),
+                true => this.bg(c.glow),
                 false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
             })
             .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {

@@ -45,7 +45,6 @@ impl RenderOnce for Avatar {
             .size(self.size)
             .rounded_full()
             .bg(linear_gradient(145., linear_color_stop(light, 0.), linear_color_stop(deep, 1.)))
-            .shadow(vec![BoxShadow::new(px(0.), px(1.), gpui_kit::white().opacity(0.35)).inset()])
             .font_family(style.text_font.clone())
             .text_size(self.size * 0.38)
             .line_height(self.size)
@@ -55,20 +54,20 @@ impl RenderOnce for Avatar {
     }
 }
 
-/// Colours that look good together, light and deep.
+/// Quiet colours of the same depth, so that nobody stands out by accident. White reads well on all of them.
 const PORTRAITS: [(u32, u32); 12] = [
-    (0xf5bd85, 0xd66f58),
-    (0x93ccba, 0x3b8c86),
-    (0xc9abe9, 0x7a60c2),
-    (0xa2bff2, 0x4f6fc7),
-    (0xf3abbb, 0xc25a7b),
-    (0xecd487, 0xb9832b),
-    (0xb1d594, 0x558a45),
-    (0x95d5ea, 0x3480a8),
-    (0xf0a08c, 0xb34a4f),
-    (0xd3b69c, 0x8c6247),
-    (0xe3a6dc, 0x9a4e9d),
-    (0xa7b4c9, 0x56678a),
+    (0xc26a50, 0xb35c43),
+    (0x3f8580, 0x357772),
+    (0x7b68b3, 0x6d5aa5),
+    (0x5675b8, 0x4867aa),
+    (0xb4627c, 0xa5546e),
+    (0x9c7a32, 0x8d6c27),
+    (0x658548, 0x58773c),
+    (0x3f7f9f, 0x347191),
+    (0xb05a5a, 0xa14c4d),
+    (0x8f7059, 0x80634d),
+    (0x98609a, 0x89528b),
+    (0x65738c, 0x58667e),
 ];
 
 /// The two colours that stand for a name, light and deep. The same name always gets the same ones.

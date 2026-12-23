@@ -16,7 +16,7 @@ use hub_client::protocol::{
         ConversationState, Notification,
     },
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, Toolbar, glow, menu, shine};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, Toolbar, menu};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -552,20 +552,6 @@ impl Render for Assistant {
             .h_full()
             .flex()
             .flex_col()
-            .when(calm > 0., |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .opacity(calm)
-                        .child(shine(glow::amber(), px(460.), if style.dark { 0.10 } else { 0.16 }))
-                        .child(shine(glow::violet(), px(420.), 0.12)),
-                )
-            })
             .child(toolbar)
             // Words that scroll away end at a line that fades out to both sides, not in the middle of nowhere.
             .child(div().flex().flex_none().h(px(1.)).px(px(28.)).opacity(1. - calm).children([90., 270.].map(|to| {

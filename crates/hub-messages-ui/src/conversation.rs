@@ -513,7 +513,7 @@ impl Conversation {
             }
             _ => 0.,
         };
-        let ink = if side == Side::Mine { bubble::on_lamplight() } else { c.text };
+        let ink = if side == Side::Mine { c.on_accent } else { c.text };
         let open = {
             let message = message.clone();
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -666,7 +666,7 @@ impl Conversation {
         let c = &style.colors;
         let message = quote.message;
         let (ink, bar) = match side {
-            Side::Mine => (bubble::on_lamplight(), bubble::on_lamplight().opacity(0.55)),
+            Side::Mine => (c.on_accent, c.on_accent.opacity(0.55)),
             _ => (c.text, if style.dark { colors_of(&quote.name).0 } else { colors_of(&quote.name).1 }),
         };
         div()
@@ -812,7 +812,7 @@ impl Conversation {
     fn file(&self, file: &Attachment, side: Side, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let ink = if side == Side::Mine { bubble::on_lamplight() } else { c.text };
+        let ink = if side == Side::Mine { c.on_accent } else { c.text };
         let icon = match file.media.split('/').next() {
             Some("video") => Icon::Video,
             Some("image") => Icon::Attach,
