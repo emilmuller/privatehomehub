@@ -2,6 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, EventEmitter, FontWeight, Role, SharedString, Window, div, px};
+use hub_app::HomeAssistant;
 use hub_client::messenger::Sharing;
 use hub_ui::{ActiveStyle, Button, Icon, StyledText, region, switch};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
@@ -141,12 +142,18 @@ impl Render for HowLong {
                 .p(px(12.))
                 .rounded(px(14.))
                 .bg(c.subtle_hover)
-                .child(switch("ai-knows", "The AI may know it too", self.with_ai, cx, move |on, _, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.with_ai = on;
-                        cx.notify();
-                    });
-                }))
+                .child(switch(
+                    "ai-knows",
+                    format!("{} may know it too", HomeAssistant::begins(cx)),
+                    self.with_ai,
+                    cx,
+                    move |on, _, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            this.with_ai = on;
+                            cx.notify();
+                        });
+                    },
+                ))
                 .child(div().text_caption(&style).child(words))
         });
         let can = hub_position::is_possible() || !is_new;

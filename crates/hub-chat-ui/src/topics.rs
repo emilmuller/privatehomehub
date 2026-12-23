@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, HighlightStyle, MouseButton, MouseDownEvent, Pixels, Point,
     SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, Hit, Loaded, failure, go_to, go_to_and, online, own_window, show};
+use hub_app::{Account, Hit, HomeAssistant, Loaded, failure, go_to, go_to_and, online, own_window, show};
 use hub_client::protocol::ai::{Conversation, ConversationChange, ConversationKind, ConversationState, Found};
 use hub_ui::{ActiveStyle, Button, Field, Icon, Light, Picked, StyledText, Sure, open_menu, side_heading, side_item};
 use jiff::ZonedDateTime;
@@ -454,9 +454,10 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         |name: &str, note: SharedString, open| Hit { icon: Icon::Sparkle, color: None, title: title(name), note, open };
     let mut hits: Vec<Hit> = Vec::new();
     let mut known = Vec::new();
+    let topic = SharedString::from(format!("Topic with {}", HomeAssistant::called(cx)));
     for conversation in listening.read(cx).named(&words).take(4) {
         known.push(conversation.id);
-        hits.push(hit(&conversation.title, "Topic with the assistant".into(), show(conversation.id, None)));
+        hits.push(hit(&conversation.title, topic.clone(), show(conversation.id, None)));
     }
     let ai = Account::session(cx).ai();
     let asked = words.join(" ");

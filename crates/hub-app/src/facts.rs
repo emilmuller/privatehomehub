@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Global};
+use gpui_kit::{App, Context, Entity, Global, SharedString};
 use hub_client::protocol::{Location, Me, Outside, Person, PersonSummary};
 use hub_ui::{Place, Weather, set_place, set_weather};
 use uuid::Uuid;
@@ -37,6 +37,7 @@ pub(crate) struct Facts {
     location: Loaded<Option<Location>>,
     outside: Loaded<Outside>,
     people: Loaded<Vec<PersonSummary>>,
+    assistant: Loaded<Person>,
 }
 
 /// The hub asks the weather service less often than this, and answers from memory in between.
@@ -91,6 +92,34 @@ fn only(people: &[Person], name: &str) -> Option<Uuid> {
     one(&|known| known == name).or_else(|| one(&|known| known.split_whitespace().next() == Some(&name)))
 }
 
+/// The AI of the home, as the family calls it.
+#[derive(Default)]
+pub struct HomeAssistant(Option<SharedString>);
+
+impl Global for HomeAssistant {}
+
+/// What it is called until the family gives it a name.
+const ASSISTANT: &str = "Assistant";
+
+impl HomeAssistant {
+    /// For a title.
+    pub fn name(cx: &App) -> SharedString {
+        cx.global::<Self>().0.clone().unwrap_or(ASSISTANT.into())
+    }
+
+    /// For the middle of a sentence: “the assistant”, or its name.
+    pub fn called(cx: &App) -> SharedString {
+        let name = Self::name(cx);
+        if name == ASSISTANT { "the assistant".into() } else { name }
+    }
+
+    /// For the beginning of one.
+    pub fn begins(cx: &App) -> SharedString {
+        let name = Self::name(cx);
+        if name == ASSISTANT { "The assistant".into() } else { name }
+    }
+}
+
 /// Lasts as long as somebody is signed in.
 #[derive(Default)]
 pub(crate) struct TheFacts {
@@ -109,6 +138,12 @@ impl TheFacts {
                 ME,
                 |this: &mut Facts| &mut this.people,
                 |session| async move { session.people().await },
+            );
+            Loaded::follow(
+                cx,
+                &["entities"],
+                |this: &mut Facts| &mut this.assistant,
+                |session| async move { session.assistant().await },
             );
             Loaded::follow(
                 cx,
@@ -140,13 +175,26 @@ impl TheFacts {
                 }
             })
             .detach();
-            Facts { me: Loaded::Loading, location: Loaded::Loading, outside: Loaded::Loading, people: Loaded::Loading }
+            Facts {
+                me: Loaded::Loading,
+                location: Loaded::Loading,
+                outside: Loaded::Loading,
+                people: Loaded::Loading,
+                assistant: Loaded::Loading,
+            }
         });
         cx.observe(&facts, |facts, cx| {
             if let Some(people) = facts.read(cx).people.ready() {
                 let people: Vec<Person> = people.iter().map(|person| person.person.clone()).collect();
                 if people != cx.global::<HomePeople>().0 {
                     cx.set_global(HomePeople(people));
+                    cx.refresh_windows();
+                }
+            }
+            if let Some(assistant) = facts.read(cx).assistant.ready() {
+                let name = Some(SharedString::from(assistant.name.clone()));
+                if name != cx.global::<HomeAssistant>().0 {
+                    cx.set_global(HomeAssistant(name));
                     cx.refresh_windows();
                 }
             }

@@ -20,6 +20,7 @@ pub mod look;
 mod mind;
 mod model;
 pub mod motion;
+mod naming;
 mod news;
 pub mod offers;
 mod page;
@@ -36,6 +37,7 @@ use hub_ui::Icon;
 pub use glance::AtHand;
 pub use mind::MIND;
 pub use model::ModelInUse;
+pub use naming::Naming;
 pub use page::{Assistant, Back, ComeForward};
 
 /// One of the chats in Messages, so it has no window of its own. Only its topics can have one.

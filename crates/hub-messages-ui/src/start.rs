@@ -6,6 +6,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, ElementId, Entity, Focusable, FontWeight, Role, SharedString, Subscription,
     Toggled, Window, div, px,
 };
+use hub_app::HomeAssistant;
 use hub_client::protocol::chats::Contact;
 use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, EmojiPicker, Field, Icon, Kind, Light, PickedEmoji, StyledText, close_dialog,
@@ -192,9 +193,15 @@ pub fn ai_switch<V: 'static, F: Fn(&mut V, bool, &mut Context<V>) + 'static>(
                 .flex()
                 .flex_col()
                 .gap(px(5.))
-                .child(switch("with-ai", "The AI takes part", on, cx, move |on, _, cx| {
-                    let _ = this.update(cx, |this, cx| change(this, on, cx));
-                }))
+                .child(switch(
+                    "with-ai",
+                    format!("{} takes part", HomeAssistant::begins(cx)),
+                    on,
+                    cx,
+                    move |on, _, cx| {
+                        let _ = this.update(cx, |this, cx| change(this, on, cx));
+                    },
+                ))
                 .child(div().text_caption(&style).child(if on { WITH_AI } else { WITHOUT_AI })),
         )
 }
