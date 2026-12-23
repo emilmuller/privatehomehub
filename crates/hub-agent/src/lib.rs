@@ -9,6 +9,7 @@ mod books;
 mod chat;
 mod clock;
 mod context;
+mod hidden;
 mod mcp;
 mod pages;
 mod routes;
@@ -184,6 +185,18 @@ impl Agents {
         let model = Model { web_search: false, ..model };
         let request = Request { system, tools, messages, conversation: None, max_output: None };
         Ok(self.0.shared.reply(&model, &request, |_| {}).await?)
+    }
+
+    /// One short answer from the model for small jobs, such as a better name for something. None without an AI, or
+    /// when the limit of the owner is reached, so whoever asks needs a way to do without.
+    pub async fn ask_briefly(&self, system: &str, facts: String) -> Option<String> {
+        let model = Model { web_search: false, ..self.0.shared.settings.small_model()? };
+        let messages = [Message::user(facts)];
+        // Some models think before they say those few words.
+        let max_output = Some(model.max_output.min(2000));
+        let request = Request { system, tools: &[], messages: &messages, conversation: None, max_output };
+        let reply = self.0.shared.reply(&model, &request, |_| {}).await.ok()?;
+        Some(reply.text().trim().to_owned()).filter(|text| !text.is_empty())
     }
 
     async fn account(&self, user: Uuid, person: Uuid) -> anyhow::Result<Arc<Account>> {

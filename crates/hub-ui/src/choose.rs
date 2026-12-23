@@ -7,7 +7,7 @@ use std::{
 use crate::{
     ActiveStyle, Avatar, Icon, Style, StyledText,
     focus::KeyboardFocus,
-    motion::{GLIDE, blend},
+    motion::{GLIDE, Opens, blend},
     on_photo::off_photo,
     region,
 };
@@ -17,9 +17,9 @@ use gpui_kit::component::time_field::{HourCycle, TimePrecision};
 use gpui_kit::component::{Selectable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, Entity, EntityId, Font, FontWeight, Global,
-    Hsla, Pixels, Point, Role, SharedString, SpringAnimation, TextRun, Toggled, Window, WindowId, anchored, canvas,
-    deferred, div, point, px, transparent_black,
+    Anchor, AnimationExt, AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, EntityId, Font, FontWeight,
+    Global, Hsla, Pixels, Point, Role, SharedString, SpringAnimation, TextRun, Toggled, Window, WindowId, anchored,
+    canvas, deferred, div, point, px, transparent_black,
 };
 use uuid::Uuid;
 
@@ -38,12 +38,20 @@ pub fn flyout<E: IntoElement>(
     content: impl Fn(&mut Window, &mut App) -> E + 'static,
     _: &App,
 ) -> Popover {
-    Popover::new(id)
-        .trigger(trigger)
-        .anchor(anchor)
-        .rounded(MENU_RADIUS)
-        .p(px(14.))
-        .content(move |_, window, cx| off_photo(cx, |cx| content(window, cx)))
+    Popover::new(id).trigger(trigger).anchor(anchor).appearance(false).content(move |_, window, cx| {
+        off_photo(cx, |cx| floats(cx).p(px(14.)).child(content(window, cx)).opens(goes_up(anchor)))
+    })
+}
+
+/// What everything small that floats is drawn on.
+fn floats(cx: &App) -> Div {
+    let c = &cx.style().colors;
+    div().rounded(MENU_RADIUS).bg(c.flyout).border_1().border_color(c.flyout_border).shadow_lg()
+}
+
+/// Whether something that hangs by this corner stands above what opened it.
+fn goes_up(anchor: Anchor) -> bool {
+    matches!(anchor, Anchor::BottomLeft | Anchor::BottomCenter | Anchor::BottomRight)
 }
 
 /// One of several things, from a list that opens under it.
@@ -116,13 +124,13 @@ impl Picked {
         self
     }
 
-    /// With a line above it.
     /// Marks it as the way things are now, in a menu where several of them can be.
     pub fn chosen(mut self, chosen: bool) -> Self {
         self.chosen = chosen;
         self
     }
 
+    /// With a line above it.
     pub fn divided(mut self) -> Self {
         self.divided = true;
         self
@@ -218,6 +226,20 @@ pub fn menu(
     }
 }
 
+/// The list of a [`menu`] inside a [`flyout`], for one that stays after something was picked: because several can be, or
+/// because it asks something next.
+pub fn options(options: &[Picked], on_pick: impl Fn(usize, &mut Window, &mut App) + 'static, cx: &App) -> Div {
+    let style = cx.style();
+    let on_pick = Rc::new(on_pick);
+    let rows = options.iter().enumerate().map(|(index, option)| {
+        let on_pick = on_pick.clone();
+        menu_row(("option", index), option, false, index > 0, &style)
+            .on_click(move |_, window, cx| on_pick(index, window, cx))
+    });
+    // The rows have room of their own around their words.
+    div().flex().flex_col().mx(px(-10.)).children(rows.collect::<Vec<_>>())
+}
+
 /// Opens a list with a click or from the keyboard, in the same layer as the menus of a right click.
 #[derive(IntoElement)]
 pub struct Menu {
@@ -284,8 +306,6 @@ impl RenderOnce for Menu {
     }
 }
 
-/// A list at a point, for whoever keeps track of it themselves.
-
 /// The same list at some place on the window, for a right click. `on_close` is called when it should go away, also after
 /// something was picked.
 pub fn menu_at(
@@ -322,7 +342,6 @@ fn list_at(
     cx: &App,
 ) -> AnyElement {
     let style = cx.style();
-    let c = &style.colors;
     let (on_pick, on_close) = (Rc::new(on_pick), Rc::new(on_close));
     let rows = options.iter().enumerate().map(|(index, option)| {
         let (on_pick, on_close) = (on_pick.clone(), on_close.clone());
@@ -338,15 +357,11 @@ fn list_at(
         Place::By { target, wide: true, .. } => target.size.width.max(px(200.)),
         _ => px(210.),
     };
-    let list = div()
+    let up = matches!(place, Place::By { anchor, .. } if goes_up(*anchor));
+    let list = floats(cx)
         .id("menu-at")
         .role(Role::Menu)
         .occlude()
-        .rounded(MENU_RADIUS)
-        .bg(c.flyout)
-        .border_1()
-        .border_color(c.flyout_border)
-        .shadow_lg()
         .child(
             div()
                 .id("options")
@@ -358,7 +373,8 @@ fn list_at(
                 .p(px(5.))
                 .children(rows.collect::<Vec<_>>()),
         )
-        .on_mouse_down_out(move |_, window, cx| on_close(window, cx));
+        .on_mouse_down_out(move |_, window, cx| on_close(window, cx))
+        .opens(up);
     let at = match *place {
         Place::At(place) => anchored().position(place),
         Place::By { target, anchor, .. } => {
@@ -485,7 +501,8 @@ fn menu_row(
         .flex_none()
         .items_center()
         .gap(px(10.))
-        .min_h(px(28.))
+        // Faces need a little air between them.
+        .min_h(px(if option.avatar.is_some() { 34. } else { 28. }))
         .px(px(10.))
         .rounded(style.metrics.control_radius)
         .text_body(style)

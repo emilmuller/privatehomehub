@@ -56,7 +56,7 @@ impl Desktop {
             cx.subscribe_in(&welcome, window, Self::go).detach();
             // Whoever stays signed in is inside before they would see any of it.
             cx.observe_in(&welcome, window, |this, welcome, window, cx| {
-                if !welcome.read(cx).is_looking() && matches!(this.stage, Stage::Welcome(_)) {
+                if !welcome.read(cx).may_walk_in() && matches!(this.stage, Stage::Welcome(_)) {
                     this.backdrop.update(cx, |backdrop, cx| backdrop.show_earth(window, cx));
                 }
             })

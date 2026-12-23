@@ -27,6 +27,8 @@ use start::{find_out, new_here, sign_in};
 pub struct Welcome {
     form: Form,
     step: Step,
+    /// Whether somebody may be inside before any page is there to see.
+    may_walk_in: bool,
     /// The pages to go back to.
     before: Vec<Step>,
     /// Everybody who signed in on this computer before.
@@ -112,6 +114,7 @@ impl Welcome {
         Self {
             form: Form::new(window, cx, Self::enter_pressed, Self::changed),
             step: Step::Looking,
+            may_walk_in: true,
             before: Vec::new(),
             people: Vec::new(),
             who: None,
@@ -131,8 +134,12 @@ impl Welcome {
         }
     }
 
-    /// Whether it is not clear yet if anybody has to do anything here.
-    pub fn is_looking(&self) -> bool {
+    /// Whether nobody may have to do anything here, because somebody stays signed in.
+    pub fn may_walk_in(&self) -> bool {
+        self.may_walk_in && self.is_looking()
+    }
+
+    fn is_looking(&self) -> bool {
         matches!(self.step, Step::Looking)
     }
 
@@ -154,6 +161,7 @@ impl Welcome {
             };
             return self.look(start, window, cx);
         }
+        self.may_walk_in = false;
         match arrival {
             Arrival::Somebody(hub) => {
                 self.before.push(Step::Who);
@@ -193,6 +201,7 @@ impl Welcome {
             _ => Again::Hub(known.person.hub.clone()),
         };
         self.who = Some(known);
+        self.may_walk_in = matches!(again, Again::Session(_));
         self.look(try_again(again), window, cx);
     }
 

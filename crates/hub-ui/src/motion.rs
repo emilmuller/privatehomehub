@@ -17,6 +17,8 @@ pub const TOUCH: SpringConfig = SpringConfig::new(1400., 75., 1.);
 pub const GLIDE: SpringConfig = SpringConfig::new(620., 42., 1.);
 /// A page, or anything else that takes the place of something.
 pub const PAGE: Duration = Duration::from_millis(190);
+/// Something small that floats next to what opened it. It can be used from the first moment.
+const OPEN: Duration = Duration::from_millis(120);
 /// Coming home: slower, because it happens once.
 pub const ARRIVE: Duration = Duration::from_millis(420);
 /// Between one thing and the next, when several things appear together.
@@ -53,6 +55,29 @@ pub trait Rise: IntoElement + Styled + 'static {
 }
 
 impl<E: IntoElement + Styled + 'static> Rise for E {}
+
+/// For what says that something takes a while. Most things are done before it starts, and what only flashes looks like a
+/// fault.
+pub(crate) trait Late: IntoElement + 'static {
+    /// `draw` gets 0 for the first moment, and then goes to 1.
+    fn late(self, id: impl Into<ElementId>, draw: impl Fn(Self, f32) -> Self + 'static) -> AnimationElement<Self> {
+        const WAIT: f32 = 0.6;
+        self.with_animation(id, Animation::new(Duration::from_millis(500)), move |this, t| {
+            draw(this, ((t - WAIT) / (1. - WAIT)).max(0.))
+        })
+    }
+}
+
+impl<E: IntoElement + 'static> Late for E {}
+
+pub(crate) trait Opens: Rise {
+    /// Comes out of whatever opened it, which is above it, or below it if it goes `up`.
+    fn opens(self, up: bool) -> AnimationElement<Self> {
+        self.rise_for(OPEN, if up { 6. } else { -6. }, "opens", 0)
+    }
+}
+
+impl<E: Rise> Opens for E {}
 
 /// Whether the pointer is over a control.
 pub(crate) fn hovered(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<bool> {

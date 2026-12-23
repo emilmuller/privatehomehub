@@ -50,7 +50,7 @@ To have your files in Windows Explorer, switch on **Settings**, then **Files on 
 
 For other programs and systems, files and photos also open as a normal network drive in Windows Explorer, Finder, file managers and apps that upload the photos of a phone (WebDAV). Explorer and Finder only accept an address that starts with `https://`.
 
-The other way around works too: calendars that live elsewhere can show up here. Press **+** in the calendar and choose **Elsewhere**. Paste the link of a calendar that somebody publishes, such as a school, or sign in to iCloud, Fastmail, Yahoo, Zoho or any other service that speaks CalDAV. What you change here then changes there, and the other way around. Only you see such a calendar until you share it. Google and Outlook calendars can be read for now, with their secret or published link.
+The other way around works too: calendars that live elsewhere can show up here. Press **+** in the calendar and choose **Elsewhere**. Paste the link of a calendar that somebody publishes, such as a school, or sign in to iCloud, Fastmail, Yahoo, Zoho or any other service that speaks CalDAV. What you change here then changes there, and the other way around. Only you see such a calendar until you share it. Google and Outlook calendars can be read right away, with their secret or published link. To change Google calendars from here too, the owner makes the hub known to Google once, which the app explains.
 
 An AI app that speaks MCP only needs the address ending in `/mcp`. It opens a page with a code, which you type in under **Connected apps**.
 

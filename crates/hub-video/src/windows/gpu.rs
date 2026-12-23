@@ -216,6 +216,11 @@ impl Gpu {
         Ok(to)
     }
 
+    /// The form in which pictures are compressed. It has only a quarter of the colors.
+    pub fn there(&self, picture: &Texture) -> Result<Texture> {
+        self.convert(picture, picture.width, picture.height, DXGI_FORMAT_NV12)
+    }
+
     /// Brings a picture to memory for the app, as big as it will be drawn.
     pub fn show(&self, picture: &Texture, width: u32, height: u32) -> Result<Image> {
         let (width, height) = (width.max(2) & !1, height.max(2) & !1);

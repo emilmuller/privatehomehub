@@ -6,12 +6,15 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Role, SharedString,
+    AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Point, Role, SharedString,
     Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, actions, canvas,
     div, point, px, size,
 };
 
-use crate::{ActiveStyle, Button, Kind, Platform, Style, StyledText, frame::drag_area, window::close_button};
+use crate::{
+    ActiveStyle, Button, Kind, Platform, Style, StyledText, choose::menu_layer, frame::drag_area, smooth::take_to_come,
+    window::close_button,
+};
 
 actions!(dialog, [CloseDialog]);
 
@@ -94,6 +97,15 @@ fn open<A: Into<Asked>>(
     let mut origin = point(around.center().x - width / 2., around.center().y - up);
     let display = window.display(cx);
     if let Some(screen) = display.as_ref().map(|display| display.visible_bounds()) {
+        // Something small is next to what was clicked, and does not cover it.
+        let pointer = window.mouse_position();
+        if kind == WindowKind::Floating && Bounds::new(Point::default(), around.size).contains(&pointer) {
+            let (clicked, away) = (around.origin + pointer, px(24.));
+            origin = clicked + point(away, px(-60.));
+            if origin.x + width > screen.right() && clicked.x - away - width >= screen.left() {
+                origin.x = clicked.x - away - width;
+            }
+        }
         origin.x = origin.x.min(screen.right() - width).max(screen.left());
         origin.y = origin.y.min(screen.bottom() - height).max(screen.top());
     }
@@ -169,11 +181,18 @@ impl Render for DialogWindow {
         let c = &style.colors;
         let mac = style.platform == Platform::MacOs;
         let title = self.title.clone();
+        // Other windows are none of its business.
+        take_to_come();
         let most = most(window, cx);
         // Tells how high everything is, and makes the window fit.
         let measure = canvas(
             move |bounds: Bounds<Pixels>, window, cx| {
-                let wanted = bounds.size.height.ceil().min(most);
+                // It makes room at once for what glides open, and only gives it back when that is done.
+                let to_come = take_to_come();
+                if to_come < px(0.) {
+                    return;
+                }
+                let wanted = (bounds.size.height + to_come).ceil().min(most);
                 let now = window.viewport_size();
                 if (now.height - wanted).abs() > px(1.) {
                     cx.default_global::<Heights>().0.insert(title, wanted);
@@ -184,7 +203,7 @@ impl Render for DialogWindow {
         )
         .absolute()
         .inset_0();
-        div()
+        let content = div()
             .id("dialog")
             .role(Role::Dialog)
             .aria_label(self.title.clone())
@@ -210,7 +229,6 @@ impl Render for DialogWindow {
                     .flex()
                     .flex_col()
                     .w_full()
-                    .child(measure)
                     .child(
                         div()
                             .relative()
@@ -230,8 +248,11 @@ impl Render for DialogWindow {
                             )
                             .when(!mac, |this| this.child(close_button(&style, window))),
                     )
-                    .child(div().relative().px(px(22.)).pt(px(8.)).pb(px(20.)).child(self.view.clone())),
-            )
+                    .child(div().relative().px(px(22.)).pt(px(8.)).pb(px(20.)).child(self.view.clone()))
+                    .child(measure),
+            );
+        // Lists that open are not part of what is measured or scrolls.
+        div().relative().size_full().child(content).children(menu_layer(window, cx))
     }
 }
 

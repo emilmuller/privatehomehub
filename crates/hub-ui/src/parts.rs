@@ -11,7 +11,7 @@ use crate::{
     button::OnClick,
     focus::KeyboardFocus,
     glass::paper,
-    motion::{Warm, blend, hovered},
+    motion::{Late, Warm, blend, hovered},
 };
 
 /// A surface that holds things that belong together.
@@ -189,17 +189,19 @@ impl RenderOnce for Notice {
     }
 }
 
-/// Turns until whatever it stands for is done.
+/// Turns until whatever it stands for is done, but only shows up if that takes longer than a moment.
 pub fn progress_ring(id: impl Into<ElementId>, size: Pixels, cx: &App) -> impl IntoElement {
     progress_ring_on(id, size, cx.style().colors.accent_text)
 }
 
 pub fn progress_ring_on(id: impl Into<ElementId>, size: Pixels, color: Hsla) -> impl IntoElement {
-    svg().path("icons/wait.svg").flex_none().size(size).text_color(color).with_animation(
-        id,
+    let id = id.into();
+    let ring = svg().path("icons/wait.svg").flex_none().size(size).text_color(color).with_animation(
+        id.clone(),
         Animation::new(Duration::from_millis(900)).repeat(),
         |ring, turn| ring.with_transformation(Transformation::rotate(percentage(turn))),
-    )
+    );
+    div().flex_none().size(size).child(ring).late(ElementId::from((id, "late")), |this, t| this.opacity(t))
 }
 
 /// A home to go into. Without `on_click` it is only there to be seen.

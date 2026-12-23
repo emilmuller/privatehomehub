@@ -3,14 +3,13 @@ use std::rc::Rc;
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div, px,
-    transparent_black,
+    App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div, px, transparent_black,
 };
 
 use crate::{
     ActiveStyle, Colors, Icon, StyledText,
     focus::KeyboardFocus,
-    motion::{Warm, blend, hovered},
+    motion::{Late, Warm, blend, hovered},
     parts::progress_ring_on,
 };
 
@@ -85,7 +84,7 @@ impl Button {
         self.kind(Kind::Primary)
     }
 
-    /// Taller, for the main action of a form.
+    /// As high as a [`Field`](crate::Field), to stand beside one or as the main action of a form.
     pub fn large(mut self) -> Self {
         self.large = true;
         self
@@ -136,7 +135,7 @@ impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let height = style.metrics.control_height + if self.large { px(8.) } else { px(0.) };
+        let height = style.metrics.control_height + if self.large { px(4.) } else { px(0.) };
         let radius = style.metrics.button_radius;
         let only_icon = self.label.is_none();
         let quiet = self.disabled || self.busy;
@@ -148,11 +147,20 @@ impl RenderOnce for Button {
             Kind::Standard | Kind::Subtle => c.text,
         };
 
-        let front: Option<AnyElement> = if self.busy {
-            Some(progress_ring_on("busy", px(16.), text).into_any_element())
-        } else {
-            self.icon.map(|icon| icon.size(px(16.)).into_any_element())
+        let front = self.icon.map(|icon| icon.size(px(16.)));
+        let hint = self.hint.map(|hint| {
+            div().text_caption(&style).text_color(c.text_tertiary).font_weight(FontWeight::NORMAL).child(hint)
+        });
+        let words = div().flex().items_center().gap(px(7.)).children(front).children(self.label).children(hint);
+        // The ring takes the place of the words, so that the button keeps its size.
+        let words = match self.busy {
+            true => words.late("makes-room", |this, t| this.opacity(1. - t)).into_any_element(),
+            false => words.into_any_element(),
         };
+        let ring = self.busy.then(|| {
+            let ring = progress_ring_on("busy", px(16.), text);
+            div().absolute().inset_0().flex().items_center().justify_center().child(ring)
+        });
 
         let focus = (!self.disabled).then(|| KeyboardFocus::of(&self.id, window, cx));
         let hovered = hovered(&self.id, window, cx);
@@ -174,7 +182,6 @@ impl RenderOnce for Button {
             .flex_none()
             .items_center()
             .justify_center()
-            .gap(px(7.))
             .h(height)
             .when(only_icon, |this| this.w(height))
             .when(!only_icon, |this| this.px(px(if self.large { 20. } else { 12. })))
@@ -196,11 +203,8 @@ impl RenderOnce for Button {
                     this.on_click(move |event, window, cx| on_click(event, window, cx))
                 })
             })
-            .children(front)
-            .children(self.label)
-            .children(self.hint.map(|hint| {
-                div().text_caption(&style).text_color(c.text_tertiary).font_weight(FontWeight::NORMAL).child(hint)
-            }))
+            .child(words)
+            .children(ring)
             .children(focus.as_ref().and_then(|focus| focus.ring(radius, &style)))
             .warm(&id, lit, move |this, light| surface(this, kind, disabled, light, &style.colors))
     }

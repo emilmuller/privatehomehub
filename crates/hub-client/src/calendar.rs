@@ -1,6 +1,6 @@
 use hub_protocol::{
     Location,
-    accounts::{NewAccount, Service},
+    accounts::{FinishSignIn, NewAccount, Registration, Service},
     calendar::*,
 };
 use jiff::{civil::Date, tz::TimeZone};
@@ -51,6 +51,17 @@ impl Session {
 
     pub async fn add_calendar_account(&self, account: &NewAccount) -> Result<AccountCalendars, Error> {
         self.post("/calendar/accounts", account).await
+    }
+
+    /// Tells the hub under which name a service knows it. Only for the owner.
+    pub async fn register_service(&self, service: &str, registration: &Registration) -> Result<(), Error> {
+        let path = format!("/calendar/services/{service}");
+        self.send(Method::PUT, &path, |request| request.json(registration)).await.map(drop)
+    }
+
+    /// Hands the hub what the page of a service answered, see [`PageSignIn`](crate::PageSignIn).
+    pub async fn finish_calendar_sign_in(&self, answer: &FinishSignIn) -> Result<AccountCalendars, Error> {
+        self.post("/calendar/accounts/finish", answer).await
     }
 
     /// Connects some calendars of an account. Their events arrive a moment later.

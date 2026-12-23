@@ -10,7 +10,7 @@ use std::{
 
 use common::{TestHub, family, form};
 use hub_client::{
-    Chats, Hub as FoundHub, Session,
+    Chats, Error, Hub as FoundHub, Session,
     messenger::{Body, ChatKind, ChatView, Content, Delivery, Event, MemberRole, Position, Sharing, Text, View, Wish},
     protocol::{
         Bytes, HubLink, ProblemCode,
@@ -603,10 +603,16 @@ async fn sharing_where_somebody_is() {
     anna.sees_at(share, 3.).await;
     let epoch = |chats: Vec<Chat>| chats.into_iter().find(|it| it.id == chat).unwrap().epoch;
     let put = async |session: &Session, data: &Bytes| {
-        let epoch = epoch(session.get("/chats").await.unwrap());
-        let position = NewPosition { epoch, until: None, data: data.clone(), for_ai: None };
-        let path = format!("/chats/{chat}/positions/{share}");
-        session.send(reqwest::Method::PUT, &path, |request| request.json(&position)).await.map(drop)
+        loop {
+            let epoch = epoch(session.get("/chats").await.unwrap());
+            let position = NewPosition { epoch, until: None, data: data.clone(), for_ai: None };
+            let path = format!("/chats/{chat}/positions/{share}");
+            match session.send(reqwest::Method::PUT, &path, |request| request.json(&position)).await {
+                // Somebody tidied the chat up at the same moment.
+                Err(Error::Refused(problem)) if problem.code == ProblemCode::Conflict => {}
+                other => break other.map(drop),
+            }
+        }
     };
     put(&emil.session, &old[0].data).await.unwrap();
     assert!(put(&anna.session, &old[0].data).await.is_err(), "only the device that shares can say where it is");

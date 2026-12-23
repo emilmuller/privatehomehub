@@ -2,7 +2,9 @@
 //! that the AI can go on exactly where it was when the hub is restarted.
 
 use hub_ai::{Reply, ToolCall, ToolDefinition};
-use hub_protocol::ai::{Computer, Content, Conversation, ConversationKind, ConversationState, Notification, WaitsFor};
+use hub_protocol::ai::{
+    Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
+};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -51,6 +53,8 @@ pub enum Body {
     },
     Ai {
         reply: Reply,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        made: Option<Made>,
     },
     Result {
         call: String,
@@ -70,7 +74,7 @@ impl Body {
     fn text(&self) -> String {
         match self {
             Self::Person { content, .. } => text_of(content),
-            Self::Ai { reply } => said(reply),
+            Self::Ai { reply, .. } => said(reply),
             // Results are often copies of data that lives elsewhere, and summaries repeat what was said.
             Self::Setup { .. }
             | Self::Background { .. }
@@ -112,6 +116,7 @@ struct TalkRow {
     id: Uuid,
     kind: String,
     parent_id: Option<Uuid>,
+    call: Option<String>,
     title: String,
     model: Option<String>,
     computer: Option<Json<Computer>>,
@@ -132,6 +137,7 @@ impl From<TalkRow> for Talk {
                 title: row.title,
                 kind: from_word(&row.kind).unwrap_or(ConversationKind::Chat),
                 parent: row.parent_id,
+                call: row.call,
                 state: from_word(&row.state).unwrap_or(ConversationState::Idle),
                 problem: row.problem,
                 model: row.model,
@@ -416,6 +422,12 @@ impl Books {
         Ok(row.into())
     }
 
+    /// Remembers which call started this helper.
+    pub async fn set_call(&self, id: Uuid, call: &str) -> Result<()> {
+        sqlx::query("update conversations set call = $2 where id = $1").bind(id).bind(call).execute(&self.pool).await?;
+        Ok(())
+    }
+
     pub async fn set_state(&self, id: Uuid, state: ConversationState, problem: Option<&str>) -> Result<Talk> {
         let row: TalkRow = sqlx::query_as(
             "update conversations set state = $2, problem = $3, updated_at = now() where id = $1 returning *",
@@ -489,7 +501,7 @@ impl Books {
             .map(|(body,)| body)
             .collect();
         Ok(bodies.into_iter().find_map(|body| match body.0 {
-            Body::Ai { reply } => {
+            Body::Ai { reply, .. } => {
                 reply.calls().find(|one| one.id == call && one.name == tool).map(|one| one.input.clone())
             }
             _ => None,
@@ -703,6 +715,19 @@ impl Books {
 
     pub async fn time_zone(&self) -> Result<String> {
         sqlx::query_scalar("select time_zone from settings").fetch_one(&self.pool).await
+    }
+
+    /// The model this person has chosen.
+    pub async fn model(&self) -> Result<Option<String>> {
+        sqlx::query_scalar("select model from settings").fetch_one(&self.pool).await
+    }
+
+    /// Goes for conversations that began with another one, too.
+    pub async fn set_model(&self, name: Option<&str>) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("update settings set model = $1").bind(name).execute(&mut *tx).await?;
+        sqlx::query("update conversations set model = null where model is not null").execute(&mut *tx).await?;
+        tx.commit().await
     }
 
     pub async fn set_time_zone(&self, name: &str) -> Result<()> {

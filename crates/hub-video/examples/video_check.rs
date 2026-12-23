@@ -14,6 +14,7 @@ fn main() -> hub_video::Result<()> {
     let gpu = Gpu::open()?;
     let (compresses, opens) = (Compressor::can(&gpu), Opener::can(&gpu));
     println!("Compresses {compresses:?}, opens {opens:?}, cameras: {}", hub_video::cameras().len());
+    windows::check_colors(&gpu)?;
     let full = Shape { width: 1920, height: 1080, pace: 60 };
     let small = Shape { width: 1280, height: 720, pace: 30 };
     let huge = Shape { width: 3840, height: 2160, pace: 30 };
@@ -33,7 +34,7 @@ fn main() -> hub_video::Result<()> {
 mod windows {
     use std::time::{Duration, Instant};
 
-    use hub_video::{Coding, Compressor, Gpu, Opener, Result, Shape, pretend};
+    use hub_video::{Coding, Compressor, Gpu, Image, Opener, Result, Shape, pretend};
 
     fn middle_and_worst(mut times: Vec<Duration>) -> String {
         times.sort();
@@ -41,10 +42,38 @@ mod windows {
         format!("{:.1} ms (worst {:.1})", ms(times.len() / 2), ms(times.len().saturating_sub(1)))
     }
 
+    /// How much brighter blue, green and red have become.
+    fn bias(one: &Image, other: &Image) -> [f64; 3] {
+        [0, 1, 2].map(|color| {
+            let pairs = one.data.iter().zip(&other.data).skip(color).step_by(4);
+            let sum: i64 = pairs.map(|(a, b)| i64::from(*b) - i64::from(*a)).sum();
+            sum as f64 / f64::from(one.width * one.height)
+        })
+    }
+
+    /// Only there and back, without compressing.
+    pub fn check_colors(gpu: &Gpu) -> Result<()> {
+        for (name, color) in [("gray", [128, 128, 128]), ("red", [40, 40, 220]), ("blue", [220, 60, 40])] {
+            let data = [color[0], color[1], color[2], 255].repeat(640 * 360);
+            let picture = Image { width: 640, height: 360, data };
+            let shown = gpu.show(&gpu.there(&gpu.take(&picture)?)?, 640, 360)?;
+            println!("{name}: colors off by {:.1?}", bias(&picture, &shown));
+        }
+        let picture = pretend::picture(1280, 720, 7);
+        let shown = gpu.show(&gpu.there(&gpu.take(&picture)?)?, 1280, 720)?;
+        println!(
+            "without compressing: {:.1} dB, off by {:.1?}",
+            pretend::likeness(&picture, &shown),
+            bias(&picture, &shown)
+        );
+        Ok(())
+    }
+
     pub fn check(gpu: &Gpu, coding: Coding, shape: Shape, bits: u32, opens: bool) -> Result<String> {
         let mut compressor = Compressor::new(gpu, coding, shape, bits)?;
         let mut opener = opens.then(|| Opener::new(gpu, coding)).transpose()?;
         let (mut compressing, mut opening, mut showing) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut late_at, mut biases) = (String::new(), [0.0; 3]);
         let (mut sizes, mut backs, mut likeness, mut late) = (Vec::new(), String::new(), Vec::new(), 0);
         let count = shape.pace * 2;
         for n in 0..count {
@@ -61,6 +90,7 @@ mod windows {
             compressing.push(start.elapsed());
             let Some(compressed) = compressed else {
                 late += 1;
+                late_at += &format!(" c{n}");
                 continue;
             };
             sizes.push(compressed.data.len());
@@ -71,6 +101,7 @@ mod windows {
             let start = Instant::now();
             let Some(opened) = opener.open(&compressed)? else {
                 late += 1;
+                late_at += &format!(" o{n}");
                 continue;
             };
             opening.push(start.elapsed());
@@ -79,6 +110,7 @@ mod windows {
             showing.push(start.elapsed());
             if n % 10 == 9 {
                 likeness.push(pretend::likeness(&picture, &shown));
+                biases = bias(&picture, &shown);
             }
         }
         let rate = |sizes: &[usize]| {
@@ -86,7 +118,7 @@ mod windows {
         };
         let (before, after) = sizes.split_at(sizes.len() * 3 / 4);
         Ok(format!(
-            "{}; compress {}, open {}, show {}; {:.2} then {:.2} Mbit/s, biggest {} kB; {:.1} dB; builds on {backs}; {late} late",
+            "{}; compress {}, open {}, show {}; {:.2} then {:.2} Mbit/s, biggest {} kB; {:.1} dB; builds on {backs}; {late} late{late_at}; colors off by {biases:.1?}",
             compressor.name(),
             middle_and_worst(compressing),
             middle_and_worst(opening),

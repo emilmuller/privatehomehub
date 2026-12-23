@@ -8,7 +8,7 @@ use axum::{
     response::IntoResponse,
     routing::{delete, get, post, put},
 };
-use hub_home::{Home, RestorePoints};
+use hub_home::{ASSISTANT, Home, RestorePoints};
 use hub_live::{Live, To};
 use hub_protocol::{
     Carers, Device, InviteCreated, NewHubName, NewPerson, NewRestorePoint, Person, PersonPicture, PersonSummary,
@@ -31,6 +31,8 @@ pub fn router() -> Router<App> {
         .route("/devices", get(devices))
         .route("/devices/{id}", delete(sign_out_device))
         .route("/hub/name", put(rename_hub))
+        .route("/assistant", get(assistant))
+        .route("/assistant/name", put(name_assistant))
         .route("/people", get(people).post(add_person))
         .route("/people/{id}", delete(remove_person))
         .route("/people/{id}/name", put(rename_person))
@@ -68,6 +70,21 @@ async fn rename_hub(
 ) -> Result<StatusCode, ApiError> {
     vault.rename_hub(&clean_name(&new.name)?).await?;
     live.tell(To::Everyone, ACCOUNTS);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The AI as the family calls it.
+async fn assistant(State(home): State<Home>, _: SignedIn) -> Result<Json<Person>, ApiError> {
+    Ok(Json(home.assistant().await?))
+}
+
+/// It belongs to everybody at home, so anybody can name it.
+async fn name_assistant(
+    State(home): State<Home>,
+    _: SignedIn,
+    Json(new): Json<NewPerson>,
+) -> Result<StatusCode, ApiError> {
+    home.name_assistant(&clean_name(&new.name)?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -189,7 +206,7 @@ async fn remove_picture(
 
 /// Everybody decides for themselves, and whoever looks after them for those who have no account.
 async fn may_decide_for(app: &App, me: &SignedIn, person: Uuid) -> Result<(), ApiError> {
-    if person == me.person_id {
+    if person == me.person_id || person == ASSISTANT {
         return Ok(());
     }
     let person = app.home.person(person).await?.ok_or(VaultError::NotFound)?;

@@ -5,19 +5,13 @@ use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
 use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Anchor, AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, WeakEntity, Window, WindowId,
-    div, px,
+use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Subscription, WeakEntity, Window, WindowId, div, px};
+use hub_app::{Account, HomeAssistant, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, show};
+use hub_client::protocol::ai::{
+    AiEvent, AiStatus, Answer, Computer, Content, Conversation, ConversationChange, ConversationKind,
+    ConversationState, Notification, Placed,
 };
-use hub_app::{Account, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, show};
-use hub_client::protocol::{
-    Role,
-    ai::{
-        AiEvent, AiStatus, Answer, Computer, Content, Conversation, ConversationChange, ConversationKind,
-        ConversationState, Notification, Placed,
-    },
-};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, Toolbar, menu};
+use hub_ui::{ActiveStyle, Button, Icon, Light, StyledText, Toolbar};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -28,6 +22,7 @@ use crate::{
     hands,
     jobs::{self, Jobs, ShowTopic},
     look,
+    model::ModelInUse,
     motion::{quick, smooth},
     news::beginning,
     setup::{Chosen, Setup},
@@ -67,6 +62,7 @@ pub struct Assistant {
     pub(crate) news: Vec<Notification>,
     /// Open while the owner chooses the AI, or as long as there is none.
     setup: Option<Entity<Setup>>,
+    model: Option<Entity<ModelInUse>>,
     /// The folder the next words are about.
     computer: Option<Computer>,
     shows_about: bool,
@@ -159,6 +155,7 @@ impl Assistant {
             shows_jobs: false,
             news: Vec::new(),
             setup: None,
+            model: None,
             computer: None,
             shows_about: false,
             finder: Finder::default(),
@@ -170,6 +167,10 @@ impl Assistant {
         };
         this.load(cx);
         this
+    }
+
+    pub(crate) fn status(&self) -> Option<&AiStatus> {
+        self.status.ready()
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -245,6 +246,13 @@ impl Assistant {
                 for transcript in self.known.values() {
                     transcript.update(cx, Transcript::load);
                 }
+                return;
+            }
+            AiEvent::ModelChosen { model } => {
+                if let Loaded::Ready(status) = &mut self.status {
+                    status.model = model.clone().or(status.models.first().map(|first| first.name.clone()));
+                }
+                cx.notify();
                 return;
             }
             AiEvent::Notification { notification } => {
@@ -332,6 +340,11 @@ impl Assistant {
         self.timeline = Some(cx.new(|cx| Timeline::of(transcript.clone(), cx)));
         self.open = Some(transcript);
         self.come_forward(cx);
+    }
+
+    /// A conversation to look at beside this one. It stays up to date like all the others.
+    pub(crate) fn beside(&mut self, id: Uuid, cx: &mut Context<Self>) -> Entity<Transcript> {
+        self.transcript(id, cx)
     }
 
     /// Shows a topic at the place that was found in it.
@@ -431,7 +444,7 @@ impl Assistant {
     }
 
     fn begin(&mut self, content: Vec<Content>, computer: Computer, cx: &mut Context<Self>) {
-        let transcript = cx.new(|cx| Transcript::begin(content, None, Some(computer), cx));
+        let transcript = cx.new(|cx| Transcript::begin(content, Some(computer), cx));
         self.watch(&transcript, cx);
         self.fresh.push(transcript);
         self.fill(cx);
@@ -479,7 +492,7 @@ impl Assistant {
         self.fresh.iter().chain(known).find(|one| one.read(cx).is_working()).cloned()
     }
 
-    fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let setup = cx.new(|cx| Setup::new(window, cx));
         cx.subscribe(&setup, |this, _, chosen, cx| {
             let was_ready = this.status.ready().is_some_and(|status| status.ready);
@@ -502,43 +515,6 @@ impl Assistant {
     fn title_of(&self, id: Uuid) -> Option<SharedString> {
         let conversation = self.conversations.ready()?.iter().find(|one| one.id == id)?;
         Some(conversation.title.clone().into()).filter(|title: &SharedString| !title.is_empty())
-    }
-
-    /// Which AI answers here.
-    fn model_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let models = &self.status.ready()?.models;
-        let own = match &self.open {
-            Some(open) => open.read(cx).conversation().and_then(|conversation| conversation.model.as_ref()),
-            None => None,
-        };
-        let now = own.or(models.first())?.clone();
-        let is_owner = cx.global::<Account>().me.role == Role::Owner;
-        // The whole chat always has the usual one. A topic can have another.
-        let models = if self.open.is_some() { models.as_slice() } else { &[] };
-        let mut options: Vec<Picked> = models
-            .iter()
-            .map(|name| if *name == now { Picked::from(name).icon(Icon::Check) } else { Picked::from(name) })
-            .collect();
-        if is_owner {
-            options.push(Picked::from("Choose the AI").icon(Icon::Chip).divided());
-        } else if models.len() < 2 {
-            return None;
-        }
-        let (this, names) = (cx.weak_entity(), models.to_vec());
-        let trigger = Button::new("model", now).kind(Kind::Subtle);
-        let menu = menu("models", trigger, Anchor::TopRight, options, move |index, window, cx| {
-            let _ = this.update(cx, |this, cx| match names.get(index) {
-                Some(name) => this.use_model(name.clone(), cx),
-                None => this.set_up(window, cx),
-            });
-        });
-        Some(menu.into_any_element())
-    }
-
-    fn use_model(&mut self, name: String, cx: &mut Context<Self>) {
-        if let Some(id) = self.open.as_ref().and_then(|open| open.read(cx).id) {
-            self.change(id, ConversationChange { model: Some(name), ..Default::default() }, cx);
-        }
     }
 
     /// Where the open conversation works, or the next one.
@@ -730,20 +706,21 @@ impl Assistant {
         self.open.is_none() && is_known && is_empty && self.topics().next().is_none() && self.fresh.is_empty()
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
+    fn toolbar(&mut self, cx: &mut Context<Self>) -> Toolbar {
+        let model = self.model.get_or_insert_with(|| cx.new(ModelInUse::new)).clone();
         let topic = self.open.as_ref().and_then(|open| open.read(cx).conversation());
         let title = match (self.shows_jobs, topic) {
             (true, _) => jobs::NAME.into(),
             (_, Some(topic)) if !topic.title.is_empty() => SharedString::from(topic.title.clone()),
             (_, Some(_)) => "New topic".into(),
             _ if self.open.is_some() => SharedString::default(),
-            _ => ASSISTANT.name.into(),
+            _ => HomeAssistant::name(cx),
         };
         let mut toolbar = Toolbar::new(title);
         // The chats with people say here who can read them.
         toolbar = match (self.shows_jobs, &self.open) {
             (true, _) => toolbar,
-            (_, Some(_)) => toolbar.detail("Topic with the assistant"),
+            (_, Some(_)) => toolbar.detail(format!("Topic with {}", HomeAssistant::called(cx))),
             _ => toolbar.detail("The hub reads this, to answer you"),
         };
         if self.is_inner {
@@ -767,8 +744,8 @@ impl Assistant {
                 _ => toolbar.lead(div().pr(px(4.)).child(Light::new("assistant-face", px(22.)))),
             };
         }
-        if let Some(models) = self.model_menu(cx).filter(|_| !self.shows_jobs) {
-            toolbar = toolbar.right(models);
+        if !self.shows_jobs {
+            toolbar = toolbar.right(model);
         }
         if self.only.is_some() || self.shows_jobs {
             return toolbar;

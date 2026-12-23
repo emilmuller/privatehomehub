@@ -7,14 +7,18 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+aws-lc-rs.workspace = true
 data-encoding.workspace = true
 hub-internet.workspace = true
 hub-protocol.workspace = true
 hub-safe.workspace = true
+jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
+url.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 

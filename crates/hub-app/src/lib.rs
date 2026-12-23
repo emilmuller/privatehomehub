@@ -37,7 +37,7 @@ pub mod words;
 
 pub use dragged::DraggedFiles;
 pub use faces::forget_face;
-pub use facts::{HomeLocation, HomePeople, HomeWeather};
+pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather};
 pub use hub_ui::Sign;
 pub use kept::{keep, keep_in, let_go};
 pub use loaded::Loaded;
@@ -101,6 +101,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(HomeLocation::default());
     cx.set_global(HomeWeather::default());
     cx.set_global(HomePeople::default());
+    cx.set_global(HomeAssistant::default());
     news::init(cx);
     nudge::init(cx);
     windows::init(cx);
