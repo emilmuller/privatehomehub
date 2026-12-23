@@ -8,7 +8,7 @@ use hub_ui::{Notice, Tone, progress_ring};
 use crate::{Account, failure, on_change, online};
 
 /// Something that comes from the hub.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub enum Loaded<T> {
     #[default]
     Loading,

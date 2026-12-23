@@ -11,6 +11,7 @@ mod vector;
 mod weights;
 
 use std::{
+    collections::VecDeque,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -125,7 +126,11 @@ struct Inner {
     background: rayon::ThreadPool,
     images: Loaded<ImageTower>,
     texts: Loaded<TextTower>,
+    /// What the last searches were for, because people open one again or go through its results.
+    recent: Mutex<VecDeque<(String, Vector)>>,
 }
+
+const RECENT: usize = 50;
 
 /// Something large that is loaded when needed and leaves memory again when nobody has used it for a while.
 struct Loaded<T>(Mutex<Option<(Arc<T>, Instant)>>);
@@ -163,7 +168,7 @@ impl Vision {
             .build()
             .map_err(std::io::Error::other)?;
         let (images, texts) = (Loaded(Mutex::default()), Loaded(Mutex::default()));
-        Ok(Self(Arc::new(Inner { kind, folder: folder.into(), background, images, texts })))
+        Ok(Self(Arc::new(Inner { kind, folder: folder.into(), background, images, texts, recent: Mutex::default() })))
     }
 
     pub fn kind(&self) -> &'static Kind {
@@ -191,7 +196,19 @@ impl Vision {
     /// What a text describes.
     pub async fn text(&self, text: &str) -> Result<Vector> {
         let (this, text) = (self.0.clone(), text.to_lowercase());
-        tokio::task::spawn_blocking(move || this.text_tower()?.read(&text)).await?
+        let recent = || self.0.recent.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, vector)) = recent().iter().find(|(known, _)| *known == text) {
+            return Ok(vector.clone());
+        }
+        let (text, vector) = tokio::task::spawn_blocking(move || {
+            let vector = this.text_tower()?.read(&text)?;
+            Ok::<_, VisionError>((text, vector))
+        })
+        .await??;
+        let mut recent = recent();
+        recent.truncate(RECENT - 1);
+        recent.push_front((text, vector.clone()));
+        Ok(vector)
     }
 
     /// Loads what texts need, so that the first one does not have to wait for it.

@@ -240,6 +240,19 @@ pub struct WallPhoto {
     pub glimpse: Option<Bytes>,
 }
 
+/// All photos, or what has changed since an app last asked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Photos {
+    /// To ask with the next time. Missing if this is only the beginning of everything.
+    pub cursor: Option<String>,
+    /// These are all photos there are. Otherwise they are new or different.
+    pub complete: bool,
+    /// The newest first.
+    pub photos: Vec<WallPhoto>,
+    /// What is not to be seen any more.
+    pub gone: Vec<Uuid>,
+}
+
 /// Everything about one file that only matters when somebody looks at it closely.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileDetails {
