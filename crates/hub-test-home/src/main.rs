@@ -70,7 +70,7 @@ async fn main() -> anyhow::Result<()> {
     prepare(&data, fresh)?;
     empty(&data.join("phones"), &[])?;
 
-    pretend_ai::start().await?;
+    pretend_ai::start(config.listen).await?;
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);
     }
@@ -78,7 +78,7 @@ async fn main() -> anyhow::Result<()> {
     if let Some(link) = &hub.setup_link {
         tracing::info!("A family moves in");
         let family = Family::move_in(link).await?;
-        fill(&family, &data).await?;
+        fill(&family, config.listen, &data).await?;
         ai.take_over(&family.bob).await?;
         family.leave().await?;
     } else if ai.is_wanted() {
@@ -95,7 +95,7 @@ async fn main() -> anyhow::Result<()> {
 }
 
 /// What there is to see. Every feature adds its own.
-async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
+async fn fill(family: &Family, hub: SocketAddr, data: &Path) -> anyhow::Result<()> {
     let home = Location {
         address: "Skogveien 7, 0758 Oslo, Norge".into(),
         latitude: 60.0204,
@@ -112,7 +112,7 @@ async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
         // Most likely there is no internet. Everything else works without them.
         Err(error) => tracing::warn!("{error:#}"),
     }
-    pretend_ai::connect(&family.bob).await?;
+    pretend_ai::connect(&family.bob, hub).await?;
     chats::fill(family, data).await?;
     files::add(family, &data.join("papers")).await?;
     letters::hand_in(family, &data.join("letters")).await?;

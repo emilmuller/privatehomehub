@@ -11,8 +11,8 @@ use axum::{
 use hub_home::{Home, RestorePoints};
 use hub_live::{Live, To};
 use hub_protocol::{
-    Device, InviteCreated, NewHubName, NewPerson, NewRestorePoint, Person, PersonPicture, PersonSummary, ProblemCode,
-    RestorePoint, RestorePointReason, Role, clean_name,
+    Carers, Device, InviteCreated, NewHubName, NewPerson, NewRestorePoint, Person, PersonPicture, PersonSummary,
+    ProblemCode, RestorePoint, RestorePointReason, clean_name,
 };
 use hub_vault::{Vault, VaultError};
 use hub_web::{ApiError, Owner, SignedIn};
@@ -32,6 +32,9 @@ pub fn router() -> Router<App> {
         .route("/devices/{id}", delete(sign_out_device))
         .route("/hub/name", put(rename_hub))
         .route("/people", get(people).post(add_person))
+        .route("/people/{id}", delete(remove_person))
+        .route("/people/{id}/name", put(rename_person))
+        .route("/people/{id}/carers", put(look_after))
         .route("/people/{id}/invite", post(invite))
         .route("/people/pictures", get(pictures))
         .route(
@@ -74,17 +77,66 @@ async fn people(
     _: SignedIn,
 ) -> Result<Json<Vec<PersonSummary>>, ApiError> {
     let mut accounts: HashMap<_, _> = vault.accounts().await?.into_iter().collect();
-    let people = home.people().await?;
-    Ok(Json(people.into_iter().map(|person| PersonSummary { account: accounts.remove(&person.id), person }).collect()))
+    let mut carers = vault.carers().await?;
+    let summary = |person: Person| PersonSummary {
+        account: accounts.remove(&person.id),
+        carers: carers.remove(&person.id).unwrap_or_default(),
+        person,
+    };
+    Ok(Json(home.people().await?.into_iter().map(summary).collect()))
 }
 
+/// Whoever adds somebody looks after them, until somebody says otherwise or they have an account.
 async fn add_person(
     State(home): State<Home>,
-    _: SignedIn,
+    State(vault): State<Vault>,
+    me: SignedIn,
     Json(new): Json<NewPerson>,
 ) -> Result<(StatusCode, Json<Person>), ApiError> {
-    let person = home.ensure_person(Uuid::now_v7(), &clean_name(&new.name)?).await?;
+    let id = Uuid::now_v7();
+    vault.look_after(id, &[me.person_id]).await?;
+    let person = home.ensure_person(id, &clean_name(&new.name)?).await?;
     Ok((StatusCode::CREATED, Json(person)))
+}
+
+async fn rename_person(
+    State(app): State<App>,
+    me: SignedIn,
+    Path(person): Path<Uuid>,
+    Json(new): Json<NewPerson>,
+) -> Result<StatusCode, ApiError> {
+    may_decide_for(&app, &me, person).await?;
+    let name = clean_name(&new.name)?;
+    app.home.rename_person(person, &name).await?;
+    // Private databases know people as well, if something in there is about them.
+    for (user, _) in app.vault.owners().await? {
+        app.private_homes.open(user).await?.home.rename_person(person, &name).await?;
+    }
+    app.live.tell(To::Everyone, ACCOUNTS);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Only for those without an account. What others made about them stays, such as photos and events.
+async fn remove_person(State(app): State<App>, me: SignedIn, Path(person): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    may_look_after(&app, &me, person).await?;
+    app.files.forget_person(person).await?;
+    for (user, _) in app.vault.owners().await? {
+        app.private_homes.open(user).await?.home.remove_person(person).await?;
+    }
+    app.home.remove_person(person).await?;
+    app.vault.forget_person(person).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn look_after(
+    State(app): State<App>,
+    me: SignedIn,
+    Path(person): Path<Uuid>,
+    Json(carers): Json<Carers>,
+) -> Result<StatusCode, ApiError> {
+    may_look_after(&app, &me, person).await?;
+    app.vault.look_after(person, &carers.people).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn invite(
@@ -116,7 +168,7 @@ async fn choose_picture(
     Path(person): Path<Uuid>,
     picture: Bytes,
 ) -> Result<StatusCode, ApiError> {
-    may_choose_for(&app, &me, person).await?;
+    may_decide_for(&app, &me, person).await?;
     let picture = tokio::task::spawn_blocking(move || hub_media::face(&picture))
         .await
         .map_err(ApiError::internal)?
@@ -130,23 +182,33 @@ async fn remove_picture(
     me: SignedIn,
     Path(person): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    may_choose_for(&app, &me, person).await?;
+    may_decide_for(&app, &me, person).await?;
     app.vault.remove_picture(person).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Everybody chooses their own picture. The owner does it for those who cannot, because they have no account.
-async fn may_choose_for(app: &App, me: &SignedIn, person: Uuid) -> Result<(), ApiError> {
+/// Everybody decides for themselves, and whoever looks after them for those who have no account.
+async fn may_decide_for(app: &App, me: &SignedIn, person: Uuid) -> Result<(), ApiError> {
     if person == me.person_id {
         return Ok(());
     }
     let person = app.home.person(person).await?.ok_or(VaultError::NotFound)?;
+    if !app.vault.decides_for(me.user_id, &[person.id]).await?.is_empty() {
+        return Ok(());
+    }
     let words = match app.vault.account_of(person.id).await? {
-        Some(_) => format!("Only {} can choose this picture", person.name),
-        None if me.role != Role::Owner => "Only the owner of the hub can do this".into(),
-        None => return Ok(()),
+        Some(_) => format!("Only {} can decide this", person.name),
+        None => format!("Only those who look after {} can do this", person.name),
     };
     Err(ApiError::new(ProblemCode::NotAllowed, words))
+}
+
+/// For what makes no sense for somebody who has an account.
+async fn may_look_after(app: &App, me: &SignedIn, person: Uuid) -> Result<(), ApiError> {
+    if app.vault.account_of(person).await?.is_some() {
+        return Err(ApiError::new(ProblemCode::NotAllowed, "Whoever has an account looks after themselves"));
+    }
+    may_decide_for(app, me, person).await
 }
 
 async fn restore_points(State(points): State<RestorePoints>, _: Owner) -> Result<Json<Vec<RestorePoint>>, ApiError> {

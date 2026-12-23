@@ -1,14 +1,56 @@
 //! Turns the colour of a calendar into the shades that go with the app's look.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Div, Hsla, Rgba, SharedString, div, linear_color_stop, linear_gradient, px, rgb};
-use hub_ui::{Style, legible};
+use gpui_kit::{
+    AnyElement, App, Div, Hsla, Rgba, SharedString, Window, div, linear_color_stop, linear_gradient, px, rgb,
+    transparent_black,
+};
+use hub_ui::{ActiveStyle, Icon, Style, StyledText, legible};
 
 /// What people can pick from. Far enough apart to tell them from each other, also side by side.
 pub const COLORS: [&str; 12] = [
     "#3F7AE0", "#00A3BF", "#12A383", "#4CAF50", "#A0B52B", "#E8B021", "#F0803C", "#E5534B", "#E0559A", "#A45BD6",
     "#6D66E3", "#7A8794",
 ];
+
+/// Lets people pick a colour. One that came from another service stays among them.
+pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
+    let style = cx.style();
+    let is_ours = COLORS.iter().any(|color| color.eq_ignore_ascii_case(current));
+    let on_pick = std::rc::Rc::new(on_pick);
+    let dots = (!is_ours).then_some(current).into_iter().chain(COLORS).map(|color| {
+        let (tint, picked) = (Tint::of(color, &style), color.eq_ignore_ascii_case(current));
+        let (on_pick, color) = (on_pick.clone(), color.to_owned());
+        div()
+            .id(SharedString::from(color.clone()))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(30.))
+            .rounded_full()
+            .border_2()
+            .border_color(if picked { tint.solid } else { transparent_black() })
+            .cursor_pointer()
+            .on_click(move |_, window, cx| on_pick(color.clone(), window, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(22.))
+                    .rounded_full()
+                    .bg(tint.solid)
+                    .when(picked, |this| this.child(Icon::Check.size(px(12.)).text_color(tint.on_solid))),
+            )
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(div().text_label(&style).child("Colour"))
+        .child(div().flex().gap(px(6.)).children(dots.collect::<Vec<_>>()))
+        .into_any_element()
+}
 
 #[derive(Clone, Copy)]
 pub struct Tint {

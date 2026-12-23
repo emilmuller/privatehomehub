@@ -101,6 +101,8 @@ pub fn open(key: String, cx: &mut App) {
     if !Account::is_in(cx) {
         cx.global_mut::<Desk>().wanted = Some(key);
         show_home(cx);
+    } else if let Some(section) = section(&key).filter(|section| section.within.is_some()) {
+        go(Goal::Section(section.id), None, cx);
     } else if let Some(thing) = thing(&key, cx) {
         show(thing, cx);
     } else {
@@ -116,6 +118,16 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
     let thing = match goal {
         Goal::Section(id) => match section(id) {
             Some(section) if section.setting => return open_settings(Some(section), cx),
+            Some(part) if let Some(within) = part.within => {
+                let Some(whole) = section(within.section) else { return };
+                let enter: Then = Box::new(move |window, cx| {
+                    (within.enter)(window, cx);
+                    if let Some(then) = then {
+                        then(window, cx);
+                    }
+                });
+                return show_and(whole.thing(), Some(enter), cx);
+            }
             Some(section) => Some(section.thing()),
             None => None,
         },

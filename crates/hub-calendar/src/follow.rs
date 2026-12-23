@@ -137,7 +137,9 @@ pub(crate) fn tidy(address: &str) -> String {
 /// Whether a calendar can go on with other content. Events that people made must not disappear.
 pub(crate) fn may_become(before: &CalendarContent, after: &CalendarContent) -> Result<()> {
     match (before, after) {
-        (CalendarContent::Followed { .. }, CalendarContent::Events) => Ok(()),
+        (CalendarContent::Followed { .. } | CalendarContent::Connected { .. }, CalendarContent::Events) => Ok(()),
+        // What it is connected to is not for the app to say.
+        (CalendarContent::Connected { .. }, _) if before != after => invalid("A connected calendar stays what it is"),
         _ if !before.has_events() && !after.has_events() => Ok(()),
         _ if std::mem::discriminant(before) == std::mem::discriminant(after) => Ok(()),
         _ => invalid("A calendar with events cannot become one that fills itself, or the other way around"),

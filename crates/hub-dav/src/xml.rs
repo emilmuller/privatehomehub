@@ -66,7 +66,7 @@ impl Element {
         self
     }
 
-    pub(crate) fn document(&self) -> String {
+    pub fn document(&self) -> String {
         let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
         self.write(&mut out, true);
         out

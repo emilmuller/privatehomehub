@@ -1,8 +1,9 @@
 //! A model that only pretends. It lets the AI of the test home do real things, such as making a packing list, without
 //! an account anywhere. What it says is written down here and depends on words in the question.
 
-use std::{convert::Infallible, time::Duration};
+use std::{convert::Infallible, net::SocketAddr, time::Duration};
 
+use anyhow::Context;
 use axum::{
     Json, Router,
     response::sse::{Event, KeepAlive, Sse},
@@ -17,8 +18,11 @@ use serde_json::{Value, json};
 
 use crate::letters;
 
-/// Always the same, because the hub remembers where its AI is.
-const ADDRESS: &str = "127.0.0.1:47640";
+/// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
+/// each hub, because two test homes that run side by side can be of different ages.
+fn address(hub: SocketAddr) -> SocketAddr {
+    ([127, 0, 0, 1], 40_196 + hub.port() % 10_000).into()
+}
 
 /// Of the model and of its provider.
 pub const NAME: &str = "Pretend";
@@ -32,13 +36,8 @@ struct Say {
 }
 
 /// Runs for as long as the test home does.
-pub async fn start() -> anyhow::Result<()> {
-    let listener = match tokio::net::TcpListener::bind(ADDRESS).await {
-        Ok(listener) => listener,
-        // Another test home runs on this computer, and its model does the same.
-        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
+pub async fn start(hub: SocketAddr) -> anyhow::Result<()> {
+    let listener = tokio::net::TcpListener::bind(address(hub)).await.context("another test home runs already")?;
     let app = Router::new()
         .route("/v1/chat/completions", post(answer))
         .route("/v1/models", get(async || Json(json!({ "data": [{ "id": "pretend" }, { "id": "pretend-quick" }] }))));
@@ -47,12 +46,12 @@ pub async fn start() -> anyhow::Result<()> {
 }
 
 /// Makes the hub use it.
-pub async fn connect(owner: &Session) -> anyhow::Result<()> {
+pub async fn connect(owner: &Session, hub: SocketAddr) -> anyhow::Result<()> {
     let ai = owner.ai();
     let provider = AiProvider {
         name: NAME.into(),
         protocol: AiProtocol::OpenAiChat,
-        address: Some(format!("http://{ADDRESS}/v1")),
+        address: Some(format!("http://{}/v1", address(hub))),
         key: None,
         has_key: false,
     };
