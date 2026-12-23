@@ -43,6 +43,9 @@ pub enum Set {
     /// Questions whose answer is written in a file, or nowhere.
     Papers,
     HeldOutPapers,
+    /// Things that people could do in the app themselves.
+    Acts,
+    HeldOutActs,
     All,
 }
 
@@ -55,6 +58,8 @@ pub enum Place {
     Topics,
     /// The assistant, with papers to look into.
     Papers,
+    /// The assistant, doing what people do in the app.
+    Acts,
 }
 
 impl Set {
@@ -68,6 +73,8 @@ impl Set {
             Self::HeldOutTopics => place == Place::Topics && task.held_out,
             Self::Papers => place == Place::Papers && !task.held_out,
             Self::HeldOutPapers => place == Place::Papers && task.held_out,
+            Self::Acts => place == Place::Acts && !task.held_out,
+            Self::HeldOutActs => place == Place::Acts && task.held_out,
             Self::All => true,
         }
     }

@@ -44,8 +44,8 @@ const DECIDES: Duration = Duration::from_secs(12);
 const ANSWERS: Duration = Duration::from_secs(180);
 
 /// Somebody with an open app.
-struct Phone {
-    chats: Chats,
+pub struct Phone {
+    pub chats: Chats,
     app: JoinHandle<()>,
 }
 
@@ -56,14 +56,14 @@ impl Drop for Phone {
 }
 
 impl Phone {
-    async fn open(session: &Session, world: &World) -> anyhow::Result<Self> {
+    pub async fn open(session: &Session, world: &World) -> anyhow::Result<Self> {
         let chats = session.chats(&world.folder().join("phones")).await?;
         let (session, open) = (session.clone(), chats.clone());
         let app = tokio::spawn(async move { session.keep_up(&open).await });
         Ok(Self { chats, app })
     }
 
-    fn account(&self) -> Uuid {
+    pub fn account(&self) -> Uuid {
         self.chats.me().account
     }
 
@@ -81,7 +81,7 @@ impl Phone {
     }
 
     /// Until these people and the AI can be written to.
-    async fn knows(&self, people: &[&Phone]) -> anyhow::Result<()> {
+    pub async fn knows(&self, people: &[&Phone]) -> anyhow::Result<()> {
         let people: Vec<Uuid> = people.iter().map(|person| person.account()).collect();
         let all = |view: &View| {
             let there = |is_right: &dyn Fn(&Contact) -> bool| {
@@ -93,7 +93,7 @@ impl Phone {
         self.sees(Duration::from_secs(30), all).await.context("the others did not turn up")
     }
 
-    async fn start(&self, title: &str, others: &[&Phone]) -> anyhow::Result<Uuid> {
+    pub async fn start(&self, title: &str, others: &[&Phone]) -> anyhow::Result<Uuid> {
         self.knows(others).await?;
         let others: Vec<Uuid> = others.iter().map(|other| other.account()).collect();
         let chat = self.chats.start(ChatKind::Group, title, "", &others, true)?;
@@ -103,7 +103,7 @@ impl Phone {
     }
 
     /// Says something and waits for what the AI makes of it. None if it stays quiet.
-    async fn says(&self, chat: Uuid, text: &str) -> anyhow::Result<Option<String>> {
+    pub async fn says(&self, chat: Uuid, text: &str) -> anyhow::Result<Option<String>> {
         let soon = Duration::from_secs(30);
         self.sees(soon, |view| view.chat(chat).map(drop)).await.context("the chat is not there")?;
         let message = self.chats.say(chat, text)?;
