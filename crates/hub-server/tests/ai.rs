@@ -138,11 +138,12 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
     let mut chunks = vec![json!({ "choices": [{ "delta": { "content": start } }] })];
     chunks.push(json!({ "choices": [{ "delta": { "content": end } }] }));
     for (index, (name, input)) in say.calls.iter().enumerate() {
-        let function = json!({ "name": name, "arguments": input.to_string() });
         let id = format!("call_{}", Uuid::now_v7().simple());
-        chunks.push(
-            json!({ "choices": [{ "delta": { "tool_calls": [{ "index": index, "id": id, "function": function }] } }] }),
-        );
+        let mut add = |call: Value| chunks.push(json!({ "choices": [{ "delta": { "tool_calls": [call] } }] }));
+        add(json!({ "index": index, "id": id, "function": { "name": name, "arguments": "" } }));
+        for bit in input.to_string().chars().collect::<Vec<_>>().chunks(20) {
+            add(json!({ "index": index, "function": { "arguments": bit.iter().collect::<String>() } }));
+        }
     }
     chunks.push(json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }));
     chunks.push(json!({ "choices": [], "usage": { "prompt_tokens": 100, "completion_tokens": 10 } }));
@@ -675,10 +676,8 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
             () if last.contains("note the party") => call("change_data", write()),
             () if last.contains("When is the dentist") => say("On Friday at ten."),
             () if last.contains("what to pack") => Say {
-                text: "Here is all of it.".into(),
-                slowly: Some(Duration::from_millis(300)),
                 ..call("show", json!({
-                    "title": "What to pack", "place": "home", "last": true,
+                    "answer": "Here is all of it.", "title": "What to pack", "place": "home", "last": true,
                     "code": "function view(who) { return [list([{ title: 'Boots' }, { title: 'Tent' }])]; }",
                 }))
             },
@@ -736,7 +735,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
     assert_eq!((text.as_str(), title.as_str(), titles(look).len()), ("Here is all of it.", "What to pack", 2));
     assert_eq!(answer.made.as_ref().unwrap().by.name, "Fake");
     let lengths: Vec<_> = grown.iter().map(|answer| answer.text().len()).collect();
-    assert!(lengths.is_sorted() && lengths[0] == 0 && lengths.iter().any(|length| (1..text.len()).contains(length)));
+    assert!(lengths.is_sorted() && lengths[0] == 0 && lengths.contains(&text.len()));
     let step = agents.step_in_room(room.memory, call).await.unwrap().unwrap();
     assert!(step.name == "show" && step.output.is_some() && !step.failed, "{step:?}");
     let used = agents.touch_in_room(room.memory, call, Touch::default(), Uuid::now_v7()).await.unwrap().unwrap();
@@ -1028,7 +1027,9 @@ async fn it_answers_with_something_people_can_use() {
         match (seen.last().contains("private"), results) {
             (_, 0) => call("change_data", json!({ "database": "home", "summary": "Packing", "statements": [made] })),
             (_, 1) => piece("What to pack", "home", "event('019b4a00-0000-7000-8000-000000000001')"),
-            (_, 2) => Say { text: "This is left to pack.".into(), ..piece("What to pack", "home", packing) },
+            (_, 2) => call("show", json!({
+                "answer": "This is left to pack.", "title": "What to pack", "place": "home", "code": packing, "last": true,
+            })),
             (true, 3) => {
                 piece("Yours", "private", "family_sql`select count(*)::int as n from packing`[0].n + ' to pack'")
             }
@@ -1059,6 +1060,8 @@ async fn it_answers_with_something_people_can_use() {
         });
         calls.collect()
     };
+    // What it says inside of the call is an answer like any other.
+    assert_eq!(answers(&details).last().unwrap(), "This is left to pack.");
     let shown = pieces(&details).pop().unwrap();
     let look = ai.piece(chat, &shown, &Touch::default()).await.unwrap();
     assert_eq!(titles(&look), [("Boots".into(), Some(false)), ("Tent".into(), Some(false))]);

@@ -243,8 +243,10 @@ impl std::ops::AddAssign for Usage {
 pub enum Piece {
     Thinking(String),
     Text(String),
-    /// The model starts to write a tool call. The input follows with the finished message.
+    /// The model starts to write a tool call.
     Call(String),
+    /// More of the input of that call, as unfinished JSON. The finished message has all of it.
+    Input(String),
 }
 
 /// Removes what only some JSON Schema readers understand.

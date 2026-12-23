@@ -1,4 +1,4 @@
-Shows something in your answer that people can look at and use, right where you call it: a chart, a table, a list to tick off, an event, photos, a form to fill in, a few choices to press, a drawing, or any mix of them. Use it whenever an answer has a shape: several things of a kind, numbers to compare, steps, dates, a choice, details that somebody has to give you. Then your words only say what the piece does not show, in a sentence or two before it. Plain talk needs no piece.
+Shows something in your answer that people can look at and use, right where you call it: a chart, a table, a list to tick off, an event, photos, a form to fill in, a few choices to press, a drawing, or any mix of them. Use it whenever an answer has a shape: several things of a kind, numbers to compare, steps, dates, a choice, details that somebody has to give you. Then your words only say what the piece does not show, in a sentence or two. They go into `answer`. Plain talk needs no piece.
 
 The code is what there is to see, such as
     [stat("This month", "420 kWh"), chart("bar", ["Oct", "Nov", "Dec"], [390, 460, 420], { unit: "kWh" })]

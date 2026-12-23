@@ -31,6 +31,7 @@ pub async fn reply(
             "response.output_item.added" if event["item"]["type"] == "function_call" => {
                 on_piece(Piece::Call(event["item"]["name"].as_str().unwrap_or_default().into()));
             }
+            "response.function_call_arguments.delta" => on_piece(Piece::Input(delta)),
             "response.output_item.done" => items.push(event["item"].take()),
             "response.completed" | "response.incomplete" => return finished(model, &event["response"], items),
             "response.failed" | "error" => {

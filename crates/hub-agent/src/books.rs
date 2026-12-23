@@ -85,9 +85,12 @@ impl Body {
     }
 }
 
-/// The words of an answer, with the titles of the pieces in it.
+/// The words of an answer, with those and the titles of the pieces in it.
 pub fn said(reply: &Reply) -> String {
-    let shown = reply.calls().filter_map(|call| tools::shown_title(&call.name, &call.input)).map(str::to_owned);
+    let shown = reply
+        .calls()
+        .flat_map(|call| [tools::shown_words(&call.name, &call.input), tools::shown_title(&call.name, &call.input)]);
+    let shown = shown.flatten().map(str::to_owned);
     let all: Vec<_> = std::iter::once(reply.text()).chain(shown).filter(|text| !text.trim().is_empty()).collect();
     all.join("\n\n")
 }

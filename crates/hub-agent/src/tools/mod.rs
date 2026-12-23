@@ -22,11 +22,13 @@ mod screen;
 mod script;
 mod web;
 mod whereabouts;
+mod words;
 
 pub use data::{look, shape};
 pub use page::known_things;
-pub use piece::{SHOW, is_end, title as shown_title, touch};
+pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words};
 pub use web::Web;
+pub use words::Words;
 
 use std::{
     marker::PhantomData,
