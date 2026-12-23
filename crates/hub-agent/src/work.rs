@@ -110,7 +110,15 @@ impl Thread {
             Some(_) => true,
             None => false,
         };
-        let now: Vec<_> = letters.iter().filter(|letter| !letter.later || !is_my_turn).cloned().collect();
+        // News from the hub can wait until the provider is done with its own search, which would be lost otherwise.
+        let is_searching = self.path().iter().rev().find_map(|entry| match &entry.body {
+            Body::Ai { reply, .. } => Some(reply.waits_for_provider()),
+            Body::Person { .. } | Body::Notice { .. } => Some(false),
+            _ => None,
+        });
+        let is_searching = is_my_turn && is_searching == Some(true);
+        let is_due = |letter: &&Letter| !is_my_turn || letter.interrupts() || !(letter.later || is_searching);
+        let now: Vec<_> = letters.iter().filter(is_due).cloned().collect();
         if !now.is_empty() {
             return self.open_letters(&talk, &run, now).await;
         }
@@ -265,6 +273,8 @@ impl Thread {
             return Ok(Next::Again);
         }
 
+        // Whoever has a tool for it does not need the provider's own, which everything else would have to carry along.
+        let model = Model { web_search: model.web_search && !seen.can_search(), ..model };
         let conversation = id.to_string();
         // In a chat others see what it thinks about, and nobody can open its thoughts.
         let request = seen.request(&conversation, account.chat().is_some());

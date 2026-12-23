@@ -412,6 +412,10 @@ impl Seen {
         seen
     }
 
+    pub fn can_search(&self) -> bool {
+        self.tools.iter().any(|tool| tool.name == tools::SEARCH)
+    }
+
     pub fn request<'a>(&'a self, conversation: &'a str, titles: bool) -> Request<'a> {
         Request {
             system: &self.system,
@@ -697,7 +701,8 @@ mod tests {
 
     fn turn(minutes: i64, long: &str) -> Vec<Entry> {
         let ai = |parts, stop| {
-            let original = Original { protocol: Protocol::Claude, model: "claude".into(), content: vec![] };
+            let original =
+                Original { protocol: Protocol::Claude, model: "claude".into(), content: vec![], container: None };
             Body::Ai { reply: Reply { parts, stop, usage: Default::default(), original: Some(original) }, made: None }
         };
         let call = ToolCall { id: "1".into(), name: "show".into(), input: json!({ "code": long, "last": true }) };

@@ -277,6 +277,40 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
 }
 
 #[tokio::test]
+async fn somebody_else_searches_the_web_for_it() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 30_000, |seen| match () {
+        () if seen.all().starts_with("You search the web") => say("It is 7 degrees, says https://example.com/oslo."),
+        () if seen.last_is_result() => say(&format!("I heard: {}", seen.last())),
+        () => call("search_web", json!({ "question": "How warm is it in Oslo?" })),
+    })
+    .await;
+    let ai = emil.ai();
+    let tools = |seen: &Value| seen["tools"].to_string().contains("search_web");
+    let id = new_chat(&ai).await;
+    ai.say(id, "How warm is it?").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert!(results(&details)[0].1, "no model here can search");
+    assert!(!model.seen.lock().unwrap().iter().any(tools));
+
+    let mut settings = ai.settings().await.unwrap();
+    settings.models[0].web_search = true;
+    ai.change_settings(&settings).await.unwrap();
+    ai.say(id, "And now?").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert!(answers(&details).last().unwrap().contains("I heard: It is 7 degrees"));
+    let seen = model.seen.lock().unwrap();
+    assert!(tools(seen.last().unwrap()));
+    // Whoever searches knows the question and nothing else.
+    let search =
+        seen.iter().map(|seen| Seen(seen.clone())).find(|seen| seen.all().contains("in Oslo?") && !tools(&seen.0));
+    let search = search.unwrap();
+    assert_eq!(search.messages().len(), 2);
+    assert!(!search.all().contains("And now?"));
+}
+
+#[tokio::test]
 async fn the_family_gives_it_a_name() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
@@ -699,7 +733,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
         is_whole_home: true,
     };
     let grow = async |room: &Room, text: &str| {
-        let said = vec![Said { name: "Emil".into(), at: jiff::Timestamp::now(), text: text.into() }];
+        let said = vec![Said { name: "Emil".into(), at: jiff::Timestamp::now(), text: text.into(), is_deed: false }];
         let mut grown = Vec::new();
         let answer = agents.hear(room.clone(), said, |answer| grown.push(answer)).await.unwrap();
         (answer, grown)

@@ -131,6 +131,7 @@ fn finished(model: &Model, mut message: Value) -> Reply {
         "refusal" => Stop::Refused,
         _ => Stop::Done,
     };
+    let container = message["container"]["id"].as_str().map(str::to_owned);
     let number = |key: &str| message["usage"][key].as_u64().unwrap_or_default();
     let cached = number("cache_read_input_tokens");
     Reply {
@@ -142,7 +143,7 @@ fn finished(model: &Model, mut message: Value) -> Reply {
             output: number("output_tokens"),
             searches: message["usage"]["server_tool_use"]["web_search_requests"].as_u64().unwrap_or_default(),
         },
-        original: Some(Original { protocol: Protocol::Claude, model: model.name.clone(), content }),
+        original: Some(Original { protocol: Protocol::Claude, model: model.name.clone(), content, container }),
     }
 }
 
@@ -216,7 +217,12 @@ fn body(model: &Model, request: &Request<'_>, features: Features) -> Value {
         })
         .collect();
     if model.web_search && features.adaptive {
-        tools.push(json!({ "type": "web_search_20260318", "name": "web_search", "max_uses": 8 }));
+        let mut search = json!({ "type": "web_search_20260318", "name": "web_search", "max_uses": 8 });
+        if model.name.starts_with("claude-haiku") {
+            // Otherwise it writes programs that pick out what matters. For a model this cheap, reading all is faster.
+            search["allowed_callers"] = json!(["direct"]);
+        }
+        tools.push(search);
     }
     if features.original {
         // The tools are most of what is said before every conversation. Remembered by themselves, they also help
@@ -232,6 +238,9 @@ fn body(model: &Model, request: &Request<'_>, features: Features) -> Value {
         "system": [system],
         "messages": messages(model, request.messages),
     });
+    if let Some(container) = container(model, request.messages) {
+        body["container"] = json!(container);
+    }
     if !tools.is_empty() {
         body["tools"] = tools.into();
     }
@@ -283,7 +292,8 @@ fn messages(model: &Model, messages: &[Message]) -> Vec<Value> {
             ),
             Message::Assistant(reply) => add(
                 "assistant",
-                match reply.original_for(model) {
+                // What Claude found with its own search can only stay while it has that search.
+                match reply.original_for(model).filter(|content| model.web_search || !has_searched(content)) {
                     Some(content) => content.to_vec(),
                     None => reply
                         .parts
@@ -312,7 +322,59 @@ fn messages(model: &Model, messages: &[Message]) -> Vec<Value> {
             ),
         }
     }
+    give_up_unfinished(&mut result);
     result
+}
+
+fn has_searched(content: &[Value]) -> bool {
+    content.iter().any(|block| block["type"] == "server_tool_use" || block["tool_use_id"].is_string())
+}
+
+/// The calls that Claude's own tools have not answered yet.
+pub(crate) fn unfinished(content: &[Value]) -> impl Iterator<Item = &str> {
+    let calls = content.iter().filter(|block| block["type"] == "server_tool_use");
+    calls.filter_map(|block| block["id"].as_str()).filter(|id| !content.iter().any(|block| block["tool_use_id"] == *id))
+}
+
+/// Claude finishes a search of its own only if nothing but the results of our tools comes after it. If somebody said
+/// something first, it refuses the whole conversation, now and ever after, so such a search has to go.
+fn give_up_unfinished(messages: &mut Vec<Value>) {
+    let blocks = |message: &Value| message["content"].as_array().cloned().unwrap_or_default();
+    let is_result = |block: &Value| block["type"] == "tool_result";
+    let goes_on = match &messages[..] {
+        [.., answer, results] if results["role"] == "user" && blocks(results).iter().all(is_result) => {
+            Some(answer.clone())
+        }
+        [.., answer] if answer["role"] == "assistant" => Some(answer.clone()),
+        _ => None,
+    };
+    let goes_on: Vec<_> =
+        goes_on.iter().flat_map(blocks).filter_map(|block| block["id"].as_str().map(str::to_owned)).collect();
+    // The result can be in a later answer than the call.
+    let all: Vec<_> = messages.iter().flat_map(blocks).collect();
+    let given_up: Vec<_> = unfinished(&all).filter(|id| !goes_on.iter().any(|other| other == id)).collect();
+    if given_up.is_empty() {
+        return;
+    }
+    for message in messages.iter_mut() {
+        if let Some(content) = message["content"].as_array_mut() {
+            // A program can have called other tools before it was given up.
+            let is_part = |block: &Value| {
+                let ids = [&block["id"], &block["caller"]["tool_id"]];
+                ids.into_iter().any(|id| id.as_str().is_some_and(|id| given_up.contains(&id)))
+            };
+            content.retain(|block| !is_part(block));
+        }
+    }
+    messages.retain(|message| message["content"].as_array().is_none_or(|content| !content.is_empty()));
+}
+
+/// Where an unfinished program goes on.
+fn container<'a>(model: &Model, messages: &'a [Message]) -> Option<&'a str> {
+    let last = messages.iter().rev().find(|message| !matches!(message, Message::Tool { .. }))?;
+    let Message::Assistant(reply) = last else { return None };
+    reply.original_for(model).filter(|_| model.web_search)?;
+    reply.original.as_ref()?.container.as_deref().filter(|_| reply.waits_for_provider())
 }
 
 fn call_error(error: CallError) -> Error {
@@ -341,17 +403,61 @@ mod tests {
     use super::*;
     use crate::{Endpoint, ToolDefinition};
 
-    #[test]
-    fn asks_for_titles_and_lets_the_tools_be_remembered() {
+    fn model() -> Model {
         let endpoint = Endpoint { protocol: Protocol::Claude, base_url: None, api_key: Some("key".into()) };
-        let model = Model {
+        Model {
             endpoint,
             name: "claude-opus-5-6".into(),
             context_window: 1_000_000,
             max_output: 8000,
             web_search: true,
             effort: Default::default(),
+        }
+    }
+
+    #[test]
+    fn an_unfinished_search_goes_on_or_is_given_up() {
+        let model = model();
+        let answer = |content: Vec<Value>| {
+            let content = json!({ "content": content, "stop_reason": "tool_use", "container": { "id": "box" } });
+            Message::Assistant(finished(&model, content))
         };
+        let program = json!({ "type": "server_tool_use", "id": "p", "name": "code_execution", "input": {} });
+        let caller = json!({ "type": "code_execution_20260120", "tool_id": "p" });
+        let search =
+            json!({ "type": "server_tool_use", "id": "s", "name": "web_search", "input": {}, "caller": caller });
+        let found = json!({ "type": "web_search_tool_result", "tool_use_id": "s", "content": [], "caller": caller });
+        let call = json!({ "type": "tool_use", "id": "c", "name": "delegate", "input": {} });
+        let result =
+            Message::Tool { call_id: "c".into(), name: "delegate".into(), output: "Begun".into(), is_error: false };
+        let mut said = vec![Message::user("Hi"), answer(vec![program, search, found, call]), result];
+        let types = |said: &[Message]| -> Vec<Vec<String>> {
+            let types = |message: &Value| {
+                let content = message["content"].as_array().unwrap().iter();
+                content.map(|block| block["type"].as_str().unwrap().to_owned()).collect()
+            };
+            messages(&model, said).iter().map(types).collect()
+        };
+        assert_eq!(types(&said)[1], ["server_tool_use", "server_tool_use", "web_search_tool_result", "tool_use"]);
+        assert_eq!(container(&model, &said), Some("box"));
+
+        // A helper is done, or somebody says something.
+        said.push(Message::user("Well?"));
+        assert_eq!(types(&said)[1], ["tool_use"]);
+        assert_eq!(container(&model, &said), None);
+
+        // The result came in the next answer.
+        said.pop();
+        said.push(answer(vec![json!({ "type": "code_execution_tool_result", "tool_use_id": "p", "content": {} })]));
+        said.push(Message::user("Thanks"));
+        assert_eq!(types(&said)[1].len(), 4);
+        let without = Model { web_search: false, ..model.clone() };
+        assert_eq!(messages(&without, &said)[1]["content"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn asks_for_titles_and_lets_the_tools_be_remembered() {
+        let model = model();
         let tools =
             [ToolDefinition { name: "query".into(), description: "Asks".into(), input: json!({ "type": "object" }) }];
         let messages = [Message::user("Hello")];
