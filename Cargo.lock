@@ -6385,6 +6385,7 @@ dependencies = [
  "hub-audio",
  "hub-call",
  "hub-line",
+ "hub-protocol",
  "hub-relay",
  "hub-sockets",
  "hub-sound",
@@ -7124,6 +7125,7 @@ name = "hub-relay"
 version = "0.1.0"
 dependencies = [
  "hub-line",
+ "hub-protocol",
  "hub-sockets",
  "serde_json",
  "thiserror 2.0.21",
@@ -7210,6 +7212,7 @@ dependencies = [
  "hub-blobs",
  "hub-browser",
  "hub-calendar",
+ "hub-calls",
  "hub-chat-ai",
  "hub-client",
  "hub-crypto",
@@ -7252,6 +7255,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "zeroize",
  "zip",
 ]
 

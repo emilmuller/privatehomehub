@@ -331,8 +331,8 @@ impl Engine {
         }
         let id = Uuid::new_v4();
         let Some((going, joining)) = self.prepare(now, id, chat, video, true) else { return };
-        if self.chats.is_group(chat) {
-            let acts = self.rings.call_group(now, id, chat, video);
+        if self.chats.goes_through_hub(chat) {
+            let acts = self.rings.call_group(now, id, chat, video, !self.chats.is_group(chat));
             self.act(now, acts);
             return self.enter(now, going, joining);
         }
@@ -379,7 +379,11 @@ impl Engine {
         };
         let agreed = entered.and_then(|it| Some((it.call, it.is_first, serde_json::from_value(it.terms).ok()?)));
         let before = going.call;
-        let Some((call, is_first, terms)) = agreed else { return self.hang_up(now, before) };
+        let Some((call, is_first, terms)) = agreed else {
+            let acts = self.rings.not_joined(now, before);
+            self.act(now, acts);
+            return self.show(now);
+        };
         going.call = call;
         if let Err(error) = going.talk.agree_with_hub(&terms) {
             // Ends by itself, because nothing gets through.
@@ -485,7 +489,7 @@ impl Engine {
             }
         }
         // In a group, the last one to leave says it.
-        if call.mine && !call.group && ending != Ending::Elsewhere {
+        if call.mine && (!call.group || call.only_two) && ending != Ending::Elsewhere {
             self.chats.over(call.chat, call.video, ending);
         }
     }
@@ -643,7 +647,7 @@ impl Engine {
                         Kind::PICTURES.into_iter().for_each(|kind| sending.want_whole(kind));
                     }
                 }
-                Event::Interrupted => (going.interrupted, changed) = (Some(now), true),
+                Event::Interrupted => (going.interrupted, changed) = (going.interrupted.or(Some(now)), true),
                 Event::Seats => (seats, changed) = (true, true),
                 Event::Picture(seat, kind, picture) => {
                     let waits = Duration::from_millis(going.talk.hearing(seat).waits.into());
@@ -744,7 +748,7 @@ impl Engine {
                 stage: call.stage,
                 interrupted: going.is_some_and(|going| going.interrupted.is_some()),
                 giving: going.map(Going::meant).unwrap_or_default(),
-                group: call.group,
+                group: call.group && self.chats.is_group(call.chat),
                 others: others.collect(),
                 trouble,
                 quality: quality.unwrap_or_default(),

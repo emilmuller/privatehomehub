@@ -81,6 +81,7 @@ impl Pair {
             waited += 10;
             assert!(waited < 5_000, "still not connected");
         }
+        println!("Connected after {waited} ms");
     }
 }
 
@@ -145,4 +146,24 @@ fn nobody_without_the_key_hears_anything() {
     pair.connect();
     let heard: Vec<f32> = (0..100).flat_map(|piece| pair.pass(&hum(piece))).collect();
     assert!(power(&heard) < 1e-6);
+}
+
+#[test]
+fn a_line_that_breaks_is_noticed_at_once_and_comes_back() {
+    let mut pair = Pair::new(Weather::HOME, [key(1), key(1)]);
+    pair.connect();
+    (0..100).for_each(|piece| _ = pair.pass(&hum(piece)));
+    for network in &mut pair.networks {
+        network.weather.loss = 1.;
+    }
+    let (start, mut waited) = (pair.now, 0);
+    while pair.connected != [false; 2] {
+        pair.pass(&hum(waited));
+        waited += 1;
+        assert!(waited < 300, "nobody notices");
+    }
+    println!("Noticed after {:?}", pair.now - start);
+    pair.networks.iter_mut().for_each(|network| network.weather = Weather::HOME);
+    (0..100).for_each(|piece| _ = pair.pass(&hum(piece)));
+    assert_eq!(pair.connected, [true; 2]);
 }

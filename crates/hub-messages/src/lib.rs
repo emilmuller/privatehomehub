@@ -64,6 +64,7 @@ struct Inner {
     signals: signals::Signals,
     between: between::Between,
     calls: hub_relay::Calls,
+    far_calls: calls::FarCalls,
     /// Taken by [`Messages::work`].
     changed_calls: Mutex<Option<UnboundedReceiver<Uuid>>>,
 }
@@ -105,6 +106,7 @@ impl Messages {
             signals: Default::default(),
             between: Default::default(),
             calls,
+            far_calls: Default::default(),
             changed_calls: Mutex::new(Some(changed_calls)),
         })))
     }

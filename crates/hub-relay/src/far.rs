@@ -67,6 +67,10 @@ impl Pairs {
     }
 }
 
+fn read(terms: serde_json::Value) -> Result<Terms, RelayError> {
+    serde_json::from_value(terms).map_err(|error| RelayError::Terms(error.to_string()))
+}
+
 /// Passes on what a device of this home sends and gets in a call that another hub keeps. It goes on until this is
 /// dropped.
 pub struct Passing {
@@ -88,9 +92,14 @@ impl Passing {
         Self { sockets, pairs }
     }
 
+    /// What the other hub gets to know of how to reach the device, which is that it is reached through this one. The
+    /// addresses in this home are nobody else's business.
+    pub fn hide(device: &serde_json::Value) -> Result<serde_json::Value, RelayError> {
+        Ok(serde_json::to_value(read(device.clone())?.through(&[])).expect("plain data"))
+    }
+
     /// What the device gets to hear instead of what the other hub answered: that it is reached through this one.
     pub fn agree(&self, device: &serde_json::Value, hub: serde_json::Value) -> Result<serde_json::Value, RelayError> {
-        let read = |terms| serde_json::from_value::<Terms>(terms).map_err(|error| RelayError::Terms(error.to_string()));
         let (device, hub) = (read(device.clone())?, read(hub)?);
         _ = self.pairs.sign.set(hub.greeting_from(&device));
         Ok(serde_json::to_value(hub.through(&self.sockets.places())).expect("plain data"))

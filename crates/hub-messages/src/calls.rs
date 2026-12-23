@@ -1,74 +1,245 @@
-//! Calls of groups. This only decides who may come in. `hub-relay` passes on what is said, sealed as it is.
+//! Calls that go through a hub: those of groups, and those with people in other homes. This only decides who may come in.
+//! `hub-relay` passes on what is said, sealed as it is.
+//!
+//! A call is on the hub that keeps the chat. Devices of other homes come in through their own hub, which passes on their
+//! packets.
 
-use hub_protocol::chats::{Address, CALLS, GoingCall, JoinCall, JoinedCall, LeftCall};
-use hub_relay::{Joining, RelayError};
-use tokio::sync::mpsc::UnboundedReceiver;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+use hub_homes::{Flow, FromHome};
+use hub_protocol::{
+    HubKey,
+    chats::{CALLS, GoingCall, JoinCall, JoinedCall, LeftCall},
+};
+use hub_relay::{Joining, Passing, RelayError, Way};
+use serde::{Deserialize, Serialize};
+use tokio::{
+    sync::{mpsc::UnboundedReceiver, oneshot},
+    time::timeout,
+};
 use uuid::Uuid;
 
-use crate::{Messages, MessagesError, Result, Sender};
+use crate::{Messages, MessagesError, Result, Sender, between::By};
+
+/// Even somebody who says nothing sends something every few seconds. After this long, they are gone.
+const SILENCE: Duration = Duration::from_secs(30);
+
+/// What this hub does for calls on other hubs.
+#[derive(Default)]
+pub(crate) struct FarCalls {
+    /// The devices here that are in one, by chat and device. The way of a device ends when this is dropped.
+    ways: Mutex<HashMap<(Uuid, Uuid), oneshot::Sender<()>>>,
+    /// What goes on there, as each home said it last, and when that was.
+    going: Mutex<HashMap<Uuid, (Instant, Vec<GoingCall>)>>,
+}
+
+/// What a hub sends for a device that wants to come in.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct FarJoin {
+    /// The number under which both hubs find the packets of the device.
+    flow: u64,
+    join: JoinCall,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl From<RelayError> for MessagesError {
+    fn from(error: RelayError) -> Self {
+        Self::bad(match error {
+            RelayError::Full => "There are too many devices in this call",
+            RelayError::Terms(_) => "The hub cannot reach this device",
+            RelayError::Closed => "Calls do not work at the moment",
+        })
+    }
+}
+
+fn joining(me: Sender, chat: Uuid, join: JoinCall) -> Result<Joining> {
+    let part = join.part.0.as_slice().try_into().map_err(|_| MessagesError::bad("That is not a part"))?;
+    let JoinCall { call, video, terms, .. } = join;
+    Ok(Joining { chat, call, video, who: me.address, device: me.device, part, terms })
+}
+
+fn answer(joined: hub_relay::Joined) -> JoinedCall {
+    let hub_relay::Joined { call, seat, terms, others } = joined;
+    JoinedCall { call, seat, terms, others }
+}
+
+fn way_through(flow: &Flow) -> Way {
+    let sender = flow.sender();
+    Arc::new(move |packet: &[u8]| _ = sender.send(packet))
+}
+
+/// Gives on what comes from the other hub until nothing does any more.
+async fn bring(mut flow: Flow, arrived: impl Fn(&[u8])) {
+    while let Ok(Some(packet)) = timeout(SILENCE, flow.receive()).await {
+        arrived(&packet);
+    }
+}
 
 impl Messages {
     /// Lets this device into the call of a chat, and begins one if there is none.
     pub async fn join_call(&self, me: Sender, chat: Uuid, join: JoinCall) -> Result<JoinedCall> {
         // Whoever is not in the chat could not open anything, but should not even know who talks.
-        self.epoch(me, chat).await?;
-        if self.keeper(chat).await?.is_some() {
-            return Err(MessagesError::bad("Groups with another home cannot call yet"));
+        self.require_member(me, chat).await?;
+        match self.keeper(chat).await? {
+            Some(keeper) => self.join_there(keeper, me, chat, join).await,
+            None => Ok(answer(self.0.calls.join(joining(me, chat, join)?).await?)),
         }
-        let part = join.part.0.as_slice().try_into().map_err(|_| MessagesError::bad("That is not a part"))?;
-        let Sender { address: Address { account, .. }, device } = me;
-        let JoinCall { call, video, terms, .. } = join;
-        let joined = self.0.calls.join(Joining { chat, call, video, account, device, part, terms }).await;
-        let joined = joined.map_err(|error| match error {
-            RelayError::Full => MessagesError::bad("There are too many devices in this call"),
-            RelayError::Terms(_) => MessagesError::bad("The hub cannot reach this device"),
-            RelayError::Closed => MessagesError::bad("Calls do not work at the moment"),
-        })?;
-        Ok(JoinedCall {
-            call: joined.call,
-            seat: joined.seat,
-            terms: joined.terms,
-            others: self.all_here(joined.others),
-        })
     }
 
-    fn all_here(&self, accounts: Vec<Uuid>) -> Vec<Address> {
-        accounts.into_iter().map(|account| self.here(account)).collect()
+    async fn join_there(&self, keeper: Uuid, me: Sender, chat: Uuid, join: JoinCall) -> Result<JoinedCall> {
+        let number = Uuid::new_v4().as_u64_pair().0;
+        let flow = self.0.homes.flow(keeper, number)?;
+        let passing = Passing::open(None, way_through(&flow));
+        let device = join.terms.clone();
+        let join = JoinCall { terms: Passing::hide(&device)?, ..join };
+        let asks = By { by: me, what: FarJoin { flow: number, join } };
+        let mut joined: JoinedCall = self.0.homes.post(keeper, &format!("/chats/{chat}/call"), &asks).await?;
+        joined.terms = passing.agree(&device, joined.terms)?;
+
+        let (stop, stopped) = oneshot::channel();
+        // Ends the way that the device had before, if it lost it.
+        lock(&self.0.far_calls.ways).insert((chat, me.device), stop);
+        let this = self.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = stopped => {}
+                () = bring(flow, |packet| passing.arrived(packet)) => {}
+            }
+            lock(&this.0.far_calls.ways).retain(|_, way| !way.is_closed());
+        });
+        Ok(joined)
+    }
+
+    /// The same for a device in another home, whose hub asks.
+    pub(crate) async fn join_from(&self, home: &FromHome, by: Sender, chat: Uuid, join: FarJoin) -> Result<JoinedCall> {
+        self.require_member(by, chat).await?;
+        let FarJoin { flow, join } = join;
+        let flow = self.0.homes.flow(home.id, flow)?;
+        let (joined, afar) = self.0.calls.join_from_afar(joining(by, chat, join)?, way_through(&flow)).await?;
+        tokio::spawn(bring(flow, move |packet| afar.arrived(packet)));
+        Ok(answer(joined))
     }
 
     pub async fn leave_call(&self, me: Sender, chat: Uuid) -> Result<LeftCall> {
-        let left = self.0.calls.leave(chat, me.device).await.ok_or(MessagesError::NotFound)?;
+        if let Some(keeper) = self.keeper(chat).await? {
+            lock(&self.0.far_calls.ways).remove(&(chat, me.device));
+            let path = format!("/chats/{chat}/call/left");
+            return Ok(self.0.homes.post(keeper, &path, &By { by: me, what: () }).await?);
+        }
+        self.leave_here(me, chat).await
+    }
+
+    pub(crate) async fn leave_here(&self, who: Sender, chat: Uuid) -> Result<LeftCall> {
+        let left = self.0.calls.leave(chat, who.address, who.device).await.ok_or(MessagesError::NotFound)?;
         Ok(LeftCall { was_last: left.was_last, seconds: left.lasted.map(|lasted| lasted.as_secs() as u32) })
     }
 
     /// The calls that go on in the chats of this person.
     pub async fn going_calls(&self, me: Sender) -> Result<Vec<GoingCall>> {
-        let going = self.0.calls.going().await;
+        let mut going: Vec<(HubKey, GoingCall)> =
+            self.going_here().await.into_iter().map(|call| (self.0.key, call)).collect();
+        {
+            let far = lock(&self.0.far_calls.going);
+            for home in self.0.homes.connected() {
+                let Some((since, calls)) = far.get(&home.id) else { continue };
+                let more = since.elapsed().as_secs() as u32;
+                going.extend(
+                    calls.iter().map(|call| {
+                        (home.key, GoingCall { seconds: call.seconds.saturating_add(more), ..call.clone() })
+                    }),
+                );
+            }
+        }
         if going.is_empty() {
             return Ok(Vec::new());
         }
-        let chats: Vec<Uuid> = sqlx::query_scalar("select chat from members where home = $1 and account = $2")
-            .bind(&me.address.home.0[..])
-            .bind(me.address.account)
-            .fetch_all(&self.0.pool)
-            .await?;
-        let mine = going.into_iter().filter(|call| chats.contains(&call.chat));
-        Ok(mine
-            .map(|call| GoingCall {
-                chat: call.chat,
-                call: call.call,
-                video: call.video,
-                people: self.all_here(call.accounts),
-                seconds: call.lasted.as_secs() as u32,
-            })
-            .collect())
+        // Only the keeper knows about the calls of a chat.
+        let chats: HashMap<Uuid, Vec<u8>> = sqlx::query_as(
+            "select c.id, c.keeper from members m join chats c on c.id = m.chat where m.home = $1 and m.account = $2",
+        )
+        .bind(&me.address.home.0[..])
+        .bind(me.address.account)
+        .fetch_all(&self.0.pool)
+        .await?
+        .into_iter()
+        .collect();
+        let is_mine = |(keeper, call): &(HubKey, GoingCall)| chats.get(&call.chat).is_some_and(|it| it[..] == keeper.0);
+        Ok(going.into_iter().filter(is_mine).map(|(_, call)| call).collect())
+    }
+
+    async fn going_here(&self) -> Vec<GoingCall> {
+        let going = self.0.calls.going().await.into_iter().map(|call| GoingCall {
+            chat: call.chat,
+            call: call.call,
+            video: call.video,
+            people: call.people,
+            seconds: call.lasted.as_secs() as u32,
+        });
+        going.collect()
+    }
+
+    /// The calls here that people of another home may come into.
+    pub(crate) async fn going_for(&self, home: &FromHome) -> Result<Vec<GoingCall>> {
+        let mut going = self.going_here().await;
+        if !going.is_empty() {
+            let theirs = self.visited(home).await?;
+            going.retain(|call| theirs.iter().any(|(chat, _)| *chat == call.chat));
+        }
+        Ok(going)
     }
 
     /// Tells the members of a chat whenever somebody comes into its call or leaves it.
     pub(crate) async fn follow_calls(self, mut changed: UnboundedReceiver<Uuid>) {
         while let Some(chat) = changed.recv().await {
-            if let Err(error) = self.tell_here(chat, CALLS).await {
+            if let Err(error) = self.tell_of_call(chat).await {
                 tracing::warn!("Nobody hears of a change in a call: {error}");
+            }
+        }
+    }
+
+    async fn tell_of_call(&self, chat: Uuid) -> Result<()> {
+        self.tell_here(chat, CALLS).await?;
+        let members = self.members(chat).await?;
+        let homes = self.0.homes.connected().into_iter();
+        for home in homes.filter(|home| members.iter().any(|who| who.home == home.key)) {
+            self.0.homes.tell(home.id, CALLS);
+        }
+        Ok(())
+    }
+
+    /// Asks another home which calls go on there.
+    pub(crate) async fn learn_calls(&self, home: Uuid) -> Result<()> {
+        // One after the other, so that an old answer does not replace a new one.
+        let turn = lock(&self.0.between.turns).entry(home).or_default().clone();
+        let _turn = turn.lock().await;
+        let calls: Vec<GoingCall> = self.0.homes.get(home, "/chats/calls").await?;
+        for call in &calls {
+            if matches!(self.keeper(call.chat).await, Err(MessagesError::NotFound)) {
+                // It called before this hub heard of the chat.
+                self.catch_up(home, call.chat).await?;
+            }
+        }
+        self.keep_going(home, calls).await;
+        Ok(())
+    }
+
+    /// Notes what goes on in another home, which is nothing if it cannot be reached.
+    pub(crate) async fn keep_going(&self, home: Uuid, calls: Vec<GoingCall>) {
+        let mut chats: Vec<Uuid> = calls.iter().map(|call| call.chat).collect();
+        let before = lock(&self.0.far_calls.going).insert(home, (Instant::now(), calls));
+        chats.extend(before.into_iter().flat_map(|(_, calls)| calls).map(|call| call.chat));
+        chats.sort_unstable();
+        chats.dedup();
+        for chat in chats {
+            if let Err(error) = self.tell_here(chat, CALLS).await {
+                tracing::warn!("Nobody hears of a call in another home: {error}");
             }
         }
     }

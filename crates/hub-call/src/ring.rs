@@ -133,8 +133,10 @@ pub struct Call {
     since: Instant,
     /// How to reach the caller, as long as it rings here.
     caller: Option<Joining>,
-    /// Whether it goes through the hub, because there are more than two people in the chat.
+    /// Whether it goes through the hub, because there are more than two people in the chat or somebody lives elsewhere.
     pub group: bool,
+    /// Whether this person called the only other one in the chat. Then it is over when that one does not want to.
+    pub only_two: bool,
     /// The line to the other device or to the hub works.
     connected: bool,
     /// The devices of the others. Between two people there is one, once it is clear which.
@@ -247,8 +249,15 @@ impl Rings {
     }
 
     /// Calls a group. It only rings at the others once the hub is ready, see [`Rings::joined`].
-    pub fn call_group(&mut self, now: Instant, id: Uuid, chat: Uuid, video: bool) -> Vec<Act> {
-        self.begin(now, id, chat, video, true)
+    pub fn call_group(&mut self, now: Instant, id: Uuid, chat: Uuid, video: bool, only_two: bool) -> Vec<Act> {
+        let acts = self.begin(now, id, chat, video, true);
+        self.calls.iter_mut().filter(|call| call.id == id).for_each(|call| call.only_two = only_two);
+        acts
+    }
+
+    /// The hub does not let this device in.
+    pub fn not_joined(&mut self, now: Instant, id: Uuid) -> Vec<Act> {
+        self.end(now, id, Ending::NoWay).into_iter().collect()
     }
 
     /// The hub let this device into the call of a group. `really` is the number of that call, which is another one than
@@ -307,6 +316,7 @@ impl Rings {
             since: now,
             caller: None,
             group,
+            only_two: false,
             connected: false,
             others: Vec::new(),
         });
@@ -404,6 +414,7 @@ impl Rings {
                     stage: Stage::Ringing,
                     since: now,
                     group: joining.is_none(),
+                    only_two: false,
                     connected: false,
                     others: vec![Other::new(from, joining.as_ref())],
                     caller: joining,
@@ -451,6 +462,7 @@ impl Rings {
         let ending = match says {
             // Another device of this person does it for all of them.
             Says::Here { .. } | Says::Decline if from.account == self.account && rings_here => Ending::Elsewhere,
+            Says::Decline if call.only_two && call.stage == Stage::Calling => Ending::Declined,
             Says::Here { here: Here { part, giving, opens }, answers } => {
                 let other = Other { account: from.account, device: from.device, part: Some(part), giving, opens };
                 call.video |= giving.camera;
@@ -593,7 +605,7 @@ mod tests {
         let bob = Uuid::new_v4();
         let mut devices: Vec<Device> =
             [Uuid::new_v4(), bob, bob, Uuid::new_v4()].map(|account| device(chat, account)).into();
-        devices[0].rings.call_group(now, id, chat, true);
+        devices[0].rings.call_group(now, id, chat, true, false);
         assert_eq!(devices[0].rings.active().unwrap().stage, Stage::Calling);
         enter(&mut devices, 0, id, id, true);
         assert!(devices[1..].iter().all(|it| it.rings.calls()[0].stage == Stage::Ringing && it.rings.calls()[0].group));
@@ -604,7 +616,7 @@ mod tests {
         assert!(devices[2].rings.calls().is_empty(), "Bob is there already");
         // Carla calls instead of answering, and lands in the same call.
         let mine = Uuid::new_v4();
-        devices[3].rings.call_group(now, mine, chat, false);
+        devices[3].rings.call_group(now, mine, chat, false, false);
         enter(&mut devices, 3, mine, id, false);
         for (n, others) in [(0, 2), (1, 2), (3, 2)] {
             let call = devices[n].rings.active().unwrap();
@@ -626,7 +638,7 @@ mod tests {
     fn whoever_hung_up_comes_back_and_whoever_vanished_is_gone() {
         let (chat, now, id) = (Uuid::new_v4(), Instant::now(), Uuid::new_v4());
         let mut devices: Vec<Device> = (0..3).map(|_| device(chat, Uuid::new_v4())).collect();
-        devices[0].rings.call_group(now, id, chat, false);
+        devices[0].rings.call_group(now, id, chat, false, false);
         enter(&mut devices, 0, id, id, true);
         devices[1].rings.answer_group(now, id);
         enter(&mut devices, 1, id, id, false);
@@ -640,7 +652,7 @@ mod tests {
             spread(&mut devices, who, acts);
             assert!(devices[who].rings.calls().is_empty());
             let mine = Uuid::new_v4();
-            devices[who].rings.call_group(now, mine, chat, false);
+            devices[who].rings.call_group(now, mine, chat, false, false);
             enter(&mut devices, who, mine, id, false);
             assert_eq!(devices.iter().map(known).collect::<Vec<_>>(), [others; 3], "{who}");
         }
@@ -669,7 +681,7 @@ mod tests {
     fn nobody_waits_alone_when_the_hub_was_faster_than_the_goodbye() {
         let (chat, now, id) = (Uuid::new_v4(), Instant::now(), Uuid::new_v4());
         let mut devices: Vec<Device> = (0..2).map(|_| device(chat, Uuid::new_v4())).collect();
-        devices[0].rings.call_group(now, id, chat, false);
+        devices[0].rings.call_group(now, id, chat, false, false);
         enter(&mut devices, 0, id, id, true);
         devices[1].rings.answer_group(now, id);
         enter(&mut devices, 1, id, id, false);
@@ -684,7 +696,7 @@ mod tests {
     fn a_group_stops_ringing_when_the_caller_gives_up() {
         let (chat, now, id) = (Uuid::new_v4(), Instant::now(), Uuid::new_v4());
         let mut devices: Vec<Device> = (0..3).map(|_| device(chat, Uuid::new_v4())).collect();
-        devices[0].rings.call_group(now, id, chat, false);
+        devices[0].rings.call_group(now, id, chat, false, false);
         enter(&mut devices, 0, id, id, true);
         let acts = devices[2].rings.hang_up(now, id);
         spread(&mut devices, 2, acts);
@@ -692,6 +704,19 @@ mod tests {
         let acts = devices[0].rings.hang_up(now, id);
         let happened = spread(&mut devices, 0, acts);
         assert!(happened.iter().any(|(n, act)| *n == 1 && endings(std::slice::from_ref(act)) == [Ending::Missed]));
+    }
+
+    #[test]
+    fn it_is_over_when_the_only_other_one_does_not_want_to() {
+        let (chat, now, id) = (Uuid::new_v4(), Instant::now(), Uuid::new_v4());
+        for only_two in [true, false] {
+            let mut devices: Vec<Device> = (0..2).map(|_| device(chat, Uuid::new_v4())).collect();
+            devices[0].rings.call_group(now, id, chat, false, only_two);
+            enter(&mut devices, 0, id, id, true);
+            let acts = devices[1].rings.hang_up(now, id);
+            spread(&mut devices, 1, acts);
+            assert_eq!(devices[0].rings.active().is_none(), only_two);
+        }
     }
 
     /// Lets one device do something and everybody else hear of it, until nobody has anything left to say.

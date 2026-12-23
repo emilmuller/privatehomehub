@@ -32,6 +32,7 @@ use uuid::Uuid;
 
 use crate::{
     Messages, MessagesError, PAGE, Result, Sender,
+    calls::FarJoin,
     chats::{Copied, LetterRow, MEMBERS, MemberRow, members_of, put_copy, put_letter, touch},
     hub_key,
     now::{Now, Queues},
@@ -54,8 +55,8 @@ pub(crate) fn about(chat: Uuid) -> String {
 
 #[derive(Default)]
 pub(crate) struct Between {
-    /// Only one visit to each chat at a time.
-    turns: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
+    /// Only one visit to each chat at a time, and one question about the calls of each home.
+    pub(crate) turns: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) queues: Queues,
     /// There may be files to fetch.
     pub(crate) files: Notify,
@@ -63,9 +64,9 @@ pub(crate) struct Between {
 
 /// Something that a hub passes on for one of its people.
 #[derive(Serialize, Deserialize)]
-struct By<T> {
-    by: Sender,
-    what: T,
+pub(crate) struct By<T> {
+    pub(crate) by: Sender,
+    pub(crate) what: T,
 }
 
 /// Somebody who can be written to from another home.
@@ -149,9 +150,15 @@ impl Messages {
                 news = news.recv() => match news {
                     Ok(HomeNews::Came(home)) => self.greet_soon(home),
                     // Apps show who cannot be reached.
-                    Ok(HomeNews::Went(_)) => self.0.live.tell(To::Everyone, CHATS),
+                    Ok(HomeNews::Went(home)) => {
+                        self.0.live.tell(To::Everyone, CHATS);
+                        self.keep_going(home, Vec::new()).await;
+                    }
                     Ok(HomeNews::Changed(home, topic)) => self.hear(home, &topic),
-                    Ok(HomeNews::Ended(_)) => self.forget_ended().await,
+                    Ok(HomeNews::Ended(home)) => {
+                        self.forget_ended().await;
+                        self.keep_going(home, Vec::new()).await;
+                    }
                     Err(RecvError::Lagged(_)) => {
                         self.forget_ended().await;
                         self.greet_all();
@@ -190,6 +197,9 @@ impl Messages {
             // What waits in the apps can go out now.
             this.0.live.tell(To::Everyone, CHATS);
             this.0.between.files.notify_one();
+            if let Err(error) = this.learn_calls(home).await {
+                tracing::debug!("Nobody knows which calls go on in another home: {error}");
+            }
         });
     }
 
@@ -228,6 +238,12 @@ impl Messages {
                     if let Err(error) = this.catch_up(home, chat).await {
                         tracing::debug!("Chat {chat} is not up to date: {error}");
                     }
+                }
+            });
+        } else if topic == CALLS {
+            tokio::spawn(async move {
+                if let Err(error) = this.learn_calls(home).await {
+                    tracing::debug!("Nobody knows which calls go on in another home: {error}");
                 }
             });
         } else if topic == CONTACTS || topic == PEOPLE {
@@ -620,7 +636,7 @@ impl Messages {
     // Being visited
 
     /// Chats that are kept here and have somebody from that home in them.
-    async fn visited(&self, home: &FromHome) -> Result<Vec<(Uuid, i64)>> {
+    pub(crate) async fn visited(&self, home: &FromHome) -> Result<Vec<(Uuid, i64)>> {
         let chats = sqlx::query_as(
             "select c.id, c.version from chats c join visitors v on v.chat = c.id where v.home = $1 and c.keeper = $2",
         );
@@ -895,6 +911,9 @@ where
     Router::new()
         .route("/chats", get(visited).post(start))
         .route("/chats/people", get(findable))
+        .route("/chats/calls", get(going_calls))
+        .route("/chats/{id}/call", post(join_call))
+        .route("/chats/{id}/call/left", post(leave_call))
         .route("/chats/{id}/visit", post(visit))
         .route("/chats/{id}/letters", post(letter))
         .route("/chats/{id}/now", post(now))
@@ -966,6 +985,32 @@ async fn now(
     }
     messages.hear_now(home.key, by, chat, what).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn going_calls(State(messages): State<Messages>, home: FromHome) -> Answer<Json<Vec<GoingCall>>> {
+    Ok(Json(messages.going_for(&home).await?))
+}
+
+async fn join_call(
+    State(messages): State<Messages>,
+    home: FromHome,
+    Path(chat): Path<Uuid>,
+    Body(By { by, what }): Body<By<FarJoin>>,
+) -> Answer<Json<JoinedCall>> {
+    speaks_for(&home, by.address)?;
+    messages.require_kept_here(chat).await?;
+    Ok(Json(messages.join_from(&home, by, chat, what).await?))
+}
+
+async fn leave_call(
+    State(messages): State<Messages>,
+    home: FromHome,
+    Path(chat): Path<Uuid>,
+    Body(By { by, what: () }): Body<By<()>>,
+) -> Answer<Json<LeftCall>> {
+    speaks_for(&home, by.address)?;
+    messages.require_kept_here(chat).await?;
+    Ok(Json(messages.leave_here(by, chat).await?))
 }
 
 async fn file(

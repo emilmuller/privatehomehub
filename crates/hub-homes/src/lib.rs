@@ -42,7 +42,7 @@ use axum::{
     response::Response,
 };
 use futures::{FutureExt, future::BoxFuture};
-use hub_bridge::{Bridge, BridgeError, Doorkeeper, Flow, LAST_WORDS, Place, Reach, Welcome};
+use hub_bridge::{Bridge, BridgeError, Doorkeeper, LAST_WORDS, Place, Reach, Welcome};
 use hub_crypto::secret::new_secret;
 use hub_home::Home;
 use hub_live::{Live, To};
@@ -62,7 +62,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 pub use door::{FromHome, between_homes};
-pub use hub_bridge::{FlowSender, Reach as HowFar, Relays};
+pub use hub_bridge::{Flow, FlowSender, Reach as HowFar, Relays};
 pub use routes::router;
 
 use door::{Card, Meet, Resident};

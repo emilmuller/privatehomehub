@@ -20,7 +20,7 @@ use hub_app::{Account, Loaded, Online, follow};
 use hub_calls::{CallView, Caller, Chats, Devices, Ending, Entered, Entering, From, Setup, Stage};
 use hub_client::{
     Chats as Client, Session,
-    messenger::{CallEnd, ChatView, Content, Heard, MemberRole, MemberView},
+    messenger::{CallEnd, ChatView, Content, Heard, MemberRole, MemberView, Reach},
     protocol::chats::{CALLS, GoingCall, JoinCall, JoinedCall, LeftCall},
 };
 use tokio::{
@@ -97,6 +97,12 @@ impl Chats for Bridge {
         self.client.view().borrow().chats.iter().any(|it| it.id == chat && others(it).count() > 1)
     }
 
+    fn goes_through_hub(&self, chat: Uuid) -> bool {
+        let mut chats = self.client.view().borrow().chats.clone().into_iter();
+        // The devices of different homes only reach each other through their hubs.
+        chats.any(|it| it.id == chat && (others(&it).count() > 1 || others(&it).any(|who| who.home.is_some())))
+    }
+
     fn enter(&self, entering: Entering, answer: Box<dyn FnOnce(Option<Entered>) + Send>) {
         let (session, endings) = (self.session.clone(), self.endings.clone());
         self.online.spawn(async move {
@@ -121,6 +127,10 @@ impl Chats for Bridge {
             match this.session.leave_call(chat).await {
                 Ok(LeftCall { was_last: true, seconds }) => {
                     let talked = |seconds| Ending::Done { lasted: Duration::from_secs(u64::from(seconds)) };
+                    // Between two people, whoever called says it.
+                    if !this.is_group(chat) {
+                        return;
+                    }
                     this.write(chat, video, seconds.map_or(Ending::Missed, talked));
                 }
                 Ok(_) => {}
@@ -176,7 +186,8 @@ impl Calls {
     /// Listens for calls in these chats, for as long as somebody holds what comes back. `None` if this device cannot call.
     pub fn listen(client: Client, cx: &mut App) -> Option<Entity<Self>> {
         let setup = Setup {
-            account: client.me().account,
+            // Homes make up the numbers of their accounts, so only the mark of an address stands for one person.
+            account: client.me().mark(),
             device: client.device(),
             pretend: std::env::var_os(PRETEND).is_some(),
             devices: chosen::load(),
@@ -248,7 +259,7 @@ impl Calls {
     fn hear(&mut self, news: News, cx: &mut Context<Self>) {
         match news {
             News::Heard(Heard { chat, from, device, data }) => {
-                self.caller.hear(From { chat, account: from.account, device }, &data);
+                self.caller.hear(From { chat, account: from.mark(), device }, &data);
             }
             News::Chats => self.caller.look_at_keys(),
             News::Ended(ending) => {
@@ -325,15 +336,15 @@ impl Calls {
     fn other(&self, call: &CallView) -> Other {
         let Some(chat) = self.chat(call.chat) else { return Other::default() };
         let mut all = others(&chat);
-        let other = all.clone().find(|member| member.address.account == call.by).or_else(|| all.next());
+        let other = all.clone().find(|member| member.address.mark() == call.by).or_else(|| all.next());
         let other = other.map(Other::from).unwrap_or_default();
         if call.group { Other { group: Some(chat.title.clone()), ..other } } else { other }
     }
 
     /// Somebody in the chat of a call.
-    fn member(&self, call: &CallView, account: Uuid) -> Other {
+    fn member(&self, call: &CallView, who: Uuid) -> Other {
         let chat = self.chat(call.chat);
-        let member = chat.as_ref().and_then(|it| it.members.iter().find(|member| member.address.account == account));
+        let member = chat.as_ref().and_then(|it| it.members.iter().find(|member| member.address.mark() == who));
         member.map(Other::from).unwrap_or_default()
     }
 
@@ -370,8 +381,7 @@ fn others(chat: &ChatView) -> impl Iterator<Item = &MemberView> + Clone {
 
 /// Whether there is anybody in this chat to call.
 pub fn can_call(chat: &ChatView) -> bool {
-    // Sound does not travel between homes yet.
-    !chat.gone && others(chat).next().is_some() && others(chat).all(|member| member.home.is_none())
+    !chat.gone && others(chat).any(|who| who.reach == Reach::Here)
 }
 
 /// The call that goes on in a chat, with how many people are in it.

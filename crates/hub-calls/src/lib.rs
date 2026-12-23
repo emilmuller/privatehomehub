@@ -49,17 +49,23 @@ pub trait Chats: Send + 'static {
     /// A call that this person began is over.
     fn over(&self, chat: Uuid, video: bool, ending: Ending);
 
-    /// Whether there may be more than one other person in the chat. Their calls go through the hub.
+    /// Whether there may be more than one other person in the chat.
     fn is_group(&self, _chat: Uuid) -> bool {
         false
     }
 
-    /// Asks the hub to let this device into the call of a group. `answer` gets `None` if that does not work.
+    /// Whether calls in the chat go through the hub: those of groups, and those with somebody in another home.
+    fn goes_through_hub(&self, chat: Uuid) -> bool {
+        self.is_group(chat)
+    }
+
+    /// Asks the hub to let this device into the call of a chat. `answer` gets `None` if that does not work.
     fn enter(&self, _: Entering, answer: Box<dyn FnOnce(Option<Entered>) + Send>) {
         answer(None);
     }
 
-    /// This device is not in the call of a group any more. If it was the last one, the chat should know of the call.
+    /// This device is not in a call on the hub any more. If it was the last one of a group, the chat should know of the
+    /// call. Between two people, [`Chats::over`] says so.
     fn leave(&self, _chat: Uuid, _video: bool) {}
 }
 

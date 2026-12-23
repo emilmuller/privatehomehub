@@ -8,6 +8,7 @@ use std::{
 };
 
 use hub_calls::{CallView, Caller, Chats, Ending, Entered, Entering, From, Setup, Stage};
+use hub_protocol::{HubKey, chats::Address};
 use hub_relay::{Joining, Left, Passing, Way};
 use tokio::{
     runtime::Runtime,
@@ -29,6 +30,10 @@ struct Room {
     hub: Option<(hub_relay::Calls, Runtime)>,
     /// Those who are in another home, and what their hub does for them.
     away: Mutex<HashMap<Uuid, Option<Arc<Passing>>>>,
+}
+
+fn address(account: Uuid) -> Address {
+    Address { home: HubKey([1; 32]), account }
 }
 
 impl Room {
@@ -74,7 +79,7 @@ impl Chats for Chat {
         let (calls, account, device, room) = (calls.clone(), self.account, self.device, self.room.clone());
         runtime.spawn(async move {
             let Entering { chat, call, video, part, terms } = entering;
-            let joining = Joining { chat, call, video, account, device, part, terms };
+            let joining = Joining { chat, call, video, who: address(account), device, part, terms };
             let is_away = room.away.lock().unwrap().contains_key(&account);
             let joined = if is_away {
                 // Between the two hubs, everything takes 20 ms in each direction.
@@ -114,7 +119,7 @@ impl Chats for Chat {
         let (calls, runtime) = self.room.hub.as_ref().unwrap();
         let (calls, account, device, room) = (calls.clone(), self.account, self.device, self.room.clone());
         runtime.spawn(async move {
-            if let Some(Left { was_last: true, lasted }) = calls.leave(chat, device).await {
+            if let Some(Left { was_last: true, lasted }) = calls.leave(chat, address(account), device).await {
                 let ending = lasted.map_or(Ending::Missed, |lasted| Ending::Done { lasted });
                 room.over.lock().unwrap().push((account, ending));
             }

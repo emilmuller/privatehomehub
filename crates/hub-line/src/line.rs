@@ -152,6 +152,24 @@ pub struct Line {
     numbers: BTreeMap<Lane, SeqNo>,
     places: Vec<SocketAddr>,
     steps: VecDeque<Step>,
+    /// From where the other device said hello.
+    greeted: Vec<SocketAddr>,
+    /// What came from there before this end was sure that it reaches that place as well.
+    early: Vec<Early>,
+}
+
+struct Early {
+    from: SocketAddr,
+    to: SocketAddr,
+    data: Box<[u8]>,
+}
+
+/// More does not come before both ends are sure.
+const MOST_EARLY: usize = 8;
+
+/// The first packets of the encryption (RFC 7983).
+fn is_handshake(data: &[u8]) -> bool {
+    matches!(data.first(), Some(20..=63))
 }
 
 impl Line {
@@ -192,6 +210,8 @@ impl Line {
             numbers: BTreeMap::new(),
             places: places.to_vec(),
             steps: VecDeque::new(),
+            greeted: Vec::new(),
+            early: Vec::new(),
         }
     }
 
@@ -323,18 +343,45 @@ impl Line {
 
     /// Whether a packet belongs to this line and not to another one that shares its socket.
     pub fn is_for(&self, now: Instant, from: SocketAddr, to: SocketAddr, data: &[u8]) -> bool {
-        Receive::new(Protocol::Udp, from, to, data).is_ok_and(|packet| self.rtc.accepts(&Input::Receive(now, packet)))
+        let accepts = |packet| self.rtc.accepts(&Input::Receive(now, packet));
+        Receive::new(Protocol::Udp, from, to, data).is_ok_and(accepts) || self.is_early(from, data)
+    }
+
+    fn is_early(&self, from: SocketAddr, data: &[u8]) -> bool {
+        is_handshake(data) && self.greeted.contains(&from)
     }
 
     /// Something arrived from the network. What makes no sense is ignored, because anybody can send anything.
     pub fn arrived(&mut self, now: Instant, from: SocketAddr, to: SocketAddr, data: &[u8]) -> Result<()> {
-        let Ok(packet) = Receive::new(Protocol::Udp, from, to, data) else { return Ok(()) };
+        if !self.take(now, from, to, data)? {
+            // The one that starts is sure a moment earlier. If this got lost, it would only be sent again a second later.
+            if self.is_early(from, data) && self.early.len() < MOST_EARLY {
+                self.early.push(Early { from, to, data: data.into() });
+            }
+            return Ok(());
+        }
+        if !is_handshake(data) && !self.rtc.is_connected() {
+            if !self.greeted.contains(&from) && self.greeted.len() < MOST_EARLY {
+                self.greeted.push(from);
+            }
+            for Early { from, to, data } in std::mem::take(&mut self.early) {
+                if !self.take(now, from, to, &data)? {
+                    self.early.push(Early { from, to, data });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn take(&mut self, now: Instant, from: SocketAddr, to: SocketAddr, data: &[u8]) -> Result<bool> {
+        let Ok(packet) = Receive::new(Protocol::Udp, from, to, data) else { return Ok(false) };
         let input = Input::Receive(now, packet);
-        if self.rtc.accepts(&input) {
+        let accepts = self.rtc.accepts(&input);
+        if accepts {
             self.rtc.handle_input(input)?;
             self.settle()?;
         }
-        Ok(())
+        Ok(accepts)
     }
 
     pub fn tick(&mut self, now: Instant) -> Result<()> {

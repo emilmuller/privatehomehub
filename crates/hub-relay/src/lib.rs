@@ -20,6 +20,7 @@ use hub_line::{
     line::Terms,
     relay::{Relay, Task},
 };
+use hub_protocol::chats::Address;
 use hub_sockets::{Punctual, Sockets};
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 use uuid::Uuid;
@@ -45,7 +46,7 @@ pub struct Joined {
     /// How to reach the hub, as `hub_line::line::Terms`.
     pub terms: serde_json::Value,
     /// Everybody who is in it already.
-    pub others: Vec<Uuid>,
+    pub others: Vec<Address>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +63,7 @@ pub struct Going {
     pub chat: Uuid,
     pub call: Uuid,
     pub video: bool,
-    pub accounts: Vec<Uuid>,
+    pub people: Vec<Address>,
     pub lasted: Duration,
 }
 
@@ -73,7 +74,7 @@ pub struct Joining {
     /// The number of the call, if this device begins it.
     pub call: Uuid,
     pub video: bool,
-    pub account: Uuid,
+    pub who: Address,
     pub device: Uuid,
     pub part: Part,
     pub terms: serde_json::Value,
@@ -95,6 +96,7 @@ enum Input {
     },
     Leave {
         chat: Uuid,
+        who: Address,
         device: Uuid,
         answer: Answer<Option<Left>>,
     },
@@ -136,8 +138,8 @@ impl Calls {
         Ok((joined.unwrap_or(Err(RelayError::Closed))?, Afar { calls: self.0.clone(), device }))
     }
 
-    pub async fn leave(&self, chat: Uuid, device: Uuid) -> Option<Left> {
-        self.ask(|answer| Input::Leave { chat, device, answer }).await?
+    pub async fn leave(&self, chat: Uuid, who: Address, device: Uuid) -> Option<Left> {
+        self.ask(|answer| Input::Leave { chat, who, device, answer }).await?
     }
 
     pub async fn going(&self) -> Vec<Going> {
@@ -158,7 +160,7 @@ impl Afar {
 }
 
 struct Sitting {
-    account: Uuid,
+    who: Address,
     device: Uuid,
     /// The number and the way of a device in another home.
     afar: Option<(u16, Way)>,
@@ -226,13 +228,13 @@ impl Work {
                     _ = self.changed.send(chat);
                 }
             }
-            Input::Leave { chat, device, answer } => _ = answer.send(self.leave(now, chat, device)),
+            Input::Leave { chat, who, device, answer } => _ = answer.send(self.leave(now, chat, who, device)),
             Input::Going(answer) => {
                 let going = self.calls.iter().map(|(chat, call)| Going {
                     chat: *chat,
                     call: call.id,
                     video: call.video,
-                    accounts: call.seats.values().map(|sits| sits.account).collect(),
+                    people: call.seats.values().map(|sits| sits.who).collect(),
                     lasted: now - call.together.unwrap_or(now),
                 });
                 _ = answer.send(going.collect());
@@ -248,7 +250,7 @@ impl Work {
     }
 
     fn join(&mut self, now: Instant, joining: Joining, afar: Option<(u16, Way)>) -> Result<Joined, RelayError> {
-        let Joining { chat, call, video, account, device, part, terms } = joining;
+        let Joining { chat, call, video, who, device, part, terms } = joining;
         let mut terms: Terms = serde_json::from_value(terms).map_err(|error| RelayError::Terms(error.to_string()))?;
         if afar.is_some() {
             // Its addresses mean nothing here, or something else.
@@ -265,12 +267,12 @@ impl Work {
             || Call { id: call, video, relay: Relay::new(now), seats: HashMap::new(), together: None, until: now };
         let call = self.calls.entry(chat).or_insert_with(new);
         // A device that lost its way and comes back does not sit there twice.
-        call.stand_up(now, device);
+        call.stand_up(now, who, device);
         let places = if afar.is_some() { vec![far::HERE] } else { sockets.places() };
         let joined = call.relay.join(now, part, &terms, &places);
         let (seat, terms) = joined.map_err(|error| RelayError::Terms(error.to_string()))?.ok_or(RelayError::Full)?;
-        let others = call.seats.values().map(|sits| sits.account).collect();
-        call.seats.insert(seat, Sitting { account, device, afar });
+        let others = call.seats.values().map(|sits| sits.who).collect();
+        call.seats.insert(seat, Sitting { who, device, afar });
         if call.seats.len() > 1 {
             call.together.get_or_insert(now);
         }
@@ -279,9 +281,9 @@ impl Work {
         Ok(Joined { call: call.id, seat, terms, others })
     }
 
-    fn leave(&mut self, now: Instant, chat: Uuid, device: Uuid) -> Option<Left> {
+    fn leave(&mut self, now: Instant, chat: Uuid, who: Address, device: Uuid) -> Option<Left> {
         let call = self.calls.get_mut(&chat)?;
-        call.stand_up(now, device)?;
+        call.stand_up(now, who, device)?;
         let left = Left { was_last: call.seats.is_empty(), lasted: call.together.map(|since| now - since) };
         call.until = now;
         if left.was_last {
@@ -323,8 +325,10 @@ impl Work {
 }
 
 impl Call {
-    fn stand_up(&mut self, now: Instant, device: Uuid) -> Option<()> {
-        let seat = self.seats.iter().find(|(_, sits)| sits.device == device).map(|(seat, _)| *seat)?;
+    fn stand_up(&mut self, now: Instant, who: Address, device: Uuid) -> Option<()> {
+        // Each home makes up the numbers of its devices, so they only mean something together with it.
+        let sits_there = |sits: &Sitting| (sits.who.home, sits.device) == (who.home, device);
+        let seat = self.seats.iter().find(|(_, sits)| sits_there(sits)).map(|(seat, _)| *seat)?;
         self.seats.remove(&seat);
         self.relay.leave(now, seat);
         Some(())

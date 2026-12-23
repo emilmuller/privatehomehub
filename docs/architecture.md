@@ -530,7 +530,11 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 
 `HOMEHUB_PRETEND_CALLS=1` makes calls with made-up sound and pictures. No microphone and no camera is opened then. `cargo run --release -p hub-calls --example call_check` does the same without the app, in numbers.
 
-**Not built yet**: other homes. A connection between homes goes the same way as at home once both hubs can tell each other the addresses of the devices.
+**Other homes.** The call of a chat is always on the hub that keeps the chat. A device of another home cannot reach that hub and does not try: its own hub opens a port for it and passes the packets on, as they are, over the connection that the two homes have anyway (`hub_relay::Passing`, `Homes::flow`). Both ends of the line are the device and the keeper, so what the device measures is the whole way, and the hub in the middle learns nothing. The addresses inside a home never leave it. Two people of different homes also talk like this, although it looks like any call between two to them: it is over when one of them says no or hangs up. A hub only speaks for its own people, devices are told apart together with their home, and the keeper tells the hubs of the members when somebody comes or goes, so *Join* appears in every home. `hub-server/tests/far_calls.rs` tries all of it with two complete hubs.
+
+**Connecting** takes one and a half round trips and a little arithmetic. Two things make sure of it: a first packet of the encryption that comes before this end is sure of the way is kept instead of dropped, because it would only come again a second later, and the way through another hub is known before the device hears of it.
+
+**Not built yet**: several people of one home in a call that another home keeps get everything several times through the line between the homes. Their hub could get it once and share it out. Two devices of different homes could also look for a direct way.
 
 ## Other homes
 

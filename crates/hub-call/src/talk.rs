@@ -113,6 +113,11 @@ pub struct Talk {
     line: Line,
     joined: Instant,
     connected: bool,
+    /// When something came the last time, and whether that is too long ago.
+    heard: Instant,
+    is_quiet: bool,
+    /// Something came again.
+    is_back: bool,
     speaker: Speaker,
     voice: Sealer,
     showing: BTreeMap<Kind, Showed>,
@@ -137,6 +142,9 @@ const SOON: Duration = Duration::from_millis(30);
 
 /// How often the hub hears what this device draws.
 const OFTEN: Duration = Duration::from_millis(500);
+
+/// Everybody sends their voice all the time, also in silence. After this long without any, something is wrong.
+const QUIET: Duration = Duration::from_millis(2500);
 
 /// Louder than this is speech, because noise is taken out before it is sent.
 const SPEAKS: f32 = 0.01;
@@ -174,6 +182,9 @@ impl Talk {
             line,
             joined: now,
             connected: false,
+            heard: now,
+            is_quiet: false,
+            is_back: false,
             speaker: Speaker::new(split.voice)?,
             voice: Sealer::new(Stream { part: me, kind: Kind::Voice }, &key),
             key,
@@ -403,20 +414,33 @@ impl Talk {
             if let Some(event) = self.pictures(now) {
                 return Ok(event);
             }
-            match self.line.step()? {
+            if std::mem::take(&mut self.is_back) {
+                return Ok(Event::Connected);
+            }
+            let step = self.line.step()?;
+            if matches!(step, Step::Arrived { .. }) {
+                (self.heard, self.is_back) = (now, std::mem::take(&mut self.is_quiet));
+            }
+            match step {
                 // Packets leave one at a time, and time has to pass in between, even if it does not.
                 Step::Wait(until) if until <= now => self.line.tick(now)?,
+                Step::Wait(_) if self.connected && !self.is_quiet && now >= self.heard + QUIET => {
+                    // The line itself only notices after many seconds.
+                    self.is_quiet = true;
+                    return Ok(Event::Interrupted);
+                }
                 Step::Wait(until) => {
                     let patience = self.patience();
                     let watching = self.others.values().flat_map(|other| other.watching.values());
                     let pictures = watching.filter_map(|watching| watching.gathering.wake(now, patience));
                     let say =
                         self.hub.as_ref().filter(|_| self.connected).map(|hub| hub.said.map_or(now, |at| at + OFTEN));
-                    return Ok(Event::Wait(pictures.chain([until]).chain(say).min().unwrap_or(until)));
+                    let quiet = (self.connected && !self.is_quiet).then(|| self.heard + QUIET);
+                    return Ok(Event::Wait(pictures.chain([until]).chain(say).chain(quiet).min().unwrap_or(until)));
                 }
                 Step::Transmit { from, to, data } => return Ok(Event::Transmit { from, to, data }),
                 Step::Connected if !self.connected => {
-                    self.connected = true;
+                    (self.connected, self.is_quiet, self.heard) = (true, false, now);
                     return Ok(Event::Connected);
                 }
                 Step::Connected => {}
