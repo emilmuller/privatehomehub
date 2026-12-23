@@ -12,7 +12,7 @@ use gpui_kit::{
     MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Task, Window, div, point, px, size,
     white,
 };
-use hub_app::{Account, DraggedFiles, Loaded, Section, failure, keep_in, on_change, online, show};
+use hub_app::{Account, DraggedFiles, Loaded, Section, can_undo, failure, keep_in, on_change, online, show};
 use hub_client::{
     Error, Session,
     protocol::{Album, ChangeFile, Destination, Guess, InPhotos, NewTag, Person, PersonSummary, Space, WallPhoto},
@@ -517,7 +517,9 @@ impl Photos {
     }
 
     fn trash(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<Uuid> = self.chosen.iter().copied().collect();
         self.with_chosen(cx, |session, id| async move { session.move_to_trash(id).await });
+        out_of_the_trash(ids, cx);
     }
 
     fn move_chosen(&mut self, space: Space, cx: &mut Context<Self>) {
@@ -1364,4 +1366,20 @@ impl Render for Photos {
         let screen = screen(self.toolbar(room, cx), page, cx);
         div().size_full().flex().child(self.places(window, cx)).child(div().flex_1().min_w_0().h_full().child(screen))
     }
+}
+
+/// Lets people take back that they moved something to the trash.
+pub fn out_of_the_trash(ids: Vec<Uuid>, cx: &mut App) {
+    let words = match ids.len() {
+        0 => return,
+        1 => "Moved to the trash".into(),
+        count => format!("{count} moved to the trash"),
+    };
+    let back = |session: Session| async move {
+        for id in ids {
+            session.bring_back(id).await?;
+        }
+        Ok(())
+    };
+    can_undo(words, back, cx);
 }

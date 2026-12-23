@@ -25,7 +25,7 @@ use hub_ui::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Account, HubIs, kept};
+use crate::{Account, HubIs, kept, undo};
 
 pub const APP_ID: &str = "PrivateHomeHub";
 
@@ -594,6 +594,11 @@ pub fn own_window(key: &str, cx: &App) -> Option<AnyWindowHandle> {
 pub fn own_section(key: &str, cx: &App) -> bool {
     let shows = cx.global::<Open>().shows.values().flat_map(|shows| &shows.keys);
     shows.into_iter().any(|shown| shown == key || (!key.contains(':') && section_of(shown) == key))
+}
+
+/// The window that somebody used last, without the small ones that come and go.
+pub(crate) fn last_window(cx: &App) -> Option<WindowId> {
+    cx.global::<Open>().used.last().map(|window| window.window_id())
 }
 
 /// Calls `then` when windows open or close, or show something else.
@@ -1310,6 +1315,7 @@ pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::
         .text_body(&style)
         .child(div().flex_1().min_h_0().w_full().child(content))
         .children(looking)
+        .children(undo::line(window, cx))
         .children(menu_layer(window, cx))
         .child(drags_go_on())
 }

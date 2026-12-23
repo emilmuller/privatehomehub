@@ -7,6 +7,7 @@
 //! - A [`Thing`] is what a window or a tab shows, such as a section, a chat or a photo. [`show`] opens it, or finds the
 //!   window that has it already. [`now_showing`] says that a page shows something else now.
 //! - [`keep`] holds on to something for as long as somebody is signed in, and [`keep_in`] for as long as its tab is open.
+//! - [`can_undo`] says what somebody did and lets them take it back.
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
@@ -25,6 +26,7 @@ mod nudge;
 mod online;
 pub mod open;
 mod section;
+mod undo;
 mod windows;
 pub mod words;
 
@@ -39,6 +41,7 @@ pub use section::{
     Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
     set_badge,
 };
+pub use undo::{can_undo, is_anything_done, undo};
 pub use windows::{
     APP_ID, Thing, Things, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,
     frame, gather, is_on_top, new_tab, next_tab, now_showing, on_windows_change, open_tab, open_window,

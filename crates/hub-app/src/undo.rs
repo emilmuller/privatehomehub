@@ -1,0 +1,111 @@
+//! Taking things back, the same way everywhere: a line at the bottom of the window says what happened, and Ctrl+Z works
+//! for as long as somebody is signed in, one step after the other.
+
+use std::time::Duration;
+
+use gpui_kit::{AnyElement, App, Global, SharedString, Task, Window, WindowId};
+use hub_client::{Error, Session};
+use hub_ui::{Button, Icon, passing};
+
+use crate::{Account, failure, online, windows::last_window};
+
+/// How long the line stays.
+const SHOWN: Duration = Duration::from_secs(8);
+/// What somebody did longer ago they do not want to undo step by step.
+const KEPT: usize = 50;
+
+type Back = Box<dyn FnOnce(&mut App) -> Task<Result<(), Error>>>;
+
+#[derive(Default)]
+struct Done {
+    /// The last one at the end.
+    steps: Vec<(SharedString, Back)>,
+    line: Option<Line>,
+    count: usize,
+}
+
+impl Global for Done {}
+
+/// What the window says at the moment.
+struct Line {
+    window: WindowId,
+    /// Counts them, so that each one moves into view.
+    id: usize,
+    words: SharedString,
+    can_undo: bool,
+    _passes: Task<()>,
+}
+
+/// Says what somebody just did, and lets them take it back. `back` asks the hub for that.
+pub fn can_undo<F>(words: impl Into<SharedString>, back: impl FnOnce(Session) -> F + 'static, cx: &mut App)
+where
+    F: Future<Output = Result<(), Error>> + Send + 'static,
+{
+    let words = words.into();
+    let back = |cx: &mut App| {
+        let answer = online(cx, back(Account::session(cx)));
+        cx.spawn(async move |_| answer.await)
+    };
+    let steps = &mut cx.default_global::<Done>().steps;
+    steps.push((words.clone(), Box::new(back)));
+    if steps.len() > KEPT {
+        drop(steps.remove(0));
+    }
+    say(words, true, cx);
+}
+
+/// Takes back what somebody did last.
+pub fn undo(cx: &mut App) {
+    let Some((words, back)) = cx.default_global::<Done>().steps.pop() else { return };
+    let answer = back(cx);
+    say(format!("Taken back: {words}").into(), false, cx);
+    cx.spawn(async move |cx| {
+        if let Err(error) = answer.await {
+            cx.update(|cx| {
+                let why = failure(&error, cx);
+                say(format!("That could not be taken back. {why}").into(), false, cx);
+            });
+        }
+    })
+    .detach();
+}
+
+/// Whether there is anything to take back.
+pub fn is_anything_done(cx: &App) -> bool {
+    cx.try_global::<Done>().is_some_and(|done| !done.steps.is_empty())
+}
+
+pub(crate) fn forget(cx: &mut App) {
+    cx.set_global(Done::default());
+}
+
+fn say(words: SharedString, can_undo: bool, cx: &mut App) {
+    let Some(window) = last_window(cx) else { return };
+    let passes = cx.spawn(async move |cx| {
+        cx.background_executor().timer(SHOWN).await;
+        cx.update(|cx| {
+            cx.global_mut::<Done>().line = None;
+            cx.refresh_windows();
+        });
+    });
+    let done = cx.default_global::<Done>();
+    done.count += 1;
+    done.line = Some(Line { window, id: done.count, words, can_undo, _passes: passes });
+    cx.refresh_windows();
+}
+
+/// The line, in the window where somebody did it.
+pub(crate) fn line(window: &Window, cx: &App) -> Option<AnyElement> {
+    let line = cx.try_global::<Done>()?.line.as_ref()?;
+    if line.window != window.window_handle().window_id() {
+        return None;
+    }
+    let button = line
+        .can_undo
+        .then(|| Button::new("undo", "Undo").icon(Icon::Undo).hint(undo_keys()).on_click(|_, _, cx| undo(cx)));
+    Some(passing(("undo-line", line.id), line.words.clone(), button, cx))
+}
+
+fn undo_keys() -> &'static str {
+    if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }
+}

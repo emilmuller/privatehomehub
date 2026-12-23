@@ -81,6 +81,7 @@ impl Account {
         let_go(cx);
         hush(cx);
         crate::dragged::clean();
+        crate::undo::forget(cx);
     }
 }
 

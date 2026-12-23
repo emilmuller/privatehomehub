@@ -38,6 +38,7 @@ pub fn show(window: &mut Window, cx: &mut App) {
         "Everywhere",
         vec![
             line("Search everything, or ask", "Ctrl+K"),
+            line("Take back what you did last", "Ctrl+Z"),
             line("Settings", "Ctrl+,"),
             line("These shortcuts", "Ctrl+/"),
             line("Bring back what was closed", "Ctrl+Shift+T"),
