@@ -89,7 +89,10 @@ sleep 1
 (in_home a ${HUB_USER:+setpriv --reuid $HUB_USER --regid $HUB_USER --init-groups} "$server" --unlisted --no-photo-search --no-photo-reading \
     --relay https://203.0.113.10) > hub.log 2>&1 &
 hub=$!
-until [ -s data/setup-link.txt ]; do sleep 0.2; done
+until [ -s data/setup-link.txt ]; do
+    kill -0 $hub 2>/dev/null || { tail -5 hub.log; exit 1; }
+    sleep 0.2
+done
 sleep 1
 run() {
     (in_home $1 "$program" $2 shared) &

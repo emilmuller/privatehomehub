@@ -15,6 +15,8 @@ mod pictures;
 #[cfg(not(windows))]
 #[path = "no_pictures.rs"]
 mod pictures;
+#[cfg_attr(not(windows), expect(dead_code, reason = "pictures only come where there are cameras"))]
+mod sizing;
 mod sound;
 mod tones;
 

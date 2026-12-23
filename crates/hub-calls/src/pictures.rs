@@ -14,7 +14,7 @@ use hub_call::{budget::pace, keys::Kind, relay::SMALL, talk::Picture};
 use hub_video::{Camera, Coding, Compressed, Compressor, Gpu, Opener, Screen, Shape, Texture, VideoError, pretend};
 use uuid::Uuid;
 
-use crate::{Place, Trouble, Views, engine::Input};
+use crate::{Place, Trouble, Views, engine::Input, sizing::Sizing};
 
 pub use hub_video::{cameras, screens};
 
@@ -22,7 +22,7 @@ pub use hub_video::{cameras, screens};
 const CAMERA: Shape = Shape { width: 1920, height: 1080, pace: 60 };
 /// A screen changes less often, and has to be read.
 const SCREEN: Shape = Shape { width: 3840, height: 2160, pace: 60 };
-/// After this long, a better size is tried. A smaller one is taken at once if it has to be.
+/// Whatever worked for this long may fail again a few times.
 const SETTLED: Duration = Duration::from_secs(3);
 /// So often in a row a camera or a screen may fail before somebody is told.
 const MOST_FAILURES: u32 = 4;
@@ -238,15 +238,14 @@ struct Film {
 struct Making {
     kind: Kind,
     compressor: Option<Compressor>,
-    /// When the size of the pictures last changed.
-    changed: Instant,
+    sizing: Sizing,
     /// Pictures before this are left out, because there is no room for so many.
     next: Duration,
 }
 
 impl Making {
     fn new(kind: Kind) -> Self {
-        Self { kind, compressor: None, changed: Instant::now(), next: Duration::ZERO }
+        Self { kind, compressor: None, sizing: Sizing::default(), next: Duration::ZERO }
     }
 }
 
@@ -338,7 +337,8 @@ impl Making {
         if bits == 0 || !wish.room.load(Relaxed) || at < self.next {
             return Ok(());
         }
-        let pace = match self.kind {
+        let kind = self.kind;
+        let pace = |bits| match kind {
             Kind::Screen => pace(bits).clamp(5, 30),
             Kind::Small => 20,
             _ => pace(bits),
@@ -349,16 +349,10 @@ impl Making {
             (Kind::Camera, height @ 1..) => height.next_multiple_of(90).max(360),
             _ => SCREEN.height,
         };
-        let shape = Shape { width: picture.width, height: picture.height, pace: pace.min(most) };
-        let shape = shape.within(highest).fitting(coding, bits);
-        let is_right = self.compressor.as_ref().is_some_and(|now| {
-            let is_smaller = shape.height < now.shape.height || shape.pace < now.shape.pace;
-            let same_side = shape.width.abs_diff(now.shape.width * shape.height / now.shape.height) <= 4;
-            now.shape == shape || same_side && !is_smaller && self.changed.elapsed() < SETTLED
-        });
-        if !is_right {
+        let shape = |bits| Shape { width: picture.width, height: picture.height, pace: pace(bits).min(most) };
+        let shape = self.sizing.choose(Instant::now(), |bits| shape(bits).within(highest), coding, bits);
+        if self.compressor.as_ref().is_none_or(|now| now.shape != shape) {
             self.compressor = Some(Compressor::new(gpu, coding, shape, bits)?);
-            self.changed = Instant::now();
         }
         let Some(compressor) = &mut self.compressor else { return Ok(()) };
         compressor.set_bits(bits);

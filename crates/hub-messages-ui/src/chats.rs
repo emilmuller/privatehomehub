@@ -97,7 +97,7 @@ impl Chats {
                 this._calls = Calls::listen(client.clone(), cx);
                 if let Some(calls) = &this._calls {
                     cx.observe(calls, |this: &mut Self, calls, cx| {
-                        let talking = calls.read(cx).everywhere();
+                        let talking = calls.read(cx).everywhere(cx);
                         if this.talking != talking {
                             this.talking = talking;
                             cx.notify();

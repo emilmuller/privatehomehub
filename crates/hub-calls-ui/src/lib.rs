@@ -16,7 +16,7 @@ use std::{sync::Arc, time::Duration};
 use futures::{Stream, stream};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, WeakEntity};
-use hub_app::{Account, Loaded, Online, follow};
+use hub_app::{Account, HubIs, Loaded, Online, follow};
 use hub_call_in::{Phone, others};
 use hub_calls::{CallView, Caller, Devices, Ending, Setup, Stage};
 use hub_client::{
@@ -100,6 +100,7 @@ impl Calls {
             |this: &mut Self| &mut this.going,
             |session| async move { session.going_calls().await },
         );
+        cx.observe_global::<HubIs>(|_, cx| cx.notify()).detach();
         cx.on_release(|this, cx| {
             // Whoever signs out hangs up.
             let ringing = this.ringing.drain(..).map(|(_, window)| window);
@@ -255,10 +256,15 @@ pub struct Going {
 
 impl Calls {
     /// Every chat in which people talk, to notice when that changes.
-    pub fn everywhere(&self) -> Vec<(Uuid, usize)> {
+    pub fn everywhere(&self, cx: &App) -> Vec<(Uuid, usize)> {
         let active = self.active().map(|call| (call.chat, call.others.len()));
-        let going = self.going.ready().into_iter().flatten().map(|call| (call.chat, call.people.len()));
+        let going = self.known(cx).into_iter().flatten().map(|call| (call.chat, call.people.len()));
         active.into_iter().chain(going).collect()
+    }
+
+    /// The calls that go on, or `None` while the hub does not answer, because by now they may be over.
+    fn known(&self, cx: &App) -> Option<&Vec<GoingCall>> {
+        self.going.ready().filter(|_| *cx.global::<HubIs>() == HubIs::There)
     }
 }
 
@@ -269,7 +275,7 @@ pub fn going(chat: Uuid, cx: &App) -> Option<Going> {
     if let Some(active) = calls.active().filter(|call| call.chat == chat) {
         return Some(Going { people: active.others.len() + 1, video: active.video, is_here: true });
     }
-    let going = calls.going.ready()?.iter().find(|call| call.chat == chat)?;
+    let going = calls.known(cx)?.iter().find(|call| call.chat == chat)?;
     let mut people = going.people.clone();
     people.sort_unstable();
     people.dedup();

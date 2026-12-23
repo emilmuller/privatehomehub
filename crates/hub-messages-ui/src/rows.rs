@@ -69,6 +69,8 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
     let mut is_new = false;
     let messages: Vec<&Message> = chat.messages.iter().chain(&chat.growing).collect();
     let last_mine = messages.iter().rposition(|message| message.is_mine && is_said(message));
+    // Nobody says that a call is over. In a group, it stands between what people say.
+    let is_aside = |message: &Message| chat.kind == ChatKind::Group && matches!(message.body, Body::Call { .. });
     for (index, &message) in messages.iter().enumerate() {
         let date = message.at.to_zoned_datetime(zone.clone()).date();
         if day.replace(date) != Some(date) {
@@ -84,6 +86,11 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
                 rows.extend(words(event, message, chat).map(|words| Row::Happened(words.into())));
                 continue;
             }
+            _ if is_aside(message) => {
+                let time = message.at.to_zoned_datetime(zone.clone()).strftime("%H:%M");
+                rows.extend(call_in_words(message).map(|(_, words)| Row::Happened(format!("{words} · {time}").into())));
+                continue;
+            }
             _ => message,
         };
         let together = |other: Option<&Message>| {
@@ -91,6 +98,7 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
                 let (a, b) = (other.at.min(event.at), other.at.max(event.at));
                 other.from == event.from
                     && is_said(other)
+                    && !is_aside(other)
                     && is_same_day(a, b, zone)
                     && b.duration_since(a) < SAME_BREATH
             })

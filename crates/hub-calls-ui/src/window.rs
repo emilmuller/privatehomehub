@@ -187,6 +187,7 @@ impl CallWindow {
             Some(Ending::Missed) => "No answer",
             Some(Ending::Declined) => "Not now",
             Some(Ending::NoWay) => "No connection",
+            _ if self.is_lost() => "Connection lost",
             _ => "Call ended",
         };
         if self.goodbye.replace(words).is_none() {
@@ -218,6 +219,49 @@ impl CallWindow {
             let screen = moving(&seen.caller, Place::Screen(seat), window, cx);
             seen.others.push(Sitting { seat, camera, screen });
         }
+    }
+
+    /// Whether the line is gone, on this side or for the only other one. They may come back in a moment.
+    fn is_lost(&self) -> bool {
+        self.call.as_ref().is_some_and(|call| {
+            call.interrupted || !call.group && !call.others.is_empty() && call.others.iter().all(|other| other.lost)
+        })
+    }
+
+    /// Whoever shares a screen should know it, also when the buttons are out of the way.
+    fn sharing(&self, view: Size<Pixels>, cx: &App) -> Option<AnyElement> {
+        let caller = self.seen.as_ref()?.caller.clone();
+        self.call.as_ref().filter(|call| call.giving.screen && self.goodbye.is_none())?;
+        let style = cx.style();
+        let stop = div()
+            .id("stop-sharing")
+            .role(gpui_kit::Role::Button)
+            .aria_label("Stop sharing the screen")
+            .px(px(10.))
+            .rounded_full()
+            .cursor_pointer()
+            .bg(hsla(0., 0., 1., 0.2))
+            .hover(|this| this.bg(hsla(0., 0., 1., 0.34)))
+            .on_click(move |_, _, _| caller.share_screen(None))
+            .child("Stop");
+        let sign = div()
+            .occlude()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(30.))
+            .pl(px(12.))
+            .pr(px(5.))
+            .rounded_full()
+            .bg(style.colors.accent)
+            .text_caption(&style)
+            .text_color(gpui_kit::white())
+            .child(Icon::Named("screen-share").size(px(15.)).plain().text_color(gpui_kit::white()))
+            .when(!self.is_small, |this| this.child("You share your screen"))
+            .child(stop);
+        // Beside the title if there is room for both.
+        let top = px(if self.is_small || view.width < px(720.) { 44. } else { 8. });
+        Some(div().absolute().left_0().right_0().top(top).flex().justify_center().child(sign).into_any_element())
     }
 
     fn hang_up(&mut self) {
@@ -321,6 +365,9 @@ impl CallWindow {
         match self.call.as_ref() {
             None => "".into(),
             Some(call) if call.interrupted => "Looking for a better connection".into(),
+            Some(_) if self.is_lost() => {
+                format!("{} lost the connection", self.other.name.split(' ').next().unwrap_or_default()).into()
+            }
             Some(call) => match call.stage {
                 Stage::Talking { since } if call.group && call.others.is_empty() => {
                     if since.elapsed() < MEETING { "Connecting" } else { "Nobody else is here" }.into()
@@ -713,10 +760,7 @@ impl Render for CallWindow {
         });
         // Instead of a face in the middle.
         let has_people = has_picture || !everybody.is_empty();
-        let shows = !has_picture
-            || self.is_over_bar
-            || self.moved.0.elapsed() < REST
-            || self.call.as_ref().is_some_and(|call| call.interrupted);
+        let shows = !has_picture || self.is_over_bar || self.moved.0.elapsed() < REST || self.is_lost();
         let trouble: Vec<Trouble> =
             self.call.iter().flat_map(|call| call.trouble.clone()).filter(|_| self.goodbye.is_none()).collect();
         let is_small = self.is_small;
@@ -727,6 +771,21 @@ impl Render for CallWindow {
             size(wide, wide * (9. / 16.))
         };
         let words = self.words();
+        // The last picture stays below, dark, so that nobody takes it for somebody who sits still. In a group, each
+        // place says so by itself, unless it is this device that lost the others.
+        let gone = (has_people && self.goodbye.is_none() && self.is_lost()).then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .px(px(20.))
+                .bg(hsla(0., 0., 0.04, 0.68))
+                .text_size(px(if is_small { 13. } else { 18. }))
+                .text_color(gpui_kit::white())
+                .child(words.clone())
+        });
 
         by_night(cx, |cx| {
             let style = cx.style();
@@ -867,6 +926,7 @@ impl Render for CallWindow {
                 .children(main)
                 .children(everybody)
                 .children(middle)
+                .children(gone)
                 .child(
                     div()
                         .absolute()
@@ -890,7 +950,8 @@ impl Render for CallWindow {
                 // In front of the shade, or the person themselves would get dark with it.
                 .children(mine.map(|picture| {
                     framed("mine", picture, mirror).right(px(if is_small { 10. } else { 16. })).bottom(above)
-                }));
+                }))
+                .children(self.sharing(view, cx));
             frame(content, window, cx)
         })
     }

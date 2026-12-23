@@ -6384,11 +6384,14 @@ dependencies = [
 name = "hub-call-in"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "hub-calls",
  "hub-client",
  "hub-relay",
+ "serde_json",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
  "zeroize",
 ]
