@@ -19,14 +19,10 @@ use hub_client::{
     Prepared, Source,
     messenger::{Attachment, Content, Text},
 };
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, flyout, progress_ring_on, well};
+use hub_ui::{ActiveStyle, Button, EmojiPicker, Icon, PickedEmoji, StyledText, flyout, progress_ring_on, well};
 use uuid::Uuid;
 
-use crate::{
-    chats::Chats,
-    emoji::{EmojiPicker, PickedEmoji},
-    pictures::for_screen,
-};
+use crate::{chats::Chats, pictures::for_screen};
 
 /// Half as high as the field with one line, so that its ends are round.
 const RADIUS: Pixels = px(25.);

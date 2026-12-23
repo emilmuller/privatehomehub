@@ -34,6 +34,7 @@ impl Source {
 }
 
 /// What to know about a file before it is sent.
+#[derive(Clone)]
 pub struct Prepared {
     pub media: String,
     pub size: u64,

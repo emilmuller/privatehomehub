@@ -7,7 +7,7 @@
 //! - A [`Thing`] is what a window or a tab shows, such as a section, a chat or a photo. [`show`] opens it, or finds the
 //!   window that has it already. [`now_showing`] says that a page shows something else now.
 //! - [`keep`] holds on to something for as long as somebody is signed in, and [`keep_in`] for as long as its tab is open.
-//! - [`can_undo`] says what somebody did and lets them take it back.
+//! - [`can_undo`] lets people take back what they did, and [`gone`] also says so.
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
@@ -16,6 +16,7 @@
 //!   there.
 //! - [`nudge`] gets somebody's attention, also when they are busy with something else.
 //! - [`open`] shows a file in the program somebody likes to use for it.
+//! - [`PlaceSearch`] is a field for a place on the map.
 //! - [`words`] says things the way the whole app says them.
 
 mod dragged;
@@ -27,6 +28,7 @@ mod news;
 mod nudge;
 mod online;
 pub mod open;
+mod place_search;
 mod section;
 mod taskbar;
 mod undo;
@@ -39,14 +41,15 @@ pub use facts::{HomeLocation, HomePeople, HomeWeather};
 pub use kept::{keep, keep_in, let_go};
 pub use loaded::Loaded;
 pub use news::{HubIs, on_any_change, on_change};
-pub use nudge::{Nudge, nudge, nudges, take_back};
+pub use nudge::{About, Nudge, nudge, nudges, take_back, tell_about, tells_about};
 pub use online::{Online, follow, online};
+pub use place_search::{PlacePicked, PlaceSearch};
 pub use section::{
     Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
     set_badge,
 };
 pub use taskbar::OPEN;
-pub use undo::{can_undo, is_anything_done, undo};
+pub use undo::{can_undo, gone, is_anything_done, undo};
 pub use windows::{
     APP_ID, Sign, Thing, Things, bring_back, can_bring_back, close_own_windows, close_tab, follow_window,
     forget_window_set, frame, gather, is_on_top, new_tab, next_tab, now_showing, on_windows_change, open_tab,
@@ -98,6 +101,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(HomeWeather::default());
     cx.set_global(HomePeople::default());
     news::init(cx);
+    nudge::init(cx);
     windows::init(cx);
     dragged::clean();
     faces::init(cx);

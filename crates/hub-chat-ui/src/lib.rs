@@ -20,6 +20,7 @@ pub mod offers;
 mod page;
 mod setup;
 pub mod talk;
+mod timeline;
 mod transcript;
 
 use gpui_kit::App;

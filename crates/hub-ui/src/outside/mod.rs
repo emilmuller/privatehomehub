@@ -1,5 +1,6 @@
 mod climate;
 mod frost;
+mod horizon;
 mod plants;
 mod scene;
 mod sky;
@@ -13,6 +14,7 @@ use gpui_kit::{
     Window, WindowId, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
 };
 
+pub use horizon::horizon;
 pub use scene::Frame;
 pub use sky::{Place, Sky};
 pub use weather::Weather;
@@ -166,10 +168,12 @@ impl Backdrop {
                         }
                     };
                     let frost = frost(&picture, Lie { width, height, end });
-                    Ok((picture, frost))
+                    let melted = horizon::melt(&picture);
+                    Ok((picture, frost, melted))
                 });
                 let shown = match painted.await {
-                    Ok((picture, Frost { picture: glazed, brightness })) => this.update(cx, |this, cx| {
+                    Ok((picture, Frost { picture: glazed, brightness }, melted)) => this.update(cx, |this, cx| {
+                        horizon::set(melted, cx);
                         this.brightness = brightness;
                         if is_view && let Some(old) = this.view.replace(picture) {
                             cx.drop_image(old, None);

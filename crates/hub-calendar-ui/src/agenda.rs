@@ -145,7 +145,15 @@ fn row(
         .hover(|this| this.bg(c.subtle_hover))
         .child(div().flex_none().w(px(4.)).h(px(22.)).rounded_full().bg(tint.solid))
         .child(div().flex_none().w(px(116.)).text_caption(&style).child(when))
-        .child(div().min_w_0().truncate().text_body(&style).child(occurrence.title.clone()))
+        .child(
+            div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(8.))
+                .children(page.icon(occurrence, 20.))
+                .child(div().min_w_0().truncate().text_body(&style).child(occurrence.title.clone())),
+        )
         .when(!occurrence.location.is_empty(), |this| {
             this.child(
                 div()
