@@ -107,7 +107,8 @@ pub trait Doorkeeper: Send + Sync + 'static {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum News {
-    /// There is a connection to this home now. It may have missed what happened before.
+    /// There is a new connection to this home, maybe next to another one. Either side may have missed what happened
+    /// before.
     Came(HubKey),
     Went(HubKey),
     /// This home does not know us any more. It is not called again.
@@ -384,9 +385,8 @@ impl Bridge {
             tokio::spawn(self.clone().hang_up_older(hub));
         }
         tokio::spawn(self.clone().work(hub, connection));
-        if is_first {
-            _ = self.0.news.send(News::Came(hub));
-        }
+        // Also if there is another one. It may be dead already, and nobody here has noticed.
+        _ = self.0.news.send(News::Came(hub));
     }
 
     async fn hang_up_older(self, hub: HubKey) {

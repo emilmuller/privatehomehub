@@ -270,9 +270,6 @@ impl Messages {
 
     /// Asks another home which calls go on there.
     pub(crate) async fn learn_calls(&self, home: Uuid) -> Result<()> {
-        // One after the other, so that an old answer does not replace a new one.
-        let turn = lock(&self.0.between.turns).entry(home).or_default().clone();
-        let _turn = turn.lock().await;
         let calls: Vec<GoingCall> = self.0.homes.get(home, "/chats/calls").await?;
         for call in &calls {
             if matches!(self.keeper(call.chat).await, Err(MessagesError::NotFound)) {
