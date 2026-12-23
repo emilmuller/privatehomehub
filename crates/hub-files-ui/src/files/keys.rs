@@ -6,6 +6,7 @@ use std::{
 };
 
 use gpui_kit::{Action, App, Context, KeyBinding, KeyBindingContextPredicate, KeyDownEvent, Window, actions};
+use hub_ui::give_up_lasso;
 
 use super::{Explorer, deeds::Deed, places::Where};
 
@@ -126,7 +127,7 @@ impl Explorer {
         .max(1.) as isize;
         let columns = self.columns as isize;
         match event.keystroke.key.as_str() {
-            "escape" if self.frame.is_some() => self.frame = None,
+            "escape" if give_up_lasso(self, cx) => {}
             "escape" if self.hold_nothing(cx) => {}
             "escape" if !self.chosen.is_empty() => self.chosen.clear(),
             "enter" if keys.alt => self.act(Deed::About, &self.all_chosen(), window, cx),

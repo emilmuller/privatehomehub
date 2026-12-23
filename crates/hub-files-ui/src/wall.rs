@@ -103,6 +103,16 @@ impl Wall {
         &self.strips[first.min(last)..last]
     }
 
+    /// The photos that an area touches, from its upper left to its lower right corner.
+    pub fn touched(&self, (left, top): (f32, f32), (right, bottom): (f32, f32)) -> impl Iterator<Item = usize> {
+        let strips = self.between(top, bottom).iter().filter(move |strip| strip.top + strip.height - GAP >= top);
+        let cells = strips.flat_map(|strip| match &strip.what {
+            What::Photos(cells) => cells.as_slice(),
+            What::Month(..) => &[],
+        });
+        cells.filter(move |cell| cell.left <= right && cell.left + cell.width >= left).map(|cell| cell.index)
+    }
+
     /// Where a photo is: left, top, width and height.
     pub fn find(&self, index: usize) -> Option<(f32, f32, f32, f32)> {
         self.strips.iter().find_map(|strip| {
@@ -169,6 +179,11 @@ mod tests {
         assert_eq!(seen, (0..photos.len()).collect::<Vec<_>>());
         let (left, top, width, height) = wall.find(4).unwrap();
         assert!((width / height - 1.5).abs() < 0.01 && left >= 0.0 && top >= 0.0);
+        // A frame within one photo, one over everything, and one in the gap after a photo.
+        let touched = |a, b| wall.touched(a, b).collect::<Vec<_>>();
+        assert_eq!(touched((left + 1.0, top + 1.0), (left + 2.0, top + 2.0)), [4]);
+        assert_eq!(touched((-50.0, -50.0), (2000.0, 9000.0)), seen);
+        assert!(touched((0.0, top + height + 1.0), (1000.0, top + height + 2.0)).is_empty());
     }
 
     #[test]

@@ -22,6 +22,7 @@ mod focus;
 mod frame;
 mod glass;
 mod icon;
+mod lasso;
 mod light;
 pub mod motion;
 mod name;
@@ -54,6 +55,7 @@ pub use frame::{
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, paper, well};
 pub use icon::{Assets, Icon, logo};
+pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
 pub use on_photo::{OnPhoto, on_photo};

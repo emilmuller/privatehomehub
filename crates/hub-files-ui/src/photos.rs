@@ -20,8 +20,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Edge, Field, Icon, Kind, Notice, Picked, StyledText, Tone, Toolbar, open_menu,
-    page_width, progress_ring, screen, side, side_item, side_title, side_width, switch,
+    ActiveStyle, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked, StyledText, Tone, Toolbar,
+    begin_lasso, give_up_lasso, lasso, on_scrolled, open_menu, page_width, progress_ring, screen, side, side_item,
+    side_title, side_width, switch,
 };
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -100,6 +101,7 @@ pub struct Photos {
     scroll: ScrollHandle,
     dragging_rail: bool,
     chosen: Chosen,
+    lasso: Option<Lasso<Uuid>>,
     /// Guesses that somebody has just said something about.
     answered: HashSet<Uuid>,
     viewer: Option<Entity<Viewer>>,
@@ -141,6 +143,7 @@ impl Photos {
             scroll: ScrollHandle::new(),
             dragging_rail: false,
             chosen: Chosen::default(),
+            lasso: None,
             answered: HashSet::new(),
             viewer: None,
             search,
@@ -413,6 +416,7 @@ impl Photos {
         }
         let keys = &event.keystroke;
         match keys.key.as_str() {
+            "escape" if give_up_lasso(self, cx) => {}
             "escape" if !self.chosen.is_empty() => self.chosen.clear(),
             "escape" if self.showing != Showing::Timeline => self.go(self.back(), window, cx),
             "a" if keys.modifiers.secondary(cx) && self.is_wall() => {
@@ -425,6 +429,18 @@ impl Photos {
         }
         cx.stop_propagation();
         cx.notify();
+    }
+
+    /// Between the photos, next to a month or below the last one, somebody can begin to draw a frame around many.
+    /// With Shift, anywhere.
+    fn press_on_nothing(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let at = on_scrolled(&self.scroll, event.position);
+        let on_wall = self.is_wall() && self.shown.is_some() && at.y.as_f32() > self.lead();
+        let spot = Bounds::new(at, size(px(0.), px(0.)));
+        if on_wall && (event.modifiers.shift || self.within(spot, window, cx).is_empty()) {
+            let chosen: Vec<Uuid> = self.chosen.iter().copied().collect();
+            begin_lasso(self, &self.scroll.clone(), chosen, event, cx);
+        }
     }
 
     fn back(&self) -> Showing {
@@ -815,7 +831,10 @@ impl Photos {
                         });
                         let tile = tile(photo, place, being, &self.pictures, on_click, window, cx)
                             .on_mouse_down(MouseButton::Right, on_menu)
-                            .on_drag(self.dragged(id, &all_chosen), |files, _, _, cx| cx.new(|_| files.clone()));
+                            // With Shift, a frame begins on a photo too: there is little room between them.
+                            .when(!window.modifiers().shift, |tile| {
+                                tile.on_drag(self.dragged(id, &all_chosen), |files, _, _, cx| cx.new(|_| files.clone()))
+                            });
                         elements.push(tile.into_any_element());
                     }
                 }
@@ -962,7 +981,9 @@ impl Photos {
                 trash.into_any_element(),
             ]
         };
-        bar(self.chosen.len(), actions, none, window, cx)
+        // While a frame is drawn, it would be in the way.
+        let count = if self.lasso.is_some() { 0 } else { self.chosen.len() };
+        bar(count, actions, none, window, cx)
     }
 
     fn nothing(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1313,6 +1334,25 @@ fn photos(count: u64) -> SharedString {
     if count == 1 { "1 photo".into() } else { format!("{count} photos").into() }
 }
 
+impl Lassoed for Photos {
+    type Id = Uuid;
+
+    fn lasso(&mut self) -> &mut Option<Lasso<Uuid>> {
+        &mut self.lasso
+    }
+
+    fn within(&self, area: Bounds<Pixels>, _: &Window, _: &Context<Self>) -> Vec<Uuid> {
+        let Some(shown) = &self.shown else { return Vec::new() };
+        let (left, right) = (area.left().as_f32() - EDGE, area.right().as_f32() - EDGE);
+        let (top, bottom) = (area.top().as_f32() - self.lead(), area.bottom().as_f32() - self.lead());
+        self.layout.touched((left, top), (right, bottom)).filter_map(|index| Some(shown.get(index)?.id)).collect()
+    }
+
+    fn choose(&mut self, ids: HashSet<Uuid>, _: &mut Context<Self>) {
+        self.chosen.choose_all(ids);
+    }
+}
+
 impl Render for Photos {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The first time round the page has not been measured yet.
@@ -1333,6 +1373,7 @@ impl Render for Photos {
             .flex_col()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
+            .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
             .on_mouse_move(cx.listener(|this, event: &gpui_kit::MouseMoveEvent, _, cx| {
                 if this.dragging_rail {
                     if event.pressed_button != Some(MouseButton::Left) {
@@ -1373,8 +1414,10 @@ impl Render for Photos {
                                     cx.stop_propagation();
                                 }
                             }))
+                            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_on_nothing))
                             .child(div().opacity(arrived).mt(px(14. * (1. - arrived))).child(content)),
                     )
+                    .children(lasso(self.lasso.as_ref(), cx))
                     .children(self.rail(cx)),
             )
             .children(self.actions(window, cx));
