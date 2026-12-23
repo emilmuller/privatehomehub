@@ -90,7 +90,8 @@ flowchart LR
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
 | `hub-messages-ui` | The screens for chats between people. `rows` works out what stands where and draws nothing. |
-| `hub-screens-ui` | Draws the screens that the AI builds |
+| `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos and files come from the crates they belong to. |
+| `hub-screens-ui` | The pages of the screens that the AI builds |
 | `hub-apps-ui` | The screen for connected apps |
 | `hub-desktop` | The desktop app |
 
@@ -294,8 +295,9 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 - If somebody at home is not in the chat, writing to `home` needs a yes from the chat, which a model recognises and code enforces.
 - With a guest from another home in the chat, “home” leads to the chat's own database. There is no connection to the family's data that anything could talk the AI into using.
 
-**Screens it builds** (`hub-screens`). Asked for a shopping list, the AI makes a table and writes a small program, and everybody has a new place in their app. The program runs on the hub, in QuickJS, with SQL and nothing else. It returns what is to be seen as `Part`s, such as a list, a board or a chart, and every app draws those with its own controls (`hub-screens-ui`). So nothing has to be updated, it looks like the rest of the app, and it works on every platform there will ever be.
+**Screens it builds** (`hub-screens`). Asked for a packing list, the AI makes a table and writes a small program, and everybody has a new place in their app. The program runs on the hub, in QuickJS, with SQL and nothing else. It returns what is to be seen as `Part`s, such as a list, a board or a chart, and every app draws those with its own controls (`hub-elements-ui`). So nothing has to be updated, it looks like the rest of the app, and it works on every platform there will ever be.
 
+- The same goes for answers (`show`): instead of a Markdown table, the AI puts a small program into the conversation. It runs again whenever somebody looks, so what it takes from the database stays true, and ticking something changes the real thing.
 - A screen is a row in the database whose data it shows. One in `home` belongs to everybody and reaches nothing private. One in a private database can read `home` and change nothing there.
 - Looking runs in a read-only transaction. What a press does is a single one, so it happens completely or not at all.
 - Everything that changes anywhere makes open screens look again. The AI does nothing for that.

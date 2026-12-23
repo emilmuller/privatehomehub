@@ -53,7 +53,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
         );
     }
     let add = Button::icon_only("add-calendar", Icon::Add, "Add a calendar")
-        .on_click(cx.listener(|this, _, window, cx| CalendarEditor::open(None, this.known(cx), window, cx)));
+        .on_click(cx.listener(|this, _, window, cx| CalendarEditor::open(None, this.known(), window, cx)));
     let content = div()
         .size_full()
         .flex()
@@ -227,7 +227,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
             Button::icon_only(SharedString::from(format!("edit-{id}")), Icon::More, "Change this calendar").on_click(
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    CalendarEditor::open(Some(edited.clone()), this.known(cx), window, cx);
+                    CalendarEditor::open(Some(edited.clone()), this.known(), window, cx);
                 }),
             ),
         ))

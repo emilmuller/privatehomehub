@@ -542,7 +542,8 @@ fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     })
 }
 
-fn open_from_anywhere(file: &File, cx: &mut App) {
+/// Opens a file from anywhere in the app.
+pub fn open_from_anywhere(file: &File, cx: &mut App) {
     if file.kind == FileKind::Photo && file.has_preview {
         return crate::viewer::reopen(&file.id.to_string(), cx);
     }
@@ -562,7 +563,7 @@ fn open_from_anywhere(file: &File, cx: &mut App) {
     show_and(around, Some(Box::new(open)), cx);
 }
 
-fn icon_of(file: &File) -> Icon {
+pub fn icon_of(file: &File) -> Icon {
     match file.kind {
         FileKind::Folder => Icon::Folder,
         FileKind::Photo => Icon::Photos,

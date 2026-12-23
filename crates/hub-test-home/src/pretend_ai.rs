@@ -1,4 +1,4 @@
-//! A model that only pretends. It lets the AI of the test home do real things, such as making a list of chores, without
+//! A model that only pretends. It lets the AI of the test home do real things, such as making a packing list, without
 //! an account anywhere. What it says is written down here and depends on words in the question.
 
 use std::{convert::Infallible, time::Duration};
@@ -80,7 +80,7 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
     for question in [
         "What can you do for us?",
         "Can you keep an eye on a few things for me?",
-        "Make a list of the chores for the family",
+        "Make a packing list for the cabin",
         "How much electricity do we use?",
         "When is Leo's dentist appointment?",
         "What should we do this weekend?",
@@ -147,7 +147,7 @@ fn decide(messages: &[Value]) -> Say {
     // The hub shows a chat as lines that begin with the time, and the last one is what is new.
     let last = question.lines().rfind(|line| line.starts_with('[')).unwrap_or_default();
     if is_told("Decide whether the AI should say something now") {
-        let is_for_me = ["dentist", "chores", "remind"].iter().any(|word| last.contains(word));
+        let is_for_me = ["dentist", "packing list", "remind"].iter().any(|word| last.contains(word));
         return Say { text: if is_for_me { "speak" } else { "quiet" }, ..Say::default() };
     }
     if is_told("Here you are a member of a chat") {
@@ -158,7 +158,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("can you do") => "What the AI can do",
             () if about("this weekend") => "Ideas for the weekend",
             () if about("birthday") => "Planning a birthday",
-            () if about("chores") => "A list of the chores",
+            () if about("packing") => "Packing for the cabin",
             () if about("electricity") => "Our electricity",
             () if about("photos") => "Photos of us",
             () if about("dentist") => "Leo's dentist appointment",
@@ -168,8 +168,8 @@ fn decide(messages: &[Value]) -> Say {
         };
         return Say { text, ..Say::default() };
     }
-    if about("chores") {
-        return chores().turn(turn);
+    if about("packing") {
+        return packing().turn(turn);
     }
     if about("electricity") {
         return piece("Numbers over time. A chart says it best.", ELECTRICITY, "Electricity", ELECTRICITY_CODE);
@@ -216,11 +216,11 @@ fn in_a_chat(last: &str, turn: usize) -> Say {
         _ if about("dentist") => {
             Say { text: "Leo is at the dentist on **Wednesday** from 14:15 to 15:00.", ..Say::default() }
         }
-        _ if about("chores") => chores().turn(turn),
+        _ if about("packing list") => packing().turn(turn),
         _ if about("remind") => Say { text: "I will. You'll hear from me here.", ..Say::default() },
         _ => Say {
             text: "I'm only pretending to be an AI here. Ask me when Leo's dentist appointment is, or to make a \
-                   list of chores.",
+                   packing list.",
             ..Say::default()
         },
     }
@@ -260,24 +260,24 @@ impl Build {
     }
 }
 
-fn chores() -> Build {
+fn packing() -> Build {
     Build {
         thinking: "They want a list everybody at home can use. There is no such table yet, so I make one, and a \
                    screen, so that they can tick things off.",
         first: "There is no list for that yet, so I'll build one.",
         tables: &[
-            "create table if not exists chores (id uuid primary key default uuidv7(), name text not null, who uuid references people on delete set null, due date, done boolean not null default false)",
-            "comment on table chores is 'What has to be done at home, and who does it.'",
-            "insert into chores (name, who, due, done) select v.name, (select id from entities e where e.kind = 'person' and e.name like v.who || '%' limit 1), current_date + v.days, v.done from (values ('Wrap the presents', 'Alice', 1, false), ('Take out the bins', 'Leo', 0, false), ('Water the plants', 'Emma', 3, false), ('Fix the hall lamp', 'Bob', 2, false), ('Clean the oven', 'Bob', 0, true)) as v (name, who, days, done)",
+            "create table if not exists packing (id uuid primary key default uuidv7(), name text not null, packed boolean not null default false)",
+            "comment on table packing is 'What the family takes along to the cabin.'",
+            "insert into packing (name, packed) values ('Sleeping bags', false), ('Head torches', false), ('Firewood', true), ('The good cocoa', false), ('Skis for Leo', true)",
         ],
         screen: json!({
-            "name": "Chores", "place": "home", "icon": "chores", "why": "A list of what has to be done",
-            "about": "What has to be done at home",
-            "code": include_str!("screens/chores.js"),
-            "trials": [{ "action": "add", "input": { "name": "Sweep the stairs" } }]
+            "name": "Cabin", "place": "home", "icon": "backpack", "why": "A packing list for the cabin",
+            "about": "What we take along to the cabin",
+            "code": include_str!("screens/packing.js"),
+            "trials": [{ "action": "add", "input": { "name": "Matches" } }]
         }),
-        last: "Your family has a list of **chores** now. Everybody at home sees it in their app, and what one of you \
-               ticks off is done for all of you.",
+        last: "There is a **packing list** for the cabin now. Everybody at home sees it in their app, and what one of \
+               you ticks off is packed for all of you.",
     }
 }
 
@@ -458,7 +458,7 @@ fn secret(turn: usize) -> Say {
 const HELLO: &str = "Hello! I'm only **pretending** to be an AI, so that you can try out the app without an account \
     anywhere. Everything around me is real, though: when I make something, it really appears in your hub.\n\n\
     Try one of these:\n\n\
-    - *Make a list of the chores for the family*, to see me build something\n\
+    - *Make a packing list for the cabin*, to see me build something\n\
     - *How much electricity do we use?*, for a chart\n\
     - *When is Leo's dentist appointment?*, for an event you can change right here\n\
     - *What should we do this weekend?*, for a plan with choices\n\

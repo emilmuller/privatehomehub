@@ -1,7 +1,8 @@
 function view() {
     const all = sql`
-        select c.id, c.name, c.due, c.who, c.done, e.name as person from chores c
-        left join entities e on e.id = c.who order by c.due nulls last, c.name`;
+        select c.id, t.name, c.due, c.who, c.done_at is not null as done, p.name as person from chores c
+        join entities t using (id) left join entities p on p.id = c.who
+        where c.done_at is null or c.done_at > now() - interval '7 days' order by c.due nulls last, t.name limit 200`;
     const people = sql`select e.id, e.name from people join entities e using (id) order by e.name`;
     const fields = c => [
         field("name", "What", { value: c.name }),
@@ -22,12 +23,15 @@ function view() {
     ];
 }
 const actions = {
-    add({ name }) { sql`insert into chores (name) values (${name})`; },
-    change({ id, name, who, due }) { sql`update chores set name = ${name}, who = ${who}::uuid, due = ${due}::date where id = ${id}`; },
-    tick({ id, done }) { sql`update chores set done = ${done} where id = ${id}`; },
-    remove({ id }) { sql`delete from chores where id = ${id}`; return "Deleted"; },
+    add({ name }) { sql`with chore as (insert into entities (kind, name) values ('chore', ${name}) returning id) insert into chores (id) select id from chore`; },
+    change({ id, name, who, due }) {
+        sql`update entities set name = ${name} where id = ${id}`;
+        sql`update chores set who = ${who || null}::uuid, due = ${due || null}::date where id = ${id}`;
+    },
+    tick({ id, done }) { sql`update chores set done_at = case when ${done} then now() end where id = ${id}`; },
+    remove({ id }) { sql`delete from entities where id = ${id}`; return "Deleted"; },
 };
 function glance() {
-    const [{ n }] = sql`select count(*)::int as n from chores where not done`;
+    const [{ n }] = sql`select count(*)::int as n from chores where done_at is null`;
     return n ? { big: `${n} to do`, small: "Chores" } : null;
 }

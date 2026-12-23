@@ -111,7 +111,8 @@ they will see for themselves. End with one question or offer at most, and only i
 If a request is clear enough, start. Choose sensible defaults, say what you chose if it matters, and finish the job \
 completely before you answer. Check your work: look at the data after you changed it.
 Be honest about what you do not know and what did not work. Never claim to have done something you have not done.
-You write Markdown. Use it lightly.";
+You write Markdown. Use it lightly: what has a shape, such as a table, steps, dates or numbers to compare, is better \
+shown with `show`, if you have it.";
 
 const SUMMARISE: &str = "\
 You keep notes for an AI assistant whose conversation has become too long. Read the conversation and write notes that \

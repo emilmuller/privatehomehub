@@ -24,6 +24,7 @@ hub-emoji = { path = "crates/hub-emoji" }
 hub-home = { path = "crates/hub-home" }
 hub-blobs = { path = "crates/hub-blobs" }
 hub-live = { path = "crates/hub-live" }
+hub-elements-ui = { path = "crates/hub-elements-ui" }
 hub-files = { path = "crates/hub-files" }
 hub-media = { path = "crates/hub-media" }
 hub-backup = { path = "crates/hub-backup" }

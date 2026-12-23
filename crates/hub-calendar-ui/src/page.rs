@@ -2,13 +2,14 @@ use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
     rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, Point, ScrollHandle,
-    SharedString, Task, WeakEntity, Window, actions, canvas, div, px,
+    SharedString, Task, Window, actions, canvas, div, px,
 };
 use hub_app::{Account, Hit, can_undo, failure, go_to_and, keep_in, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
@@ -69,9 +70,8 @@ impl Global for Kept {}
 /// What dialogs take along from the page, because they outlive the moment they were opened in.
 #[derive(Clone)]
 pub struct Known {
-    pub page: WeakEntity<CalendarPage>,
-    pub calendars: Rc<Vec<Calendar>>,
-    pub people: Rc<Vec<Person>>,
+    pub calendars: Arc<Vec<Calendar>>,
+    pub people: Arc<Vec<Person>>,
     pub today: Date,
     pub zone: TimeZone,
 }
@@ -79,6 +79,16 @@ pub struct Known {
 impl Known {
     pub fn person(&self, person: Uuid) -> Option<Person> {
         self.people.iter().find(|known| known.id == person).cloned()
+    }
+
+    pub fn calendar(&self, id: Uuid) -> Option<&Calendar> {
+        self.calendars.iter().find(|calendar| calendar.id == id)
+    }
+
+    /// Whether people can change what is in it.
+    pub fn is_editable(&self, occurrence: &Occurrence) -> bool {
+        occurrence.event.is_some()
+            && self.calendar(occurrence.calendar).is_some_and(|c| c.details.content == CalendarContent::Events)
     }
 }
 
@@ -90,9 +100,9 @@ pub struct CalendarPage {
     pub today: Date,
     pub now: DateTime,
     pub zone: TimeZone,
-    pub calendars: Rc<Vec<Calendar>>,
-    pub people: Rc<Vec<Person>>,
-    pub occurrences: Rc<Vec<Occurrence>>,
+    pub calendars: Arc<Vec<Calendar>>,
+    pub people: Arc<Vec<Person>>,
+    pub occurrences: Arc<Vec<Occurrence>>,
     /// Calendars somebody switched off.
     pub hidden: HashSet<Uuid>,
     /// Shows a single calendar, usually one that combines others.
@@ -131,6 +141,11 @@ enum Wanted {
     /// The one of this event on this day.
     Event(Uuid, Date),
     New,
+}
+
+/// Offers to take a change back that was just made.
+pub fn undoable(undo: Uuid, words: impl Into<SharedString>, cx: &mut App) {
+    can_undo(words, move |session| async move { session.undo_event_change(undo).await }, cx);
 }
 
 /// Shows an occurrence, from anywhere in the app.
@@ -210,9 +225,9 @@ impl CalendarPage {
             today: now.date(),
             now: now.datetime(),
             zone: now.time_zone().clone(),
-            calendars: Rc::default(),
-            people: Rc::default(),
-            occurrences: Rc::default(),
+            calendars: Arc::default(),
+            people: Arc::default(),
+            occurrences: Arc::default(),
             hidden: kept.hidden,
             only: kept.only,
             small: day.first_of_month(),
@@ -278,8 +293,8 @@ impl CalendarPage {
             this.update(cx, |this, cx| {
                 match answer {
                     Ok((calendars, people)) => {
-                        this.calendars = Rc::new(calendars);
-                        this.people = Rc::new(people.into_iter().map(|person| person.person).collect());
+                        this.calendars = Arc::new(calendars);
+                        this.people = Arc::new(people.into_iter().map(|person| person.person).collect());
                         if this.only.is_some_and(|only| this.calendar(only).is_none()) {
                             this.only = None;
                         }
@@ -317,7 +332,7 @@ impl CalendarPage {
                 this.loaded = true;
                 match answer {
                     Ok(agenda) => {
-                        this.occurrences = Rc::new(agenda.occurrences);
+                        this.occurrences = Arc::new(agenda.occurrences);
                         this.trouble = agenda.problems.first().map(|problem| {
                             let name = this.calendar(problem.calendar).map_or("A calendar", |c| &c.details.name);
                             format!("{name}: {}", problem.reason).into()
@@ -364,10 +379,8 @@ impl CalendarPage {
         Tints { calendars: self.calendars.iter().map(of).collect(), other: Tint::of("#7A8794", &style) }
     }
 
-    /// Whether people can change what is in it.
     pub fn is_editable(&self, occurrence: &Occurrence) -> bool {
-        occurrence.event.is_some()
-            && self.calendar(occurrence.calendar).is_some_and(|c| c.details.content == CalendarContent::Events)
+        self.known().is_editable(occurrence)
     }
 
     pub fn keep(&self, cx: &mut Context<Self>) {
@@ -452,11 +465,11 @@ impl CalendarPage {
     }
 
     fn edit_new(&mut self, details: EventDetails, window: &mut Window, cx: &mut Context<Self>) {
-        Editor::open(details, None, self.known(cx), window, cx);
+        Editor::open(details, None, self.known(), window, cx);
     }
 
     pub fn open(&mut self, occurrence: &Occurrence, window: &mut Window, cx: &mut Context<Self>) {
-        Details::open(occurrence.clone(), self.is_editable(occurrence), self.known(cx), window, cx);
+        Details::open(occurrence.clone(), self.is_editable(occurrence), self.known(), window, cx);
     }
 
     /// What can be done with an event without opening it.
@@ -472,7 +485,7 @@ impl CalendarPage {
                 0 => this.open(&occurrence, window, cx),
                 1 => this.open_day(this.zone.to_datetime(occurrence.starts_at).date(), cx),
                 _ if occurrence.original.is_some() => {
-                    Details::open_to_delete(occurrence.clone(), this.known(cx), window, cx);
+                    Details::open_to_delete(occurrence.clone(), this.known(), window, cx);
                 }
                 _ => this.delete(&occurrence, cx),
             });
@@ -511,7 +524,7 @@ impl CalendarPage {
             let answer = call.await;
             this.update(cx, |this, cx| {
                 match answer {
-                    Ok(()) => this.can_undo(undo, words, cx),
+                    Ok(()) => undoable(undo, words, cx),
                     Err(error) => this.not_moved = Some(failure(&error, cx)),
                 }
                 cx.notify();
@@ -531,7 +544,7 @@ impl CalendarPage {
             return;
         }
         if moved.original.is_some() {
-            details::ask_which_to_move(moved.clone(), when, self.known(cx), window, cx);
+            details::ask_which_to_move(moved.clone(), when, cx.weak_entity(), window, cx);
         } else {
             self.save_move(moved.clone(), when, Scope::All, cx);
         }
@@ -545,7 +558,7 @@ impl CalendarPage {
         if let Some(found) = occurrences.iter_mut().find(|o| o.event == moved.event && o.original == moved.original) {
             place(found, &when, &self.zone);
         }
-        self.occurrences = Rc::new(occurrences);
+        self.occurrences = Arc::new(occurrences);
         self.asked += 1;
 
         let undo = Uuid::now_v7();
@@ -561,7 +574,7 @@ impl CalendarPage {
             let answer = call.await;
             this.update(cx, |this, cx| {
                 match answer {
-                    Ok(_) => this.can_undo(undo, words, cx),
+                    Ok(_) => undoable(undo, words, cx),
                     Err(error) => {
                         this.not_moved = Some(failure(&error, cx));
                         // Back to where it was.
@@ -575,19 +588,13 @@ impl CalendarPage {
         cx.notify();
     }
 
-    /// Offers to take a change back that was just made.
-    pub fn can_undo(&mut self, undo: Uuid, words: impl Into<SharedString>, cx: &mut Context<Self>) {
-        can_undo(words, move |session| async move { session.undo_event_change(undo).await }, cx);
-    }
-
     pub fn focus_days(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
     }
 
     /// What dialogs need to know.
-    pub fn known(&self, cx: &mut Context<Self>) -> Known {
+    pub fn known(&self) -> Known {
         Known {
-            page: cx.weak_entity(),
             calendars: self.calendars.clone(),
             people: self.people.clone(),
             today: self.today,

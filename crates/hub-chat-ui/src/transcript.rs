@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -21,6 +22,7 @@ use hub_client::protocol::ai::{
     AiEvent, Answer, Call, Computer, Conversation, ConversationKind, ConversationState, WaitsFor,
 };
 use hub_client::protocol::ai::{Content, NewConversation, NewMessage};
+use hub_elements_ui::{Live, Program, Room};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, paper};
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -28,7 +30,7 @@ use uuid::Uuid;
 use crate::{
     look,
     motion::{FOLDING, appear, quick, smooth},
-    talk::{Built, Effect, Row, Said, Step, StepKind, StepState, Talk},
+    talk::{Built, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk},
 };
 
 /// As wide as lines can be and still be easy to read.
@@ -48,6 +50,8 @@ pub struct Transcript {
     born: HashMap<usize, Instant>,
     scroller: Entity<MessageScrollerState>,
     texts: HashMap<usize, Entity<TextViewState>>,
+    /// The pieces of answers that were in view, by the calls that made them.
+    pieces: HashMap<SharedString, Entity<Live>>,
     opened: HashSet<Fold>,
     /// The row that is opening or closing, and since when.
     folding: Option<(usize, Instant)>,
@@ -139,6 +143,7 @@ impl Transcript {
             born: HashMap::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
             texts: HashMap::new(),
+            pieces: HashMap::new(),
             opened: HashSet::new(),
             folding: None,
             copied: None,
@@ -383,10 +388,15 @@ impl Transcript {
         let content = match row {
             Row::Person(said) => self.person(index, said, cx),
             Row::Answer { number, text, is_writing } => {
-                let is_end = is_last || matches!(self.rows.get(index + 1), Some(Row::Person(_) | Row::Built(_)));
+                let is_end =
+                    is_last || matches!(self.rows.get(index + 1), Some(Row::Person(_) | Row::Built(_) | Row::Piece(_)));
                 self.answer_text(number, text, is_writing, is_end, cx)
             }
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),
+            Row::Piece(shown) => match self.piece(&shown, cx) {
+                Some(piece) => div().w_full().py(px(4.)).child(piece).into_any_element(),
+                None => div().into_any_element(),
+            },
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
             Row::Wait(call) => self.wait(call, cx),
             Row::Beginning => status("Thinking", cx).into_any_element(),
@@ -413,6 +423,40 @@ impl Transcript {
             })
             .child(content);
         line.child(appear(block, born, px(10.), window, cx)).into_any_element()
+    }
+
+    /// Something of an answer that people can use. It runs on the hub from when it comes into view for the first time.
+    fn piece(&mut self, shown: &Shown, cx: &mut Context<Self>) -> Option<Entity<Live>> {
+        if let Some(piece) = self.pieces.get(&shown.call) {
+            return Some(piece.clone());
+        }
+        let conversation = self.id?;
+        let call = shown.call.clone();
+        let this = cx.weak_entity();
+        let program = Program {
+            name: format!("What you showed as “{}”", shown.title).into(),
+            room: Room::Between,
+            is_live: shown.is_live,
+            touch: Rc::new(move |session, touch| {
+                let call = call.clone();
+                Box::pin(async move { session.ai().piece(conversation, &call, &touch).await })
+            }),
+            // The conversation simply goes on.
+            ask: Rc::new(move |words, cx| {
+                let _ = this.update(cx, |this, cx| this.send(vec![Content::Text { text: words }], cx));
+            }),
+        };
+        let piece = cx.new(|cx| Live::new(program, cx));
+        let call = shown.call.clone();
+        cx.observe(&piece, move |this, _, cx| {
+            let is_it = |row: &Row| matches!(row, Row::Piece(shown) if shown.call == call);
+            if let Some(row) = this.rows.iter().position(is_it) {
+                this.scroller.update(cx, |scroller, cx| scroller.remeasure_items(row..row + 1, cx));
+            }
+        })
+        .detach();
+        self.pieces.insert(shown.call.clone(), piece.clone());
+        Some(piece)
     }
 
     fn person(&mut self, index: usize, said: Said, cx: &mut Context<Self>) -> AnyElement {

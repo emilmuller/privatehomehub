@@ -4,8 +4,8 @@ A screen is a small JavaScript program that runs on the hub. All apps draw what 
 
 ```js
 function view(state) {
-    const open = sql`select c.id, c.name, e.name as who from chores c left join entities e on e.id = c.who where not done order by c.created_at`;
-    const done = sql`select id, name from chores where done order by done_at desc limit 20`;
+    const open = sql`select c.id, c.name, e.name as who from packing c left join entities e on e.id = c.who where not packed order by c.created_at`;
+    const done = sql`select id, name from packing where packed order by packed_at desc limit 20`;
     return [
         form([field("name", "", { placeholder: "Add something" })], "add", { button: "Add" }),
         open.length
@@ -14,22 +14,22 @@ function view(state) {
                 press: dialog([field("name", "Name", { value: i.name })], act("rename", { id: i.id }), { title: "Change" }),
                 buttons: [button("Remove", act("remove", { id: i.id }), { icon: "delete" })],
             })))
-            : empty("Nothing to do", { icon: "chores", text: "Add what has to be done, and everybody sees it." }),
-        done.length && list(done.map(i => ({ title: i.name, checked: true, check: act("tick", { id: i.id, done: false }) })), { title: "Done" }),
+            : empty("Nothing to pack", { icon: "backpack", text: "Add what you take along, and everybody sees it." }),
+        done.length && list(done.map(i => ({ title: i.name, checked: true, check: act("tick", { id: i.id, done: false }) })), { title: "Packed" }),
     ];
 }
 const actions = {
     add({ name }) {
-        if (sql`select 1 from chores where not done and lower(name) = lower(${name})`.length) throw new Error("That is on the list already");
-        sql`insert into chores (name) values (${name})`;
+        if (sql`select 1 from packing where not packed and lower(name) = lower(${name})`.length) throw new Error("That is on the list already");
+        sql`insert into packing (name) values (${name})`;
     },
-    rename({ id, name }) { sql`update chores set name = ${name} where id = ${id}`; },
-    tick({ id, done }) { sql`update chores set done = ${done}, done_at = case when ${done} then now() end where id = ${id}`; },
-    remove({ id }) { sql`delete from chores where id = ${id}`; return "Removed"; },
+    rename({ id, name }) { sql`update packing set name = ${name} where id = ${id}`; },
+    tick({ id, done }) { sql`update packing set packed = ${done}, packed_at = case when ${done} then now() end where id = ${id}`; },
+    remove({ id }) { sql`delete from packing where id = ${id}`; return "Removed"; },
 };
 function glance() {
-    const [{ n }] = sql`select count(*)::int as n from chores where not done`;
-    return n ? { big: `${n} to do`, small: "Chores" } : null;
+    const [{ n }] = sql`select count(*)::int as n from packing where not packed`;
+    return n ? { big: `${n} to pack`, small: "Packing list" } : null;
 }
 ```
 

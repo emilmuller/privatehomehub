@@ -5530,6 +5530,7 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-elements-ui",
  "hub-protocol",
  "hub-ui",
  "jiff 1.1.1",
@@ -5562,6 +5563,7 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-elements-ui",
  "hub-local",
  "hub-ui",
  "jiff 1.1.1",
@@ -5657,6 +5659,7 @@ dependencies = [
  "hub-calendar-ui",
  "hub-chat-ui",
  "hub-client",
+ "hub-elements-ui",
  "hub-files-ui",
  "hub-messages-ui",
  "hub-screens-ui",
@@ -5671,6 +5674,21 @@ dependencies = [
  "tray-icon",
  "uuid",
  "zxcvbn",
+]
+
+[[package]]
+name = "hub-elements-ui"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-ui",
+ "jiff 1.1.1",
+ "serde_json",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -5740,6 +5758,7 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-elements-ui",
  "hub-media",
  "hub-ui",
  "image",
@@ -5976,9 +5995,8 @@ dependencies = [
  "hub-app",
  "hub-chat-ui",
  "hub-client",
+ "hub-elements-ui",
  "hub-ui",
- "jiff 1.1.1",
- "serde_json",
  "uuid",
 ]
 
