@@ -34,7 +34,7 @@ pub use choose::{Choice, DateField, Picked, Segmented, date_state, flyout, menu,
 pub use dialog::{close_dialog, dialog_buttons, dialog_content, open_dialog};
 pub use field::Field;
 pub use glass::glass;
-pub use house::{Weather, Backdrop, Place, Sky};
+pub use house::{Backdrop, Place, Sky, Weather};
 pub use icon::{Assets, Icon, logo};
 pub use light::{Light, glow, shine};
 pub use page::{PAGE_WIDTH, page, row};

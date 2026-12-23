@@ -149,6 +149,8 @@ impl<P: Post> Messenger<P> {
         others: &[Uuid],
         with_ai: bool,
     ) -> Result<Uuid, Error> {
+        // The others should see it before anything is said in it.
+        lock(&self.0.news).chats = true;
         self.act(|core| core.start(kind, title, emoji, others, with_ai))
     }
 

@@ -23,6 +23,7 @@ use anyhow::Context;
 use clap::Parser;
 use futures::{FutureExt, StreamExt};
 use serde::Serialize;
+use tracing_subscriber::EnvFilter;
 
 use crate::{
     model::{ModelArgs, Price},
@@ -85,7 +86,8 @@ struct Outcome {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt().with_env_filter("error").init();
+    let log = EnvFilter::try_from_env("HOMEHUB_LOG").unwrap_or_else(|_| EnvFilter::new("error"));
+    tracing_subscriber::fmt().with_env_filter(log).with_writer(std::io::stderr).init();
     let args = Args::parse();
     let models = Arc::new(args.model.read()?);
     let everyday = tasks::ALL.iter().map(|task| (Place::Assistant, task));
