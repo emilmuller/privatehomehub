@@ -12,6 +12,7 @@ use gpui_kit::{
 use hub_ui::{
     ActiveStyle, Button, Icon, StyledText, glass,
     motion::{PAGE, settle},
+    remove_system_shadow,
 };
 
 type Then = Rc<dyn Fn(&mut App)>;
@@ -73,7 +74,10 @@ pub fn nudge(nudge: Nudge, cx: &mut App) {
     let id = nudge.id.clone();
     let options = options(free, cx);
     // Without the usual root, which would fill the corners around the glass.
-    let opening = cx.open_window(options, move |_, cx| cx.new(|cx| Card::new(nudge, cx)));
+    let opening = cx.open_window(options, move |window, cx| {
+        remove_system_shadow(window);
+        cx.new(|cx| Card::new(nudge, cx))
+    });
     let opening = cx.spawn(async move |cx| match opening.await {
         Ok(window) => cx.update(|cx| {
             if let Some(place) = &mut cx.default_global::<Shown>().places[free] {

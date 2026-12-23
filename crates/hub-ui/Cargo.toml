@@ -15,6 +15,7 @@ sys-locale.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+raw-window-handle.workspace = true
 windows.workspace = true
 
 [lints]
