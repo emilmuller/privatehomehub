@@ -72,6 +72,7 @@ hub-browser.workspace = true
 hub-client.workspace = true
 hub-import.workspace = true
 hub-local.workspace = true
+hub-sync = { workspace = true, features = ["pretend"] }
 image.workspace = true
 reqwest = { workspace = true, features = ["form"] }
 tempfile.workspace = true
