@@ -36,12 +36,13 @@ pub(crate) fn take_to_come() -> Pixels {
 /// Lays its children out below each other. Without any it has no height, so something that comes and goes has one of
 /// these around it that stays: `smooth("trouble").children(self.trouble.map(...))`.
 pub fn smooth(id: impl Into<ElementId>) -> Smooth {
-    Smooth { id: id.into(), gap: px(0.), children: Vec::new() }
+    Smooth { id: id.into(), gap: px(0.), is_folded: false, children: Vec::new() }
 }
 
 pub struct Smooth {
     id: ElementId,
     gap: Pixels,
+    is_folded: bool,
     children: Vec<AnyElement>,
 }
 
@@ -49,6 +50,13 @@ impl Smooth {
     /// For a parent that has a gap between its children, which would show around nothing.
     pub fn in_gap(mut self, gap: Pixels) -> Self {
         self.gap = gap;
+        self
+    }
+
+    /// Closes over its children while this is true. They stay in view until they are covered, and are gone after that,
+    /// so give it the same ones whether it is open or not.
+    pub fn folded(mut self, is_folded: bool) -> Self {
+        self.is_folded = is_folded;
         self
     }
 }
@@ -118,11 +126,6 @@ impl Element for Smooth {
         cx: &mut App,
     ) -> (LayoutId, Laid) {
         let before = MOVING.get();
-        let is_empty = self.children.is_empty();
-        let mut inside =
-            div().flex().flex_col().flex_none().w_full().children(self.children.drain(..)).into_any_element();
-        let place = inside.request_layout(window, cx);
-        let moves_inside = MOVING.get() > before;
         let glide = id.and_then(|id| {
             window.with_element_state(id, |glide: Option<Option<Glide>>, _| {
                 let glide = glide.flatten();
@@ -131,6 +134,14 @@ impl Element for Smooth {
         });
         let glide = glide.filter(|glide| glide.window == window.viewport_size().width && !cx.reduce_motion());
         let moving = glide.is_some_and(|glide| !glide.is_there());
+        if self.is_folded && !moving && glide.is_none_or(|glide| glide.to == px(0.)) {
+            self.children.clear();
+        }
+        let is_empty = self.children.is_empty();
+        let mut inside =
+            div().flex().flex_col().flex_none().w_full().children(self.children.drain(..)).into_any_element();
+        let place = inside.request_layout(window, cx);
+        let moves_inside = MOVING.get() > before;
         // Something inside that glides takes this one along.
         let held = glide.filter(|_| moving || !moves_inside).map(|glide| glide.now());
         if moving {
@@ -164,7 +175,7 @@ impl Element for Smooth {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let wanted = window.layout_bounds(laid.place).size.height;
+        let wanted = if self.is_folded { px(0.) } else { window.layout_bounds(laid.place).size.height };
         let size = window.viewport_size().width;
         if let Some(id) = id {
             let starts = window.with_element_state(id, |glide: Option<Option<Glide>>, _| {

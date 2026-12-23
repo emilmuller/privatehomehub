@@ -120,8 +120,8 @@ pub fn numbers(their_name: &str, theirs: &str, ours: &str, cx: &App) -> impl Int
         .flex_wrap()
         .rounded(style.metrics.control_radius + px(2.))
         .bg(style.colors.subtle_hover)
-        .child(number(format!("Number of {their_name}"), theirs))
-        .child(number("Number of your home".into(), ours))
+        .child(number(their_name.to_owned(), theirs))
+        .child(number("Your home".into(), ours))
 }
 
 pub const COMPARE: &str = "Call them and compare. They see the same two numbers in their app.";

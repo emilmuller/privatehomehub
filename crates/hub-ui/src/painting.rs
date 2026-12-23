@@ -109,12 +109,16 @@ impl Render for Painting {
         // Only the layout knows how large it is.
         let this = cx.entity().downgrade();
         let measure = canvas(
-            move |bounds: Bounds<Pixels>, _, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| {
-                    if this.size != bounds.size {
+            move |bounds: Bounds<Pixels>, window, cx: &mut App| {
+                if this.read_with(cx, |this, _| this.size == bounds.size).unwrap_or(true) {
+                    return;
+                }
+                // Whatever is said in the middle of drawing is not heard.
+                window.defer(cx, move |_, cx| {
+                    let _ = this.update(cx, |this, cx| {
                         this.size = bounds.size;
                         cx.notify();
-                    }
+                    });
                 });
             },
             |_, (), _, _| (),

@@ -11,19 +11,23 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Kind, Notice, Painting, StyledText, Tone, Toolbar, paper, row, screen, smooth,
+    ActiveStyle, Button, Card, Icon, Kind, Notice, Painting, Sky, StyledText, Tone, Toolbar, home_place, page_width,
+    paper, row, screen, smooth,
 };
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
     TOPICS, accept, invite,
     look::index_of,
     one,
-    village::{self, HALF, HEIGHT, House, Light, SPOTS, ground},
+    village::{self, HALF, HEIGHT, House, Light, Moon, SPOTS, ground},
 };
 
 /// As wide as the page gets. The village needs more room than lines to read.
 const WIDTH: f32 = 960.;
+/// Tools need less room than their names.
+const ROOM_FOR_WORDS: f32 = 560.;
 
 pub struct HomesPage {
     pub homes: Loaded<Homes>,
@@ -32,7 +36,7 @@ pub struct HomesPage {
     pub trouble: Option<SharedString>,
     village: Entity<Painting>,
     /// What the village shows.
-    painted: Option<Vec<House>>,
+    painted: Option<(Vec<House>, Moon)>,
 }
 
 impl HomesPage {
@@ -104,10 +108,13 @@ impl HomesPage {
         if houses.is_empty() {
             houses = vec![House { seed: 0, light: Light::Dreamt }; 2];
         }
-        if self.painted.as_ref() != Some(&houses) {
-            self.painted = Some(houses.clone());
+        let sky = Sky::at(&ZonedDateTime::now(), home_place(cx));
+        // Nobody sees less than a hundredth of a month.
+        let moon = Moon { phase: (sky.moon_phase as f32 * 100.).round() / 100., is_turned: sky.leftward };
+        if self.painted.as_ref().is_none_or(|(before, above)| (before, above) != (&houses, &moon)) {
+            self.painted = Some((houses.clone(), moon));
             self.village.update(cx, |village, cx| {
-                village.show(move |width, height| village::paint(&houses, width, height), cx);
+                village.show(move |width, height| village::paint(&houses, moon, width, height), cx);
             });
         }
     }
@@ -283,7 +290,7 @@ fn name(x: f32, width: f32, name: SharedString, state: &'static str, cx: &App) -
     let style = cx.style();
     div()
         .absolute()
-        .left(px(width / 2. + x - HALF))
+        .left(px(village::middle(width) + x - HALF))
         .top(px(ground(x) - 70.))
         .w(px(HALF * 2.))
         .pt(px(84.))
@@ -328,16 +335,19 @@ fn way(icon: Icon, title: &'static str, text: &'static str, cx: &App) -> gpui_ki
 }
 
 impl Render for HomesPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.paint(cx);
         let is_owner = cx.global::<Account>().me.role == Role::Owner;
         let has_homes = self.homes.ready().is_some_and(|homes| !homes.homes.is_empty());
         let mut toolbar = Toolbar::new("Homes");
         if has_homes && is_owner {
+            let accept = if page_width(window, cx) < px(ROOM_FOR_WORDS) {
+                Button::icon_only("accept", Icon::Named("mail-open"), "Use an invitation")
+            } else {
+                Button::new("accept", "Use an invitation").kind(Kind::Subtle)
+            };
             toolbar = toolbar
-                .right(
-                    Button::new("accept", "Use an invitation").kind(Kind::Subtle).on_click(cx.listener(Self::accept)),
-                )
+                .right(accept.on_click(cx.listener(Self::accept)))
                 .right(Button::new("invite", "Invite a home").icon(Icon::Add).on_click(cx.listener(Self::invite)));
         }
         let body = match &self.homes {
