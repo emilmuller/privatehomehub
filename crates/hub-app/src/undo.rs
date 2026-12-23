@@ -1,5 +1,5 @@
-//! Taking things back, the same way everywhere: a line at the bottom of the window says what happened, and Ctrl+Z works
-//! for as long as somebody is signed in, one step after the other.
+//! Taking things back, the same way everywhere: Ctrl+Z works for as long as somebody is signed in, one step after the
+//! other. When something is gone, a line at the bottom of the window offers the same.
 
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ type Back = Box<dyn FnOnce(&mut App) -> Task<Result<(), Error>>>;
 #[derive(Default)]
 struct Done {
     /// The last one at the end.
-    steps: Vec<(SharedString, Back)>,
+    steps: Vec<Back>,
     line: Option<Line>,
     count: usize,
 }
@@ -36,29 +36,39 @@ struct Line {
     _passes: Task<()>,
 }
 
-/// Says what somebody just did, and lets them take it back. `back` asks the hub for that.
-pub fn can_undo<F>(words: impl Into<SharedString>, back: impl FnOnce(Session) -> F + 'static, cx: &mut App)
+/// Lets somebody take back what they just did. `back` asks the hub for that. Nothing is said about it, because they see
+/// that it worked.
+pub fn can_undo<F>(back: impl FnOnce(Session) -> F + 'static, cx: &mut App)
 where
     F: Future<Output = Result<(), Error>> + Send + 'static,
 {
-    let words = words.into();
     let back = |cx: &mut App| {
         let answer = online(cx, back(Account::session(cx)));
         cx.spawn(async move |_| answer.await)
     };
     let steps = &mut cx.default_global::<Done>().steps;
-    steps.push((words.clone(), Box::new(back)));
+    steps.push(Box::new(back));
     if steps.len() > KEPT {
         drop(steps.remove(0));
     }
-    say(words, true, cx);
+}
+
+/// The same for something that is gone now and may be wanted back. This is the only thing worth a line of words.
+pub fn gone<F>(words: impl Into<SharedString>, back: impl FnOnce(Session) -> F + 'static, cx: &mut App)
+where
+    F: Future<Output = Result<(), Error>> + Send + 'static,
+{
+    can_undo(back, cx);
+    say(words.into(), true, cx);
 }
 
 /// Takes back what somebody did last.
 pub fn undo(cx: &mut App) {
-    let Some((words, back)) = cx.default_global::<Done>().steps.pop() else { return };
+    let done = cx.default_global::<Done>();
+    let Some(back) = done.steps.pop() else { return };
+    done.line = None;
     let answer = back(cx);
-    say(format!("Taken back: {words}").into(), false, cx);
+    cx.refresh_windows();
     cx.spawn(async move |cx| {
         if let Err(error) = answer.await {
             cx.update(|cx| {

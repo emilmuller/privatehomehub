@@ -2,14 +2,13 @@
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use gpui_kit::{App, Context, SharedString, Task};
-use hub_app::{Account, Nudge, keep, nudge, nudges, on_change, online, take_back};
+use gpui_kit::{App, Context, Task};
+use hub_app::{About, Account, Nudge, keep, nudge, nudges, on_change, online, take_back};
 use hub_client::protocol::calendar::*;
-use hub_ui::{ActiveStyle, Icon};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{TOPICS, layout, next, page, tint::Tint, words};
+use crate::{TOPICS, layout, next, page, words};
 
 /// How far ahead to look. The longest reminder people can choose is a week.
 const DAYS: i32 = 30;
@@ -163,12 +162,6 @@ impl Reminders {
 
     fn remind(&self, due: Due, cx: &mut Context<Self>) {
         let occurrence = &due.occurrence;
-        let color = occurrence.color.as_ref().or_else(|| self.colors.get(&occurrence.calendar));
-        let color = color.map(|color| Tint::of(color, &cx.style()).solid);
-        let words = {
-            let occurrence = occurrence.clone();
-            Rc::new(move || SharedString::from(say(&occurrence, Timestamp::now(), &TimeZone::system())))
-        };
         let open = {
             let occurrence = occurrence.clone();
             Rc::new(move |cx: &mut App| {
@@ -182,17 +175,12 @@ impl Reminders {
                 let _ = this.update(cx, |this, _| this.again.push(Due { at, ..due.clone() }));
             })
         };
-        // It is of no use any more once the thing is over, and nobody needs it for longer than an hour after that began.
-        let left = occurrence.ends_at.min(occurrence.starts_at.saturating_add(MISSED).unwrap_or(occurrence.ends_at));
-        let left = Duration::try_from(left.duration_since(Timestamp::now())).unwrap_or_default();
         nudge(
             Nudge {
                 id: due.id().into(),
-                icon: Icon::Bell,
-                color,
+                about: About::Reminders,
                 title: if occurrence.title.is_empty() { "Untitled".into() } else { occurrence.title.clone().into() },
-                words,
-                stays: left.max(Duration::from_secs(60)),
+                words: say(occurrence, Timestamp::now(), &TimeZone::system()).into(),
                 open,
                 or: Some(("Again in 10 minutes".into(), again)),
             },

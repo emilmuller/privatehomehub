@@ -254,7 +254,8 @@ fn keep(row: &mut Row, stored: &Row) {
     };
 }
 
-fn like(row: Row, other: &Row) -> Row {
+/// Gives a row what files cannot say about it.
+pub(crate) fn like(row: Row, other: &Row) -> Row {
     Row {
         color: other.color.clone(),
         icon: other.icon.clone(),

@@ -8,6 +8,7 @@ use hub_client::protocol::ai::{
     AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationState, Draft, Entry, EntryBody,
     Queued, WaitsFor,
 };
+use jiff::Timestamp;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -154,8 +155,8 @@ enum Piece {
 pub struct Talk {
     pub conversation: Conversation,
     pieces: Vec<Piece>,
-    /// How many pieces there were before each entry.
-    places: Vec<(Uuid, usize)>,
+    /// When each entry came, and how many pieces there were before it.
+    places: Vec<(Uuid, Timestamp, usize)>,
     last: Option<Uuid>,
     results: HashMap<String, (SharedString, bool)>,
     calls: Vec<Call>,
@@ -248,7 +249,7 @@ impl Talk {
 
     fn add(&mut self, entry: Entry) {
         self.last = Some(entry.id);
-        self.places.push((entry.id, self.pieces.len()));
+        self.places.push((entry.id, entry.created_at, self.pieces.len()));
         match entry.body {
             EntryBody::Person { content } => {
                 self.queued.retain(|queued| queued.content != content);
@@ -270,8 +271,18 @@ impl Talk {
 
     /// Everything from top to bottom. Texts are shared, so this is quick for long conversations too.
     pub fn rows(&self) -> Vec<Row> {
+        self.dated_rows().0
+    }
+
+    /// The rows and when each of them came. What is being written right now is newer than everything else.
+    pub fn dated_rows(&self) -> (Vec<Row>, Vec<Timestamp>) {
         let mut rows = Rows::default();
-        for piece in &self.pieces {
+        let mut places = self.places.iter().peekable();
+        for (index, piece) in self.pieces.iter().enumerate() {
+            rows.date();
+            while let Some((_, at, _)) = places.next_if(|(_, _, start)| *start <= index) {
+                rows.at = *at;
+            }
             match piece {
                 Piece::Person(said) => {
                     rows.show_built();
@@ -311,31 +322,51 @@ impl Talk {
                 Piece::Shortened => rows.push(Row::Shortened),
             }
         }
+        rows.date();
+        let last = rows.at;
         if !self.draft.thinking.trim().is_empty() {
             let state = if self.draft.text.is_empty() { StepState::Running } else { StepState::Done };
             rows.step(thought(self.draft.thinking.trim().to_owned().into(), state));
         }
         if !self.draft.text.trim().is_empty() {
+            rows.date();
+            rows.at = Timestamp::MAX;
             rows.answer(self.draft.text.clone().into(), true);
+            rows.date();
+            rows.at = last;
         }
         if !self.is_working() {
             rows.show_built();
         }
-        self.waiting().for_each(|call| rows.push(Row::Wait(call.clone())));
-        rows.all.extend(self.queued.iter().map(|queued| Row::Person(said(&queued.content, Some(queued.id)))));
-        rows.all.extend(self.sending.iter().cloned().map(Row::Person));
+        rows.date();
+        for call in self.waiting() {
+            rows.at = made_at(call.id).unwrap_or(rows.at);
+            rows.push(Row::Wait(call.clone()));
+            rows.date();
+        }
+        for queued in &self.queued {
+            rows.at = made_at(queued.id).unwrap_or(rows.at);
+            rows.push(Row::Person(said(&queued.content, Some(queued.id))));
+            rows.date();
+        }
+        for sending in &self.sending {
+            rows.at = Timestamp::MAX;
+            rows.push(Row::Person(sending.clone()));
+            rows.date();
+        }
         if self.is_working() && self.draft == Draft::default() && !rows.shows_work() {
             rows.push(Row::Beginning);
         }
         if let Some(problem) = &self.conversation.problem {
             rows.push(Row::Problem(problem.clone().into()));
         }
-        rows.all
+        rows.date();
+        (rows.all, rows.dates)
     }
 
     /// The row that shows what was said in an entry.
     pub fn row_of(&self, entry: Uuid) -> Option<usize> {
-        let (_, start) = self.places.iter().find(|(id, _)| *id == entry)?;
+        let (_, _, start) = self.places.iter().find(|(id, ..)| *id == entry)?;
         // Each of these pieces is exactly one row.
         let is_said = |piece: &&Piece| matches!(piece, Piece::Person(_) | Piece::Text(_));
         let before = self.pieces[..*start].iter().filter(is_said).count();
@@ -372,9 +403,18 @@ struct Rows {
     works: usize,
     /// They wait for the end of the answer, which is where people look for what they got.
     built: Vec<Built>,
+    /// When what comes next was said, and when the rows before it were.
+    at: Timestamp,
+    dates: Vec<Timestamp>,
 }
 
 impl Rows {
+    /// Everything since the last time came at the same moment. Nothing is older than what stands above it.
+    fn date(&mut self) {
+        let at = self.dates.last().map_or(self.at, |last| self.at.max(*last));
+        self.dates.resize(self.all.len(), at);
+    }
+
     fn built(&mut self, built: &Built) {
         // Often the AI improves one a few times before it is done.
         match self.built.iter_mut().find(|before| before.name == built.name) {
@@ -409,6 +449,12 @@ impl Rows {
     fn shows_work(&self) -> bool {
         matches!(self.all.last(), Some(Row::Work { steps, .. }) if steps.iter().any(|s| s.state == StepState::Running))
     }
+}
+
+/// The hub makes ids that begin with the time.
+fn made_at(id: Uuid) -> Option<Timestamp> {
+    let (seconds, nanoseconds) = id.get_timestamp()?.to_unix();
+    Timestamp::new(seconds.try_into().ok()?, nanoseconds.try_into().ok()?).ok()
 }
 
 fn said(content: &[Content], queued: Option<Uuid>) -> Said {

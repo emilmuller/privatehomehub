@@ -23,7 +23,10 @@ ashpd.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle.workspace = true
-windows = { workspace = true, features = ["Foundation_Metadata"] }
+windows = { workspace = true, features = [
+    "Foundation_Metadata", "Win32_Storage_EnhancedStorage", "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem",
+] }
 
 [lints]
 workspace = true

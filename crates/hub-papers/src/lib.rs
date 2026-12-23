@@ -224,7 +224,7 @@ impl Papers {
         let mut sheets = Vec::new();
         for id in &paper.files {
             let file = self.0.files.file(&me, *id).await?;
-            let bytes = self.0.files.content(&me, *id, 0..u64::MAX).await?;
+            let bytes = self.0.files.content(&me, *id, 0..u64::MAX, None).await?;
             let bytes = bytes.try_fold(Vec::new(), async |mut all, piece| {
                 all.extend_from_slice(&piece);
                 Ok(all)
@@ -505,7 +505,7 @@ impl Papers {
         for id in &row.files {
             match self.0.files.file(&me, *id).await {
                 Ok(file) if file.space == place.space && file.parent == place.parent => {
-                    self.0.files.move_to_trash(&me, *id).await?;
+                    self.0.files.move_to_trash(&me, *id, None).await?;
                 }
                 Ok(_) | Err(FilesError::NotFound) => {}
                 Err(error) => return Err(error.into()),

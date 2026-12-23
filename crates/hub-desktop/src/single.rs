@@ -18,13 +18,16 @@ const QUIT: u8 = b'q';
 /// The way for others to reach this one.
 pub struct Only(Option<LocalSocketListener>);
 
-/// `None` if the app runs already. It shows itself then.
-pub fn only() -> Option<Only> {
+/// `None` if the app runs already. It shows itself then, or the thing with this key.
+pub fn only(open: Option<&str>) -> Option<Only> {
     let listen = || -> io::Result<Option<LocalSocketListener>> {
         if let Ok(mut other) = Stream::connect(name()?) {
             // Windows only lets the program that somebody just opened come to the front, unless that one allows it.
             hub_ui::let_others_come_to_front();
-            other.write_all(&[SHOW])?;
+            let key = open.unwrap_or_default();
+            let mut asked = vec![SHOW, u8::try_from(key.len()).map_err(io::Error::other)?];
+            asked.extend(key.as_bytes());
+            other.write_all(&asked)?;
             return Ok(None);
         }
         let options = ListenerOptions::new().name(name()?);
@@ -76,7 +79,8 @@ impl Only {
                 if stream.read_exact(&mut asked).is_err() {
                     continue;
                 }
-                if say.send(asked[0]).is_err() {
+                let key = if asked[0] == SHOW { read_key(&mut stream).unwrap_or_default() } else { String::new() };
+                if say.send((asked[0], key)).is_err() {
                     return;
                 }
                 // Stays open until this program ends, which is what the other one waits for.
@@ -86,9 +90,10 @@ impl Only {
             }
         });
         cx.spawn(async move |cx| {
-            while let Some(asked) = said.recv().await {
+            while let Some((asked, key)) = said.recv().await {
                 match asked {
-                    SHOW => cx.update(desk::show_home),
+                    SHOW if key.is_empty() => cx.update(desk::show_home),
+                    SHOW => cx.update(|cx| desk::open(key, cx)),
                     QUIT => cx.update(commands::quit),
                     _ => {}
                 }
@@ -96,6 +101,15 @@ impl Only {
         })
         .detach();
     }
+}
+
+/// What the other one wants to see, after how long that is.
+fn read_key(stream: &mut Stream) -> io::Result<String> {
+    let mut length = [0];
+    stream.read_exact(&mut length)?;
+    let mut key = vec![0; length[0].into()];
+    stream.read_exact(&mut key)?;
+    String::from_utf8(key).map_err(io::Error::other)
 }
 
 /// Apps with other files are other apps, such as the one for testing.

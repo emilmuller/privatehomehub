@@ -33,7 +33,7 @@ impl EventEmitter<QuickEvent> for Quick {}
 
 impl Quick {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let text = cx.new(|cx| InputState::new(window, cx).placeholder("Add: Swimming every Tuesday at 5"));
+        let text = cx.new(|cx| InputState::new(window, cx).placeholder("Dinner on Friday at 7"));
         cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.read(cx),
             InputEvent::PressEnter { .. } => this.add(window, cx),

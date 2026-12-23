@@ -5613,6 +5613,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "windows-registry 0.101.0",
 ]
 
 [[package]]
@@ -5726,6 +5727,7 @@ name = "hub-calendar"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "blake3",
  "calcard",
  "hub-dates",
  "hub-dav",
@@ -5950,6 +5952,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "blake3",
  "bytes",
  "dav-server",
  "futures",
@@ -6022,6 +6025,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-import"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "futures",
+ "hub-client",
+ "hub-media",
+ "jiff 1.1.1",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+ "zip",
+]
+
+[[package]]
 name = "hub-internet"
 version = "0.1.0"
 dependencies = [
@@ -6060,9 +6083,11 @@ name = "hub-media"
 version = "0.1.0"
 dependencies = [
  "heifer",
+ "heifer-hevc-dec",
  "hub-protocol",
  "image",
  "jiff 1.1.1",
+ "memchr",
  "moxcms",
  "nom-exif",
  "re_mp4",
@@ -6285,6 +6310,7 @@ dependencies = [
  "hub-crypto",
  "hub-files",
  "hub-home",
+ "hub-import",
  "hub-internet",
  "hub-live",
  "hub-local",
@@ -6315,6 +6341,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "uuid",
+ "zip",
 ]
 
 [[package]]

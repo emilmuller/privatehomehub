@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     CalendarError, Calendars, Result, ics, invalid,
-    items::checked,
+    items::{checked, like},
     store::{Change, Row, Store},
 };
 
@@ -113,7 +113,9 @@ impl Calendars {
 
 /// Makes a calendar say what its file says.
 pub(crate) async fn take_over(store: &Store, calendar: Uuid, address: &str, found: Found) -> Result<()> {
-    let changes = changes(calendar, store.events_of(calendar).await?, found.file.rows);
+    // Whoever keeps it does not decide when people here are reminded.
+    let read = found.file.rows.into_iter().map(|row| Row { created_by: None, reminders: vec![], ..row }).collect();
+    let changes = changes(calendar, store.events_of(calendar).await?, read);
     if !changes.is_empty() {
         store.apply(changes).await?;
     }
@@ -152,7 +154,7 @@ pub(crate) fn new_address<'a>(before: Option<&Calendar>, after: &'a CalendarCont
 /// if there are several like that.
 type Same = (String, Option<DateTime>, usize);
 
-fn by_name(rows: Vec<Row>) -> Vec<(Same, Row)> {
+pub(crate) fn by_name(rows: Vec<Row>) -> Vec<(Same, Row)> {
     let names: HashMap<Uuid, Option<String>> = rows.iter().map(|row| (row.id, row.uid.clone())).collect();
     let mut count: HashMap<(String, Option<DateTime>), usize> = HashMap::new();
     let named = rows.into_iter().map(|row| {
@@ -166,13 +168,13 @@ fn by_name(rows: Vec<Row>) -> Vec<(Same, Row)> {
 }
 
 /// The least that has to change. Events keep their ids, and what people here connected to them.
-fn changes(calendar: Uuid, stored: Vec<Row>, read: Vec<Row>) -> Vec<Change> {
+pub(crate) fn changes(calendar: Uuid, stored: Vec<Row>, read: Vec<Row>) -> Vec<Change> {
     let mut stored: HashMap<Same, Row> = by_name(stored).into_iter().collect();
     let mut ids: HashMap<Uuid, Uuid> = HashMap::new();
     let mut changes = vec![];
     let (series, replaced): (Vec<_>, Vec<_>) = by_name(read).into_iter().partition(|(_, row)| row.series_id.is_none());
     for (name, row) in series.into_iter().chain(replaced) {
-        let Ok(mut row) = checked(Row { calendar_id: calendar, created_by: None, reminders: vec![], ..row }) else {
+        let Ok(mut row) = checked(Row { calendar_id: calendar, ..row }) else {
             continue;
         };
         if let Some(series) = row.series_id {
@@ -183,10 +185,13 @@ fn changes(calendar: Uuid, stored: Vec<Row>, read: Vec<Row>) -> Vec<Change> {
         let read_as = row.id;
         let change = match stored.remove(&name) {
             Some(old) => {
-                row.id = old.id;
-                row.version = old.version;
-                row.updated_at = old.updated_at;
-                (row.people, row.about) = (old.people.clone(), old.about.clone());
+                row = Row {
+                    id: old.id,
+                    version: old.version,
+                    updated_at: old.updated_at,
+                    created_by: old.created_by,
+                    ..like(row, &old)
+                };
                 (row != old).then(|| Change::Update(row.clone()))
             }
             None => Some(Change::Add(row.clone())),

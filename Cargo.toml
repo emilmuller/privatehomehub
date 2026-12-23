@@ -40,6 +40,7 @@ hub-chat-ai = { path = "crates/hub-chat-ai" }
 hub-messenger = { path = "crates/hub-messenger" }
 hub-messages-ui = { path = "crates/hub-messages-ui" }
 hub-messages = { path = "crates/hub-messages" }
+hub-import = { path = "crates/hub-import" }
 hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
@@ -147,6 +148,7 @@ windows = { version = "0.62.2", features = [
     "Win32_Graphics_Dwm", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging",
 ] }
 windows-collections = "0.3.2"
+windows-registry = "0.101.0"
 zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
 zxcvbn = "3.1.2"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
@@ -174,6 +176,14 @@ opt-level = 3
 [profile.dev.package.libcrux-ml-dsa]
 opt-level = 3
 [profile.dev.package.libcrux-ml-kem]
+opt-level = 3
+
+# Photos that move should do so while developing, too.
+[profile.dev.package.heifer-hevc-dec]
+opt-level = 3
+[profile.dev.package.rust_h264]
+opt-level = 3
+[profile.dev.package.hub-media]
 opt-level = 3
 
 # The same goes for the model that looks at photos.
