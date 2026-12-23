@@ -19,8 +19,8 @@
 = sky #9accfa #4a94ea
 = ice #e9f1fc #b9d0f2 light
 = white #ffffff #eef3fb light
-= iris #8d6bee #2c60da
-= indigo #7274ea #4038b4
+= iris #a184f7 #3f6cec
+= indigo #8082f0 #473fc2
 = lilac #b4acf4 #7f78dc
 = violet #9c6ce6 #5d35b5
 = pink #dd609e #a92f75
