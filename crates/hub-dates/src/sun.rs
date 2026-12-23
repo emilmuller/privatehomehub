@@ -37,6 +37,15 @@ pub fn sun_on(day: Date, zone: &TimeZone, latitude: f64, longitude: f64) -> SunD
     SunDay::Rises { rise: edge(-1.0), set: edge(1.0) }
 }
 
+/// How many degrees the middle of the sun stands over the horizon, or under it when that is negative.
+pub fn sun_height(moment: Timestamp, latitude: f64, longitude: f64) -> f64 {
+    let moment = moment.as_second() as f64;
+    let (declination, ahead) = sun(moment);
+    let turn = ((moment + ahead) / DAY + longitude / 360.0 - 0.5) * std::f64::consts::TAU;
+    let latitude = latitude.to_radians();
+    (latitude.sin() * declination.sin() + latitude.cos() * declination.cos() * turn.cos()).asin().to_degrees()
+}
+
 /// Seconds from noon to sunset.
 fn half_day(latitude: f64, declination: f64) -> Result<f64, SunDay> {
     let latitude = latitude.clamp(-89.9, 89.9).to_radians();
@@ -98,6 +107,16 @@ mod tests {
         // At the equator every day has about twelve hours.
         let SunDay::Rises { rise, set } = sun_in("Africa/Nairobi", date(2026, 6, 21), 0.0, 36.8) else { panic!() };
         assert!((set.as_second() - rise.as_second() - 12 * 3600 - 7 * 60).abs() < 120);
+    }
+
+    #[test]
+    fn it_is_level_with_the_horizon_when_it_rises_and_sets() {
+        for (latitude, longitude) in [(59.91, 10.75), (-36.85, 174.76), (0.0, -78.5)] {
+            let SunDay::Rises { rise, set } = sun_in("UTC", date(2026, 12, 23), latitude, longitude) else { panic!() };
+            assert!((sun_height(rise, latitude, longitude) - EDGE).abs() < 0.05);
+            assert!((sun_height(set, latitude, longitude) - EDGE).abs() < 0.05);
+            assert!(sun_height(rise + jiff::SignedDuration::from_hours(1), latitude, longitude) > 1.0);
+        }
     }
 
     #[test]

@@ -16,6 +16,7 @@ mod series;
 mod store;
 mod suggest;
 mod undo;
+mod world;
 
 pub use provide::{Answer, Asked, Provided, Provider, Providers, Touched};
 pub use routes::{AREA, outside_router, router};
