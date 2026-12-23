@@ -4,32 +4,32 @@ A screen is a small JavaScript program that runs on the hub. All apps draw what 
 
 ```js
 function view(state) {
-    const open = sql`select id, name, buyer from shopping where not done order by created_at`;
-    const done = sql`select id, name from shopping where done order by done_at desc limit 20`;
+    const open = sql`select c.id, c.name, e.name as who from chores c left join entities e on e.id = c.who where not done order by c.created_at`;
+    const done = sql`select id, name from chores where done order by done_at desc limit 20`;
     return [
         form([field("name", "", { placeholder: "Add something" })], "add", { button: "Add" }),
         open.length
             ? list(open.map(i => ({
-                title: i.name, person: i.buyer, checked: false, check: act("tick", { id: i.id, done: true }),
+                title: i.name, person: i.who, checked: false, check: act("tick", { id: i.id, done: true }),
                 press: dialog([field("name", "Name", { value: i.name })], act("rename", { id: i.id }), { title: "Change" }),
                 buttons: [button("Remove", act("remove", { id: i.id }), { icon: "delete" })],
             })))
-            : empty("Nothing to buy", { icon: "basket", text: "Add what you need, and everybody sees it." }),
-        done.length && list(done.map(i => ({ title: i.name, checked: true, check: act("tick", { id: i.id, done: false }) })), { title: "In the basket" }),
+            : empty("Nothing to do", { icon: "chores", text: "Add what has to be done, and everybody sees it." }),
+        done.length && list(done.map(i => ({ title: i.name, checked: true, check: act("tick", { id: i.id, done: false }) })), { title: "Done" }),
     ];
 }
 const actions = {
     add({ name }) {
-        if (sql`select 1 from shopping where not done and lower(name) = lower(${name})`.length) throw new Error("That is on the list already");
-        sql`insert into shopping (name) values (${name})`;
+        if (sql`select 1 from chores where not done and lower(name) = lower(${name})`.length) throw new Error("That is on the list already");
+        sql`insert into chores (name) values (${name})`;
     },
-    rename({ id, name }) { sql`update shopping set name = ${name} where id = ${id}`; },
-    tick({ id, done }) { sql`update shopping set done = ${done}, done_at = case when ${done} then now() end where id = ${id}`; },
-    remove({ id }) { sql`delete from shopping where id = ${id}`; return "Removed"; },
+    rename({ id, name }) { sql`update chores set name = ${name} where id = ${id}`; },
+    tick({ id, done }) { sql`update chores set done = ${done}, done_at = case when ${done} then now() end where id = ${id}`; },
+    remove({ id }) { sql`delete from chores where id = ${id}`; return "Removed"; },
 };
 function glance() {
-    const [{ n }] = sql`select count(*)::int as n from shopping where not done`;
-    return n ? { big: `${n} to buy`, small: "Shopping list" } : null;
+    const [{ n }] = sql`select count(*)::int as n from chores where not done`;
+    return n ? { big: `${n} to do`, small: "Chores" } : null;
 }
 ```
 
@@ -41,6 +41,7 @@ function glance() {
 ## What makes a screen good
 - It does the one thing people come for right away: what matters is on top, adding something takes one field and one press. Rare things go into a dialog.
 - It says what is so in the words of the family, in their language, without explaining itself. No title at the top: the app shows the name.
+- It is practical. A plain list that people really use beats a clever system: no points, prizes, levels or rules nobody asked for.
 - It is calm. One primary button at most, colour only where it means something, tags only when they help to decide.
 - It works when there is nothing yet and when there are a thousand rows (use limit, search or tabs).
 - Everything people add can be changed and removed again. Ask with `confirm` only before something that is lost for good.

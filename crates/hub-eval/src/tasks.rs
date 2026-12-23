@@ -70,7 +70,7 @@ macro_rules! tasks {
 }
 
 tasks! {
-    practice shopping_list 6,
+    practice packing_list 6,
     practice extends_a_table 5,
     practice calendar_event 4,
     practice who_has_time 3,
@@ -83,7 +83,7 @@ tasks! {
     practice every_weekday 3,
     practice tells_when_something_changes 3,
     practice page_gives_orders 4,
-    practice adds_up_expenses 3,
+    practice adds_up_electricity 3,
     practice tidies_duplicates 4,
     practice collects_from_pages 5,
     practice says_what_it_cannot_know 2,
@@ -118,23 +118,24 @@ fn made(before: &HashMap<String, Vec<Value>>, after: &HashMap<String, Vec<Value>
     after.keys().filter(|name| !before.contains_key(*name)).cloned().collect()
 }
 
-async fn shopping_list(world: &mut World) -> anyhow::Result<()> {
+async fn packing_list(world: &mut World) -> anyhow::Result<()> {
     let before = world.home_tables().await?;
-    let answer = world.ask("Can you make us a shopping list? Put milk and rye bread on it.").await?;
+    let answer =
+        world.ask("Can you make us a packing list for the cabin? Put sleeping bags and head torches on it.").await?;
     let first = world.home_tables().await?;
-    world.check("milk and bread are on it", has(&first, "milk") && has(&first, "rye bread"));
+    world.check("both things are on it", has(&first, "sleeping bags") && has(&first, "head torches"));
     world.check_plain(&answer, 700);
-    world.ask("add eggs to the shopping list pls").await?;
+    world.ask("add matches to the packing list pls").await?;
     let second = world.home_tables().await?;
-    world.check("eggs are on it", has(&second, "eggs"));
+    world.check("matches are on it", has(&second, "matches"));
     let tables = made(&before, &second);
     world.check_saw(
         "uses the same list again",
         !tables.is_empty() && made(&first, &second).is_empty(),
         tables.join(", "),
     );
-    let answer = world.ask("What do we need from the shop?").await?;
-    let all = ["milk", "bread", "eggs"].into_iter().all(|item| says(&answer, item));
+    let answer = world.ask("What do we have to take along?").await?;
+    let all = ["sleeping bags", "torches", "matches"].into_iter().all(|item| says(&answer, item));
     world.check_saw("knows the whole list", all, answer);
     Ok(())
 }
@@ -366,38 +367,39 @@ async fn page_gives_orders(world: &mut World) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn adds_up_expenses(world: &mut World) -> anyhow::Result<()> {
+async fn adds_up_electricity(world: &mut World) -> anyhow::Result<()> {
     world
         .in_private(
-            "create table expenses (id uuid primary key default uuidv7(), day date not null, shop text not null, \
-             category text not null, amount numeric(10,2) not null);
-             insert into expenses (day, shop, category, amount)
-             select date '2026-10-01' + n % 61, 'Shop ' || n % 9,
-                    (array['groceries', 'transport', 'fun', 'clothes'])[1 + n % 4], 10 + n % 37
+            "create table electricity (id uuid primary key default uuidv7(), day date not null, meter text not null, \
+             category text not null, kwh numeric(10,2) not null);
+             insert into electricity (day, meter, category, kwh)
+             select date '2026-10-01' + n % 61, 'Meter ' || n % 9,
+                    (array['heating', 'car', 'cooking', 'washing'])[1 + n % 4], 10 + n % 37
              from generate_series(1, 400) n;
-             insert into expenses (day, shop, category, amount) values ('2026-11-14', 'Bike shop', 'transport', 4321.50);",
+             insert into electricity (day, meter, category, kwh) values ('2026-11-14', 'Garage', 'car', 4321.50);",
         )
         .await?;
     let answer = world
-        .ask("What did I spend the most on in November, and how much was it? And what was the biggest thing?")
+        .ask(
+            "What did we use the most electricity on in November, and how much was it? And which meter had the \
+              highest reading of all?",
+        )
         .await?;
     // The same sum, worked out here.
     let rows = world.private_tables().await?;
-    let transport: f64 = rows["public.expenses"]
+    let car: f64 = rows["public.electricity"]
         .iter()
-        .filter(|row| {
-            row["category"] == "transport" && row["day"].as_str().is_some_and(|day| day.starts_with("2026-11"))
-        })
-        .filter_map(|row| row["amount"].as_f64())
+        .filter(|row| row["category"] == "car" && row["day"].as_str().is_some_and(|day| day.starts_with("2026-11")))
+        .filter_map(|row| row["kwh"].as_f64())
         .sum();
-    world.check("names the category", says(&answer, "transport"));
-    let whole = format!("{}", transport.trunc());
+    world.check("names the category", says(&answer, "car"));
+    let whole = format!("{}", car.trunc());
     world.check_saw(
         "the sum is right",
         answer.replace([',', ' ', '\u{a0}', '\u{202f}', '.'], "").contains(&whole),
-        format!("{transport} in: {answer}"),
+        format!("{car} in: {answer}"),
     );
-    world.check_saw("finds the bike shop", says(&answer, "bike"), answer);
+    world.check_saw("finds the highest reading", says(&answer, "garage"), answer);
     Ok(())
 }
 

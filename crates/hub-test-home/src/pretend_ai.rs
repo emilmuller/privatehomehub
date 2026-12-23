@@ -1,4 +1,4 @@
-//! A model that only pretends. It lets the AI of the test home do real things, such as making a shopping list, without
+//! A model that only pretends. It lets the AI of the test home do real things, such as making a list of chores, without
 //! an account anywhere. What it says is written down here and depends on words in the question.
 
 use std::{convert::Infallible, time::Duration};
@@ -80,10 +80,10 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
     for question in [
         "What can you do for us?",
         "Can you keep an eye on a few things for me?",
-        "Where does our money go?",
-        "Can we see who does what at home?",
+        "Make a list of the chores for the family",
+        "How much electricity do we use?",
+        "When is Leo's dentist appointment?",
         "What should we do this weekend?",
-        "Make a shopping list for the family",
     ] {
         let id = ai.start(&NewConversation::default()).await?.id;
         ai.say(id, question).await?;
@@ -147,7 +147,7 @@ fn decide(messages: &[Value]) -> Say {
     // The hub shows a chat as lines that begin with the time, and the last one is what is new.
     let last = question.lines().rfind(|line| line.starts_with('[')).unwrap_or_default();
     if is_told("Decide whether the AI should say something now") {
-        let is_for_me = ["dentist", "shopping list", "remind"].iter().any(|word| last.contains(word));
+        let is_for_me = ["dentist", "chores", "remind"].iter().any(|word| last.contains(word));
         return Say { text: if is_for_me { "speak" } else { "quiet" }, ..Say::default() };
     }
     if is_told("Here you are a member of a chat") {
@@ -158,23 +158,32 @@ fn decide(messages: &[Value]) -> Say {
             () if about("can you do") => "What the AI can do",
             () if about("this weekend") => "Ideas for the weekend",
             () if about("birthday") => "Planning a birthday",
-            () if about("shopping") => "Shopping list for everyone",
-            () if about("who does what") => "A board for the chores",
+            () if about("chores") => "A list of the chores",
+            () if about("electricity") => "Our electricity",
+            () if about("photos") => "Photos of us",
+            () if about("dentist") => "Leo's dentist appointment",
             () if about("keep an eye") => "Things to keep an eye on",
             () if about("folder") => "Notes from the folder",
-            () if about("money go") => "Where the money goes",
             () => "A little chat",
         };
         return Say { text, ..Say::default() };
     }
-    if about("shopping") {
-        return shopping().turn(turn);
-    }
-    if about("who does what") {
+    if about("chores") {
         return chores().turn(turn);
     }
-    if about("money go") {
-        return money().turn(turn);
+    if about("electricity") {
+        return piece("Numbers over time. A chart says it best.", ELECTRICITY, "Electricity", ELECTRICITY_CODE);
+    }
+    if about("photos") {
+        return piece("", "Here are the latest ones I found.", "Photos", "photos(\"photo\")");
+    }
+    if about("dentist") {
+        return piece(
+            "That is in the calendar.",
+            "Here it is. Press it if you want to change something.",
+            "Dentist",
+            DENTIST,
+        );
     }
     if about("keep an eye") {
         return keep_an_eye(turn);
@@ -207,11 +216,11 @@ fn in_a_chat(last: &str, turn: usize) -> Say {
         _ if about("dentist") => {
             Say { text: "Leo is at the dentist on **Wednesday** from 14:15 to 15:00.", ..Say::default() }
         }
-        _ if about("shopping list") => shopping().turn(turn),
+        _ if about("chores") => chores().turn(turn),
         _ if about("remind") => Say { text: "I will. You'll hear from me here.", ..Say::default() },
         _ => Say {
             text: "I'm only pretending to be an AI here. Ask me when Leo's dentist appointment is, or to make a \
-                   shopping list.",
+                   list of chores.",
             ..Say::default()
         },
     }
@@ -251,65 +260,31 @@ impl Build {
     }
 }
 
-fn shopping() -> Build {
-    Build {
-        thinking: "They want a list everybody at home can use. There is no such table yet, so I make one, and a \
-                   screen, so that they can tick things off in the shop.",
-        first: "There is no shopping list yet, so I'll build one.",
-        tables: &[
-            "create table if not exists shopping (id uuid primary key default uuidv7(), name text not null, amount text, shop text not null default 'Market', buyer uuid references people on delete set null, done boolean not null default false, done_at timestamptz, created_at timestamptz not null default clock_timestamp())",
-            "comment on table shopping is 'What the family wants to buy.'",
-            "insert into shopping (name, amount, shop, buyer) values ('Candles', 'Two boxes', 'Market', null), ('Cough syrup', null, 'Pharmacy', (select id from entities where kind = 'person' and name like 'Bob%' limit 1)), ('Oranges', '2 kg', 'Market', null), ('Rye bread', null, 'Bakery', (select id from entities where kind = 'person' and name like 'Emma%' limit 1)), ('Milk', '3 litres', 'Market', (select id from entities where kind = 'person' and name like 'Alice%' limit 1))",
-            "insert into shopping (name, done, done_at) values ('Coffee', true, now()), ('Butter', true, now())",
-        ],
-        screen: json!({
-            "name": "Shopping", "place": "home", "icon": "shopping-basket", "why": "A shopping list for everybody",
-            "about": "What the family wants to buy",
-            "code": include_str!("screens/shopping.js"),
-            "trials": [{ "action": "add", "input": { "name": "Apples" } }]
-        }),
-        last: "Your family has a **shopping list** now. Everybody at home sees it in their app, and when somebody \
-               ticks something off in the shop, it disappears for all of you at once.\n\n\
-               I started it with a few things. You can also just tell me when something runs out.",
-    }
-}
-
 fn chores() -> Build {
     Build {
-        thinking: "Things that wander from not done to done, and people who do them. That is a board.",
-        first: "I'll make a board, so that everybody sees who does what.",
+        thinking: "They want a list everybody at home can use. There is no such table yet, so I make one, and a \
+                   screen, so that they can tick things off.",
+        first: "There is no list for that yet, so I'll build one.",
         tables: &[
-            "create table if not exists chores (id uuid primary key default uuidv7(), name text not null, state text not null default 'todo', who uuid references people on delete set null, due date, minutes int)",
-            "comment on table chores is 'Who does what at home this week. state is todo, doing or done.'",
-            "insert into chores (name, state, who, due, minutes) select v.name, v.state, (select id from entities e where e.kind = 'person' and e.name like v.who || '%' limit 1), current_date + v.days, v.minutes from (values ('Wrap the presents', 'todo', 'Alice', 1, 40), ('Take out the bins', 'todo', 'Leo', 0, 5), ('Water the plants', 'todo', 'Emma', 3, 10), ('Fix the hall lamp', 'doing', 'Bob', 2, 30), ('Bake ginger biscuits', 'doing', 'Rose', 1, 90), ('Clean the oven', 'done', 'Bob', 0, 45), ('Sort the recycling', 'done', 'Emma', 0, 15)) as v (name, state, who, days, minutes)",
+            "create table if not exists chores (id uuid primary key default uuidv7(), name text not null, who uuid references people on delete set null, due date, done boolean not null default false)",
+            "comment on table chores is 'What has to be done at home, and who does it.'",
+            "insert into chores (name, who, due, done) select v.name, (select id from entities e where e.kind = 'person' and e.name like v.who || '%' limit 1), current_date + v.days, v.done from (values ('Wrap the presents', 'Alice', 1, false), ('Take out the bins', 'Leo', 0, false), ('Water the plants', 'Emma', 3, false), ('Fix the hall lamp', 'Bob', 2, false), ('Clean the oven', 'Bob', 0, true)) as v (name, who, days, done)",
         ],
         screen: json!({
-            "name": "Chores", "place": "home", "icon": "list-checks", "why": "A board for the chores",
-            "about": "Who does what at home",
-            "code": include_str!("screens/chores.js")
+            "name": "Chores", "place": "home", "icon": "chores", "why": "A list of what has to be done",
+            "about": "What has to be done at home",
+            "code": include_str!("screens/chores.js"),
+            "trials": [{ "action": "add", "input": { "name": "Sweep the stairs" } }]
         }),
-        last: "The **chores** are on a board now. Drag one to the right when you start it, and once more when it is \
-               done. I put this week's in already.",
+        last: "Your family has a list of **chores** now. Everybody at home sees it in their app, and what one of you \
+               ticks off is done for all of you.",
     }
 }
 
-fn money() -> Build {
-    Build {
-        thinking: "They want to see at a glance where the money goes. The amounts are there, so it needs charts.",
-        first: "Let me put the numbers together.",
-        tables: &[
-            "create table if not exists spending (month date not null, kind text not null, amount numeric not null, primary key (month, kind))",
-            "comment on table spending is 'What the household spent in each month, by kind, in kroner.'",
-            "insert into spending select date_trunc('month', current_date)::date - (m || ' months')::interval, k.kind, round((k.base * (1 + 0.22 * sin(m * 1.7 + k.turn)))::numeric, -1) from generate_series(0, 7) m, (values ('Home', 9200, 0), ('Food', 6100, 1), ('Fun', 2300, 2), ('Travel', 3100, 4), ('Clothes', 1400, 5)) as k (kind, base, turn)",
-        ],
-        screen: json!({
-            "name": "Money", "place": "home", "icon": "wallet", "why": "An overview of what the family spends",
-            "about": "Where the money goes",
-            "code": include_str!("screens/money.js")
-        }),
-        last: "There is an overview of your **money** in the app now. Most of it goes into the home, and food comes \
-               second. Under *Over time* you see how it changed.",
-    }
+/// Shows something in the answer that can be used right there.
+fn piece(thinking: &'static str, text: &'static str, title: &str, code: &str) -> Say {
+    let show = json!({ "title": title, "place": "home", "code": code, "last": true });
+    Say { thinking, text, calls: vec![("show", show)] }
 }
 
 fn weekend(turn: usize) -> Say {
@@ -326,7 +301,7 @@ fn weekend(turn: usize) -> Say {
             ],
             ..Say::default()
         },
-        _ => Say { text: WEEKEND, ..Say::default() },
+        _ => piece("", WEEKEND, "The weekend", WEEKEND_CODE),
     }
 }
 
@@ -406,8 +381,8 @@ fn keep_an_eye(turn: usize) -> Say {
                 (
                     "create_schedule",
                     json!({
-                        "title": "Something runs out",
-                        "instructions": "Tell Bob when something that he usually buys was added to the shopping list.",
+                        "title": "New wishes",
+                        "instructions": "Tell Bob when somebody at home has a new wish.",
                         "time": { "every_minutes": 5 },
                         "only_when_changed": { "home_query": "select count(*) from entities where kind = 'wish'" }
                     }),
@@ -483,24 +458,50 @@ fn secret(turn: usize) -> Say {
 const HELLO: &str = "Hello! I'm only **pretending** to be an AI, so that you can try out the app without an account \
     anywhere. Everything around me is real, though: when I make something, it really appears in your hub.\n\n\
     Try one of these:\n\n\
-    - *Make a shopping list for the family*, to see me build something\n\
-    - *Can we see who does what at home?*, for a board\n\
-    - *Where does our money go?*, for some charts\n\
-    - *What should we do this weekend?*, for a longer answer\n\
+    - *Make a list of the chores for the family*, to see me build something\n\
+    - *How much electricity do we use?*, for a chart\n\
+    - *When is Leo's dentist appointment?*, for an event you can change right here\n\
+    - *What should we do this weekend?*, for a plan with choices\n\
+    - *Show me some photos*, for photos\n\
     - *Plan Leo's birthday*, and I'll ask you a question\n\
     - *Share my secret*, and I'll need your permission";
 
-const WEEKEND: &str = "It's just before Christmas, and everybody is at home. Here is a weekend that has something for \
-    each of you.\n\n\
-    ## Saturday\n\n\
-    Start slowly. In the afternoon the light is lovely until about three, so that's the time to **go outside**:\n\n\
-    1. Pack cocoa and buns\n2. Take the sledges up the hill\n3. Be home before it gets dark\n\n\
-    ## Sunday\n\n\
-    A baking day. Rose knows the best recipe, and Leo can do the icing.\n\n\
-    | Who | What they get to do | When |\n|---|---|---|\n\
-    | Emma | Chooses the music | All day |\n| Leo | Icing and sprinkles | 13:00 |\n| Rose | The secret recipe | 11:00 |\n| Alice | Nothing at all | 14:00 |\n\n\
-    > You said last year that you wanted fewer plans and more time. This leaves both evenings free.\n\n\
-    Shall I put it in the calendar?";
+const WEEKEND: &str = "It's just before Christmas, and everybody is at home. The light is lovely until about three, \
+    so I would go outside on Saturday and bake on Sunday. This is what you have already, and what I would add:";
+
+const WEEKEND_CODE: &str = r#"
+function view() {
+    const saturday = add_days(today, (6 - new Date(today).getUTCDay() + 7) % 7);
+    return [
+        agenda(saturday, add_days(saturday, 1)),
+        list([
+            { title: "Take the sledges up the hill", text: "Pack cocoa and buns", icon: "mountain", color: "blue", end: "13:00" },
+            { title: "Bake with Rose", text: "Leo does the icing", icon: "cookie", color: "orange", end: "Sunday" },
+        ], { title: "My ideas" }),
+        row(button("Put both in the calendar", ask("Put both in the calendar"), { primary: true }),
+            button("Something calmer", ask("I would like something calmer"))),
+    ];
+}"#;
+
+const ELECTRICITY: &str = "It went up when it got cold, as every year. The car is what you can do most about: it charges \
+    when electricity costs the most.";
+
+const ELECTRICITY_CODE: &str = r#"[
+    grid([stat("December so far", "1 140 kWh", { icon: "energy", color: "yellow" }),
+          stat("Same days last year", "1 235 kWh", { note: "8% less now", icon: "loss", color: "green" })]),
+    chart("bar", ["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], [
+        { name: "Heating", values: [120, 140, 380, 720, 1050, 780] },
+        { name: "Car", values: [310, 290, 330, 340, 360, 240] },
+        { name: "Everything else", values: [260, 270, 280, 300, 320, 120] },
+    ], { unit: "kWh" }),
+    row(button("Charge the car at night", ask("Charge the car at night from now on"))),
+]"#;
+
+const DENTIST: &str = r#"
+function view() {
+    const [found] = sql`select id from events where title ilike '%dentist%' limit 1`;
+    return [found ? event(found.id) : empty("No dentist in the calendar", { icon: "tooth" })];
+}"#;
 
 const LONG: &str = "Here is how the hub finds the next full moon. It is a small calculation:\n\n\
     ```rust\nfn next_full_moon(after: Date) -> Date {\n    let days = (after - KNOWN_FULL_MOON).get_days() as f64;\n    \

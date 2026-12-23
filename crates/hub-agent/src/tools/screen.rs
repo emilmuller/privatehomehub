@@ -94,7 +94,7 @@ impl Job for OpenScreen {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SaveInput {
-    /// What people see in the list of the app: one or two words, such as "Shopping". A screen with this name is
+    /// What people see in the list of the app: one or two words, such as "Chores". A screen with this name is
     /// changed.
     name: String,
     /// home if the whole household should have it, private if only the person should.
