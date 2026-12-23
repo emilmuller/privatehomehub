@@ -256,6 +256,7 @@ impl World {
             system: "You judge the work of an assistant strictly and fairly.",
             tools: &[],
             messages: &messages,
+            job: "judging",
             conversation: None,
             titles: false,
             max_output: None,

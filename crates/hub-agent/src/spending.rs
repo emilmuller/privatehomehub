@@ -85,6 +85,7 @@ impl Spending {
         // Where time and money go. Never what it was about.
         let usage = open.usage;
         tracing::info!(
+            job = request.job,
             model = model.name,
             tools = request.tools.len(),
             messages = request.messages.len(),
