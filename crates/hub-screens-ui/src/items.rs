@@ -36,7 +36,7 @@ impl Render for Ghost {
             .rounded(px(14.))
             .bg(c.flyout)
             .border_1()
-            .border_color(c.glow_border)
+            .border_color(c.selected_border)
             .shadow_lg()
             .font_family(style.text_font.clone())
             .text_color(c.text)
@@ -270,7 +270,7 @@ impl Draw<'_, '_, '_> {
             });
         let inside = match column.drop.clone() {
             Some(drop) => {
-                let (screen, glow) = (self.page.screen.id, c.glow);
+                let (screen, glow) = (self.page.screen.id, c.selected);
                 inside
                     .drag_over::<Dragged>(
                         move |this, dragged, _, _| {

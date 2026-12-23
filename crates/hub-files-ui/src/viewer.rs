@@ -26,6 +26,7 @@ use crate::{
     cover::{between, filling, follow, photo},
     files::as_photo,
     motion::{Glide, Rise, mix, spring},
+    photos::out_of_the_trash,
     pick,
     pictures::{Pictures, open_file},
     tile,
@@ -534,6 +535,7 @@ impl Viewer {
 
     fn trash(&mut self, cx: &mut Context<Self>) {
         self.call(cx, async move |session: Session, id| session.move_to_trash(id).await);
+        out_of_the_trash(vec![self.current()], cx);
         self.from = None;
         self.close(cx);
     }

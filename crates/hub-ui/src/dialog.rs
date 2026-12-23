@@ -140,7 +140,7 @@ struct DialogWindow {
     title: SharedString,
     view: AnyView,
     here: FocusHandle,
-    _follows: [Subscription; 4],
+    _follows: [Subscription; 5],
 }
 
 impl DialogWindow {

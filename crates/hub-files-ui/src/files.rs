@@ -549,7 +549,7 @@ impl FilesPage {
         let of = |space, id, icon, name, cx: &mut Context<Self>| {
             let c = c.clone();
             side_item(id, icon, name, None, is_in(space), cx)
-                .drag_over::<Dragged>(move |this, _, _, _| this.bg(c.glow).text_color(c.accent_text))
+                .drag_over::<Dragged>(move |this, _, _, _| this.bg(c.selected).text_color(c.accent_text))
                 .on_drop(cx.listener(move |this, dragged: &Dragged, _, cx| this.put_into(dragged, space, None, cx)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.go(Showing::Folder(space, Vec::new()), window, cx);
@@ -666,7 +666,7 @@ impl FilesPage {
                     .cursor_pointer()
                     .text_color(c.text_secondary)
                     .hover(|this| this.bg(c.subtle_hover))
-                    .drag_over::<Dragged>(move |this, _, _, _| this.bg(c.glow).text_color(c.accent_text))
+                    .drag_over::<Dragged>(move |this, _, _, _| this.bg(c.selected).text_color(c.accent_text))
                     .on_drop(cx.listener(move |this, dragged: &Dragged, _, cx| this.put_into(dragged, space, id, cx)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let path = path_of(&this.showing)[..depth].to_vec();
@@ -711,7 +711,7 @@ impl FilesPage {
             .role(Role::Button)
             .aria_label(file.name.clone())
             .map(|this| match chosen {
-                true => this.bg(c.accent.opacity(0.14)).border_color(c.accent.opacity(0.45)),
+                true => this.bg(c.selected).border_color(c.accent.opacity(0.45)),
                 false => this.hover(|this| this.bg(c.subtle_hover)),
             })
             .on_hover(move |over, _, cx| {
@@ -739,7 +739,7 @@ impl FilesPage {
                 this.can_drop(move |dragged, _, _| {
                     dragged.downcast_ref::<Dragged>().is_some_and(|it| it.0.iter().all(|file| file.id != id))
                 })
-                .drag_over::<Dragged>(move |this, _, _, _| this.bg(glow.glow).border_color(glow.accent))
+                .drag_over::<Dragged>(move |this, _, _, _| this.bg(glow.selected).border_color(glow.accent))
                 .on_drop(cx.listener(move |this, dragged: &Dragged, _, cx| {
                     this.put_into(dragged, space, Some(id), cx);
                 }))
@@ -863,7 +863,7 @@ impl FilesPage {
             .px(px(8.))
             .rounded(px(4.))
             .map(|this| match chosen {
-                true => this.bg(c.accent.opacity(0.14)),
+                true => this.bg(c.selected),
                 false => this.hover(|this| this.bg(c.subtle_hover)),
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -885,7 +885,7 @@ impl FilesPage {
                 this.can_drop(move |dragged, _, _| {
                     dragged.downcast_ref::<Dragged>().is_some_and(|it| it.0.iter().all(|file| file.id != id))
                 })
-                .drag_over::<Dragged>(move |this, _, _, _| this.bg(glow.glow))
+                .drag_over::<Dragged>(move |this, _, _, _| this.bg(glow.selected))
                 .on_drop(cx.listener(move |this, dragged: &Dragged, _, cx| {
                     this.put_into(dragged, space, Some(id), cx);
                 }))
@@ -1253,7 +1253,7 @@ impl Render for Carried {
                 .rounded_full()
                 .bg(style.colors.flyout)
                 .border_1()
-                .border_color(style.colors.glow_border)
+                .border_color(style.colors.selected_border)
                 .shadow_lg()
                 .child(icon.size(px(16.)).text_color(style.colors.accent_text))
                 .child(div().text_strong(&style).truncate().child(name)),

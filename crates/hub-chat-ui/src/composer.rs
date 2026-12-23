@@ -10,12 +10,12 @@ use gpui_kit::base::motion::transition;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, BoxShadow, ClipboardEntry, ClipboardItem, Context, EventEmitter, ExternalPaths, Focusable,
-    Image, PathPromptOptions, Pixels, Role, SharedString, Subscription, Window, div, img, px, white,
+    Anchor, AnyElement, ClipboardEntry, ClipboardItem, Context, EventEmitter, ExternalPaths, Focusable, Image,
+    PathPromptOptions, Pixels, Role, SharedString, Subscription, Window, div, img, px, white,
 };
 use hub_app::{Account, DraggedFiles};
 use hub_client::protocol::ai::{Computer, Content};
-use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, glass, menu};
+use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, menu, well};
 
 use crate::{hands::Hands, look, motion::quick, transcript::WIDTH};
 
@@ -203,7 +203,7 @@ impl Composer {
             .pl(px(11.))
             .pr(px(3.))
             .rounded_full()
-            .bg(c.glow)
+            .bg(c.selected)
             .text_caption(&style)
             .child(Icon::Folder.size(px(14.)).flex_none().text_color(c.accent_text))
             .child(div().truncate().text_color(c.text).child(name(Path::new(&computer.folder))))
@@ -339,7 +339,7 @@ impl Render for Composer {
         let pictures: Vec<_> = pictures.collect();
         let folder = self.folder_menu(cx);
         let place = self.computer.as_ref().map(|computer| self.place(computer, cx));
-        let dropped = c.glow;
+        let dropped = c.selected;
         let this = cx.weak_entity();
         let text = Textarea::new(&self.text)
             .appearance(false)
@@ -357,15 +357,7 @@ impl Render for Composer {
             .w_full()
             .max_w(px(WIDTH + 24.))
             .rounded(RADIUS)
-            .child(glass(RADIUS))
-            .child(
-                div().absolute().inset_0().rounded(RADIUS).border_1().border_color(c.glow_border).opacity(lit).shadow(
-                    vec![
-                        BoxShadow::new(px(0.), px(0.), c.glow.opacity(if style.dark { 0.5 } else { 0.16 }))
-                            .blur_radius(px(26.)),
-                    ],
-                ),
-            )
+            .child(well(RADIUS, lit))
             .flex()
             .flex_col()
             .gap(px(10.))

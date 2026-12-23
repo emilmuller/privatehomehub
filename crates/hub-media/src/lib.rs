@@ -8,7 +8,7 @@ mod picture;
 
 pub use facts::{Facts, facts, kind};
 pub use frame::{video_previews, video_still};
-pub use picture::{MAX_PICTURE, Previews, open, previews};
+pub use picture::{MAX_PICTURE, Previews, face, open, previews};
 
 pub type Result<T, E = MediaError> = std::result::Result<T, E>;
 

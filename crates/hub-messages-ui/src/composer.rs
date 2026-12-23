@@ -19,7 +19,7 @@ use hub_client::{
     Prepared, Source,
     messenger::{Attachment, Content, Text},
 };
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, flyout, glass, progress_ring_on};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, flyout, progress_ring_on, well};
 use uuid::Uuid;
 
 use crate::{
@@ -311,7 +311,7 @@ impl Composer {
                     .inset_0()
                     .rounded_full()
                     .opacity(strength)
-                    .bg(c.lamp())
+                    .bg(c.accent)
                     .shadow(vec![BoxShadow::new(px(0.), px(3.), c.accent.opacity(0.4)).blur_radius(px(12.))]),
             )
             .child(div().absolute().inset_0().flex().items_center().justify_center().child(if self.leaves_soon {
@@ -490,15 +490,7 @@ impl Render for Composer {
             .relative()
             .w_full()
             .rounded(RADIUS)
-            .child(glass(RADIUS))
-            .child(
-                div().absolute().inset_0().rounded(RADIUS).border_1().border_color(c.glow_border).opacity(lit).shadow(
-                    vec![
-                        BoxShadow::new(px(0.), px(0.), c.glow.opacity(if style.dark { 0.5 } else { 0.16 }))
-                            .blur_radius(px(26.)),
-                    ],
-                ),
-            )
+            .child(well(RADIUS, lit))
             .flex()
             .flex_col()
             .gap(px(8.))

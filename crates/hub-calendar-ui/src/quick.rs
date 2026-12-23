@@ -148,7 +148,7 @@ impl Quick {
                 .h(px(30.))
                 .px(px(11.))
                 .rounded_full()
-                .bg(c.accent.opacity(if style.dark { 0.20 } else { 0.10 }))
+                .bg(c.selected)
                 .text_body(&style)
                 .text_color(c.accent_text)
                 .child(icon.size(px(14.)))

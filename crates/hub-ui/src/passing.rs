@@ -5,14 +5,14 @@ use crate::{ActiveStyle, Button, StyledText, motion::Rise};
 
 /// Something that just happened, with one thing to do about it, at the bottom of a `relative()` box. Whoever shows it
 /// takes it away after some seconds. `id` is new for everything that happens.
-pub fn passing(id: impl Into<ElementId>, words: SharedString, action: Button, cx: &App) -> AnyElement {
+pub fn passing(id: impl Into<ElementId>, words: SharedString, action: Option<Button>, cx: &App) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
     div()
         .absolute()
         .left_0()
         .right_0()
-        .bottom(px(18.))
+        .bottom(px(40.))
         .px(px(12.))
         .flex()
         .justify_center()
@@ -22,19 +22,20 @@ pub fn passing(id: impl Into<ElementId>, words: SharedString, action: Button, cx
                 .flex()
                 .items_center()
                 .gap(px(14.))
-                .max_w(px(460.))
+                .min_h(px(44.))
+                .max_w(px(480.))
                 .min_w_0()
                 .pl(px(18.))
-                .pr(px(7.))
+                .pr(px(if action.is_some() { 7. } else { 18. }))
                 .py(px(7.))
                 .rounded(style.metrics.card_radius)
                 .bg(c.flyout)
                 .border_1()
-                .border_color(c.card_border)
+                .border_color(c.flyout_border)
                 .shadow_lg()
                 .text_body(&style)
                 .child(div().min_w_0().truncate().child(words))
-                .child(div().flex_none().child(action))
+                .children(action.map(|action| div().flex_none().child(action)))
                 .rise(id, 0),
         )
         .into_any_element()

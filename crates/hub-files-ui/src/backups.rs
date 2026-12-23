@@ -189,8 +189,8 @@ impl BackupsPage {
             // Like the windows of the house: there is light where somebody is home.
             .map(|this| match place.lit {
                 true => this
-                    .bg(c.lamp())
-                    .border_color(c.glow_border)
+                    .bg(c.accent)
+                    .border_color(c.selected_border)
                     .shadow(vec![gpui_kit::BoxShadow {
                         color: c.accent.opacity(0.45),
                         blur_radius: px(26.),
@@ -213,8 +213,8 @@ impl BackupsPage {
             .when(place.lit, |this| {
                 this.child(div().absolute().inset_0().rounded(radius).bg(linear_gradient(
                     180.,
-                    linear_color_stop(c.glow, 0.),
-                    linear_color_stop(c.glow.opacity(0.), 0.7),
+                    linear_color_stop(c.selected, 0.),
+                    linear_color_stop(c.selected.opacity(0.), 0.7),
                 )))
             })
             .child(
@@ -335,7 +335,7 @@ impl BackupsPage {
             ];
             let text = "What is there stays there, and the recovery key still opens it.";
             return row(
-                Icon::Warning.size(px(20.)).text_color(c.caution),
+                Icon::Warning.size(px(20.)).text_color(c.waiting_text),
                 format!("Stop copying to {}?", backup.name),
                 text,
                 actions,
@@ -356,7 +356,7 @@ impl BackupsPage {
         let front = match (&state.problem, running) {
             (Some(_), _) => Icon::Warning.size(px(20.)).text_color(c.critical).into_any_element(),
             (_, true) => progress_ring(("copying", id.as_u128() as usize), px(20.), cx).into_any_element(),
-            _ => Icon::Success.size(px(20.)).text_color(c.success).into_any_element(),
+            _ => Icon::Success.size(px(20.)).text_color(c.text_secondary).into_any_element(),
         };
         let more = Button::icon_only(("remove", id.as_u128() as usize), Icon::Delete, "Stop copying to this place")
             .kind(Kind::Subtle)
@@ -532,7 +532,7 @@ impl Render for BackupsPage {
             return page("backups", "Storage", purpose, self.overview.show(cx, |_| div().into_any_element()), cx);
         };
         let (icon, good, title, text) = self.verdict(&overview);
-        let color = if good { style.colors.success } else { style.colors.caution };
+        let color = if good { style.colors.text_secondary } else { style.colors.waiting_text };
         let verdict = div()
             .flex()
             .items_center()
@@ -812,7 +812,7 @@ fn option(id: (&'static str, usize), chosen: bool, style: &hub_ui::Style) -> gpu
         .border_1()
         .cursor_pointer()
         .border_color(if chosen { c.accent } else { c.control_border })
-        .bg(if chosen { c.glow } else { c.control })
+        .bg(if chosen { c.selected } else { c.control })
         .when(!chosen, |this| this.hover(|this| this.bg(c.control_hover)))
 }
 
@@ -889,7 +889,9 @@ impl Render for DiskForm {
                                 .child(div().text_strong(&style).child(disk.name.clone()))
                                 .child(div().text_caption(&style).child(text)),
                         )
-                        .when(disk.holds_the_hub, |this| this.child(Icon::Warning.size(px(16.)).text_color(c.caution)))
+                        .when(disk.holds_the_hub, |this| {
+                            this.child(Icon::Warning.size(px(16.)).text_color(c.waiting_text))
+                        })
                 });
                 let rows: Vec<_> = rows.collect();
                 div()
@@ -1045,7 +1047,7 @@ impl ServiceForm {
                                             div()
                                                 .px(px(8.))
                                                 .rounded_full()
-                                                .bg(c.glow)
+                                                .bg(c.selected)
                                                 .text_caption(&style)
                                                 .text_color(c.accent_text)
                                                 .child("Frozen"),

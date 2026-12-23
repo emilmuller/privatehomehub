@@ -203,7 +203,7 @@ fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> g
         (_, true) => c.text_disabled,
         _ => c.text,
     };
-    let highlight = c.accent.opacity(0.14);
+    let highlight = c.selected;
     let moon = page.sky.on(day, &page.zone, cx).moon;
     let (lit, unlit) = crate::tint::moon(&style);
     div()
@@ -216,7 +216,7 @@ fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> g
         .border_color(c.divider)
         .when(weekend || outside, |this| this.bg(c.subtle_pressed.opacity(0.6)))
         .hover(|this| this.bg(c.subtle_hover))
-        .when(day == page.day && !is_today, |this| this.bg(c.accent.opacity(0.08)))
+        .when(day == page.day && !is_today, |this| this.bg(c.selected))
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
             2 => this.new_event(day.at(9, 0, 0, 0), true, window, cx),
             _ => this.go(day, cx),

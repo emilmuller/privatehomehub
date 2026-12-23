@@ -1,7 +1,10 @@
+use std::collections::HashSet;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, FontWeight, Hsla, MouseButton, Pixels, Role, SharedString, Size, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, div, point, px, rgb,
+    AnyElement, App, FontWeight, Global, Hsla, MouseButton, Pixels, Role, SharedString, Size, TitlebarOptions, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowId, WindowOptions, div,
+    point, px, rgb,
 };
 
 use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::is_at_top};
@@ -65,12 +68,29 @@ pub(crate) fn native(window: &Window) -> Option<windows::Win32::Foundation::HWND
     }
 }
 
-/// Lets the screen be seen where a window draws nothing. The root of every window with controls in it paints a background.
+/// Windows that float on the screen without a frame.
+#[derive(Default)]
+struct Floating(HashSet<WindowId>);
+
+impl Global for Floating {}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn floats(window: &Window, cx: &App) -> bool {
+    cx.try_global::<Floating>().is_some_and(|floating| floating.0.contains(&window.window_handle().window_id()))
+}
+
+/// Lets the screen be seen where a window draws nothing, for something that floats on it. Call it before anything else.
 pub fn see_through(window: &mut Window, cx: &mut App) {
-    window.defer(cx, |window, cx| {
+    cx.default_global::<Floating>().0.insert(window.window_handle().window_id());
+    paint_root(false, window, cx);
+}
+
+/// The root of every window with controls in it paints a background, unless it is told not to.
+pub(crate) fn paint_root(paints: bool, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| {
         if let Some(Some(root)) = window.root::<gpui_kit::base::Root>() {
             root.update(cx, |root, cx| {
-                root.style().background = Some(gpui_kit::transparent_black().into());
+                root.style().background = (!paints).then(|| gpui_kit::transparent_black().into());
                 cx.notify();
             });
         }
@@ -108,7 +128,7 @@ pub fn app_window_options(
         }),
         app_owns_titlebar_drag: true,
         app_id: Some(app_id.to_owned()),
-        // The picture fills the window, and what fills it does not have to be mixed with what is behind it.
+        // On Windows 11 the material of the system takes its place, see `system`.
         window_background: if cfg!(any(target_os = "windows", target_os = "macos")) {
             WindowBackgroundAppearance::Opaque
         } else {
@@ -149,11 +169,7 @@ impl RenderOnce for TitleBar {
         let mut style = Style::clone(&cx.style());
         let at_top = is_at_top(window, cx);
         if self.in_the_dark {
-            let white = |opacity| Hsla { a: opacity, ..gpui_kit::white() };
-            let c = &mut style.colors;
-            (c.text, c.text_secondary, c.text_tertiary) = (white(0.95), white(0.75), white(0.5));
-            (c.subtle_hover, c.subtle_pressed, c.control, c.control_hover) =
-                (white(0.12), white(0.08), white(0.12), white(0.2));
+            style.colors = style.colors.on_photo();
         }
         div()
             .id("title-bar")

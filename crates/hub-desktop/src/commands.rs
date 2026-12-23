@@ -2,7 +2,7 @@
 
 use gpui_kit::{Action, App, KeyBinding, Window, actions};
 use hub_app::{
-    Account, bring_back, close_tab, new_tab, next_tab, save_windows, show, show_twice, stay_on_top, tab_to_window,
+    Account, bring_back, close_tab, new_tab, next_tab, save_windows, show, show_twice, stay_on_top, tab_to_window, undo,
 };
 use serde::Deserialize;
 
@@ -21,6 +21,7 @@ actions!(
         NextTab,
         TabBefore,
         BringBack,
+        Undo,
         ShowTwice,
         TabToWindow,
         StayOnTop,
@@ -76,6 +77,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", TabBefore, None),
         KeyBinding::new(main_key!("shift-t"), BringBack, None),
+        KeyBinding::new(main_key!("z"), Undo, None),
         KeyBinding::new(main_key!("shift-n"), ShowTwice, None),
         KeyBinding::new(main_key!("shift-d"), TabToWindow, None),
         KeyBinding::new(main_key!("shift-p"), StayOnTop, None),
@@ -90,6 +92,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &Search, cx| search::open(cx));
     cx.on_action(|_: &OpenSettings, cx| when_in(cx, |cx| desk::open_settings(None, cx)));
     cx.on_action(|_: &BringBack, cx| when_in(cx, bring_back));
+    cx.on_action(|_: &Undo, cx| when_in(cx, undo));
     cx.on_action(|_: &Quit, cx| quit(cx));
     cx.on_action(|_: &ShowShortcuts, cx| in_front(cx, shortcuts::show));
     cx.on_action(|_: &NewTab, cx| in_front(cx, new_tab));

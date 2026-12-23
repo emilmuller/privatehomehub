@@ -261,8 +261,8 @@ impl ScreenPage {
         let said = self.said.as_ref()?;
         let (icon, color) = match said.tone {
             Tone::Critical => (Icon::Error, c.critical),
-            Tone::Caution => (Icon::Warning, c.caution),
-            _ => (Icon::Success, c.success),
+            Tone::Caution => (Icon::Warning, c.waiting_text),
+            _ => (Icon::Success, c.text_secondary),
         };
         let pill = div()
             .flex()
@@ -274,7 +274,7 @@ impl ScreenPage {
             .rounded(px(22.))
             .bg(c.flyout)
             .border_1()
-            .border_color(c.card_border)
+            .border_color(c.flyout_border)
             .shadow_lg()
             .text_body(&style)
             .child(icon.size(px(16.)).text_color(color))

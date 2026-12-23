@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+futures.workspace = true
 gpui-kit.workspace = true
 hub-icons.workspace = true
 image.workspace = true
@@ -15,9 +16,12 @@ serde.workspace = true
 sys-locale.workspace = true
 tracing.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 raw-window-handle.workspace = true
-windows.workspace = true
+windows = { workspace = true, features = ["Foundation_Metadata"] }
 
 [lints]
 workspace = true

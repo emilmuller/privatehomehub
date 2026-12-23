@@ -8,7 +8,7 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Door, Field, Icon, Kind, Light, Link, Notice, Portrait, StyledText, TitleBar, Tone,
     glass, logo,
     motion::{ARRIVE, Rise},
-    progress_ring, switch,
+    on_photo, progress_ring, switch,
 };
 
 use super::{Ask, Step, Strength, Welcome};
@@ -16,7 +16,7 @@ use crate::{NAME, hub_details::hub_details, remember::Known};
 
 impl Render for Welcome {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title_bar = TitleBar::new().child(logo(px(16.))).child(NAME);
+        let title_bar = on_photo(TitleBar::new().child(logo(px(16.))).child(NAME));
         let view = div().flex().flex_col().size_full().child(title_bar);
         if matches!(self.step, Step::Looking) {
             return view.child(looking(cx));
@@ -67,7 +67,7 @@ impl Render for Welcome {
     }
 }
 
-const RADIUS: Pixels = px(26.);
+const RADIUS: Pixels = px(12.);
 
 /// Only the house at first, because most of the time that is all it takes.
 fn looking(cx: &mut Context<Welcome>) -> impl IntoElement {
@@ -450,7 +450,7 @@ impl Welcome {
                     .py(px(12.))
                     .pl(px(36.))
                     .pr(px(20.))
-                    .child(Icon::Shield.size(px(20.)).text_color(c.success))
+                    .child(Icon::Shield.size(px(20.)).text_color(c.text_secondary))
                     .child(
                         div()
                             .flex()
@@ -499,8 +499,8 @@ fn meter(strength: Strength, cx: &Context<Welcome>) -> impl IntoElement {
     let c = &style.colors;
     let color = match strength {
         Strength::Weak => c.critical,
-        Strength::Fair => c.caution,
-        Strength::Good | Strength::Strong => c.success,
+        Strength::Fair => c.waiting_text,
+        Strength::Good | Strength::Strong => c.text_secondary,
     };
     let filled = strength as usize + 1;
     div()

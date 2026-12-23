@@ -3,8 +3,8 @@ use std::rc::Rc;
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, BoxShadow, ClickEvent, ElementId, Hsla, Pixels, Role, SharedString, Window, div, linear_color_stop,
-    linear_gradient, px, rgb, transparent_black,
+    App, ClickEvent, ElementId, Hsla, Pixels, Role, SharedString, Window, div, linear_color_stop, linear_gradient, px,
+    rgb, transparent_black,
 };
 
 use crate::{
@@ -203,16 +203,17 @@ impl RenderOnce for Portrait {
                 .rounded_full()
                 .bg(c.flyout)
                 .border_1()
-                .border_color(c.card_border)
+                .border_color(c.flyout_border)
                 .child(icon.size(px(12.)).text_color(color))
         };
-        // Lamplight behind the face of whoever the pointer is over.
+        // A ring around the face of whoever the pointer is over.
         let glow = c.accent;
-        let halo = div().absolute().inset(px(-3.)).rounded_full().border_2().warm(&self.id, lit, move |this, light| {
-            this.border_color(blend(transparent_black(), glow, light)).shadow(vec![
-                BoxShadow::new(px(0.), px(6.), glow.opacity(0.35 * light)).blur_radius(px(26.)).spread_radius(px(1.)),
-            ])
-        });
+        let halo = div()
+            .absolute()
+            .inset(px(-3.))
+            .rounded_full()
+            .border_2()
+            .warm(&self.id, lit, move |this, light| this.border_color(blend(transparent_black(), glow, light)));
         let busy = self.busy.then(|| {
             div()
                 .absolute()

@@ -1,15 +1,15 @@
-//! The next thing that is on: over the calendar, and in its tile on Home.
+//! The next thing that is on: over the calendar, and on Home.
 
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, SharedString, Task, Window, div, px};
-use hub_app::{Account, Loaded, on_change, online};
+use gpui_kit::{App, ClickEvent, Context, FontWeight, Task, Window, div, px};
+use hub_app::{Account, Loaded, go_to, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
-use hub_ui::{ActiveStyle, Avatar, StyledText, region};
+use hub_ui::{ActiveStyle, Avatar, StyledText, Tile, glance, region};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 
-use crate::{TOPICS, layout, tint::Tint, words};
+use crate::{CALENDAR, TOPICS, layout, tint::Tint, words};
 
 /// What is on now or comes next. Things that take whole days only count if there is nothing else.
 pub fn next(occurrences: &[Occurrence], now: Timestamp) -> Option<&Occurrence> {
@@ -40,7 +40,7 @@ pub fn when(occurrence: &Occurrence, now: Timestamp, zone: &TimeZone) -> String 
     }
 }
 
-/// The tile on Home.
+/// The part of Home about it.
 pub struct Next {
     known: Loaded<Known>,
     /// The day it was fetched on. A tablet on the wall can stay on Home for weeks.
@@ -114,53 +114,75 @@ struct Found {
     people: Vec<String>,
 }
 
-fn find(known: &Known, now: Timestamp) -> Option<Found> {
-    let occurrence = next(&known.occurrences, now)?.clone();
+/// What is on now or comes next, and what comes after that.
+fn find(known: &Known, now: Timestamp) -> Vec<Found> {
+    let mut found = Vec::new();
+    if let Some(first) = next(&known.occurrences, now) {
+        found.push(first);
+        let rest: Vec<_> = known.occurrences.iter().filter(|other| !std::ptr::eq(*other, first)).cloned().collect();
+        let second = next(&rest, now).and_then(|second| {
+            known.occurrences.iter().find(|other| other.starts_at == second.starts_at && other.title == second.title)
+        });
+        found.extend(second);
+    }
+    found.into_iter().map(|occurrence| details(known, occurrence.clone())).collect()
+}
+
+fn details(known: &Known, occurrence: Occurrence) -> Found {
     let calendar = known.calendars.iter().find(|calendar| calendar.id == occurrence.calendar);
     let color = occurrence.color.clone().or_else(|| Some(calendar?.details.color.clone()));
     let name = |who: &Participant| known.people.iter().find(|person| person.id == who.person).map(|p| p.name.clone());
     let people = occurrence.people.iter().filter_map(name).collect();
-    Some(Found { color: color.unwrap_or_default(), people, occurrence })
+    Found { color: color.unwrap_or_default(), people, occurrence }
 }
 
 impl Render for Next {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
+        let c = &style.colors;
         let now = ZonedDateTime::now();
-        let found = self.known.ready().and_then(|known| find(known, now.timestamp()));
-        let (title, text): (SharedString, String) = match &found {
-            Some(found) => {
-                let when = when(&found.occurrence, now.timestamp(), now.time_zone());
-                (found.occurrence.title.clone().into(), words::capital(&when))
-            }
-            None if self.known.ready().is_some() => {
-                ("Nothing planned".into(), "The next two weeks are all yours".into())
-            }
-            None => ("".into(), String::new()),
-        };
-        let bar = found.as_ref().map(|found| {
-            div().flex_none().w(px(4.)).h(px(44.)).rounded_full().bg(Tint::of(&found.color, &style).solid)
-        });
-        let faces = found.iter().flat_map(|found| &found.people).take(4);
-        let faces: Vec<_> = faces.map(|name| Avatar::new(name.clone()).size(px(22.))).collect();
-        div().flex().items_center().gap(px(12.)).children(bar).child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(5.))
-                .child(div().text_subtitle(&style).line_clamp(2).child(title))
-                .child(
+        let found = self.known.ready().map(|known| find(known, now.timestamp()));
+        let is_free = found.as_ref().is_some_and(Vec::is_empty);
+        let go = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(CALENDAR.id, cx);
+        let lines: Vec<_> = found
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(index, Found { occurrence, color, people })| {
+                let when = words::capital(&when(&occurrence, now.timestamp(), now.time_zone()));
+                let faces: Vec<_> = people.iter().take(4).map(|name| Avatar::new(name.clone()).size(px(22.))).collect();
+                Tile::new(("next", index), format!("{}. {when}", occurrence.title), go).child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .h(px(22.))
-                        .child(div().flex_1().min_w_0().text_caption(&style).truncate().child(text))
+                        .gap(px(12.))
+                        .child(div().flex_none().w(px(4.)).h(px(36.)).rounded_full().bg(Tint::of(&color, &style).solid))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_body(&style)
+                                        .when(index == 0, |this| this.font_weight(FontWeight::SEMIBOLD))
+                                        .truncate()
+                                        .child(occurrence.title.clone()),
+                                )
+                                .child(div().text_body(&style).text_color(c.text_secondary).truncate().child(when)),
+                        )
                         .child(div().flex().flex_none().gap(px(3.)).children(faces)),
-                ),
-        )
+                )
+            })
+            .collect();
+        glance("Next", cx).children(lines).when(is_free, |this| {
+            this.child(
+                Tile::new("nothing", "Nothing planned", go)
+                    .child(div().text_body(&style).child("Nothing planned"))
+                    .child(
+                        div().text_body(&style).text_color(c.text_secondary).child("The next two weeks are all yours"),
+                    ),
+            )
+        })
     }
 }
 

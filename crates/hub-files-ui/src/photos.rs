@@ -12,7 +12,7 @@ use gpui_kit::{
     MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Task, Window, div, point, px, size,
     white,
 };
-use hub_app::{Account, DraggedFiles, Loaded, Section, failure, keep_in, on_change, online, show};
+use hub_app::{Account, DraggedFiles, Loaded, Section, can_undo, failure, keep_in, on_change, online, show};
 use hub_client::{
     Error, Session,
     protocol::{Album, ChangeFile, Destination, Guess, InPhotos, NewTag, Person, PersonSummary, Space, WallPhoto},
@@ -41,7 +41,6 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
     window.focus(&page.read(cx).focus.clone(), cx);
     page.into()
 })
-.glance(|_, cx| cx.new(crate::glance::Newest::new).into())
 .size(1180., 780.)
 .things(viewer::thing);
 
@@ -517,7 +516,9 @@ impl Photos {
     }
 
     fn trash(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<Uuid> = self.chosen.iter().copied().collect();
         self.with_chosen(cx, |session, id| async move { session.move_to_trash(id).await });
+        out_of_the_trash(ids, cx);
     }
 
     fn move_chosen(&mut self, space: Space, cx: &mut Context<Self>) {
@@ -1191,9 +1192,9 @@ impl Photos {
                 .gap(px(18.))
                 .p(px(16.))
                 .rounded(style.metrics.card_radius)
-                .bg(c.glow)
+                .bg(c.selected)
                 .border_1()
-                .border_color(c.glow_border)
+                .border_color(c.selected_border)
                 .child(Icon::Person.size(px(24.)).text_color(c.accent_text))
                 .child(
                     div()
@@ -1364,4 +1365,20 @@ impl Render for Photos {
         let screen = screen(self.toolbar(room, cx), page, cx);
         div().size_full().flex().child(self.places(window, cx)).child(div().flex_1().min_w_0().h_full().child(screen))
     }
+}
+
+/// Lets people take back that they moved something to the trash.
+pub fn out_of_the_trash(ids: Vec<Uuid>, cx: &mut App) {
+    let words = match ids.len() {
+        0 => return,
+        1 => "Moved to the trash".into(),
+        count => format!("{count} moved to the trash"),
+    };
+    let back = |session: Session| async move {
+        for id in ids {
+            session.bring_back(id).await?;
+        }
+        Ok(())
+    };
+    can_undo(words, back, cx);
 }

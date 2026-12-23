@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use hub_crypto::{account::AccountKey, device::DeviceKey};
 use hub_protocol::{
     AllowWeather, Bytes, Device, HubKey, InviteCreated, Location, Me, NewHubName, NewPerson, NewRestorePoint, Outside,
-    Person, PersonSummary, ProblemCode, RestorePoint, SignedIn, StartByItself,
+    Person, PersonPicture, PersonSummary, ProblemCode, RestorePoint, SignedIn, StartByItself,
 };
 use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -149,6 +149,29 @@ impl Session {
 
     pub async fn add_person(&self, name: &str) -> Result<Person, Error> {
         self.post("/people", &NewPerson { name: name.into() }).await
+    }
+
+    /// Who has a picture.
+    pub async fn pictures(&self) -> Result<Vec<PersonPicture>, Error> {
+        self.get("/people/pictures").await
+    }
+
+    /// The picture of a person, a square JPEG.
+    pub async fn picture(&self, person: Uuid) -> Result<Vec<u8>, Error> {
+        let response = self.send(Method::GET, &format!("/people/{person}/picture"), |request| request).await?;
+        Ok(response.bytes().await?.into())
+    }
+
+    /// Everybody chooses their own, and the owner chooses for those without an account.
+    pub async fn choose_picture(&self, person: Uuid, picture: Vec<u8>) -> Result<(), Error> {
+        let picture = bytes::Bytes::from(picture);
+        self.send(Method::PUT, &format!("/people/{person}/picture"), |request| request.body(picture.clone())).await?;
+        Ok(())
+    }
+
+    pub async fn remove_picture(&self, person: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/people/{person}/picture"), |request| request).await?;
+        Ok(())
     }
 
     /// Makes a link with which this person can create an account.

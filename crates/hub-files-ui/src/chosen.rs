@@ -115,7 +115,7 @@ pub fn bar(
         .pr(px(8.))
         .rounded(px(12.))
         .border_1()
-        .border_color(style.colors.card_border)
+        .border_color(style.colors.flyout_border)
         .bg(style.colors.flyout)
         .shadow_xl()
         .child(div().text_strong(&style).pr(px(10.)).child(format!("{count} chosen")))

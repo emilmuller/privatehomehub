@@ -408,7 +408,7 @@ impl Transcript {
         let block = div().relative().w_full().max_w(px(WIDTH));
         let block = block
             .when(lit > 0., |this| {
-                let glow = cx.style().colors.glow.opacity(lit);
+                let glow = cx.style().colors.selected.opacity(lit);
                 this.child(div().absolute().inset(px(-10.)).rounded(px(18.)).bg(glow))
             })
             .child(content);
@@ -430,9 +430,9 @@ impl Transcript {
             .py(px(10.))
             .rounded(px(20.))
             .rounded_br(px(6.))
-            .bg(c.glow)
+            .bg(c.selected)
             .border_1()
-            .border_color(c.glow_border)
+            .border_color(c.selected_border)
             .text_size(look::text_size(&style))
             .line_height(look::line_height(&style))
             .text_color(c.text)
@@ -554,7 +554,7 @@ impl Transcript {
         let front = if running.is_some() {
             Light::new(("work-light", number), px(16.)).working(true).into_any_element()
         } else if did().any(|step| step.state == StepState::Failed) {
-            Icon::Warning.size(px(16.)).text_color(c.caution).into_any_element()
+            Icon::Warning.size(px(16.)).text_color(c.waiting_text).into_any_element()
         } else {
             did().next_back().map_or(StepKind::Thinking, |step| step.kind).icon().size(px(16.)).into_any_element()
         };
@@ -614,7 +614,7 @@ impl Transcript {
         let has_more = !is_thought && !(step.input.is_empty() && step.output.is_empty());
         let icon = match step.state {
             StepState::Running => Light::new(("step-light", place), px(14.)).working(true).into_any_element(),
-            StepState::Failed => Icon::Warning.size(px(14.)).text_color(c.caution).into_any_element(),
+            StepState::Failed => Icon::Warning.size(px(14.)).text_color(c.waiting_text).into_any_element(),
             StepState::Done => step.kind.icon().size(px(14.)).text_color(c.text_tertiary).into_any_element(),
         };
         let title = div()
@@ -893,9 +893,9 @@ fn screen_card(index: usize, built: Built, cx: &App) -> impl IntoElement + use<>
                 .justify_center()
                 .size(px(42.))
                 .rounded(px(13.))
-                .bg(c.glow)
+                .bg(c.selected)
                 .border_1()
-                .border_color(c.glow_border)
+                .border_color(c.selected_border)
                 .child(Icon::Named("layout-grid").size(px(20.)).text_color(c.accent_text)),
         )
         .child(

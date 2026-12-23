@@ -278,7 +278,7 @@ impl Mind {
                         .flex()
                         .gap(px(8.))
                         .text_caption(&style)
-                        .child(Icon::Warning.size(px(14.)).text_color(c.caution))
+                        .child(Icon::Warning.size(px(14.)).text_color(c.waiting_text))
                         .child(div().flex_1().min_w_0().child(problem))
                 }))
                 .child(

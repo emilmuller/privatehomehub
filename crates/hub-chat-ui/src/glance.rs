@@ -1,75 +1,54 @@
-//! What Home shows of the AI: a field to ask something right there, and what it is busy with.
-
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Subscription, Window, div, px};
 use hub_app::go_to;
 use hub_client::protocol::ai::ConversationState;
-use hub_ui::{ActiveStyle, Field, Light, StyledText};
+use hub_ui::{ActiveStyle, Light, StyledText};
 
 use crate::{ASSISTANT, page::Assistant};
 
-pub struct Glance {
-    text: Entity<InputState>,
+/// What the AI is busy with, or what it needs somebody for. Nothing when it rests.
+pub struct AtHand {
     /// The one that listens, which knows everything already and keeps up to date.
     assistant: Entity<Assistant>,
-    _changes: [Subscription; 2],
+    _changes: Subscription,
 }
 
-impl Glance {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl AtHand {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let assistant = Assistant::listening(cx);
-        let text = cx.new(|cx| InputState::new(window, cx).placeholder("Ask anything"));
-        let changes = [
-            cx.observe(&assistant, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&text, window, |this, text, event, window, cx| {
-                let InputEvent::PressEnter { .. } = event else { return };
-                let words = text.read(cx).value().trim().to_owned();
-                if words.is_empty() {
-                    return;
-                }
-                text.update(cx, |text, cx| text.set_value("", window, cx));
-                match this.assistant.read(cx).is_ready() {
-                    true => crate::ask(words, cx),
-                    false => go_to(ASSISTANT.id, cx),
-                }
-            }),
-        ];
-        Self { text, assistant, _changes: changes }
+        let changes = cx.observe(&assistant, |_, _, cx| cx.notify());
+        Self { assistant, _changes: changes }
     }
 }
 
-impl Render for Glance {
+impl Render for AtHand {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let at_hand = self.assistant.read(cx).at_hand();
-        let is_working = at_hand.is_some_and(|conversation| conversation.state == ConversationState::Working);
-        let words = match at_hand.map(|conversation| (conversation.state, conversation.title.trim())) {
-            Some((ConversationState::Waiting, "")) => "It has a question for you".to_owned(),
-            Some((ConversationState::Waiting, title)) => format!("Needs you: {title}"),
-            Some((_, "")) => "Working on something".to_owned(),
-            Some((_, title)) => format!("Working on: {title}"),
-            None => "Works while you are away".to_owned(),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(
-                // The tile around it leads to the page. A click in here is for writing.
-                div()
-                    .id("ask")
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(Field::new(&self.text, "Ask the AI").bare()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(9.))
-                    .text_caption(&style)
-                    .children(at_hand.map(|_| Light::new("at-hand", px(12.)).working(is_working)))
-                    .child(div().flex_1().min_w_0().truncate().child(words)),
-            )
+        let c = &style.colors;
+        let at_hand = self.assistant.read(cx).at_hand().map(|conversation| {
+            let title = conversation.title.trim();
+            let words = match (conversation.state, title) {
+                (ConversationState::Waiting, "") => "Your AI has a question for you".to_owned(),
+                (ConversationState::Waiting, title) => format!("Your AI needs you: {title}"),
+                (_, "") => "Your AI is working on something".to_owned(),
+                (_, title) => format!("Your AI is working on: {title}"),
+            };
+            (words, conversation.state == ConversationState::Working)
+        });
+        div().children(at_hand.map(|(words, is_working)| {
+            div()
+                .id("at-hand")
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(8.))
+                .py(px(4.))
+                .mx(px(-8.))
+                .rounded(style.metrics.control_radius)
+                .hover(|this| this.bg(c.subtle_hover))
+                .on_click(|_, _, cx| go_to(ASSISTANT.id, cx))
+                .child(Light::new("at-hand-light", px(12.)).working(is_working))
+                .child(div().flex_1().min_w_0().truncate().text_body(&style).child(words))
+        }))
     }
 }

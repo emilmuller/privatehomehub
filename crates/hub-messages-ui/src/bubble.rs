@@ -39,13 +39,13 @@ pub fn background(side: Side, corners: Corners<Pixels>, lit: f32, cx: &App) -> i
             }
             match side {
                 Side::Mine => {
-                    window.paint_quad(quad(bounds, corners, c.lamp(), px(0.), none, BorderStyle::Solid));
+                    window.paint_quad(quad(bounds, corners, c.said, px(0.), none, BorderStyle::Solid));
                 }
                 Side::Theirs => {
                     window.paint_quad(quad(bounds, corners, c.subtle_hover, px(0.), none, BorderStyle::Solid));
                 }
                 Side::Ai => {
-                    window.paint_quad(quad(bounds, corners, c.glow, px(1.), c.glow_border, BorderStyle::Solid));
+                    window.paint_quad(quad(bounds, corners, c.card, px(1.), c.card_border, BorderStyle::Solid));
                 }
             }
         },

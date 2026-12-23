@@ -421,10 +421,10 @@ fn empty(title: &str, name: Option<&str>, text: Option<&str>, style: &Style) -> 
                 .size(px(76.))
                 .mb(px(14.))
                 .rounded_full()
-                .bg(c.glow)
+                .bg(c.selected)
                 .border_1()
-                .border_color(c.glow_border)
-                .shadow(vec![BoxShadow::new(px(0.), px(0.), c.accent.opacity(0.22)).blur_radius(px(38.))])
+                .border_color(c.selected_border)
+                .shadow(vec![BoxShadow::new(px(0.), px(0.), c.selected).blur_radius(px(38.))])
                 .child(icon(name.unwrap_or("sparkles")).size(px(32.)).text_color(c.accent_text)),
         )
         .child(div().text_subtitle(style).text_center().child(title.to_owned()))

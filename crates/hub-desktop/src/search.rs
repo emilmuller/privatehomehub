@@ -12,7 +12,7 @@ use gpui_kit::{
 use hub_app::{Account, Hit, bring_back, gather, go_to_and, open_window_set, show_twice, window_sets};
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_glass,
+    ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet,
     motion::{PAGE, settle},
     remove_system_shadow, see_through,
 };
@@ -112,7 +112,7 @@ struct Finder {
     asking: Vec<Task<()>>,
     scroll: ScrollHandle,
     was_active: bool,
-    _follows: [Subscription; 4],
+    _follows: [Subscription; 5],
 }
 
 impl Finder {
@@ -254,7 +254,7 @@ impl Finder {
             .h(LINE)
             .px(px(12.))
             .rounded(style.metrics.control_radius)
-            .when(is_chosen, |this| this.bg(c.accent.opacity(if style.dark { 0.24 } else { 0.16 })))
+            .when(is_chosen, |this| this.bg(c.selected))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.chosen != index {
                     this.chosen = index;
@@ -363,7 +363,7 @@ impl Render for Finder {
             // What is next to the card is nothing, but a click in it is not for nothing.
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(floating_glass(radius))
+            .child(floating_sheet(radius))
             .child(
                 div()
                     .relative()

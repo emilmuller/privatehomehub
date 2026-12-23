@@ -342,7 +342,7 @@ fn way(icon: Icon, title: &'static str, text: &'static str, cx: &Context<Page>) 
                         .justify_center()
                         .size(px(40.))
                         .rounded(px(11.))
-                        .bg(style.colors.glow)
+                        .bg(style.colors.selected)
                         .child(icon.size(px(20.)).text_color(style.colors.accent_text)),
                 )
                 .child(

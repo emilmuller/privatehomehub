@@ -12,9 +12,9 @@ use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::time_field::{HourCycle, TimePrecision};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, Entity, Font, FontWeight, Global,
-    Hsla, Pixels, Point, Role, SharedString, SpringAnimation, StyleRefinement, TextRun, Toggled, Window, WindowId,
-    anchored, deferred, div, px, transparent_black,
+    Anchor, AnimationExt, AnyElement, App, ClickEvent, Context, ElementId, Entity, Font, FontWeight, Global, Hsla,
+    Pixels, Point, Role, SharedString, SpringAnimation, StyleRefinement, TextRun, Toggled, Window, WindowId, anchored,
+    deferred, div, px, transparent_black,
 };
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -217,7 +217,7 @@ pub fn menu_at(
         .rounded(MENU_RADIUS)
         .bg(c.flyout)
         .border_1()
-        .border_color(c.card_border)
+        .border_color(c.flyout_border)
         .shadow_lg()
         .children(rows.collect::<Vec<_>>())
         .on_mouse_down_out(move |_, window, cx| on_close(window, cx));
@@ -358,7 +358,7 @@ fn menu_row(
         .text_body(style)
         .when(option.note.is_some(), |this| this.py(px(6.)))
         .when(option.divided, |this| this.mt(px(9.)))
-        .bg(if selected { c.glow } else { transparent_black() })
+        .bg(if selected { c.selected } else { transparent_black() })
         .when(!selected, |this| this.hover(|this| this.bg(c.subtle_hover)))
         .active(|this| this.bg(c.subtle_pressed))
         .when(option.divided, |this| {
@@ -425,7 +425,7 @@ impl RenderOnce for Shown {
             .border_1()
             .border_color(if self.open { c.accent } else { c.field_edge })
             .bg(if self.open { c.field_focused } else { c.field })
-            .when(!self.open, |this| this.hover(|this| this.border_color(c.glow_border).bg(c.control_hover)))
+            .when(!self.open, |this| this.hover(|this| this.bg(c.control_hover)))
             .relative()
             .track_focus(&focus.handle)
             .text_body(&style)
@@ -522,9 +522,9 @@ impl RenderOnce for Segmented {
                 .top(px(EDGE))
                 .bottom(px(EDGE))
                 .rounded(inner)
-                .bg(if style.dark { c.glow } else { gpui_kit::white() })
+                .bg(if style.dark { c.control_hover } else { gpui_kit::white() })
                 .border_1()
-                .border_color(c.glow_border)
+                .border_color(c.control_border)
                 .when(!style.dark, |this| this.shadow_xs())
                 .with_spring("place", glide(left), |this, left| this.left(px(EDGE + left)))
                 .map_element(|this| this)
@@ -580,14 +580,9 @@ impl RenderOnce for Switch {
             move |this, t| {
                 let c = &colors;
                 let light = t.clamp(0., 1.);
-                let thumb = if light > 0.5 { c.on_accent } else { gpui_kit::white() };
-                this.bg(blend(c.text_disabled.opacity(0.6), c.accent, light))
-                    .border_color(blend(c.control_border, c.accent, light))
-                    .shadow(vec![
-                        BoxShadow::new(px(0.), px(2.), c.accent.opacity(0.45 * light))
-                            .blur_radius(px(7.))
-                            .spread_radius(px(-1.)),
-                    ])
+                let thumb = blend(c.text_secondary, c.on_accent, light);
+                this.bg(blend(c.control_disabled, c.accent, light))
+                    .border_color(blend(c.text_tertiary, c.accent, light))
                     .child(
                         div()
                             .absolute()
@@ -669,7 +664,7 @@ impl RenderOnce for DateField {
                     .border_1()
                     .border_color(c.field_edge)
                     .bg(c.field)
-                    .hover(|this| this.border_color(c.glow_border).bg(c.control_hover))
+                    .hover(|this| this.bg(c.control_hover))
                     .child(DatePicker::new(&self.state).appearance(false).accessibility_label(self.label)),
             )
     }
