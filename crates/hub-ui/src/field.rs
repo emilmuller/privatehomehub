@@ -140,7 +140,7 @@ impl RenderOnce for Field {
             .flex_col()
             .w_full()
             .gap(px(5.))
-            .when(!self.bare, |this| {
+            .when(!self.bare && !self.label.is_empty(), |this| {
                 this.child(
                     div()
                         .text_label(&style)

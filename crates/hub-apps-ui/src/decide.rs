@@ -13,7 +13,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
-    open_dialog, switch,
+    open_dialog, smooth, switch,
 };
 
 use crate::{
@@ -270,7 +270,11 @@ impl Decide {
             .flex()
             .flex_col()
             .gap(px(20.))
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+            .child(
+                smooth("trouble")
+                    .in_gap(px(20.))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+            )
             .children(self.who(cx))
             .when(matches!(self.about, About::New), |this| {
                 this.child(

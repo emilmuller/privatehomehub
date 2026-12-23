@@ -7,18 +7,14 @@ use gpui_kit::base::motion::transition;
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Entity, EventEmitter, Pixels, SharedString, Subscription, WeakEntity, Window,
-    WindowId, div, px,
+    App, Context, Entity, EventEmitter, Pixels, SharedString, Subscription, WeakEntity, Window, WindowId, div, px,
 };
 use hub_app::{Account, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, show};
-use hub_client::protocol::{
-    Role,
-    ai::{
-        AiEvent, AiStatus, Answer, Computer, Content, Conversation, ConversationChange, ConversationKind,
-        ConversationState, Notification, Placed,
-    },
+use hub_client::protocol::ai::{
+    AiEvent, AiStatus, Answer, Computer, Content, Conversation, ConversationChange, ConversationKind,
+    ConversationState, Notification, Placed,
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, Toolbar, menu, page_width};
+use hub_ui::{ActiveStyle, Button, Icon, Light, StyledText, Toolbar, page_width};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -29,6 +25,7 @@ use crate::{
     hands,
     jobs::{self, Jobs, ShowTopic},
     look,
+    model::ModelInUse,
     motion::{quick, smooth},
     news::beginning,
     setup::{Chosen, Setup},
@@ -73,6 +70,7 @@ pub struct Assistant {
     pub(crate) news: Vec<Notification>,
     /// Open while the owner chooses the AI, or as long as there is none.
     setup: Option<Entity<Setup>>,
+    model: Option<Entity<ModelInUse>>,
     /// The folder the next words are about.
     computer: Option<Computer>,
     shows_about: bool,
@@ -165,6 +163,7 @@ impl Assistant {
             shows_jobs: false,
             news: Vec::new(),
             setup: None,
+            model: None,
             computer: None,
             shows_about: false,
             finder: Finder::default(),
@@ -176,6 +175,10 @@ impl Assistant {
         };
         this.load(cx);
         this
+    }
+
+    pub(crate) fn status(&self) -> Option<&AiStatus> {
+        self.status.ready()
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -251,6 +254,13 @@ impl Assistant {
                 for transcript in self.known.values() {
                     transcript.update(cx, Transcript::load);
                 }
+                return;
+            }
+            AiEvent::ModelChosen { model } => {
+                if let Loaded::Ready(status) = &mut self.status {
+                    status.model = model.clone().or(status.models.first().map(|first| first.name.clone()));
+                }
+                cx.notify();
                 return;
             }
             AiEvent::Notification { notification } => {
@@ -338,6 +348,11 @@ impl Assistant {
         self.timeline = Some(cx.new(|cx| Timeline::of(transcript.clone(), cx)));
         self.open = Some(transcript);
         self.come_forward(cx);
+    }
+
+    /// A conversation to look at beside this one. It stays up to date like all the others.
+    pub(crate) fn beside(&mut self, id: Uuid, cx: &mut Context<Self>) -> Entity<Transcript> {
+        self.transcript(id, cx)
     }
 
     /// Shows a topic at the place that was found in it.
@@ -437,7 +452,7 @@ impl Assistant {
     }
 
     fn begin(&mut self, content: Vec<Content>, computer: Computer, cx: &mut Context<Self>) {
-        let transcript = cx.new(|cx| Transcript::begin(content, None, Some(computer), cx));
+        let transcript = cx.new(|cx| Transcript::begin(content, Some(computer), cx));
         self.watch(&transcript, cx);
         self.fresh.push(transcript);
         self.fill(cx);
@@ -485,7 +500,7 @@ impl Assistant {
         self.fresh.iter().chain(known).find(|one| one.read(cx).is_working()).cloned()
     }
 
-    fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let setup = cx.new(|cx| Setup::new(window, cx));
         cx.subscribe(&setup, |this, _, chosen, cx| {
             let was_ready = this.status.ready().is_some_and(|status| status.ready);
@@ -508,43 +523,6 @@ impl Assistant {
     fn title_of(&self, id: Uuid) -> Option<SharedString> {
         let conversation = self.conversations.ready()?.iter().find(|one| one.id == id)?;
         Some(conversation.title.clone().into()).filter(|title: &SharedString| !title.is_empty())
-    }
-
-    /// Which AI answers here.
-    fn model_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let models = &self.status.ready()?.models;
-        let own = match &self.open {
-            Some(open) => open.read(cx).conversation().and_then(|conversation| conversation.model.as_ref()),
-            None => None,
-        };
-        let now = own.or(models.first())?.clone();
-        let is_owner = cx.global::<Account>().me.role == Role::Owner;
-        // The whole chat always has the usual one. A topic can have another.
-        let models = if self.open.is_some() { models.as_slice() } else { &[] };
-        let mut options: Vec<Picked> = models
-            .iter()
-            .map(|name| if *name == now { Picked::from(name).icon(Icon::Check) } else { Picked::from(name) })
-            .collect();
-        if is_owner {
-            options.push(Picked::from("Choose the AI").icon(Icon::Chip).divided());
-        } else if models.len() < 2 {
-            return None;
-        }
-        let (this, names) = (cx.weak_entity(), models.to_vec());
-        let trigger = Button::new("model", now).kind(Kind::Subtle).opens_menu();
-        let menu = menu("models", trigger, Anchor::TopRight, options, move |index, window, cx| {
-            let _ = this.update(cx, |this, cx| match names.get(index) {
-                Some(name) => this.use_model(name.clone(), cx),
-                None => this.set_up(window, cx),
-            });
-        });
-        Some(menu.into_any_element())
-    }
-
-    fn use_model(&mut self, name: String, cx: &mut Context<Self>) {
-        if let Some(id) = self.open.as_ref().and_then(|open| open.read(cx).id) {
-            self.change(id, ConversationChange { model: Some(name), ..Default::default() }, cx);
-        }
     }
 
     /// Where the open conversation works, or the next one.
@@ -741,7 +719,8 @@ impl Assistant {
         page_width(window, cx) - px(if self.is_inner { LIST } else { 0. })
     }
 
-    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Toolbar {
+    fn toolbar(&mut self, window: &Window, cx: &mut Context<Self>) -> Toolbar {
+        let model = self.model.get_or_insert_with(|| cx.new(ModelInUse::new)).clone();
         let topic = self.open.as_ref().and_then(|open| open.read(cx).conversation());
         let title = match (self.shows_jobs, topic) {
             (true, _) => jobs::NAME.into(),
@@ -778,10 +757,9 @@ impl Assistant {
                 _ => toolbar.lead(div().pr(px(4.)).child(Light::new("assistant-face", px(22.)))),
             };
         }
-        // The whole chat always has the usual model, so its name is the first to go when there is little room.
-        let is_tight = self.open.is_none() && self.room(window, cx) < px(480.);
-        if let Some(models) = self.model_menu(cx).filter(|_| !self.shows_jobs && !is_tight) {
-            toolbar = toolbar.right(models);
+        // The name of the model is the first to go when there is little room. It is in Settings, too.
+        if !self.shows_jobs && self.room(window, cx) >= px(480.) {
+            toolbar = toolbar.right(model);
         }
         if self.only.is_some() || self.shows_jobs {
             return toolbar;

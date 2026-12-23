@@ -92,6 +92,8 @@ enum From {
     Ai,
     /// What the AI does, between its words.
     Work,
+    /// When it was, under the last of its words.
+    Foot,
     Nobody,
 }
 
@@ -359,6 +361,7 @@ impl Timeline {
             Item::Row(transcript, row) => match transcript.read(cx).rows().get(*row) {
                 Some(Row::Person(_)) => From::Person,
                 Some(Row::Answer { .. }) => From::Ai,
+                Some(Row::Foot { .. }) => From::Foot,
                 _ => From::Work,
             },
             Item::Note(_) => From::Ai,
@@ -373,7 +376,7 @@ impl Timeline {
         let before = place.checked_sub(1).and_then(|before| self.items.get(before)).map(|item| self.from(item, cx));
         let after = self.items.get(place + 1).map(|item| self.from(item, cx));
         let closes = after != Some(from);
-        let ends = closes && !(from == From::Ai && after == Some(From::Work));
+        let ends = closes && !(from == From::Ai && matches!(after, Some(From::Work | From::Foot)));
         let is_past = self.items[place + 1..].iter().any(|item| self.from(item, cx) == From::Person);
         let shape = Shape { opens: before != Some(from), closes, ends, is_past };
         let gap = match (&item, from, before) {
@@ -382,6 +385,7 @@ impl Timeline {
             (Item::Topic(..), ..) => 24.,
             (_, _, None) => 12.,
             (_, _, Some(From::Nobody)) => 8.,
+            (_, From::Foot, _) => 2.,
             (_, From::Person | From::Ai, Some(before)) if before == from => 3.,
             (_, From::Work, _) | (_, _, Some(From::Work)) => 8.,
             _ => 14.,
@@ -579,6 +583,7 @@ impl Render for Timeline {
                     })
                     .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
                     .with_jump_button_label("Go to the newest")
+                    .with_jump_button_style(look::jump(&style))
                     .size_full(),
                 ),
             )

@@ -1317,6 +1317,7 @@ impl Render for Conversation {
                     })
                     .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
                     .with_jump_button_label("Go to the newest")
+                    .with_jump_button_style(hub_chat_ui::look::jump(&style))
                     .size_full(),
                 ),
             )

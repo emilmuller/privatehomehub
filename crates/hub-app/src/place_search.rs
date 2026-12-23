@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Task, Window, div, px,
 };
 use hub_client::protocol::Location;
-use hub_ui::{ActiveStyle, Field, Icon, Notice, StyledText, Tone, progress_ring};
+use hub_ui::{ActiveStyle, Field, Icon, Notice, StyledText, Tone, progress_ring, smooth};
 
 use crate::{Account, failure, online};
 
@@ -167,7 +167,11 @@ impl Render for PlaceSearch {
             .flex_col()
             .gap(px(10.))
             .child(field)
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, words)))
+            .child(
+                smooth("trouble")
+                    .in_gap(px(10.))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, words))),
+            )
             .children(below)
     }
 }

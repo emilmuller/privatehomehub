@@ -8,7 +8,7 @@ use hub_client::protocol::calendar::*;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{TOPICS, layout, next, page, words};
+use crate::{TOPICS, layout, next, open::open_event_from_afar, words};
 
 /// How far ahead to look. The longest reminder people can choose is a week.
 const DAYS: i32 = 30;
@@ -167,7 +167,7 @@ impl Reminders {
         let open = {
             let occurrence = occurrence.clone();
             Rc::new(move |cx: &mut App| {
-                page::show(occurrence.clone(), cx);
+                open_event_from_afar(occurrence.clone(), cx);
             })
         };
         let again = {

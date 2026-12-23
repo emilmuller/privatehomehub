@@ -2,7 +2,7 @@ use hub_protocol::ai::{AiEvent, ConversationKind};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::{Failure, Job, Output, Work, is_helper};
+use super::{CALL, Failure, Job, Output, Work, is_helper};
 use crate::books::{Books, NewLetter, Talk};
 
 const MOST_HELPERS: i64 = 8;
@@ -46,10 +46,14 @@ impl Job for Delegate {
         }
         let parent = Some(&work.talk);
         let (model, computer) = (talk.model.as_deref(), talk.computer.as_ref());
-        let helper = account
+        let mut helper = account
             .books
             .new_talk(ConversationKind::Helper, parent, &input.title, model, computer, work.is_private())
             .await?;
+        if let Ok(call) = CALL.try_with(String::clone) {
+            account.books.set_call(helper.shown.id, &call).await?;
+            helper.shown.call = Some(call);
+        }
         let letter = NewLetter::notice(work.origin, input.task, work.is_private());
         let id = helper.shown.id;
         Books::post(&mut *account.books.pool.acquire().await?, id, &letter).await?;

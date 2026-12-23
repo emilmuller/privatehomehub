@@ -13,7 +13,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Choice, Field, Icon, Light, Link, Notice, StyledText, Tile, Tone, menu, motion::Rise,
-    progress_ring, row,
+    progress_ring, row, smooth,
 };
 
 use crate::offers;
@@ -686,7 +686,11 @@ impl Render for Setup {
                                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Chosen::Done))),
                             ),
                     )
-                    .children(self.problem.clone().map(|problem| Notice::new(Tone::Critical, problem)))
+                    .child(
+                        smooth("problem")
+                            .in_gap(px(16.))
+                            .children(self.problem.clone().map(|problem| Notice::new(Tone::Critical, problem))),
+                    )
                     .child(self.models(settings, cx))
                     .children(self.limit(settings, cx))
                     .child(self.allowance(settings, cx))
@@ -709,7 +713,11 @@ impl Render for Setup {
                     .w(px(460.))
                     .max_w_full()
                     .child(self.adding(adding, cx))
-                    .children(self.problem.clone().map(|problem| Notice::new(Tone::Critical, problem)))
+                    .child(
+                        smooth("problem")
+                            .in_gap(px(12.))
+                            .children(self.problem.clone().map(|problem| Notice::new(Tone::Critical, problem))),
+                    )
                     .rise("adding", 0)
                     .into_any_element(),
             ),
