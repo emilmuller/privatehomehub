@@ -82,6 +82,13 @@ pub fn many(count: usize, one: &str, more: &str) -> String {
     format!("{words} {}", if count == 1 { one } else { more })
 }
 
+/// A number of things, such as `12,345`.
+pub fn count(number: u64) -> String {
+    let digits = number.to_string();
+    let groups = digits.as_bytes().rchunks(3).rev().map(|group| String::from_utf8_lossy(group).into_owned());
+    groups.collect::<Vec<_>>().join(",")
+}
+
 pub fn size(bytes: i64) -> String {
     let megabytes = bytes as f64 / 1_000_000.0;
     match megabytes {
@@ -103,6 +110,11 @@ pub fn length(seconds: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_numbers_have_commas() {
+        assert_eq!([0, 999, 1000, 1_234_567].map(count).join(" "), "0 999 1,000 1,234,567");
+    }
 
     #[test]
     fn sizes_are_short() {
