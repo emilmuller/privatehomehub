@@ -622,7 +622,8 @@ fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &
 }
 
 fn open_saved(saved: &Saved, cx: &mut App) {
-    let things: Vec<_> = saved.tabs.iter().filter_map(|key| thing(key, cx)).collect();
+    // What has become a part of something else by now is there already, wherever that is open.
+    let things: Vec<_> = saved.tabs.iter().filter_map(|key| thing(key, cx).filter(|thing| thing.key == *key)).collect();
     let Some(first) = things.first() else { return };
     let place = saved.place.and_then(|place| place.bounds(cx)).unwrap_or_else(|| place_for(first, cx));
     open(things, saved.active, place, saved.on_top, cx);

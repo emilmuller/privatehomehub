@@ -184,7 +184,7 @@ impl RenderOnce for LongField {
         let (rest, lit) = ((c.field, c.field_edge), (c.field_focused, c.accent));
         let text = Textarea::new(&self.state)
             .appearance(false)
-            .h(px(76.))
+            .h(px(90.))
             .px(px(0.))
             .py(px(0.))
             .text_size(style.metrics.body)
@@ -196,7 +196,8 @@ impl RenderOnce for LongField {
             .w_full()
             .gap(px(5.))
             .when(!self.label.is_empty(), |this| this.child(div().text_label(&style).child(self.label)))
-            .child(div().px(px(10.)).py(px(7.)).rounded(style.metrics.control_radius).border_1().child(text).warm(
+            // The text has room of its own around it.
+            .child(div().rounded(style.metrics.control_radius).border_1().child(text).warm(
                 &id,
                 focused,
                 move |this, t| this.bg(blend(rest.0, lit.0, t)).border_color(blend(rest.1, lit.1, t)),

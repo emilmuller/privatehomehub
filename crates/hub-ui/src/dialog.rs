@@ -96,7 +96,8 @@ fn open<A: Into<Asked>>(
     let up = known.map_or(around.size.height * 0.38, |height| height / 2.);
     let mut origin = point(around.center().x - width / 2., around.center().y - up);
     let display = window.display(cx);
-    if let Some(screen) = display.as_ref().map(|display| display.visible_bounds()) {
+    if let Some(screen) = display.as_ref().map(|display| display.visible_bounds().inset(px(8.))) {
+        let height = known.unwrap_or(px(720.)).min(screen.size.height);
         // Something small is next to what was clicked, and does not cover it.
         let pointer = window.mouse_position();
         if kind == WindowKind::Floating && Bounds::new(Point::default(), around.size).contains(&pointer) {
