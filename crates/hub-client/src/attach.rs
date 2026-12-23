@@ -1,13 +1,14 @@
 //! Files on their way into a chat: what to know about one before it is sent, and pictures that are there sooner.
 
 use std::{
-    io::Cursor,
+    fs::File,
+    io::{Cursor, Read, Seek},
     path::{Path, PathBuf},
 };
 
 use bytes::Bytes;
 use hub_messenger::{Attachment, Preview};
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
+use image::{DynamicImage, RgbaImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use uuid::Uuid;
 
 use crate::{Error, SentFile, Session};
@@ -41,10 +42,12 @@ pub struct Prepared {
     pub preview: Option<Bytes>,
     /// A small square one for the person who sends it, right away.
     pub small: Option<RgbaImage>,
+    /// How long a video is.
+    pub seconds: Option<u32>,
 }
 
 impl Prepared {
-    /// Reads a whole picture, so not for the thread that draws.
+    /// Reads a whole picture or finds one in a video, so not for the thread that draws.
     pub fn new(source: &Source) -> std::io::Result<Self> {
         let name = source.name();
         let media = media(Path::new(&name));
@@ -58,16 +61,27 @@ impl Prepared {
             }
             Source::Memory { content, .. } => (content.len() as u64, Some(content.clone())),
         };
-        let mut prepared = Prepared { media, size, shape: None, glimpse: None, preview: None, small: None };
-        let Some(picture) = content.filter(|_| is_picture).and_then(|content| open_picture(&content)) else {
+        let is_video = media.starts_with("video/");
+        let picture = match (source, content) {
+            (_, Some(content)) if is_picture => open_picture(&content).map(|picture| (picture, None)),
+            (Source::File(path), _) if is_video => still(File::open(path)?),
+            (_, Some(content)) if is_video => still(Cursor::new(content)),
+            _ => None,
+        };
+        // Not everything that can show a JPEG knows what iPhones make.
+        let is_common = ["image/jpeg", "image/png", "image/gif", "image/webp"].contains(&media.as_str());
+        let mut prepared =
+            Prepared { media, size, shape: None, glimpse: None, preview: None, small: None, seconds: None };
+        let Some((picture, seconds)) = picture else {
             return Ok(prepared);
         };
+        prepared.seconds = seconds.map(|seconds| seconds.round().max(1.) as u32);
         prepared.shape = Some((picture.width(), picture.height()));
         let tiny = picture.thumbnail(100, 100).into_rgba8();
         prepared.glimpse =
             Some(thumbhash::rgba_to_thumb_hash(tiny.width() as usize, tiny.height() as usize, tiny.as_raw()));
         prepared.small = Some(picture.resize_to_fill(176, 176, FilterType::Triangle).into_rgba8());
-        if size > LARGE {
+        if size > LARGE || !is_common {
             let smaller = if picture.width().max(picture.height()) > PREVIEW {
                 picture.resize(PREVIEW, PREVIEW, FilterType::CatmullRom)
             } else {
@@ -104,20 +118,19 @@ impl Session {
             Source::File(path) => self.send_chat_file(chat, &path, sent).await?,
             Source::Memory { content, .. } => self.send_chat_bytes(chat, content).await?,
         };
-        let Prepared { media, size, shape, glimpse, .. } = prepared;
-        Ok(Attachment { id, key, name, media, size, shape, glimpse: glimpse.map(Into::into), preview })
+        let Prepared { media, size, shape, glimpse, seconds, .. } = prepared;
+        Ok(Attachment { id, key, name, media, size, shape, glimpse: glimpse.map(Into::into), preview, seconds })
     }
 }
 
 /// Opens a picture and turns it the way it was taken.
 pub fn open_picture(bytes: &[u8]) -> Option<DynamicImage> {
-    let mut decoder = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
-    let turned = decoder.orientation().ok();
-    let mut picture = DynamicImage::from_decoder(decoder).ok()?;
-    if let Some(turned) = turned {
-        picture.apply_orientation(turned);
-    }
-    Some(picture)
+    hub_media::open(bytes).ok()
+}
+
+/// What a video looks like, and how many seconds it takes.
+fn still(video: impl Read + Seek) -> Option<(DynamicImage, Option<f64>)> {
+    hub_media::video_still(video).ok().map(|(picture, seconds)| (picture, Some(seconds)))
 }
 
 fn media(path: &Path) -> String {

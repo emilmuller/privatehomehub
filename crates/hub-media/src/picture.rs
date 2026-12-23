@@ -28,9 +28,34 @@ pub fn previews(picture: Vec<u8>) -> Result<Previews> {
     if picture.len() as u64 > MAX_PICTURE {
         return Err(std::io::Error::from(std::io::ErrorKind::FileTooLarge).into());
     }
-    if is_heif(&picture) {
-        let picture = heif(&picture)?;
-        return shrink(picture, Orientation::NoTransforms, None);
+    let (picture, turn, colours) = decode(&picture)?;
+    shrink(picture, turn, colours)
+}
+
+/// The whole picture, the right way up and in ordinary colours.
+pub fn open(picture: &[u8]) -> Result<DynamicImage> {
+    let (mut picture, turn, colours) = decode(picture)?;
+    picture.apply_orientation(turn);
+    if let Some(colours) = colours.filter(|_| picture.color().has_color()) {
+        // Transparent parts stay as they are.
+        let clear = picture.color().has_alpha().then(|| picture.to_rgba8());
+        let mut plain = picture.to_rgb8();
+        if to_ordinary_colours(&mut plain, &colours).is_ok() {
+            picture = plain.into();
+            if let Some(clear) = clear {
+                let mut whole = picture.to_rgba8();
+                whole.pixels_mut().zip(clear.pixels()).for_each(|(to, from)| to[3] = from[3]);
+                picture = whole.into();
+            }
+        }
+    }
+    Ok(picture)
+}
+
+/// The picture as it was saved, how to turn it, and what its colours mean.
+fn decode(picture: &[u8]) -> Result<(DynamicImage, Orientation, Option<Vec<u8>>)> {
+    if is_heif(picture) {
+        return Ok((heif(picture)?, Orientation::NoTransforms, None));
     }
     let mut reader = ImageReader::new(Cursor::new(picture)).with_guessed_format()?;
     let mut limits = image::Limits::default();
@@ -39,7 +64,7 @@ pub fn previews(picture: Vec<u8>) -> Result<Previews> {
     let mut decoder = reader.into_decoder()?;
     let orientation = decoder.orientation()?;
     let colours = decoder.icc_profile()?;
-    shrink(DynamicImage::from_decoder(decoder)?, orientation, colours)
+    Ok((DynamicImage::from_decoder(decoder)?, orientation, colours))
 }
 
 /// HEIC, which phones take photos in, and AVIF.

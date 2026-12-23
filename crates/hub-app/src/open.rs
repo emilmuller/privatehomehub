@@ -7,9 +7,10 @@ use std::{
 };
 
 use gpui_kit::{App, Global, Task};
-use hub_app::{Account, online};
-use hub_client::{Error, protocol::File};
+use hub_client::Error;
 use uuid::Uuid;
+
+use crate::{Account, online};
 
 const NAME: &str = "homehub-open-";
 
@@ -34,19 +35,26 @@ pub fn is_program(name: &str) -> bool {
     PROGRAMS.iter().any(|program| ending.eq_ignore_ascii_case(program))
 }
 
-/// Brings a file here and opens it. Changes to it do not go back to the hub, so it can only be read.
-pub fn open(file: &File, cx: &mut App) -> Task<Result<(), Error>> {
-    let folder = folder(cx).join(file.id.to_string());
-    // The hub never sends anything else, but a name that leads somewhere else would be a disaster.
-    let name = Path::new(&file.name).file_name().unwrap_or_default();
-    let path = folder.join(name);
-    let (session, id) = (Account::session(cx), file.id);
+/// Has a file brought here by `fetch` and opens it. Changes to it do not go back to the hub, so it can only be read.
+///
+/// Not for programs. Ask [`is_program`] first.
+pub fn open<F>(
+    id: Uuid,
+    name: &str,
+    fetch: impl FnOnce(PathBuf) -> F + Send + 'static,
+    cx: &mut App,
+) -> Task<Result<(), Error>>
+where
+    F: Future<Output = Result<(), Error>> + Send + 'static,
+{
+    let folder = folder(cx).join(id.to_string());
+    let path = folder.join(safe_name(name));
     let there = path.clone();
     let ready: Task<Result<(), Error>> = online(cx, async move {
         if !there.exists() {
             make_private(folder.parent().expect("it is inside of ours"))?;
             std::fs::create_dir_all(&folder)?;
-            session.download(id, &there).await?;
+            fetch(there.clone()).await?;
             let mut rights = std::fs::metadata(&there)?.permissions();
             rights.set_readonly(true);
             std::fs::set_permissions(&there, rights)?;
@@ -58,6 +66,14 @@ pub fn open(file: &File, cx: &mut App) -> Task<Result<(), Error>> {
         cx.update(|cx| cx.open_with_system(&path));
         Ok(())
     })
+}
+
+/// Names come from other people, so they must not lead anywhere or mean something to the system.
+pub fn safe_name(name: &str) -> String {
+    let name: String =
+        name.chars().map(|c| if r#"/\:*?"<>|"#.contains(c) || c.is_control() { '_' } else { c }).collect();
+    let name = name.trim_matches(['.', ' ']);
+    if name.is_empty() { "File".into() } else { name.into() }
 }
 
 fn folder(cx: &mut App) -> PathBuf {
@@ -126,5 +142,12 @@ mod tests {
         assert!(is_program("invoice.pdf.exe. "));
         assert!(!is_program("invoice.exe.pdf"));
         assert!(!is_program("exe"));
+    }
+
+    #[test]
+    fn names_lead_nowhere() {
+        assert_eq!(safe_name("../../etc/passwd"), "_.._etc_passwd");
+        assert_eq!(safe_name("note.txt:hidden"), "note.txt_hidden");
+        assert_eq!(safe_name(".."), "File");
     }
 }

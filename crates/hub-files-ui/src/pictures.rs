@@ -10,9 +10,12 @@ use std::{
 };
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Global, RenderImage};
-use hub_app::{Account, online};
-use hub_client::protocol::PreviewSize;
+use gpui_kit::{App, Context, Entity, Global, RenderImage, Task};
+use hub_app::{Account, online, open};
+use hub_client::{
+    Error,
+    protocol::{File, PreviewSize},
+};
 use image::{Frame, RgbaImage, imageops::FilterType};
 use uuid::Uuid;
 
@@ -171,4 +174,10 @@ fn for_screen(mut pixels: RgbaImage) -> Arc<RenderImage> {
         pixel.0.swap(0, 2);
     }
     Arc::new(RenderImage::new(vec![Frame::new(pixels)]))
+}
+
+/// Opens a file from the hub in the program this person likes to use for it.
+pub fn open_file(file: &File, cx: &mut App) -> Task<Result<(), Error>> {
+    let (session, id) = (Account::session(cx), file.id);
+    open::open(id, &file.name, async move |path: std::path::PathBuf| session.download(id, &path).await, cx)
 }

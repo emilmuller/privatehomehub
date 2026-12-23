@@ -9,7 +9,7 @@ use gpui_kit::{
     MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, SpringAnimation, SpringConfig, Task,
     UniformListScrollHandle, Window, div, px, uniform_list,
 };
-use hub_app::{Account, Loaded, Section, failure, go_to, on_change, online, words};
+use hub_app::{Account, Loaded, Section, failure, go_to, on_change, online, open, words};
 use hub_client::{
     Error, Session,
     protocol::{ChangeFile, Destination, File, FileKind, NewFolder, Space, WallPhoto},
@@ -25,9 +25,8 @@ use crate::{
     chosen::{Chosen, bar, choose_button, each},
     cover::{follow, photo},
     motion::Rise,
-    open,
     pick::{self, NameForm, Wanted},
-    pictures::Pictures,
+    pictures::{Pictures, open_file},
     uploads::{Target, Uploads, drop_zone},
     viewer::{Viewer, ViewerEvent},
 };
@@ -310,7 +309,7 @@ impl FilesPage {
             return;
         }
         self.opening = Some(file.id);
-        let opened = open::open(file, cx);
+        let opened = open_file(file, cx);
         cx.spawn(async move |this, cx| {
             let opened = opened.await;
             this.update(cx, |this, cx| {

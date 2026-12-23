@@ -19,24 +19,16 @@ const MAX_INDEX: u64 = 64 << 20;
 /// are read.
 pub fn video_previews(video: impl Read + Seek) -> Result<Previews> {
     let mut video = Video::open(video)?;
-    let mut best: Option<(f32, DynamicImage)> = None;
-    let mut trouble = MediaError::Video("there are no pictures in it".into());
-    for sample in video.candidates() {
-        match video.picture(&sample) {
-            Ok(picture) => {
-                let contrast = contrast(&picture);
-                if best.as_ref().is_none_or(|(most, _)| contrast > *most) {
-                    best = Some((contrast, picture));
-                }
-                if contrast > 40. {
-                    break;
-                }
-            }
-            Err(error) => trouble = error,
-        }
-    }
-    let (_, picture) = best.ok_or(trouble)?;
+    let picture = video.still()?;
     shrink(picture, video.turn, None)
+}
+
+/// The same picture in full, the right way up, and how many seconds the video takes.
+pub fn video_still(video: impl Read + Seek) -> Result<(DynamicImage, f64)> {
+    let mut video = Video::open(video)?;
+    let mut picture = video.still()?;
+    picture.apply_orientation(video.turn);
+    Ok((picture, video.seconds()))
 }
 
 /// How much brighter some parts of a picture are than others.
@@ -103,6 +95,27 @@ impl<R: Read + Seek> Video<R> {
         places.sort_unstable();
         places.dedup();
         places.into_iter().map(|place| *whole[place]).collect()
+    }
+
+    /// Looks at a few pictures and takes the first that shows something, not turned yet.
+    fn still(&mut self) -> Result<DynamicImage> {
+        let mut best: Option<(f32, DynamicImage)> = None;
+        let mut trouble = MediaError::Video("there are no pictures in it".into());
+        for sample in self.candidates() {
+            match self.picture(&sample) {
+                Ok(picture) => {
+                    let contrast = contrast(&picture);
+                    if best.as_ref().is_none_or(|(most, _)| contrast > *most) {
+                        best = Some((contrast, picture));
+                    }
+                    if contrast > 40. {
+                        break;
+                    }
+                }
+                Err(error) => trouble = error,
+            }
+        }
+        best.map(|(_, picture)| picture).ok_or(trouble)
     }
 
     fn picture(&mut self, sample: &Sample) -> Result<DynamicImage> {

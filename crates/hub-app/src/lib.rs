@@ -11,6 +11,7 @@
 //! - [`Section`] is a place to go in the app. Every feature exports one, and [`set_badge`] says that something new is
 //!   there.
 //! - [`nudge`] gets somebody's attention, also when they are busy with something else.
+//! - [`open`] shows a file in the program somebody likes to use for it.
 //! - [`words`] says things the way the whole app says them.
 
 mod facts;
@@ -19,6 +20,7 @@ mod loaded;
 mod news;
 mod nudge;
 mod online;
+pub mod open;
 mod section;
 pub mod words;
 

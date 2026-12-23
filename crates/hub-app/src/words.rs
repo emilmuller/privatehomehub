@@ -80,6 +80,13 @@ pub fn size(bytes: i64) -> String {
     }
 }
 
+/// How long a video is, the way players write it.
+pub fn length(seconds: f32) -> String {
+    let whole = seconds.round().max(1.) as u64;
+    let (hours, minutes, seconds) = (whole / 3600, whole / 60 % 60, whole % 60);
+    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,5 +112,10 @@ mod tests {
         assert_eq!(ago("2026-12-21T23:59"), "yesterday at 23:59");
         assert_eq!(ago("2026-12-05T09:00"), "5 December at 09:00");
         assert_eq!(ago("2025-06-01T09:00"), "1 June 2025");
+    }
+
+    #[test]
+    fn lengths_look_like_in_a_player() {
+        assert_eq!([0.2, 34.4, 95., 3725.].map(super::length), ["0:01", "0:34", "1:35", "1:02:05"]);
     }
 }

@@ -204,8 +204,12 @@ pub fn in_short(message: &Message) -> String {
     match &message.body {
         Body::Text { text, files, .. } if text.trim().is_empty() => match files.as_slice() {
             [file] if file.is_picture() => "📷 Photo".into(),
+            [file] if file.is_video() => "🎬 Video".into(),
             [file] => format!("📎 {}", file.name),
             files if files.iter().all(|file| file.is_picture()) => format!("📷 {} photos", files.len()),
+            files if files.iter().all(|file| file.is_picture() || file.is_video()) => {
+                format!("📷 {} photos and videos", files.len())
+            }
             files => format!("📎 {} files", files.len()),
         },
         Body::Text { text, .. } => text.split_whitespace().collect::<Vec<_>>().join(" "),

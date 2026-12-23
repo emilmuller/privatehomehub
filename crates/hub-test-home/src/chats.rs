@@ -6,6 +6,7 @@
 use std::{collections::HashSet, net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
 use anyhow::Context;
+use bytes::Bytes;
 use hub_client::{
     Chats, Hub, Prepared, Session, Source,
     messenger::{Body, ChatKind, ChatView, Content, Text, View},
@@ -72,12 +73,10 @@ impl Phone {
         self.sees(is_shown).await
     }
 
-    /// Sends pictures from the samples. Without the internet there are none, and then only the words are sent.
-    async fn show(&self, chat: Uuid, samples: &Path, names: &[&str], text: &str) -> anyhow::Result<Uuid> {
+    async fn show(&self, chat: Uuid, sources: Vec<Source>, text: &str) -> anyhow::Result<Uuid> {
         self.sees(|view| view.chat(chat).is_some()).await?;
         let mut files = Vec::new();
-        for path in names.iter().map(|name| samples.join(name)).filter(|path| path.exists()) {
-            let source = Source::File(path);
+        for source in sources {
             let prepared = Prepared::new(&source)?;
             files.push(self.session.attach(chat, source, prepared, |_| ()).await?);
         }
@@ -89,6 +88,11 @@ impl Phone {
         let last = view.chat(chat).and_then(|chat| chat.messages.iter().filter_map(|message| message.number).max());
         Ok(self.chats.read(chat, last.unwrap_or(0))?)
     }
+}
+
+/// Without the internet there are no pictures, and then only the words are sent.
+fn pictures(samples: &Path, names: &[&str]) -> Vec<Source> {
+    names.iter().map(|name| samples.join(name)).filter(|path| path.exists()).map(Source::File).collect()
 }
 
 fn is_there(chat: &ChatView, message: Uuid) -> bool {
@@ -115,7 +119,7 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
     let chat = bob.chats.start(ChatKind::Group, "Summer house", "🏡", &all, false)?;
     bob.say(chat, "I made a chat for the summer house, so that we don't lose track again").await?;
     let photos = ["IMG_4211.jpg", "IMG_4212.jpg", "IMG_4213.jpg", "IMG_4214.jpg"];
-    let photos = rose.show(chat, &samples, &photos, "Look what I found! Two summers ago").await?;
+    let photos = rose.show(chat, pictures(&samples, &photos), "Look what I found! Two summers ago").await?;
     emma.react(chat, photos, "😍").await?;
     alice.react(chat, photos, "❤️").await?;
     bob.react(chat, photos, "❤️").await?;
@@ -125,8 +129,10 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
 
     let chat = bob.chats.start(ChatKind::Group, "Family", "🎄", &all, true)?;
     bob.sees(|view| view.chat(chat).is_some_and(|chat| chat.has_ai())).await?;
-    alice.show(chat, &samples, &["IMG_4349.jpg"], "This morning ❄️").await?;
-    let snow = emma.say(chat, "It finally stays!!").await?;
+    alice.show(chat, pictures(&samples, &["IMG_4349.jpg"]), "This morning ❄️").await?;
+    let snow =
+        Source::Memory { name: "VID_0112.mp4".into(), content: Bytes::from_static(include_bytes!("videos/snow.mp4")) };
+    let snow = emma.show(chat, vec![snow], "It finally stays!!").await?;
     rose.react(chat, snow, "⛄").await?;
     rose.say(chat, "Lovely. Who takes the sledges up from the cellar?").await?;
     let sledges = bob.say(chat, "I'll do it tonight").await?;
@@ -166,7 +172,7 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
     let done = bob.say(chat, "Got both, and the good chocolate").await?;
     alice.react(chat, done, "😍").await?;
     bob.read(chat)?;
-    alice.show(chat, &samples, &["IMG_4351.jpg"], "").await?;
+    alice.show(chat, pictures(&samples, &["IMG_4351.jpg"]), "").await?;
     alice.say(chat, "Hurry up, it's cosy here 🕯️").await?;
 
     for phone in [bob, alice, emma, rose] {

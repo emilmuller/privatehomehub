@@ -17,13 +17,16 @@ use gpui_kit::{
     ListAlignment, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, StyleRefinement, Subscription,
     Window, anchored, deferred, div, point, px,
 };
-use hub_app::{Account, failure, online};
+use hub_app::{Account, failure, online, open, words::length};
 use hub_chat_ui::{look, motion::appear};
 use hub_client::{
     Source,
     messenger::{Attachment, Body, ChatKind, ChatView, Content, Delivery, Message, Quote},
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, Link, StyledText, colors_of, glass, motion::Rise, progress_ring};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Icon, Link, StyledText, colors_of, glass, motion::Rise, progress_ring,
+    progress_ring_on,
+};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -255,7 +258,7 @@ impl Conversation {
     }
 
     /// Saves a file among the downloads and shows it there.
-    fn save(&mut self, file: &Attachment, open: bool, cx: &mut Context<Self>) {
+    fn save(&mut self, file: &Attachment, cx: &mut Context<Self>) {
         if !self.saving.insert(file.id) {
             return;
         }
@@ -271,10 +274,33 @@ impl Conversation {
             this.update(cx, |this, cx| {
                 this.saving.remove(&id);
                 match answer {
-                    Ok(path) if open => cx.open_with_system(&path),
                     Ok(path) => cx.reveal_path(&path),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Shows a file in the program this person likes to use for it. Programs are only saved, so that nothing somebody
+    /// sent starts with a single click.
+    fn open(&mut self, file: &Attachment, cx: &mut Context<Self>) {
+        if open::is_program(&file.name) {
+            return self.save(file, cx);
+        }
+        if !self.saving.insert(file.id) {
+            return;
+        }
+        let (session, chat, id, sent) = (Account::session(cx), self.id, file.id, file.into());
+        let fetch = async move |path: std::path::PathBuf| session.save_chat_file(chat, &sent, &path).await;
+        let opened = open::open(id, &file.name, fetch, cx);
+        cx.spawn(async move |this, cx| {
+            let opened = opened.await;
+            this.update(cx, |this, cx| {
+                this.saving.remove(&id);
+                this.trouble = opened.err().map(|error| failure(&error, cx));
                 cx.notify();
             })
         })
@@ -538,8 +564,8 @@ impl Conversation {
         }
 
         let is_on_its_way = message.number.is_none();
-        let pictures: Vec<&Attachment> = files.iter().filter(|file| file.is_picture()).collect();
-        let others: Vec<&Attachment> = files.iter().filter(|file| !file.is_picture()).collect();
+        let pictures: Vec<&Attachment> = files.iter().filter(|file| file.is_picture() || file.is_video()).collect();
+        let others: Vec<&Attachment> = files.iter().filter(|file| !file.is_picture() && !file.is_video()).collect();
         let has_words = !text.trim().is_empty();
         let photos = (!pictures.is_empty()).then(|| self.photos(&pictures, id, window, cx));
         let quote = answers.as_ref().map(|quote| self.quote(quote, id, side, cx));
@@ -687,6 +713,7 @@ impl Conversation {
         let round = px(16.);
         let one = |index: usize, file: &Attachment, width: f32, height: f32, cx: &mut Context<Self>| {
             let picture = photo::photo(chat, file, false, round, &self.pictures, window, cx);
+            let play = file.is_video().then(|| self.play_mark(file, height));
             let file = file.clone();
             div()
                 .id(("photo", id.wrapping_add(index as u64)))
@@ -701,10 +728,15 @@ impl Conversation {
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.viewing = Some(file.clone());
+                    if file.is_video() {
+                        this.open(&file, cx);
+                    } else {
+                        this.viewing = Some(file.clone());
+                    }
                     cx.notify();
                 }))
                 .child(picture)
+                .children(play)
         };
         let place = div().p(px(4.)).flex().flex_wrap().gap(px(4.));
         match files {
@@ -729,6 +761,52 @@ impl Conversation {
                 place.w(px(SMALL * 2. + 12.)).children(tiles).into_any_element()
             }
         }
+    }
+
+    /// Says that a tile is a video, how long it is, and that it is on its way to the player.
+    fn play_mark(&self, file: &Attachment, height: f32) -> AnyElement {
+        let size = if height > 200. { 64. } else { 48. };
+        let ink = gpui_kit::hsla(0.07, 0.2, 0.12, 1.);
+        let face = if self.saving.contains(&file.id) {
+            div().child(progress_ring_on(("coming", number(file.id)), px(size * 0.42), ink))
+        } else {
+            // A triangle looks centred when it is a little to the right.
+            div().pl(px(size * 0.05)).child(Icon::Play.size(px(size * 0.36)).text_color(ink))
+        };
+        let time = file.seconds.map(|seconds| {
+            div()
+                .absolute()
+                .right(px(9.))
+                .bottom(px(9.))
+                .px(px(8.))
+                .py(px(2.))
+                .rounded_full()
+                .bg(gpui_kit::black().opacity(0.55))
+                .text_size(px(11.5))
+                .line_height(px(17.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(gpui_kit::white())
+                .child(length(seconds as f32))
+        });
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .size(px(size))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(gpui_kit::white().opacity(0.92))
+                    .shadow_lg()
+                    .child(face),
+            )
+            .children(time)
+            .into_any_element()
     }
 
     fn file(&self, file: &Attachment, side: Side, cx: &mut Context<Self>) -> AnyElement {
@@ -760,7 +838,7 @@ impl Conversation {
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.save(&open, true, cx);
+                this.open(&open, cx);
             }))
             .child(match is_saving {
                 true => progress_ring(("saving", number(file.id)), px(22.), cx).into_any_element(),
@@ -782,7 +860,7 @@ impl Conversation {
             .child(Button::icon_only(("save", number(file.id)), Icon::Download, "Save it").on_click(cx.listener(
                 move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.save(&shown, false, cx);
+                    this.save(&shown, cx);
                 },
             )))
             .into_any_element()
@@ -972,7 +1050,7 @@ impl Conversation {
             if !files.is_empty() {
                 acts.push((Icon::Download, "Save", false, |this, message, _, cx| {
                     if let Body::Text { files, .. } = &message.body {
-                        files.iter().for_each(|file| this.save(file, false, cx));
+                        files.iter().for_each(|file| this.save(file, cx));
                     }
                     this.close_popup(cx);
                 }));
@@ -1082,7 +1160,7 @@ impl Conversation {
                     .child(Button::new("save-viewed", "Save").icon(Icon::Download).on_click(cx.listener(
                         move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.save(&saved, false, cx);
+                            this.save(&saved, cx);
                         },
                     )))
                     .child(Button::new("close-viewer", "Close").on_click(again)),
@@ -1094,16 +1172,12 @@ impl Conversation {
 
 /// A name that is not taken yet in this folder.
 fn free_path(folder: &std::path::Path, name: &str) -> std::path::PathBuf {
-    // The name comes from somebody else, so it must not lead anywhere.
-    let name: String =
-        name.chars().map(|c| if r#"/\:*?"<>|"#.contains(c) || c.is_control() { '_' } else { c }).collect();
-    let name = name.trim_matches(['.', ' ']);
-    let name = if name.is_empty() { "File" } else { name };
+    let name = &open::safe_name(name);
     let (stem, ending) = match name.rsplit_once('.') {
         Some((stem, ending)) => (stem, format!(".{ending}")),
-        None => (name, String::new()),
+        None => (name.as_str(), String::new()),
     };
-    let names = (1..).map(|count| if count == 1 { name.to_owned() } else { format!("{stem} ({count}){ending}") });
+    let names = (1..).map(|count| if count == 1 { name.clone() } else { format!("{stem} ({count}){ending}") });
     let mut paths = names.map(|name| folder.join(name));
     paths.find(|path| !path.exists()).unwrap_or_else(|| folder.join(name))
 }

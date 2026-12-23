@@ -66,9 +66,12 @@ pub struct Attachment {
     /// A few bytes that look like the picture, very blurred, to show until it is there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glimpse: Option<Bytes>,
-    /// A smaller picture, when this one is so large that it would take a while to come.
+    /// What a video looks like, or a smaller picture when this one is so large that it would take a while to come.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<Preview>,
+    /// How long a video is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u32>,
 }
 
 /// A JPEG that the hub keeps like the file itself.
@@ -81,6 +84,11 @@ pub struct Preview {
 impl Attachment {
     pub fn is_picture(&self) -> bool {
         self.shape.is_some() && self.media.starts_with("image/")
+    }
+
+    /// Whether this is a video that can show what is in it.
+    pub fn is_video(&self) -> bool {
+        self.shape.is_some() && self.preview.is_some() && self.media.starts_with("video/")
     }
 }
 

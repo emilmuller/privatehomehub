@@ -21,8 +21,8 @@ use uuid::Uuid;
 use crate::{
     cover::{between, filling, follow, photo},
     motion::{Glide, Rise, mix, spring},
-    open, pick,
-    pictures::Pictures,
+    pick,
+    pictures::{Pictures, open_file},
     tile,
 };
 
@@ -242,7 +242,7 @@ impl Viewer {
     /// Opens a video in the player this person likes to use.
     fn play(&mut self, cx: &mut Context<Self>) {
         let Some(details) = self.details.ready().filter(|_| !self.stale && !self.playing) else { return };
-        let opened = open::open(&details.file, cx);
+        let opened = open_file(&details.file, cx);
         self.playing = true;
         cx.spawn(async move |this, cx| {
             let opened = opened.await;
@@ -539,7 +539,7 @@ impl Viewer {
                         _ => words::size(file.size as i64).to_string(),
                     },
                 ),
-                ("Length", file.seconds.map(tile::length).unwrap_or_default()),
+                ("Length", file.seconds.map(words::length).unwrap_or_default()),
                 ("Who sees it", if private { "Only you".into() } else { "Everyone at home".to_owned() }),
             ];
             div()

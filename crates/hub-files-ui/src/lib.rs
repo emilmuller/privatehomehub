@@ -7,7 +7,6 @@ mod cover;
 mod files;
 mod glance;
 mod motion;
-mod open;
 mod photos;
 mod pick;
 mod pictures;

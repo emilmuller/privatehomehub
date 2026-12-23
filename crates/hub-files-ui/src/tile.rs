@@ -137,7 +137,7 @@ impl RenderOnce for Inside {
                     .flex()
                     .gap(px(4.))
                     .when(self.photo.video, |this| {
-                        let length = self.photo.seconds.map(length);
+                        let length = self.photo.seconds.map(hub_app::words::length);
                         this.child(badge(Icon::Play).when_some(length, |this, length| {
                             this.w_auto().pl(px(7.)).pr(px(9.)).gap(px(4.)).child(
                                 div()
@@ -150,20 +150,5 @@ impl RenderOnce for Inside {
                     })
                     .when(self.photo.space == Space::Private, |this| this.child(badge(Icon::Lock))),
             )
-    }
-}
-
-/// How long a video is, the way players write it.
-pub fn length(seconds: f32) -> String {
-    let whole = seconds.round().max(1.) as u64;
-    let (hours, minutes, seconds) = (whole / 3600, whole / 60 % 60, whole % 60);
-    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn lengths_look_like_in_a_player() {
-        assert_eq!([0.2, 34.4, 95., 3725.].map(super::length), ["0:01", "0:34", "1:35", "1:02:05"]);
     }
 }

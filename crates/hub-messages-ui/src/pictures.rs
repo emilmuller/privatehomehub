@@ -41,7 +41,7 @@ impl Pictures {
     /// The picture if it is there. Otherwise it is fetched.
     pub fn get(&mut self, chat: Uuid, file: &Attachment, whole: bool, cx: &mut Context<Self>) -> Option<Picture> {
         let wanted = match &file.preview {
-            Some(preview) if !whole => SentFile { id: preview.id, key: preview.key.clone() },
+            Some(preview) if !whole || file.is_video() => SentFile { id: preview.id, key: preview.key.clone() },
             _ => file.into(),
         };
         let id = wanted.id;
