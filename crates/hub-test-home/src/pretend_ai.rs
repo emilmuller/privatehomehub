@@ -31,7 +31,12 @@ struct Say {
 
 /// Runs for as long as the test home does.
 pub async fn start() -> anyhow::Result<()> {
-    let listener = tokio::net::TcpListener::bind(ADDRESS).await?;
+    let listener = match tokio::net::TcpListener::bind(ADDRESS).await {
+        Ok(listener) => listener,
+        // Another test home runs on this computer, and its model does the same.
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
     let app = Router::new()
         .route("/v1/chat/completions", post(answer))
         .route("/v1/models", get(async || Json(json!({ "data": [{ "id": "pretend" }, { "id": "pretend-quick" }] }))));

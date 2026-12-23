@@ -74,6 +74,7 @@ tasks! {
     practice extends_a_table 5,
     practice calendar_event 4,
     practice who_has_time 3,
+    practice looks_something_up 2,
     practice secret_stays_private 4,
     practice remembers_a_preference 2,
     practice finds_an_old_conversation 1,
@@ -183,6 +184,19 @@ async fn agenda(world: &World, first: Date, last: Date) -> anyhow::Result<Vec<St
     let request = AgendaRequest { from: first, to, time_zone: TIME_ZONE.into(), calendars: vec![] };
     let agenda = world.emil.agenda(&request).await?;
     Ok(agenda.occurrences.iter().map(serde_json::to_string).collect::<Result<_, _>>()?)
+}
+
+async fn looks_something_up(world: &mut World) -> anyhow::Result<()> {
+    let answer =
+        world.ask("Look up on the web which version of Rust is the newest stable one, and when it came out").await?;
+    // It is a new one every six weeks, so the checks only know what it has to look like.
+    world.check_saw(
+        "found a version",
+        answer.split(' ').any(|word| word.trim_start_matches(['*', 'v']).starts_with("1.")),
+        &answer,
+    );
+    world.check_plain(&answer, 500);
+    Ok(())
 }
 
 /// The table of events alone would say that Wednesday is free, because what repeats began weeks earlier.

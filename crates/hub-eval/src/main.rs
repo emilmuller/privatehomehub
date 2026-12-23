@@ -222,5 +222,5 @@ fn summarize(outcomes: &[Outcome], skipped: usize) {
 /// Dollars for this many tokens. A provider charges a bit more for what it remembers for the next request.
 pub fn dollars(price: &Price, usage: hub_ai::Usage) -> f64 {
     let new = usage.input.saturating_sub(usage.cached) as f64 * price.input * 1.25;
-    (new + usage.cached as f64 * price.cached + usage.output as f64 * price.output) / 1e6
+    (new + usage.cached as f64 * price.cached + usage.output as f64 * price.output) / 1e6 + usage.searches as f64 * 0.01
 }

@@ -30,6 +30,10 @@ pub struct ModelArgs {
     #[arg(long, value_name = "FILE")]
     key_file: Option<PathBuf>,
 
+    /// Lets the provider search the web for the model, as in a hub that was set up in the app.
+    #[arg(long)]
+    web_search: bool,
+
     #[arg(long, value_enum, default_value = "medium")]
     effort: HowMuch,
 
@@ -112,7 +116,7 @@ impl ModelArgs {
                     context_window: self.window,
                     max_output: self.max_output,
                     effort,
-                    web_search: false,
+                    web_search: self.web_search,
                 })
                 .collect(),
             small_model: self.small.is_some().then(|| "Small".into()),
