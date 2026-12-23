@@ -16,6 +16,7 @@ mod choose;
 mod colors;
 mod dialog;
 mod field;
+mod file_icon;
 mod focus;
 mod frame;
 mod glass;
@@ -42,10 +43,11 @@ pub use choose::{
 pub use colors::Colors;
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
 pub use field::Field;
+pub use file_icon::FileIcon;
 pub use frame::{
     Edge, KnownSides, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_rail,
-    set_strip, show_window_menu, side, side_heading, side_item, side_title, side_width, side_widths, status_bar,
-    window_menu_button,
+    set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width, side_widths,
+    status_bar, window_menu_button,
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, paper, well};
 pub use icon::{Assets, Icon, logo};

@@ -10,11 +10,13 @@ publish.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 hub-icons.workspace = true
+file_icon_provider.workspace = true
 image.workspace = true
 jiff.workspace = true
 serde.workspace = true
 sys-locale.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd.workspace = true
