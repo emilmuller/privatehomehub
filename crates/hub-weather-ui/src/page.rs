@@ -32,6 +32,10 @@ use crate::{TOPICS, days, hours, now, sun, vista::Vista, words};
 const WITH_LIST: f32 = 720.;
 const YR: &str = "https://www.yr.no";
 
+/// How long the last place stays while the forecast for a new one is on its way. After that, a ring says that it takes
+/// a while.
+const PATIENCE: Duration = Duration::from_millis(700);
+
 /// Somewhere with weather.
 #[derive(Clone)]
 struct Spot {
@@ -49,6 +53,9 @@ pub struct WeatherPage {
     /// Somewhere somebody only wanted to have a look at.
     visited: Option<Location>,
     visit: Loaded<Option<Forecast>>,
+    /// What was shown before that. It stays until the forecast is there, unless that takes long.
+    before: Option<Spot>,
+    patience: Task<()>,
     /// None for home.
     showing: Option<Location>,
     finder: Entity<PlaceSearch>,
@@ -140,6 +147,8 @@ impl WeatherPage {
             spots: Loaded::Loading,
             visited: None,
             visit: Loaded::Loading,
+            before: None,
+            patience: Task::ready(()),
             showing: None,
             finder,
             trouble: None,
@@ -157,6 +166,16 @@ impl WeatherPage {
             spots.iter().any(|spot| spot.place.is_some() && is_same(spot.place.as_ref(), Some(&place)))
         });
         if !is_known {
+            // Whoever is quick can look up the next place while the last one is still on its way.
+            let shown = self.waits_with().or_else(|| self.here(&self.all()));
+            self.before = shown.filter(|spot| spot.forecast.is_some());
+            self.patience = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PATIENCE).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.before = None;
+                    cx.notify();
+                });
+            });
             self.visited = Some(place.clone());
             self.visit = Loaded::Loading;
             self.fetch_visited(cx);
@@ -176,6 +195,20 @@ impl WeatherPage {
             scroll.set_offset(point(px(0.), px(0.)));
         }
         cx.notify();
+    }
+
+    fn here(&self, all: &[Spot]) -> Option<Spot> {
+        let here = all.iter().find(|spot| is_same(spot.place.as_ref(), self.showing.as_ref()));
+        // A calendar that somebody deleted takes its place along, and then this is home again.
+        here.or(all.first()).cloned()
+    }
+
+    /// What to show while the forecast for somewhere new is on its way.
+    fn waits_with(&self) -> Option<Spot> {
+        let is_waiting = matches!(self.visit, Loaded::Loading)
+            && self.visited.is_some()
+            && is_same(self.visited.as_ref(), self.showing.as_ref());
+        self.before.clone().filter(|_| is_waiting)
     }
 
     /// Everything in the list. The place somebody looked up comes last, until it has a calendar.
@@ -449,9 +482,7 @@ fn empty(title: &'static str, words: &'static str, button: Option<Button>, cx: &
 impl Render for WeatherPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let all = self.all();
-        let here = all.iter().find(|spot| is_same(spot.place.as_ref(), self.showing.as_ref()));
-        // A calendar that somebody deleted takes its place along, and then this is home again.
-        let here = here.or(all.first()).cloned();
+        let here = self.waits_with().or_else(|| self.here(&all));
         let whole = page_width(window, cx).as_f32();
         let has_list = whole >= WITH_LIST;
         let width = if has_list { whole - hub_ui::side_width("weather-places-list", 220., cx) } else { whole };
