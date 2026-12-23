@@ -5759,6 +5759,7 @@ dependencies = [
  "hub-protocol",
  "hub-ui",
  "jiff 1.1.1",
+ "serde_json",
  "tokio",
  "uuid",
 ]
@@ -6386,6 +6387,7 @@ dependencies = [
  "file_icon_provider",
  "futures",
  "gpui-kit",
+ "hub-emoji",
  "hub-icons",
  "image",
  "jiff 1.1.1",

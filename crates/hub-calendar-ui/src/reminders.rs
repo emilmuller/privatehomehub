@@ -57,7 +57,8 @@ fn due(occurrences: &[Occurrence], person: Uuid, after: Timestamp, until: Timest
 /// Keeps an eye on the clock for as long as somebody is signed in.
 pub struct Reminders {
     occurrences: Vec<Occurrence>,
-    colors: HashMap<Uuid, String>,
+    /// The icons of the calendars that have one. None until the hub has answered.
+    icons: Option<HashMap<Uuid, String>>,
     /// Everything until here has been said.
     said: Timestamp,
     /// What somebody wants to hear again.
@@ -84,7 +85,7 @@ impl Reminders {
         let now = Timestamp::now();
         let mut reminders = Self {
             occurrences: vec![],
-            colors: HashMap::new(),
+            icons: None,
             said: now.checked_sub(MISSED).unwrap_or(now),
             again: vec![],
             today: Date::default(),
@@ -116,7 +117,8 @@ impl Reminders {
                     return;
                 }
                 this.occurrences = agenda.occurrences;
-                this.colors = calendars.into_iter().map(|calendar| (calendar.id, calendar.details.color)).collect();
+                let icon = |calendar: Calendar| Some((calendar.id, calendar.details.icon?));
+                this.icons = Some(calendars.into_iter().filter_map(icon).collect());
                 this.forget_what_is_gone(cx);
                 this.look(cx);
             });
@@ -146,7 +148,7 @@ impl Reminders {
         }
         let now = now.timestamp();
         // An answer that comes later may know of reminders before this moment.
-        if self.colors.is_empty() {
+        if self.icons.is_none() {
             return;
         }
         let person = cx.global::<Account>().me.person.id;
@@ -175,11 +177,14 @@ impl Reminders {
                 let _ = this.update(cx, |this, _| this.again.push(Due { at, ..due.clone() }));
             })
         };
+        let title = if occurrence.title.is_empty() { "Untitled" } else { &occurrence.title };
+        let icon = occurrence.icon.as_ref().or_else(|| self.icons.as_ref()?.get(&occurrence.calendar));
+        let title = icon.map_or_else(|| title.to_owned(), |icon| format!("{icon} {title}"));
         nudge(
             Nudge {
                 id: due.id().into(),
                 about: About::Reminders,
-                title: if occurrence.title.is_empty() { "Untitled".into() } else { occurrence.title.clone().into() },
+                title: title.into(),
                 words: say(occurrence, Timestamp::now(), &TimeZone::system()).into(),
                 open,
                 or: Some(("Again in 10 minutes".into(), again)),

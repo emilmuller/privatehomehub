@@ -11,7 +11,6 @@ mod chats;
 mod composer;
 mod conversation;
 mod details;
-mod emoji;
 mod faces;
 mod glance;
 mod page;

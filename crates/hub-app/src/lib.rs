@@ -16,6 +16,7 @@
 //!   there.
 //! - [`nudge`] gets somebody's attention, also when they are busy with something else.
 //! - [`open`] shows a file in the program somebody likes to use for it.
+//! - [`PlaceSearch`] is a field for a place on the map.
 //! - [`words`] says things the way the whole app says them.
 
 mod dragged;
@@ -27,6 +28,7 @@ mod news;
 mod nudge;
 mod online;
 pub mod open;
+mod place_search;
 mod section;
 mod taskbar;
 mod undo;
@@ -41,6 +43,7 @@ pub use loaded::Loaded;
 pub use news::{HubIs, on_any_change, on_change};
 pub use nudge::{About, Nudge, nudge, nudges, take_back, tell_about, tells_about};
 pub use online::{Online, follow, online};
+pub use place_search::{PlacePicked, PlaceSearch};
 pub use section::{
     Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
     set_badge,

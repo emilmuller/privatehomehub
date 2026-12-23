@@ -14,8 +14,8 @@ use gpui_kit::{
 use hub_app::{Account, Hit, can_undo, failure, go_to_and, gone, keep_in, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Notice, Picked, Segmented, Tone, Toolbar, open_menu, page_width, region, screen,
-    side_width, status_bar,
+    ActiveStyle, Button, Icon, Notice, Picked, Picture, Segmented, Tone, Toolbar, open_menu, page_width, region,
+    screen, side_width, status_bar,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -298,8 +298,8 @@ impl CalendarPage {
                         if this.only.is_some_and(|only| this.calendar(only).is_none()) {
                             this.only = None;
                         }
-                        let (calendars, zone) = (this.calendars.clone(), this.zone.clone());
-                        this.quick.update(cx, |quick, cx| quick.set_calendars(calendars, zone, cx));
+                        let (calendars, people) = (this.calendars.clone(), this.people.clone());
+                        this.quick.update(cx, |quick, cx| quick.set_known(calendars, people, cx));
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
@@ -366,10 +366,21 @@ impl CalendarPage {
         found
     }
 
-    /// What is on and not switched off.
+    /// Every event that is on and not switched off.
     pub fn visible(&self) -> Vec<Occurrence> {
         let shown = self.shown();
-        self.occurrences.iter().filter(|occurrence| shown.contains(&occurrence.calendar)).cloned().collect()
+        let is_visible = |o: &&Occurrence| o.look.is_event() && shown.contains(&o.calendar);
+        self.occurrences.iter().filter(is_visible).cloned().collect()
+    }
+
+    /// What belongs next to a date and not among the events, such as the weather.
+    pub fn marks(&self, day: Date) -> Vec<Occurrence> {
+        let shown = self.shown();
+        let is_there = |o: &&Occurrence| {
+            let (first, last) = layout::days(o, &self.zone);
+            o.look == Look::Mark && first <= day && day <= last && shown.contains(&o.calendar)
+        };
+        self.occurrences.iter().filter(is_there).cloned().collect()
     }
 
     /// The colour of every calendar.
@@ -377,6 +388,12 @@ impl CalendarPage {
         let style = cx.style();
         let of = |calendar: &Calendar| (calendar.id, Tint::of(&calendar.details.color, &style));
         Tints { calendars: self.calendars.iter().map(of).collect(), other: Tint::of("#7A8794", &style) }
+    }
+
+    /// The icon of an event or of its calendar, in this size, if one of them has any.
+    pub fn icon(&self, occurrence: &Occurrence, size: f32) -> Option<Picture> {
+        let of_calendar = || self.calendar(occurrence.calendar)?.details.icon.as_ref();
+        occurrence.icon.as_ref().or_else(of_calendar).map(|icon| Picture::new(icon).size(px(size)))
     }
 
     pub fn is_editable(&self, occurrence: &Occurrence) -> bool {
@@ -639,7 +656,7 @@ impl CalendarPage {
         }
         let views = Segmented::new("view", VIEW_NAMES, view, move |index, window, cx| pick(&index, window, cx));
         let new = cx.listener(|this, _, window, cx| this.new_event_now(window, cx));
-        let new = if room > px(800.) {
+        let new = if room > px(960.) {
             Button::new("new", "New event").icon(Icon::Add).primary().on_click(new)
         } else {
             Button::icon_only("new", Icon::Add, "New event").on_click(new)
