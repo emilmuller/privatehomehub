@@ -37,6 +37,7 @@ use std::{
 use hub_ai::{Model, Piece, Reply, Request};
 use hub_browser::Browsers;
 use hub_home::{Home, PrivateHomes, RestorePoints};
+use hub_live::Live;
 use hub_postgres::AccountDatabases;
 use tokio::sync::{OnceCell, broadcast};
 use uuid::Uuid;
@@ -55,6 +56,8 @@ pub struct Setup {
     pub restore_points: RestorePoints,
     pub databases: AccountDatabases,
     pub private_homes: PrivateHomes,
+    /// Where the databases say that something in them has changed.
+    pub live: Live,
     /// False lets the AI open web pages on this computer and in the network at home. Only for tests.
     pub only_public_web: bool,
     /// Where the browser may leave its things while it runs. It is emptied.
@@ -95,6 +98,7 @@ struct Inner {
     shared: Arc<Shared>,
     databases: AccountDatabases,
     private_homes: PrivateHomes,
+    live: Live,
     accounts: Mutex<HashMap<Uuid, Arc<OnceCell<Arc<Account>>>>>,
     /// What the AI says in chats without being asked right then.
     spoken: broadcast::Sender<Spoken>,
@@ -116,6 +120,7 @@ impl Agents {
             shared: Arc::new(shared),
             databases: setup.databases,
             private_homes: setup.private_homes,
+            live: setup.live,
             accounts: Mutex::default(),
             spoken: broadcast::channel(256).0,
             closing: broadcast::channel(1).0,
@@ -146,7 +151,9 @@ impl Agents {
             .get_or_try_init(async || {
                 let books = Books::open(self.0.databases.open("chats", user).await?).await?;
                 let private = self.0.private_homes.open(user).await?;
-                let account = Account::new(WorksFor::Person(person), self.0.shared.clone(), books, private.into());
+                let news = self.0.live.listen(user);
+                let person = WorksFor::Person(person);
+                let account = Account::new(person, self.0.shared.clone(), books, private.into(), news);
                 account.resume().await?;
                 anyhow::Ok(account)
             })

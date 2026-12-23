@@ -78,7 +78,8 @@ pub struct CreateInput {
     instructions: String,
     time: Time,
     /// Only wakes you when this has changed. Costs nothing while nothing happens, so prefer it for anything the
-    /// person wants to hear about as soon as it happens.
+    /// person wants to hear about as soon as it happens. With every_minutes, a query wakes you within a second of the
+    /// change. With cron, you hear at that time whether something has changed.
     #[serde(default)]
     only_when_changed: Option<Watched>,
     /// True to go on in this conversation, which suits a reminder or checking back on something. Otherwise it gets a

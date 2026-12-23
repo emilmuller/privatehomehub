@@ -5060,6 +5060,7 @@ dependencies = [
  "hub-calendar",
  "hub-home",
  "hub-internet",
+ "hub-live",
  "hub-postgres",
  "hub-protocol",
  "hub-screens",

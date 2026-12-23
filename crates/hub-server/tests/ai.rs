@@ -489,13 +489,26 @@ async fn it_works_on_its_own_and_with_helpers() {
         .execute(&mut home)
         .await
         .unwrap();
+    // The database says so by itself, a minute before the next look.
+    let changed = std::time::Instant::now();
+    until(&ai, schedule.conversation, "the plant", |details| answers(details).last().is_some_and(|last| last == "OK"))
+        .await;
+    assert!(changed.elapsed() < Duration::from_secs(20), "{:?}", changed.elapsed());
+
+    // The next change comes too soon after this one, and then the hub is off for a while.
+    sqlx::raw_sql("insert into entities (kind, name) values ('thirsty plant', 'Monstera')")
+        .execute(&mut home)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let before = ai.conversation(schedule.conversation).await.unwrap().entries.len();
     let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
     sqlx::raw_sql(due).execute(&mut books).await.unwrap();
-    ai.change_schedule(schedule.id, &Default::default()).await.unwrap();
-    sqlx::raw_sql(due).execute(&mut books).await.unwrap();
     let hub = hub.restart().await;
-    let details = until_idle(&ai, schedule.conversation).await;
-    assert!(matches!(&details.entries[0].body, EntryBody::Notice { text } if text.contains("the hub was off then")));
+    let details = until(&ai, schedule.conversation, "the second plant", |details| answers(details).len() == 2).await;
+    assert!(
+        matches!(&details.entries[before].body, EntryBody::Notice { text } if text.contains("the hub was off then"))
+    );
     let news = ai.notifications().await.unwrap();
     assert!(
         news.iter().any(|news| news.title == "Ficus" && news.conversation == Some(schedule.conversation)),

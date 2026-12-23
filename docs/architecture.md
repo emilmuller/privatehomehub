@@ -246,7 +246,7 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 
 **Learning.** The AI keeps pages for itself that link to each other, after Andrej Karpathy's idea of an [LLM wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f). Some hold knowledge, others are skills, and `character` replaces its basic behaviour. Every change is a new row with a reason, so everything can be undone. Pages cannot open anything, see above. About once a day, when it is quiet, the AI goes through what was said and remembered since the last time and works it into the pages (`tidy.rs`). It does so separately for private conversations: a page that knows something private stands beside the open page of the same name and only shows up where that is safe.
 
-**Its own work.** Schedules and watches put a notice into the inbox in the same transaction that plans the next time. A watch compares a query or web page without waking a model. Work that no person asked for has a daily limit of tokens.
+**Its own work.** Schedules and watches put a notice into the inbox in the same transaction that plans the next time. A watch compares a query or web page without waking a model. Work that no person asked for has a daily limit of tokens. What is watched in a database is looked at as soon as the database says that something changed (`hub_live`), unless the schedule chose a fixed time of day. The AI may change what it watches, so changes wake it at most every five minutes in this way.
 
 **Web.** Only addresses on the public internet can be opened, checked after the name was looked up and at every redirect. Otherwise a web page could send the AI to the router.
 

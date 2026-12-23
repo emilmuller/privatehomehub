@@ -3,10 +3,13 @@
 //! A schedule puts a notice into the inbox of a conversation, in the same transaction that plans the next time. So it
 //! happens exactly once, also when the hub is switched off in the middle. What was missed while the hub was off
 //! happens once when it is back.
+//!
+//! What is watched in a database is looked at as soon as the database says that something in it has changed.
 
 use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context, bail, ensure};
+use hub_live::Listening;
 use hub_protocol::ai::{AiEvent, ConversationKind, Schedule, ScheduleChange, Watch, When};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -170,8 +173,8 @@ fn first(when: &When, watches: bool, time_zone: &str) -> anyhow::Result<Timestam
     clock::next(when, &zone, now).map_err(anyhow::Error::msg)?.context("This time has passed already")
 }
 
-/// Runs for as long as the hub does.
-pub async fn run(account: Arc<Account>) {
+/// Runs for as long as the hub does. `news` tells about changes in the databases that this account can read.
+pub async fn run(account: Arc<Account>, mut news: Listening) {
     loop {
         let wait = match fire_due(&account).await {
             Ok(wait) => wait,
@@ -181,8 +184,49 @@ pub async fn run(account: Arc<Account>) {
             }
         };
         // The clock of a computer that was asleep jumps, so never trust a long wait.
-        let _ = tokio::time::timeout(wait.min(Duration::from_secs(60)), account.schedules_changed.notified()).await;
+        tokio::select! {
+            () = tokio::time::sleep(wait.min(Duration::from_secs(60))) => {}
+            () = account.schedules_changed.notified() => {}
+            changed = news.next() => {
+                if changed.is_none() {
+                    return; // The hub stops.
+                }
+                if let Err(error) = look_at_data(&account).await {
+                    tracing::error!("Looking at what is watched failed: {error:#}");
+                }
+            }
+        }
     }
+}
+
+/// Makes the schedules due that watch data which is different now.
+///
+/// Only those that look every few minutes, because that means as soon as possible. Whoever chose eight in the morning
+/// wants to hear about it at eight. The AI may well change what it watches, so it is never woken up like this twice
+/// within [`SHORTEST_GAP`], but as soon as that is over.
+async fn look_at_data(account: &Account) -> anyhow::Result<()> {
+    let pool = &account.books.pool;
+    let watching: Vec<Row> = sqlx::query_as(
+        "select * from schedules where enabled and rule::jsonb ? 'every_minutes' and watches::jsonb ?| array['home', 'private']",
+    )
+    .fetch_all(pool)
+    .await?;
+    for row in watching {
+        let Some(watch) = &row.watches else { continue };
+        // A look that fails is counted and reported when it is due anyway.
+        let Ok(seen) = look(account, &watch.0).await else { continue };
+        if row.seen.as_ref() != Some(&seen) {
+            sqlx::query(
+                "update schedules set next_at = least(next_at, greatest(now(), woke_at + make_interval(secs => $2)))
+                 where id = $1 and enabled",
+            )
+            .bind(row.id)
+            .bind(SHORTEST_GAP.as_secs_f64())
+            .execute(pool)
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// Does everything that is due and returns how long there is nothing to do.
@@ -222,6 +266,7 @@ async fn fire(account: &Arc<Account>, row: Row) -> anyhow::Result<()> {
     let mut tx = account.books.pool.begin().await?;
     let still_due = sqlx::query(
         "update schedules set next_at = $2, enabled = $2 is not null, last_at = now(), seen = $3, problem = $4,
+             woke_at = case when $6 then now() else woke_at end,
              failures = case when $4 is null then 0 else failures + 1 end
          where id = $1 and enabled and next_at is not distinct from $5",
     )
@@ -230,6 +275,7 @@ async fn fire(account: &Arc<Account>, row: Row) -> anyhow::Result<()> {
     .bind(&seen)
     .bind(&problem)
     .bind(row.next_at)
+    .bind(changed)
     .execute(&mut *tx)
     .await?;
     if still_due.rows_affected() == 0 {

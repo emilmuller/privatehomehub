@@ -260,7 +260,8 @@ impl Agents {
                 let books = Books::open(self.0.databases.open("chats", memory).await?).await?;
                 let private = self.0.private_homes.open(memory).await?;
                 let chat = WorksFor::Chat(Chat::new(room, self.0.spoken.clone()));
-                let account = Account::new(chat, self.0.shared.clone(), books, private.into());
+                let account =
+                    Account::new(chat, self.0.shared.clone(), books, private.into(), self.0.live.listen(memory));
                 account.resume().await?;
                 anyhow::Ok(account)
             })

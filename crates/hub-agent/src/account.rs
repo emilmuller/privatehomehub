@@ -6,6 +6,7 @@ use std::{
 };
 
 use hub_home::{Home, PrivateHome, RestorePoints};
+use hub_live::Listening;
 use hub_protocol::ai::{AiEvent, Conversation, ConversationKind, Draft, Queued};
 use tokio::{
     sync::{Notify, broadcast, watch},
@@ -70,7 +71,7 @@ struct Worker {
 }
 
 impl Account {
-    pub fn new(works_for: WorksFor, hub: Arc<Shared>, books: Books, private: Space) -> Arc<Self> {
+    pub fn new(works_for: WorksFor, hub: Arc<Shared>, books: Books, private: Space, news: Listening) -> Arc<Self> {
         let account = Arc::new(Self {
             home: match &works_for {
                 // With guests around, there is no way to the data of the home at all.
@@ -90,7 +91,7 @@ impl Account {
             background: Mutex::default(),
         });
         lock(&account.background).extend([
-            tokio::spawn(timer::run(account.clone())),
+            tokio::spawn(timer::run(account.clone(), news)),
             tokio::spawn(tidy::run(account.clone())),
             tokio::spawn(index(account.clone())),
         ]);

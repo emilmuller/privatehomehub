@@ -302,7 +302,7 @@ impl Render for Composer {
         let hint: SharedString = match (self.is_answering, self.is_working) {
             (true, _) => "Your answer".into(),
             (_, true) => "Add something, or change its course".into(),
-            _ => "Ask anything, or say what you want done".into(),
+            _ => "Ask anything".into(),
         };
         if self.hint != hint {
             self.hint = hint.clone();

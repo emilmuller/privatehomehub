@@ -127,6 +127,7 @@ impl Hub {
             restore_points: databases.restore_points.clone(),
             databases: databases.accounts.clone(),
             private_homes: databases.private_homes.clone(),
+            live: live.clone(),
             only_public_web: !config.allow_local_web,
             browser_folder: data.join("browser"),
         })?;
