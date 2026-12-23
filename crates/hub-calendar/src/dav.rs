@@ -16,7 +16,7 @@ use hub_dav::{
     roxmltree::{Document, Node},
     tag,
 };
-use hub_protocol::calendar::{Calendar, CalendarContent};
+use hub_protocol::calendar::Calendar;
 use hub_web::{ApiError, OutsideApp};
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use uuid::Uuid;
@@ -343,7 +343,7 @@ impl Desk<'_> {
                 new(CALDAV, "calendar-data").attribute("content-type", "text/calendar").attribute("version", "2.0"),
             ),
             new(CALDAV, "max-resource-size").text(LARGEST_EVENT.to_string()),
-            privileges(self.can_write && details.content == CalendarContent::Events),
+            privileges(self.can_write && details.content.can_change()),
         ]);
         if wanted.names(CALENDAR_SERVER, "getctag") || wanted.names(DAV, "getetag") {
             let items = self.shelf.items(calendar).await?;
@@ -361,7 +361,7 @@ impl Desk<'_> {
             new(DAV, "getetag").text(item.tag()),
             new(DAV, "getcontenttype").text("text/calendar; charset=utf-8; component=vevent"),
             new(DAV, "current-user-principal").with(Element::href(ME)),
-            privileges(self.can_write && calendar.details.content == CalendarContent::Events),
+            privileges(self.can_write && calendar.details.content.can_change()),
         ];
         if wanted.names(CALDAV, "calendar-data") {
             about.push(new(CALDAV, "calendar-data").text(self.shelf.file(item)?));
