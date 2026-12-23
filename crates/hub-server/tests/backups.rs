@@ -8,7 +8,10 @@ use common::{TestHub, family, refusal};
 use hub_client::{
     Session,
     messenger::{ChatKind, View},
-    protocol::{BackupOverview, Folder, MoveFiles, NewBackup, NewFolder, PlaceConfig, ProblemCode, Space},
+    protocol::{
+        BackupOverview, Folder, MoveFiles, NewBackup, NewFolder, PlaceConfig, ProblemCode, Space,
+        ai::{AiProtocol, AiProvider, AiSettings},
+    },
 };
 use hub_server::{Config, Hub};
 use uuid::Uuid;
@@ -70,6 +73,20 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     let sent = anna.send_chat_bytes(chat, "a photo for you".into()).await.unwrap();
     let regretted = anna.send_chat_bytes(chat, "a silly photo".into()).await.unwrap();
 
+    let provider = AiProvider {
+        name: "Claude".into(),
+        protocol: AiProtocol::Claude,
+        address: None,
+        key: Some("key for the AI".into()),
+        has_key: true,
+    };
+    let ai = AiSettings { providers: vec![provider], ..AiSettings::default() };
+    emil.ai().change_settings(&ai).await.unwrap();
+    for file in blobs(&hub.folder.path().join("secrets")) {
+        let content = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+        assert!(!content.contains("key for the AI"), "{} is not sealed", file.display());
+    }
+
     let disk = tempfile::tempdir().unwrap();
     let place = |path: &Path| PlaceConfig::Folder(Folder { path: path.into() });
     let new = |path: &Path| NewBackup { name: "Second disk".into(), place: place(path) };
@@ -128,11 +145,18 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     assert!(hub_server::bring_back(&config, place(&disk), &wrong).await.is_err());
     hub_server::bring_back(&config, place(&disk), key.expose()).await.unwrap();
     assert!(hub_server::bring_back(&config, place(&disk), key.expose()).await.is_err());
+    // What the old computer protected does not open here.
+    let safe = new_computer.path().join("hub/secrets/safe");
+    for name in ["key", "key.bare"] {
+        std::fs::write(safe.join(name), "of another computer").unwrap();
+    }
 
     // Everyone's apps find the same hub, still signed in, and all files are there.
     let running = Hub::start(&config).await.unwrap();
     assert_eq!(running.key, hub_key);
     let anna = Session::restore(saved).await.unwrap();
+    assert!(emil.ai().settings().await.unwrap().providers[0].has_key);
+    assert!(!safe.join("key.sealed").exists());
     let overview = finished(&emil).await;
     assert_eq!((overview.files, overview.lost), (3, 0));
     assert_eq!(overview.backups[0].id, backup.id);

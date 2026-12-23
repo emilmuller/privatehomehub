@@ -7,9 +7,11 @@ use std::{
 use anyhow::{Context, ensure};
 use hub_blobs::Key;
 use hub_crypto::{account::AccountKey, password::PasswordServer, secret::new_secret};
+use hub_safe::Safe;
 use hub_tls::HubIdentity;
 
-/// The hub's own secrets, one file each. Created on first use.
+/// The hub's own secrets, one file each. Created on first use. What people entered for other services is in
+/// [`Self::safe`].
 #[derive(Clone)]
 pub struct Secrets {
     folder: PathBuf,
@@ -43,7 +45,12 @@ impl Secrets {
         String::from_utf8(secret).with_context(|| format!("secrets/database-{role} is damaged"))
     }
 
-    /// Holds the keys of the AI providers.
+    /// Where the keys and passwords for other services are, sealed.
+    pub fn safe(&self) -> anyhow::Result<Safe> {
+        Ok(Safe::open(self.folder.join("safe"), &self.backup_key()?)?)
+    }
+
+    /// Which AI the hub uses. The keys of the providers are in the safe.
     pub fn ai_settings(&self) -> PathBuf {
         self.folder.join("ai.json")
     }

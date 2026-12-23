@@ -65,7 +65,7 @@ impl Backups {
             target.revision != revision || Timestamp::now().duration_since(newest(target)) > SNAPSHOT_AGE
         };
         let snapshot = if targets.iter().any(needs_snapshot) {
-            Some(snapshot::make(&self.0.data, self.0.snapshots.as_ref()).await.context("the databases")?)
+            Some(snapshot::make(&self.0.data, self.0.snapshots.as_ref(), &self.0.key).await.context("the databases")?)
         } else {
             None
         };

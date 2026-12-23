@@ -5056,6 +5056,7 @@ dependencies = [
  "futures",
  "htmd",
  "hub-ai",
+ "hub-blobs",
  "hub-browser",
  "hub-calendar",
  "hub-home",
@@ -5063,6 +5064,7 @@ dependencies = [
  "hub-live",
  "hub-postgres",
  "hub-protocol",
+ "hub-safe",
  "hub-screens",
  "hub-web",
  "jiff 1.1.1",
@@ -5074,6 +5076,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
@@ -5158,6 +5161,7 @@ dependencies = [
  "hub-live",
  "hub-postgres",
  "hub-protocol",
+ "hub-safe",
  "hub-web",
  "jiff 1.1.1",
  "serde",
@@ -5630,6 +5634,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-safe"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "hub-blobs",
+ "hub-crypto",
+ "jiff 1.1.1",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "windows 0.62.2",
+ "zeroize",
+]
+
+[[package]]
 name = "hub-screens"
 version = "0.1.0"
 dependencies = [
@@ -5696,6 +5716,7 @@ dependencies = [
  "hub-messages",
  "hub-postgres",
  "hub-protocol",
+ "hub-safe",
  "hub-screens",
  "hub-tls",
  "hub-vault",

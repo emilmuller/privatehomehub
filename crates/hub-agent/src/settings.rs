@@ -7,6 +7,7 @@ use std::{
 
 use hub_ai::{Effort, Endpoint, Model, Protocol};
 use hub_protocol::ai::{AiEffort, AiModel, AiProtocol, AiProvider, AiSettings};
+use hub_safe::Safe;
 
 /// Enough for a lively day of schedules with small jobs, and too little for an expensive surprise.
 const DAILY_TOKENS: u64 = 2_000_000;
@@ -14,22 +15,38 @@ const DAILY_TOKENS: u64 = 2_000_000;
 /// Below this there is no room for instructions, tools and a conversation.
 const SMALLEST_WINDOW: u32 = 12_000;
 
-/// Which AI the hub uses. Holds the keys of the providers, so it lives in a file of its own and not in a database that
-/// is copied around or that an AI can read.
+/// Which AI the hub uses. It lives in a file of its own and not in a database that an AI can change. The keys of the
+/// providers are not in it but in the safe.
 pub struct Settings {
     file: PathBuf,
+    safe: Safe,
     current: RwLock<Arc<AiSettings>>,
 }
 
 impl Settings {
-    pub fn open(file: PathBuf) -> anyhow::Result<Self> {
-        let current = match std::fs::read(&file) {
+    pub fn open(file: PathBuf, safe: Safe) -> anyhow::Result<Self> {
+        let mut current: AiSettings = match std::fs::read(&file) {
             Ok(json) => serde_json::from_slice(&json)
                 .map_err(|error| anyhow::anyhow!("{} is damaged: {error}", file.display()))?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => AiSettings::default(),
             Err(error) => return Err(error.into()),
         };
-        Ok(Self { file, current: RwLock::new(Arc::new(current)) })
+        let has_open_keys = current.providers.iter().any(|provider| provider.key.is_some());
+        for provider in current.providers.iter_mut().filter(|provider| provider.key.is_none()) {
+            match safe.get(&in_safe(provider)) {
+                Ok(key) => provider.key = key.map(|key| key.to_string()),
+                Err(error) => tracing::error!("There is no key for {} right now: {error}", provider.name),
+            }
+            provider.has_key = provider.key.is_some();
+        }
+        let settings = Self { file, safe, current: RwLock::default() };
+        if has_open_keys {
+            // Written before there was a safe.
+            settings.write(&current)?;
+            tracing::info!("The keys of the AI providers are in the safe now");
+        }
+        *settings.current.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(current);
+        Ok(settings)
     }
 
     pub fn get(&self) -> Arc<AiSettings> {
@@ -69,8 +86,26 @@ impl Settings {
         Ok(())
     }
 
-    fn write(&self, settings: &AiSettings) -> std::io::Result<()> {
-        write_file(&self.file, &serde_json::to_vec_pretty(settings)?)
+    /// The keys go first, so that there is never a provider without its key.
+    fn write(&self, settings: &AiSettings) -> hub_safe::Result<()> {
+        let mut settings = settings.clone();
+        let mut keys = HashSet::new();
+        for provider in &mut settings.providers {
+            if let Some(key) = provider.key.take() {
+                let name = in_safe(provider);
+                if self.safe.get(&name).ok().flatten().is_none_or(|known| *known != key) {
+                    self.safe.put(&name, &key)?;
+                }
+                keys.insert(name);
+            }
+        }
+        write_file(&self.file, &serde_json::to_vec_pretty(&settings).map_err(std::io::Error::from)?)?;
+        for old in self.safe.names(IN_SAFE).into_iter().filter(|name| !keys.contains(name)) {
+            if let Err(error) = self.safe.remove(&old) {
+                tracing::warn!("A key that nobody needs any more is still in the safe: {error}");
+            }
+        }
+        Ok(())
     }
 
     /// The model with this name, or the default one.
@@ -100,6 +135,14 @@ impl Settings {
     pub fn daily_tokens(&self) -> u64 {
         self.get().daily_tokens.unwrap_or(DAILY_TOKENS)
     }
+}
+
+/// What the secrets of this crate begin with in the safe.
+const IN_SAFE: &str = "ai/";
+
+/// Contains the address, because a key only ever goes to the one it was entered for.
+fn in_safe(provider: &AiProvider) -> String {
+    format!("{IN_SAFE}{} at {}", provider.name, provider.address.as_deref().unwrap_or("its usual address"))
 }
 
 /// Replaces a file that only the hub may read.
@@ -185,4 +228,44 @@ fn check(settings: &AiSettings) -> Result<(), String> {
         return Err("The model for searching belongs to a provider that is not set up".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_move_into_the_safe() {
+        let place = tempfile::tempdir().unwrap();
+        let file = place.path().join("ai.json");
+        let recovery = hub_blobs::Key::generate().unwrap();
+        let open = || {
+            let safe = Safe::open(place.path().join("safe"), &recovery).unwrap();
+            Settings::open(file.clone(), safe).unwrap()
+        };
+        let key = |settings: &Settings| settings.get().providers[0].key.clone();
+        let provider = AiProvider {
+            name: "Claude".into(),
+            protocol: AiProtocol::Claude,
+            address: None,
+            key: Some("sk-secret".into()),
+            has_key: true,
+        };
+        let old = AiSettings { providers: vec![provider], ..AiSettings::default() };
+        std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
+
+        assert_eq!(key(&open()).as_deref(), Some("sk-secret"));
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("sk-secret"));
+        let settings = open();
+        assert_eq!(key(&settings).as_deref(), Some("sk-secret"));
+
+        // The app sends the settings back without the key.
+        settings.change(settings.shown()).unwrap();
+        assert_eq!(key(&open()).as_deref(), Some("sk-secret"));
+        let mut elsewhere = settings.shown();
+        elsewhere.providers[0].address = Some("https://example.com".into());
+        settings.change(elsewhere).unwrap();
+        assert_eq!(key(&open()), None);
+        assert!(open().safe.names(IN_SAFE).is_empty());
+    }
 }

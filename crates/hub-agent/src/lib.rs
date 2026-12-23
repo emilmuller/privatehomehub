@@ -39,6 +39,7 @@ use hub_browser::Browsers;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_live::Live;
 use hub_postgres::AccountDatabases;
+use hub_safe::Safe;
 use tokio::sync::{OnceCell, broadcast};
 use uuid::Uuid;
 
@@ -50,8 +51,10 @@ use tools::Web;
 
 /// What the harness needs from the hub.
 pub struct Setup {
-    /// Where the choice of models and the keys of the providers are kept.
+    /// Where the choice of models is kept.
     pub settings_file: PathBuf,
+    /// Where the keys of the providers are kept.
+    pub safe: Safe,
     pub home: Home,
     pub restore_points: RestorePoints,
     pub databases: AccountDatabases,
@@ -110,7 +113,7 @@ impl Agents {
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
         let shared = Shared {
             spending: Spending::open(setup.settings_file.with_file_name("ai-spending.json")),
-            settings: Settings::open(setup.settings_file)?,
+            settings: Settings::open(setup.settings_file, setup.safe)?,
             web: Web::new(setup.only_public_web)?,
             browsers: Browsers::new(setup.browser_folder, setup.only_public_web),
             home: Space { home: setup.home, restore_points: setup.restore_points },
