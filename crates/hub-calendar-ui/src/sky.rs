@@ -7,17 +7,21 @@ use std::{
     rc::Rc,
 };
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Hsla, PathBuilder, Pixels, Rgba, canvas, div, linear_color_stop, linear_gradient, point, px,
-    relative, rgb,
+    AnyElement, App, Hsla, PathBuilder, Pixels, Rgba, SharedString, canvas, div, linear_color_stop, linear_gradient,
+    point, px, relative, rgb,
 };
-use hub_ui::{Place, Sky, home_place};
+use hub_ui::{Place, Sky, home_place, region};
 use jiff::{
     ToSpan,
     civil::{Date, Time},
     tz::TimeZone,
 };
+
+/// How wide the ribbon is.
+const WIDTH: f32 = 6.;
 
 /// One day of sky.
 pub struct Daylight {
@@ -92,42 +96,40 @@ impl Daylight {
         (1. - (self.sun[hour] + 9.) / 11.).clamp(0., 1.) as f32
     }
 
-    /// The colours of the sky from midnight to midnight, as tall as whatever it is put in.
-    pub fn painted(&self) -> AnyElement {
+    /// The light of the day as a slim ribbon from midnight to midnight, as tall as whatever it is put in, with a small sun
+    /// where it rises and where it sets.
+    pub fn ribbon(&self, id: usize, dark: bool, page: Hsla) -> AnyElement {
         // Half hours, because dawn is quick.
         let halves: Vec<Hsla> = (0..=48)
             .map(|half| {
                 let (hour, between) = (half / 2, if half % 2 == 0 { 0. } else { 0.5 });
-                color(self.sun[hour] * (1. - between) + self.sun[(hour + 1).min(24)] * between)
+                color(self.sun[hour] * (1. - between) + self.sun[(hour + 1).min(24)] * between, dark)
             })
             .collect();
         let bands: Vec<_> = halves.windows(2).map(|pair| fade(pair[0], pair[1]).flex_1()).collect();
-        let stars = (0..46).filter_map(|star| {
-            // Scattered, but the same each time.
-            let down = (star as f32 * 0.618_034).fract();
-            let across = (star as f32 * 0.754_877 + 0.13).fract();
-            let dark = self.darkness((down * 24.) as usize);
-            (dark > 0.8).then(|| {
-                let size = if star % 5 == 0 { 2. } else { 1.2 };
+        let turns = [("Sunrise", self.rise), ("Sunset", self.set)].into_iter().filter_map(|(name, time)| {
+            let time = time?;
+            let down = (f32::from(time.hour()) + f32::from(time.minute()) / 60.) / 24.;
+            let words = SharedString::from(format!("{name} at {}", region().time(time)));
+            let sun = div().size(px(9.)).rounded_full().border(px(1.5)).border_color(page).bg(rgb(if dark {
+                0xffc27a
+            } else {
+                0xf59a4c
+            }));
+            Some(
                 div()
+                    .id((name, id))
                     .absolute()
                     .top(relative(down))
-                    .left(relative(across))
-                    .size(px(size))
-                    .rounded_full()
-                    .bg(gpui_kit::white().opacity(if star % 3 == 0 { 0.75 } else { 0.4 }))
-            })
+                    .left(px(-6.))
+                    .mt(px(-9.))
+                    .p(px(4.5))
+                    .child(sun)
+                    .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx)),
+            )
         });
-        let stars: Vec<_> = stars.collect();
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .children(bands)
-            .children(stars)
-            .into_any_element()
+        let turns: Vec<_> = turns.collect();
+        div().relative().w(px(WIDTH)).h_full().flex().flex_col().children(bands).children(turns).into_any_element()
     }
 
     /// The night as a shadow over a day, between the same hours.
@@ -146,22 +148,16 @@ fn fade(top: Hsla, bottom: Hsla) -> gpui_kit::Div {
     div().w_full().bg(linear_gradient(180., linear_color_stop(top, 0.), linear_color_stop(bottom, 1.)))
 }
 
-/// The colour of the sky for a height of the sun in degrees.
-fn color(sun: f64) -> Hsla {
-    const COLORS: [(f64, u32); 9] = [
-        (-18., 0x0d1433),
-        (-12., 0x18204d),
-        (-7., 0x3a3470),
-        (-3.5, 0x8a5a8c),
-        (-0.5, 0xf0957a),
-        (3., 0xfbc795),
-        (8., 0xcfe3f3),
-        (20., 0xa9d6f7),
-        (50., 0x8ecbf8),
-    ];
-    let after = COLORS.iter().position(|(height, _)| sun < *height).unwrap_or(COLORS.len());
-    let (Some(low), Some(high)) = (after.checked_sub(1).map(|i| COLORS[i]), COLORS.get(after)) else {
-        return rgb(COLORS[if after == 0 { 0 } else { COLORS.len() - 1 }].1).into();
+/// The colour of the light for a height of the sun in degrees. Soft, because it is next to what people read.
+fn color(sun: f64, dark: bool) -> Hsla {
+    const LIGHT: [(f64, u32); 6] =
+        [(-12., 0xc3c9ee), (-6., 0xcfc0e6), (-1., 0xf6c3b4), (4., 0xfbe0b0), (14., 0xc9e4f8), (50., 0xb3dbf9)];
+    const DARK: [(f64, u32); 6] =
+        [(-12., 0x353d73), (-6., 0x574a83), (-1., 0xa56a6c), (4., 0xc79a66), (14., 0x6f9cc6), (50., 0x7db2e2)];
+    let colors = if dark { DARK } else { LIGHT };
+    let after = colors.iter().position(|(height, _)| sun < *height).unwrap_or(colors.len());
+    let (Some(low), Some(high)) = (after.checked_sub(1).map(|i| colors[i]), colors.get(after)) else {
+        return rgb(colors[if after == 0 { 0 } else { colors.len() - 1 }].1).into();
     };
     let amount = ((sun - low.0) / (high.0 - low.0)) as f32;
     let (a, b): (Rgba, Rgba) = (rgb(low.1), rgb(high.1));

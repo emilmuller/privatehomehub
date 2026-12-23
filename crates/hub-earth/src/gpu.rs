@@ -1,13 +1,13 @@
 //! Lets the graphics card draw a picture that nobody sees until the app shows it.
 
-use std::num::NonZeroU32;
-
 use anyhow::{Context, Result};
 use image::{DynamicImage, GenericImageView};
 
+use crate::Picture;
+
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
-pub struct Gpu {
+pub(crate) struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
 }
@@ -55,7 +55,7 @@ impl Gpu {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * depth), rows_per_image: None },
             texture.size(),
         );
-        let halve = Painter::new(self, include_str!("halve.wgsl"), format);
+        let halve = Painter::new(self, &self.shader(include_str!("halve.wgsl")), ["corner", "picture"], format, None);
         let level = |level| {
             texture.create_view(&wgpu::TextureViewDescriptor {
                 base_mip_level: level,
@@ -66,7 +66,7 @@ impl Gpu {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         for smaller in 1..mip_level_count {
             let sources = [wgpu::BindingResource::TextureView(&level(smaller - 1))];
-            halve.paint(self, &mut encoder, &level(smaller), &sources);
+            paint(self, &mut encoder, &level(smaller), &[(&halve, &sources)]);
         }
         self.queue.submit([encoder.finish()]);
         texture.create_view(&Default::default())
@@ -85,89 +85,140 @@ impl Gpu {
     }
 
     pub fn uniform(&self, bytes: &[u8]) -> wgpu::Buffer {
+        self.buffer(bytes, wgpu::BufferUsages::UNIFORM)
+    }
+
+    fn buffer(&self, bytes: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: bytes.len() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            usage: usage | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         self.queue.write_buffer(&buffer, 0, bytes);
         buffer
     }
 
-    pub fn painter(&self, shader: &str) -> Painter {
-        Painter::new(self, shader, FORMAT)
+    pub fn shader(&self, source: &str) -> wgpu::ShaderModule {
+        let source = wgpu::ShaderSource::Wgsl(source.into());
+        self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source })
+    }
+
+    /// Fills the whole picture. With specks, which have 8 bytes each, it adds the light of a small square for each one.
+    pub fn painter(&self, shader: &wgpu::ShaderModule, corner: &str, pixel: &str, specks: Option<&[u8]>) -> Painter {
+        Painter::new(self, shader, [corner, pixel], FORMAT, specks)
     }
 }
 
-/// A shader that fills whatever it is given.
-pub struct Painter {
+/// One step of a picture.
+pub(crate) struct Painter {
     pipeline: wgpu::RenderPipeline,
+    specks: Option<(wgpu::Buffer, u32)>,
 }
 
+const SPECK: u64 = 8;
+
 impl Painter {
-    fn new(gpu: &Gpu, shader: &str, format: wgpu::TextureFormat) -> Self {
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: None,
-            source: wgpu::ShaderSource::Wgsl(shader.into()),
-        });
+    fn new(
+        gpu: &Gpu,
+        module: &wgpu::ShaderModule,
+        [corner, pixel]: [&str; 2],
+        format: wgpu::TextureFormat,
+        specks: Option<&[u8]>,
+    ) -> Self {
+        let layout = [Some(wgpu::VertexBufferLayout {
+            array_stride: SPECK,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &[
+                wgpu::VertexAttribute { format: wgpu::VertexFormat::Snorm16x2, offset: 0, shader_location: 0 },
+                wgpu::VertexAttribute { format: wgpu::VertexFormat::Unorm16x2, offset: 4, shader_location: 1 },
+            ],
+        })];
+        let add = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let is_specks = specks.is_some();
         let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: None,
             vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("corner"),
+                module,
+                entry_point: Some(corner),
                 compilation_options: Default::default(),
-                buffers: &[],
+                buffers: if is_specks { &layout } else { &[] },
             },
-            primitive: Default::default(),
+            primitive: wgpu::PrimitiveState {
+                topology: if is_specks {
+                    wgpu::PrimitiveTopology::TriangleStrip
+                } else {
+                    wgpu::PrimitiveTopology::TriangleList
+                },
+                ..Default::default()
+            },
             depth_stencil: None,
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("picture"),
+                module,
+                entry_point: Some(pixel),
                 compilation_options: Default::default(),
-                targets: &[Some(format.into())],
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: is_specks.then_some(wgpu::BlendState { color: add, alpha: add }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
             }),
-            multiview_mask: None::<NonZeroU32>,
+            multiview_mask: None,
             cache: None,
         });
-        Self { pipeline }
+        let specks = specks.map(|bytes| {
+            let buffer = gpu.buffer(bytes, wgpu::BufferUsages::VERTEX);
+            (buffer, (bytes.len() as u64 / SPECK) as u32)
+        });
+        Self { pipeline, specks }
     }
+}
 
-    fn paint(
-        &self,
-        gpu: &Gpu,
-        encoder: &mut wgpu::CommandEncoder,
-        onto: &wgpu::TextureView,
-        sources: &[wgpu::BindingResource<'_>],
-    ) {
+fn paint(
+    gpu: &Gpu,
+    encoder: &mut wgpu::CommandEncoder,
+    onto: &wgpu::TextureView,
+    steps: &[(&Painter, &[wgpu::BindingResource<'_>])],
+) {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: onto,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+        })],
+        ..Default::default()
+    });
+    for (painter, sources) in steps {
         let entries: Vec<_> = (0..)
-            .zip(sources)
+            .zip(*sources)
             .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource: resource.clone() })
             .collect();
         let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
-            layout: &self.pipeline.get_bind_group_layout(0),
+            layout: &painter.pipeline.get_bind_group_layout(0),
             entries: &entries,
         });
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: onto,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-            })],
-            ..Default::default()
-        });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&painter.pipeline);
         pass.set_bind_group(0, &group, &[]);
-        pass.draw(0..3, 0..1);
+        match &painter.specks {
+            Some((buffer, count)) => {
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..4, 0..*count);
+            }
+            None => pass.draw(0..3, 0..1),
+        }
     }
 }
 
 /// What is drawn on, and the way back from the graphics card.
-pub struct Canvas {
+pub(crate) struct Canvas {
     pub size: (u32, u32),
     texture: wgpu::Texture,
     back: wgpu::Buffer,
@@ -200,10 +251,9 @@ impl Canvas {
         (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
     }
 
-    /// Paints it, and hands over the pixels as blue, green, red and alpha with the length of a line.
-    pub fn paint(&self, gpu: &Gpu, painter: &Painter, sources: &[wgpu::BindingResource<'_>]) -> Result<(Vec<u8>, u32)> {
+    pub fn paint(&self, gpu: &Gpu, steps: &[(&Painter, &[wgpu::BindingResource<'_>])]) -> Result<Picture> {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        painter.paint(gpu, &mut encoder, &self.texture.create_view(&Default::default()), sources);
+        paint(gpu, &mut encoder, &self.texture.create_view(&Default::default()), steps);
         let stride = Self::stride(self.size.0);
         encoder.copy_texture_to_buffer(
             self.texture.as_image_copy(),
@@ -218,8 +268,8 @@ impl Canvas {
         self.back.slice(..).map_async(wgpu::MapMode::Read, move |result| drop(tell.send(result)));
         gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
         told.recv()??;
-        let pixels = self.back.slice(..).get_mapped_range()?.to_vec();
+        let bytes = self.back.slice(..).get_mapped_range()?.to_vec();
         self.back.unmap();
-        Ok((pixels, stride))
+        Ok(Picture { size: self.size, bytes, stride })
     }
 }

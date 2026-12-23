@@ -6612,6 +6612,7 @@ dependencies = [
  "file_icon_provider",
  "futures",
  "gpui-kit",
+ "hub-earth",
  "hub-emoji",
  "hub-icons",
  "image",
