@@ -176,6 +176,14 @@ opt-level = 3
 [profile.dev.package.libcrux-ml-kem]
 opt-level = 3
 
+# Photos that move should do so while developing, too.
+[profile.dev.package.heifer-hevc-dec]
+opt-level = 3
+[profile.dev.package.rust_h264]
+opt-level = 3
+[profile.dev.package.hub-media]
+opt-level = 3
+
 # The same goes for the model that looks at photos.
 [profile.dev.package.candle-core]
 opt-level = 3

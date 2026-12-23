@@ -929,6 +929,11 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
     assert_eq!(chores.name, "Chores");
     let look = anna.screen(chores.id, &doing("add", json!({ "name": "Take out the bins" }))).await.unwrap();
     assert_eq!(titles(&look), [("Take out the bins".to_owned(), Some(false))]);
+    let Part::List { items, .. } = &look.parts[1] else { panic!("{look:?}") };
+    let Some(Act::Run { with, .. }) = &items[0].check else { panic!("{look:?}") };
+    anna.screen(chores.id, &doing("move", json!({ "id": with["id"], "day": "2026-12-24" }))).await.unwrap();
+    let look = anna.screen(chores.id, &doing("tick", with.clone().into())).await.unwrap();
+    assert_eq!(titles(&look), [("Take out the bins".to_owned(), Some(true))]);
     let id = screens[0].id;
     let look = anna.screen(id, &doing("add", json!({ "name": "'); drop table packing; --" }))).await.unwrap();
     assert_eq!(titles(&look), [("'); drop table packing; --".to_owned(), Some(false))]);
@@ -1208,4 +1213,60 @@ async fn it_stops_at_the_limit_of_the_owner() {
     ai.change_settings(&settings).await.unwrap();
     ai.say(id, "And now?").await.unwrap();
     assert_eq!(until_idle(&ai, id).await.conversation.problem, None);
+}
+
+#[tokio::test]
+async fn what_people_say_finds_its_topic() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| {
+        let last = seen.last();
+        // The hub asks where something goes, with the newest topic first.
+        if let Some((topics, message)) = last.split_once("<message>") {
+            return match message {
+                _ if message.contains("lost") => Say { error: Some((400, "no idea")), ..Say::default() },
+                _ if message.contains("eggs") => {
+                    let place = topics.split("<topic ").skip(1).position(|topic| topic.contains("milk")).unwrap();
+                    say(&(place + 1).to_string())
+                }
+                _ if message.contains("Nora") => {
+                    assert!(topics.contains("waits for an answer to: Who comes?"), "{topics}");
+                    say("1")
+                }
+                _ => say("new"),
+            };
+        }
+        match () {
+            () if last.contains("a party") => call("ask_person", json!({ "question": "Who comes?", "choices": [] })),
+            () if seen.last_is_result() => say(&format!("Invited: {last}")),
+            () => say("OK"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let tell = async |text: &str| {
+        let message = NewMessage { content: vec![Content::Text { text: text.into() }], ..NewMessage::default() };
+        ai.say_anywhere(&message).await.unwrap()
+    };
+    let list = tell("Buy milk").await.conversation.id;
+    assert!(model.seen.lock().unwrap().iter().all(|request| !request.to_string().contains("<message>")));
+    until_idle(&ai, list).await;
+    let easter = tell("When is Easter?").await.conversation.id;
+    assert_ne!(easter, list);
+    until_idle(&ai, easter).await;
+    assert_eq!(tell("and eggs").await.conversation.id, list);
+    until_idle(&ai, list).await;
+    // Without a decision it goes on with what was last.
+    assert_eq!(tell("lost").await.conversation.id, list);
+    until_idle(&ai, list).await;
+
+    let party = tell("Plan a party").await.conversation.id;
+    until(&ai, party, "a question", |now| now.conversation.state == ConversationState::Waiting).await;
+    let answered = tell("Nora and Ida").await;
+    assert_eq!((answered.conversation.id, answered.queued), (party, None));
+    let details = until_idle(&ai, party).await;
+    assert!(answers(&details).last().unwrap().contains("Nora and Ida"), "{details:#?}");
+
+    let empty = ai.say_anywhere(&NewMessage::default()).await.unwrap_err();
+    assert_eq!(refusal(empty), ProblemCode::BadRequest);
 }

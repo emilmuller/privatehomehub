@@ -2,11 +2,14 @@
 //!
 //! Files come from anywhere, so everything that reads them is written in safe Rust and has limits.
 
+mod clip;
 mod facts;
 mod frame;
 mod looks;
+mod moving;
 mod picture;
 
+pub use clip::{Clip, Shot};
 pub use facts::{Facts, facts, kind};
 pub use frame::{video_previews, video_still};
 pub use looks::{Looks, looks};

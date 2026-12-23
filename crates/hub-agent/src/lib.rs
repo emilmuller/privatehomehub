@@ -19,6 +19,7 @@ mod spending;
 mod tidy;
 mod timer;
 mod tools;
+mod topics;
 mod work;
 
 pub use chat::{Member, Room, Said, Spoken, calls};
