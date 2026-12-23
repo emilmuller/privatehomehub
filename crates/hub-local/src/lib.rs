@@ -223,7 +223,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn commands_end_with_everything_they_started() {
         let place = tempfile::tempdir().unwrap();
@@ -231,11 +230,20 @@ mod tests {
             let input = computer::Program { command: command.into(), purpose: String::new(), seconds: Some(seconds) };
             command::run(place.path(), input)
         };
-        assert_eq!(run("echo hi; echo no >&2", 5).await.unwrap(), "hi\nno\n");
-        assert!(run("exit 3", 5).await.unwrap_err().contains('3'));
-        let slow = run("(sleep 2; touch late) & echo started; wait", 1).await.unwrap_err();
+        let (hello, slow) = if cfg!(windows) {
+            // The program that starts the slow one is gone long before the time is up.
+            let late = "Start-Sleep 4; Set-Content late x";
+            let starter = format!("Start-Process powershell -NoNewWindow -ArgumentList '-Command','{late}'");
+            let slow = format!("'started'; powershell -Command \"{starter}\"; Start-Sleep 9");
+            ("Write-Output 'blåbær'", slow)
+        } else {
+            ("echo blåbær", "(sleep 4; touch late) & echo started; wait".to_owned())
+        };
+        assert_eq!(run(hello, 20).await.unwrap().trim_end(), "blåbær");
+        assert!(run("exit 3", 20).await.unwrap_err().contains("code 3"));
+        let slow = run(&slow, 3).await.unwrap_err();
         assert!(slow.contains("started") && slow.contains("too long"), "{slow}");
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
         assert!(!place.path().join("late").exists());
     }
 }

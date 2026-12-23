@@ -16,7 +16,7 @@ mod run;
 pub use check::{is_icon, no_icon};
 pub use outline::outline;
 pub use routes::router;
-pub use run::{Reach, Result as Ran, Task, Viewer, run};
+pub use run::{Attempt, Reach, Result as Ran, Task, Viewer, run};
 
 use hub_home::{Home, HomeError, PrivateHomes};
 use hub_protocol::screens::{Glances, Look, Screen, Touch};

@@ -58,7 +58,13 @@ pub enum Task {
     Glance,
     Act(Doing),
     /// Does these one after another, looks after each of them, and takes everything back.
-    Try(Vec<Doing>),
+    Try(Vec<Attempt>),
+}
+
+pub struct Attempt {
+    pub doing: Doing,
+    /// Does it to the thing with these words on the screen, with what the screen would pass on for it.
+    pub on: Option<String>,
 }
 
 #[derive(Default)]
@@ -335,8 +341,17 @@ fn start<'js>(
         }
         Task::Try(all) => {
             seen.looks.push(look()?);
-            for doing in all {
-                let answer = act(doing)?;
+            for Attempt { doing, on } in all {
+                let mut doing = doing.clone();
+                if let Some(words) = on {
+                    let shown = seen.looks.last().and_then(|look| passed_on(&look["parts"], &doing.action, words));
+                    let Some(with) = shown else {
+                        let text = format!("Nothing with “{words}” on the screen offers the action {}", doing.action);
+                        return Err(Exception::throw_message(ctx, &text));
+                    };
+                    doing.values = std::mem::replace(&mut doing.with, with);
+                }
+                let answer = act(&doing)?;
                 let mut after = look()?;
                 after["say"] = json!(answer.said.or(answer.refused));
                 seen.looks.push(after);
@@ -363,6 +378,34 @@ fn start<'js>(
 struct Answer {
     said: Option<String>,
     refused: Option<String>,
+}
+
+/// What the thing with these words passes on to an action. The innermost thing that has both is meant.
+fn passed_on(shown: &Value, action: &str, words: &str) -> Option<Map<String, Value>> {
+    let inside: Vec<&Value> = match shown {
+        Value::Array(all) => all.iter().collect(),
+        Value::Object(all) => all.values().collect(),
+        _ => return None,
+    };
+    if let Some(found) = inside.iter().find_map(|inside| passed_on(inside, action, words)) {
+        return Some(found);
+    }
+    let says = |value: &Value| value.as_str().is_some_and(|text| text.contains(words));
+    let is_meant = shown.is_object()
+        && inside.iter().any(|value| says(value) || value.as_array().is_some_and(|cells| cells.iter().any(says)));
+    if is_meant { offered(shown, action) } else { None }
+}
+
+fn offered(shown: &Value, action: &str) -> Option<Map<String, Value>> {
+    let run = &shown["run"];
+    if run["action"] == action {
+        return Some(run["with"].as_object().cloned().unwrap_or_default());
+    }
+    match shown {
+        Value::Array(all) => all.iter().find_map(|inside| offered(inside, action)),
+        Value::Object(all) => all.values().find_map(|inside| offered(inside, action)),
+        _ => None,
+    }
 }
 
 /// Every tab that can be picked. The AI only sees the first one, and mistakes hide behind the others.
@@ -414,7 +457,25 @@ mod tests {
         });
         let about = r#"{"me":{"name":"Emil"},"today":"2026-12-24","state":{"tab":"a"}}"#;
         let doing = Doing { action: "say".into(), with: Map::new(), values: Map::new() };
-        execute(code, about, &Task::Try(vec![doing]), queries, Arc::default()).map(|seen| seen.looks)
+        execute(code, about, &Task::Try(vec![Attempt { doing, on: None }]), queries, Arc::default())
+            .map(|seen| seen.looks)
+    }
+
+    #[test]
+    fn trials_find_things_by_their_words() {
+        let parts = json!([
+            { "part": "list", "title": "Milk and more", "items": [
+                { "title": "Bread", "check": { "run": { "action": "tick", "with": { "id": 1 } } } },
+                { "title": "Milk", "buttons": [{ "label": "x", "press": { "run": { "action": "drop" } } }],
+                  "check": { "run": { "action": "tick", "with": { "id": 2 } } } }
+            ] },
+            { "part": "table", "rows": [{ "cells": ["Eggs", "12"], "press": { "run": { "action": "tick" } } }] }
+        ]);
+        let found = |action, words| passed_on(&parts, action, words).map(|with| json!(with));
+        assert_eq!(found("tick", "Milk"), Some(json!({ "id": 2 })));
+        assert_eq!(found("drop", "Milk"), Some(json!({})));
+        assert_eq!(found("tick", "Eggs"), Some(json!({})));
+        assert_eq!(found("tick", "Butter"), None);
     }
 
     #[test]

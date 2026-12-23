@@ -54,7 +54,14 @@ impl Job for SearchConversations {
             )
         });
         let elsewhere = found.iter().any(|found| found.conversation != here);
-        Ok(Output { text: results.collect::<Vec<_>>().join("\n\n"), private: elsewhere })
+        let mut text = results.collect::<Vec<_>>().join("\n\n");
+        if elsewhere {
+            text.push_str(
+                "\n\n[If you said there that you would remember something and you do not know it any more, it was \
+                 removed since. That may have been the person, so do not remember it again by yourself.]",
+            );
+        }
+        Ok(Output { text, private: elsewhere })
     }
 }
 

@@ -3,6 +3,11 @@
 use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
 
 use hub_client::protocol::ai::computer::Program;
+#[cfg(unix)]
+use process_wrap::tokio::ProcessGroup;
+use process_wrap::tokio::{ChildWrapper, CommandWrap};
+#[cfg(windows)]
+use process_wrap::tokio::{CreationFlags, JobObject};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
@@ -54,28 +59,41 @@ async fn collect(from: Option<impl AsyncRead + Unpin>, printed: Arc<Mutex<Printe
 pub async fn run(folder: &Path, input: Program) -> Outcome {
     #[cfg(windows)]
     let mut command = {
+        // On lines of their own, so that messages about mistakes only show what the AI wrote. PowerShell would turn
+        // every code of another program into 1.
+        let script = format!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n{}\n\
+             if (-not $?) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit 1 }}; exit 0",
+            input.command
+        );
         let mut command = Command::new("powershell.exe");
-        let utf8 = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ";
-        command.args(["-NoProfile", "-NonInteractive", "-Command", &format!("{utf8}{}", input.command)]);
-        command.creation_flags(0x0800_0000); // No window flashes up.
+        command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
         command
     };
     #[cfg(unix)]
     let mut command = {
         let mut command = Command::new("/bin/sh");
-        command.args(["-c", &input.command]).process_group(0);
+        command.args(["-c", &input.command]);
         command
     };
-    command.current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    let mut child = command.spawn().map_err(|error| format!("The command could not be started: {error}"))?;
-    let mut family = Family(child.id());
+    command.current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut command = CommandWrap::from(command);
+    #[cfg(windows)]
+    command.wrap(CreationFlags(0x0800_0000)).wrap(JobObject); // No window flashes up.
+    #[cfg(unix)]
+    command.wrap(ProcessGroup::leader());
+    let child = command.spawn().map_err(|error| format!("The command could not be started: {error}"))?;
+    let mut family = Family { child, may_stay: false };
+    let child = &mut family.child;
 
     let printed = Arc::<Mutex<Printed>>::default();
     let seconds = input.seconds.unwrap_or(USUAL).clamp(1, LONGEST);
     let reading = futures::future::join(
-        collect(child.stdout.take(), printed.clone()),
-        collect(child.stderr.take(), printed.clone()),
+        collect(child.stdout().take(), printed.clone()),
+        collect(child.stderr().take(), printed.clone()),
     );
+    // The command itself. The wrapper around it would wait for everything it has started.
+    let child = child.inner_mut();
     let done = tokio::time::timeout(Duration::from_secs(seconds), async {
         // Something that keeps running in the background can keep the output open forever.
         let mut reading = std::pin::pin!(reading);
@@ -91,14 +109,14 @@ pub async fn run(folder: &Path, input: Program) -> Outcome {
     let text = |printed: &Printed| printed.text();
     match done {
         Err(_) => {
-            family.end();
+            drop(family);
             let text = text(&*printed.lock().await);
             Err(format!("{text}\n[It took too long and was stopped after {seconds} seconds]"))
         }
         Ok(Err(error)) => Err(error.to_string()),
         Ok(Ok(status)) => {
             // What it left running on purpose, such as a server, may stay.
-            family.0 = None;
+            family.may_stay = true;
             let text = text(&*printed.lock().await);
             match status.code() {
                 Some(0) if text.trim().is_empty() => Ok("Done, without any output".into()),
@@ -110,31 +128,17 @@ pub async fn run(folder: &Path, input: Program) -> Outcome {
     }
 }
 
-/// A command and all programs it has started. They end together when somebody stops the AI.
-struct Family(Option<u32>);
-
-impl Family {
-    fn end(&mut self) {
-        let Some(id) = self.0.take() else { return };
-        #[cfg(windows)]
-        let mut end = {
-            use std::os::windows::process::CommandExt;
-            let mut end = std::process::Command::new("taskkill.exe");
-            end.args(["/T", "/F", "/PID", &id.to_string()]).creation_flags(0x0800_0000);
-            end
-        };
-        #[cfg(unix)]
-        let mut end = {
-            let mut end = std::process::Command::new("/bin/kill");
-            end.args(["-KILL", "--", &format!("-{id}")]);
-            end
-        };
-        let _ = end.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    }
+/// A command and all programs it has started, also those whose starter is gone. They end together when somebody stops
+/// the AI.
+struct Family {
+    child: Box<dyn ChildWrapper>,
+    may_stay: bool,
 }
 
 impl Drop for Family {
     fn drop(&mut self) {
-        self.end();
+        if !self.may_stay {
+            let _ = self.child.start_kill();
+        }
     }
 }

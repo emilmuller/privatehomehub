@@ -1,7 +1,7 @@
 //! Screens that appear in the apps of the family. See `hub-screens`.
 
 use hub_protocol::{ai::ConversationKind, screens::Doing};
-use hub_screens::{Change, GUIDE, Reach, Row, Task, Viewer, outline};
+use hub_screens::{Attempt, Change, GUIDE, Reach, Row, Task, Viewer, outline};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -127,6 +127,11 @@ pub struct SaveInput {
 #[derive(Deserialize, JsonSchema)]
 struct Trial {
     action: String,
+    /// Words of a thing on the screen, such as the name an earlier trial added. The action gets what the screen passes
+    /// on for it, such as its id. So there is no need to put test data into the database.
+    #[serde(default)]
+    on: Option<String>,
+    /// What people would type or choose, and whatever else the action needs.
     #[serde(default)]
     input: Map<String, Value>,
 }
@@ -189,10 +194,9 @@ impl Job for SaveScreen {
             return Err(Failure(hub_screens::no_icon(&icon)));
         }
 
-        let doings = input.trials.iter().map(|trial| Doing {
-            action: trial.action.clone(),
-            with: trial.input.clone(),
-            values: Map::new(),
+        let doings = input.trials.iter().map(|trial| Attempt {
+            doing: Doing { action: trial.action.clone(), with: trial.input.clone(), values: Map::new() },
+            on: trial.on.clone(),
         });
         let task = Task::Try(doings.collect());
         let ran = hub_screens::run(reach, &code, &viewer(account).await?, Map::new(), task).await?;
