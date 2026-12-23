@@ -285,6 +285,9 @@ pub struct Deed {
     /// Some of them.
     pub photos: Vec<WallPhoto>,
     pub count: u64,
+    /// How much room there would be without the copies.
+    #[serde(default)]
+    pub bytes: u64,
     pub undone: bool,
 }
 
@@ -298,6 +301,8 @@ pub enum DeedKind {
     Papers,
     /// Put nearly equal ones behind the best.
     Alike,
+    /// Put copies behind their originals.
+    Copies,
 }
 
 /// Whether the hub keeps photos in order by itself.

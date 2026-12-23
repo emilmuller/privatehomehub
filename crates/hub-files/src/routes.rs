@@ -66,6 +66,7 @@ where
         .route("/photos/order", get(deeds))
         .route("/photos/order/spaces", get(orders).put(set_orders))
         .route("/photos/order/{id}", put(do_again).delete(undo))
+        .route("/photos/order/{id}/copies", axum::routing::delete(clear_copies))
         .route("/files/{id}/sort", put(sort_by_hand))
         .route("/files/{id}/alike", get(alike).put(choose_best).delete(stand_alone))
         .route("/photos/home", get(home_photos).put(choose_for_home))
@@ -472,6 +473,10 @@ async fn deeds(As(files, me): As) -> Reply<Vec<Deed>> {
 async fn undo(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
     files.undo_deed(&me, id, true).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn clear_copies(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Vec<Uuid>> {
+    Ok(Json(files.clear_copies(&me, id).await?))
 }
 
 async fn do_again(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
