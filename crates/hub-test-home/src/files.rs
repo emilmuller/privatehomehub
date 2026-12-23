@@ -20,7 +20,7 @@ const PAPERS: &[(&str, &[&str])] = &[
     ("School", &["Leo's timetable.pdf", "Emma's history essay.docx", "Class list.xlsx", "Science fair.pptx"]),
     ("Holidays", &["Packing list.md", "Ferry tickets.pdf", "Route.gpx"]),
 ];
-const LOOSE: &[&str] = &["Wifi for guests.txt", "Emergency numbers.pdf", "Shopping list.md", "Birthday playlist.mp3"];
+const LOOSE: &[&str] = &["Wifi for guests.txt", "Emergency numbers.pdf", "Packing list.md", "Birthday playlist.mp3"];
 const BOBS: &[&str] = &["Ideas for Alice's birthday.md", "Salary 2026.xlsx", "Passport.pdf"];
 
 pub async fn add(family: &Family, scratch: &Path) -> anyhow::Result<()> {

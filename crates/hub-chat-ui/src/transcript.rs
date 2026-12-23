@@ -1,19 +1,21 @@
-//! One conversation, from the first word to what the AI is doing right now.
+//! One conversation, from the first word to what the AI is doing right now. It draws its rows, and a
+//! [`Timeline`](crate::timeline::Timeline) puts them in place.
 
 use std::{
     collections::{HashMap, HashSet},
+    ops::Range,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
 use gpui_kit::base::motion::{MotionReveal, transition};
 use gpui_kit::component::{
-    message_scroller::{MessageScroller, MessageScrollerState},
     shimmer::ShimmerText,
     text::{TextView, TextViewState},
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, SharedString, StyleRefinement, Transformation, Window, div,
+    AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, SharedString, Transformation, Window, div,
     percentage, px, svg,
 };
 use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
@@ -21,14 +23,15 @@ use hub_client::protocol::ai::{
     AiEvent, Answer, Call, Computer, Conversation, ConversationKind, ConversationState, WaitsFor,
 };
 use hub_client::protocol::ai::{Content, NewConversation, NewMessage};
+use hub_elements_ui::{Live, Program, Room};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, paper};
 use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
     look,
-    motion::{FOLDING, appear, quick, smooth},
-    talk::{Built, Effect, Row, Said, Step, StepKind, StepState, Talk},
+    motion::{FOLDING, appear, quick},
+    talk::{Built, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk},
 };
 
 /// As wide as lines can be and still be easy to read.
@@ -44,10 +47,13 @@ pub struct Transcript {
     /// What came while the conversation was being loaded.
     missed: Vec<AiEvent>,
     rows: Vec<Row>,
+    /// When each of them came.
+    dates: Vec<Timestamp>,
     /// When rows appeared that were not there from the beginning.
     born: HashMap<usize, Instant>,
-    scroller: Entity<MessageScrollerState>,
     texts: HashMap<usize, Entity<TextViewState>>,
+    /// The pieces of answers that were in view, by the calls that made them.
+    pieces: HashMap<SharedString, Entity<Live>>,
     opened: HashSet<Fold>,
     /// The row that is opening or closing, and since when.
     folding: Option<(usize, Instant)>,
@@ -67,9 +73,23 @@ enum Fold {
     Step(usize, usize),
 }
 
+/// What the list that shows a conversation has to know about its rows.
+pub enum Moved {
+    /// There may be more or fewer of them, and these changed.
+    Rows(Range<usize>),
+    /// This one was looked for.
+    Found(usize),
+    /// Somebody said something, so the end should be in view.
+    End,
+    /// What was clicked should stay where it is, also at the end of the conversation.
+    Hold,
+}
+
+impl EventEmitter<Moved> for Transcript {}
+
 impl Transcript {
     pub fn open(id: Uuid, cx: &mut Context<Self>) -> Self {
-        let mut this = Self::empty(Some(id), Loaded::Loading, cx);
+        let mut this = Self::empty(Some(id), Loaded::Loading);
         this.load(cx);
         this
     }
@@ -102,7 +122,7 @@ impl Transcript {
             queued: vec![],
             draft: None,
         };
-        let mut this = Self::empty(None, Loaded::Ready(Talk::new(details)), cx);
+        let mut this = Self::empty(None, Loaded::Ready(Talk::new(details)));
         this.show_sending(&content, cx);
         let ai = Account::session(cx).ai();
         let call = async move {
@@ -130,15 +150,16 @@ impl Transcript {
         this
     }
 
-    fn empty(id: Option<Uuid>, talk: Loaded<Talk>, cx: &mut Context<Self>) -> Self {
+    fn empty(id: Option<Uuid>, talk: Loaded<Talk>) -> Self {
         Self {
             id,
             talk,
             missed: Vec::new(),
             rows: Vec::new(),
+            dates: Vec::new(),
             born: HashMap::new(),
-            scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
             texts: HashMap::new(),
+            pieces: HashMap::new(),
             opened: HashSet::new(),
             folding: None,
             copied: None,
@@ -159,7 +180,7 @@ impl Transcript {
         self.wanted = None;
         let Some(row) = talk.row_of(entry) else { return };
         self.shining = Some((row, Instant::now()));
-        self.scroller.update(cx, |scroller, cx| scroller.scroll_to_item(row, cx));
+        cx.emit(Moved::Found(row));
         cx.notify();
     }
 
@@ -253,7 +274,7 @@ impl Transcript {
             talk.sending(content);
         }
         self.arrange(true, cx);
-        self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+        cx.emit(Moved::End);
     }
 
     fn did_not_send(&mut self, error: &hub_client::Error, cx: &mut Context<Self>) {
@@ -312,12 +333,13 @@ impl Transcript {
 
     /// Finds out what changed in the conversation and only touches that.
     fn arrange(&mut self, is_live: bool, cx: &mut Context<Self>) {
-        let rows = self.talk.ready().map(Talk::rows).unwrap_or_default();
+        let (rows, dates) = self.talk.ready().map(Talk::dated_rows).unwrap_or_default();
         let same = |(a, b): &(&Row, &Row)| a == b;
         let start = rows.iter().zip(&self.rows).take_while(same).count();
         let rest = rows.len().min(self.rows.len()) - start;
         let end = rows.iter().rev().zip(self.rows.iter().rev()).take(rest).take_while(same).count();
         let (old, new) = (self.rows.len() - end, rows.len() - end);
+        self.dates = dates;
         if start == old && start == new {
             return;
         }
@@ -338,13 +360,7 @@ impl Transcript {
             }
         }
         self.rows = rows;
-        self.scroller.update(cx, |scroller, cx| {
-            if old == new {
-                scroller.remeasure_items(start..new, cx);
-            } else {
-                scroller.splice(start..old, new - start, cx);
-            }
-        });
+        cx.emit(Moved::Rows(start..new));
         cx.notify();
     }
 
@@ -352,34 +368,40 @@ impl Transcript {
         if !self.opened.remove(&fold) {
             self.opened.insert(fold);
         }
-        // What was clicked stays where it is, also at the end of the conversation.
-        self.scroller.update(cx, |scroller, cx| scroller.scroll_to_offset(scroller.logical_scroll_top(), cx));
+        cx.emit(Moved::Hold);
         self.folding = Some((row, Instant::now()));
         cx.notify();
     }
 
-    /// The list measures a row once, so it has to hear about one that is opening for as long as that takes. This cannot
-    /// be done while the list draws its rows.
-    fn keep_measuring(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some((row, since)) = self.folding else { return };
-        self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(row..row + 1, cx));
+    /// The row that is opening or closing right now, which has another height with every frame.
+    pub fn folding(&mut self) -> Option<usize> {
+        let (row, since) = self.folding?;
         if since.elapsed() > FOLDING {
             self.folding = None;
-        } else {
-            window.request_animation_frame();
         }
+        Some(row)
     }
 
-    fn row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    pub fn dates(&self) -> &[Timestamp] {
+        &self.dates
+    }
+
+    /// Whether there is something to show.
+    pub fn talk(&self) -> &Loaded<Talk> {
+        &self.talk
+    }
+
+    pub fn trouble(&self) -> Option<SharedString> {
+        self.trouble.clone()
+    }
+
+    pub fn row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.rows.get(index).cloned() else { return div().into_any_element() };
         let is_last = index + 1 == self.rows.len();
-        let gap = match (&row, index.checked_sub(1).and_then(|before| self.rows.get(before))) {
-            (_, None) => 12.,
-            (Row::Person(_), Some(Row::Person(_))) => 8.,
-            (Row::Person(_), _) => 32.,
-            (_, Some(Row::Person(_))) => 24.,
-            _ => 14.,
-        };
         let content = match row {
             Row::Person(said) => self.person(index, said, cx),
             Row::Answer { number, text, is_writing } => {
@@ -387,6 +409,10 @@ impl Transcript {
                 self.answer_text(number, text, is_writing, is_end, cx)
             }
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),
+            Row::Piece(shown) => match self.piece(&shown, cx) {
+                Some(piece) => div().w_full().py(px(4.)).child(piece).into_any_element(),
+                None => div().into_any_element(),
+            },
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
             Row::Wait(call) => self.wait(call, cx),
             Row::Beginning => status("Thinking", cx).into_any_element(),
@@ -396,8 +422,6 @@ impl Transcript {
             Row::Problem(problem) => self.problem(problem, cx),
         };
         let born = self.born.get(&index).copied();
-        let line =
-            div().w_full().flex().justify_center().px(px(28.)).pt(px(gap)).when(is_last, |this| this.pb(px(28.)));
         let lit = match self.shining {
             Some((row, since)) if row == index && since.elapsed() < SHINING => {
                 window.request_animation_frame();
@@ -412,7 +436,41 @@ impl Transcript {
                 this.child(div().absolute().inset(px(-10.)).rounded(px(18.)).bg(glow))
             })
             .child(content);
-        line.child(appear(block, born, px(10.), window, cx)).into_any_element()
+        appear(block, born, px(10.), window, cx).into_any_element()
+    }
+
+    /// Something of an answer that people can use. It runs on the hub from when it comes into view for the first time.
+    fn piece(&mut self, shown: &Shown, cx: &mut Context<Self>) -> Option<Entity<Live>> {
+        if let Some(piece) = self.pieces.get(&shown.call) {
+            return Some(piece.clone());
+        }
+        let conversation = self.id?;
+        let call = shown.call.clone();
+        let this = cx.weak_entity();
+        let program = Program {
+            name: format!("What you showed as “{}”", shown.title).into(),
+            room: Room::Between,
+            is_live: shown.is_live,
+            touch: Rc::new(move |session, touch| {
+                let call = call.clone();
+                Box::pin(async move { session.ai().piece(conversation, &call, &touch).await })
+            }),
+            // The conversation simply goes on.
+            ask: Rc::new(move |words, cx| {
+                let _ = this.update(cx, |this, cx| this.send(vec![Content::Text { text: words }], cx));
+            }),
+        };
+        let piece = cx.new(|cx| Live::new(program, cx));
+        let call = shown.call.clone();
+        cx.observe(&piece, move |this, _, cx| {
+            let is_it = |row: &Row| matches!(row, Row::Piece(shown) if shown.call == call);
+            if let Some(row) = this.rows.iter().position(is_it) {
+                cx.emit(Moved::Rows(row..row + 1));
+            }
+        })
+        .detach();
+        self.pieces.insert(shown.call.clone(), piece.clone());
+        Some(piece)
     }
 
     fn person(&mut self, index: usize, said: Said, cx: &mut Context<Self>) -> AnyElement {
@@ -783,44 +841,6 @@ impl Transcript {
                     .child(Button::new("go-on", "Try again").on_click(cx.listener(|this, _, _, cx| this.go_on(cx)))),
             )
             .into_any_element()
-    }
-}
-
-impl Render for Transcript {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        if self.talk.ready().is_none() {
-            let waiting = self.talk.show(cx, |_| div().into_any_element());
-            return div().size_full().flex().flex_col().items_center().pt(px(40.)).px(px(28.)).child(waiting);
-        }
-        self.keep_measuring(window, cx);
-        let this = cx.entity();
-        let trouble = self.trouble.clone();
-        let opacity = transition("opened", 1.0_f32, smooth(), window, cx);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .opacity(opacity)
-            .child(
-                div().flex_1().min_h_0().w_full().child(
-                    MessageScroller::new("talk", self.scroller.clone(), move |index, window, cx| {
-                        this.update(cx, |this, cx| this.row(index, window, cx))
-                    })
-                    .with_row_style(StyleRefinement::default().pb(px(0.)))
-                    .with_jump_button_label("Go to the newest")
-                    .size_full(),
-                ),
-            )
-            .children(trouble.map(|words| {
-                div().w_full().flex().justify_center().px(px(28.)).pb(px(12.)).child(
-                    div()
-                        .w_full()
-                        .max_w(px(WIDTH))
-                        .text_color(style.colors.critical)
-                        .child(Notice::new(Tone::Critical, "That did not work").text(words)),
-                )
-            }))
     }
 }
 

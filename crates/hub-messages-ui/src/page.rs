@@ -7,13 +7,13 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, Role,
-    SharedString, Subscription, Task, Window, div, px,
+    SharedString, Subscription, Task, Window, div, px, relative,
 };
-use hub_app::{Hit, Thing, go_to_and, keep_in, now_showing, own_window, show};
+use hub_app::{Hit, Sign, Thing, go_to_and, keep_in, now_showing, own_window, show};
 use hub_chat_ui::motion::{quick, smooth};
 use hub_client::messenger::{Body, ChatView, MemberRole};
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Light, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge,
+    ActiveStyle, Button, Edge, Field, Icon, Light, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge, horizon,
     motion::Rise, open_menu, page_width, progress_ring, screen, side, side_title, side_width,
 };
 use jiff::ZonedDateTime;
@@ -76,7 +76,8 @@ impl Messages {
             this.show(only, window, cx);
             // Its name may change, or arrive only now.
             cx.observe_in(&this.chats.clone(), window, move |_, _, window, cx| {
-                now_showing(window_of(only), title_of(only, cx), Icon::Comment, window, cx);
+                let (title, sign) = (title_of(only, cx), sign_of(only, cx));
+                now_showing(window_of(only), title, sign, window, cx);
             })
             .detach();
         }
@@ -404,6 +405,8 @@ impl Messages {
             .flex_col()
             .items_center()
             .justify_center()
+            .children(horizon(cx))
+            .pb(relative(0.12))
             .child(div().relative().text_title(&style).child("Who do you want to talk to?"))
             .child(
                 div()
@@ -469,7 +472,7 @@ pub fn thing(chat: &str, cx: &mut App) -> Option<Thing> {
 
 fn thing_of(chat: Uuid, cx: &mut App) -> Thing {
     let title = title_of(chat, cx);
-    Thing::new(window_of(chat), title, Icon::Comment, (560., 720.), move |window, cx| {
+    Thing::new(window_of(chat), title, sign_of(chat, cx), (560., 720.), move |window, cx| {
         keep_in(window, cx, |window, cx| Messages::new(Some(chat), window, cx))
     })
 }
@@ -477,6 +480,15 @@ fn thing_of(chat: Uuid, cx: &mut App) -> Thing {
 fn title_of(chat: Uuid, cx: &mut App) -> SharedString {
     let chats = Chats::of(cx);
     chats.read(cx).view().chat(chat).map_or_else(|| MESSAGES.name.into(), |chat| chat.title.clone().into())
+}
+
+/// Whose face stands for a chat.
+fn sign_of(chat: Uuid, cx: &mut App) -> Sign {
+    let chats = Chats::of(cx);
+    let Some(chat) = chats.read(cx).view().chat(chat) else { return MESSAGES.icon.into() };
+    let mut others = others(chat);
+    let person = others.next().filter(|_| others.next().is_none()).and_then(|other| other.person);
+    Sign::Face { name: chat.title.clone().into(), person }
 }
 
 /// Shows a chat from anywhere in the app: in its own window if it has one.

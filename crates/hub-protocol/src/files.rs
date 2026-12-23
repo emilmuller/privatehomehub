@@ -5,7 +5,7 @@ use uuid::Uuid;
 use crate::{Bytes, HubKey, Person};
 
 /// Who may see something.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Space {
     /// Everyone with an account on this hub.
@@ -22,6 +22,9 @@ pub enum FileKind {
     Video,
     /// Anything else.
     File,
+    /// Belongs to a photo, which is its `parent`: the original of an edited one, or how a live photo moves. It goes
+    /// wherever the photo goes and only shows up in its details.
+    Part,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -81,6 +84,89 @@ pub struct NewUpload {
     pub content: Bytes,
     /// When the file was last changed on the device.
     pub modified_at: Option<Timestamp>,
+    /// Set if this is new content for a file that exists. The name and the folder above then don't matter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<Replaces>,
+    /// Set for something that comes along from another service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<History>,
+}
+
+/// The file that gets new content, and what it held when the person began to change it. If somebody else was quicker, the
+/// hub refuses with a conflict instead of overwriting what they did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Replaces {
+    pub file: Uuid,
+    /// BLAKE3 of the content.
+    pub content: Bytes,
+}
+
+/// Everything somebody can see, or what has changed in it since they last asked. For computers that keep a copy.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tree {
+    /// Send it the next time to get only what is new. The same change may come twice.
+    pub cursor: String,
+    /// Whether this is all there is. Then everything else that a computer knows of is gone.
+    pub complete: bool,
+    /// In no order.
+    pub items: Vec<TreeItem>,
+    /// What is in the trash, erased, or not for this person any more.
+    pub gone: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeItem {
+    pub id: Uuid,
+    pub space: Space,
+    pub parent: Option<Uuid>,
+    pub kind: FileKind,
+    pub name: String,
+    /// Zero for folders.
+    #[serde(default)]
+    pub size: u64,
+    /// BLAKE3 of the content. `None` for folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Bytes>,
+    /// See [`File::taken_at`].
+    pub taken_at: Timestamp,
+    /// Another one after every change.
+    pub revision: u64,
+}
+
+/// What somebody saw in a file or folder before they deleted it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seen {
+    /// How many things: itself, and everything below it.
+    pub things: u64,
+    /// The highest [`revision`](TreeItem::revision) among them.
+    pub latest: u64,
+}
+
+/// What another service knew about a photo or video. With this, an upload can be repeated: the hub remembers what
+/// somebody brought along, does not add it twice, and does not bring back what they deleted here.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct History {
+    /// Counts more than what is in the file, because people correct it there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_at: Option<Timestamp>,
+    /// Latitude and longitude.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<(f64, f64)>,
+    /// What the person wrote about it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub caption: String,
+    #[serde(default)]
+    pub loved: bool,
+    /// Names of private albums it goes into. The hub makes those that are not there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub albums: Vec<String>,
+    /// The photo this belongs to, see [`FileKind::Part`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_of: Option<Uuid>,
+    /// False if the service did not say anything about it, for example because that part of the export is missing. What
+    /// it says another time is then added.
+    #[serde(default)]
+    pub is_complete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -92,6 +178,8 @@ pub enum UploadState {
         offset: u64,
     },
     Done(Box<File>),
+    /// This person brought it along before and has deleted it since. Only for uploads with a [`History`].
+    Deleted,
 }
 
 /// Only what is set changes.
@@ -153,6 +241,8 @@ pub struct WallPhoto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileDetails {
     pub file: File,
+    #[serde(default)]
+    pub parts: Vec<File>,
     pub tags: Vec<Tag>,
     pub albums: Vec<Uuid>,
     /// Who loves it.

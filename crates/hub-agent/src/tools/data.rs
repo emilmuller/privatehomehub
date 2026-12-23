@@ -139,7 +139,7 @@ async fn rows(space: &Space, statement: &str) -> Result<Vec<String>, Trouble> {
 #[derive(Deserialize, JsonSchema)]
 pub struct ChangeInput {
     database: Place,
-    /// What this does, in a few words the person understands, such as "Add milk to the shopping list".
+    /// What this does, in a few words the person understands, such as "Add a book to the reading list".
     summary: String,
     /// PostgreSQL statements, one per item, without BEGIN or COMMIT. Either all of them take effect or none.
     statements: Vec<String>,

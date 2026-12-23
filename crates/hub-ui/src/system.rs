@@ -72,6 +72,11 @@ fn learn(system: System, cx: &mut App) {
     }
 }
 
+/// Whether the system shows its material wherever a window draws nothing.
+pub fn has_material(cx: &App) -> bool {
+    cx.global::<System>().material
+}
+
 /// Puts the material of the system behind a window, and tells the system whether the window is dark. Its shadow, its
 /// edge and its material depend on that.
 pub(crate) fn dress(dark: bool, window: &mut Window, cx: &mut App) {

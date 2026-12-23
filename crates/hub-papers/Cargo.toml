@@ -1,0 +1,42 @@
+[package]
+name = "hub-papers"
+description = "Reads letters, invoices and invitations, and proposes what to remember because of them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+futures.workspace = true
+hayro.workspace = true
+hub-ai.workspace = true
+hub-calendar.workspace = true
+hub-emoji.workspace = true
+hub-files.workspace = true
+hub-home.workspace = true
+hub-media.workspace = true
+hub-protocol.workspace = true
+hub-web.workspace = true
+image.workspace = true
+jiff.workspace = true
+jiff-sqlx.workspace = true
+mail-parser.workspace = true
+roxmltree.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+clap.workspace = true
+
+[lints]
+workspace = true

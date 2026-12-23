@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, SharedString, Window, div, px, transparent_black};
 use hub_client::protocol::calendar::{Audience, Calendar, CalendarContent};
-use hub_ui::{ActiveStyle, Button, Edge, Icon, StyledText, region, side, side_title};
+use hub_ui::{ActiveStyle, Button, Edge, Icon, Picture, StyledText, region, side, side_title};
 use jiff::{ToSpan, civil::Date};
 
 use crate::{
@@ -53,7 +53,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
         );
     }
     let add = Button::icon_only("add-calendar", Icon::Add, "Add a calendar")
-        .on_click(cx.listener(|this, _, window, cx| CalendarEditor::open(None, this.known(cx), window, cx)));
+        .on_click(cx.listener(|this, _, window, cx| CalendarEditor::open(None, this.known(), window, cx)));
     let content = div()
         .size_full()
         .flex()
@@ -223,11 +223,18 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
                 .when(!on, |this| this.text_color(c.text_secondary))
                 .child(calendar.details.name.clone()),
         )
+        .children(
+            calendar
+                .details
+                .icon
+                .as_ref()
+                .map(|icon| Picture::new(icon).size(px(16.)).when(!on, |this| this.opacity(0.45))),
+        )
         .child(div().invisible().group_hover(group, |this| this.visible()).child(
             Button::icon_only(SharedString::from(format!("edit-{id}")), Icon::More, "Change this calendar").on_click(
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    CalendarEditor::open(Some(edited.clone()), this.known(cx), window, cx);
+                    CalendarEditor::open(Some(edited.clone()), this.known(), window, cx);
                 }),
             ),
         ))

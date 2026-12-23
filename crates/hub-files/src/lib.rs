@@ -9,6 +9,7 @@ mod albums;
 mod drive;
 mod error;
 mod faces;
+mod history;
 mod home_photos;
 mod homes;
 mod items;
@@ -18,6 +19,7 @@ mod routes;
 mod search;
 mod sweep;
 mod talk;
+mod tree;
 mod upkeep;
 mod uploads;
 

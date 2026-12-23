@@ -233,6 +233,14 @@ pub struct Queued {
     pub content: Vec<Content>,
 }
 
+/// Where something went that was said without naming a conversation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Placed {
+    pub conversation: Conversation,
+    /// Nothing when it was the answer to a question there.
+    pub queued: Option<Queued>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Content {

@@ -1,12 +1,14 @@
 //! Reads what a program returned, and says exactly what is wrong with it. The AI corrects itself with that.
 
-use hub_protocol::screens::Look;
+use hub_protocol::screens::{Look, Part};
 use serde_json::Value;
 
 use crate::{
     ScreenError,
     run::{Result, Seen},
 };
+
+const LARGEST_DRAWING: usize = 200_000;
 
 pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError> {
     let mut looks = Vec::new();
@@ -19,21 +21,62 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
         if doubt {
             compare(&value["parts"], &serde_json::to_value(&look.parts).unwrap_or_default(), "", &mut doubts);
         }
+        drawings(&look.parts)?;
         look.say = look.say.or_else(|| seen.said.clone());
         looks.push(look);
     }
     for behind in seen.behind {
-        serde_json::from_value::<Look>(behind.clone()).map_err(|error| {
+        let look = serde_json::from_value::<Look>(behind.clone()).map_err(|error| {
             let place = innermost(&behind["parts"]).map(|(place, error)| format!("{place}: {error}"));
             ScreenError::Broken(format!("Behind a tab, {}", place.unwrap_or_else(|| error.to_string())))
         })?;
+        drawings(&look.parts)?;
     }
+    doubts.extend(seen.missing.iter().map(|id| format!("There is no event, photo or file {id} here")));
     doubts.sort();
     doubts.dedup();
     doubts.truncate(12);
     let glance = seen.glance.map(serde_json::from_value).transpose();
     let glance = glance.map_err(|error| ScreenError::Broken(format!("glance: {error}")))?;
-    Ok(Result { looks, glance, doubts })
+    let dated = seen.dated.map(serde_json::from_value).transpose();
+    let dated = dated.map_err(|error| ScreenError::Broken(format!("calendar: {error}")))?.unwrap_or_default();
+    Ok(Result { looks, glance, dated, doubts })
+}
+
+/// A drawing is lines and shapes. Whatever would make an app fetch or run something is not one.
+fn drawings(parts: &[Part]) -> std::result::Result<(), ScreenError> {
+    let refused = |why: &str| Err(ScreenError::Broken(format!("drawing: {why}")));
+    for part in parts {
+        match part {
+            Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } => drawings(parts)?,
+            Part::Drawing { svg, .. } => {
+                let small = svg.to_lowercase();
+                if !small.trim_start().starts_with("<svg") || !small.trim_end().ends_with("</svg>") {
+                    return refused("It has to be one <svg …>…</svg>");
+                }
+                if svg.len() > LARGEST_DRAWING {
+                    return refused("It is too large. Draw it with fewer shapes");
+                }
+                if ["<!", "<?", "<script", "<foreignobject", "<image", "@import"]
+                    .iter()
+                    .any(|word| small.contains(word))
+                {
+                    return refused("Only shapes and text are allowed");
+                }
+                let elsewhere = |start: &str| {
+                    small
+                        .split(start)
+                        .skip(1)
+                        .any(|rest| !rest.trim_start_matches(['=', ' ', '"', '\'']).starts_with('#'))
+                };
+                if elsewhere("href") || elsewhere("url(") {
+                    return refused("href and url() can only point to something inside of it, such as #shade");
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Where the smallest part is that cannot be read.
@@ -95,7 +138,26 @@ pub fn no_icon(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::GUIDE;
+
+    #[test]
+    fn drawings_stay_inside() {
+        let ok = |inside: &str| {
+            let part = Part::Drawing { svg: format!("<svg viewBox=\"0 0 9 9\">{inside}</svg>"), about: String::new() };
+            drawings(&[Part::Row { parts: vec![part] }]).is_ok()
+        };
+        assert!(ok("<rect fill=\"url(#a)\"/><use href='#b'/>"));
+        for bad in [
+            "<image href=\"x\"/>",
+            "<use xlink:href=\"file:///etc/passwd\"/>",
+            "<rect fill=\"url(http://x)\"/>",
+            "<script/>",
+            "<!ENTITY a>",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn the_guide_lists_the_icons() {

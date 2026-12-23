@@ -220,6 +220,9 @@ pub fn in_short(message: &Message) -> String {
     }
 }
 
+/// For answering without words.
+pub const QUICK: [&str; 6] = ["❤️", "👍", "😂", "😮", "😢", "🙏"];
+
 /// One to three emoji and nothing else are shown large.
 pub fn is_only_emoji(text: &str) -> bool {
     let mut count = 0;

@@ -4,7 +4,7 @@ use gpui_kit::{
     Window, canvas, div, px,
 };
 use hub_app::{
-    Account, Badges, Create, HomeLocation, Loaded, Thing, go_to, go_to_and, go_to_screen, on_windows_change,
+    Account, Badges, Create, HomeLocation, Loaded, Sign, Thing, go_to, go_to_and, go_to_screen, on_windows_change,
     open_window, own_section, show,
 };
 use hub_chat_ui::AtHand;
@@ -124,18 +124,27 @@ impl Home {
         let nobody_said = *cx.global::<HomeLocation>() == HomeLocation::Nowhere;
         if nobody_said && cx.global::<Account>().me.role == Role::Owner {
             let ask = |_: &ClickEvent, window: &mut Window, cx: &mut App| locate::ask(window, cx);
-            lines.push(line("locate", "Where is home?", "For the sun and the holidays", ask, cx));
+            lines.push(line(
+                "locate",
+                Icon::Named("map-pin"),
+                "Where is home?",
+                "For the sun and the holidays",
+                ask,
+                cx,
+            ));
         }
         if self.people.ready().is_some_and(|people| people.len() == 1) {
             let invite = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(PEOPLE.id, cx);
-            lines.push(line("invite", "Invite the others", "Only you so far", invite, cx));
+            lines.push(line("invite", Icon::People, "Invite the others", "Only you so far", invite, cx));
         }
         for (screen, known) in self.screens.read(cx).glances() {
             let id = screen.id;
             let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to_screen(id, cx);
-            lines.push(line(("screen", id.as_u64_pair().1), known.big.clone(), known.small.clone(), open, cx));
+            let (big, small) = (known.big.clone(), known.small.clone());
+            lines.push(line(("screen", id.as_u64_pair().1), hub_screens_ui::icon(&screen.icon), big, small, open, cx));
         }
-        lines.truncate(3);
+        // As many as the other parts have.
+        lines.truncate(2);
         (!lines.is_empty()).then(|| glance("At home", cx).children(lines))
     }
 
@@ -144,11 +153,17 @@ impl Home {
         let words = self.photo.read(cx).words()?;
         let style = cx.style();
         let (open, other) = (self.photo.clone(), self.photo.clone());
+        let more = self.photo.read(cx).has_others();
+        let menu = PhotoOfTheDay::menu(&self.photo, cx);
         Some(
             div()
                 .flex()
                 .items_center()
                 .gap(px(2.))
+                .p(px(2.))
+                .rounded(style.metrics.card_radius)
+                // Anything can be in this corner of a photo, and the words have to be read.
+                .bg(gpui_kit::black().opacity(0.36))
                 .child(on_photo(
                     div()
                         .id("photo-of-the-day")
@@ -162,10 +177,13 @@ impl Home {
                         .on_click(move |_, _, cx| open.update(cx, |photo, cx| photo.open(cx)))
                         .child(words),
                 ))
-                .child(on_photo(
-                    Button::icon_only("another-photo", Icon::Named("refresh-cw"), "Another photo")
-                        .on_click(move |_, _, cx| other.update(cx, |photo, cx| photo.another(cx))),
-                )),
+                .when(more, |this| {
+                    this.child(on_photo(
+                        Button::icon_only("another-photo", Icon::Named("refresh-cw"), "Another photo")
+                            .on_click(move |_, _, cx| other.update(cx, |photo, cx| photo.another(cx))),
+                    ))
+                })
+                .child(on_photo(menu)),
         )
     }
 }
@@ -205,6 +223,7 @@ fn ask_field(cx: &App) -> impl IntoElement {
 
 fn line(
     id: impl Into<ElementId>,
+    icon: Icon,
     big: impl Into<SharedString>,
     small: impl Into<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -212,24 +231,14 @@ fn line(
 ) -> AnyElement {
     let style = cx.style();
     let (big, small) = (big.into(), small.into());
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .text_body(&style)
+        .child(div().truncate().child(big.clone()))
+        .child(div().truncate().text_color(style.colors.text_secondary).child(small.clone()));
     Tile::new(id, format!("{big}. {small}"), on_click)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .child(div().text_strong(&style).whitespace_nowrap().child(big))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_right()
-                        .text_body(&style)
-                        .text_color(style.colors.text_secondary)
-                        .child(small),
-                ),
-        )
+        .child(div().flex().items_center().gap(px(12.)).child(icon.size(px(32.))).child(words))
         .into_any_element()
 }
 
@@ -305,7 +314,11 @@ fn launcher(thing: Thing, create: Option<(&'static str, Create)>, cx: &App) -> L
     let key = thing.key.clone();
     let again = thing.clone();
     let id = SharedString::from(format!("open-{key}"));
-    Launcher::new(id, thing.icon, thing.title.clone(), move |event: &ClickEvent, _, cx| {
+    let icon = match thing.sign {
+        Sign::Icon(icon) => icon,
+        Sign::Face { .. } => Icon::Person,
+    };
+    Launcher::new(id, icon, thing.title.clone(), move |event: &ClickEvent, _, cx| {
         match event.modifiers().secondary(cx) {
             true => open_window(thing.clone(), cx),
             false => show(thing.clone(), cx),
@@ -315,7 +328,7 @@ fn launcher(thing: Thing, create: Option<(&'static str, Create)>, cx: &App) -> L
     .waiting(create.map_or(0, |(section, _)| Badges::of(section, cx)))
     .on_menu(move |at, window, cx| {
         let mut options =
-            vec![Picked::from("Open").icon(again.icon), Picked::from("Open in a new window").icon(Icon::Window)];
+            vec![Picked::from("Open").icon(icon), Picked::from("Open in a new window").icon(Icon::Window)];
         options.extend(create.map(|(_, create)| Picked::from(create.name).icon(Icon::Add).divided()));
         let thing = again.clone();
         let pick = move |index: usize, _: &mut Window, cx: &mut App| match (index, create) {
@@ -398,7 +411,7 @@ impl Render for Home {
                         .pt(px(6.))
                         .pb(px(10.))
                         .child(on_photo(div().w_full().child(self.welcome(is_narrow, cx))))
-                        .child(div().flex().w_full().justify_end().mx(px(-10.)).children(self.caption(cx))),
+                        .child(div().flex().w_full().justify_end().children(self.caption(cx))),
                 )
                 .child(shelf),
         )

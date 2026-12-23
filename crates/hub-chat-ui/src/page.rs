@@ -16,7 +16,7 @@ use hub_client::protocol::{
         ConversationState, Notification,
     },
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, Toolbar, menu};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, Toolbar, horizon, menu};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -29,6 +29,7 @@ use crate::{
     mind::Mind,
     motion::{quick, smooth},
     setup::{Chosen, Setup},
+    timeline::Timeline,
     transcript::Transcript,
 };
 
@@ -42,6 +43,8 @@ pub struct Assistant {
     pub(crate) conversations: Loaded<Vec<Conversation>>,
     /// The open conversation. A new one when empty.
     pub(crate) open: Option<Entity<Transcript>>,
+    /// Shows the open conversation.
+    timeline: Option<Entity<Timeline>>,
     /// Those that were opened since the app started, so that going back to one is instant.
     known: HashMap<Uuid, Entity<Transcript>>,
     composer: Option<Entity<Composer>>,
@@ -114,6 +117,7 @@ impl Assistant {
             status: Loaded::Loading,
             conversations: Loaded::Loading,
             open: None,
+            timeline: None,
             known: HashMap::new(),
             composer: None,
             mind: None,
@@ -224,6 +228,7 @@ impl Assistant {
                 transcript
             }
         };
+        self.timeline = Some(cx.new(|cx| Timeline::of(transcript.clone(), cx)));
         self.open = Some(transcript);
         cx.notify();
     }
@@ -267,6 +272,7 @@ impl Assistant {
             None => {
                 let transcript = cx.new(|cx| Transcript::begin(content, self.model.take(), self.computer.take(), cx));
                 self.watch(&transcript, cx);
+                self.timeline = Some(cx.new(|cx| Timeline::of(transcript.clone(), cx)));
                 self.open = Some(transcript);
             }
         }
@@ -431,7 +437,7 @@ impl Assistant {
 
     fn ideas(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         const IDEAS: [(Icon, &str, &str); 4] = [
-            (Icon::Table, "Make a shopping list", "Make a shopping list for the family"),
+            (Icon::Table, "Make a packing list", "Make a packing list for the cabin"),
             (Icon::Calendar, "Plan the weekend", "What should we do this weekend?"),
             (Icon::Bell, "Remind me of something", "I want you to remind me of something"),
             (Icon::Idea, "What can you do?", "What can you do for us?"),
@@ -548,7 +554,7 @@ impl Render for Assistant {
             );
         }
         let middle = match &self.open {
-            Some(open) => div().size_full().child(open.clone()).into_any_element(),
+            Some(_) => div().size_full().children(self.timeline.clone()).into_any_element(),
             None => self.greeting(cx).into_any_element(),
         };
         let talk = div()
@@ -558,6 +564,7 @@ impl Render for Assistant {
             .h_full()
             .flex()
             .flex_col()
+            .when(calm > 0., |this| this.child(div().absolute().inset_0().opacity(calm).children(horizon(cx))))
             .child(toolbar)
             // Words that scroll away end at a line that fades out to both sides, not in the middle of nowhere.
             .child(div().flex().flex_none().h(px(1.)).px(px(28.)).opacity(1. - calm).children([90., 270.].map(|to| {

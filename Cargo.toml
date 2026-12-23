@@ -25,6 +25,7 @@ hub-emoji = { path = "crates/hub-emoji" }
 hub-home = { path = "crates/hub-home" }
 hub-blobs = { path = "crates/hub-blobs" }
 hub-live = { path = "crates/hub-live" }
+hub-elements-ui = { path = "crates/hub-elements-ui" }
 hub-files = { path = "crates/hub-files" }
 hub-media = { path = "crates/hub-media" }
 hub-backup = { path = "crates/hub-backup" }
@@ -40,6 +41,7 @@ hub-chat-ai = { path = "crates/hub-chat-ai" }
 hub-messenger = { path = "crates/hub-messenger" }
 hub-messages-ui = { path = "crates/hub-messages-ui" }
 hub-messages = { path = "crates/hub-messages" }
+hub-import = { path = "crates/hub-import" }
 hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
@@ -47,6 +49,7 @@ hub-screens-ui = { path = "crates/hub-screens-ui" }
 hub-server = { path = "crates/hub-server" }
 hub-client = { path = "crates/hub-client" }
 hub-ui = { path = "crates/hub-ui" }
+hub-papers = { path = "crates/hub-papers" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
 hub-files-ui = { path = "crates/hub-files-ui" }
@@ -78,6 +81,7 @@ gethostname = "1.1.0"
 # Brings the matching gpui with it. Never add gpui on its own: two copies do not mix.
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "x11"] }
 http = "1.4"
+hayro = "0.10.0"
 htmd = "0.8.1"
 raw-window-handle = "0.6.2"
 roxmltree = "0.21.3"
@@ -91,6 +95,7 @@ interprocess = { version = "2.4.11", features = ["tokio"] }
 tray-icon = "0.29.0"
 jiff = { version = "1.1.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
+mail-parser = "1.0.6"
 mdns-sd = "0.23.1"
 liblzma = { version = "0.4.9", features = ["static"] }
 nom-exif = "3.8.0"
@@ -144,6 +149,7 @@ windows = { version = "0.62.2", features = [
     "Win32_Graphics_Dwm", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging",
 ] }
 windows-collections = "0.3.2"
+windows-registry = "0.101.0"
 zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
 zxcvbn = "3.1.2"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
@@ -171,6 +177,14 @@ opt-level = 3
 [profile.dev.package.libcrux-ml-dsa]
 opt-level = 3
 [profile.dev.package.libcrux-ml-kem]
+opt-level = 3
+
+# Photos that move should do so while developing, too.
+[profile.dev.package.heifer-hevc-dec]
+opt-level = 3
+[profile.dev.package.rust_h264]
+opt-level = 3
+[profile.dev.package.hub-media]
 opt-level = 3
 
 # The same goes for the model that looks at photos.

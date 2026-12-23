@@ -90,7 +90,15 @@ impl Session {
         self.send(Method::PUT, &path, |request| request.json(&birthday)).await.map(drop)
     }
 
-    /// Adds the events of an iCalendar file. Doing it again with a newer version of the file updates them.
+    /// Gives an iCalendar file a private calendar of its own, or updates the one it got the last time.
+    pub async fn bring_calendar(&self, name: &str, file: &str) -> Result<Imported, Error> {
+        let query = [("name", name), ("time_zone", &time_zone())];
+        let send = |request: reqwest::RequestBuilder| request.query(&query).body(file.to_owned());
+        read(self.send(Method::POST, "/calendar/bring", send).await?).await
+    }
+
+    /// Adds the events of an iCalendar file. Doing it again with a newer version of the file updates those that nobody
+    /// changed here.
     pub async fn import_events(&self, calendar: Uuid, file: &str) -> Result<Imported, Error> {
         let path = here(&format!("/calendars/{calendar}/import"));
         read(self.send(Method::POST, &path, |request| request.body(file.to_owned())).await?).await

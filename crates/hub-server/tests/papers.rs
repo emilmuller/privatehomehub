@@ -1,0 +1,254 @@
+//! Letters, from handing them in to what comes out. The model that reads them is a small web server that gives the same
+//! answer every time.
+
+mod common;
+
+use std::{convert::Infallible, sync::Arc, time::Duration};
+
+use axum::{
+    Json, Router,
+    extract::State,
+    response::sse::{Event, Sse},
+    routing::post,
+};
+use common::{TestHub, family, hears, owner, refusal};
+use hub_client::{
+    Error, Session,
+    protocol::{
+        ProblemCode, Space,
+        ai::{AiModel, AiProtocol, AiProvider, AiSettings},
+        calendar::Audience,
+        papers::{Accept, Paper, PaperState, ProposalState, Suggested},
+    },
+};
+use serde_json::{Value, json};
+use tokio::sync::Mutex;
+use uuid::Uuid;
+
+type Seen = Arc<Mutex<Vec<Value>>>;
+
+/// Makes the hub use a model that fills in the form like this.
+async fn reader(owner: &Session, form: Value) -> Seen {
+    let seen = Seen::default();
+    let app = Router::new().route("/v1/chat/completions", post(answer)).with_state((form, seen.clone()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let settings = AiSettings {
+        providers: vec![AiProvider {
+            name: "Test".into(),
+            protocol: AiProtocol::OpenAiChat,
+            address: Some(address),
+            key: None,
+            has_key: false,
+        }],
+        models: vec![AiModel {
+            name: "Fake".into(),
+            provider: "Test".into(),
+            model: "fake".into(),
+            context_window: 100_000,
+            max_output: 4000,
+            effort: Default::default(),
+            web_search: false,
+        }],
+        ..AiSettings::default()
+    };
+    owner.ai().change_settings(&settings).await.unwrap();
+    seen
+}
+
+async fn answer(
+    State((form, seen)): State<(Value, Seen)>,
+    Json(request): Json<Value>,
+) -> Sse<impl futures::Stream<Item = Result<Event, Infallible>>> {
+    seen.lock().await.push(request);
+    let function = json!({ "name": "sort_letter", "arguments": form.to_string() });
+    let events = [
+        json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "call_1", "function": function }] } }] }),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] }),
+    ];
+    Sse::new(futures::stream::iter(events.map(|event| Ok(Event::default().data(event.to_string())))))
+}
+
+fn trip_and_bill() -> Value {
+    json!({
+        "title": "Tur til museet",
+        "sender": "Bakken skole",
+        "summary": "Klassen skal på tur, og den koster 150 kroner.",
+        "written": { "year": 2027, "month": 1, "day": 4 },
+        "things": [
+            {
+                "kind": "event", "title": "Tur til museet", "day": { "month": 1, "day": 14, "weekday": "thursday" },
+                "starts": "08:30", "ends": "14:00", "place": "Teknisk museum", "calendar": "Family",
+                "quote": "Torsdag 14. januar kl. 08.30",
+            },
+            {
+                "kind": "reminder", "title": "Betal turen", "day": { "month": 1, "day": 11 },
+                "amount": { "value": "150", "currency": "NOK" }, "quote": "Betales innen 11. januar",
+            },
+            {
+                "kind": "chore", "title": "Merk matboksen", "day": { "month": 1, "day": 13 }, "people": ["Anna"],
+                "quote": "Husk navn på matboksen",
+            },
+        ],
+    })
+}
+
+async fn hand_in(session: &Session, name: &str, content: &[u8]) -> Paper {
+    let place = session.papers_place().await.unwrap();
+    assert_eq!(place, session.papers_place().await.unwrap(), "there is one folder");
+    let device = tempfile::tempdir().unwrap();
+    let path = device.path().join(name);
+    std::fs::write(&path, content).unwrap();
+    let file = session.upload(&path, place.space, place.parent, |_| {}).await.unwrap();
+    session.hand_in(&[file]).await.unwrap()
+}
+
+async fn once_read(session: &Session, id: Uuid) -> Paper {
+    for _ in 0..200 {
+        let paper = session.paper(id).await.unwrap();
+        if paper.state != PaperState::Reading {
+            return paper;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("nobody reads it");
+}
+
+fn yes(paper: &Paper) -> Vec<Accept> {
+    paper.proposals.iter().map(|proposal| Accept { proposal: proposal.id, changed: None }).collect()
+}
+
+fn thing(paper: &Paper, index: usize) -> Uuid {
+    match paper.proposals[index].state {
+        ProposalState::Added { thing } => thing,
+        other => panic!("not added: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let seen = reader(&emil, trip_and_bill()).await;
+
+    let mut changes = Box::pin(emil.changes());
+    let paper = hand_in(&emil, "tur.txt", "Hei! Torsdag 14. januar skal vi på tur.".as_bytes()).await;
+    assert!(hears(&mut changes, "papers").await);
+    let paper = once_read(&emil, paper.id).await;
+    assert_eq!(paper.state, PaperState::Read);
+    assert_eq!((paper.title.as_str(), paper.sender.as_str()), ("Tur til museet", "Bakken skole"));
+    assert!(paper.waits());
+    let request = seen.lock().await[0].to_string();
+    assert!(request.contains("Hei! Torsdag"), "{request}");
+    // The model that reads what strangers write cannot do anything but fill in the form.
+    assert_eq!(seen.lock().await[0]["tools"].as_array().unwrap().len(), 1);
+
+    // Anna sees nothing of it.
+    assert!(anna.papers().await.unwrap().is_empty());
+    assert_eq!(refusal(anna.paper(paper.id).await.unwrap_err()), ProblemCode::NotFound);
+    assert!(anna.file(paper.originals[0].file).await.is_err());
+    assert!(anna.hand_in(&[emil.file(paper.originals[0].file).await.unwrap()]).await.is_err());
+
+    // Emil changes the title and says yes to both. Saying it twice adds nothing twice.
+    let mut accepted = yes(&paper);
+    let Suggested::Event(mut details) = paper.proposals[0].what.clone() else { panic!("{paper:?}") };
+    details.title = "Museum with the class".into();
+    accepted[0].changed = Some(Suggested::Event(details));
+    emil.accept_proposals(paper.id, &accepted).await.unwrap();
+    let paper = emil.accept_proposals(paper.id, &accepted).await.unwrap();
+    assert!(!paper.waits());
+    assert_eq!(anna.search_events("Museum with the class").await.unwrap().len(), 1);
+    let trip = anna.event(thing(&paper, 0)).await.unwrap();
+    assert!(trip.details.about.is_empty(), "nobody else can open the letter yet");
+    // What has to be paid is only for Emil until they decide otherwise.
+    assert!(anna.event(thing(&paper, 1)).await.is_err());
+    assert_eq!(emil.event(thing(&paper, 1)).await.unwrap().details.title, "Betal turen, 150\u{a0}kr");
+
+    // The chore is on the list that everybody sees.
+    let mut home = hub.home().await;
+    let chores = "select name || ' ' || due from chores join entities using (id) join people on people.id = who";
+    let chores: Vec<String> = sqlx::query_scalar(chores).fetch_all(&mut home).await.unwrap();
+    assert_eq!(chores, ["Merk matboksen 2027-01-13"]);
+
+    // After sharing, everybody gets from the event to the letter.
+    let shared = emil.share_paper(paper.id).await.unwrap();
+    assert!(shared.is_shared());
+    let letter = shared.originals[0].file;
+    assert_eq!(anna.file(letter).await.unwrap().space, Space::Household);
+    let mut connected = false;
+    for _ in 0..100 {
+        connected = anna.event(thing(&paper, 0)).await.unwrap().details.about.contains(&letter);
+        if connected {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(connected);
+
+    // Taking back removes it for everybody, and it can be added again.
+    let paper = emil.take_back_proposal(paper.id, paper.proposals[0].id).await.unwrap();
+    assert_eq!(paper.proposals[0].state, ProposalState::Waiting);
+    assert!(anna.search_events("Museum with the class").await.unwrap().is_empty());
+    emil.take_back_proposal(paper.id, paper.proposals[2].id).await.unwrap();
+    let left: i64 = sqlx::query_scalar("select count(*) from chores").fetch_one(&mut home).await.unwrap();
+    assert_eq!(left, 0);
+
+    // Forgetting the letter keeps what came out of it, and the shared original.
+    emil.remove_paper(paper.id).await.unwrap();
+    assert!(emil.papers().await.unwrap().is_empty());
+    assert_eq!(emil.event(thing(&paper, 1)).await.unwrap().details.title, "Betal turen, 150\u{a0}kr");
+    assert!(anna.file(letter).await.is_ok());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn both_parents_can_hand_in_the_same_letter() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    reader(&emil, trip_and_bill()).await;
+    let paper = hand_in(&emil, "tur.txt", b"Tur").await;
+    let paper = once_read(&emil, paper.id).await;
+    assert_eq!(paper.proposals[0].already, None);
+    emil.accept_proposals(paper.id, &yes(&paper)).await.unwrap();
+
+    let paper = hand_in(&anna, "tur.txt", b"Tur").await;
+    let paper = once_read(&anna, paper.id).await;
+    assert_eq!(paper.proposals[0].already.as_deref(), Some("Tur til museet"));
+    // The reminder is only in the private calendar of the other one, and nothing may say so.
+    assert_eq!(paper.proposals[1].already, None);
+
+    let dismissed = anna.dismiss_proposal(paper.id, paper.proposals[0].id).await.unwrap();
+    assert_eq!(dismissed.proposals[0].state, ProposalState::Dismissed);
+    let back = anna.take_back_proposal(paper.id, paper.proposals[0].id).await.unwrap();
+    assert_eq!(back.proposals[0].state, ProposalState::Waiting);
+    let calendars = emil.calendars().await.unwrap();
+    assert!(calendars.iter().any(|calendar| calendar.audience == Audience::Family));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn what_cannot_be_read_says_why_and_can_be_tried_again() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let paper = hand_in(&emil, "tur.txt", b"Tur").await;
+    let paper = once_read(&emil, paper.id).await;
+    let PaperState::Failed { reason } = &paper.state else { panic!("{paper:?}") };
+    assert!(reason.contains("has not chosen an AI"), "{reason}");
+    assert!(paper.waits());
+
+    reader(&emil, trip_and_bill()).await;
+    let again = emil.read_paper_again(paper.id).await.unwrap();
+    assert_eq!(once_read(&emil, again.id).await.state, PaperState::Read);
+
+    let broken = hand_in(&emil, "broken.pdf", b"%PDF-1.7 but nothing more").await;
+    assert!(matches!(once_read(&emil, broken.id).await.state, PaperState::Failed { .. }));
+    assert!(matches!(emil.hand_in(&[]).await.unwrap_err(), Error::Refused(_)));
+
+    // What was still waiting when the hub stopped is read when it starts again.
+    let last = hand_in(&emil, "last.txt", b"One more").await;
+    let hub = hub.restart().await;
+    assert_eq!(once_read(&emil, last.id).await.state, PaperState::Read);
+    assert_eq!(emil.papers().await.unwrap().len(), 3);
+    hub.running.stop().await.unwrap();
+}

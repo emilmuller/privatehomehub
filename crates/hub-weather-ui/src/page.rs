@@ -3,13 +3,13 @@
 use std::time::Duration;
 
 use futures::future::join_all;
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Div, Entity, ScrollHandle, SharedString, Stateful, Task, Window, div, point, px,
 };
 use hub_app::{
-    Account, HomeLocation, HomeWeather, Loaded, as_painted, can_undo, failure, go_to, keep_in, on_change, online,
+    Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, as_painted, can_undo, failure, go_to,
+    keep_in, on_change, online,
 };
 use hub_client::{
     Error, Session,
@@ -20,17 +20,14 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Link, Notice, PAGE_WIDTH, Picked, Place, StyledText, Tone, Toolbar, Vista,
-    menu, motion::Rise, page_width, progress_ring, region, screen, side, side_heading, side_item, side_item_with,
-    side_title,
+    ActiveStyle, Button, Edge, Icon, Link, Notice, PAGE_WIDTH, Picked, Place, StyledText, Tone, Toolbar, Vista, menu,
+    motion::Rise, page_width, progress_ring, region, screen, side, side_heading, side_item, side_item_with, side_title,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::json;
 
 use crate::{TOPICS, days, hours, now, sun, words};
 
-/// Somebody who stops typing for this long wants to see what there is.
-const PAUSE: Duration = Duration::from_millis(600);
 /// Under this there is no room for the list beside the page.
 const WITH_LIST: f32 = 720.;
 const YR: &str = "https://www.yr.no";
@@ -54,9 +51,7 @@ pub struct WeatherPage {
     visit: Loaded<Option<Forecast>>,
     /// None for home.
     showing: Option<Location>,
-    words: Entity<InputState>,
-    found: Option<Vec<Location>>,
-    searching: Option<Task<()>>,
+    finder: Entity<PlaceSearch>,
     trouble: Option<SharedString>,
     is_busy: bool,
     /// The sky over the place that is shown.
@@ -134,14 +129,11 @@ impl WeatherPage {
         on_change(cx, &["weather"], |this, cx| this.fetch_visited(cx));
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeWeather>(|_, cx| cx.notify()).detach();
-        let words = cx.new(|cx| InputState::new(window, cx).placeholder("Find a place"));
-        cx.subscribe_in(&words, window, |this, _, event: &InputEvent, window, cx| match event {
-            InputEvent::PressEnter { .. } => match this.found.as_deref() {
-                Some([first, ..]) if this.searching.is_none() => this.visit(first.clone(), window, cx),
-                _ => this.search(Duration::ZERO, cx),
-            },
-            InputEvent::Change => this.search(PAUSE, cx),
-            _ => {}
+        let finder = cx.new(|cx| PlaceSearch::new("Find a place", "Find a place", None, window, cx).bare());
+        cx.subscribe(&finder, |this, _, PlacePicked(place), cx| {
+            if let Some(place) = place {
+                this.visit(place.clone(), cx);
+            }
         })
         .detach();
         Self {
@@ -149,9 +141,7 @@ impl WeatherPage {
             visited: None,
             visit: Loaded::Loading,
             showing: None,
-            words,
-            found: None,
-            searching: None,
+            finder,
             trouble: None,
             is_busy: false,
             vista: cx.new(|cx| Vista::new(Place { latitude: 0., longitude: 0. }, cx)),
@@ -161,42 +151,8 @@ impl WeatherPage {
         }
     }
 
-    fn search(&mut self, pause: Duration, cx: &mut Context<Self>) {
+    fn visit(&mut self, place: Location, cx: &mut Context<Self>) {
         self.trouble = None;
-        let words = self.words.read(cx).value().trim().to_owned();
-        if words.chars().count() < 2 {
-            (self.found, self.searching) = (None, None);
-            return cx.notify();
-        }
-        // Another search takes the place of this one.
-        self.searching = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(pause).await;
-            let Ok(call) = this.update(cx, |_, cx| {
-                let session = Account::session(cx);
-                online(cx, async move { session.find_locations(&words).await })
-            }) else {
-                return;
-            };
-            let answer = call.await;
-            let _ = this.update(cx, |this, cx| {
-                this.searching = None;
-                this.found = match answer {
-                    Ok(found) => Some(found),
-                    Err(error) => {
-                        failure(&error, cx);
-                        this.trouble = Some("The map doesn't answer right now.".into());
-                        None
-                    }
-                };
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
-    fn visit(&mut self, place: Location, window: &mut Window, cx: &mut Context<Self>) {
-        (self.found, self.searching) = (None, None);
-        self.words.update(cx, |words, cx| words.set_value("", window, cx));
         let is_known = self.spots.ready().is_some_and(|spots| {
             spots.iter().any(|spot| spot.place.is_some() && is_same(spot.place.as_ref(), Some(&place)))
         });
@@ -286,45 +242,6 @@ impl WeatherPage {
         .detach();
     }
 
-    /// The field to look for a place, and what was found under it.
-    fn finder(&self, cx: &mut Context<Self>) -> Div {
-        let style = cx.style();
-        let c = &style.colors;
-        let is_nothing = self.found.as_ref().is_some_and(Vec::is_empty);
-        let found = self.found.iter().flatten().take(6).enumerate().map(|(at, place)| {
-            let (name, choice) = (short(place), place.clone());
-            let rest = place.address.strip_prefix(name.as_ref()).unwrap_or(&place.address);
-            let rest = rest.trim_start_matches([',', ' ']).to_owned();
-            div()
-                .id(("found", at))
-                .flex()
-                .flex_col()
-                .px(px(10.))
-                .py(px(5.))
-                .rounded(style.metrics.control_radius)
-                .cursor_pointer()
-                .hover(|this| this.bg(c.subtle_hover))
-                .active(|this| this.bg(c.subtle_pressed))
-                .on_click(cx.listener(move |this, _, window, cx| this.visit(choice.clone(), window, cx)))
-                .child(div().text_strong(&style).truncate().child(name))
-                .when(!rest.is_empty(), |this| this.child(div().text_caption(&style).truncate().child(rest)))
-        });
-        let found: Vec<_> = found.collect();
-        let quiet = |words: SharedString| div().px(px(10.)).py(px(6.)).text_caption(&style).child(words);
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(px(4.))
-            .child(Field::new(&self.words, "Find a place").bare().icon(Icon::Search))
-            .when(self.searching.is_some(), |this| {
-                this.child(div().flex().justify_center().py(px(8.)).child(progress_ring("searching", px(18.), cx)))
-            })
-            .when(is_nothing, |this| this.child(quiet("Nothing found. Try the name of a town.".into())))
-            .children(self.trouble.clone().map(quiet))
-            .children(found)
-    }
-
     fn item(&self, at: usize, spot: &Spot, cx: &mut Context<Self>) -> Stateful<Div> {
         let is_here = is_same(self.showing.as_ref(), spot.place.as_ref());
         let weather = spot.forecast.as_ref().and_then(|forecast| forecast.at(Timestamp::now()));
@@ -357,7 +274,7 @@ impl WeatherPage {
                 .gap(px(1.))
                 .px(px(8.))
                 .pb(px(12.))
-                .child(self.finder(cx).pb(px(8.)))
+                .child(div().pb(px(8.)).child(self.finder.clone()))
                 .children(items)
                 .when(all.len() == 1, |this| {
                     this.child(side_heading("Find where you go on holiday, or where somebody you love is.", cx))
@@ -555,7 +472,8 @@ impl Render for WeatherPage {
                     .flex_col()
                     .gap(px(16.))
                     .max_w(PAGE_WIDTH + px(120.))
-                    .when(!has_list, |this| this.child(self.finder(cx)))
+                    .when(!has_list, |this| this.child(self.finder.clone()))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, words)))
                     .child(body),
             );
         let page = div().flex_1().min_w_0().h_full().child(screen(toolbar, content, cx));

@@ -1,7 +1,9 @@
 use std::{collections::HashSet, ops::Range};
 
 use hub_blobs::{BlobId, ByteStream};
-use hub_protocol::{ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Space, WallPhoto};
+use hub_protocol::{
+    ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Seen, Space, WallPhoto,
+};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::PgConnection;
@@ -62,12 +64,18 @@ pub(crate) fn blob_id(bytes: &[u8]) -> Result<BlobId> {
     Ok(BlobId::from_bytes(bytes))
 }
 
+/// Whether something is a file or folder of its own, and not a part of one.
+pub(crate) fn is_shown(kind: &str) -> bool {
+    matches!(kind, "folder" | "photo" | "video" | "file")
+}
+
 pub(crate) fn kind_name(kind: FileKind) -> &'static str {
     match kind {
         FileKind::Folder => "folder",
         FileKind::Photo => "photo",
         FileKind::Video => "video",
         FileKind::File => "file",
+        FileKind::Part => "part",
     }
 }
 
@@ -81,6 +89,7 @@ impl Item {
                 "folder" => FileKind::Folder,
                 "photo" => FileKind::Photo,
                 "video" => FileKind::Video,
+                "part" => FileKind::Part,
                 _ => FileKind::File,
             },
             name: self.name,
@@ -149,7 +158,7 @@ impl Files {
     /// The files that came last. Photos have a wall of their own.
     pub async fn recent(&self, viewer: &Viewer) -> Result<Vec<File>> {
         let items: Vec<Item> = sqlx::query_as(items!(
-            "where i.audience = any($1) and i.trashed_at is null and i.kind <> 'folder'
+            "where i.audience = any($1) and i.trashed_at is null and i.kind not in ('folder', 'part')
                and (i.parent is not null or i.kind = 'file')
              order by i.added_at desc, i.id desc limit $2"
         ))
@@ -439,17 +448,27 @@ impl Files {
         .await?)
     }
 
-    pub async fn move_to_trash(&self, viewer: &Viewer, id: Uuid) -> Result<()> {
+    /// `seen` is what the person thinks they delete. If there is anything else, nothing happens.
+    pub async fn move_to_trash(&self, viewer: &Viewer, id: Uuid, seen: Option<Seen>) -> Result<()> {
         self.item(viewer, id).await?;
         // Everything gets the same time, so that bringing it back does not bring back what was trashed earlier.
-        sqlx::query(
+        let mut tx = self.0.pool.begin().await?;
+        let trashed: Vec<(String, i64)> = sqlx::query_as(
             "with recursive tree as (
                  select $1::uuid as id union select c.id from items c join tree on c.parent = tree.id
-             ) update items set trashed_at = now() where id in (select id from tree) and trashed_at is null",
+             ) update items set trashed_at = now() where id in (select id from tree) and trashed_at is null
+               returning kind, old.changed::text::bigint",
         )
         .bind(id)
-        .execute(&self.0.pool)
+        .fetch_all(&mut *tx)
         .await?;
+        // The same as the tree shows.
+        let revisions: Vec<i64> = trashed.into_iter().filter(|(kind, _)| is_shown(kind)).map(|(_, at)| at).collect();
+        let latest = revisions.iter().copied().max().unwrap_or_default();
+        if seen.is_some_and(|seen| (seen.things, seen.latest) != (revisions.len() as u64, latest as u64)) {
+            return Err(FilesError::Conflict);
+        }
+        tx.commit().await?;
         Ok(())
     }
 
@@ -491,10 +510,21 @@ impl Files {
         self.remove_unused_blobs().await
     }
 
-    /// Part of the content, and how long all of it is.
-    pub async fn content(&self, viewer: &Viewer, id: Uuid, range: Range<u64>) -> Result<ByteStream> {
+    /// Part of the content. `of` is the fingerprint of the content that the person knows of, so that nobody puts a file
+    /// together from two versions.
+    pub async fn content(&self, viewer: &Viewer, id: Uuid, range: Range<u64>, of: Option<&[u8]>) -> Result<ByteStream> {
         let item = self.item(viewer, id).await?;
         let blob = blob_id(item.blob.as_deref().ok_or(FilesError::NotFound)?)?;
+        if let Some(of) = of {
+            let same: bool = sqlx::query_scalar("select exists (select from blobs where id = $1 and content = $2)")
+                .bind(blob.as_bytes())
+                .bind(of)
+                .fetch_one(&self.0.pool)
+                .await?;
+            if !same {
+                return Err(FilesError::Conflict);
+            }
+        }
         Ok(self.0.store.read(&blob, &self.key(item.audience).await?, range).await?)
     }
 

@@ -14,8 +14,9 @@ use hub_protocol::{
         AiEvent, AiOffer, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, Answer, Computer, ComputerCall,
         ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
         ConversationKind, Found, Memory, NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack,
-        PageName, PageVersion, Permission, Queued, Schedule, ScheduleChange, WaitsFor,
+        PageName, PageVersion, Permission, Placed, Queued, Schedule, ScheduleChange, WaitsFor,
     },
+    screens,
 };
 use hub_web::{ApiError, Gate, Owner, SignedIn};
 use jiff_sqlx::Timestamp as SqlTimestamp;
@@ -27,7 +28,9 @@ use crate::{
     Agents,
     account::{self, Account},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
-    context, mcp, pages, search, settings, show, tidy, timer, work,
+    context, mcp, pages, search, settings, show, tidy, timer, tools,
+    topics::{self, Place},
+    work,
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -52,6 +55,7 @@ where
         .route("/events", get(events))
         .route("/conversations", get(conversations).post(start))
         .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
+        .route("/conversations/{id}/pieces/{call}", post(touch_piece))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
         .route("/queued/{id}", delete(take_back))
@@ -75,8 +79,10 @@ where
         .route("/restore-points", get(restore_points))
         .route("/restore-points/{id}/restore", post(restore))
         .layer(DefaultBodyLimit::max(256 * 1024));
-    let messages =
-        Router::new().route("/conversations/{id}/messages", post(send)).layer(DefaultBodyLimit::max(LARGEST_MESSAGE));
+    let messages = Router::new()
+        .route("/conversations/{id}/messages", post(send))
+        .route("/messages", post(say))
+        .layer(DefaultBodyLimit::max(LARGEST_MESSAGE));
     Router::new().nest("/ai", routes.merge(messages))
 }
 
@@ -300,12 +306,42 @@ async fn remove(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
 }
 
 async fn send(mine: Mine, Path(id): Path<Uuid>, message: Sent<NewMessage>) -> Reply<Queued> {
+    Ok(Json(put_in(&mine, id, message?.0).await?))
+}
+
+/// Something was said without naming a conversation, so the hub finds out where it belongs.
+async fn say(mine: Mine, message: Sent<NewMessage>) -> Reply<Placed> {
     let message = message?.0;
-    mine.talk(id).await?;
+    require_words(&message)?;
+    let _placing = mine.account.placing.lock().await;
+    let id = match topics::place(&mine.account, &message.content).await? {
+        Place::Topic(topic) => topic,
+        Place::New => {
+            let new = mine.account.books.new_talk(ConversationKind::Chat, None, "", None, None, false).await?;
+            mine.account.show(new.shown.clone());
+            new.shown.id
+        }
+        Place::Answer { call, topic } => {
+            let answer = Answer::Text { text: text_of(&message.content) };
+            let _ = save_answer(&mine, call, &serde_json::to_value(answer).map_err(ApiError::internal)?).await?;
+            return Ok(Json(Placed { conversation: mine.talk(topic).await?.shown, queued: None }));
+        }
+    };
+    let queued = put_in(&mine, id, message).await?;
+    Ok(Json(Placed { conversation: mine.talk(id).await?.shown, queued: Some(queued) }))
+}
+
+fn require_words(message: &NewMessage) -> Result<(), ApiError> {
     let has_image = message.content.iter().any(|content| matches!(content, Content::Image { .. }));
     if text_of(&message.content).trim().is_empty() && !has_image {
         return Err(ApiError::bad_request("The message is empty"));
     }
+    Ok(())
+}
+
+async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, ApiError> {
+    mine.talk(id).await?;
+    require_words(&message)?;
     let books = &mine.account.books;
     if let Some(zone) = message.time_zone.filter(|zone| jiff::tz::TimeZone::get(zone).is_ok()) {
         mine.account.set_time_zone(&zone).await?;
@@ -331,7 +367,7 @@ async fn send(mine: Mine, Path(id): Path<Uuid>, message: Sent<NewMessage>) -> Re
     let letter_id = Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
     mine.account.show_queue(id).await?;
     mine.account.nudge(id);
-    Ok(Json(Queued { id: letter_id, content: letter.content }))
+    Ok(Queued { id: letter_id, content: letter.content })
 }
 
 /// Takes back a message the AI has not seen yet.
@@ -344,6 +380,18 @@ async fn take_back(mine: Mine, Path(id): Path<Uuid>) -> Reply<Queued> {
     let (conversation, content) = taken.ok_or_else(ApiError::not_found)?;
     mine.account.show_queue(conversation).await?;
     Ok(Json(Queued { id, content: content.0 }))
+}
+
+/// Shows a piece of an answer as it is now, after doing something with it if there is something to do.
+async fn touch_piece(
+    mine: Mine,
+    Path((id, call)): Path<(Uuid, String)>,
+    touch: Sent<screens::Touch>,
+) -> Reply<screens::Look> {
+    let Json(touch) = touch.map_err(ApiError::from)?;
+    let input = mine.account.books.call_input(id, "show", &call).await?.ok_or_else(ApiError::not_found)?;
+    let look = tools::touch(&mine.account, &input, touch).await?;
+    Ok(Json(look.ok_or_else(ApiError::not_found)?))
 }
 
 /// Stops the work. Messages the AI has not seen yet come back, so that the app can offer them again.
@@ -367,7 +415,7 @@ async fn go_on(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
     let books = &mine.account.books;
     if books.run(id).await?.is_none() {
         let path = books.path(talk.head).await?;
-        if matches!(context::last_said(&path), Some(Body::Ai { .. }) | None) {
+        if matches!(context::last_said(&path), Some(Body::Ai { .. }) | None) || tools::is_end(&path) {
             let letter = NewLetter::notice(Origin::Person, "Go on where you stopped.".into(), false);
             Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
         } else if let Err(error) = books.start_run(id, Origin::Person).await {

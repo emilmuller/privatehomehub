@@ -64,11 +64,21 @@ pub struct Picked {
     note: Option<SharedString>,
     divided: bool,
     keys: Option<SharedString>,
+    chosen: bool,
 }
 
 impl<T: Into<SharedString>> From<T> for Picked {
     fn from(text: T) -> Self {
-        Self { text: text.into(), color: None, icon: None, avatar: None, note: None, divided: false, keys: None }
+        Self {
+            text: text.into(),
+            color: None,
+            icon: None,
+            avatar: None,
+            note: None,
+            divided: false,
+            keys: None,
+            chosen: false,
+        }
     }
 }
 
@@ -103,6 +113,12 @@ impl Picked {
     }
 
     /// With a line above it.
+    /// Marks it as the way things are now, in a menu where several of them can be.
+    pub fn chosen(mut self, chosen: bool) -> Self {
+        self.chosen = chosen;
+        self
+    }
+
     pub fn divided(mut self) -> Self {
         self.divided = true;
         self
@@ -161,7 +177,7 @@ impl RenderOnce for Choice {
         div()
             .flex()
             .flex_col()
-            .gap(px(7.))
+            .gap(px(5.))
             .map(|this| match self.width {
                 Some(width) => this.w(width).flex_none(),
                 None => this.w_full(),
@@ -392,7 +408,7 @@ fn menu_row(
                 .clone()
                 .map(|keys| div().flex_none().pl(px(18.)).text_caption(style).text_color(c.text_tertiary).child(keys)),
         )
-        .when(selected, |this| this.child(Icon::Check.size(px(14.)).text_color(c.accent_text)))
+        .when(selected || option.chosen, |this| this.child(Icon::Check.size(px(14.)).text_color(c.accent_text)))
 }
 
 /// The closed state of a [`Choice`].
@@ -646,11 +662,18 @@ pub fn date_state(with_time: bool, window: &mut Window, cx: &mut App) -> Entity<
 pub struct DateField {
     state: Entity<DatePickerState>,
     label: SharedString,
+    without: Option<SharedString>,
 }
 
 impl DateField {
     pub fn new(state: &Entity<DatePickerState>, label: impl Into<SharedString>) -> Self {
-        Self { state: state.clone(), label: label.into() }
+        Self { state: state.clone(), label: label.into(), without: None }
+    }
+
+    /// There does not have to be a day. `without` says what that means, such as `Always`.
+    pub fn optional(mut self, without: impl Into<SharedString>) -> Self {
+        self.without = Some(without.into());
+        self
     }
 }
 
@@ -663,7 +686,7 @@ impl RenderOnce for DateField {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .gap(px(7.))
+            .gap(px(5.))
             .child(div().text_body(&style).font_weight(FontWeight::MEDIUM).child(self.label.clone()))
             .child(
                 div()
@@ -676,7 +699,12 @@ impl RenderOnce for DateField {
                     .border_color(c.field_edge)
                     .bg(c.field)
                     .hover(|this| this.bg(c.control_hover))
-                    .child(DatePicker::new(&self.state).appearance(false).accessibility_label(self.label)),
+                    .child(
+                        DatePicker::new(&self.state)
+                            .appearance(false)
+                            .accessibility_label(self.label)
+                            .when_some(self.without, |this, words| this.placeholder(words).cleanable(true)),
+                    ),
             )
     }
 }

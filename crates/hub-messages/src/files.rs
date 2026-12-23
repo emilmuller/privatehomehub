@@ -12,9 +12,11 @@ pub struct Files {
 }
 
 impl Messages {
-    /// Keeps a sealed file for the members of a chat. Sending it again changes nothing.
+    /// Keeps a sealed file for the members of a chat, or for whoever has an old one. Sending it again changes nothing.
     pub async fn keep_file(&self, me: Sender, chat: Uuid, id: Uuid, sealed: ByteStream) -> Result<()> {
-        self.require_member(me, chat).await?;
+        if !self.has_old_chat(me, chat).await? {
+            self.require_member(me, chat).await?;
+        }
         let Files { store, key } = &self.0.files;
         let stored = store.put(key, sealed).await?;
         let kept = sqlx::query(
@@ -39,7 +41,8 @@ impl Messages {
         let found: Option<(Vec<u8>, i64)> = sqlx::query_as(
             "select f.blob, f.size from files f where f.id = $1 and f.chat = $2 and (
                  exists (select from members m where m.chat = f.chat and m.account = $3)
-                 or exists (select from archive a where a.chat = f.chat and a.account = $3))",
+                 or exists (select from archive a where a.chat = f.chat and a.account = $3)
+                 or exists (select from old_chats o where o.id = f.chat and o.account = $3))",
         )
         .bind(id)
         .bind(chat)
@@ -64,6 +67,23 @@ impl Messages {
         let blob = blob_id(&blob.ok_or(MessagesError::NotFound)?)?;
         if !self.is_used(&blob).await? {
             self.0.files.store.delete(&blob).await?;
+        }
+        Ok(())
+    }
+
+    /// Deletes all files of a chat but these.
+    pub(crate) async fn drop_files_except(&self, chat: Uuid, keep: &[Uuid]) -> Result<()> {
+        let blobs: Vec<Vec<u8>> =
+            sqlx::query_scalar("delete from files where chat = $1 and id <> all($2) returning blob")
+                .bind(chat)
+                .bind(keep)
+                .fetch_all(&self.0.pool)
+                .await?;
+        for blob in blobs {
+            let blob = blob_id(&blob)?;
+            if !self.is_used(&blob).await? {
+                self.0.files.store.delete(&blob).await?;
+            }
         }
         Ok(())
     }

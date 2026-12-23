@@ -28,16 +28,23 @@ fn main() {
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn,hub_client=info,homehub=info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
-    if std::env::args().nth(1).is_some_and(|asked| asked == "--quit") {
-        return single::quit_other();
-    }
-    let Some(only) = single::only() else { return };
+    let asked: Vec<String> = std::env::args().skip(1).collect();
+    let open = match asked.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["--quit", ..] => return single::quit_other(),
+        // From the taskbar, where somebody pinned a part of the app.
+        [hub_app::OPEN, key, ..] => Some(key),
+        _ => None,
+    };
+    let Some(only) = single::only(open) else { return };
+    let open = open.map(str::to_owned);
     let app = gpui_kit::application().with_assets(hub_ui::Assets);
     // A click on the icon in the Dock.
     app.on_reopen(desk::show_home);
-    app.run(|cx| {
+    app.run(move |cx| {
         hub_ui::init(cx);
         hub_app::init(cx);
+        hub_elements_ui::draws(hub_calendar_ui::element, cx);
+        hub_elements_ui::draws(hub_files_ui::element, cx);
         look::init(cx);
         desk::init(cx);
         commands::init(cx);
@@ -47,5 +54,8 @@ fn main() {
         only.listen(cx);
         cx.activate(true);
         desk::show_home(cx);
+        if let Some(key) = open {
+            desk::open(key, cx);
+        }
     });
 }

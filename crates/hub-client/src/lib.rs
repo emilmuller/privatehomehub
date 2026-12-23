@@ -19,6 +19,8 @@ mod events;
 mod files;
 mod hub;
 mod nearby;
+mod old_chats;
+mod papers;
 mod screens;
 mod session;
 
@@ -28,11 +30,12 @@ pub use calendar::time_zone;
 pub use chat_files::SentFile;
 pub use chats::{Chats, HubPost};
 pub use error::Error;
-pub use files::Progress;
+pub use files::{Progress, fingerprint};
 pub use hub::{Hub, KnownHub, SignUp};
 pub use hub_messenger as messenger;
 pub use hub_protocol as protocol;
 pub use nearby::nearby;
+pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
 pub use session::{SavedSession, Session};
 
 use hub_protocol::HubLink;

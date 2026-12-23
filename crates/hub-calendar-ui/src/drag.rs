@@ -5,7 +5,7 @@ use std::cell::Cell;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, DragMoveEvent, Pixels, Point, Render, SharedString, Stateful, WeakEntity, Window, div, px};
 use hub_client::protocol::calendar::{Occurrence, When};
-use hub_ui::{ActiveStyle, StyledText};
+use hub_ui::{ActiveStyle, Picture, StyledText};
 use jiff::{
     ToSpan, Unit,
     civil::{Date, DateTime},
@@ -68,6 +68,7 @@ impl Dragged {
 /// What is under the pointer while it is on its way.
 pub struct Ghost {
     pub title: SharedString,
+    pub icon: Option<SharedString>,
     pub tint: Tint,
     pub page: WeakEntity<CalendarPage>,
 }
@@ -88,8 +89,11 @@ impl Render for Ghost {
             .shadow_lg()
             .text_caption(&style)
             .text_color(self.tint.on_solid)
-            .truncate()
-            .child(self.title.clone())
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .children(self.icon.as_ref().map(|icon| Picture::new(icon).size(px(14.))))
+            .child(div().min_w_0().truncate().child(self.title.clone()))
     }
 }
 

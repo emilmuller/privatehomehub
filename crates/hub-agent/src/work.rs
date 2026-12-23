@@ -24,6 +24,8 @@ const MOST_STEPS: i32 = 300;
 
 /// The same call with the same result this many times means that the model is stuck.
 const MOST_REPEATS: usize = 3;
+/// What it is told then. If that does not help either, the work ends, because every further step costs money.
+const STUCK: &str = "You have made exactly this call several times already with the same result. Do something else.";
 
 const LONGEST_RESULT: usize = 30_000;
 
@@ -98,6 +100,7 @@ impl Thread {
 
         let is_my_turn = match context::last_said(self.path()) {
             Some(Body::Ai { reply }) => reply.stop == Stop::Pause,
+            Some(Body::Result { .. }) => !tools::is_end(self.path()),
             Some(_) => true,
             None => false,
         };
@@ -221,6 +224,9 @@ impl Thread {
         };
         if run.steps >= MOST_STEPS {
             return self.fail(talk, run, "This took more steps than expected, so I stopped to be safe").await;
+        }
+        if self.is_going_in_circles() {
+            return self.fail(talk, run, "I kept trying the same thing without getting further, so I stopped").await;
         }
         if !hub.spending.has_room(&model, hub.settings.monthly_limit()) {
             return match run.origin() {
@@ -428,10 +434,7 @@ impl Thread {
         let account = self.account.clone();
         account.books.set_run_state(run.id, RunState::Done).await?;
         account.show(account.books.set_state(talk.shown.id, ConversationState::Idle, None).await?.shown);
-        let answer = match context::last_said(self.path()) {
-            Some(Body::Ai { reply }) => reply.text(),
-            _ => String::new(),
-        };
+        let answer = context::answer(self.path());
         self.report(talk, run, &answer).await?;
 
         let is_chat = talk.shown.kind == ConversationKind::Chat;
@@ -728,8 +731,7 @@ impl Thread {
             return Ok(Some(Err(Failure("The input is not valid JSON".into()))));
         }
         if self.repeats(call) >= MOST_REPEATS {
-            let text = "You have made exactly this call several times already with the same result. Do something else.";
-            return Ok(Some(Err(Failure(text.into()))));
+            return Ok(Some(Err(Failure(STUCK.into()))));
         }
         if !is_allowed {
             match tools::missing_permission(tool, work, input).await {
@@ -787,9 +789,19 @@ impl Thread {
         Ok(())
     }
 
+    /// Whether it was told that it is stuck, several times in a row, and went on anyway.
+    fn is_going_in_circles(&self) -> bool {
+        let results = self.path().iter().rev().filter_map(|entry| match &entry.body {
+            Body::Result { output, .. } => Some(output == STUCK),
+            Body::Person { .. } => Some(false),
+            _ => None,
+        });
+        results.take_while(|is_stuck| *is_stuck).count() >= MOST_REPEATS
+    }
+
     /// How often the same call came to the same result right before this one.
     fn repeats(&self, call: &StoredCall) -> usize {
-        let mut last_result: Option<&str> = None;
+        let mut last_result = None;
         let mut count = 0;
         let mut results: std::collections::HashMap<&str, &str> = Default::default();
         for entry in self.path().iter().rev() {
@@ -799,12 +811,13 @@ impl Thread {
                 }
                 Body::Ai { reply } => {
                     for earlier in reply.calls().filter(|earlier| earlier.id != call.call.id) {
-                        let result = results.get(earlier.id.as_str()).copied();
+                        // Having been told so is no other result.
+                        let result = results.get(earlier.id.as_str()).copied().filter(|result| *result != STUCK);
                         let same = earlier.name == call.call.name && earlier.input == call.call.input;
-                        if !same || (last_result.is_some() && last_result != result) {
+                        if !same || (last_result.is_some() && result.is_some() && last_result != result) {
                             return count;
                         }
-                        last_result = result;
+                        last_result = last_result.or(result);
                         count += 1;
                     }
                 }

@@ -13,6 +13,7 @@ mod delegate;
 mod memory;
 mod page;
 mod past;
+mod piece;
 mod schedule;
 mod screen;
 mod script;
@@ -20,6 +21,7 @@ mod web;
 
 pub use data::{look, shape};
 pub use page::known_things;
+pub use piece::{is_end, title as shown_title, touch};
 pub use web::Web;
 
 use std::{
@@ -115,6 +117,11 @@ trait Job: Send + Sync + 'static {
     /// again if the hub was switched off in the middle.
     const CHANGES: bool = false;
 
+    /// What the AI reads about it.
+    fn about() -> String {
+        Self::ABOUT.into()
+    }
+
     /// For people, in a few words.
     fn title(input: &Self::Input) -> String;
 
@@ -170,7 +177,7 @@ impl<J: Job> Tool for Hidden<J> {
         // Models get along best with schemas that do not refer to other parts of themselves.
         let settings = schemars::generate::SchemaSettings::draft2020_12().with(|s| s.inline_subschemas = true);
         let schema = settings.into_generator().into_root_schema_for::<J::Input>();
-        ToolDefinition { name: J::NAME.into(), description: J::ABOUT.into(), input: schema.to_value() }
+        ToolDefinition { name: J::NAME.into(), description: J::about(), input: schema.to_value() }
     }
 
     fn title(&self, input: &Value) -> String {
@@ -205,6 +212,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<page::ReadPage>(),
         hidden::<page::SavePage>(),
         hidden::<page::RemovePage>(),
+        hidden::<piece::Show>(),
         hidden::<screen::OpenScreen>(),
         hidden::<screen::SaveScreen>(),
         hidden::<screen::RemoveScreen>(),
@@ -248,6 +256,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_screen = tool.name().ends_with("_screen");
     let is_calendar = tool.name() == <calendar::LookAtAgenda as Job>::NAME;
     let is_notice = tool.name() == <ask::Notify as Job>::NAME;
+    let is_piece = tool.name() == <piece::Show as Job>::NAME;
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
     tool.is_offered(talk)
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
@@ -255,6 +264,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!is_calendar || account.chat().is_none_or(|chat| !chat.has_guests()))
         // What it says there is the notification.
         && (!is_notice || account.chat().is_none() || talk.shown.kind != ConversationKind::Chat)
+        && (!is_piece || account.chat().is_none())
         && (!is_question || account.chat().is_none())
 }
 

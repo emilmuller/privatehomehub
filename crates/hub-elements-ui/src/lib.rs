@@ -1,0 +1,30 @@
+//! Draws what the AI makes for people to look at and use: whole screens, and the pieces in its answers.
+//!
+//! The hub says what is to be seen, as [`Part`]s, and this crate gives it the look of the rest of the app. So nothing
+//! the AI makes can look out of place.
+//!
+//! - [`Live`] is one program that runs on the hub: what it shows, what it remembers, and what happens when somebody
+//!   presses something.
+//! - `draw`, `items`, `chart`, `form` and `drawing` draw the parts.
+//! - Events, photos and other things of the home are drawn by the crates they belong to, see [`draws`].
+
+mod chart;
+mod draw;
+mod drawing;
+mod form;
+mod items;
+mod live;
+mod own;
+mod paint;
+mod sure;
+
+pub use live::{Live, Program, Room};
+pub use own::draws;
+pub use sure::make_sure;
+
+use hub_ui::Icon;
+
+/// The icon with this name, or one that goes with anything.
+pub fn icon(name: &str) -> Icon {
+    Icon::named(name).unwrap_or(Icon::Named("layout-grid"))
+}

@@ -8,7 +8,7 @@ use gpui_kit::{
     App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, PathPromptOptions, SharedString,
     WeakEntity, Window, div, px,
 };
-use hub_app::{Account, DraggedFiles, can_undo, failure, online, open};
+use hub_app::{Account, DraggedFiles, can_undo, failure, gone, online, open};
 use hub_client::{
     Error, Session,
     protocol::{ChangeFile, Destination, File, FileKind, HomeShows, NewFolder, Space},
@@ -283,8 +283,9 @@ impl Explorer {
             this.update(cx, |this, cx| {
                 this.trouble = done.error.map(|error| failure(&error, cx));
                 match done.undo {
-                    Some(undo) => can_undo(done.said, |session| undo.run(session), cx),
-                    None if !done.said.is_empty() => this.say(done.said, cx),
+                    // What went to the trash may be wanted back. Everything else can be seen.
+                    Some(undo @ Undo::BringBack(_)) => gone(done.said, |session| undo.run(session), cx),
+                    Some(undo) => can_undo(|session| undo.run(session), cx),
                     None => {}
                 }
                 if !done.made.is_empty() {

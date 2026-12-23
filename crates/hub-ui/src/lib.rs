@@ -15,6 +15,7 @@ mod button;
 mod choose;
 mod colors;
 mod dialog;
+mod emoji;
 mod faces;
 mod field;
 mod file_icon;
@@ -22,6 +23,8 @@ mod focus;
 mod frame;
 mod glass;
 mod icon;
+mod icon_choice;
+mod lasso;
 mod light;
 pub mod motion;
 mod name;
@@ -34,6 +37,7 @@ mod people;
 mod region;
 mod style;
 mod system;
+mod taskbar;
 mod tick;
 mod window;
 mod window_icon;
@@ -44,6 +48,7 @@ pub use choose::{
 };
 pub use colors::Colors;
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
+pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
 pub use field::Field;
 pub use file_icon::FileIcon;
@@ -54,10 +59,12 @@ pub use frame::{
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, paper, well};
 pub use icon::{Assets, Icon, logo};
+pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
+pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
 pub use on_photo::{OnPhoto, on_photo};
-pub use outside::{Backdrop, Place, Sky, Vista, Weather};
+pub use outside::{Backdrop, Place, Sky, Vista, Weather, horizon};
 pub use page::{PAGE_WIDTH, page, row};
 pub use parts::{
     Card, Door, Launcher, Notice, Tile, Tone, badge, details_row, glance, progress_ring, progress_ring_on,
@@ -68,12 +75,14 @@ pub use region::{Region, region};
 pub use style::{
     ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, home_place, outlook, set_place, set_weather,
 };
+pub use system::has_material;
+pub use taskbar::{TaskbarGroup, set_taskbar_group};
 pub use tick::Tick;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, remove_system_shadow,
     see_through, window_buttons,
 };
-pub use window_icon::{set_window_face, set_window_icon};
+pub use window_icon::{icon_file, icon_png, set_window_face, set_window_icon};
 
 use gpui_kit::App;
 

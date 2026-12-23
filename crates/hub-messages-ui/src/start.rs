@@ -8,17 +8,12 @@ use gpui_kit::{
 };
 use hub_client::protocol::chats::Contact;
 use hub_ui::{
-    ActiveStyle, Asked, Avatar, Button, Field, Icon, Kind, Light, StyledText, close_dialog, dialog_buttons,
-    dialog_content, flyout, open_dialog, switch,
+    ActiveStyle, Asked, Avatar, Button, EmojiPicker, Field, Icon, Kind, Light, PickedEmoji, StyledText, close_dialog,
+    dialog_buttons, dialog_content, flyout, open_dialog, switch,
 };
 use uuid::Uuid;
 
-use crate::{
-    chats::Chats,
-    emoji::{EmojiPicker, PickedEmoji},
-    faces::emblem,
-    rows::first_name,
-};
+use crate::{chats::Chats, faces::emblem, rows::first_name};
 
 /// What the AI does in a chat, in words everybody understands.
 pub const WITH_AI: &str =
