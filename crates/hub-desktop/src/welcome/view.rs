@@ -193,7 +193,12 @@ impl Welcome {
                     .gap(px(12.))
                     .text_body(&cx.style())
                     .child(progress_ring("trying", px(18.), cx))
-                    .child("The app keeps trying and lets you in as soon as the hub answers."),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child("The app keeps trying and lets you in as soon as the hub answers."),
+                    ),
             )
             .child(
                 div().pt(px(4.)).child(
