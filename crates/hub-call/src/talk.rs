@@ -140,6 +140,9 @@ const CHANGING: Duration = Duration::from_secs(8);
 /// When asking for a lost piece of the voice takes longer than this, the packets after it bring it sooner.
 const SOON: Duration = Duration::from_millis(30);
 
+/// Enough for a very good picture, in bits per second. Each line finds out at once whether it fits.
+const FIRST_LOOK: u32 = 10_000_000;
+
 /// How often the hub hears what this device draws.
 const OFTEN: Duration = Duration::from_millis(500);
 
@@ -205,6 +208,7 @@ impl Talk {
     /// Connects to one other device.
     pub fn agree(&mut self, theirs: &Terms, part: Part) -> Result<()> {
         self.line.agree(theirs)?;
+        self.line.look_for(FIRST_LOOK);
         self.others.insert(0, Other::new(part, &[&self.key]));
         Ok(())
     }
@@ -212,6 +216,9 @@ impl Talk {
     /// Connects to the hub, which passes on what everybody in a group says and shows.
     pub fn agree_with_hub(&mut self, theirs: &Terms) -> Result<()> {
         self.line.agree(theirs)?;
+        if !self.line.is_near() {
+            self.line.look_for(FIRST_LOOK);
+        }
         self.hub = Some(WithHub { wish: Wish::default(), said: None, count: 0, height: 0 });
         self.budget.most = Some(Most { camera: 0, screen: 0, loss: 0. });
         Ok(())

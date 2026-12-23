@@ -534,6 +534,8 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 
 **Connecting** takes one and a half round trips and a little arithmetic. Two things make sure of it: a first packet of the encryption that comes before this end is sure of the way is kept instead of dropped, because it would only come again a second later, and the way through another hub is known before the device hears of it.
 
+**How much fits through** decides how good a picture is, and WebRTC finds that out slowly: it looks once when a line is new, for as much as is sent at that moment, which is nothing, because the camera is not on yet. So a line looks for a very good picture right away, and looks again every 0.6 s, later every 4 s, as long as less fits than is wanted (`hub_line::line`). At home a camera gets its 10 Mbit/s from the first moment instead of 1 to 4, and far away about twice as much as before in the first seconds. The voice stays the same. `hub-call/tests` measures it for lines from 0.5 to 50 Mbit/s.
+
 **Not built yet**: several people of one home in a call that another home keeps get everything several times through the line between the homes. Their hub could get it once and share it out. Two devices of different homes could also look for a direct way.
 
 ## Other homes

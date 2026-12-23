@@ -477,8 +477,7 @@ impl Relay {
         let others = self.seats.iter().filter(|(other, _)| **other != seat);
         let is_shared = |whose: &&u16| {
             let screen = self.seats.get(whose).and_then(|sits| sits.streams.get(&Kind::Screen));
-            // This one may begin at any moment.
-            **whose == seat || screen.is_some_and(|screen| screen.flow.rate(now, 1) > 0)
+            screen.is_some_and(|screen| screen.flow.rate(now, 1) > 0)
         };
         let mut notice = Notice::default();
         for (other, sits) in others {
@@ -493,15 +492,17 @@ impl Relay {
             let screens = sits.wish.screens.iter().filter(is_shared).count();
             // A little is left over, or not all of them would fit whenever one is larger for a moment.
             let small = (sits.wish.cameras.len() - large) as u32 * SMALL_NEEDS;
-            let room = sits.for_pictures().saturating_sub(small) / 5 * 4 / (large + screens).max(1) as u32;
+            let room = |streams: usize| sits.for_pictures().saturating_sub(small) / 5 * 4 / streams.max(1) as u32;
             if wished > SMALL {
                 notice.height = notice.height.max(wished);
-                notice.camera = notice.camera.max(room);
+                notice.camera = notice.camera.max(room(large + screens));
             }
             if sits.wish.screens.contains(&seat) {
                 // There is only one size of a screen, and whoever cannot take it sees nothing at all. What stands still gets
                 // sharp with few bits too, it only takes a moment longer.
-                let room = room.max(SCREEN_LEAST);
+                // It may begin at any moment. The camera of the same device makes room for it by itself.
+                let with_it = large + screens + usize::from(!is_shared(&&seat));
+                let room = room(with_it).max(SCREEN_LEAST);
                 notice.screen = if notice.screen == 0 { room } else { notice.screen.min(room) };
             }
         }

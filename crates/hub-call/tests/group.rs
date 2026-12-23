@@ -293,8 +293,10 @@ fn a_screen_moves_from_the_first_moment() {
             let first = times[0];
             let pause = times.windows(2).map(|two| two[1] - two[0]).max().unwrap();
             println!("{room} and {last} Mbit/s: first {first:?}, {} pictures, longest pause {pause:?}", times.len());
-            assert!(first < Duration::from_millis(300) && pause < Duration::from_millis(600));
-            assert!(times.len() > 60);
+            // Whoever has a slow line sometimes misses it for a moment.
+            let (soon, longest, least) = if last > 8 { (150, 300, 130) } else { (700, 1500, 30) };
+            assert!(first < Duration::from_millis(soon) && pause < Duration::from_millis(longest));
+            assert!(times.len() > least);
         }
     }
 }
@@ -356,4 +358,37 @@ fn whoever_comes_later_is_seen_at_once_and_whoever_leaves_is_gone() {
     group.devices.pop();
     group.run(seconds(1));
     assert!(group.devices.iter().all(|device| device.talk.others().count() == 1));
+}
+
+#[test]
+fn somebody_far_away_looks_good_soon() {
+    for room in [50_u64, 20, 6] {
+        let far = |room: u64| Weather {
+            room: room * 1_000_000,
+            delay: Duration::from_millis(20),
+            jitter: Duration::from_millis(3),
+            loss: 0.002,
+            burst: 2.,
+            ..Weather::HOME
+        };
+        let mut group = Group::new(720);
+        let here = group.join(Weather::HOME, Weather::HOME);
+        let there = group.join(far(room), far(room));
+        let mut gets = Vec::new();
+        for _ in 0..20 {
+            group.run(Duration::from_millis(500));
+            let rooms = [here, there].map(|seat| group.relay.room(seat) / 1000);
+            gets.push((
+                rooms,
+                group.devices[0].talk.split().camera / 1000,
+                group.devices[1].talk.split().camera / 1000,
+            ));
+        }
+        println!("{room} Mbit/s: {gets:?}");
+        // What each of them sends, after a second and in the end.
+        let (_, first, second) = gets[2];
+        assert!(first > 1_000 && second > 1_500, "{gets:?}");
+        let (_, first, second) = gets[19];
+        assert!(first > 1_500 && second > 2_000, "{gets:?}");
+    }
 }

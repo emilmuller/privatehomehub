@@ -126,10 +126,17 @@ const PICTURE: (u8, u8) = (98, 99);
 
 /// What a line has room for before anybody measured it. It takes less than a second to find out that there is more, and
 /// much longer to drain a line that was given too much.
-pub const FIRST_GUESS: u32 = 600_000;
+pub const FIRST_GUESS: u32 = 1_500_000;
 
 /// The same between two devices in one network.
 const FIRST_GUESS_NEAR: u32 = 12_000_000;
+
+/// How long a line looks for more room than it needs, see [`Line::look_for`].
+const FIRST: Duration = Duration::from_millis(1000);
+/// How often it looks for more in the first seconds, and later.
+const OFTEN: Duration = Duration::from_millis(600);
+const BEGINNING: Duration = Duration::from_secs(8);
+const LATER: Duration = Duration::from_secs(4);
 
 /// Whether two addresses look like the same network. A wrong answer only makes the beginning of a call a little worse.
 fn is_near(one: SocketAddr, other: SocketAddr) -> bool {
@@ -156,6 +163,18 @@ pub struct Line {
     greeted: Vec<SocketAddr>,
     /// What came from there before this end was sure that it reaches that place as well.
     early: Vec<Early>,
+    wants: u32,
+    first_look: u32,
+    room: u32,
+    looks: Option<Looks>,
+}
+
+/// How a line finds out that more fits through than it thought.
+struct Looks {
+    begun: Instant,
+    next: Instant,
+    /// Wanting a little more than before is what makes WebRTC look.
+    count: u32,
 }
 
 struct Early {
@@ -212,6 +231,10 @@ impl Line {
             steps: VecDeque::new(),
             greeted: Vec::new(),
             early: Vec::new(),
+            wants: 0,
+            first_look: 0,
+            room: FIRST_GUESS,
+            looks: None,
         }
     }
 
@@ -332,7 +355,35 @@ impl Line {
 
     /// How much would be sent if everything fitted, in bits per second. The line only looks for that much room.
     pub fn want(&mut self, bits: u32) {
-        self.rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::from(u64::from(bits)));
+        self.wants = bits;
+        self.look();
+    }
+
+    /// Looks for this much in the beginning, even if less is wanted yet. A camera needs a moment to start, and the first
+    /// look decides how good its picture is for many seconds.
+    pub fn look_for(&mut self, bits: u32) {
+        self.first_look = bits;
+        self.look();
+    }
+
+    fn look(&mut self) {
+        let (is_new, count) =
+            self.looks.as_ref().map_or((true, 0), |looks| (looks.next < looks.begun + FIRST, looks.count));
+        let wants = if is_new { self.wants.max(self.first_look) } else { self.wants };
+        self.rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::from(u64::from(wants) + u64::from(count)));
+    }
+
+    /// Looks again as long as less fits than is wanted. By itself, WebRTC only does that after many seconds, and what the
+    /// first look finds is often far too little.
+    fn look_again(&mut self, now: Instant) {
+        if self.looks.is_none() && self.rtc.is_connected() {
+            self.looks = Some(Looks { begun: now, next: now + OFTEN, count: 0 });
+        }
+        if let Some(looks) = self.looks.as_mut().filter(|looks| now >= looks.next) {
+            looks.next = now + if now < looks.begun + BEGINNING { OFTEN } else { LATER };
+            looks.count += u32::from(self.room < self.wants);
+            self.look();
+        }
     }
 
     pub fn ask_for_whole(&mut self, lane: Lane) {
@@ -385,6 +436,7 @@ impl Line {
     }
 
     pub fn tick(&mut self, now: Instant) -> Result<()> {
+        self.look_again(now);
         self.rtc.handle_input(Input::Timeout(now))?;
         self.settle()
     }
@@ -427,7 +479,8 @@ impl Line {
                     Step::Arrived { lane, time: packet.header.timestamp, data: packet.payload.to_vec() }
                 }
                 Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
-                    Step::Room(estimate.as_u64().min(u64::from(u32::MAX)) as u32)
+                    self.room = estimate.as_u64().min(u64::from(u32::MAX)) as u32;
+                    Step::Room(self.room)
                 }
                 Event::AppSpecificFeedback(asked) => match Lane::of(asked.media_ssrc) {
                     Some(lane) => Step::Wanted(lane, Missing::read(&asked.payload).collect()),
