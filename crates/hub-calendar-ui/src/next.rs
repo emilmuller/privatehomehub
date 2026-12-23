@@ -9,7 +9,7 @@ use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{ActiveStyle, Avatar, Picture, StyledText, Tile, glance, region};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 
-use crate::{CALENDAR, TOPICS, layout, tint::Tint, words};
+use crate::{CALENDAR, TOPICS, layout, open_event, tint::Tint, words};
 
 /// What is on now or comes next. Things that take whole days only count if there is nothing else.
 pub fn next(occurrences: &[Occurrence], now: Timestamp) -> Option<&Occurrence> {
@@ -138,12 +138,13 @@ pub(crate) fn details(known: &Known, occurrence: Occurrence) -> Found {
     Found { color: color.unwrap_or_default(), icon, people, occurrence }
 }
 
-/// One thing that is on. A click on it goes to the calendar.
+/// One thing that is on. A click opens it.
 pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime, cx: &App) -> Tile {
     let style = cx.style();
     let c = &style.colors;
-    let go = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(CALENDAR.id, cx);
     let Found { occurrence, color, icon, people } = found;
+    let it = occurrence.clone();
+    let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| open_event(it.clone(), window, cx);
     let when = words::capital(&when(&occurrence, now.timestamp(), now.time_zone()));
     let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(px(22.));
     let faces: Vec<_> = people.iter().take(4).map(face).collect();

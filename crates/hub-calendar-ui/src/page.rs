@@ -32,6 +32,7 @@ use crate::{
     layout,
     motion::slide_in,
     next,
+    open::open_event_on,
     pull::Pull,
     quick::{Quick, QuickEvent},
     sky::Days,
@@ -138,8 +139,6 @@ pub struct CalendarPage {
 /// Something to show as soon as the page knows its calendars.
 enum Wanted {
     Occurrence(Box<Occurrence>),
-    /// The one of this event on this day.
-    Event(Uuid, Date),
     New,
 }
 
@@ -152,6 +151,11 @@ pub fn undoable(undo: Uuid, cx: &mut App) {
 pub fn show(occurrence: Occurrence, cx: &mut App) {
     let day = occurrence.when.start().date();
     show_wanted(day, Wanted::Occurrence(Box::new(occurrence)), cx);
+}
+
+/// Goes to a day in the calendar.
+pub fn show_day(day: Date, cx: &mut App) {
+    go_to_and(CALENDAR.id, move |window, cx| CalendarPage::of(window, cx).update(cx, |page, cx| page.go(day, cx)), cx);
 }
 
 fn show_wanted(day: Date, wanted: Wanted, cx: &mut App) {
@@ -178,7 +182,7 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
                 color: None,
                 title: event.details.title.into(),
                 note: event.repeats.unwrap_or(when).into(),
-                open: Rc::new(move |_, cx| show_wanted(day, Wanted::Event(id, day), cx)),
+                open: Rc::new(move |window, cx| open_event_on(id, day, window, cx)),
             }
         });
         hits.collect()
@@ -732,15 +736,6 @@ impl Render for CalendarPage {
                     cx.defer_in(window, move |this, window, cx| this.open(&wanted, window, cx));
                 }
                 Some(Wanted::New) => cx.defer_in(window, |this, window, cx| this.new_event_now(window, cx)),
-                Some(Wanted::Event(id, day)) => {
-                    let is_it =
-                        |other: &&Occurrence| other.event == Some(id) && layout::days(other, &self.zone).0 == day;
-                    match self.occurrences.iter().find(is_it).cloned() {
-                        Some(found) => cx.defer_in(window, move |this, window, cx| this.open(&found, window, cx)),
-                        // That day is still on its way.
-                        None => self.wanted = Some(Wanted::Event(id, day)),
-                    }
-                }
                 None => {}
             }
         }

@@ -6,7 +6,7 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Role, SharedString,
+    AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Point, Role, SharedString,
     Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, actions, canvas,
     div, point, px, size,
 };
@@ -94,6 +94,15 @@ fn open<A: Into<Asked>>(
     let mut origin = point(around.center().x - width / 2., around.center().y - up);
     let display = window.display(cx);
     if let Some(screen) = display.as_ref().map(|display| display.visible_bounds()) {
+        // Something small is next to what was clicked, and does not cover it.
+        let pointer = window.mouse_position();
+        if kind == WindowKind::Floating && Bounds::new(Point::default(), around.size).contains(&pointer) {
+            let (clicked, away) = (around.origin + pointer, px(24.));
+            origin = clicked + point(away, px(-60.));
+            if origin.x + width > screen.right() && clicked.x - away - width >= screen.left() {
+                origin.x = clicked.x - away - width;
+            }
+        }
         origin.x = origin.x.min(screen.right() - width).max(screen.left());
         origin.y = origin.y.min(screen.bottom() - height).max(screen.top());
     }

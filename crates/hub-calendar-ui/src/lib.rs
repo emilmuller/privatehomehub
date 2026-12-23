@@ -14,6 +14,7 @@ mod marks;
 mod month;
 mod motion;
 mod next;
+mod open;
 mod page;
 mod person;
 mod provided;
@@ -31,6 +32,7 @@ pub use element::element;
 use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_ui::Icon;
+pub use open::{open_event, open_event_on};
 pub use person::{Birthday, With, birthdays, next_with, set_birthday};
 
 /// The tables on the hub that decide what a calendar shows. A change in one of them is on the screen right away.

@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     editor::{Editor, reminder},
-    page::{CalendarPage, Known},
+    page::{CalendarPage, Known, show_day},
     quick::faces,
     tint::Tint,
     words,
@@ -23,6 +23,8 @@ pub struct Details {
     event: Loaded<Event>,
     known: Known,
     editable: bool,
+    /// The calendar is not what it was opened from.
+    elsewhere: bool,
     /// Asks which ones to delete.
     deleting: bool,
     busy: bool,
@@ -31,22 +33,45 @@ pub struct Details {
 
 impl Details {
     pub fn open(occurrence: Occurrence, editable: bool, known: Known, window: &mut Window, cx: &mut App) {
-        Self::show(occurrence, editable, false, known, window, cx);
+        Self::show(occurrence, editable, false, false, known, window, cx);
+    }
+
+    /// The same outside of the calendar, with the way there.
+    pub fn open_from_elsewhere(occurrence: Occurrence, known: Known, window: &mut Window, cx: &mut App) {
+        let editable = known.is_editable(&occurrence);
+        Self::show(occurrence, editable, false, true, known, window, cx);
     }
 
     /// Asks which ones of a repeating event should go.
     pub fn open_to_delete(occurrence: Occurrence, known: Known, window: &mut Window, cx: &mut App) {
-        Self::show(occurrence, true, true, known, window, cx);
+        Self::show(occurrence, true, true, false, known, window, cx);
     }
 
-    fn show(occurrence: Occurrence, editable: bool, deleting: bool, known: Known, window: &mut Window, cx: &mut App) {
+    fn show(
+        occurrence: Occurrence,
+        editable: bool,
+        deleting: bool,
+        elsewhere: bool,
+        known: Known,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let title = occurrence.title.clone();
         let make = move |cx: &mut Context<Self>| {
             if editable && let Some(id) = occurrence.event {
                 let session = Account::session(cx);
                 Loaded::fetch(cx, |this: &mut Self| &mut this.event, async move { session.event(id).await });
             }
-            Self { occurrence, event: Loaded::Loading, known, editable, deleting, busy: false, trouble: None }
+            Self {
+                occurrence,
+                event: Loaded::Loading,
+                known,
+                editable,
+                deleting,
+                elsewhere,
+                busy: false,
+                trouble: None,
+            }
         };
         open_beside(title, px(420.), |_, cx| cx.new(make), window, cx);
     }
@@ -187,6 +212,17 @@ impl Render for Details {
             .gap(px(14.))
             .children(icon)
             .children(facts)
+            .when(self.elsewhere && !self.deleting, |this| {
+                let day = self.occurrence.when.start().date();
+                this.child(div().flex().child(
+                    Button::new("in-calendar", "Show in the calendar").icon(Icon::Calendar).on_click(
+                        move |_, window, cx| {
+                            show_day(day, cx);
+                            close_dialog(window, cx);
+                        },
+                    ),
+                ))
+            })
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(buttons)
     }
