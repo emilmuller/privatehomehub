@@ -11,6 +11,7 @@ use std::{
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{About, Account, Nudge, follow, keep, nudge, nudge_all, online, set_badge, shown_in, take_back};
+use hub_calls_ui::Calls;
 use hub_chat_ui::Assistant;
 use hub_client::{
     Chats as Client, Error, Session,
@@ -44,6 +45,8 @@ const CATCH_UP: Duration = Duration::from_secs(3);
 
 pub struct Chats {
     client: Option<Client>,
+    /// Keeps calls going, and lets this device ring.
+    _calls: Option<Entity<Calls>>,
     view: View,
     writing: HashMap<Writing, Instant>,
     /// Where everybody is who shares it, by the id of the share.
@@ -95,7 +98,10 @@ impl Chats {
                 }
             };
             let mut news = cx.update(|cx| follow(cx, keep_up(session, client.clone())));
-            this.update(cx, |this, _| this.client = Some(client))?;
+            this.update(cx, |this, cx| {
+                this._calls = Calls::listen(client.clone(), cx);
+                this.client = Some(client);
+            })?;
             while let Some(news) = news.recv().await {
                 this.update(cx, |this, cx| this.hear(news, cx))?;
             }
@@ -104,6 +110,7 @@ impl Chats {
         .detach();
         Self {
             client: None,
+            _calls: None,
             view: View::default(),
             writing: HashMap::new(),
             positions: HashMap::new(),

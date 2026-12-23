@@ -403,7 +403,7 @@ impl Messages {
             is_selected: self.is_with_assistant && !self.is_narrow,
         };
         let line = entry
-            .draw("assistant".into(), ai_face(0, px(36.), busy == Some(true)), now, cx)
+            .draw("assistant".into(), ai_face(0, px(36.), busy == Some(true), cx), now, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.show_assistant(topic, window, cx)));
         Some(line.into_any_element())
     }
@@ -478,6 +478,17 @@ impl Messages {
         }
         if let Some(ai) = ai {
             toolbar = toolbar.right(div().pr(px(6.)).child(ai));
+        }
+        if hub_calls_ui::can_call(chat) {
+            toolbar = toolbar
+                .right(
+                    Button::icon_only("call", Icon::Named("call"), "Call")
+                        .on_click(move |_, _, cx| hub_calls_ui::call(id, false, cx)),
+                )
+                .right(
+                    Button::icon_only("video-call", Icon::Named("video-call"), "Video call")
+                        .on_click(move |_, _, cx| hub_calls_ui::call(id, true, cx)),
+                );
         }
         if self.only.is_none() {
             toolbar = toolbar.inner().right(

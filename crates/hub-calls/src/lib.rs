@@ -177,6 +177,11 @@ impl Caller {
         self.tell(Input::Call { chat, video });
     }
 
+    /// Lets a call that comes in be heard. Until then it is only shown, because this may be a bad moment.
+    pub fn ring(&self, call: Uuid) {
+        self.tell(Input::Ring { call });
+    }
+
     pub fn answer(&self, call: Uuid, video: bool) {
         self.tell(Input::Answer { call, video });
     }

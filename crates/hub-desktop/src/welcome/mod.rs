@@ -89,6 +89,8 @@ enum Step {
         hub: Hub,
         who: Option<Known>,
     },
+    /// The home exists and its owner is signed in. Only the assistant has no name yet.
+    Assistant(Account),
 }
 
 /// What went wrong, and at which field if it was one.
@@ -439,6 +441,7 @@ impl Welcome {
             },
             Step::SignIn { who: Some(_), .. } => &[Ask::Password],
             Step::SignIn { who: None, .. } => &[Ask::Username, Ask::Password],
+            Step::Assistant(_) => &[Ask::Assistant],
         }
     }
 
@@ -484,6 +487,10 @@ impl Welcome {
             Step::SignIn { hub, .. } => {
                 let hub = hub.clone();
                 self.submit_sign_in(hub, window, cx);
+            }
+            Step::Assistant(account) => {
+                let account = account.clone();
+                self.submit_assistant(account, window, cx);
             }
             Step::Looking | Step::Unreachable(_) | Step::Who => {}
         }
@@ -568,7 +575,28 @@ impl Welcome {
             let me = session.me().await?;
             Ok((session, me))
         };
-        self.wait_for(sign_up, window, cx, Self::arrive);
+        self.wait_for(sign_up, window, cx, move |this, (session, me), window, cx| {
+            if !claims {
+                return this.arrive((session, me), window, cx);
+            }
+            // Whoever closes the app now has a home already, and comes back to it.
+            remember::came_in(&session, &me, this.stays, cx).detach();
+            this.go_to(Step::Assistant(Account { session, me }), window, cx);
+            this.before.clear();
+        });
+    }
+
+    /// Without a name it stays the assistant.
+    fn submit_assistant(&mut self, account: Account, window: &mut Window, cx: &mut Context<Self>) {
+        if self.form.is_empty(Ask::Assistant, cx) {
+            return cx.emit(Going::Inside(account));
+        }
+        let Ok(name) = clean_name(&self.form.text(Ask::Assistant, cx)) else {
+            return self.complain(Ask::Assistant, "Something shorter is easier to call.", window, cx);
+        };
+        let session = account.session.clone();
+        let call = async move { session.name_assistant(&name).await };
+        self.wait_for(call, window, cx, move |_, (), _, cx| cx.emit(Going::Inside(account)));
     }
 
     fn submit_sign_in(&mut self, hub: Hub, window: &mut Window, cx: &mut Context<Self>) {

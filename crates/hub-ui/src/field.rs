@@ -5,6 +5,7 @@ use gpui_kit::{App, ElementId, Entity, Focusable, SharedString, Window, div, px}
 use crate::{
     ActiveStyle, Icon, StyledText,
     motion::{Late, Warm, blend},
+    smooth,
 };
 
 /// A text field with its label, and a hint or an error under it.
@@ -135,6 +136,19 @@ impl RenderOnce for Field {
                 })
             });
 
+        let words = match (self.error, self.hint) {
+            (Some(error), _) => Some(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .text_caption(&style)
+                    .text_color(c.critical)
+                    .child(Icon::Error.size(px(14.)).mt(px(1.)))
+                    .child(div().flex_1().min_w_0().child(error)),
+            ),
+            (None, hint) => hint.map(|hint| div().text_caption(&style).child(hint)),
+        };
+
         div()
             .flex()
             .flex_col()
@@ -146,19 +160,7 @@ impl RenderOnce for Field {
                 true => div().child(control).late("disabled", |this, t| this.opacity(1. - 0.55 * t)).into_any_element(),
                 false => control.into_any_element(),
             })
-            .map(|this| match (self.error, self.hint) {
-                (Some(error), _) => this.child(
-                    div()
-                        .flex()
-                        .gap(px(6.))
-                        .text_caption(&style)
-                        .text_color(c.critical)
-                        .child(Icon::Error.size(px(14.)).mt(px(1.)))
-                        .child(div().flex_1().min_w_0().child(error)),
-                ),
-                (None, Some(hint)) => this.child(div().text_caption(&style).child(hint)),
-                (None, None) => this,
-            })
+            .child(smooth(("field-words", self.state.entity_id())).in_gap(px(5.)).children(words))
     }
 }
 

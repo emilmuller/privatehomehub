@@ -91,7 +91,7 @@ pub enum Wish {
     Ai(bool),
 }
 
-/// A message for somebody who has no device in the chat, signed by the device that sends it.
+/// A message for one person rather than for their devices, signed by the device that sends it.
 #[derive(Serialize, Deserialize)]
 struct SignedCopy {
     certificate: Certificate,

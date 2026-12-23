@@ -69,10 +69,14 @@ fn wait(caller: &Caller, stage: impl Fn(Stage) -> bool) -> Option<Uuid> {
 }
 
 fn main() {
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
+    // Another address of this computer is as far away as one in another home, as far as the first guess goes.
+    let place =
+        std::env::args().nth(1).map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |place| place.parse().expect("an address"));
     let room = Room::default();
     let two = [0, 1].map(|_| {
         let id = Uuid::new_v4();
-        let places = Some(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]);
+        let places = Some(vec![place]);
         let setup = Setup { account: id, device: id, pretend: true, places, ..Setup::default() };
         let caller = Caller::start(setup, Chat(room.clone(), id)).expect("a thread");
         caller.drawn_at(Place::Camera, 1920, 1080);
@@ -104,7 +108,7 @@ fn main() {
         }
         if [1, 2, 3, 5, 10, 20].contains(&second) {
             let (calls, size) = (two[0].calls(), theirs.last().map(|(.., size)| *size));
-            let quality = calls.borrow().first().map(|call| call.quality);
+            let quality = calls.borrow().first().map(|call| (call.quality, call.trouble.clone()));
             println!("After {second} s: {} pictures a second, {size:?}, {quality:?}", theirs.len() - seen);
         }
         seen = theirs.len();

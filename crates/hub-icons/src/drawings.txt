@@ -1299,6 +1299,19 @@ call: phone-outgoing telephone
 video-call: camera-on
   *ink rect 3,6 15,18 2.5
   accent line 15,11 21,7~0.8 21,17~0.8 15,13
+screen-small: picture-in-picture
+  *ink rect 3,4 21,20 2.5
+  !accent rect 12,12 18.5,17.5 1.2
+screen-large: leave-picture-in-picture
+  *ink rect 3,4 21,20 2.5
+  accent line 8,14.5 8,9 13.5,9
+  accent line 8,9 16,15.5
+video-off: camera-off
+  ink rect 3,6 15,18 2.5
+  ink line 15,11 21,7~0.8 21,17~0.8 15,13
+  ^accent line 4,4 20,20
+hang-up: decline
+  *ink blob 2.5,14 2.5,11.5 6.5,8 12,8 17.5,8 21.5,11.5 21.5,14 21.5,15.5 20.8,16.5 19.5,16.3 18,16 16.8,15.6 16,15.2 15.2,14.8 15.4,13.5 15.2,12.3 13.2,11.8 10.8,11.8 8.8,12.3 8.6,13.5 8.8,14.8 8,15.2 7.2,15.6 6,16 4.5,16.3 3.2,16.5 2.5,15.5 2.5,14
 screen-share: cast
   *ink rect 3,4 21,17 2.5
   ink line 8,21 16,21

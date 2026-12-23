@@ -57,6 +57,7 @@ impl<P> Clone for Messenger<P> {
 struct Inner<P> {
     post: P,
     me: Address,
+    device: Uuid,
     /// Never locked while waiting for the hub.
     core: Mutex<Core>,
     view: watch::Sender<View>,
@@ -114,6 +115,7 @@ impl<P: Post> Messenger<P> {
         Ok(Self(Arc::new(Inner {
             post,
             me,
+            device,
             core: Mutex::new(core),
             view,
             writing: watch::Sender::default(),
@@ -131,6 +133,11 @@ impl<P: Post> Messenger<P> {
 
     pub fn me(&self) -> Address {
         self.0.me
+    }
+
+    /// This device, one of those of the person.
+    pub fn device(&self) -> Uuid {
+        self.0.device
     }
 
     /// The way to the hub this messenger uses.

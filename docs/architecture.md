@@ -26,6 +26,10 @@ flowchart LR
     mapui --> map
     messenger --> crypto
     call[hub-call] --> sound[hub-sound]
+    calls-ui[hub-calls-ui] --> calls[hub-calls]
+    calls --> call
+    calls --> audio[hub-audio]
+    calls --> video[hub-video]
     server[hub-server] --> web[hub-web]
     server --> tls
     server --> messages[hub-messages]
@@ -104,6 +108,10 @@ flowchart LR
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
 | `hub-sound` | Clean sound: takes out echo and noise, and makes everybody equally loud |
 | `hub-call` | Calls: carries voices and pictures over good and bad networks, sealed from end to end. No I/O. |
+| `hub-audio` | Microphones and speakers |
+| `hub-video` | Cameras and screens, and pictures compressed and opened by the graphics card |
+| `hub-calls` | The calls of this device: puts the four above together with the network, on threads of its own |
+| `hub-calls-ui` | The window of a call and the small one that rings |
 | `hub-messenger` | One device's part in chats: encryption, what it remembers, keeping up. Used by apps and by the AI of the home. |
 | `hub-chat-ai` | The AI as a member of chats: its own keys and device, when it listens, what it says |
 | `hub-position` | Where this device is, as its system knows it |
@@ -462,7 +470,13 @@ Two people talk directly from device to device, so what they say never makes a d
 - *Resending lost pieces of the voice.* Over a long way they arrive when it is too late and make NetEQ wait for the next ones too: 142 ms instead of 84. It now depends on how long the way is.
 - *Two noise filters in a row.* Windows and headsets have their own. Sound is asked for raw where the system allows it.
 
-**Not built yet**: camera, compressing pictures, screen sharing, signals and the window of a call. After that groups through the hub, then other homes. A connection between homes goes the same way as at home once both hubs can tell each other the addresses of the devices.
+**Ringing** goes through the chat. A signal is something that only matters for this moment: sealed with a key from the group, signed by the device, always equally large, and forgotten by the hub after a minute. Whoever calls while the other one does the same gets connected without either having to answer.
+
+**The windows** (`hub-calls-ui`) only draw what `hub-calls` says. A picture stays on the graphics card's own path: opened there, made as large as it is drawn, and shown as a texture, so a call costs the rest of the app nothing. A call that comes in while a game, a film or a presentation fills the screen does not ring. The chat says afterwards that somebody called.
+
+`HOMEHUB_PRETEND_CALLS=1` makes calls with made-up sound and pictures. No microphone and no camera is opened then. `cargo run --release -p hub-calls --example call_check` does the same without the app, in numbers.
+
+**Not built yet**: groups through the hub, then other homes. A connection between homes goes the same way as at home once both hubs can tell each other the addresses of the devices.
 
 ## Backups
 

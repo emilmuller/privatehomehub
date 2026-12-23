@@ -22,6 +22,11 @@ impl Online {
             .expect("a computer that can open windows can start two threads");
         Self(runtime)
     }
+
+    /// For parts that have threads of their own and speak to the hub from there.
+    pub fn handle(cx: &App) -> tokio::runtime::Handle {
+        cx.global::<Self>().0.handle().clone()
+    }
 }
 
 /// For what brings threads of its own and talks to the hub from there.

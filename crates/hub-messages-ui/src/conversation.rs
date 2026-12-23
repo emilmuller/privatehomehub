@@ -466,7 +466,7 @@ impl Conversation {
             let below = if said.note.is_some() { px(22.) } else { px(0.) };
             div().flex_none().w(FACE).flex().flex_col().justify_end().pb(below).when(said.closes, |this| {
                 this.child(match side {
-                    Side::Ai => ai_face(id, FACE, false),
+                    Side::Ai => ai_face(id, FACE, false, cx),
                     _ => Avatar::new(message.name.clone()).of(message.person).size(FACE).into_any_element(),
                 })
             })
@@ -737,7 +737,7 @@ impl Conversation {
             [] => String::new(),
         };
         let front = match writers {
-            [writer] if writer.is_ai => ai_face(0, FACE, true),
+            [writer] if writer.is_ai => ai_face(0, FACE, true, cx),
             writers => {
                 let writer = writers.iter().find(|writer| !writer.is_ai);
                 let name = writer.map(|writer| writer.name.clone()).unwrap_or_default();

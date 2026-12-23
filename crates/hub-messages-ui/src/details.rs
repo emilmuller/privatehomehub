@@ -59,7 +59,7 @@ pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement 
             .items_center()
             .gap(px(12.))
             .py(px(6.))
-            .child(member_face(index as u64, member, px(36.)))
+            .child(member_face(index as u64, member, px(36.), cx))
             .child(
                 div()
                     .flex_1()
