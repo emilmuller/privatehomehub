@@ -32,6 +32,19 @@ This installs what you have in this folder for your Windows user, or updates it.
 
 On Linux and on a Mac, build with `cargo build --release` and run `homehub-server start-by-itself on` from where you keep the programs.
 
+### Keep it on a small device
+
+The hub does not need a screen or a fast computer. Without the search for what photos show it takes about 450 MB of memory together with its database, and a 64-bit Raspberry Pi or a small PC is enough. Building on such a device takes long, so build for it elsewhere. On Ubuntu or Debian, for 64-bit ARM:
+
+```
+rustup target add aarch64-unknown-linux-gnu
+sudo apt install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+cargo build --release --target aarch64-unknown-linux-gnu --bin homehub-server --bin homehub-background
+```
+
+Copy both programs from `target/aarch64-unknown-linux-gnu/release` to one folder on the device and run `./homehub-server start-by-itself on` there, as a user that is not root. The hub then runs whenever the device is on. The link that makes a new hub yours is in `setup-link.txt`, in the folder of its data. To move a home that exists already, bring it back there from its backup with `homehub-server bring-back`.
+
 ## Try things out
 
 ```
