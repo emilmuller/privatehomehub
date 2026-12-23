@@ -18,13 +18,26 @@ const QUIT: u8 = b'q';
 /// The way for others to reach this one.
 pub struct Only(Option<LocalSocketListener>);
 
-/// `None` if the app runs already. It shows itself then, or the thing with this key.
-pub fn only(open: Option<&str>) -> Option<Only> {
+/// What an app wants that somebody opens.
+pub enum Ask<'a> {
+    Home,
+    /// The thing with this key.
+    Thing(&'a str),
+    /// Only to be there, without a window.
+    Nothing,
+}
+
+/// `None` if the app runs already. It does what was asked for then.
+pub fn only(ask: &Ask) -> Option<Only> {
     let listen = || -> io::Result<Option<LocalSocketListener>> {
         if let Ok(mut other) = Stream::connect(name()?) {
+            let key = match ask {
+                Ask::Home => "",
+                Ask::Thing(key) => key,
+                Ask::Nothing => return Ok(None),
+            };
             // Windows only lets the program that somebody just opened come to the front, unless that one allows it.
             hub_ui::let_others_come_to_front();
-            let key = open.unwrap_or_default();
             let mut asked = vec![SHOW, u8::try_from(key.len()).map_err(io::Error::other)?];
             asked.extend(key.as_bytes());
             other.write_all(&asked)?;

@@ -152,6 +152,13 @@ impl Session {
         self.post("/people", &NewPerson { name: name.into() }).await
     }
 
+    /// A piece of the map of the world. Whoever wants to see a street gets the whole city, so that nobody learns which
+    /// street it is.
+    pub async fn map_piece(&self, piece: hub_map::Piece) -> Result<bytes::Bytes, Error> {
+        let path = format!("/map/{}/{}/{}", piece.level, piece.x, piece.y);
+        Ok(self.send(Method::GET, &path, |request| request).await?.bytes().await?)
+    }
+
     /// Everybody can change their own name, and the name of those they look after.
     pub async fn rename_person(&self, person: Uuid, name: &str) -> Result<(), Error> {
         let new = NewPerson { name: name.into() };

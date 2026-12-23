@@ -68,6 +68,11 @@ pub struct Config {
     /// Ask this address for the weather instead of Yr. It has to answer in the same way.
     #[arg(long, env = "HOMEHUB_WEATHER_SERVICE", global = true, hide = true, value_name = "URL")]
     pub weather_service: Option<String>,
+
+    /// Address of a map of the world to use instead of the one of Protomaps. It has to be a PMTiles file with the same
+    /// layers, on a web server that can send parts of it.
+    #[arg(long, env = "HOMEHUB_MAP", global = true, hide = true, value_name = "URL")]
+    pub map: Option<String>,
 }
 
 impl Config {
@@ -94,6 +99,7 @@ impl Config {
             no_photo_search,
             allow_local_web,
             weather_service,
+            map,
         } = self;
         if database_url.is_some() {
             return Ok(None);
@@ -107,6 +113,7 @@ impl Config {
         arguments.extend(addresses.iter().map(|address| format!("--address={address}")));
         arguments.extend(apps_addresses.iter().map(|address| format!("--apps-address={address}")));
         arguments.extend(weather_service.iter().map(|address| format!("--weather-service={address}")));
+        arguments.extend(map.iter().map(|address| format!("--map={address}")));
         let switches =
             [("unlisted", unlisted), ("no-photo-search", no_photo_search), ("allow-local-web", allow_local_web)];
         arguments.extend(switches.iter().filter(|(_, on)| **on).map(|(name, _)| format!("--{name}")));

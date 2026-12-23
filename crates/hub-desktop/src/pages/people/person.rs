@@ -9,7 +9,7 @@ use hub_app::{Account, HomePeople, Loaded, Sign, Thing, failure, now_showing, on
 use hub_calendar_ui::{Birthday, With, birthdays, next_with, set_birthday};
 use hub_client::protocol::{InviteCreated, PersonSummary, Role};
 use hub_files_ui::{Shown, choose_picture, photos_of};
-use hub_messages_ui::{can_write_to, write_to};
+use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
 use hub_ui::{ActiveStyle, Avatar, Button, Changeable, Field, Icon, Notice, StyledText, Tone, Toolbar};
 use uuid::Uuid;
 
@@ -37,6 +37,8 @@ struct Person {
     birthdays: Loaded<Vec<Birthday>>,
     next: Entity<With>,
     photos: Entity<Shown>,
+    where_is: Entity<WhereIs>,
+    share: Entity<ShareWith>,
     /// The day they were born, while somebody writes it.
     born: Entity<InputState>,
     asks: bool,
@@ -70,6 +72,8 @@ impl Person {
             birthdays: Loaded::Loading,
             next: next_with(id, cx),
             photos: photos_of(id, cx),
+            where_is: cx.new(|cx| WhereIs::new(id, cx)),
+            share: cx.new(|cx| ShareWith::new(id, cx)),
             born,
             asks: false,
             invite: None,
@@ -196,7 +200,20 @@ impl Person {
                 .flex_col()
                 .child(div().heading(&style, px(34.)).truncate().child(name))
                 .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
-                .child(div().flex().flex_wrap().gap(px(8.)).pt(px(14.)).children(write).children(ask).children(invite)),
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .pt(px(14.))
+                        .children(
+                            write.map(|write| {
+                                div().flex().flex_wrap().gap(px(8.)).child(write).child(self.share.clone())
+                            }),
+                        )
+                        .children(ask)
+                        .children(invite),
+                ),
         )
     }
 
@@ -262,6 +279,7 @@ impl Render for Person {
                 .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
                 .when(self.asks, |this| this.child(self.birthday_field(cx)))
                 .children(self.invitation(&person.person.name, cx))
+                .child(self.where_is.clone())
                 .child(part("Coming up", div().mx(px(-12.)).child(self.next.clone()).into_any_element()))
                 .child(part("Photos", self.photos.clone().into_any_element()))
                 .into_any_element(),

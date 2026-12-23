@@ -1,7 +1,7 @@
 //! Chats of the family, and people who answer.
 //!
 //! Emma and Rose always have their app open. They read what they get, and write back when somebody writes only to
-//! them. Alice does not, so that a second app can be her.
+//! them. They also share where they are with the family. Alice does not, so that a second app can be her.
 
 use std::{collections::HashSet, net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
@@ -9,8 +9,9 @@ use anyhow::Context;
 use bytes::Bytes;
 use hub_client::{
     Chats, Hub, Prepared, Session, Source,
-    messenger::{Body, ChatKind, ChatView, Content, Text, View},
+    messenger::{Body, ChatKind, ChatView, Content, Position, Text, View},
 };
+use jiff::{SignedDuration, Timestamp};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -187,10 +188,18 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
 pub async fn stay(hub: SocketAddr, data: &Path) -> anyhow::Result<()> {
     let folder = tempdir(data)?;
     let hub = Hub::find(&format!("127.0.0.1:{}", hub.port())).await?;
-    for (name, words) in [("emma", EMMA), ("rose", ROSE)] {
+    for (name, words, way) in [("emma", EMMA, TO_THE_PALACE), ("rose", ROSE, AT_THE_CAFE)] {
         let session = hub.sign_in(name, PASSWORD).await?;
-        let phone = Phone::open(&session, &folder).await?;
-        tokio::spawn(async move { phone.answer(words).await });
+        let phone = Arc::new(Phone::open(&session, &folder).await?);
+        tokio::spawn({
+            let phone = phone.clone();
+            async move { phone.answer(words).await }
+        });
+        tokio::spawn(async move {
+            if let Err(error) = phone.walk(way).await {
+                tracing::warn!("{name} does not share a position: {error}");
+            }
+        });
     }
     Ok(())
 }
@@ -204,9 +213,70 @@ const ROSE: &[&str] = &[
     "I have some cake left, by the way 🍰",
 ];
 
+/// Up the main street of Oslo. Both are made up.
+const TO_THE_PALACE: &[(f64, f64)] =
+    &[(59.91105, 10.74905), (59.91193, 10.74530), (59.91290, 10.74150), (59.91395, 10.73720), (59.91560, 10.73100)];
+const AT_THE_CAFE: &[(f64, f64)] = &[(59.92935, 10.71420)];
+
 impl Phone {
-    async fn answer(self, words: &[&str]) {
-        let phone = Arc::new(self);
+    /// Shares where somebody is with the family, who goes up and down a way on foot.
+    async fn walk(&self, way: &[(f64, f64)]) -> anyhow::Result<()> {
+        const STEP: Duration = Duration::from_secs(4);
+        const PACE: f64 = 1.4;
+        const DEGREE: f64 = 111_320.;
+        let metres =
+            |a: (f64, f64), b: (f64, f64)| ((b.0 - a.0) * DEGREE, (b.1 - a.1) * DEGREE * a.0.to_radians().cos());
+        let length = |a, b| {
+            let (north, east) = metres(a, b);
+            north.hypot(east)
+        };
+        self.sees(|view| view.online && view.chats.iter().any(|chat| chat.title == "Family")).await?;
+        let view = self.chats.view().borrow().clone();
+        // What the phone shared before the test home was started again.
+        for (chat, message, sharing) in view.sharing(Timestamp::now()) {
+            if message.is_mine {
+                self.chats.stop_sharing_location(chat.id, sharing.id)?;
+            }
+        }
+        let family = view.chats.iter().find(|chat| chat.title == "Family").context("there is no chat of the family")?;
+        self.chats.share_location(family.id, Some(Timestamp::now() + SignedDuration::from_hours(8)), true)?;
+
+        let back: Vec<_> = way.iter().rev().skip(1).copied().collect();
+        let round: Vec<_> = way.iter().copied().chain(back).collect();
+        let whole: f64 = round.windows(2).map(|leg| length(leg[0], leg[1])).sum();
+        let mut gone = 0.;
+        loop {
+            let mut rest = gone;
+            let leg = round.windows(2).find(|leg| {
+                let is_here = rest <= length(leg[0], leg[1]);
+                if !is_here {
+                    rest -= length(leg[0], leg[1]);
+                }
+                is_here
+            });
+            let ((latitude, longitude), heading) = match leg {
+                Some(&[a, b]) => {
+                    let (share, (north, east)) = (rest / length(a, b), metres(a, b));
+                    let place = (a.0 + (b.0 - a.0) * share, a.1 + (b.1 - a.1) * share);
+                    (place, Some(east.atan2(north).to_degrees().rem_euclid(360.)))
+                }
+                _ => (round[0], None),
+            };
+            self.chats.be_at(Position {
+                latitude,
+                longitude,
+                accuracy: Some(9.),
+                heading,
+                speed: heading.map(|_| PACE),
+                at: Timestamp::now(),
+            });
+            tokio::time::sleep(STEP).await;
+            gone = if whole > 0. { (gone + PACE * STEP.as_secs_f64()) % whole } else { 0. };
+        }
+    }
+
+    async fn answer(&self, words: &[&str]) {
+        let phone = self;
         let mut words = words.iter().cycle();
         let mut view = phone.chats.view();
         let known = |view: &View| view.chats.iter().flat_map(|chat| chat.messages.iter()).map(|m| m.id).collect();

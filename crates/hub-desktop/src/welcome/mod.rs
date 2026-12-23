@@ -19,7 +19,8 @@ use crate::{
     remember::{self, Known, Person},
 };
 use form::{Ask, Form, Strength};
-use start::{Again, Start, find_out, new_here, sign_in, try_again};
+pub use start::{Again, Start, try_again};
+use start::{find_out, new_here, sign_in};
 
 /// Everything before somebody is signed in.
 pub struct Welcome {

@@ -10,6 +10,7 @@ use gpui_kit::{Context, ElementId, Entity, SharedString, Window, div, px, relati
 use hub_app::{Account, Hit, HomePeople, Loaded, Section, failure, online, show};
 use hub_calendar_ui::{Birthday, birthdays};
 use hub_client::protocol::{PersonSummary, clean_name};
+use hub_messages_ui::{follow_where_people_are, where_is};
 use hub_ui::{ActiveStyle, Button, Field, Icon, Notice, Portrait, StyledText, Tone, Toolbar, motion::Rise};
 use jiff::ZonedDateTime;
 
@@ -52,6 +53,7 @@ impl People {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
         Loaded::follow(cx, &["people", "calendars"], |this: &mut Self| &mut this.birthdays, birthdays);
+        follow_where_people_are(cx);
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Their name"));
         cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => this.add(window, cx),
@@ -90,18 +92,20 @@ impl People {
     }
 
     /// The few words under a face.
-    fn note(&self, person: &PersonSummary, cx: &Context<Self>) -> SharedString {
+    fn note(&self, person: &PersonSummary, cx: &mut Context<Self>) -> SharedString {
         let today = ZonedDateTime::now().date();
         let birthday = self.birthdays.ready().into_iter().flatten().find(|other| other.person == person.person.id);
         let days = birthday.map(|birthday| (birthday, (birthday.day - today).get_days()));
         match days {
             Some((birthday, 0)) => format!("{} today!", person::capital(&birthday.words)).into(),
             Some((birthday, 1)) => format!("{} tomorrow", person::capital(&birthday.words)).into(),
-            Some((birthday, days)) if days <= SOON => {
-                format!("{} in {days} days", person::capital(&birthday.words)).into()
-            }
             _ if person.person.id == cx.global::<Account>().me.person.id => "You".into(),
-            _ => " ".into(),
+            days => where_is(person.person.id, cx).unwrap_or_else(|| match days {
+                Some((birthday, days)) if days <= SOON => {
+                    format!("{} in {days} days", person::capital(&birthday.words)).into()
+                }
+                _ => " ".into(),
+            }),
         }
     }
 
@@ -149,12 +153,13 @@ impl Render for People {
                     let open = move |_: &_, _: &mut Window, cx: &mut gpui_kit::App| show(person::thing(id, cx), cx);
                     Portrait::new(ElementId::Uuid(id), name, call, open).of(id).note(self.note(person, cx))
                 });
+                let faces: Vec<_> = faces.collect();
                 let ask = cx.listener(|this, _, window, cx| {
                     this.asks = !this.asks;
                     this.name.update(cx, |name, cx| name.focus(window, cx));
                     cx.notify();
                 });
-                let faces = faces.chain([Portrait::empty("new", "Somebody else", ask)]).enumerate();
+                let faces = faces.into_iter().chain([Portrait::empty("new", "Somebody else", ask)]).enumerate();
                 let faces = faces.map(|(turn, face)| div().child(face).rise(("face", turn), turn));
                 div()
                     .relative()

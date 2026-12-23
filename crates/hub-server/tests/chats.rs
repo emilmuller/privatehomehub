@@ -11,8 +11,12 @@ use std::{
 use common::{TestHub, family, form};
 use hub_client::{
     Chats, Hub as FoundHub, Session,
-    messenger::{Body, ChatKind, ChatView, Content, Delivery, Event, MemberRole, Text, View, Wish},
-    protocol::{HubLink, ProblemCode, ai::*, chats::Contact},
+    messenger::{Body, ChatKind, ChatView, Content, Delivery, Event, MemberRole, Position, Sharing, Text, View, Wish},
+    protocol::{
+        Bytes, HubLink, ProblemCode,
+        ai::*,
+        chats::{Chat, Contact, NewPosition, SealedPosition},
+    },
 };
 use uuid::Uuid;
 
@@ -71,6 +75,39 @@ impl Person {
         })
         .await;
     }
+}
+
+impl Person {
+    /// Until this person sees that somebody is there.
+    async fn sees_at(&self, share: Uuid, latitude: f64) -> Position {
+        let mut positions = self.chats.positions();
+        let is_there = |all: &std::collections::HashMap<Uuid, Position>| {
+            all.get(&share).is_some_and(|position| position.latitude == latitude)
+        };
+        let found = tokio::time::timeout(Duration::from_secs(20), positions.wait_for(is_there)).await;
+        found.unwrap_or_else(|_| panic!("never saw anybody at {latitude}")).unwrap()[&share]
+    }
+
+    fn position(&self, share: Uuid) -> Option<Position> {
+        self.chats.positions().borrow().get(&share).copied()
+    }
+
+    async fn sees_share(&self, chat: Uuid, share: Uuid, look: impl Fn(&Sharing) -> bool) {
+        self.sees("the share", |view| shares(view.chat(chat)?).into_iter().find(|it| it.id == share && look(it))).await;
+    }
+}
+
+fn shares(chat: &ChatView) -> Vec<Sharing> {
+    let shares = chat.messages.iter().filter_map(|message| match &message.body {
+        Body::Location { sharing, .. } => Some(sharing.clone()),
+        _ => None,
+    });
+    shares.collect()
+}
+
+fn at(latitude: f64) -> Position {
+    let at = jiff::Timestamp::now();
+    Position { latitude, longitude: 10.75, accuracy: Some(12.), heading: None, speed: Some(1.4), at }
 }
 
 fn texts(chat: &ChatView) -> Vec<String> {
@@ -518,5 +555,120 @@ async fn files_are_only_for_the_chat() {
     emil.session.take_back_chat_file(chat, sent.id).await.unwrap();
     assert!(anna.session.chat_file(chat, &sent).await.is_err());
     drop((emil, anna));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sharing_where_somebody_is() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let leo = emil.add_person("Leo").await.unwrap();
+    let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
+    let emil = Person::open(&emil, folder.path()).await;
+    let anna = Person::open(&anna, folder.path()).await;
+    let leo = Person::open(&leo, folder.path()).await;
+    let tablet = another_device(&hub, "emil", "correct horse").await;
+    let tablet = Person::open(&tablet, folder.path()).await;
+    emil.knows(3).await;
+
+    let chat = emil.chats.start(ChatKind::Group, "Trip", "", &[anna.account, leo.account], true).unwrap();
+    emil.sees("the AI", |view| view.chat(chat)?.has_ai().then_some(())).await;
+    // Being somewhere is nobody's business before it is shared.
+    emil.chats.be_at(at(1.));
+    let in_an_hour = jiff::Timestamp::now() + Duration::from_secs(3600);
+    let share = emil.chats.share_location(chat, Some(in_an_hour), true).unwrap();
+    for person in [&emil, &anna, &leo, &tablet] {
+        person.sees_at(share, 1.).await;
+    }
+    emil.chats.be_at(at(2.));
+    let seen = anna.sees_at(share, 2.).await;
+    assert_eq!((seen.accuracy, seen.speed), (Some(12.), Some(1.4)));
+    let sharing = shares(anna.chats.view().borrow().chat(chat).unwrap()).remove(0);
+    assert_eq!((sharing.from, sharing.until, sharing.can_see), (emil.chats.me(), Some(in_an_hour), true));
+    // The AI is told on its own, and everybody can see that.
+    assert!(sharing.with_ai);
+    let mut seen_by = sharing.seen_by;
+    let mut people = vec![emil.account, anna.account, leo.account];
+    (seen_by.sort(), people.sort());
+    assert_eq!(seen_by, people);
+
+    // Nobody but Emil can change it.
+    assert!(anna.chats.stop_sharing_location(chat, share).is_err());
+    anna.chats.say(chat, Content::LocationEnds { share }).unwrap();
+    // The hub, or somebody who controls it, brings back an old position. It stays where it was.
+    let old: Vec<SealedPosition> = anna.session.get("/chats/positions").await.unwrap();
+    emil.chats.be_at(at(3.));
+    anna.sees_at(share, 3.).await;
+    let epoch = |chats: Vec<Chat>| chats.into_iter().find(|it| it.id == chat).unwrap().epoch;
+    let put = async |session: &Session, data: &Bytes| {
+        let epoch = epoch(session.get("/chats").await.unwrap());
+        let position = NewPosition { epoch, until: None, data: data.clone(), for_ai: None };
+        let path = format!("/chats/{chat}/positions/{share}");
+        session.send(reqwest::Method::PUT, &path, |request| request.json(&position)).await.map(drop)
+    };
+    put(&emil.session, &old[0].data).await.unwrap();
+    assert!(put(&anna.session, &old[0].data).await.is_err(), "only the device that shares can say where it is");
+    assert!(put(&tablet.session, &old[0].data).await.is_err(), "not even another device of the same person");
+    anna.chats.say(chat, "Still here?").unwrap();
+    leo.reads(chat, "Still here?").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(anna.position(share).unwrap().latitude, 3.);
+    assert!(!shares(emil.chats.view().borrow().chat(chat).unwrap())[0].stopped);
+
+    // Leo is taken out, and cannot open what comes next even if the hub gave it to him.
+    emil.chats.change(chat, Wish::Remove(leo.chats.me())).unwrap();
+    leo.sees("that it is over", |view| view.chat(chat)?.gone.then_some(())).await;
+    emil.chats.be_at(at(4.));
+    anna.sees_at(share, 4.).await;
+    assert!(leo.position(share).is_none(), "what he saw is gone as well");
+    let anyone_left = |sharing: &Sharing| !sharing.seen_by.contains(&leo.account);
+    anna.sees_share(chat, share, anyone_left).await;
+
+    // He comes back, and sees nothing until Emil lets him.
+    emil.chats.change(chat, Wish::Add(vec![leo.account])).unwrap();
+    emil.chats.say(chat, "Welcome back").unwrap();
+    leo.reads(chat, "Welcome back").await;
+    emil.chats.be_at(at(5.));
+    anna.sees_at(share, 5.).await;
+    assert!(leo.position(share).is_none());
+    emil.chats.share_location_with(chat, share, &[leo.account]).unwrap();
+    assert_eq!(leo.sees_at(share, 5.).await.latitude, 5.);
+
+    // Emil stops it on another device than the one that shares.
+    tablet.chats.stop_sharing_location(chat, share).unwrap();
+    for person in [&emil, &anna, &leo, &tablet] {
+        person.sees_share(chat, share, |sharing| sharing.stopped).await;
+        assert!(person.position(share).is_none());
+    }
+    emil.chats.be_at(at(6.));
+    // Another one ends by itself, and one that is made longer goes on.
+    let soon = || Some(jiff::Timestamp::now() + Duration::from_secs(3));
+    let short = emil.chats.share_location(chat, soon(), false).unwrap();
+    let longer = emil.chats.share_location(chat, soon(), true).unwrap();
+    anna.sees_at(short, 6.).await;
+    anna.sees_at(longer, 6.).await;
+    emil.chats.share_location_until(chat, longer, None).unwrap();
+    let mut positions = anna.chats.positions();
+    let ended = positions.wait_for(|all| !all.contains_key(&short));
+    tokio::time::timeout(Duration::from_secs(10), ended).await.unwrap().unwrap();
+    assert!(anna.position(share).is_none());
+    emil.chats.be_at(at(7.));
+    anna.sees_at(longer, 7.).await;
+    let left: Vec<SealedPosition> = anna.session.get("/chats/positions").await.unwrap();
+    assert_eq!(left.iter().map(|it| it.share).collect::<Vec<_>>(), [longer]);
+
+    // Nothing of it is written down on the hub.
+    let kept: i64 = {
+        let password = std::fs::read_to_string(hub.folder.path().join("secrets/database-messages")).unwrap();
+        let options =
+            common::ai_role(hub.folder.path()).username("hub_messages").password(&password).database("messages");
+        let tables = "select count(*) from information_schema.columns where column_name like '%position%'
+             and table_schema = 'public'";
+        sqlx::query_scalar(tables).fetch_one(&mut common::connect(&options).await).await.unwrap()
+    };
+    assert_eq!(kept, 0);
+    drop((emil, anna, leo, tablet));
     hub.running.stop().await.unwrap();
 }

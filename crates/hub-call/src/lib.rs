@@ -5,6 +5,7 @@
 //! - [`keys`] seals both on one device, to be opened on the others.
 //! - [`line`] is the way between two devices, or between a device and a hub that passes calls on.
 //! - [`budget`] splits what fits through between the voice and the pictures.
+//! - [`ring`] is how a call begins and ends.
 //! - [`talk`] is a call between two people, made of all of these.
 //! - [`pretend`] is a bad network that behaves the same every time, for tests and measurements.
 //!
@@ -17,6 +18,7 @@ pub mod line;
 mod opus;
 pub mod pieces;
 pub mod pretend;
+pub mod ring;
 pub mod talk;
 pub mod voice;
 
