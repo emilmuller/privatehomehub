@@ -14,14 +14,21 @@ impl Rise {
         Self { start: Instant::now(), duration: Duration::from_millis(milliseconds) }
     }
 
-    /// Where it is. Has the view drawn again as long as it moves. People who prefer less motion see the end at once.
+    /// Where it is. Has the view drawn again as long as it moves, so this is only for drawing.
     pub fn at(&self, window: &Window, cx: &App) -> f32 {
-        let share = self.start.elapsed().as_secs_f32() / self.duration.as_secs_f32();
-        if share >= 1.0 || cx.reduce_motion() {
+        if !self.is_over(cx) {
+            window.request_animation_frame();
+        }
+        self.share(cx)
+    }
+
+    /// Where it is, at any time. People who prefer less motion see the end at once.
+    fn share(&self, cx: &App) -> f32 {
+        if self.is_over(cx) {
             return 1.0;
         }
-        window.request_animation_frame();
-        1.0 - (1.0 - share).powi(4)
+        let share = self.start.elapsed().as_secs_f32() / self.duration.as_secs_f32();
+        1.0 - (1.0 - share.min(1.0)).powi(4)
     }
 
     pub fn is_over(&self, cx: &App) -> bool {
@@ -46,9 +53,10 @@ impl Glide {
         self.to
     }
 
-    pub fn send(&mut self, to: f32, milliseconds: u64, window: &Window, cx: &App) {
+    pub fn send(&mut self, to: f32, milliseconds: u64, cx: &App) {
         if self.to != to {
-            *self = Self { from: self.at(window, cx), to, rise: Rise::now(milliseconds) };
+            let from = mix(self.from, self.to, self.rise.share(cx));
+            *self = Self { from, to, rise: Rise::now(milliseconds) };
         }
     }
 
@@ -67,7 +75,7 @@ pub fn spring(id: impl Into<ElementId>, target: f32, window: &mut Window, cx: &m
     let glide = window.use_keyed_state((id.into(), "spring"), cx, |_, _| Glide::still(target));
     let mut now = *glide.read(cx);
     if now.target() != target {
-        now.send(target, 240, window, cx);
+        now.send(target, 240, cx);
         // Changing it with `update` would draw the view once more for nothing.
         glide.update(cx, |glide, _| *glide = now);
     }

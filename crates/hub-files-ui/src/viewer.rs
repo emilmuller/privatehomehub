@@ -330,13 +330,13 @@ impl Viewer {
         ))
     }
 
-    fn turn_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn turn_to(&mut self, index: usize, cx: &mut Context<Self>) {
         if index == self.index || index >= self.photos.len() || self.closing.is_some() {
             return;
         }
         let side = if index > self.index { 1. } else { -1. };
         self.turning = Some((Rise::now(280), self.index, side));
-        self.along.send(index as f32, 320, window, cx);
+        self.along.send(index as f32, 320, cx);
         self.index = index;
         self.zoom = Glide::still(1.);
         self.moved = Point::default();
@@ -497,30 +497,30 @@ impl Viewer {
             "escape" if writing => window.focus(&self.focus, cx),
             "escape" => self.close(cx),
             _ if writing => return,
-            "left" => self.turn_to(self.index.wrapping_sub(1), window, cx),
+            "left" => self.turn_to(self.index.wrapping_sub(1), cx),
             "space" if self.photos[self.index].video => self.play(cx),
-            "right" | "space" => self.turn_to(self.index + 1, window, cx),
-            "home" => self.turn_to(0, window, cx),
-            "end" => self.turn_to(self.photos.len() - 1, window, cx),
+            "right" | "space" => self.turn_to(self.index + 1, cx),
+            "home" => self.turn_to(0, cx),
+            "end" => self.turn_to(self.photos.len() - 1, cx),
             "delete" => self.trash(cx),
-            "i" => self.toggle_sheet(window, cx),
+            "i" => self.toggle_sheet(cx),
             "l" => self.love(cx),
-            "+" | "=" => self.zoom_by(1.5, None, window, cx),
-            "-" => self.zoom_by(1. / 1.5, None, window, cx),
+            "+" | "=" => self.zoom_by(1.5, None, cx),
+            "-" => self.zoom_by(1. / 1.5, None, cx),
             _ => return,
         }
         cx.stop_propagation();
         cx.notify();
     }
 
-    fn toggle_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_sheet(&mut self, cx: &mut Context<Self>) {
         let to = 1. - self.sheet.target();
-        self.sheet.send(to, 260, window, cx);
+        self.sheet.send(to, 260, cx);
         cx.notify();
     }
 
     /// Zooms so that what is under the pointer stays there. `at` counts from the middle of the photo's room.
-    fn zoom_by(&mut self, by: f32, at: Option<Point<Pixels>>, window: &mut Window, cx: &mut Context<Self>) {
+    fn zoom_by(&mut self, by: f32, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
         let before = self.zoom.target();
         let after = (before * by).clamp(1., NEAREST);
         let at = at.unwrap_or_default();
@@ -529,7 +529,7 @@ impl Viewer {
         } else {
             point(at.x - (at.x - self.moved.x) * (after / before), at.y - (at.y - self.moved.y) * (after / before))
         };
-        self.zoom.send(after, 160, window, cx);
+        self.zoom.send(after, 160, cx);
         cx.notify();
     }
 
@@ -629,8 +629,8 @@ impl Viewer {
             .child(heart)
             .child(Self::glass_button("save", Icon::Download, "Save a copy", cx, |this, _, cx| this.save(cx)))
             .child(Self::glass_button("trash", Icon::Delete, "Move to the trash", cx, |this, _, cx| this.trash(cx)))
-            .child(Self::glass_button("info", Icon::Info, "About this photo", cx, |this, window, cx| {
-                this.toggle_sheet(window, cx);
+            .child(Self::glass_button("info", Icon::Info, "About this photo", cx, |this, _, cx| {
+                this.toggle_sheet(cx);
             }))
     }
 
@@ -660,9 +660,9 @@ impl Viewer {
                 .cursor_pointer()
                 .opacity(mix(0.55, 1., near) * edge)
                 .hover(|this| this.opacity(1.))
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.turn_to(n, window, cx);
+                    this.turn_to(n, cx);
                 }))
                 .child(photo(&self.photos[n], false, px(10. + near * 3.), 1., &self.pictures, window, cx))
         }))
@@ -1075,13 +1075,12 @@ impl Render for Viewer {
                             .id("photo")
                             .absolute()
                             .inset_0()
-                            .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
+                            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
                                 let delta = event.delta.pixel_delta(px(20.)).y.as_f32();
                                 if delta != 0. {
                                     this.zoom_by(
                                         (delta / 160.).clamp(-0.4, 0.4).exp(),
                                         Some(event.position - center),
-                                        window,
                                         cx,
                                     );
                                 }
@@ -1092,7 +1091,7 @@ impl Render for Viewer {
                                     window.focus(&this.focus, cx);
                                     if event.click_count == 2 {
                                         let by = if this.zoom.target() > 1. { 1. / NEAREST } else { 2.5 };
-                                        this.zoom_by(by, Some(event.position - center), window, cx);
+                                        this.zoom_by(by, Some(event.position - center), cx);
                                     } else if this.zoom.target() > 1. {
                                         this.grabbed = Some(event.position - this.moved);
                                         cx.notify();
