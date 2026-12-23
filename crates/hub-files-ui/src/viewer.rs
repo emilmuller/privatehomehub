@@ -29,6 +29,7 @@ use crate::{
     photos::out_of_the_trash,
     pick,
     pictures::{Pictures, open_file},
+    portrait::choose_picture,
     tile,
 };
 
@@ -840,6 +841,14 @@ impl Viewer {
                     });
                 },
             );
+            let photo = self.photos[self.index].clone();
+            let as_mine = (!photo.video).then(|| {
+                let me = me.clone();
+                Button::new("as-mine", "Use as my picture")
+                    .icon(Icon::Smile)
+                    .kind(Kind::Subtle)
+                    .on_click(move |_, window, cx| choose_picture(me.clone(), Some(photo.clone()), window, cx))
+            });
             let this = cx.entity().downgrade();
             let add_album = pick::album(
                 "into",
@@ -887,7 +896,7 @@ impl Viewer {
                                 .gap(px(8.))
                                 .children(details.tags.iter().map(|tag| self.tag(tag, cx))),
                         )
-                        .child(div().mt(px(6.)).ml(px(-10.)).flex().child(add_person)),
+                        .child(div().mt(px(6.)).ml(px(-10.)).flex().flex_wrap().child(add_person).children(as_mine)),
                 )
                 .child(
                     div()
@@ -983,6 +992,7 @@ impl Viewer {
         let style = style_on_photo(cx);
         let c = &style.colors;
         let id = tag.id;
+        let at_home = tag.tag.home.is_none().then_some(tag.tag.person);
         div()
             .id(id)
             .group("tag")
@@ -996,7 +1006,7 @@ impl Viewer {
             .bg(c.control)
             .border_1()
             .border_color(c.control_border)
-            .child(Avatar::new(tag.tag.name.clone()).size(px(26.)))
+            .child(Avatar::new(tag.tag.name.clone()).of(at_home).size(px(26.)))
             .child(div().text_body(&style).child(match tag.confirmed {
                 true => tag.tag.name.clone(),
                 false => format!("{}?", tag.tag.name),
@@ -1048,7 +1058,7 @@ impl Viewer {
             .flex()
             .gap(px(12.))
             .pb(px(16.))
-            .child(Avatar::new(comment.author.name.clone()).size(px(32.)))
+            .child(Avatar::new(comment.author.name.clone()).of(comment.author.id).size(px(32.)))
             .child(
                 div()
                     .flex_1()

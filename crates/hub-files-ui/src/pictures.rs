@@ -169,7 +169,7 @@ impl Pictures {
 }
 
 /// The graphics card wants blue first.
-fn for_screen(mut pixels: RgbaImage) -> Arc<RenderImage> {
+pub fn for_screen(mut pixels: RgbaImage) -> Arc<RenderImage> {
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
     }

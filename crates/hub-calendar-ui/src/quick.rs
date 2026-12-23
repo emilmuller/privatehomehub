@@ -4,7 +4,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Window, deferred, div, px};
 use hub_app::{Account, failure, online};
-use hub_client::protocol::calendar::*;
+use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, progress_ring, region};
 use jiff::{ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
@@ -310,6 +310,7 @@ impl Render for Quick {
 }
 
 /// People as small circles.
-pub fn faces(names: impl IntoIterator<Item = String>) -> impl IntoElement {
-    div().flex().gap(px(4.)).children(names.into_iter().map(|name| Avatar::new(name).size(px(24.))).collect::<Vec<_>>())
+pub fn faces(people: &[Person]) -> impl IntoElement {
+    let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(px(24.));
+    div().flex().gap(px(4.)).children(people.iter().map(face).collect::<Vec<_>>())
 }

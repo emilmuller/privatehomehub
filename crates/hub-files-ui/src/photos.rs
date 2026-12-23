@@ -1028,7 +1028,7 @@ impl Photos {
                     Some((of, None)) => {
                         div().relative().size(ring).child(photo(of, false, ring / 2., 1., &self.pictures, window, cx))
                     }
-                    None => div().child(Avatar::new(person.person.name.clone()).size(ring)),
+                    None => div().child(Avatar::new(person.person.name.clone()).of(id).size(ring)),
                 };
                 let count = self.known(id).map_or(0, |known| known.count);
                 div()

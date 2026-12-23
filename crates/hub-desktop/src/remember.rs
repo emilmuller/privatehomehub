@@ -6,14 +6,19 @@
 use std::{fs, io, path::PathBuf};
 
 use gpui_kit::{App, Task};
+use hub_app::forget_face;
 use hub_client::{Hub, KnownHub, SavedSession, Session, protocol::Me};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 /// Somebody who signed in on this computer before.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Person {
     pub hub: KnownHub,
     pub username: String,
+    /// Missing for those who came in before the app wrote it down.
+    #[serde(default)]
+    pub id: Option<Uuid>,
     pub name: String,
     /// Whether they want to get in without their password here.
     pub stays: bool,
@@ -80,8 +85,13 @@ pub fn everybody(cx: &App) -> Task<Vec<Known>> {
 
 /// Remembers who came in. Next time they need their password, unless they stay.
 pub fn came_in(session: &Session, me: &Me, stays: bool, cx: &App) -> Task<()> {
-    let person =
-        Person { hub: session.hub().known(), username: me.username.clone(), name: me.person.name.clone(), stays };
+    let person = Person {
+        hub: session.hub().known(),
+        username: me.username.clone(),
+        id: Some(me.person.id),
+        name: me.person.name.clone(),
+        stays,
+    };
     let mut people = people();
     people.retain(|other| !other.is(session.hub(), &me.username));
     people.insert(0, person.clone());
@@ -115,7 +125,10 @@ pub fn lock(session: &Session, cx: &App) -> Task<()> {
 }
 
 /// Removes every trace of somebody from this computer.
-pub fn forget(person: &Person, cx: &App) -> Task<()> {
+pub fn forget(person: &Person, cx: &mut App) -> Task<()> {
+    if let Some(id) = person.id {
+        forget_face(person.hub.key, id, cx);
+    }
     let mut people = people();
     people.retain(|other| !other.is_same(person));
     write(&people);

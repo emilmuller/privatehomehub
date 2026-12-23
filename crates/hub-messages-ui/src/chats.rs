@@ -13,7 +13,9 @@ use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{Account, Nudge, follow, keep, nudge, online, set_badge, shown_in, take_back};
 use hub_client::{
     Chats as Client, Error, Session,
-    messenger::{Address, Body, ChatKind, ChatView, Content, Error as ChatError, MemberRole, Message, View, Wish},
+    messenger::{
+        Address, Body, ChatKind, ChatView, Content, Error as ChatError, MemberRole, MemberView, Message, View, Wish,
+    },
     protocol::chats::Writing,
 };
 use hub_ui::Icon;
@@ -176,7 +178,12 @@ impl Chats {
         let accounts = self.writing.iter().filter(|(writing, until)| writing.chat == chat.id && **until > now);
         let accounts: Vec<Uuid> = accounts.map(|(writing, _)| writing.account).collect();
         let members = chat.members.iter().filter(|member| !member.is_me && accounts.contains(&member.address.account));
-        members.map(|member| Writer { name: member.name.clone(), is_ai: member.role == MemberRole::Ai }).collect()
+        let writer = |member: &MemberView| Writer {
+            person: member.person,
+            name: member.name.clone(),
+            is_ai: member.role == MemberRole::Ai,
+        };
+        members.map(writer).collect()
     }
 
     pub fn safety_number(&self, account: Uuid) -> Option<String> {

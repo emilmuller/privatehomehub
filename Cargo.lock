@@ -5740,6 +5740,7 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-media",
  "hub-ui",
  "image",
  "jiff 1.1.1",

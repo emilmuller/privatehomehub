@@ -16,6 +16,7 @@ use gpui_kit::{
     Pixels, Point, Role, SharedString, SpringAnimation, StyleRefinement, TextRun, Toggled, Window, WindowId, anchored,
     deferred, div, px, transparent_black,
 };
+use uuid::Uuid;
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -58,7 +59,7 @@ pub struct Picked {
     text: SharedString,
     color: Option<Hsla>,
     icon: Option<Icon>,
-    person: bool,
+    avatar: Option<Avatar>,
     note: Option<SharedString>,
     divided: bool,
     keys: Option<SharedString>,
@@ -66,7 +67,7 @@ pub struct Picked {
 
 impl<T: Into<SharedString>> From<T> for Picked {
     fn from(text: T) -> Self {
-        Self { text: text.into(), color: None, icon: None, person: false, note: None, divided: false, keys: None }
+        Self { text: text.into(), color: None, icon: None, avatar: None, note: None, divided: false, keys: None }
     }
 }
 
@@ -82,9 +83,9 @@ impl Picked {
         self
     }
 
-    /// With the portrait of the person whose name it is.
-    pub fn person(mut self) -> Self {
-        self.person = true;
+    /// With the picture of the person whose name it is.
+    pub fn person(mut self, person: impl Into<Option<Uuid>>) -> Self {
+        self.avatar = Some(Avatar::new(self.text.clone()).of(person).size(px(26.)));
         self
     }
 
@@ -366,7 +367,7 @@ fn menu_row(
         })
         .children(option.color.map(dot))
         .children(option.icon.map(|icon| icon.size(px(16.)).text_color(c.text_secondary)))
-        .when(option.person, |this| this.child(Avatar::new(option.text.clone()).size(px(26.))))
+        .children(option.avatar.clone())
         .child(
             div()
                 .flex()

@@ -37,6 +37,7 @@ pub struct Said {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Writer {
+    pub person: Option<Uuid>,
     pub name: String,
     pub is_ai: bool,
 }
@@ -267,6 +268,7 @@ mod tests {
             number: Some(number),
             at: format!("2026-12-{at}[Europe/Oslo]").parse::<ZonedDateTime>().unwrap().timestamp(),
             from: address(from),
+            person: None,
             name: ["Bob Berg", "Alice Berg"][from as usize].into(),
             is_mine: from == 0,
             is_ai: false,
@@ -344,7 +346,7 @@ mod tests {
             message(6, 1, "22T08:21", text("Hi")),
             message(7, 1, "22T08:22", text("all")),
         ]);
-        let writers = vec![Writer { name: "Alice".into(), is_ai: false }];
+        let writers = vec![Writer { person: None, name: "Alice".into(), is_ai: false }];
         assert_eq!(
             in_words(&rows(&chat, writers, Some(6), &now)),
             [

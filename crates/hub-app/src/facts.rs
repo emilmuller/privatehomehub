@@ -4,8 +4,9 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Global};
-use hub_client::protocol::{Location, Me, Outside};
+use hub_client::protocol::{Location, Me, Outside, Person, PersonSummary};
 use hub_ui::{Place, Weather, set_place, set_weather};
+use uuid::Uuid;
 
 use crate::{Account, Loaded};
 
@@ -35,6 +36,7 @@ pub(crate) struct Facts {
     me: Loaded<Me>,
     location: Loaded<Option<Location>>,
     outside: Loaded<Outside>,
+    people: Loaded<Vec<PersonSummary>>,
 }
 
 /// The hub asks the weather service less often than this, and answers from memory in between.
@@ -57,6 +59,30 @@ fn as_painted(weather: hub_client::protocol::Weather) -> Weather {
     Weather { temperature, clouds, rain, snow, fog, thunder, snow_on_ground }
 }
 
+/// Everybody the hub knows at home.
+#[derive(Default)]
+pub struct HomePeople(Vec<Person>);
+
+impl Global for HomePeople {}
+
+impl HomePeople {
+    /// Whoever goes by this name at home, for what the AI writes about the family. Nobody when it can be several.
+    ///
+    /// Everything else knows people by their id, because somebody in another home may have the same name.
+    pub fn called(name: &str, cx: &App) -> Option<Uuid> {
+        only(&cx.global::<Self>().0, name)
+    }
+}
+
+fn only(people: &[Person], name: &str) -> Option<Uuid> {
+    let name = name.trim().to_lowercase();
+    let one = |is_it: &dyn Fn(&str) -> bool| {
+        let mut found = people.iter().filter(|person| is_it(&person.name.to_lowercase()));
+        found.next().filter(|_| found.next().is_none()).map(|person| person.id)
+    };
+    one(&|known| known == name).or_else(|| one(&|known| known.split_whitespace().next() == Some(&name)))
+}
+
 /// Lasts as long as somebody is signed in.
 #[derive(Default)]
 pub(crate) struct TheFacts {
@@ -70,6 +96,12 @@ impl TheFacts {
         let facts = cx.new(|cx: &mut Context<Facts>| {
             const ME: &[&str] = &["accounts", "entities", "people"];
             Loaded::follow(cx, ME, |this: &mut Facts| &mut this.me, |session| async move { session.me().await });
+            Loaded::follow(
+                cx,
+                ME,
+                |this: &mut Facts| &mut this.people,
+                |session| async move { session.people().await },
+            );
             Loaded::follow(
                 cx,
                 &["places"],
@@ -100,10 +132,17 @@ impl TheFacts {
                 }
             })
             .detach();
-            Facts { me: Loaded::Loading, location: Loaded::Loading, outside: Loaded::Loading }
+            Facts { me: Loaded::Loading, location: Loaded::Loading, outside: Loaded::Loading, people: Loaded::Loading }
         });
         cx.observe(&facts, |facts, cx| {
-            let Facts { me, location, outside } = facts.read(cx);
+            if let Some(people) = facts.read(cx).people.ready() {
+                let people: Vec<Person> = people.iter().map(|person| person.person.clone()).collect();
+                if people != cx.global::<HomePeople>().0 {
+                    cx.set_global(HomePeople(people));
+                    cx.refresh_windows();
+                }
+            }
+            let Facts { me, location, outside, .. } = facts.read(cx);
             let (me, location, outside) = (me.ready().cloned(), location.ready().cloned(), outside.ready().cloned());
             if let Some(outside) = outside.filter(|outside| outside != cx.global::<HomeWeather>().get()) {
                 set_weather(outside.weather.map(as_painted), cx);
@@ -136,5 +175,20 @@ impl TheFacts {
         cx.set_global(Self::default());
         cx.set_global(HomeLocation::Unknown);
         cx.set_global(HomeWeather::default());
+        cx.set_global(HomePeople::default());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_only_count_when_they_can_be_one_person() {
+        let person = |id, name: &str| Person { id: Uuid::from_u128(id), name: name.into() };
+        let home = [person(1, "Bob Berg"), person(2, "Alice Berg"), person(3, "Alice Dahl"), person(4, "Leo")];
+        let called = |name| only(&home, name).map(|id| id.as_u128());
+        assert_eq!([called("bob"), called("Alice Dahl"), called("Leo")], [Some(1), Some(3), Some(4)]);
+        assert_eq!([called("Alice"), called("Berg"), called("")], [None, None, None]);
     }
 }
