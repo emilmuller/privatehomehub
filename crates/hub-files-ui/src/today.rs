@@ -1,75 +1,110 @@
-//! The photo on Home, another one every day.
+//! The photo on Home, as everybody chose it for themselves.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use gpui_kit::{App, Context, Entity, RenderImage, SharedString, Task};
-use hub_app::{Loaded, show};
-use hub_client::protocol::{PreviewSize, WallPhoto};
-use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
+use gpui_kit::prelude::*;
+use gpui_kit::{Anchor, App, Context, Entity, Point, RenderImage, SharedString, Task, Window, px};
+use hub_app::{Account, Loaded, can_undo, failure, online, show};
+use hub_client::protocol::{Album, HomeChanges, HomeChoice, HomePhoto, HomePhotos, HomeReason, HomeShows, PreviewSize};
+use hub_ui::{Button, Choice, Icon, Picked, menu, open_menu};
+use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 
 use crate::{pictures::Pictures, viewer::Viewer};
 
-/// Fills Home with a photo: one from around this day in an earlier year, or else one that goes well behind words.
+/// Fills Home with one photo at a time, of those that the hub finds best for whoever is signed in.
 pub struct PhotoOfTheDay {
-    wall: Loaded<Vec<WallPhoto>>,
+    home: Loaded<HomePhotos>,
+    albums: Loaded<Vec<Album>>,
     pictures: Entity<Pictures>,
-    chosen: Option<Chosen>,
-    /// How often somebody asked for another one.
-    turn: usize,
-    /// What it was chosen for, to choose again tomorrow.
+    chosen: Option<HomePhoto>,
+    /// What it was chosen for. It stays until that is another one.
+    turn: Option<(HomeChoice, i64)>,
+    /// How far down the list it is.
+    at: usize,
+    /// When Home opened.
+    opened: Timestamp,
     day: Date,
-    _midnight: Task<()>,
+    _hours: Task<()>,
 }
 
-struct Chosen {
-    photo: WallPhoto,
-    words: SharedString,
-}
-
-/// Among how many of the best ones it changes.
-const BEST: usize = 40;
+const MIX: &str = "The best of our photos";
+const CHANGES: [(HomeChanges, &str); 3] = [
+    (HomeChanges::Daily, "A new one every day"),
+    (HomeChanges::Hourly, "A new one every hour"),
+    (HomeChanges::EveryTime, "A new one whenever Home opens"),
+];
 
 impl PhotoOfTheDay {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Loaded::follow(cx, &["files"], |this: &mut Self| &mut this.wall, async |session| session.wall().await);
+        Loaded::follow(
+            cx,
+            &["home_photos", "files"],
+            |this: &mut Self| &mut this.home,
+            async |session| session.home_photos().await,
+        );
+        Loaded::follow(cx, &["files"], |this: &mut Self| &mut this.albums, async |session| session.albums().await);
         let pictures = Pictures::of(cx);
         cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
         // Whenever the list arrives. Choosing the same one again changes nothing.
         cx.observe_self(|this, cx| this.choose(cx)).detach();
-        let midnight = cx.spawn(async move |this, cx| {
+        let hours = cx.spawn(async move |this, cx| {
             loop {
-                let now = ZonedDateTime::now();
-                let next = now.start_of_day().and_then(|day| day.checked_add(1.day())).map(|day| day.timestamp());
-                let wait = next.map_or(3600, |next| next.as_second() - now.timestamp().as_second() + 1);
-                cx.background_executor().timer(std::time::Duration::from_secs(wait.max(1) as u64)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                let past = ZonedDateTime::now().minute() as u64 * 60 + ZonedDateTime::now().second() as u64;
+                cx.background_executor().timer(Duration::from_secs(3601_u64.saturating_sub(past).max(1))).await;
+                if this.update(cx, Self::an_hour_later).is_err() {
                     break;
                 }
             }
         });
-        Self { wall: Loaded::Loading, pictures, chosen: None, turn: 0, day: Date::default(), _midnight: midnight }
+        Self {
+            home: Loaded::Loading,
+            albums: Loaded::Loading,
+            pictures,
+            chosen: None,
+            turn: None,
+            at: 0,
+            opened: Timestamp::now(),
+            day: ZonedDateTime::now().date(),
+            _hours: hours,
+        }
+    }
+
+    fn an_hour_later(&mut self, cx: &mut Context<Self>) {
+        let today = ZonedDateTime::now().date();
+        if std::mem::replace(&mut self.day, today) != today {
+            // Another day has other memories.
+            let session = Account::session(cx);
+            Loaded::fetch(cx, |this: &mut Self| &mut this.home, async move { session.home_photos().await });
+        }
+        cx.notify();
     }
 
     fn choose(&mut self, cx: &mut Context<Self>) {
-        let Some(wall) = self.wall.ready() else { return };
-        let today = ZonedDateTime::now().date();
-        // As long as it is there, it stays for the day, whatever else arrives.
-        let stays = self.day == today
-            && self.chosen.as_ref().is_some_and(|chosen| wall.iter().any(|photo| photo.id == chosen.photo.id));
-        if stays {
+        let Some(home) = self.home.ready() else { return };
+        let now = ZonedDateTime::now();
+        let hour = now.timestamp().as_second().div_euclid(3600);
+        let (turn, first) = match home.choice.changes {
+            HomeChanges::Daily => (i64::from(now.date().year()) * 400 + i64::from(now.date().day_of_year()), 0),
+            HomeChanges::Hourly => (hour, now.hour() as usize),
+            HomeChanges::EveryTime => (0, self.opened.as_second() as usize),
+        };
+        let turn = Some((home.choice, turn));
+        if self.turn != turn {
+            (self.turn, self.at) = (turn, first);
+        } else if self.chosen.as_ref().is_some_and(|is| home.photos.iter().any(|photo| photo.photo.id == is.photo.id)) {
+            // As long as it is there, it stays, whatever else arrives.
             return;
         }
-        self.day = today;
-        let fits: Vec<&WallPhoto> = wall.iter().filter(|photo| fits(photo)).collect();
-        let around = |photo: &&&WallPhoto| years_since(day(photo.taken_at), today).is_some();
-        let memories: Vec<&WallPhoto> = fits.iter().filter(around).copied().collect();
-        let mut choice = if memories.is_empty() || self.turn > 0 { fits } else { memories };
-        choice.sort_by_cached_key(|photo| (unrest(photo) * 1000.) as u32);
-        choice.truncate(BEST);
-        let index = (i64::from(today.day_of_year()) + self.turn as i64) as usize;
-        let photo = (!choice.is_empty()).then(|| choice[index % choice.len()].clone());
-        self.chosen = photo.map(|photo| Chosen { words: words(&photo, today), photo });
-        cx.notify();
+        self.show(cx);
+    }
+
+    fn show(&mut self, cx: &mut Context<Self>) {
+        let photos = self.home.ready().map(|home| home.photos.as_slice()).unwrap_or_default();
+        let next = (!photos.is_empty()).then(|| photos[self.at % photos.len()].clone());
+        if next != self.chosen {
+            self.chosen = next;
+            cx.notify();
+        }
     }
 
     /// The picture, as good as it is there by now.
@@ -83,7 +118,14 @@ impl PhotoOfTheDay {
 
     /// When it was taken, seen from today.
     pub fn words(&self) -> Option<SharedString> {
-        Some(self.chosen.as_ref()?.words.clone())
+        let chosen = self.chosen.as_ref()?;
+        let taken = chosen.photo.taken_at.to_zoned_datetime(TimeZone::system()).date();
+        Some(match chosen.reason {
+            Some(HomeReason::YearsAgo(1)) => "A year ago around this day".into(),
+            Some(HomeReason::YearsAgo(years)) => format!("{years} years ago around this day").into(),
+            _ if taken == self.day => "Today".into(),
+            _ => taken.strftime("%B %Y").to_string().into(),
+        })
     }
 
     /// Opens it in a window of its own.
@@ -94,55 +136,165 @@ impl PhotoOfTheDay {
         }
     }
 
-    pub fn another(&mut self, cx: &mut Context<Self>) {
-        self.turn += 1;
-        self.day = Date::default();
-        self.choose(cx);
+    pub fn has_others(&self) -> bool {
+        self.home.ready().is_some_and(|home| home.photos.len() > 1)
     }
-}
 
-/// Wide enough to fill a window, and sharp enough to look at.
-fn fits(photo: &WallPhoto) -> bool {
-    let (Some(width), Some(height)) = (photo.width, photo.height) else { return false };
-    let shape = f64::from(width) / f64::from(height.max(1));
-    !photo.video && photo.glimpse.is_some() && width >= 1000 && (1.25..2.6).contains(&shape)
-}
+    pub fn another(&mut self, cx: &mut Context<Self>) {
+        self.at += 1;
+        self.show(cx);
+    }
 
-/// How much goes on where the words are, in the upper left. A calm sky is best.
-fn unrest(photo: &WallPhoto) -> f32 {
-    let glimpse = photo.glimpse.as_ref().and_then(|hash| thumbhash::thumb_hash_to_rgba(hash.as_ref()).ok());
-    let Some((width, height, pixels)) = glimpse else { return 1. };
-    let light: Vec<f32> = (0..height / 2)
-        .flat_map(|y| (0..width * 11 / 20).map(move |x| (y * width + x) * 4))
-        .map(|at| {
-            (0.21 * f32::from(pixels[at]) + 0.72 * f32::from(pixels[at + 1]) + 0.07 * f32::from(pixels[at + 2])) / 255.
+    /// It goes away and never comes back, unless somebody takes that back.
+    fn never(&mut self, cx: &mut Context<Self>) {
+        let Some(chosen) = &self.chosen else { return };
+        let id = chosen.photo.id;
+        let session = Account::session(cx);
+        let answer = online(cx, async move { session.never_on_home(id, true).await });
+        self.another(cx);
+        cx.spawn(async move |_, cx| {
+            let answer = answer.await;
+            cx.update(|cx| match answer {
+                Ok(()) => {
+                    let back =
+                        move |session: hub_client::Session| async move { session.never_on_home(id, false).await };
+                    can_undo("That photo stays away from your Home", back, cx);
+                }
+                Err(error) => drop(failure(&error, cx)),
+            });
         })
-        .collect();
-    let count = light.len().max(1) as f32;
-    let middle = light.iter().sum::<f32>() / count;
-    let spread = (light.iter().map(|light| (light - middle).powi(2)).sum::<f32>() / count).sqrt();
-    // White words want it a little darker, too.
-    spread + 0.25 * (middle - 0.45).max(0.)
-}
+        .detach();
+    }
 
-fn day(moment: Timestamp) -> Date {
-    moment.to_zoned_datetime(TimeZone::system()).date()
-}
+    fn choice(&self) -> HomeChoice {
+        self.home.ready().map(|home| home.choice).unwrap_or_default()
+    }
 
-/// How many years ago it was, if it was around this day.
-fn years_since(day: Date, today: Date) -> Option<i16> {
-    (1..=60).find(|years| {
-        let then = today.checked_sub(i64::from(*years).years());
-        then.is_ok_and(|then| then.until(day).is_ok_and(|away| away.get_days().abs() <= 3))
-    })
-}
+    fn set(&mut self, choice: HomeChoice, cx: &mut Context<Self>) {
+        if let Loaded::Ready(home) = &mut self.home {
+            home.choice = choice;
+        }
+        let session = Account::session(cx);
+        let answer = online(cx, async move { session.set_home_photos(&choice).await });
+        cx.spawn(async move |_, cx| {
+            if let Err(error) = answer.await {
+                cx.update(|cx| drop(failure(&error, cx)));
+            }
+        })
+        .detach();
+        cx.notify();
+    }
 
-fn words(photo: &WallPhoto, today: Date) -> SharedString {
-    let taken = day(photo.taken_at);
-    match years_since(taken, today) {
-        Some(1) => "A year ago around this day".into(),
-        Some(years) => format!("{years} years ago around this day").into(),
-        None if taken == today => "Today".into(),
-        None => taken.strftime("%B %Y").to_string().into(),
+    fn albums(&self) -> Vec<Album> {
+        self.albums.ready().into_iter().flatten().filter(|album| album.count > 0).cloned().collect()
+    }
+
+    /// Everything there is to do with the photo, behind one button right on it.
+    pub fn menu(this: &Entity<Self>, cx: &App) -> impl IntoElement + use<> {
+        #[derive(Clone, Copy)]
+        enum Do {
+            Never,
+            Keep,
+            Mix,
+            Album,
+            Change(HomeChanges),
+        }
+        let known = this.read(cx);
+        let choice = known.choice();
+        let kept = matches!(choice.shows, HomeShows::Photo(_));
+        let mut options = Vec::new();
+        if known.chosen.is_some() && !kept {
+            options.push((Picked::from("Not this one").icon(Icon::Close), Do::Never));
+            options.push((Picked::from("Always this one").icon(Icon::Named("pin")), Do::Keep));
+        }
+        options.push((Picked::from(MIX).chosen(choice.shows == HomeShows::Mix).divided(), Do::Mix));
+        let albums = known.albums();
+        if !albums.is_empty() {
+            let from = albums.iter().find(|album| choice.shows == HomeShows::Album(album.id));
+            let words = from.map_or("From an album…".to_owned(), |album| format!("From “{}”", album.name));
+            options.push((Picked::from(words).chosen(from.is_some()), Do::Album));
+        }
+        if !kept {
+            for (index, (changes, words)) in CHANGES.into_iter().enumerate() {
+                let option = Picked::from(words).chosen(choice.changes == changes);
+                options.push((if index == 0 { option.divided() } else { option }, Do::Change(changes)));
+            }
+        }
+        let (options, deeds): (Vec<_>, Vec<_>) = options.into_iter().unzip();
+        let photo = this.clone();
+        let trigger = Button::icon_only("home-photo", Icon::More, "The photo on Home");
+        menu("home-photo-menu", trigger, Anchor::BottomRight, options, move |index, window, cx| match deeds[index] {
+            Do::Album => Self::ask_album(&photo, window.mouse_position(), window, cx),
+            deed => photo.update(cx, |photo, cx| {
+                let now = photo.choice();
+                let id = photo.chosen.as_ref().map(|chosen| chosen.photo.id);
+                match (deed, id) {
+                    (Do::Never, _) => photo.never(cx),
+                    (Do::Keep, Some(id)) => photo.set(HomeChoice { shows: HomeShows::Photo(id), ..now }, cx),
+                    (Do::Mix, _) => photo.set(HomeChoice { shows: HomeShows::Mix, ..now }, cx),
+                    (Do::Change(changes), _) => photo.set(HomeChoice { changes, ..now }, cx),
+                    _ => {}
+                }
+            }),
+        })
+    }
+
+    fn ask_album(this: &Entity<Self>, at: Point<gpui_kit::Pixels>, window: &mut Window, cx: &mut App) {
+        let (choice, albums) = (this.read(cx).choice(), this.read(cx).albums());
+        let options = albums
+            .iter()
+            .map(|album| {
+                let count = if album.count == 1 { "1 photo".into() } else { format!("{} photos", album.count) };
+                let chosen = choice.shows == HomeShows::Album(album.id);
+                Picked::from(album.name.clone()).icon(Icon::Album).keys(count).chosen(chosen)
+            })
+            .collect();
+        let photo = this.clone();
+        let pick = move |index: usize, _: &mut Window, cx: &mut App| {
+            let shows = HomeShows::Album(albums[index].id);
+            photo.update(cx, |photo, cx| photo.set(HomeChoice { shows, ..photo.choice() }, cx));
+        };
+        open_menu(at, options, pick, window, cx);
+    }
+
+    /// The same choices for the settings: what it shows, and how often that changes.
+    pub fn choices(this: &Entity<Self>, cx: &App) -> Vec<gpui_kit::AnyElement> {
+        let known = this.read(cx);
+        let choice = known.choice();
+        let mut shows = vec![(HomeShows::Mix, Picked::from(MIX))];
+        shows.extend(known.albums().into_iter().enumerate().map(|(index, album)| {
+            let option = Picked::from(album.name).icon(Icon::Album);
+            (HomeShows::Album(album.id), if index == 0 { option.divided() } else { option })
+        }));
+        if let HomeShows::Photo(_) = choice.shows {
+            shows.push((choice.shows, Picked::from("One photo, always").icon(Icon::Named("pin")).divided()));
+        }
+        let selected = shows.iter().position(|(shows, _)| *shows == choice.shows);
+        let (shows, options): (Vec<_>, Vec<_>) = shows.into_iter().unzip();
+        let photo = this.clone();
+        let mut choices = vec![
+            Choice::new("home-shows", options, selected)
+                .width(px(220.))
+                .on_pick(move |index, _, cx| {
+                    let shows = shows[index];
+                    photo.update(cx, |photo, cx| photo.set(HomeChoice { shows, ..photo.choice() }, cx));
+                })
+                .into_any_element(),
+        ];
+        if !matches!(choice.shows, HomeShows::Photo(_)) {
+            let options = CHANGES.iter().map(|(_, words)| Picked::from(*words)).collect();
+            let selected = CHANGES.iter().position(|(changes, _)| *changes == choice.changes);
+            let photo = this.clone();
+            choices.push(
+                Choice::new("home-changes", options, selected)
+                    .width(px(250.))
+                    .on_pick(move |index, _, cx| {
+                        let changes = CHANGES[index].0;
+                        photo.update(cx, |photo, cx| photo.set(HomeChoice { changes, ..photo.choice() }, cx));
+                    })
+                    .into_any_element(),
+            );
+        }
+        choices
     }
 }

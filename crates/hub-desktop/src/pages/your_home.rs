@@ -6,6 +6,7 @@ use hub_client::{
     Error,
     protocol::{Role, StartByItself, clean_name},
 };
+use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{
     ActiveStyle, Appearance, Button, Card, Field, Icon, Notice, Segmented, StyledText, Tone, page, row, switch,
 };
@@ -23,6 +24,7 @@ pub struct YourHome {
     /// Whether the hub starts with its computer. The owner knows, if the hub can do that at all.
     starts: Loaded<Option<StartByItself>>,
     trouble: Option<SharedString>,
+    photo: Entity<PhotoOfTheDay>,
 }
 
 impl YourHome {
@@ -46,7 +48,9 @@ impl YourHome {
                 |session| async move { session.starts_by_itself().await },
             );
         }
-        Self { name, saving: false, starts: Loaded::Loading, trouble: None }
+        let photo = cx.new(PhotoOfTheDay::new);
+        cx.observe(&photo, |_, _, cx| cx.notify()).detach();
+        Self { name, saving: false, starts: Loaded::Loading, trouble: None, photo }
     }
 
     /// The new name, if there is one.
@@ -196,14 +200,24 @@ impl YourHome {
             Segmented::new("look", &["Like the system", "With the sun", "Light", "Dark"], selected, |index, _, cx| {
                 look::set_appearance(LOOKS[index], cx);
             });
-        Card::new().flush().child(row(
-            Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
-            "Look on this computer",
-            words,
-            vec![pick.into_any_element()],
-            true,
-            cx,
-        ))
+        Card::new()
+            .flush()
+            .child(row(
+                Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
+                "Look on this computer",
+                words,
+                vec![pick.into_any_element()],
+                true,
+                cx,
+            ))
+            .child(row(
+                Icon::Photos.size(px(24.)),
+                "The photo on your Home",
+                "Only you see this one. Right on the photo you can also say “Not this one”.",
+                PhotoOfTheDay::choices(&self.photo, cx),
+                false,
+                cx,
+            ))
     }
 }
 

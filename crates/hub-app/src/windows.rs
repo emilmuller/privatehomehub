@@ -19,9 +19,9 @@ use gpui_kit::{
     SharedString, Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, div, point, px, size,
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Light, Picked, Style, StyledText, app_window_options, drag_area, forget_window,
-    keep_on_top, menu_layer, open_menu, set_rail, set_strip, set_window_face, set_window_icon, show_window_menu,
-    window_buttons, window_menu_button,
+    ActiveStyle, Avatar, Button, Faces, Icon, Light, Picked, Style, StyledText, app_window_options, drag_area,
+    face_icon, forget_window, has_material, keep_on_top, menu_layer, open_menu, set_rail, set_strip, set_window_face,
+    set_window_icon, show_window_menu, window_buttons, window_menu_button,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -42,8 +42,11 @@ type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 #[derive(Clone, PartialEq)]
 pub enum Sign {
     Icon(Icon),
-    /// A person or a group, by name.
-    Face(SharedString),
+    /// A person or a group. The picture is that of the person.
+    Face {
+        name: SharedString,
+        person: Option<Uuid>,
+    },
 }
 
 impl From<Icon> for Sign {
@@ -56,7 +59,7 @@ impl Sign {
     pub fn small(&self) -> AnyElement {
         match self {
             Self::Icon(icon) => icon.size(px(16.)).flex_none().into_any_element(),
-            Self::Face(name) => Avatar::new(name.clone()).size(px(18.)).into_any_element(),
+            Self::Face { name, person } => Avatar::new(name.clone()).of(*person).size(px(18.)).into_any_element(),
         }
     }
 }
@@ -857,7 +860,7 @@ struct HubWindow {
     /// What the taskbar shows for it: the picture, what it belongs to, and how large everything is on this screen.
     signed: Option<(Sign, SharedString, f32)>,
     _follows: [Subscription; 5],
-    _others: [Subscription; 3],
+    _others: [Subscription; 4],
 }
 
 /// A tab under the pointer of somebody.
@@ -911,6 +914,10 @@ impl HubWindow {
             // Another screen may want it in another size.
             this.show_sign(window, cx);
         });
+        let faces = cx.observe_global_in::<Faces>(window, |this, window, cx| {
+            this.signed = None;
+            this.show_sign(window, cx);
+        });
         Self {
             tabs: Vec::new(),
             active: 0,
@@ -919,7 +926,7 @@ impl HubWindow {
             place: Some(Place::of(window)),
             signed: None,
             _follows: Style::follow_system(window, cx),
-            _others: [moved, cx.observe_global::<HubIs>(|_, cx| cx.notify()), follow_window(window, cx)],
+            _others: [faces, moved, cx.observe_global::<HubIs>(|_, cx| cx.notify()), follow_window(window, cx)],
         }
     }
 
@@ -960,7 +967,9 @@ impl HubWindow {
         }
         match &now.0 {
             Sign::Icon(icon) => set_window_icon(*icon, window, cx),
-            Sign::Face(name) => set_window_face(name, |_, _| None, window, cx),
+            Sign::Face { name, person } => {
+                set_window_face(name, |pixels, cx| face_icon((*person)?, pixels, cx), window, cx);
+            }
         }
         if self.signed.as_ref().is_none_or(|before| before.1 != now.1) {
             taskbar::join(&now.1, window, cx);
@@ -1257,7 +1266,6 @@ impl HubWindow {
     /// The row of tabs. It moves the window, like any title bar.
     fn strip(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
         let mac = style.platform == hub_ui::Platform::MacOs;
         let tabs: Vec<_> = self.tabs.iter().enumerate().map(|(at, tab)| self.tab(at, tab, cx)).collect();
         div()
@@ -1267,7 +1275,6 @@ impl HubWindow {
             .flex_none()
             .w_full()
             .h(STRIP)
-            .bg(c.window)
             .child(drag_area())
             .child(
                 div()
@@ -1431,7 +1438,8 @@ pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::
         .flex()
         .flex_col()
         .size_full()
-        .bg(c.window)
+        // The material of the system is behind it, where there is one.
+        .when(!has_material(cx), |this| this.bg(c.window))
         .font_family(style.text_font.clone())
         .text_body(&style)
         .child(div().flex_1().min_h_0().w_full().child(content))

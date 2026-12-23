@@ -166,7 +166,8 @@ impl RenderOnce for Toolbar {
         let active = window.is_window_active();
         let edge = if self.inner { px(16.) } else { edge(window, cx) };
         let at_top = is_at_top(window, cx);
-        let menu = window_menu_button(window, cx).filter(|_| at_top && !self.inner);
+        let menu =
+            window_menu_button(window, cx).filter(|_| at_top && !self.inner && around(window, cx).rail <= px(0.));
         // Tools are not for moving the window. Without this Windows would take every click on them for that.
         let tools = |tools: Vec<AnyElement>| tools.into_iter().map(|tool| div().flex_none().occlude().child(tool));
         div()

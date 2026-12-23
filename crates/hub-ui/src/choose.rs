@@ -64,11 +64,21 @@ pub struct Picked {
     note: Option<SharedString>,
     divided: bool,
     keys: Option<SharedString>,
+    chosen: bool,
 }
 
 impl<T: Into<SharedString>> From<T> for Picked {
     fn from(text: T) -> Self {
-        Self { text: text.into(), color: None, icon: None, avatar: None, note: None, divided: false, keys: None }
+        Self {
+            text: text.into(),
+            color: None,
+            icon: None,
+            avatar: None,
+            note: None,
+            divided: false,
+            keys: None,
+            chosen: false,
+        }
     }
 }
 
@@ -103,6 +113,12 @@ impl Picked {
     }
 
     /// With a line above it.
+    /// Marks it as the way things are now, in a menu where several of them can be.
+    pub fn chosen(mut self, chosen: bool) -> Self {
+        self.chosen = chosen;
+        self
+    }
+
     pub fn divided(mut self) -> Self {
         self.divided = true;
         self
@@ -392,7 +408,7 @@ fn menu_row(
                 .clone()
                 .map(|keys| div().flex_none().pl(px(18.)).text_caption(style).text_color(c.text_tertiary).child(keys)),
         )
-        .when(selected, |this| this.child(Icon::Check.size(px(14.)).text_color(c.accent_text)))
+        .when(selected || option.chosen, |this| this.child(Icon::Check.size(px(14.)).text_color(c.accent_text)))
 }
 
 /// The closed state of a [`Choice`].
