@@ -28,7 +28,7 @@ On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayl
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-This installs what you have in this folder for your Windows user, or updates it. The app is then in the Start menu, and the hub runs without a window from the moment you sign in to Windows. The owner can switch that off in the app, under Settings, Your home. Its log is in the `logs` folder of its data. Add `-AppOnly` on a computer that uses the hub of another one, and `-Remove` to take the programs away again. Your data stays where it is either way.
+This installs what you have in this folder for your Windows user, or updates it. The app is then in the Start menu, and the hub runs without a window from the moment you sign in to Windows. The owner can switch that off in the app, under Settings, Your home. Its log is in the `logs` folder of its data. Add `-NoAutomaticStart` if you would rather start the hub yourself, `-AppOnly` on a computer that uses the hub of another one, and `-Remove` to take the programs away again. Your data stays where it is either way.
 
 On Linux and on a Mac, build with `cargo build --release` and run `homehub-server start-by-itself on` from where you keep the programs.
 
