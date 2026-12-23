@@ -5,9 +5,13 @@ use std::collections::HashMap;
 
 use hub_files::{Only, Viewer};
 use hub_protocol::{
-    ChangeFile, DeedKind, Destination, File, FolderPlace, NewAlbum, NewFolder, NewTag, PhotoSort, Space,
+    ChangeFile, DeedKind, Destination, File, FolderPlace, NewAlbum, NewFolder, NewTag, PhotoFacts, PhotoSort, Space,
 };
-use jiff::{ToSpan, civil::Date, tz::TimeZone};
+use jiff::{
+    ToSpan,
+    civil::{Date, DateTime},
+    tz::TimeZone,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -41,6 +45,10 @@ fn is_private(files: &[File]) -> bool {
 
 fn lines(files: &[File], zone: &TimeZone) -> String {
     files.iter().map(|file| format!("- {}\n", about(file, zone))).collect()
+}
+
+fn were(count: usize) -> &'static str {
+    if count == 1 { "was" } else { "were" }
 }
 
 /// "1 photo" or "3 photos".
@@ -495,6 +503,11 @@ enum Arrangement {
     IsPaper,
     /// They are real photos, neither screenshots nor papers.
     IsPhoto,
+    /// Says when they were taken, for scanned photos and cameras with a wrong clock. taken_at is for the earliest of
+    /// them, and the others move along, so that the time between them stays.
+    TakenAt,
+    /// Says where they were taken.
+    TakenIn,
     /// Shows this one of nearly equal photos, in front of the others.
     IsBest,
     /// Shows it on its own again, apart from nearly equal ones.
@@ -524,6 +537,13 @@ pub struct ArrangePhotosInput {
     /// The id of the person.
     #[serde(default)]
     person: Option<Uuid>,
+    /// When the earliest of them was taken, as local time, such as 1994-07-12T15:00:00.
+    #[serde(default)]
+    #[schemars(with = "Option<String>")]
+    taken_at: Option<DateTime>,
+    /// The town where they were taken, with its region or country, such as "Rome, Italy". Empty if nobody knows.
+    #[serde(default)]
+    town: Option<String>,
     /// The id of what the hub did.
     #[serde(default)]
     done: Option<Uuid>,
@@ -535,7 +555,7 @@ impl Job for ArrangePhotos {
     type Input = ArrangePhotosInput;
     const NAME: &'static str = "arrange_photos";
     const CHANGES: bool = true;
-    const ABOUT: &'static str = "Puts photos in order: makes and changes albums, says who is in photos, sorts \
+    const ABOUT: &'static str = "Puts photos in order: makes and changes albums, says who is in photos and when and where they were taken, sorts \
         screenshots and pictures of papers out, chooses the best of nearly equal photos, and takes back what the hub \
         did by itself. The hub learns from it. Look at the photos you found with find_photos_and_files before you put \
         them into an album, and leave out what does not belong there. Nothing is deleted, so do it and say \
@@ -551,6 +571,11 @@ impl Job for ArrangePhotos {
             Arrangement::RenameAlbum => format!("Renaming an album to {name}"),
             Arrangement::DeleteAlbum => "Removing an album, but not its photos".into(),
             Arrangement::TagPerson | Arrangement::UntagPerson => format!("Saying who is in {photos}"),
+            Arrangement::TakenAt => format!("Saying when {photos} {} taken", were(input.photos.len())),
+            Arrangement::TakenIn => {
+                let town = first_words(input.town.as_deref().unwrap_or("a town"), 60);
+                format!("Saying that {photos} {} taken in {town}", were(input.photos.len()))
+            }
             Arrangement::Undo | Arrangement::Redo => "Changing what was put in order".into(),
             _ => format!("Putting {photos} in order"),
         }
@@ -642,6 +667,36 @@ impl Job for ArrangePhotos {
                 };
                 let (sorted, failed) = each(photos, |id| files.sort_by_hand(viewer, id, sort)).await?;
                 done(sorted.len(), failed, "The hub will treat photos that look like them the same way.")
+            }
+            Arrangement::TakenAt => {
+                let zone = zone(work).await?;
+                let first = needed(input.taken_at, "when, as taken_at")?;
+                let first = zone.to_timestamp(first).map_err(|error| Failure(error.to_string()))?;
+                let found = those(work, viewer, photos).await;
+                let times: Vec<_> = found.iter().map(|file| (file.id, file.taken_at)).collect();
+                let Some(before) = times.iter().map(|(_, at)| *at).min() else {
+                    return Err(Failure("None of these photos exist".into()));
+                };
+                files.set_facts(viewer, PhotoFacts::moved(&times, first)).await?;
+                let before = zone.to_datetime(before).strftime("%Y-%m-%dT%H:%M:%S");
+                done(times.len(), String::new(), &format!("To take it back, give the same photos taken_at {before}."))
+            }
+            Arrangement::TakenIn => {
+                let town = needed(input.town, "a town")?;
+                let there = files.find_towns(viewer, &town, None).await?.into_iter().next();
+                if there.is_none() && !town.trim().is_empty() {
+                    return Err(Failure(format!("There is no town called {town}. Try a larger one close by.")));
+                }
+                let mut before: Vec<String> =
+                    those(work, viewer, photos).await.into_iter().map(|file| file.location).collect();
+                before.sort();
+                before.dedup();
+                let at = there.as_ref().map(|town| (town.latitude, town.longitude));
+                files.set_facts(viewer, PhotoFacts::taken_in(photos.iter().copied(), at)).await?;
+                let now = there.map_or("Nobody knows where they were taken.".into(), |town| {
+                    format!("They were taken in {}.", town.address)
+                });
+                done(photos.len(), String::new(), &format!("{now} Before, it said: {before:?}."))
             }
             Arrangement::IsBest => {
                 let (best, failed) = each(photos, |id| files.choose_best(viewer, id)).await?;

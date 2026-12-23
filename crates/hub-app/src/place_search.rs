@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::Location;
 use hub_ui::{ActiveStyle, Field, Icon, Notice, StyledText, Tone, progress_ring, smooth};
+use jiff::Timestamp;
 
 use crate::{Account, failure, online};
 
@@ -24,6 +25,8 @@ pub struct PlaceSearch {
     searching: Option<Task<()>>,
     trouble: Option<SharedString>,
     bare: bool,
+    /// Only looks for towns, which the hub knows by itself.
+    towns: Option<Timestamp>,
 }
 
 /// Another place was picked, or the field was made empty.
@@ -57,12 +60,29 @@ impl PlaceSearch {
             _ => {}
         })
         .detach();
-        Self { label: label.into(), words, chosen, found: None, searching: None, trouble: None, bare: false }
+        Self {
+            label: label.into(),
+            words,
+            chosen,
+            found: None,
+            searching: None,
+            trouble: None,
+            bare: false,
+            towns: None,
+        }
     }
 
     /// Without a label, and empty again once a place was picked: a way to go somewhere, and not something to fill in.
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// Looks for towns, which the hub knows without asking anybody. As long as there are no words, it shows where other
+    /// photos of about this time were taken.
+    pub fn towns(mut self, near: Timestamp, cx: &mut Context<Self>) -> Self {
+        self.towns = Some(near);
+        self.search(Duration::ZERO, cx);
         self
     }
 
@@ -72,7 +92,10 @@ impl PlaceSearch {
         if words.is_empty() && self.chosen.take().is_some() {
             cx.emit(PlacePicked(None));
         }
-        if words.chars().count() < 3 || self.chosen.as_ref().is_some_and(|chosen| chosen.address == words) {
+        let near = self.towns;
+        // The hub answers at once, so nobody has to wait for a pause.
+        let (least, pause) = if near.is_some() { (0, pause.min(Duration::from_millis(80))) } else { (3, pause) };
+        if words.chars().count() < least || self.chosen.as_ref().is_some_and(|chosen| chosen.address == words) {
             (self.found, self.searching) = (None, None);
             return cx.notify();
         }
@@ -81,7 +104,12 @@ impl PlaceSearch {
             cx.background_executor().timer(pause).await;
             let Ok(call) = this.update(cx, |_, cx| {
                 let session = Account::session(cx);
-                online(cx, async move { session.find_locations(&words).await })
+                online(cx, async move {
+                    match near {
+                        Some(near) => session.find_towns(&words, Some(near)).await,
+                        None => session.find_locations(&words).await,
+                    }
+                })
             }) else {
                 return;
             };
@@ -114,6 +142,11 @@ impl PlaceSearch {
     fn results(&self, found: &[Location], cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = style.colors.clone();
+        if found.is_empty() && self.towns.is_some() {
+            let nothing = !self.words.read(cx).value().trim().is_empty();
+            let words = if nothing { "No town has this name. Try a larger one close by." } else { "" };
+            return div().text_body(&style).text_color(c.text_secondary).child(words).into_any_element();
+        }
         if found.is_empty() {
             let words = "Nothing found. Try the street and the town, or coordinates such as 59.91, 10.75.";
             return div().text_body(&style).text_color(c.text_secondary).child(words).into_any_element();
@@ -148,7 +181,13 @@ impl PlaceSearch {
                         }),
                 )
         });
-        div().flex().flex_col().children(rows.collect::<Vec<_>>()).into_any_element()
+        // What is there before anybody has typed needs a word about where it comes from.
+        let is_guess = self.towns.is_some() && self.words.read(cx).value().trim().is_empty();
+        let from = is_guess.then(|| {
+            let words = div().text_caption(&style).text_color(c.text_secondary);
+            words.px(px(14.)).pb(px(4.)).child("Other photos from around then")
+        });
+        div().flex().flex_col().children(from).children(rows.collect::<Vec<_>>()).into_any_element()
     }
 }
 
@@ -156,7 +195,8 @@ impl Render for PlaceSearch {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let field = Field::new(&self.words, self.label.clone()).icon(Icon::Search);
         let field = if self.bare { field.bare() } else { field };
-        let below = if self.searching.is_some() {
+        // What the hub finds by itself is there so soon that a ring would only flicker.
+        let below = if self.searching.is_some() && self.towns.is_none() {
             let ring = progress_ring("searching", px(24.), cx);
             Some(div().flex().justify_center().py(px(14.)).child(ring).into_any_element())
         } else {

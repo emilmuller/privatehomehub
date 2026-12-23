@@ -383,6 +383,8 @@ pub struct ChatAnswer {
 pub enum AnswerPart {
     /// Markdown.
     Text { text: String },
+    /// What it thought about, in a few words.
+    Thought { title: String },
     /// Something it did on the way. Members who live where the AI does can look into it, see [`ChatStep`].
     /// `name` is the tool.
     Step { call: String, name: String, title: String, state: StepState },
@@ -408,7 +410,7 @@ impl ChatAnswer {
         let parts = self.parts.iter().filter_map(|part| match part {
             AnswerPart::Text { text } => Some(text.trim()),
             AnswerPart::Piece { title, .. } => Some(title.as_str()),
-            AnswerPart::Step { .. } | AnswerPart::Unknown(_) => None,
+            AnswerPart::Thought { .. } | AnswerPart::Step { .. } | AnswerPart::Unknown(_) => None,
         });
         parts.filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n")
     }

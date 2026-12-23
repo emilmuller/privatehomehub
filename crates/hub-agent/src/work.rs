@@ -257,7 +257,8 @@ impl Thread {
         }
 
         let conversation = id.to_string();
-        let request = seen.request(&conversation);
+        // In a chat others see what it thinks about, and nobody can open its thoughts.
+        let request = seen.request(&conversation, account.chat().is_some());
         let draft = std::sync::Mutex::new(String::new());
         let is_calling = std::sync::atomic::AtomicBool::new(false);
         let mut words = None;
@@ -930,6 +931,7 @@ async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
         tools: &[],
         messages: &messages,
         conversation: None,
+        titles: false,
         max_output: Some(2000),
     };
     let title = match account.hub.reply(&model, &request, |_| {}).await {

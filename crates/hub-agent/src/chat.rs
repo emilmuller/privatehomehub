@@ -456,6 +456,7 @@ pub(crate) async fn ask_small(account: &Account, instructions: &str, question: S
         tools: &[],
         messages: &messages,
         conversation: None,
+        titles: false,
         // Some models think before they say that one word.
         max_output: Some(model.max_output.min(2000)),
     };

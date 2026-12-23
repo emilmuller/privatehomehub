@@ -318,6 +318,10 @@ impl Talk {
                 AnswerPart::Text { text } if is_writing && parts.peek().is_none() => talk.draft.text.clone_from(text),
                 AnswerPart::Text { text } if text.trim().is_empty() => {}
                 AnswerPart::Text { text } => talk.pieces.push(Piece::Text(text.trim().to_owned().into())),
+                AnswerPart::Thought { title } if is_writing && parts.peek().is_none() => {
+                    talk.draft.thinking.clone_from(title);
+                }
+                AnswerPart::Thought { title } => talk.pieces.push(Piece::Thought(title.clone().into())),
                 AnswerPart::Step { call: id, name, title, state } => {
                     if *state != protocol::StepState::Working {
                         let has_failed = *state == protocol::StepState::Failed;
@@ -698,9 +702,11 @@ fn piece(part: AiPart) -> Option<Piece> {
 }
 
 fn thought(text: SharedString, state: StepState) -> Step {
+    // Some models only give short titles, which say more than that they think.
+    let is_title = !text.contains('\n') && text.chars().count() <= 80;
     Step {
         kind: StepKind::Thinking,
-        title: "Thinking".into(),
+        title: if is_title { text.clone() } else { "Thinking".into() },
         state,
         call: SharedString::default(),
         input: SharedString::default(),

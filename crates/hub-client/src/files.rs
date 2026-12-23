@@ -4,8 +4,8 @@ use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
 use hub_protocol::{
     Album, ChangeFile, Comment, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
-    HomePhotos, InPhotos, KeepsOrder, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PhotoSort, Photos,
-    PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto,
+    HomePhotos, InPhotos, KeepsOrder, Location, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PhotoFacts,
+    PhotoSort, Photos, PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use reqwest::{Method, header::RANGE};
@@ -106,6 +106,22 @@ impl Session {
     /// Turns or crops a photo. An [`Edit`] that is nothing brings back the photo as it was taken.
     pub async fn edit_photo(&self, id: Uuid, edit: &Edit) -> Result<File, Error> {
         self.put(&format!("/files/{id}/edit"), edit).await
+    }
+
+    /// Says when and where photos were taken. Gives back what was there before, to undo it with.
+    pub async fn set_facts(&self, facts: &[PhotoFacts]) -> Result<Vec<PhotoFacts>, Error> {
+        let mut before = Vec::new();
+        for some in facts.chunks(5000) {
+            before.extend(self.put::<Vec<PhotoFacts>>("/photos/facts", &some).await?);
+        }
+        Ok(before)
+    }
+
+    /// Towns by the beginning of their name. Without words, where other photos of about that time were taken.
+    pub async fn find_towns(&self, words: &str, near: Option<Timestamp>) -> Result<Vec<Location>, Error> {
+        let near = near.map(|near| near.to_string());
+        let query = [("q", Some(words)), ("near", near.as_deref())];
+        read(self.send(Method::GET, "/photos/towns", |request| request.query(&query)).await?).await
     }
 
     /// Renames or moves a file or folder, also between the household and private files.

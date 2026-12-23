@@ -566,6 +566,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(title("'one', text('two');"), ["one", "two"]);
+        assert_eq!(title("text('\u{1f600}'.slice(0, 1) + 'half an emoji')"), ["\u{fffd}half an emoji"]);
         assert_eq!(title("[heading('one'), text(\"what the view\")]"), ["one", "what the view"]);
         assert_eq!(title("const n = 2;\nreturn [`${n} // of them`]"), ["2 // of them"]);
         assert_eq!(title("let view = () => 'one'"), ["one"]);

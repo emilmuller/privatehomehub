@@ -75,6 +75,46 @@ impl Atlas {
             .collect()
     }
 
+    /// Towns whose name begins with these words, with their latitude and longitude. After the town, there can be the
+    /// region or the country: "Rome, Italy" or "paris texas". `fold` makes texts alike that people do not tell apart, such
+    /// as "Tromsø" and "tromso".
+    pub fn find(&self, words: &str, most: usize, fold: impl Fn(&str) -> String) -> Vec<(Place, f64, f64)> {
+        let words = fold(words);
+        let words: Vec<&str> = words.split_whitespace().collect();
+        let Some(first) = words.first() else { return Vec::new() };
+        let around: Vec<String> = (self.regions.iter())
+            .map(|(country, region)| {
+                let name = |range: &Range<usize>| fold(text(&self.data, range.clone()));
+                format!(" {} {}", name(region), name(&self.countries[*country]))
+            })
+            .collect();
+        let score = |n: usize| {
+            let name = text(&self.data, self.towns[n].clone());
+            // Most of them begin with something else, which is quick to see.
+            let begins = |letter: char| !letter.is_ascii() || first.starts_with(letter.to_ascii_lowercase());
+            if !name.starts_with(begins) {
+                return None;
+            }
+            let name = fold(name);
+            let at = self.region_of + n * 2;
+            let region = &around[usize::from(u16::from_le_bytes([self.data[at], self.data[at + 1]]))];
+            let is_there = |word: &&str| region.contains(&format!(" {word}"));
+            let named = (1..=words.len()).rev().find(|count| {
+                let (town, rest) = words.split_at(*count);
+                name.starts_with(&town.join(" ")) && rest.iter().all(is_there)
+            })?;
+            let is_whole = name == words[..named].join(" ");
+            let inhabitants = number(&self.data, self.inhabitants + n * 4);
+            // A village with exactly this name comes before a town whose name only begins like that, but not before a city.
+            Some(f64::from(inhabitants + 500).ln() + if is_whole { 4. } else { 0. })
+        };
+        let mut found: Vec<(f64, usize)> = (0..self.towns.len()).filter_map(|n| Some((score(n)?, n))).collect();
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let degree = |column: usize, n: usize| f64::from(number(&self.data, column + n * 4).cast_signed()) / 1000.;
+        let place = |(_, n)| (self.place(n, 0.), degree(self.latitudes, n), degree(self.longitudes, n));
+        found.into_iter().take(most).map(place).collect()
+    }
+
     fn place(&self, n: usize, km: f64) -> Place {
         let at = self.region_of + n * 2;
         let region = u16::from_le_bytes([self.data[at], self.data[at + 1]]);
@@ -135,5 +175,27 @@ mod tests {
         // Across the line where the days begin.
         assert_eq!(name(66.32, 179.9)[0], "Egvekinot");
         assert_eq!(atlas.name(0., -30.), None);
+    }
+
+    #[test]
+    fn towns_are_found_by_name() {
+        let atlas = Atlas::open();
+        let find = |words: &str| {
+            let (place, latitude, longitude) = atlas.find(words, 8, str::to_lowercase).into_iter().next()?;
+            Some((place.town, place.country, latitude.round() as i32, longitude.round() as i32))
+        };
+        let is =
+            |town: &str, country: &str, latitude, longitude| Some((town.into(), country.into(), latitude, longitude));
+        assert_eq!(find("rome"), is("Rome", "Italy", 42, 13));
+        assert_eq!(find("Paris"), is("Paris", "France", 49, 2));
+        assert_eq!(find("paris texas"), is("Paris", "United States", 34, -96));
+        assert_eq!(find("New Yo"), is("New York City", "United States", 41, -74));
+        assert_eq!(
+            find("Edinb scot"),
+            is("Edinburgh", "Scotland", 56, -3)
+                .map(|it: (String, String, i32, i32)| { (it.0, "United Kingdom".into(), it.2, it.3) })
+        );
+        assert_eq!(find("qqqq"), None);
+        assert_eq!(find(""), None);
     }
 }
