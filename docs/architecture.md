@@ -207,6 +207,8 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **Movement** answers at once and never makes anybody wait. What follows the pointer is a spring, so that it can change its mind halfway. If the system is set to show no animations, there are none.
 
+**Nothing jumps.** Whatever comes, goes or changes its height inside of a page or a dialog goes into `smooth(id)` (`hub-ui/src/smooth.rs`): what is below glides instead of jumping, while clicks and typing work from the first moment. `in_gap` takes the gap of the parent along. A small question that belongs to a button opens next to it with `flyout`, so that the page stays as it is. Rings for waiting stay away for the first 300 ms, because most things are there by then. To check something, film it (`ffmpeg -f x11grab -framerate 60`) and look at the frames one by one.
+
 **What it costs** counts as well, because the app is open all day. The picture is only drawn again when something in it moves, and only while the window is the one in use. Two things to know about gpui: a view inside `.cached(...)` loses its window buttons on Windows, so only what lies below the title bar may be in one.
 
 **Several people on one computer** each have their own place in the app (`hub-desktop/src/remember.rs`), with their own device key and session, kept in the credential store of the system. Whoever changes to another person decides whether the first one stays signed in.

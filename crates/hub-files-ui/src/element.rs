@@ -231,20 +231,11 @@ impl Shown {
 
 fn nothing(is_photos: bool, style: &Style) -> AnyElement {
     // As far in as the photos or the lines would be.
-    let (icon, words, inset) = match is_photos {
-        true => (Icon::Photos, "No photos yet", px(0.)),
-        false => (Icon::File, "No files to show", px(16.)),
+    let (words, inset) = match is_photos {
+        true => ("No photos yet", px(0.)),
+        false => ("No files to show", px(16.)),
     };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .p(inset)
-        .text_body(style)
-        .text_color(style.colors.text_secondary)
-        .child(icon.size(px(18.)))
-        .child(words)
-        .into_any_element()
+    div().p(inset).text_body(style).text_color(style.colors.text_secondary).child(words).into_any_element()
 }
 
 impl Render for Shown {

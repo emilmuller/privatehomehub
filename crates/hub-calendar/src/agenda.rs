@@ -2,7 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_dates::{Happening, catalogue, day_start, expand, holidays, rule_days, time_zone};
+use hub_dates::{
+    Happening, catalogue, day_start, expand,
+    holidays::{self, Holiday},
+    rule_days, time_zone,
+};
 use hub_protocol::calendar::{
     Agenda, AgendaRequest, Calendar, CalendarContent, CalendarProblem, EventStatus, Look, Occurrence, Participant,
     Reply, When,
@@ -88,16 +92,15 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
                 }
             }
             CalendarContent::SpecialDays { days } => agenda.occurrences.extend(special_days(id, days, &window)),
-            CalendarContent::Holidays { country, region } => {
-                let country = match country {
-                    Some(country) => Some(country.clone()),
-                    None => stores.family.country().await?,
-                };
-                let Some(country) = country else { continue };
-                let found = holidays::between(&country, region.as_deref(), window.from, window.to);
-                agenda.occurrences.extend(
-                    found.into_iter().filter_map(|holiday| window.whole_days(id, holiday.local_name, holiday.day, 1)),
-                );
+            CalendarContent::Holidays { country, region, kind } => {
+                let home = stores.family.country().await?;
+                let Some(country) = country.as_ref().or(home.as_ref()) else { continue };
+                let is_home = home.as_ref().is_none_or(|home| home == country);
+                let found = holidays::between(country, region.as_deref(), kind.as_deref(), window.from, window.to);
+                let is_mark = kind.as_deref() == Some("flag-days");
+                agenda
+                    .occurrences
+                    .extend(found.into_iter().filter_map(|found| holiday(id, found, is_home, is_mark, &window)));
             }
             CalendarContent::Provided { by, options } => {
                 let asked = Asked {
@@ -221,6 +224,23 @@ fn occurrence(row: &Row, happening: Happening) -> Occurrence {
         people: row.people.clone(),
         reminders: row.reminders.clone(),
     }
+}
+
+/// People know the holidays where they live by the names there. Those of another country may be in a language that they
+/// cannot read, so there the name in English comes first.
+fn holiday(calendar: Uuid, found: Holiday, is_home: bool, is_mark: bool, window: &Window) -> Option<Occurrence> {
+    let today = Timestamp::now().to_zoned_datetime(window.zone.clone()).date();
+    let open = found.depends_on_moon() && found.day > today;
+    let day = found.day;
+    let (title, other) = if is_home || found.local_name == found.english_name {
+        (found.local_name, None)
+    } else {
+        (found.english_name, Some(found.local_name))
+    };
+    let open = open.then(|| "Can be a day off, because it depends on when the new moon is seen".to_owned());
+    let more: Vec<String> = other.into_iter().chain(found.note).chain(open).collect();
+    let shown = window.whole_days(calendar, title, day, 1)?;
+    Some(Occurrence { location: more.join(" · "), look: if is_mark { Look::Mark } else { Look::Event }, ..shown })
 }
 
 fn provided(calendar: Uuid, found: Provided, window: &Window) -> Option<Occurrence> {

@@ -219,12 +219,23 @@ impl Compressor {
 
     unsafe fn collect(&self) -> Result<Option<Vec<u8>>> {
         // SAFETY: the sample that comes back belongs to us and is dropped here, as is what it says about itself.
-        unsafe { collect(&self.transform) }?.map(|sample| read(&sample)).transpose()
+        match unsafe { collect(&self.transform) }? {
+            Output::Sample(sample) => read(&sample).map(Some),
+            _ => Ok(None),
+        }
     }
 }
 
+/// What a transform has to give.
+pub enum Output {
+    Sample(IMFSample),
+    Nothing,
+    /// Its form of picture has to be chosen again first.
+    Changed,
+}
+
 /// Takes the next result out of a transform.
-pub unsafe fn collect(transform: &IMFTransform) -> Result<Option<IMFSample>> {
+pub unsafe fn collect(transform: &IMFTransform) -> Result<Output> {
     // SAFETY: the place for the result lives longer than the call, and both references in it are given back once.
     unsafe {
         let about = transform.GetOutputStreamInfo(0)?;
@@ -243,8 +254,9 @@ pub unsafe fn collect(transform: &IMFTransform) -> Result<Option<IMFSample>> {
         ManuallyDrop::drop(&mut output.pEvents);
         let sample = ManuallyDrop::take(&mut output.pSample);
         match done {
-            Ok(()) => Ok(sample),
-            Err(error) if error.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => Ok(None),
+            Ok(()) => Ok(sample.map_or(Output::Nothing, Output::Sample)),
+            Err(error) if error.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => Ok(Output::Nothing),
+            Err(error) if error.code() == MF_E_TRANSFORM_STREAM_CHANGE => Ok(Output::Changed),
             Err(error) => Err(error.into()),
         }
     }
