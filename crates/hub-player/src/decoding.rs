@@ -55,10 +55,14 @@ pub fn run(stage: &Stage, lines: &Arc<Lines>, most: u32, images: watch::Sender<O
         scope.spawn(move || paint(stage, lines, film, &images));
         #[cfg(windows)]
         match crate::graphics::Graphics::open(film, most) {
-            Ok(mut graphics) => match work(stage, lines, film, &mut graphics) {
-                Ok(()) => return,
-                Err(error) => tracing::warn!(%error, "the graphics card gave up on a video"),
-            },
+            Ok(mut graphics) => {
+                stage.change(|state| state.graphics = true);
+                match work(stage, lines, film, &mut graphics) {
+                    Ok(()) => return,
+                    Err(error) => tracing::warn!(%error, "the graphics card gave up on a video"),
+                }
+                stage.change(|state| state.graphics = false);
+            }
             Err(error) => tracing::info!(%error, "the processor has to decode a video"),
         }
         let (width, height) = film.size();

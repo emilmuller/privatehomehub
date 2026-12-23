@@ -3,13 +3,14 @@
 //! Between two requests things are only ever added at the end. Providers recognise the beginning and charge a tenth
 //! for it, and some models only understand their own earlier thoughts if nothing before them changed.
 
-use hub_ai::{Message, Model, Reply, Request, ToolDefinition};
+use hub_ai::{Message, Model, Part, Reply, Request, ToolDefinition};
 use hub_home::ASSISTANT_NAME;
 use hub_protocol::{
     Location,
     ai::{Content, PageKind},
 };
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
+use serde_json::Value;
 
 use crate::{
     Shared,
@@ -19,6 +20,16 @@ use crate::{
     pages::{self, CHARACTER, Row},
     tools,
 };
+
+/// How long providers remember the beginning of a conversation. Until then, leaving something out of it costs more than
+/// it saves.
+const REMEMBERED: SignedDuration = SignedDuration::from_mins(5);
+
+/// How much of a step stays after a pause, in characters.
+const DETAILS: usize = 400;
+
+/// More than this is not worth reading again after every pause, in tokens.
+const LONG_AFTER_A_PAUSE: usize = 80_000;
 
 /// How the hub works. The AI cannot change this part.
 const FOR_A_PERSON: &str = "\
@@ -378,6 +389,12 @@ impl Seen {
             seen.system = system.clone();
             seen.tools = tools.clone();
         }
+        let (pause, details) = last_pause(path);
+        let told = |at: usize| {
+            let message = message(&path[at].body)?;
+            let message = if at < pause { without_thoughts(message) } else { message };
+            Some(if at < details { without_details(message) } else { message })
+        };
         let summary = path.iter().rposition(|entry| matches!(entry.body, Body::Summary { .. }));
         if let Some(at) = summary
             && let Body::Summary { text, keeps_from } = &path[at].body
@@ -388,14 +405,10 @@ impl Seen {
             )));
             let from = keeps_from.and_then(|id| path.iter().position(|entry| entry.id == id)).unwrap_or(at);
             // Thoughts are only valid together with everything that was before them.
-            let kept = path[from..at].iter().filter_map(|entry| message(&entry.body));
-            seen.messages.extend(kept.map(|message| match message {
-                Message::Assistant(reply) => Message::Assistant(Reply { original: None, ..reply }),
-                other => other,
-            }));
+            seen.messages.extend((from..at).filter_map(told).map(without_thoughts));
         }
         let rest = summary.map_or(0, |at| at + 1);
-        seen.messages.extend(path[rest..].iter().filter_map(|entry| message(&entry.body)));
+        seen.messages.extend((rest..path.len()).filter_map(told));
         seen
     }
 
@@ -430,6 +443,80 @@ impl Seen {
     }
 }
 
+/// Where the last pause was, and where the part before it begins that stays as it is.
+fn last_pause(path: &[Entry]) -> (usize, usize) {
+    let pause = path.iter().enumerate().rev().find_map(|(at, entry)| match entry.body {
+        Body::Pause { keeps_from } => Some((at, keeps_from)),
+        _ => None,
+    });
+    let Some((at, keeps_from)) = pause else { return (0, 0) };
+    (at, path[..at].iter().position(|entry| entry.id == keeps_from).unwrap_or(0))
+}
+
+/// Thoughts, and what the provider found on the web, are only valid together with everything that was before them.
+fn without_thoughts(message: Message) -> Message {
+    match message {
+        Message::Assistant(reply) => Message::Assistant(Reply { original: None, ..reply }),
+        other => other,
+    }
+}
+
+/// What a step was given and what came out is long, and the answer already says what matters of it.
+fn without_details(message: Message) -> Message {
+    match message {
+        Message::Assistant(mut reply) => {
+            for part in &mut reply.parts {
+                if let Part::Call(call) = part {
+                    shorten_texts(&mut call.input);
+                }
+            }
+            Message::Assistant(reply)
+        }
+        Message::Tool { call_id, name, output, is_error } => {
+            Message::Tool { call_id, name, output: shortened(output), is_error }
+        }
+        other => other,
+    }
+}
+
+/// The input of a call has to keep its shape.
+fn shorten_texts(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = shortened(std::mem::take(text)),
+        Value::Array(all) => all.iter_mut().for_each(shorten_texts),
+        Value::Object(all) => all.values_mut().for_each(shorten_texts),
+        _ => {}
+    }
+}
+
+fn shortened(text: String) -> String {
+    match text.char_indices().nth(DETAILS + DETAILS / 2).and(text.char_indices().nth(DETAILS)) {
+        Some((end, _)) => {
+            format!("{}… [The hub left out the rest of this old step. Look again if you need it.]", &text[..end])
+        }
+        None => text,
+    }
+}
+
+/// What to write down when somebody goes on after a pause. Nothing if there is nothing to leave out.
+pub fn pause(path: &[Entry], now: Timestamp) -> Option<Body> {
+    // Only between two turns: the steps of one belong together.
+    if !matches!(last_said(path), Some(Body::Person { .. } | Body::Notice { .. })) {
+        return None;
+    }
+    let answered = path.iter().rposition(|entry| matches!(entry.body, Body::Ai { .. }))?;
+    if now.duration_since(path[answered].created_at) < REMEMBERED {
+        return None;
+    }
+    if path[answered..].iter().any(|entry| matches!(entry.body, Body::Pause { .. })) {
+        return None;
+    }
+    // The last turn stays, because people often go on with it.
+    let is_said = |entry: &Entry| matches!(entry.body, Body::Person { .. } | Body::Notice { .. });
+    let keeps_from = path[..answered].iter().rfind(|entry| is_said(entry))?.id;
+    Some(Body::Pause { keeps_from })
+}
+
 pub fn message_tokens(message: &Message) -> usize {
     8 + match message {
         Message::User { content } => content
@@ -448,7 +535,7 @@ pub fn message_tokens(message: &Message) -> usize {
 
 fn message(body: &Body) -> Option<Message> {
     match body {
-        Body::Setup { .. } | Body::Summary { .. } => None,
+        Body::Setup { .. } | Body::Summary { .. } | Body::Pause { .. } => None,
         Body::Background { topics } => {
             let topics = topics.iter().map(|(name, text)| format!("## {name}\n{text}")).collect::<Vec<_>>();
             Some(Message::user(format!(
@@ -485,15 +572,17 @@ pub fn answer(path: &[Entry]) -> String {
 
 /// The step that decides whether it is the AI's turn. The others only add something for the AI.
 pub fn last_said(path: &[Entry]) -> Option<&Body> {
-    path.iter()
-        .rev()
-        .map(|entry| &entry.body)
-        .find(|body| !matches!(body, Body::Setup { .. } | Body::Background { .. } | Body::Summary { .. }))
+    path.iter().rev().map(|entry| &entry.body).find(|body| {
+        !matches!(body, Body::Setup { .. } | Body::Background { .. } | Body::Summary { .. } | Body::Pause { .. })
+    })
 }
 
 /// Whether nothing was said since the last summary, so another one would not help.
 pub fn is_just_shortened(path: &[Entry]) -> bool {
-    let last = path.iter().rev().find(|entry| !matches!(entry.body, Body::Setup { .. } | Body::Background { .. }));
+    let last = path
+        .iter()
+        .rev()
+        .find(|entry| !matches!(entry.body, Body::Setup { .. } | Body::Background { .. } | Body::Pause { .. }));
     matches!(last, Some(Entry { body: Body::Summary { .. }, .. }))
 }
 
@@ -501,6 +590,11 @@ pub fn is_just_shortened(path: &[Entry]) -> bool {
 pub fn room(model: &Model) -> usize {
     let window = model.context_window as usize;
     window.saturating_sub(model.max_output as usize + window / 20)
+}
+
+/// From where on the older part of a conversation is replaced by notes.
+pub fn most(model: &Model, after_a_pause: bool) -> usize {
+    if after_a_pause { room(model).min(LONG_AFTER_A_PAUSE) } else { room(model) }
 }
 
 /// Replaces the older part of a conversation by notes. None when there is nothing to leave out.
@@ -585,6 +679,74 @@ fn told(body: &Body) -> Option<String> {
             let failed = if *failed { ", failed" } else { "" };
             format!("[result of {name}{failed}] {}", tools::cut(output, 2000))
         }
-        Body::Setup { .. } | Body::Background { .. } | Body::Summary { .. } => return None,
+        Body::Setup { .. } | Body::Background { .. } | Body::Summary { .. } | Body::Pause { .. } => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_ai::{Original, Protocol, Stop, ToolCall};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use super::*;
+
+    fn entry(minutes: i64, body: Body) -> Entry {
+        Entry { id: Uuid::now_v7(), created_at: Timestamp::UNIX_EPOCH + SignedDuration::from_mins(minutes), body }
+    }
+
+    fn turn(minutes: i64, long: &str) -> Vec<Entry> {
+        let ai = |parts, stop| {
+            let original = Original { protocol: Protocol::Claude, model: "claude".into(), content: vec![] };
+            Body::Ai { reply: Reply { parts, stop, usage: Default::default(), original: Some(original) }, made: None }
+        };
+        let call = ToolCall { id: "1".into(), name: "show".into(), input: json!({ "code": long, "last": true }) };
+        let result = Body::Result { call: "1".into(), name: "show".into(), output: long.into(), failed: false };
+        vec![
+            entry(minutes, person("Question")),
+            entry(minutes, ai(vec![Part::Call(call)], Stop::Calls)),
+            entry(minutes, result),
+            entry(minutes, ai(vec![Part::Text { text: long.into() }], Stop::Done)),
+        ]
+    }
+
+    fn person(text: &str) -> Body {
+        Body::Person { content: vec![Content::Text { text: text.into() }], note: String::new() }
+    }
+
+    #[test]
+    fn after_a_pause_old_steps_lose_their_details_and_the_last_turn_keeps_them() {
+        let long = "ä".repeat(5000);
+        let mut path = [turn(0, &long), turn(1, &long)].concat();
+        path.push(entry(2, person("More")));
+        let at = |minutes| Timestamp::UNIX_EPOCH + SignedDuration::from_mins(minutes);
+        assert!(pause(&path, at(3)).is_none());
+        assert!(pause(&path[..8], at(30)).is_none(), "nobody said anything new");
+        let before = Seen::of(&path).size();
+
+        path.push(entry(30, pause(&path, at(30)).unwrap()));
+        assert!(pause(&path, at(31)).is_none(), "once is enough");
+        let seen = Seen::of(&path);
+        assert!(seen.size() < before * 3 / 4);
+        let is_long = |message: &Message| match message {
+            Message::User { .. } => false,
+            Message::Assistant(reply) => {
+                assert!(reply.original.is_none());
+                let calls = |call: &ToolCall| {
+                    assert_eq!(call.input["last"], true);
+                    call.input["code"] == long
+                };
+                reply.text() == long || reply.calls().any(calls)
+            }
+            Message::Tool { output, .. } => *output == long,
+        };
+        // What was said stays in full.
+        let all: Vec<_> = seen.messages.iter().map(is_long).collect();
+        assert_eq!(all, [false, false, false, true, false, true, true, true, false]);
+
+        // What comes after the pause has everything.
+        path.extend(turn(31, &long));
+        let seen = Seen::of(&path);
+        assert!(matches!(seen.messages.last(), Some(Message::Assistant(Reply { original: Some(_), .. }))));
+    }
 }

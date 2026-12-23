@@ -1731,6 +1731,7 @@ fn lovers(hearts: &[Person], me: Uuid) -> String {
 fn style_on_photo(cx: &App) -> Style {
     let mut style = Style::clone(&cx.style());
     style.colors = style.colors.on_photo();
+    style.dark = true;
     style
 }
 

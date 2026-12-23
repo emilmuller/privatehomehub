@@ -158,7 +158,7 @@ impl<R: Read + Seek> Video<R> {
 
 /// The index of a video is read into memory as a whole, so its size must make sense. Everything else is skipped.
 /// Gives the index.
-fn check_index(file: &mut (impl Read + Seek), len: u64) -> Result<Vec<u8>> {
+pub(crate) fn check_index(file: &mut (impl Read + Seek), len: u64) -> Result<Vec<u8>> {
     let (mut at, mut index) = (0, Vec::new());
     while at + 8 <= len {
         file.seek(SeekFrom::Start(at))?;

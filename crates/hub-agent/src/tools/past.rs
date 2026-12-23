@@ -113,7 +113,7 @@ impl Job for ReadConversation {
                     let note = if removed.is_some() { REMOVED } else { "" };
                     format!("Result of {name}: {}{note}", super::cut(output, 1000))
                 }
-                Body::Setup { .. } | Body::Background { .. } | Body::Summary { .. } => continue,
+                Body::Setup { .. } | Body::Background { .. } | Body::Summary { .. } | Body::Pause { .. } => continue,
             };
             let text = format!("{}\n{text}\n\n", clock::written(entry.created_at, &zone));
             let page = pages.last_mut().filter(|page| page.is_empty() || page.len() + text.len() < PAGE);

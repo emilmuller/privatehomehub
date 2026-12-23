@@ -48,6 +48,8 @@ pub struct Status {
     pub playing: bool,
     pub waiting: bool,
     pub ended: bool,
+    /// The graphics card decodes it.
+    pub graphics: bool,
     /// It cannot be played here. Another program may be able to.
     pub refused: bool,
     /// It does not arrive at the moment.

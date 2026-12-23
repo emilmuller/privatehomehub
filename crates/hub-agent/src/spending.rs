@@ -59,6 +59,7 @@ impl Spending {
         let began = Instant::now();
         let mut has_begun = false;
         let mut first_word = None;
+        let mut bits = 0;
         let reply = self
             .client
             .reply(model, request, |piece| {
@@ -66,7 +67,8 @@ impl Spending {
                     has_begun = true;
                     open.usage = asked(request);
                 }
-                if matches!(piece, Piece::Text(_) | Piece::Call(_)) {
+                if matches!(piece, Piece::Text(_) | Piece::Call(_) | Piece::Input(_)) {
+                    bits += 1;
                     first_word.get_or_insert_with(|| began.elapsed());
                 }
                 if let Piece::Thinking(text) | Piece::Text(text) = &piece {
@@ -92,6 +94,8 @@ impl Spending {
             searches = usage.searches,
             cents = format_args!("{:.2}", cost(model, usage) * 100.),
             first_word_ms = first_word.map(|time| time.as_millis() as u64),
+            // How many bits it came in. Few for a long answer mean that people do not see it grow.
+            bits,
             all_ms = began.elapsed().as_millis() as u64,
             "Asked a model"
         );
