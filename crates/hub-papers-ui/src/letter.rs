@@ -12,14 +12,17 @@ use uuid::Uuid;
 const WIDEST: f32 = 780.;
 
 pub enum Sheet {
-    Picture(Arc<Image>),
+    /// With its width divided by its height.
+    Picture(Arc<Image>, f32),
     Text(SharedString),
 }
 
 impl From<Page> for Sheet {
     fn from(page: Page) -> Self {
         match page {
-            Page::Picture { picture } => Self::Picture(Arc::new(Image::from_bytes(ImageFormat::Jpeg, picture.0))),
+            Page::Picture { picture, shape } => {
+                Self::Picture(Arc::new(Image::from_bytes(ImageFormat::Jpeg, picture.0)), shape)
+            }
             Page::Text { text } => Self::Text(text.trim().to_owned().into()),
         }
     }
@@ -40,11 +43,11 @@ pub fn draw(paper: Uuid, sheets: &[Sheet], cx: &App) -> AnyElement {
     let sheets = sheets.iter().enumerate().map(|(index, sheet)| {
         let page = div().w_full().max_w(px(WIDEST)).rounded(px(6.)).overflow_hidden().shadow_lg();
         let page = match sheet {
-            Sheet::Picture(picture) => page.child(img(picture.clone()).w_full()),
+            Sheet::Picture(picture, shape) => page.aspect_ratio(*shape).child(img(picture.clone()).size_full()),
             Sheet::Text(text) => page
                 .px(px(44.))
                 .py(px(38.))
-                .bg(c.card)
+                .bg(c.flyout)
                 .border_1()
                 .border_color(c.card_border)
                 .text_body(&style)

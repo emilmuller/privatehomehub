@@ -220,20 +220,15 @@ impl Paperwork {
             async move |session| session.accept_proposals(paper, &accept).await,
             move |this, cx| {
                 this.edit = None;
-                let words = match &*ids {
-                    [one] => format!("Added “{}”", this.title(paper, *one)),
-                    all => format!("Added all {}", all.len()),
-                };
-                can_undo(words, move |session| take_back(session, paper, ids), cx);
+                can_undo(move |session| take_back(session, paper, ids), cx);
             },
             cx,
         );
     }
 
     pub fn dismiss(&mut self, paper: Uuid, proposal: Uuid, cx: &mut Context<Self>) {
-        let then = move |this: &mut Self, cx: &mut Context<Self>| {
-            let words = format!("Left out “{}”", this.title(paper, proposal));
-            can_undo(words, move |session| take_back(session, paper, vec![proposal]), cx);
+        let then = move |_: &mut Self, cx: &mut Context<Self>| {
+            can_undo(move |session| take_back(session, paper, vec![proposal]), cx);
         };
         self.ask(vec![proposal], async move |session| session.dismiss_proposal(paper, proposal).await, then, cx);
     }
@@ -241,12 +236,6 @@ impl Paperwork {
     pub fn take_back(&mut self, paper: Uuid, proposal: Uuid, cx: &mut Context<Self>) {
         let call = async move |session: Session| session.take_back_proposal(paper, proposal).await;
         self.ask(vec![proposal], call, |_, _| {}, cx);
-    }
-
-    fn title(&self, paper: Uuid, proposal: Uuid) -> String {
-        let papers = self.papers.ready().into_iter().flatten();
-        let mut proposals = papers.filter(|other| other.id == paper).flat_map(|paper| &paper.proposals);
-        proposals.find(|other| other.id == proposal).map(|found| found.what.title().to_owned()).unwrap_or_default()
     }
 
     fn read_again(&mut self, paper: Uuid, cx: &mut Context<Self>) {
@@ -362,7 +351,9 @@ impl Paperwork {
             PaperState::Read => paper.sender.clone(),
         };
         let front = match &paper.state {
-            PaperState::Reading => progress_ring(SharedString::from(format!("reading-{id}")), px(18.), cx).into_any_element(),
+            PaperState::Reading => {
+                progress_ring(SharedString::from(format!("reading-{id}")), px(18.), cx).into_any_element()
+            }
             PaperState::Failed { .. } => Icon::Warning.size(px(18.)).text_color(c.waiting_text).into_any_element(),
             PaperState::Read => LETTER.size(px(18.)).into_any_element(),
         };
@@ -411,7 +402,7 @@ impl Paperwork {
             Button::new("share", "Only you")
                 .icon(Icon::Lock)
                 .kind(Kind::Subtle)
-                .hint("Nobody else can open it. Share it with everyone at home")
+                .hint("Share")
                 .busy(self.busy.contains(&id))
                 .on_click(cx.listener(move |this, _, window, cx| this.ask_to_share(id, window, cx)))
                 .into_any_element()
@@ -485,7 +476,7 @@ impl Paperwork {
                 let count = all.len();
                 let busy = all.iter().any(|proposal| self.busy.contains(proposal));
                 let add_all = (count > 1 && self.edit.is_none()).then(|| {
-                    Button::new("add-all", format!("Add all {count}"))
+                    Button::new("add-all", if count == 2 { "Add both".into() } else { format!("Add all {count}") })
                         .primary()
                         .large()
                         .wide()
@@ -493,12 +484,14 @@ impl Paperwork {
                         .busy(busy)
                         .on_click(cx.listener(move |this, _, _, cx| this.accept(id, &all, cx)))
                 });
+                // With a button for all of them, the others are quieter.
+                let is_only = add_all.is_none();
                 let cards = paper.proposals.iter().enumerate().map(|(turn, proposal)| {
-                    let card = div().child(self.proposal(id, proposal, cx));
+                    let card = div().child(self.proposal(id, proposal, is_only, cx));
                     card.rise(SharedString::from(format!("proposal-{}", proposal.id)), turn).into_any_element()
                 });
                 let cards: Vec<_> = cards.collect();
-                div().flex().flex_col().gap(px(12.)).children(cards).children(add_all).into_any_element()
+                div().flex().flex_col().gap(px(12.)).children(add_all).children(cards).into_any_element()
             }
         };
         div()
@@ -623,7 +616,8 @@ fn bind_keys(cx: &mut App) {
     impl Global for Bound {}
     if !cx.has_global::<Bound>() {
         cx.set_global(Bound);
-        cx.bind_keys([KeyBinding::new("secondary-v", Paste, Some(KEYS))]);
+        let keys = if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" };
+        cx.bind_keys([KeyBinding::new(keys, Paste, Some(KEYS))]);
     }
 }
 

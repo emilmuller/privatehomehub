@@ -14,9 +14,9 @@ use uuid::Uuid;
 use crate::page::Paperwork;
 
 impl Paperwork {
-    pub fn proposal(&self, paper: Uuid, proposal: &Proposal, cx: &mut Context<Self>) -> AnyElement {
+    pub fn proposal(&self, paper: Uuid, proposal: &Proposal, is_only: bool, cx: &mut Context<Self>) -> AnyElement {
         match proposal.state {
-            ProposalState::Waiting => self.waiting(paper, proposal, cx),
+            ProposalState::Waiting => self.waiting(paper, proposal, is_only, cx),
             ProposalState::Added { .. } => {
                 let words = match &proposal.what {
                     Suggested::Event(details) | Suggested::Reminder(details) => {
@@ -31,7 +31,7 @@ impl Paperwork {
         }
     }
 
-    fn waiting(&self, paper: Uuid, proposal: &Proposal, cx: &mut Context<Self>) -> AnyElement {
+    fn waiting(&self, paper: Uuid, proposal: &Proposal, is_only: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let id = proposal.id;
@@ -39,7 +39,7 @@ impl Paperwork {
         let edit = self.edit.as_ref().filter(|edit| edit.proposal == id);
         let button = |name: &str| SharedString::from(format!("{name}-{id}"));
         let add = Button::new(button("add"), "Add")
-            .primary()
+            .when(is_only, Button::primary)
             .busy(is_busy)
             .on_click(cx.listener(move |this, _, _, cx| this.accept(paper, &[id], cx)));
 

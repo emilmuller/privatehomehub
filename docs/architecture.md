@@ -22,6 +22,8 @@ flowchart LR
     server --> papers[hub-papers]
     papers --> calendar
     papers --> files
+    desktop --> papersui[hub-papers-ui]
+    papersui --> calendarui
     server --> chatai[hub-chat-ai]
     chatai --> messages
     chatai --> messenger
@@ -94,6 +96,7 @@ flowchart LR
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
+| `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
 | `hub-messages-ui` | The screens for chats between people. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos and files come from the crates they belong to. |

@@ -15,6 +15,8 @@ use hub_client::{
 };
 use serde_json::{Value, json};
 
+use crate::letters;
+
 /// Always the same, because the hub remembers where its AI is.
 const ADDRESS: &str = "127.0.0.1:47640";
 
@@ -152,6 +154,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if is_told("Here you are a member of a chat") {
         return in_a_chat(last, turn);
+    }
+    if about("call sort_letter now") {
+        return Say { calls: vec![("sort_letter", letters::sorted(&question))], ..Say::default() };
     }
     if about("write its title") {
         let text = match () {
