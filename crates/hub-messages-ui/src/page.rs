@@ -340,10 +340,12 @@ impl Messages {
                     .on_click(move |_, _, cx| open_apart(id, cx)),
             );
         }
-        toolbar.right(Button::icon_only("details-button", Icon::Named("properties"), about).on_click(cx.listener(|this, _, _, cx| {
-            this.shows_details = !this.shows_details;
-            cx.notify();
-        })))
+        toolbar.right(Button::icon_only("details-button", Icon::Named("properties"), about).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.shows_details = !this.shows_details;
+                cx.notify();
+            },
+        )))
     }
 
     /// Nothing is open, or there is nothing yet.

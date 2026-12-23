@@ -57,7 +57,7 @@ pub fn keep_on_top(on_top: bool, window: &Window) {
 }
 
 #[cfg(target_os = "windows")]
-fn native(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
+pub(crate) fn native(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(windows::Win32::Foundation::HWND(handle.hwnd.get() as *mut _)),

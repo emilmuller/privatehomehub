@@ -31,6 +31,7 @@ mod region;
 mod style;
 mod tick;
 mod window;
+mod window_icon;
 
 pub use button::{Button, Kind, Link};
 pub use choose::{
@@ -61,6 +62,7 @@ pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, remove_system_shadow,
     see_through, window_buttons,
 };
+pub use window_icon::{set_window_face, set_window_icon};
 
 use gpui_kit::App;
 

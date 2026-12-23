@@ -82,7 +82,7 @@ fn portrait(name: &str) -> usize {
     hash as usize % PORTRAITS.len()
 }
 
-fn initials(name: &str) -> String {
+pub(crate) fn initials(name: &str) -> String {
     let mut words = name.split_whitespace().filter_map(|word| word.chars().next());
     let first = words.next();
     let last = words.next_back();
