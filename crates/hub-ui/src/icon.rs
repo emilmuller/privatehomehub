@@ -394,6 +394,10 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        // Words in drawings are written with these. gpui asks for the two that Zed has, and gets ours.
+        if path.starts_with("fonts/") {
+            return Ok(Some(Cow::Borrowed(crate::style::drawn_font(path.contains("Lilex")))));
+        }
         let Some(path) = path.strip_prefix("icons/").and_then(|path| path.strip_suffix(".svg")) else {
             return Ok(None);
         };

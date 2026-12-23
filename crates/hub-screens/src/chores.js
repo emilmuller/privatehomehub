@@ -30,7 +30,7 @@ const actions = {
     },
     move({ id, day }) { sql`update chores set due = ${day}::date where id = ${id}`; },
     tick({ id, done }) { sql`update chores set done_at = case when ${done} then now() end where id = ${id}`; },
-    remove({ id }) { sql`delete from entities where id = ${id}`; return "Deleted"; },
+    remove({ id }) { sql`delete from entities where id = ${id}`; },
 };
 function glance() {
     const [{ n }] = sql`select count(*)::int as n from chores where done_at is null`;
