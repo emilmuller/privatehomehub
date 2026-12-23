@@ -350,6 +350,22 @@ impl Books {
         Ok(rows.into_iter().map(Talk::from).collect())
     }
 
+    /// What a person said something in lately, or heard something from, newest first.
+    pub async fn recent_talks(&self, days: i32, most: i64) -> Result<Vec<Talk>> {
+        let rows: Vec<TalkRow> = sqlx::query_as(
+            "select * from conversations c where not archived and updated_at > now() - make_interval(days => $1)
+                 and (kind = 'chat' or kind = 'task' and exists (
+                     select from notifications n
+                     where n.conversation_id = c.id and n.created_at > now() - make_interval(days => $1)))
+             order by updated_at desc limit $2",
+        )
+        .bind(days)
+        .bind(most)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(Talk::from).collect())
+    }
+
     pub async fn talk(&self, id: Uuid) -> Result<Option<Talk>> {
         talk(&self.pool, id).await
     }

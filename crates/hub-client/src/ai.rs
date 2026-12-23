@@ -4,8 +4,8 @@ use hub_protocol::{
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, Answer, ComputerCall, ComputerReady,
         ComputerResult, Content, Conversation, ConversationChange, ConversationDetails, Found, Memory, NewConversation,
-        NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission, Queued, Schedule,
-        ScheduleChange,
+        NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission, Placed, Queued,
+        Schedule, ScheduleChange,
     },
 };
 use reqwest::Method;
@@ -91,6 +91,11 @@ impl Ai {
         let content = vec![Content::Text { text: text.into() }];
         let time_zone = jiff::tz::TimeZone::system().iana_name().map(str::to_owned);
         self.send(conversation, &NewMessage { content, time_zone, ..Default::default() }).await
+    }
+
+    /// Says something in the one long chat with the AI. The hub finds out which conversation it belongs to.
+    pub async fn say_anywhere(&self, message: &NewMessage) -> Result<Placed, Error> {
+        self.post("/messages", message).await
     }
 
     /// Takes back a message the AI has not seen yet.
