@@ -337,7 +337,8 @@ pub struct InPhotos {
     pub portrait: Option<FaceIn>,
     /// Whether the hub recognises them in new photos. It recognises nobody until somebody says yes.
     pub recognised: bool,
-    /// Whether whoever asks can change that: everybody for themselves, and the owner for those without an account.
+    /// Whether whoever asks can change that: everybody for themselves, and whoever looks after them for
+    /// those without an account.
     pub may_decide: bool,
     /// Where the hub thinks that it saw them and nobody has said yet whether that is right. Only the newest.
     pub guesses: Vec<Guess>,

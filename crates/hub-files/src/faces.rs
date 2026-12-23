@@ -1,7 +1,7 @@
 //! Recognises people in photos, if they want that.
 //!
-//! Everybody decides for themselves, and the owner for those without an account, such as small children. Until then,
-//! nothing is recognised. What is kept is only what the faces of those who said yes look like, taken from photos in
+//! Everybody decides for themselves, and whoever looks after them for those without an account, such as small children.
+//! Until then, nothing is recognised. What is kept is only what the faces of those who said yes look like, taken from photos in
 //! which somebody said who it is. A face that matches nobody is forgotten right away.
 //!
 //! What somebody looks like in a private photo is only used for private photos of the same user. Otherwise a name in a
@@ -74,7 +74,6 @@ impl Files {
             at: At,
         }
         let recognised: Vec<Uuid> = sqlx::query_scalar("select person from recognised").fetch_all(&self.0.pool).await?;
-        let accounts: HashSet<Uuid> = self.0.vault.accounts().await?.into_iter().map(|(person, _)| person).collect();
         let tags: Vec<Row> = sqlx::query_as(
             "select t.id, t.item, t.person, t.confirmed, t.face_x, t.face_y, t.face_w, t.face_h
              from tags t join items i on i.id = t.item
@@ -87,7 +86,10 @@ impl Files {
         for tag in tags {
             of.entry(tag.person).or_default().push(tag);
         }
-        let people = self.0.home.people().await?.into_iter().map(|person| {
+        let people = self.0.home.people().await?;
+        let everybody: Vec<Uuid> = people.iter().map(|person| person.id).collect();
+        let decides = self.0.vault.decides_for(viewer.user, &everybody).await?;
+        let people = people.into_iter().map(|person| {
             let tags = of.remove(&person.id).unwrap_or_default();
             // The largest face among the newest, and any photo at all if there is none.
             let size = |face: &Face| face.width * face.height;
@@ -100,7 +102,7 @@ impl Files {
                 count: tags.len() as u64,
                 portrait: portrait.or_else(|| tags.first().map(|tag| FaceIn { file: tag.item, face: tag.at.face() })),
                 recognised: recognised.contains(&person.id),
-                may_decide: decides(viewer, person.id, accounts.contains(&person.id)),
+                may_decide: decides.contains(&person.id),
                 guesses: guesses
                     .filter_map(|tag| Some(Guess { tag: tag.id, file: tag.item, face: tag.at.face()? }))
                     .take(24)
@@ -113,7 +115,7 @@ impl Files {
     /// Says yes or no for somebody. After a no, everything is gone that was known about their face, and all guesses.
     pub async fn recognise(&self, viewer: &Viewer, person: Uuid, yes: bool) -> Result<()> {
         self.0.home.person(person).await?.ok_or(FilesError::NotFound)?;
-        if !decides(viewer, person, self.0.vault.account_of(person).await?.is_some()) {
+        if self.0.vault.decides_for(viewer.user, &[person]).await?.is_empty() {
             return Err(FilesError::NotAllowed("Only they can decide that themselves"));
         }
         if yes {
@@ -127,6 +129,14 @@ impl Files {
             sqlx::query("delete from recognised where person = $1").bind(person).execute(&self.0.pool).await?;
         }
         Ok(())
+    }
+
+    /// Somebody is not at home here any more. The photos of them stay, but do not say that it is them.
+    pub async fn forget_person(&self, person: Uuid) -> Result<()> {
+        let mut tx = self.0.pool.begin().await?;
+        sqlx::query("delete from recognised where person = $1").bind(person).execute(&mut *tx).await?;
+        sqlx::query("delete from tags where person = $1 and home is null").bind(person).execute(&mut *tx).await?;
+        Ok(tx.commit().await?)
     }
 
     /// Where faces are in a photo, so that somebody can say whose they are. This recognises nobody and keeps nothing.
@@ -344,9 +354,4 @@ impl Files {
         .await?;
         Ok(())
     }
-}
-
-/// Everybody decides for themselves, and the owner for those who cannot sign in.
-fn decides(viewer: &Viewer, person: Uuid, has_account: bool) -> bool {
-    if has_account { viewer.person == person } else { viewer.is_owner }
 }
