@@ -1,16 +1,23 @@
 //! Whole calls between devices on this computer, over real sockets, with made-up sound.
 
 use std::{
+    collections::HashMap,
     net::{IpAddr, Ipv4Addr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use hub_calls::{CallView, Caller, Chats, Ending, Entered, Entering, From, Setup, Stage};
-use hub_relay::{Joining, Left};
-use tokio::{runtime::Runtime, sync::mpsc::unbounded_channel};
+use hub_relay::{Joining, Left, Passing, Way};
+use tokio::{
+    runtime::Runtime,
+    sync::mpsc::{UnboundedSender, unbounded_channel},
+};
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+/// How long it takes from one home to the other.
+const BETWEEN: Duration = Duration::from_millis(20);
 
 /// A chat that everybody here is in. Says everything to everybody, as the real one does.
 #[derive(Default)]
@@ -20,11 +27,13 @@ struct Room {
     epoch: Mutex<u64>,
     /// The hub, in a group.
     hub: Option<(hub_relay::Calls, Runtime)>,
+    /// Those who are in another home, and what their hub does for them.
+    away: Mutex<HashMap<Uuid, Option<Arc<Passing>>>>,
 }
 
 impl Room {
     fn group() -> Self {
-        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_time().build().unwrap();
         // Nobody has to hear who comes and goes.
         let places = vec![IpAddr::V4(Ipv4Addr::LOCALHOST)];
         let calls = hub_relay::Calls::start(unbounded_channel().0, Some(places)).unwrap();
@@ -62,10 +71,40 @@ impl Chats for Chat {
 
     fn enter(&self, entering: Entering, answer: Box<dyn FnOnce(Option<Entered>) + Send>) {
         let (calls, runtime) = self.room.hub.as_ref().unwrap();
-        let (calls, account, device) = (calls.clone(), self.account, self.device);
+        let (calls, account, device, room) = (calls.clone(), self.account, self.device, self.room.clone());
         runtime.spawn(async move {
             let Entering { chat, call, video, part, terms } = entering;
-            let joined = calls.join(Joining { chat, call, video, account, device, part, terms }).await.unwrap();
+            let joining = Joining { chat, call, video, account, device, part, terms };
+            let is_away = room.away.lock().unwrap().contains_key(&account);
+            let joined = if is_away {
+                // Between the two hubs, everything takes 20 ms in each direction.
+                let (there, mut arrives) = unbounded_channel::<(Instant, Vec<u8>)>();
+                let (back, mut returns) = unbounded_channel::<(Instant, Vec<u8>)>();
+                let way = |way: UnboundedSender<_>| -> Way {
+                    Arc::new(move |packet: &[u8]| _ = way.send((Instant::now() + BETWEEN, packet.to_vec())))
+                };
+                let passing = Arc::new(Passing::open(Some(&[IpAddr::V4(Ipv4Addr::LOCALHOST)]), way(there)));
+                let device_terms = joining.terms.clone();
+                let (mut joined, afar) = calls.join_from_afar(joining, way(back)).await.unwrap();
+                joined.terms = passing.agree(&device_terms, joined.terms).unwrap();
+                let passes = passing.clone();
+                tokio::spawn(async move {
+                    while let Some((due, packet)) = arrives.recv().await {
+                        tokio::time::sleep_until(due.into()).await;
+                        afar.arrived(&packet);
+                    }
+                });
+                tokio::spawn(async move {
+                    while let Some((due, packet)) = returns.recv().await {
+                        tokio::time::sleep_until(due.into()).await;
+                        passes.arrived(&packet);
+                    }
+                });
+                room.away.lock().unwrap().insert(account, Some(passing));
+                joined
+            } else {
+                calls.join(joining).await.unwrap()
+            };
             let is_first = joined.others.is_empty();
             answer(Some(Entered { chat, call: joined.call, is_first, terms: joined.terms }));
         });
@@ -240,4 +279,36 @@ fn a_group_talks_through_the_hub() {
     std::thread::sleep(Duration::from_millis(100));
     let over = room.over.lock().unwrap().clone();
     assert!(matches!(over[..], [(who, Ending::Done { .. })] if who == accounts[3]), "{over:?}");
+}
+
+#[test]
+fn two_homes_talk_through_both_hubs() {
+    let room = Arc::new(Room::group());
+    let chat = Uuid::new_v4();
+    let accounts = [(); 3].map(|()| Uuid::new_v4());
+    room.away.lock().unwrap().extend([(accounts[1], None), (accounts[2], None)]);
+    let [anna, kari, nils] = accounts.map(|account| device(&room, account));
+    let start = Instant::now();
+    anna.call(chat, true);
+    for caller in [&kari, &nils] {
+        let call = sees(caller, "that it rings", |calls| calls.len() == 1)[0].id;
+        caller.answer(call, true);
+    }
+    let hears = |calls: &[CallView]| {
+        is_talking(calls) && calls[0].others.iter().filter(|other| other.seat.is_some() && other.speaks).count() == 2
+    };
+    for (name, caller) in [("Anna", &anna), ("Kari", &kari), ("Nils", &nils)] {
+        sees(caller, "that both others speak", hears);
+        println!("{name} hears both others after {:?}", start.elapsed());
+    }
+    std::thread::sleep(Duration::from_secs(4));
+    for caller in [&anna, &kari, &nils] {
+        let quality = caller.calls().borrow()[0].quality;
+        println!("{quality:?}");
+        assert!(quality.made_up < 0.15, "{quality:?}");
+    }
+    let far = kari.calls().borrow()[0].quality.round_trip;
+    assert!(far >= BETWEEN * 2 && far < BETWEEN * 4, "{far:?}");
+    let ports = room.away.lock().unwrap().values().filter(|passing| passing.is_some()).count();
+    assert_eq!(ports, 2);
 }

@@ -33,6 +33,25 @@ pub struct Terms {
     fingerprint: String,
     /// Where the device can be reached.
     places: Vec<String>,
+    /// These are the addresses of somebody in between, and the device is further away than it looks.
+    #[serde(default)]
+    is_far: bool,
+}
+
+impl Terms {
+    /// For a device that reaches this one through somebody who passes everything on, and is at `places`.
+    pub fn through(self, places: &[SocketAddr]) -> Self {
+        Self { places: written(places), is_far: true, ..self }
+    }
+
+    /// What the other device says first when it looks for a way to this one.
+    pub fn greeting_from(&self, other: &Self) -> Vec<u8> {
+        format!("{}:{}", self.name, other.name).into_bytes()
+    }
+}
+
+fn written(places: &[SocketAddr]) -> Vec<String> {
+    places.iter().filter_map(|place| Some(Candidate::host(*place, "udp").ok()?.to_sdp_string())).collect()
 }
 
 /// A stream on a line. A hub passes the streams of many people on over one line, so they are counted.
@@ -195,8 +214,7 @@ impl Line {
         let direct = self.rtc.direct_api();
         let IceCreds { ufrag: name, pass: password } = direct.local_ice_credentials();
         let fingerprint = direct.local_dtls_fingerprint().to_string();
-        let places = self.places.iter().filter_map(|place| Candidate::host(*place, "udp").ok());
-        Terms { name, password, fingerprint, places: places.map(|place| place.to_sdp_string()).collect() }
+        Terms { name, password, fingerprint, places: written(&self.places), is_far: false }
     }
 
     /// Whether both ends seem to be in the same network. Known once they agreed.
@@ -213,7 +231,7 @@ impl Line {
         }
         let theirs_are = theirs.places.iter().filter_map(|place| Candidate::from_sdp_string(place).ok());
         let mut theirs_are = theirs_are.map(|place| place.addr());
-        self.is_near = theirs_are.any(|place| self.places.iter().any(|mine| is_near(*mine, place)));
+        self.is_near = !theirs.is_far && theirs_are.any(|place| self.places.iter().any(|mine| is_near(*mine, place)));
         if self.is_near {
             self.rtc.bwe().reset(Bitrate::from(u64::from(FIRST_GUESS_NEAR)));
         }
