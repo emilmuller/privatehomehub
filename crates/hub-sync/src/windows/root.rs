@@ -98,7 +98,8 @@ impl Show for Explorer {
                 .with_version(VERSION)
                 .with_allow_pinning(true)
                 .with_population_type(PopulationType::AlwaysFull)
-                // A film begins to play before all of it is here.
+                // Programs could read the beginning before all of it is here. In practice Windows asks for the whole
+                // file when somebody opens it, probably to look for viruses.
                 .with_hydration_type(HydrationType::Progressive)
                 // Windows may let go of what nobody opened for long when the disk is nearly full.
                 .with_hydration_policy(HydrationPolicy::AutoDehydrationAllowed)

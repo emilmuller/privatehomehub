@@ -62,6 +62,12 @@ impl SavedSession {
         self.open.is_some()
     }
 
+    /// Whether the hub sees both as the same sign-in. A new one of the same device ends the one before.
+    pub fn is_same(&self, other: &Self) -> bool {
+        let token = |saved: &Self| saved.open.as_ref().map(|open| open.token.clone());
+        self.hub_key == other.hub_key && token(self) == token(other)
+    }
+
     /// Leaves out everything that gets in without the password.
     pub fn locked(self) -> Self {
         Self { open: None, ..self }

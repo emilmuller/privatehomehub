@@ -2,7 +2,10 @@ use std::{future::Future, pin::pin};
 
 use futures::{Stream, StreamExt};
 use gpui_kit::{App, Global, Task};
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::{
+    runtime::Handle,
+    sync::mpsc::{UnboundedReceiver, unbounded_channel},
+};
 
 /// The runtime that talks to the network. The user interface has its own and must never wait for this one.
 pub struct Online(tokio::runtime::Runtime);
@@ -19,6 +22,11 @@ impl Online {
             .expect("a computer that can open windows can start two threads");
         Self(runtime)
     }
+}
+
+/// For what brings threads of its own and talks to the hub from there.
+pub fn runtime(cx: &App) -> Handle {
+    cx.global::<Online>().0.handle().clone()
 }
 
 /// Runs a call to the hub. Await the task on the user interface side, or detach it.

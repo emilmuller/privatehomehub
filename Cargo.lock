@@ -6269,6 +6269,7 @@ dependencies = [
  "hub-messages-ui",
  "hub-papers-ui",
  "hub-screens-ui",
+ "hub-sync",
  "hub-ui",
  "hub-weather-ui",
  "interprocess",
