@@ -12,11 +12,13 @@
 pub mod bubble;
 mod composer;
 pub mod days;
+mod exactly;
 mod glance;
 mod hands;
 mod jobs;
 pub mod look;
 mod mind;
+mod model;
 pub mod motion;
 mod news;
 pub mod offers;
@@ -33,6 +35,7 @@ use hub_ui::Icon;
 
 pub use glance::AtHand;
 pub use mind::MIND;
+pub use model::ModelInUse;
 pub use page::{Assistant, Back, ComeForward};
 
 /// One of the chats in Messages, so it has no window of its own. Only its topics can have one.

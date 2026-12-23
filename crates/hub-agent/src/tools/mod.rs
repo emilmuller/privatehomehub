@@ -45,6 +45,11 @@ use crate::{
     books::{Origin, Talk},
 };
 
+tokio::task_local! {
+    /// The call that is running, by the name the model gave it. Several run at the same time, and share their work.
+    pub static CALL: String;
+}
+
 /// What a tool works with. It holds the databases of the person the AI works for and nobody else's.
 pub struct Work {
     pub account: Arc<Account>,

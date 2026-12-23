@@ -15,6 +15,7 @@ fn conversation(state: ConversationState) -> Conversation {
         title: "Milk".into(),
         kind: ConversationKind::Chat,
         parent: None,
+        call: None,
         state,
         problem: None,
         model: None,
@@ -72,7 +73,7 @@ fn an_answer_stays_the_same_one_from_the_first_word_to_the_last() {
     talk.apply(writes(6, "is."));
     assert_eq!(answers(&talk), [(0, "There is.".into(), true)]);
     let done = AiPart::Text { text: "There is.".into() };
-    talk.apply(entry(EntryBody::Ai { parts: vec![done], interrupted: false }));
+    talk.apply(entry(EntryBody::Ai { parts: vec![done], interrupted: false, made: None }));
     assert_eq!(answers(&talk), [(0, "There is.".into(), false)]);
 }
 
@@ -90,10 +91,10 @@ fn nothing_is_missed_or_repeated_when_the_conversation_is_opened_in_the_middle_o
 fn what_the_ai_does_between_two_answers_is_one_row() {
     let mut talk = talk(None);
     let thought = AiPart::Thinking { text: "Milk is out.".into() };
-    talk.apply(entry(EntryBody::Ai { parts: vec![thought, call("a"), call("b")], interrupted: false }));
+    talk.apply(entry(EntryBody::Ai { parts: vec![thought, call("a"), call("b")], interrupted: false, made: None }));
     talk.apply(entry(EntryBody::Result { call: "a".into(), output: "Done".into(), failed: false }));
     let states = |talk: &Talk| match &talk.rows()[..] {
-        [Row::Work { steps, .. }] => steps.iter().map(|step| step.state).collect::<Vec<_>>(),
+        [Row::Work { steps, .. }, ..] => steps.iter().map(|step| step.state).collect::<Vec<_>>(),
         other => panic!("{other:?}"),
     };
     assert_eq!(states(&talk), [StepState::Done, StepState::Done, StepState::Running]);
@@ -107,12 +108,12 @@ fn a_question_takes_the_place_of_its_step_until_it_is_answered() {
     let mut talk = talk(None);
     let id = Uuid::now_v7();
     let waits_for = Some(WaitsFor::Question { question: "Which milk?".into(), choices: vec![] });
-    talk.apply(entry(EntryBody::Ai { parts: vec![call("a")], interrupted: false }));
+    talk.apply(entry(EntryBody::Ai { parts: vec![call("a")], interrupted: false, made: None }));
     talk.apply(AiEvent::Call {
         call: Call { id, conversation: ID, call: "a".into(), name: "x".into(), title: "x".into(), waits_for },
     });
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Waiting) });
     assert!(matches!(&talk.rows()[..], [Row::Wait(_)]));
     talk.answered(id);
-    assert!(matches!(&talk.rows()[..], [Row::Work { .. }]));
+    assert!(matches!(&talk.rows()[..], [Row::Work { .. }, ..]));
 }
