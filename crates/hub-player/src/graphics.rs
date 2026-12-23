@@ -13,6 +13,8 @@ pub struct Graphics<'a> {
     by: usize,
     from: f64,
     is_first: bool,
+    /// How many pictures of this part came out.
+    count: usize,
 }
 
 impl<'a> Graphics<'a> {
@@ -24,7 +26,7 @@ impl<'a> Graphics<'a> {
         };
         let (width, height) = film.filmed();
         let opener = FilmOpener::new(&Gpu::open()?, coding, width, height)?;
-        Ok(Self { film, opener, by: film.smaller(most), from: 0., is_first: true })
+        Ok(Self { film, opener, by: film.smaller(most), from: 0., is_first: true, count: 0 })
     }
 }
 
@@ -45,12 +47,13 @@ fn shot(picture: &Plain, from: f64, by: usize) -> Option<Shot> {
 
 impl Decodes for Graphics<'_> {
     fn begin(&mut self, from: f64) {
-        (self.from, self.is_first) = (from, true);
+        (self.from, self.is_first, self.count) = (from, true, 0);
     }
 
     fn put(&mut self, data: &[u8], sample: &Sample, _: bool) -> Result<Ready, String> {
         let (mut shots, mut until) = (Vec::new(), f64::MIN);
         let mut take = |picture: Plain| {
+            self.count += 1;
             // They come in order.
             until = picture.at.as_secs_f64() + 0.0001;
             shots.extend(shot(&picture, self.from, self.by));
@@ -65,9 +68,13 @@ impl Decodes for Graphics<'_> {
 
     fn end(&mut self) -> Result<Vec<Shot>, String> {
         let mut shots = Vec::new();
-        let done = self.opener.end(&mut |picture| shots.extend(shot(&picture, self.from, self.by)));
+        let done = self.opener.end(&mut |picture| {
+            self.count += 1;
+            shots.extend(shot(&picture, self.from, self.by));
+        });
         done.map_err(|error| error.to_string())?;
-        Ok(shots)
+        // Some cards take very small videos and then never say anything.
+        if self.count == 0 && !self.is_first { Err("no pictures came out".into()) } else { Ok(shots) }
     }
 }
 
@@ -95,7 +102,7 @@ mod tests {
                 }
             };
             let mut processor = film.decoder(1280).unwrap();
-            for part in film.parts().iter().take(2) {
+            'parts: for part in film.parts().iter().take(2) {
                 graphics.begin(part.from);
                 processor.begin(part.from);
                 let (mut some, mut others) = (Vec::new(), Vec::new());
@@ -104,7 +111,13 @@ mod tests {
                     some.extend(graphics.put(data, sample, false).unwrap().0);
                     others.extend(processor.put(data, sample.at, false));
                 }
-                some.extend(graphics.end().unwrap());
+                match graphics.end() {
+                    Ok(last) => some.extend(last),
+                    Err(error) => {
+                        println!("{name}: {error}");
+                        break 'parts;
+                    }
+                }
                 others.sort_by(|one, other| one.at.total_cmp(&other.at));
                 println!("{name}: {} and {} pictures", some.len(), others.len());
                 assert_eq!(some.len(), others.len(), "{name}");

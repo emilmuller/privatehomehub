@@ -34,7 +34,7 @@ pub fn hidden_video(path: &Path) -> Option<Range<u64>> {
 }
 
 /// How long the MP4 at the start of some bytes is. After it, some phones write notes of their own.
-fn mp4_len(bytes: &[u8]) -> Option<usize> {
+pub(crate) fn mp4_len(bytes: &[u8]) -> Option<usize> {
     let (mut at, mut has_index, mut has_pictures) = (0, false, false);
     while let Some(head) = bytes.get(at..at + 8) {
         let kind: &[u8] = &head[4..];
