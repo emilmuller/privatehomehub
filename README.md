@@ -46,7 +46,9 @@ A feature that wants something to show adds a module to `crates/hub-test-home`.
 
 Open **Settings**, then **Connected apps**, in Private Home Hub, make a password for a program such as Thunderbird, and enter it there with the address you are shown. Calendar programs that speak CalDAV can also add and change events, if you let them. Each app may only do what you allow, and you can disconnect it at any time.
 
-Files and photos open as a normal network drive in Windows Explorer, Finder, file managers and apps that upload the photos of a phone (WebDAV). Explorer and Finder only accept an address that starts with `https://`.
+To have your files in Windows Explorer, switch on **Settings**, then **Files on this computer**. They only take up space once you open them, and what you change goes to everybody who may see it.
+
+For other programs and systems, files and photos also open as a normal network drive in Windows Explorer, Finder, file managers and apps that upload the photos of a phone (WebDAV). Explorer and Finder only accept an address that starts with `https://`.
 
 The other way around works too: calendars that live elsewhere can show up here. Press **+** in the calendar and choose **Elsewhere**. Paste the link of a calendar that somebody publishes, such as a school, or sign in to iCloud, Fastmail, Yahoo, Zoho or any other service that speaks CalDAV. What you change here then changes there, and the other way around. Only you see such a calendar until you share it. Google and Outlook calendars can be read right away, with their secret or published link. To change Google calendars from here too, the owner makes the hub known to Google once, which the app explains.
 

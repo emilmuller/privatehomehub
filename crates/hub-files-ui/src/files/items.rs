@@ -625,11 +625,15 @@ impl Explorer {
             }
             all.push((
                 Picked::from("Add files").icon(Icon::File).divided(),
-                Box::new(move |this, _, cx| pick::ask_for(this.uploads.clone(), target, Wanted::Files, cx)),
+                Box::new(move |this, window, cx| {
+                    pick::ask_for(this.uploads.clone(), target, Wanted::Files, window, cx)
+                }),
             ));
             all.push((
                 Picked::from("Add a folder").icon(Icon::Upload),
-                Box::new(move |this, _, cx| pick::ask_for(this.uploads.clone(), target, Wanted::Folder, cx)),
+                Box::new(move |this, window, cx| {
+                    pick::ask_for(this.uploads.clone(), target, Wanted::Folder, window, cx)
+                }),
             ));
         }
         if is_anything_done(cx) {

@@ -16,6 +16,7 @@ use hub_client::{
 
 use crate::{
     desktop::Going,
+    drives,
     remember::{self, Known, Person},
 };
 use form::{Ask, Form, Strength};
@@ -300,20 +301,34 @@ impl Welcome {
         self.go_to(Step::SignIn { hub, who }, window, cx);
     }
 
-    /// Finds hubs on this network for as long as the page that shows them is open.
+    /// Finds hubs on this computer and on this network for as long as the page that shows them is open.
     fn look_around(&mut self, cx: &mut Context<Self>) -> Task<()> {
         self.nearby.clear();
-        let mut hubs = follow(cx, hub_client::nearby());
+        let here = online(cx, Hub::find("localhost"));
+        let mut around = follow(cx, hub_client::nearby());
         cx.spawn(async move |this, cx| {
-            while let Some(hub) = hubs.recv().await {
-                let shown = this.update(cx, |this, cx| {
-                    this.nearby.push(hub);
-                    cx.notify();
-                });
-                if shown.is_err() {
-                    return;
+            let found = |hub: Hub| {
+                this.update(&mut cx.clone(), |this, cx| {
+                    // The one here can be on the network as well.
+                    if this.nearby.iter().all(|known| known.key() != hub.key()) {
+                        this.nearby.push(hub);
+                        cx.notify();
+                    }
+                })
+            };
+            let here = async {
+                if let Ok(hub) = here.await
+                    && hub.info().claimed
+                {
+                    let _ = found(hub);
                 }
-            }
+            };
+            let around = async {
+                while let Some(hub) = around.recv().await
+                    && found(hub).is_ok()
+                {}
+            };
+            futures::join!(here, around);
         })
     }
 
@@ -363,10 +378,15 @@ impl Welcome {
     /// Takes somebody off this computer. Their account stays as it is.
     fn remove(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Known { person, saved } = self.people.remove(index);
+        let folder = drives::take_away(&person, cx);
         remember::forget(&person, cx).detach();
         if let Some(saved) = saved.filter(|saved| saved.is_open()) {
             // Without a connection it still may not be used again from here.
-            online(cx, async move { Session::restore(saved).await?.sign_out().await }).detach();
+            online(cx, async move {
+                folder.await;
+                Session::restore(saved).await?.sign_out().await
+            })
+            .detach();
         }
         if self.people.is_empty() {
             self.before.clear();

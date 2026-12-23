@@ -216,6 +216,10 @@ impl Gpu {
         Ok(to)
     }
 
+    pub fn copy(&self, picture: &Texture) -> Result<Texture> {
+        self.convert(picture, picture.width, picture.height, DXGI_FORMAT_B8G8R8A8_UNORM)
+    }
+
     /// The form in which pictures are compressed. It has only a quarter of the colors.
     pub fn there(&self, picture: &Texture) -> Result<Texture> {
         self.convert(picture, picture.width, picture.height, DXGI_FORMAT_NV12)

@@ -19,6 +19,7 @@
 //! - [`PlaceSearch`] is a field for a place on the map.
 //! - [`words`] says things the way the whole app says them.
 
+mod ask_files;
 mod dragged;
 mod faces;
 mod facts;
@@ -35,6 +36,7 @@ mod undo;
 mod windows;
 pub mod words;
 
+pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folders};
 pub use dragged::DraggedFiles;
 pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather};
@@ -43,7 +45,7 @@ pub use kept::{keep, keep_in, let_go};
 pub use loaded::Loaded;
 pub use news::{HubIs, on_any_change, on_change};
 pub use nudge::{About, Nudge, nudge, nudge_all, nudges, take_back, tell_about, tells_about};
-pub use online::{Online, follow, online};
+pub use online::{Online, follow, online, runtime};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use section::{
     Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,

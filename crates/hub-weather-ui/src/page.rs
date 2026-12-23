@@ -373,10 +373,13 @@ impl WeatherPage {
         let zone = TimeZone::get(&forecast.time_zone).unwrap_or(TimeZone::system());
         let today = zone.to_datetime(moment).date();
         let is_elsewhere = zone.to_offset(moment) != TimeZone::system().to_offset(moment);
-        let clock = is_elsewhere.then(|| {
-            let clock = region().time(zone.to_datetime(moment).time());
+        let clock = region().time(zone.to_datetime(moment).time());
+        // There is always such a line, so that everything below stays where it is from one place to the next.
+        let clock = if is_elsewhere {
             format!("It is {clock} there, and all times here are theirs")
-        });
+        } else {
+            format!("Now, at {clock}")
+        };
         let weather = forecast.at(moment).map(|hour| hour.outside());
         self.vista.update(cx, |vista, cx| {
             vista.look(Place { latitude: at.0, longitude: at.1 }, weather, cx);
@@ -385,8 +388,7 @@ impl WeatherPage {
         let days = days::draw(forecast, today, &zone, at, is_narrow, cx);
         let sun = sun::draw(moment, &zone, at, cx);
         let is_wide = width >= 800.;
-        // A new place moves in from the top, one part after the other.
-        let id = |part: &str| SharedString::from(format!("{part} {:?}", spot.place.as_ref().map(|_| at)));
+        // The parts move in when the page opens. Another place takes over where they stand, so that nothing blinks.
         let below = div()
             .flex()
             .gap(px(16.))
@@ -411,14 +413,13 @@ impl WeatherPage {
             .flex_col()
             .gap(px(16.))
             .children(
-                now::draw(forecast, moment, &zone, clock, &self.vista, cx)
-                    .map(|now| div().child(now).rise(id("now"), 0)),
+                now::draw(forecast, moment, &zone, clock, &self.vista, cx).map(|now| div().child(now).rise("now", 0)),
             )
             .children(
                 hours::draw(forecast, moment, &zone, at, &self.hours, cx)
-                    .map(|hours| div().child(hours).rise(id("hours"), 1)),
+                    .map(|hours| div().child(hours).rise("hours", 1)),
             )
-            .child(below.rise(id("below"), 2))
+            .child(below.rise("below", 2))
             .child(thanks)
             .into_any_element()
     }

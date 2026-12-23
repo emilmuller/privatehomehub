@@ -67,6 +67,14 @@ impl Post for InHouse {
         self.messages.end_position(self.me, chat, share).await.map_err(problem)
     }
 
+    async fn signals(&self, after: i64) -> Result<Vec<SealedSignal>, PostError> {
+        self.messages.signals(self.me, after).await.map_err(problem)
+    }
+
+    async fn signal(&self, chat: Uuid, signal: &NewSignal) -> Result<(), PostError> {
+        self.messages.signal(self.me, chat, signal).await.map_err(problem)
+    }
+
     async fn archive(&self, after: i64) -> Result<ArchivePage, PostError> {
         self.messages.archive(self.me, after).await.map_err(problem)
     }

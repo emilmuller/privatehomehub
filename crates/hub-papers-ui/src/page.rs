@@ -2,11 +2,11 @@ use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Global, KeyBinding, PathPromptOptions,
-    SharedString, Window, actions, div, px,
+    Anchor, AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Global, KeyBinding, SharedString, Window,
+    actions, div, px,
 };
 use hub_app::{
-    Account, DraggedFiles, Loaded, can_undo, failure, keep_in, online, open,
+    Account, DraggedFiles, Loaded, ask_files, can_undo, failure, keep_in, online, open,
     words::{ago, capital},
 };
 use hub_client::{
@@ -155,12 +155,11 @@ impl Paperwork {
         }
     }
 
-    pub fn choose(&mut self, cx: &mut Context<Self>) {
-        let options = PathPromptOptions { files: true, directories: false, multiple: true, prompt: None };
-        let chosen = cx.prompt_for_paths(options);
+    pub fn choose(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let chosen = ask_files("Hand in paperwork", None, window);
         let handing_in = self.handing_in.clone();
         cx.spawn(async move |_, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let paths = chosen.await;
             handing_in.update(cx, |handing_in, cx| handing_in.bring_files(paths, cx));
         })
         .detach();
@@ -329,7 +328,7 @@ impl Paperwork {
 
     fn list(&self, papers: &[Paper], window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let add = Button::icon_only("add-letter", Icon::Add, "Read a letter")
-            .on_click(cx.listener(|this, _, _, cx| this.choose(cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx)));
         let on_the_way = self.handing_in.read(cx).on_the_way;
         let (open, done): (Vec<_>, Vec<_>) =
             papers.iter().partition(|paper| paper.waits() || paper.state == PaperState::Reading);
@@ -576,7 +575,7 @@ impl Paperwork {
             .primary()
             .large()
             .busy(on_the_way)
-            .on_click(cx.listener(|this, _, _, cx| this.choose(cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx)));
         div()
             .size_full()
             .flex()

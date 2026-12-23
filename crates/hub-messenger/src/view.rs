@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
-    content::{Attachment, Content, Event, Item, What},
+    content::{Attachment, CallEnd, Content, Event, Item, What},
     core::{ChatRow, Job, Task},
     identity::Address,
     state::{ChatKind, MemberRole},
@@ -127,6 +127,11 @@ pub enum Body {
         sharing: Sharing,
         delivery: Delivery,
     },
+    /// Somebody called, and it is over.
+    Call {
+        video: bool,
+        end: CallEnd,
+    },
     TakenBack,
     /// Something that happened to the chat.
     Event(Event),
@@ -224,7 +229,10 @@ pub(crate) fn chat<'a>(
     let is_new = |message: &&Message| {
         !message.is_mine
             && message.number.is_some_and(|number| number > read)
-            && matches!(message.body, Body::Text { .. } | Body::Location { .. } | Body::Unreadable)
+            && matches!(
+                message.body,
+                Body::Text { .. } | Body::Location { .. } | Body::Call { end: CallEnd::Missed, .. } | Body::Unreadable
+            )
     };
     ChatView {
         id: row.id,
@@ -337,6 +345,7 @@ impl Folding<'_> {
             }
             Content::Location(_) => self.location(id, id, number, at, from, delivery),
             Content::LocationAgain { share, .. } => self.location(*share, id, number, at, from, delivery),
+            Content::Call { video, end } => self.push(id, number, at, from, Body::Call { video: *video, end: *end }),
             Content::LocationUntil { .. }
             | Content::LocationForAi { .. }
             | Content::LocationEnds { .. }

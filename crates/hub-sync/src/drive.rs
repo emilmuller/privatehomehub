@@ -133,6 +133,13 @@ impl Drive {
         let _ = self.orders.send(Order::ForgetNotices);
     }
 
+    /// Lets go of the folder, which stays as it is. Done when somebody else can take over.
+    pub fn stop(self) -> impl Future<Output = ()> + Send + 'static {
+        let Self { orders, mut now, .. } = self;
+        drop(orders);
+        async move { while now.changed().await.is_ok() {} }
+    }
+
     /// Sends the last files and takes the folder away. What could not be sent stays on this computer as ordinary files,
     /// and then this is `false`.
     pub fn leave(self) -> impl Future<Output = bool> + Send + 'static {

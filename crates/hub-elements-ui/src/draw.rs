@@ -274,12 +274,19 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
 
     pub fn button(&mut self, button: &ButtonPart, path: &str) -> Button {
         let press = button.press.clone();
+        let answer = self.page.answer();
+        // Once the conversation went on, one of them is what somebody chose, and none asks for attention any more.
+        let is_chosen = matches!((answer, &press), (Some(said), Act::Ask(words)) if said.trim() == words.trim());
+        let is_past = answer.is_some();
         let kind = match (button.primary, button.danger) {
             (_, true) => Kind::Danger,
-            (true, _) => Kind::Primary,
+            (true, _) if !is_past => Kind::Primary,
             _ => Kind::Standard,
         };
         let drawn = Button::new(SharedString::from(format!("{path} {}", button.label)), button.label.clone());
+        if is_chosen {
+            return drawn.icon(Icon::Check).disabled(true);
+        }
         let drawn = drawn.kind(kind).on_click(self.cx.listener(move |page, _, window, cx| {
             cx.stop_propagation();
             page.press(&press, Map::new(), window, cx);

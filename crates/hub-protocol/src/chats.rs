@@ -187,6 +187,28 @@ pub struct SealedPosition {
 /// What an app hears of when somebody in one of its chats has moved.
 pub const POSITIONS: &str = "positions";
 
+/// Something that only matters now, such as that somebody calls. The hub cannot open it and forgets it soon.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewSignal {
+    /// The epoch of the chat. If that is not the current one, the hub answers with a conflict.
+    pub epoch: u64,
+    pub data: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SealedSignal {
+    /// Counts up.
+    pub number: i64,
+    pub chat: Uuid,
+    pub account: Uuid,
+    pub device: Uuid,
+    pub epoch: u64,
+    pub data: Bytes,
+}
+
+/// What an app hears of when another device has sent a signal.
+pub const SIGNALS: &str = "signals";
+
 /// What an app hears of in [`crate::Changed`] when there is a new chat or letter, or somebody has read one.
 pub const CHATS: &str = "chats";
 /// The same for new people to chat with, and for people with new keys.

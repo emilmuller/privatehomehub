@@ -39,7 +39,7 @@ use crate::{
 
 const LIST_WIDTH: f32 = 292.;
 /// With less room than this there is only the list.
-const NARROW: gpui_kit::Pixels = px(600.);
+const NARROW: gpui_kit::Pixels = px(700.);
 
 pub struct Messages {
     chats: Entity<Chats>,
@@ -293,8 +293,9 @@ impl Messages {
             title: HomeAssistant::name(cx),
             words,
             at: last.map(|(_, at)| at),
-            unread: assistant.unread(),
-            is_lively: busy.is_some(),
+            // A question waits like something that nobody read.
+            unread: assistant.unread().max(usize::from(busy == Some(false))),
+            is_lively: busy == Some(true),
             is_selected: self.is_with_assistant && !self.is_narrow,
         };
         let line = entry
@@ -695,7 +696,7 @@ impl Render for Messages {
         if let Some(open) = &self.open {
             let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
             let room = page_width(window, cx) - px(list + width);
-            open.update(cx, |open, _| open.is_narrow = room < px(560.));
+            open.update(cx, |open, _| open.room = room);
         }
         let about = chat.as_ref().filter(|_| width > 0.).map(|chat| details(chat, cx));
 

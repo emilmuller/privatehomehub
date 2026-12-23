@@ -14,18 +14,20 @@ use std::{
 use hub_crypto::account::AccountKey;
 use hub_protocol::{
     Changed,
-    chats::{CHATS, CONTACTS, POSITIONS, Sealed, Writing},
+    chats::{CHATS, CONTACTS, POSITIONS, SIGNALS, Sealed, SealedSignal, Writing},
 };
 use jiff::Timestamp;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, broadcast, watch};
 use uuid::Uuid;
 
 use crate::{
     ChatKind, Error, PostError,
     content::Content,
     core::{Core, Task, Wish},
+    group::Secret,
     identity::{Address, safety_number},
     post::Post,
+    signals::Heard,
     view::View,
     whereabouts::{ForAi, Position, Sharing},
 };
@@ -61,6 +63,10 @@ struct Inner<P> {
     writing: watch::Sender<HashMap<Writing, Instant>>,
     /// Where those are who share it, by the id of the share.
     positions: watch::Sender<HashMap<Uuid, Position>>,
+    /// What other devices say right now.
+    heard: broadcast::Sender<Heard>,
+    /// The number of the newest signal the hub gave out.
+    signals_after: Mutex<i64>,
     /// Where this device is, while it shares that.
     here: Mutex<Option<Position>>,
     /// The shares from here as they were when their position was sent.
@@ -79,6 +85,8 @@ struct News {
     chats: bool,
     /// How far the person has read, to tell the others.
     read: HashMap<Uuid, i64>,
+    /// Another device has something to say that cannot wait.
+    signals: bool,
     /// Somebody moved.
     positions: bool,
     /// This device moved.
@@ -90,7 +98,7 @@ struct News {
 impl News {
     /// Everything has to be looked at again.
     fn everything(&mut self) {
-        (self.contacts, self.chats, self.positions, self.here) = (true, true, true, true);
+        (self.contacts, self.chats, self.positions, self.here, self.signals) = (true, true, true, true, true);
     }
 }
 
@@ -110,12 +118,14 @@ impl<P: Post> Messenger<P> {
             view,
             writing: watch::Sender::default(),
             positions: watch::Sender::default(),
+            heard: broadcast::channel(256).0,
+            signals_after: Mutex::default(),
             here: Mutex::default(),
             told: Mutex::default(),
             told_writing: Mutex::default(),
             next_end: Mutex::default(),
             wake: Notify::new(),
-            news: Mutex::new(News { contacts: true, chats: true, positions: true, ..News::default() }),
+            news: Mutex::new(News { contacts: true, chats: true, positions: true, signals: true, ..News::default() }),
         })))
     }
 
@@ -143,6 +153,17 @@ impl<P: Post> Messenger<P> {
     /// Where everybody is who shares it with this person, by the id of the share, now and whenever they move.
     pub fn positions(&self) -> watch::Receiver<HashMap<Uuid, Position>> {
         self.0.positions.subscribe()
+    }
+
+    /// What other devices say with [`Messenger::signal`], from now on.
+    pub fn signals(&self) -> broadcast::Receiver<Heard> {
+        self.0.heard.subscribe()
+    }
+
+    /// The key to a call in this chat, and the epoch it belongs to. There is another one whenever the group changes,
+    /// so whoever is in a call asks again with every new view.
+    pub fn call_key(&self, chat: Uuid, call: Uuid) -> Result<(u64, Secret), Error> {
+        lock(&self.0.core).call_key(chat, call)
     }
 
     /// A number to compare with this person, over the phone for example. `None` if they cannot be reached yet.
@@ -247,6 +268,28 @@ impl<P: Post> Messenger<P> {
         self.0.wake.notify_one();
     }
 
+    /// Says something to all devices in the chat that are there right now. Nobody hears it later.
+    pub async fn signal(&self, chat: Uuid, data: &[u8]) -> Result<(), PostError> {
+        let mut view = self.view();
+        for _ in 0..TRIES {
+            view.mark_unchanged();
+            let sealed = lock(&self.0.core).seal_signal(chat, data);
+            match sealed {
+                Ok(sealed) => match self.0.post.signal(chat, &sealed).await {
+                    Err(PostError::Conflict) => {}
+                    result => return result,
+                },
+                Err(Error::NotInChat) => {}
+                Err(error) => return Err(PostError::Refused(error.to_string())),
+            }
+            // The chat has changed, and the loop finds out how.
+            lock(&self.0.news).chats = true;
+            self.0.wake.notify_one();
+            _ = tokio::time::timeout(Duration::from_secs(2), view.changed()).await;
+        }
+        Err(PostError::Conflict)
+    }
+
     /// Sends a message again that failed, or gives it up.
     pub fn deal_with_failed(&self, message: Uuid, again: bool) -> Result<(), Error> {
         self.act(|core| core.deal_with_failed(message, again))
@@ -286,7 +329,10 @@ impl<P: Post> Messenger<P> {
             news.chats |= changed.concerns(&[CHATS, "devices"]);
             news.contacts |= changed.concerns(PEOPLE);
             news.positions |= changed.concerns(&[POSITIONS]);
-            if news.chats || news.contacts || news.positions {
+            news.signals |= changed.concerns(&[SIGNALS]);
+            // The hub may have started again, and it writes no position down.
+            news.here |= changed.topics.is_none();
+            if news.chats || news.contacts || news.positions || news.here || news.signals {
                 self.0.wake.notify_one();
             }
         }
@@ -346,7 +392,11 @@ impl<P: Post> Messenger<P> {
     }
 
     async fn round(&self) -> Result<(), PostError> {
-        let News { contacts, chats, read, positions, here, ended } = std::mem::take(&mut *lock(&self.0.news));
+        let News { contacts, mut chats, read, positions, here, ended, signals } =
+            std::mem::take(&mut *lock(&self.0.news));
+        // First, because somebody may be waiting for an answer.
+        let early = if signals { self.fetch_signals().await? } else { Vec::new() };
+        chats |= !early.is_empty();
         if contacts {
             self.fetch_contacts().await?;
         }
@@ -357,6 +407,7 @@ impl<P: Post> Messenger<P> {
                 self.catch_up(chat).await?;
             }
         }
+        self.pass_on(early);
         for (chat, number) in read {
             match self.0.post.read(chat, number).await {
                 Ok(()) | Err(PostError::NotFound) => {}
@@ -392,6 +443,33 @@ impl<P: Post> Messenger<P> {
             self.tidy().await?;
         }
         self.put_away().await
+    }
+
+    /// Passes on what other devices said. Returns what this device cannot open before it has caught up.
+    async fn fetch_signals(&self) -> Result<Vec<SealedSignal>, PostError> {
+        let after = *lock(&self.0.signals_after);
+        let new = self.0.post.signals(after).await?;
+        if let Some(last) = new.last() {
+            *lock(&self.0.signals_after) = last.number;
+        }
+        let mut core = lock(&self.0.core);
+        // From the first of these on, so that nothing gets out of order.
+        let first = new.iter().position(|signal| core.is_ahead(signal)).unwrap_or(new.len());
+        drop(core);
+        let mut new = new;
+        let early = new.split_off(first);
+        self.pass_on(new);
+        Ok(early)
+    }
+
+    fn pass_on(&self, signals: Vec<SealedSignal>) {
+        for sealed in signals {
+            match lock(&self.0.core).open_signal(&sealed) {
+                // Fails if nobody listens, and then it does not matter.
+                Ok(heard) => _ = self.0.heard.send(heard),
+                Err(error) => tracing::warn!("A signal does not open: {error}"),
+            }
+        }
     }
 
     async fn fetch_contacts(&self) -> Result<(), PostError> {

@@ -7,7 +7,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString,
 use hub_app::{Hit, HomeLocation, go_to, go_to_and, keep_in, words};
 use hub_client::messenger::{Message, Position, Sharing};
 use hub_map_ui::{Looks, MapEvent, MapView, Marker, Pieces, Spot};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, Toolbar, glass, page_width, screen};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, Toolbar, glass, page_width, screen, smooth};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
@@ -314,10 +314,7 @@ impl Render for Whereabouts {
                     .max_h(px(420.))
                     .overflow_y_scroll()
                     .p(px(7.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .children(lines),
+                    .child(smooth("lines").children(lines)),
             );
         let body = div().relative().size_full().overflow_hidden().child(self.map.clone()).child(list);
         screen(Toolbar::new(MAP.name), body, cx)
@@ -359,7 +356,7 @@ impl Render for SharingPill {
             .gap(px(6.))
             .cursor_pointer()
             .on_click(move |_, _, cx| show_on_map(Some(me), cx))
-            .child(Icon::Named("place").size(px(13.)).text_color(c.waiting_text))
+            .child(Icon::Named("place").size(px(13.)))
             .child(format!("Sharing where you are · {ends}"));
         let stop = div()
             .id("stop-sharing-everywhere")
@@ -388,12 +385,13 @@ impl Render for SharingPill {
                 .pl(px(10.))
                 .pr(px(3.))
                 .rounded_full()
-                .bg(c.waiting_background)
+                // Of its own, because it may lie on a photo of any color.
+                .bg(c.glass)
                 .border_1()
-                .border_color(c.waiting.opacity(0.4))
+                .border_color(c.glass_edge)
                 .text_caption(&style)
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(c.waiting_text)
+                .text_color(c.text)
                 .whitespace_nowrap()
                 .child(words)
                 .child(stop),

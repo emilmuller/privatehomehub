@@ -10,6 +10,7 @@ publish.workspace = true
 aws-lc-rs.workspace = true
 fastrand = "2.3"
 hub-sound.workspace = true
+hub-video.workspace = true
 # WebRTC's buffer for sound that arrives unevenly, rewritten in safe Rust and checked against the original.
 neteq = { version = "1.0.4", default-features = false }
 # Opus with everything it has against loss: DRED sends the last second again in very few bits, OSCE repairs what is left.
