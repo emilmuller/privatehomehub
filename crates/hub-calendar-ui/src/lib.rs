@@ -23,6 +23,7 @@ mod reminders;
 mod side;
 mod sky;
 mod special;
+mod tasks;
 mod tint;
 mod week;
 mod words;

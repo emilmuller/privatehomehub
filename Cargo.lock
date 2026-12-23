@@ -6412,6 +6412,8 @@ name = "hub-screens"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "hub-calendar",
+ "hub-emoji",
  "hub-home",
  "hub-icons",
  "hub-protocol",

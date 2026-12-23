@@ -222,6 +222,8 @@ pub mod tests {
             color: None,
             icon: None,
             look: Look::Event,
+            check: None,
+            to_move: None,
             busy: true,
             status: EventStatus::Confirmed,
             people: vec![],

@@ -3,6 +3,7 @@ use jiff::{
     civil::{Date, DateTime, Weekday},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 /// Who can see a calendar and everything in it.
@@ -69,7 +70,7 @@ pub enum CalendarContent {
     Provided {
         by: String,
         #[serde(default)]
-        options: serde_json::Value,
+        options: Value,
     },
 }
 
@@ -416,12 +417,31 @@ pub struct Occurrence {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Look::is_event")]
     pub look: Look,
+    /// What ticking it off does, or taking the tick away. Send it back with [`TouchProvided`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<Value>,
+    /// What moving it to another day does. Send it back with [`TouchProvided`] and the new day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_move: Option<Value>,
     pub busy: bool,
     pub status: EventStatus,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<Participant>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reminders: Vec<i32>,
+}
+
+/// Ticks off or moves something that another part of the hub put into a calendar. That part does it, so it is one and the
+/// same thing wherever people see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TouchProvided {
+    /// [`Occurrence::check`] or [`Occurrence::to_move`].
+    pub with: Value,
+    /// Where it was moved to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<When>,
+    /// Where whoever does it is.
+    pub time_zone: String,
 }
 
 /// How to draw something on the calendar.
@@ -432,6 +452,8 @@ pub enum Look {
     Mark,
     /// Photos, the best one first. `count` is how many there are in all.
     Photos { photos: Vec<Uuid>, count: u32 },
+    /// Something to do, with a box to tick, such as a chore. It is smaller than an event, so that it does not crowd them.
+    Task { done: bool },
     /// With its name and time, like everything people add. Also for what an app does not know yet.
     #[default]
     #[serde(other)]
@@ -457,6 +479,10 @@ pub struct ProviderAbout {
     pub icon: String,
     #[serde(default)]
     pub options: Vec<ProviderOption>,
+    /// Set if a calendar with it appears by itself, for the family or for one person. Nobody has to add it, and it stays
+    /// away once somebody deletes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<Audience>,
 }
 
 /// Something people can choose. Apps draw it by its kind, so that nobody has to write a form.

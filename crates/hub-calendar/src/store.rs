@@ -359,6 +359,13 @@ impl Store {
         Ok(readable(row.into_iter().collect()).into_iter().next().map(|row| self.calendar_from(row)))
     }
 
+    /// Whether a calendar that fills itself has not been offered here before.
+    pub async fn is_first_offer(&self, by: &str) -> Result<bool> {
+        let query = "insert into offered_calendars (provider) values ($1) on conflict do nothing";
+        let done = sqlx::query(query).bind(by).execute(&mut *self.connection().await?).await?;
+        Ok(done.rows_affected() == 1)
+    }
+
     pub async fn add_calendar(&self, details: CalendarDetails) -> Result<Calendar> {
         let id = Uuid::now_v7();
         let mut connection = self.connection().await?;

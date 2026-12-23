@@ -18,6 +18,7 @@ use crate::{
     page::{CalendarPage, Tints, View},
     pull::{self, Pull},
     sky::Daylight,
+    tasks::{circle, done, faces},
     words,
 };
 
@@ -49,7 +50,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
             (index, first, last)
         })
         .collect();
-    long.sort_by_key(|(_, first, last)| (*first, std::cmp::Reverse(*last)));
+    long.sort_by_key(|(index, first, last)| (done(&visible[*index]), *first, std::cmp::Reverse(*last)));
     let bars = layout::bars(long, from, count);
     let lanes = bars.iter().map(|bar| bar.lane + 1).max().unwrap_or(0).min(6);
 
@@ -74,7 +75,23 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
                 .w(relative((bar.to - bar.from + 1) as f32 / count as f32))
                 .pl(px(if bar.continues_before { 0. } else { 3. }))
                 .pr(px(if bar.continues_after { 0. } else { 3. }))
-                .child(
+                .child(if let Some(done) = done(occurrence) {
+                    let tint = if done { tint.faded(&style) } else { tint };
+                    let title = div().flex_1().min_w_0().truncate().when(done, |this| this.line_through());
+                    event(("whole", bar.index), page, occurrence, tint, grab, cx)
+                        .flex()
+                        .items_center()
+                        .size_full()
+                        .px(px(6.))
+                        .gap(px(6.))
+                        .rounded(radius)
+                        .hover(|this| this.bg(c.subtle_hover))
+                        .text_caption(&style)
+                        .text_color(if done { c.text_tertiary } else { c.text })
+                        .children(circle(occurrence, 14., tint, cx))
+                        .child(title.child(occurrence.title.clone()))
+                        .children(faces(page, occurrence, 17.))
+                } else {
                     event(("whole", bar.index), page, occurrence, tint, grab, cx)
                         .flex()
                         .items_center()
@@ -89,8 +106,8 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .gap(px(5.))
                         .children(page.icon(occurrence, 14.))
-                        .child(crate::tint::name(&occurrence.title, tint.solid, tint.solid)),
-                ),
+                        .child(crate::tint::name(&occurrence.title, tint.solid, tint.solid))
+                }),
         );
     }
 
@@ -369,6 +386,10 @@ fn draw_block(
     let whole_width = page.room.get().0 / days * block.width;
     let icon = page.icon(occurrence, 14.).map(|icon| icon.when(over, |this| this.opacity(0.6)));
     // Where there is hardly any room, the icon says more than the first letters of the name.
+    let icon = match done(occurrence) {
+        Some(_) => circle(occurrence, 14., tint, cx),
+        None => icon.map(|icon| icon.mt(px(1.)).into_any_element()),
+    };
     let only_icon = icon.is_some() && whole_width < 64.;
     let width = whole_width - if icon.is_some() && !only_icon { 19. } else { 0. };
     let wide = width > ROOM_FOR_ENDS;
@@ -440,13 +461,13 @@ fn draw_block(
                 .when(height > 40., |this| this.flex_col().pt(px(5.)))
                 .when(height <= 40., |this| this.items_center().gap(px(6.)))
                 .child(match icon {
-                    Some(icon) if only_icon => icon.into_any_element(),
+                    Some(icon) if only_icon => icon,
                     Some(icon) => div()
                         .flex()
                         .min_w_0()
                         .gap(px(5.))
                         // In the middle of the first line.
-                        .child(icon.mt(px(1.)))
+                        .child(icon)
                         .child(title.flex_1())
                         .into_any_element(),
                     None => title.into_any_element(),

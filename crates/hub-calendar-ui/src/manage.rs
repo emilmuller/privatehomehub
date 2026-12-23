@@ -828,8 +828,8 @@ mod tests {
     #[test]
     fn nobody_was_born_in_the_future() {
         let today = date(2026, 12, 23);
-        assert_eq!(born(date(2085, 3, 12), today), Some(date(1985, 3, 12)));
-        assert_eq!(born(date(2014, 5, 3), today), Some(date(2014, 5, 3)));
-        assert_eq!(born(date(2027, 5, 3), today), None);
+        assert_eq!(crate::person::born(date(2085, 3, 12), today), Some(date(1985, 3, 12)));
+        assert_eq!(crate::person::born(date(2014, 5, 3), today), Some(date(2014, 5, 3)));
+        assert_eq!(crate::person::born(date(2027, 5, 3), today), None);
     }
 }
