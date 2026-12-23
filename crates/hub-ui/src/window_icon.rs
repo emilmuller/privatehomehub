@@ -26,6 +26,30 @@ pub fn set_window_face(
     set(window, cx, |pixels, cx| picture(pixels, cx).or_else(|| paint(&initials(name, pixels), pixels, cx)));
 }
 
+/// An icon as an `.ico` file, for the places where Windows only takes a file.
+pub fn icon_file(icon: Icon, cx: &App) -> Option<Vec<u8>> {
+    const SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 96, 128];
+    let bitmaps: Option<Vec<_>> = SIZES
+        .iter()
+        .map(|&pixels| {
+            let svg = hub_icons::svg(icon.name(), pixels, Layer::Colors)?;
+            Some(hub_icons::windows_bitmap(pixels, paint(&svg, pixels, cx)?.as_raw()))
+        })
+        .collect();
+    let bitmaps = bitmaps?;
+    // A list of them, and then the bitmaps themselves.
+    let mut file: Vec<u8> = [0_u16, 1, SIZES.len() as u16].iter().flat_map(|part| part.to_le_bytes()).collect();
+    let mut start = file.len() + 16 * SIZES.len();
+    for (pixels, bitmap) in SIZES.iter().zip(&bitmaps) {
+        file.extend([*pixels as u8, *pixels as u8, 0, 0, 1, 0, 32, 0]);
+        file.extend((bitmap.len() as u32).to_le_bytes());
+        file.extend((start as u32).to_le_bytes());
+        start += bitmap.len();
+    }
+    file.extend(bitmaps.into_iter().flatten());
+    Some(file)
+}
+
 fn initials(name: &str, pixels: u32) -> String {
     let hex = |color: Hsla| {
         let color = Rgba::from(color);

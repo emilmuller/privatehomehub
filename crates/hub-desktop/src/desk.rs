@@ -14,7 +14,7 @@ use crate::{
     NAME,
     desktop::Desktop,
     remember, sections,
-    sections::{SECTIONS, section},
+    sections::{SECTIONS, section, thing},
     settings::Settings,
     welcome::Arrival,
 };
@@ -29,6 +29,8 @@ type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 struct Desk {
     home: Option<(AnyWindowHandle, WeakEntity<Desktop>)>,
     is_opening: bool,
+    /// What to open as soon as somebody is in.
+    wanted: Option<String>,
 }
 
 impl Global for Desk {}
@@ -94,6 +96,18 @@ pub fn show_home(cx: &mut App) {
     .detach();
 }
 
+/// Opens the thing with this key, now or as soon as somebody is in.
+pub fn open(key: String, cx: &mut App) {
+    if !Account::is_in(cx) {
+        cx.global_mut::<Desk>().wanted = Some(key);
+        show_home(cx);
+    } else if let Some(thing) = thing(&key, cx) {
+        show(thing, cx);
+    } else {
+        show_home(cx);
+    }
+}
+
 /// Leads to something in the window that has it, or in a new one.
 fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
     if !Account::is_in(cx) {
@@ -145,6 +159,9 @@ pub fn come_in(cx: &mut App) {
     }
     Screens::all(cx);
     reopen_windows(cx);
+    if let Some(key) = cx.global_mut::<Desk>().wanted.take() {
+        open(key, cx);
+    }
 }
 
 /// Somebody leaves. Nothing of theirs stays on the screen, in any window, and Home goes back to being the door. `ready`

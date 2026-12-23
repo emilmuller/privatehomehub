@@ -4,7 +4,7 @@ use gpui_kit::{
     Window, canvas, div, px,
 };
 use hub_app::{
-    Account, Badges, Create, HomeLocation, Loaded, Thing, go_to, go_to_and, go_to_screen, on_windows_change,
+    Account, Badges, Create, HomeLocation, Loaded, Sign, Thing, go_to, go_to_and, go_to_screen, on_windows_change,
     open_window, own_section, show,
 };
 use hub_chat_ui::AtHand;
@@ -144,11 +144,17 @@ impl Home {
         let words = self.photo.read(cx).words()?;
         let style = cx.style();
         let (open, other) = (self.photo.clone(), self.photo.clone());
+        let more = self.photo.read(cx).has_others();
+        let menu = PhotoOfTheDay::menu(&self.photo, cx);
         Some(
             div()
                 .flex()
                 .items_center()
                 .gap(px(2.))
+                .p(px(2.))
+                .rounded(style.metrics.card_radius)
+                // Anything can be in this corner of a photo, and the words have to be read.
+                .bg(gpui_kit::black().opacity(0.36))
                 .child(on_photo(
                     div()
                         .id("photo-of-the-day")
@@ -162,10 +168,13 @@ impl Home {
                         .on_click(move |_, _, cx| open.update(cx, |photo, cx| photo.open(cx)))
                         .child(words),
                 ))
-                .child(on_photo(
-                    Button::icon_only("another-photo", Icon::Named("refresh-cw"), "Another photo")
-                        .on_click(move |_, _, cx| other.update(cx, |photo, cx| photo.another(cx))),
-                )),
+                .when(more, |this| {
+                    this.child(on_photo(
+                        Button::icon_only("another-photo", Icon::Named("refresh-cw"), "Another photo")
+                            .on_click(move |_, _, cx| other.update(cx, |photo, cx| photo.another(cx))),
+                    ))
+                })
+                .child(on_photo(menu)),
         )
     }
 }
@@ -305,7 +314,11 @@ fn launcher(thing: Thing, create: Option<(&'static str, Create)>, cx: &App) -> L
     let key = thing.key.clone();
     let again = thing.clone();
     let id = SharedString::from(format!("open-{key}"));
-    Launcher::new(id, thing.icon, thing.title.clone(), move |event: &ClickEvent, _, cx| {
+    let icon = match thing.sign {
+        Sign::Icon(icon) => icon,
+        Sign::Face { .. } => Icon::Person,
+    };
+    Launcher::new(id, icon, thing.title.clone(), move |event: &ClickEvent, _, cx| {
         match event.modifiers().secondary(cx) {
             true => open_window(thing.clone(), cx),
             false => show(thing.clone(), cx),
@@ -315,7 +328,7 @@ fn launcher(thing: Thing, create: Option<(&'static str, Create)>, cx: &App) -> L
     .waiting(create.map_or(0, |(section, _)| Badges::of(section, cx)))
     .on_menu(move |at, window, cx| {
         let mut options =
-            vec![Picked::from("Open").icon(again.icon), Picked::from("Open in a new window").icon(Icon::Window)];
+            vec![Picked::from("Open").icon(icon), Picked::from("Open in a new window").icon(Icon::Window)];
         options.extend(create.map(|(_, create)| Picked::from(create.name).icon(Icon::Add).divided()));
         let thing = again.clone();
         let pick = move |index: usize, _: &mut Window, cx: &mut App| match (index, create) {
@@ -398,7 +411,7 @@ impl Render for Home {
                         .pt(px(6.))
                         .pb(px(10.))
                         .child(on_photo(div().w_full().child(self.welcome(is_narrow, cx))))
-                        .child(div().flex().w_full().justify_end().mx(px(-10.)).children(self.caption(cx))),
+                        .child(div().flex().w_full().justify_end().children(self.caption(cx))),
                 )
                 .child(shelf),
         )

@@ -676,7 +676,7 @@ impl Editor {
                     .flex_col()
                     .gap(px(6.))
                     .child(div().text_body(&style).child("Notes"))
-                    .child(Textarea::new(&self.notes).h(px(76.)).aria_label("Notes")),
+                    .child(Textarea::new(&self.notes).h(px(76.)).bg(style.colors.field).aria_label("Notes")),
             )
             .into_any_element()
     }
