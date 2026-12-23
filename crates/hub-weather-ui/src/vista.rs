@@ -5,16 +5,18 @@ use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Bounds, Context, ObjectFit, Pixels, RenderImage, Size, Task, Window,
     black, canvas, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
 };
-use jiff::ZonedDateTime;
+use hub_client::protocol::Weather;
+use hub_ui::{Place, Sky};
+use jiff::{Timestamp, ZonedDateTime};
 
-use super::{Frame, Place, Sky, Weather, scene};
+use crate::sky;
 
 /// The sky changes too slowly to see it more often than this.
 const REPAINT: i64 = 5 * 60;
 /// Somebody who changes the size of the window is not done yet.
 const STILL_RESIZING: Duration = Duration::from_millis(90);
 
-/// The land and the sky somewhere on earth as they are right now, whether the app is light or dark. It fills what it is
+/// The sky somewhere on earth as it is right now, whether the app is light or dark. It fills what it is
 /// put in, and white words can be read on its left.
 pub struct Vista {
     place: Place,
@@ -66,11 +68,7 @@ impl Vista {
     }
 
     fn sky(&self) -> Sky {
-        let mut sky = Sky::at(&ZonedDateTime::now(), Some(self.place));
-        if let Some(snow) = self.weather.and_then(|weather| weather.snow_on_ground) {
-            sky.climate.snow = snow;
-        }
-        Sky { weather: self.weather, ..sky }
+        Sky::at(&ZonedDateTime::now(), Some(self.place))
     }
 
     /// Paints it unless that was done already.
@@ -83,14 +81,17 @@ impl Vista {
         }
         let is_resize = self.asked.as_ref().is_some_and(|before| before.size != asked.size);
         let wait = if is_resize { STILL_RESIZING } else { Duration::ZERO };
-        let (sky, size, renderer) = (self.sky(), self.size, cx.svg_renderer());
+        let (sky, weather, renderer) = (self.sky(), self.weather.unwrap_or_default(), cx.svg_renderer());
+        let size = (self.size.width.as_f32().into(), self.size.height.as_f32().into());
+        // From six in the morning to six in the evening by the sun.
+        let turn = Timestamp::now().as_second() as f64 / 86_400. + self.place.longitude / 360.;
+        let day = turn.rem_euclid(1.) * 2. - 0.5;
         self.asked = Some(asked);
         self.painting = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let painted = cx.background_executor().spawn(async move {
-                let frame = Frame { width: size.width.as_f32().into(), height: size.height.as_f32().into() };
                 let detail = scale / gpui_kit::SMOOTH_SVG_SCALE_FACTOR;
-                renderer.render_single_frame(scene::scene(&sky, &frame).as_bytes(), detail)
+                renderer.render_single_frame(sky::paint(&sky, day, weather, size.0, size.1).as_bytes(), detail)
             });
             match painted.await {
                 Ok(picture) => {
@@ -111,7 +112,7 @@ impl Vista {
 impl Render for Vista {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.paint(window, cx);
-        let [top, _, low] = scene::air(&self.sky());
+        let [top, _, low] = sky::air(&self.sky(), self.weather.unwrap_or_default());
         let fill = |picture: Arc<RenderImage>| -> AnyElement {
             div().absolute().inset_0().child(img(picture).size_full().object_fit(ObjectFit::Cover)).into_any_element()
         };

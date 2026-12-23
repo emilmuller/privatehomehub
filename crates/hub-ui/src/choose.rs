@@ -11,10 +11,10 @@ use crate::{
     on_photo::off_photo,
     region,
 };
-use gpui_kit::component::Selectable;
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::time_field::{HourCycle, TimePrecision};
+use gpui_kit::component::{Selectable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, Entity, EntityId, Font, FontWeight, Global,
@@ -194,7 +194,7 @@ impl RenderOnce for Choice {
                 Some(width) => this.w(width).flex_none(),
                 None => this.w_full(),
             })
-            .children(self.label.map(|label| div().text_body(&style).font_weight(FontWeight::MEDIUM).child(label)))
+            .children(self.label.map(|label| div().text_label(&style).child(label)))
             .child(list)
     }
 }
@@ -791,7 +791,7 @@ impl RenderOnce for DateField {
             .flex_1()
             .min_w_0()
             .gap(px(5.))
-            .child(div().text_body(&style).font_weight(FontWeight::MEDIUM).child(self.label.clone()))
+            .child(div().text_label(&style).child(self.label.clone()))
             .child(
                 div()
                     .flex()
@@ -806,6 +806,7 @@ impl RenderOnce for DateField {
                     .child(
                         DatePicker::new(&self.state)
                             .appearance(false)
+                            .with_size(style.metrics.body / 0.875)
                             .accessibility_label(self.label)
                             .when_some(self.without, |this, words| this.placeholder(words).cleanable(true)),
                     ),

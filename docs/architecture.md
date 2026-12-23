@@ -10,6 +10,7 @@ flowchart LR
     screens --> app[hub-app]
     app --> ui[hub-ui]
     ui --> icons[hub-icons]
+    ui --> earth[hub-earth]
     app --> client[hub-client]
     import[hub-import] --> client
     client --> tls[hub-tls]
@@ -22,6 +23,8 @@ flowchart LR
     server --> papers[hub-papers]
     papers --> calendar
     papers --> files
+    desktop --> papersui[hub-papers-ui]
+    papersui --> calendarui
     server --> chatai[hub-chat-ai]
     chatai --> messages
     chatai --> messenger
@@ -93,11 +96,13 @@ flowchart LR
 | `hub-server` | Puts the server together |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
 | `hub-import` | Reads what other services hand out and brings it to the hub, on the person's own device |
-| `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls and the house |
+| `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls, glass and what is behind it |
+| `hub-earth` | Draws the earth from space, as it is right now |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-weather-ui` | The page with the weather |
+| `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
 | `hub-messages-ui` | The screens for chats between people. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos and files come from the crates they belong to. Also puts diagrams and formulas into any text. |
@@ -175,13 +180,15 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **Without a window** the app goes on, so that reminders and messages still come. On Windows there is an icon by the clock (`tray.rs`), on a Mac the Dock. On Linux the app ends with its last window. Opening the app again shows the one that runs (`single.rs`).
 
-**The look.** The window looks out on the home: the house, under the sky that is outside right now, at the place where the family lives. Sunrise, dusk, the moon and the season follow from the date and the coordinates, so it is summer in Sydney when it is winter in Oslo, and there is no snow in Singapore. Everything is drawn with vectors and gradients in `hub-ui/src/house`, so it is sharp at every size. Home shows it. Everywhere else it only gives the strip on the left its light, and the page fills the rest of the window. `hub-ui` holds the colours, sizes, fonts, controls and the movement. No other crate defines its own.
+**The look.** Home is about a photo of the family. As long as there is none to show, and for everybody who is not signed in, it is the earth from space instead (`Backdrop` in `hub-ui/src/outside`), so nobody's photos are on the screen before they have signed in. `hub-ui` holds the colours, sizes, fonts, controls and the movement. No other crate defines its own.
+
+**The earth** is as it is right now (`hub-earth`): the sun stands where it stands this minute, the ground is the one of this season, lamps burn where it is night, the stars are the real ones, and the home is in the middle. The air, the northern lights and the light on the sea are worked out in `earth.wgsl`. It has a device of its own on the graphics card, draws beside the app and hands over finished pictures, so a slow computer never holds up a click, and one without a real graphics card shows a still picture. It moves slowly while somebody is there, stands still in a window that is not in use and for whoever wants no animations, and is gone, together with everything it needs on the graphics card, as soon as a photo hides it. Signing in flies down to the home. The pictures of the ground, the lamps and the clouds are NASA's (Blue Marble Next Generation, Black Marble 2016 and Blue Marble, all in the public domain), and `examples/prepare.rs` makes the files in `pictures` out of the originals. The stars come from d3-celestial (see `LICENSES.md`). `cargo run -p hub-earth --example look -- out.png 59.9 10.7 2026-06-21T03:00:00Z` draws one picture, to try things.
 
 **The icons** are our own (`hub-icons`). `drawings.txt` describes them on a grid of 24 by 24, a few words for each shape, and the program draws each one for the number of pixels it gets on this screen: edges and lines lie on whole pixels, and details that do not fit are left out. So they are as sharp at 150 % as at 100 %. Things, such as a calendar, are painted in full color. Actions, such as going back, are lines in the color of the text with a detail in the accent color. On a button that has a color itself both turn into one shape in one color, without anybody asking for it. A new icon is a few lines in `drawings.txt`, and `cargo run -p hub-icons --example sheet -- /tmp/icons.png 16,24,48 calendar` shows it. The hub uses the same list, so the AI knows which icons it can give the screens it makes.
 
 **Movement** answers at once and never makes anybody wait. What follows the pointer is a spring, so that it can change its mind halfway. If the system is set to show no animations, there are none.
 
-**What it costs** counts as well, because the app is open all day. The picture is only drawn again when something in it moves, and the snow only falls while the window is the one in use. Two things to know about gpui: a view inside `.cached(...)` loses its window buttons on Windows, so only what lies below the title bar may be in one.
+**What it costs** counts as well, because the app is open all day. The picture is only drawn again when something in it moves, and only while the window is the one in use. Two things to know about gpui: a view inside `.cached(...)` loses its window buttons on Windows, so only what lies below the title bar may be in one.
 
 **Several people on one computer** each have their own place in the app (`hub-desktop/src/remember.rs`), with their own device key and session, kept in the credential store of the system. Whoever changes to another person decides whether the first one stays signed in.
 
@@ -189,7 +196,7 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **What people look like.** Everybody chooses their own picture, and the owner chooses for those without an account. The hub cuts it to a square of 512 pixels without anything else that was in the file, and keeps it in the vault: the AI cannot change it, and going back to a restore point does not bring back an old one. `hub-app/src/faces.rs` holds the pictures of everybody in memory and hears at once when one changes. Only those of the people who use this computer are also in a folder, for the page to sign in. A page writes `Avatar::new(name).of(person)` and gets the picture, or the initials when there is none. It asks by id and never by name, because somebody in another home may have the same name. `hub_files_ui::choose_picture` is the window to choose one.
 
-**The weather** comes from Yr, the service of the Norwegian Meteorological Institute, once the owner allows the hub to ask (`hub-weather`). It names a place in hundredths of a degree, about a kilometre, because less is wrong in the mountains and by the sea, and says nothing about the family. All apps and calendars share one answer. It is kept in files, asked for again when Yr says that there is something new, and only while somebody looks at that place. Days that are over stay for a year. Whether it may ask is kept in the vault, because the AI could change it in `home`. A weather calendar is a `Provider` with a place, and there can be any number of them. The sun is worked out in `hub_dates::sun_on` and needs nobody. In the app, `hub-weather-ui` has the page. It lists home and every place with a weather calendar, so adding one there or in the calendar is the same thing. `cargo test-home --pretend-weather` makes weather up, and `HUB_WEATHER=rain cargo desktop` shows any weather in the picture, see `hub-ui/src/outside/weather.rs`.
+**The weather** comes from Yr, the service of the Norwegian Meteorological Institute, once the owner allows the hub to ask (`hub-weather`). It names a place in hundredths of a degree, about a kilometre, because less is wrong in the mountains and by the sea, and says nothing about the family. All apps and calendars share one answer. It is kept in files, asked for again when Yr says that there is something new, and only while somebody looks at that place. Days that are over stay for a year. Whether it may ask is kept in the vault, because the AI could change it in `home`. A weather calendar is a `Provider` with a place, and there can be any number of them. The sun is worked out in `hub_dates::sun_on` and needs nobody. In the app, `hub-weather-ui` has the page, with the sky over each place painted from its weather, sun and moon. It lists home and every place with a weather calendar, so adding one there or in the calendar is the same thing. `cargo test-home --pretend-weather` makes weather up.
 
 ## Finding the hub
 

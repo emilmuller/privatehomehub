@@ -14,7 +14,7 @@ use crate::{
     drag::{self, Dragged, grab_in_days},
     layout::{self, Block},
     marks::marks,
-    month::event,
+    month::{ROOM_FOR_FACES, event},
     page::{CalendarPage, Tints, View},
     pull::{self, Pull},
     sky::Daylight,
@@ -90,7 +90,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
                         .text_color(if done { c.text_tertiary } else { c.text })
                         .children(circle(occurrence, 14., tint, cx))
                         .child(title.child(occurrence.title.clone()))
-                        .children(faces(page, occurrence, 17.))
+                        .when(width > ROOM_FOR_FACES, |this| this.children(faces(page, occurrence, 17.)))
                 } else {
                     event(("whole", bar.index), page, occurrence, tint, grab, cx)
                         .flex()
@@ -242,7 +242,7 @@ fn whole_day(day: Date, cx: &mut Context<CalendarPage>) -> AnyElement {
         .into_any_element()
 }
 
-/// The hours, on the sky of that day.
+/// The hours, with the light of that day next to them.
 fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let now = f32::from(page.now.hour()) + f32::from(page.now.minute()) / 60.;
@@ -252,7 +252,11 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
         .flex_none()
         .w(px(LABELS))
         .h_full()
-        .child(light.painted())
+        .child(div().absolute().top_0().bottom_0().right(px(4.)).child(light.ribbon(
+            0,
+            style.dark,
+            crate::tint::page(style.dark),
+        )))
         .children(
             (1..24)
                 .map(|hour| {
@@ -261,15 +265,9 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
                     div()
                         .absolute()
                         .top(px(hour as f32 * HOUR - 8.))
-                        .right(px(9.))
+                        .right(px(16.))
                         .text_caption(&style)
                         .text_size(px(11.))
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .text_color(if light.darkness(hour as usize) > 0.25 {
-                            gpui_kit::white().opacity(0.86)
-                        } else {
-                            gpui_kit::black().opacity(0.62)
-                        })
                         .when(hidden, |this| this.invisible())
                         .child(region().time(Time::constant(hour, 0, 0, 0)))
                 })
@@ -280,7 +278,7 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
                 div()
                     .absolute()
                     .top(px(now * HOUR - 9.))
-                    .right(px(4.))
+                    .right(px(11.))
                     .px(px(5.))
                     .py(px(1.))
                     .rounded_full()
@@ -306,7 +304,7 @@ fn column(
     let c = &style.colors;
     let weekend = matches!(day.weekday(), jiff::civil::Weekday::Saturday | jiff::civil::Weekday::Sunday);
     let night = gpui_kit::rgb(if style.dark { 0x05070f } else { 0x2b3a86 });
-    let night = gpui_kit::Hsla::from(night).opacity(if style.dark { 0.34 } else { 0.07 });
+    let night = gpui_kit::Hsla::from(night).opacity(if style.dark { 0.22 } else { 0.05 });
     let slots = (0..48).map(|half: i8| {
         let time = day.at(half / 2, half % 2 * 30, 0, 0);
         div()

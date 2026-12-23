@@ -1,7 +1,9 @@
 use std::{panic::Location, sync::Arc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Window};
+use gpui_kit::{
+    AnyElement, App, Bounds, Context, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Window,
+};
 
 use crate::{
     ActiveStyle, Style,
@@ -16,6 +18,14 @@ pub fn on_photo(content: impl IntoElement) -> OnPhoto {
         style.colors = style.colors.on_photo();
         Arc::new(style)
     })
+}
+
+/// Draws something the way the app looks when it is dark, whatever it looks like otherwise. For what lies on a
+/// [`sheet`](crate::sheet) in front of the night sky. Text fields only follow with [`set_night`](crate::set_night).
+pub fn by_night<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut Context<V>) -> E) -> OnPhoto {
+    let night = Arc::new(cx.style().by_night(cx));
+    let content = lend(&night, cx, |cx| draw(cx).into_any_element());
+    OnPhoto(content, |cx| Arc::new(cx.style().by_night(cx)))
 }
 
 /// Draws something that opens over a photo and has a ground of its own, such as a menu. It gets the colours of the app

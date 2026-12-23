@@ -3,10 +3,10 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, Transformation, Window, div, percentage, px, svg};
 use hub_client::protocol::weather::{Forecast, WeatherHour};
-use hub_ui::{ActiveStyle, StyledText, Vista, on_photo, region};
+use hub_ui::{ActiveStyle, StyledText, on_photo, region};
 use jiff::{Timestamp, tz::TimeZone};
 
-use crate::words;
+use crate::{vista::Vista, words};
 
 pub fn draw(
     forecast: &Forecast,

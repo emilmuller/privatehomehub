@@ -5,8 +5,6 @@ use std::sync::Arc;
 
 use gpui_kit::RenderImage;
 
-use super::scene::random;
-
 type Pixel = [f32; 3];
 
 /// Width of the picture while it is blurred. Nothing finer than this survives anyway.
@@ -130,4 +128,13 @@ fn enlarge(pixels: &[Pixel], from: (usize, usize), to: (usize, usize)) -> Render
         image::Rgba([blue, green, red, 255])
     });
     RenderImage::new(vec![image::Frame::new(picture)])
+}
+
+/// The same every time, for the same place in a picture.
+fn random(index: u32, salt: u32) -> f64 {
+    let mut n = u64::from(index) << 32 | u64::from(salt);
+    n = n.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    n = (n ^ (n >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    n = (n ^ (n >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (n ^ (n >> 31)) as f64 / u64::MAX as f64
 }

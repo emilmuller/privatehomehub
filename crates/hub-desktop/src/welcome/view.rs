@@ -6,19 +6,26 @@ use gpui_kit::{Animation, AnimationExt, AnyElement, Context, Div, Pixels, Shared
 use hub_client::{Hub, protocol::LinkPurpose};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Door, Field, Icon, Kind, Light, Link, Notice, Portrait, StyledText, TitleBar, Tone,
-    glass, logo,
+    by_night, logo,
     motion::{ARRIVE, Rise},
-    on_photo, progress_ring, switch,
+    on_photo, progress_ring, sheet, switch,
 };
 
 use super::{Ask, Step, Strength, Welcome};
 use crate::{NAME, hub_details::hub_details, remember::Known};
 
 impl Render for Welcome {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Everything here is in front of the night sky.
+        by_night(cx, |cx| self.view(window, cx))
+    }
+}
+
+impl Welcome {
+    fn view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let title_bar = on_photo(TitleBar::new().child(logo(px(16.))).child(NAME));
         let view = div().flex().flex_col().size_full().child(title_bar);
-        if matches!(self.step, Step::Looking) {
+        if self.is_looking() {
             return view.child(looking(cx));
         }
         let back = (!self.before.is_empty() && !self.busy).then(|| {
@@ -37,6 +44,9 @@ impl Render for Welcome {
             .pt(if back.is_some() { px(60.) } else { px(36.) })
             .pb(px(28.))
             .rise((self.page_name(), self.before.len()), 1);
+        // Beside the earth, or above it where there is no room beside it.
+        let size = window.viewport_size();
+        let has_room = size.width > size.height * 1.05;
         view.child(
             div()
                 .flex()
@@ -44,7 +54,7 @@ impl Render for Welcome {
                 .flex_1()
                 .min_h_0()
                 .justify_center()
-                .w(relative(0.5))
+                .w(relative(if has_room { 0.5 } else { 1. }))
                 .min_w(px(480.))
                 .px(px(32.))
                 .pb(px(32.))
@@ -57,7 +67,7 @@ impl Render for Welcome {
                         .w_full()
                         .max_w(px(424.))
                         .mx_auto()
-                        .child(glass(RADIUS))
+                        .child(sheet(RADIUS))
                         .child(page)
                         .children(back)
                         .children(self.hub().map(|hub| self.hub_chip(hub, cx)))

@@ -1,6 +1,11 @@
 //! Finds files by what they are called, who is in them and what they show.
 
-use std::{collections::HashSet, path::PathBuf, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use futures::TryStreamExt;
 use hub_protocol::{Found, Space};
@@ -11,9 +16,12 @@ use uuid::Uuid;
 use crate::{
     Files, FilesError, Result, Viewer,
     items::{Item, blob_id, items},
+    meanings::Meanings,
 };
 
 const MOST: usize = 200;
+/// Of so many that fit in the same way, the newest ones, the best are chosen.
+const SORTED: i64 = 5000;
 
 /// The model that looks at pictures. It is only downloaded once there is a picture.
 pub(crate) struct Eyes {
@@ -22,11 +30,21 @@ pub(crate) struct Eyes {
     pub kind: &'static Kind,
     vision: OnceCell<Vision>,
     pub faces: OnceCell<Faces>,
+    pub meanings: Meanings,
+    /// Whether there may be pictures left that the model has not seen.
+    looking: AtomicBool,
 }
 
 impl Eyes {
     pub fn new(folder: Option<PathBuf>) -> Self {
-        Self { folder, kind: Kind::for_this_computer(), vision: OnceCell::new(), faces: OnceCell::new() }
+        Self {
+            folder,
+            kind: Kind::for_this_computer(),
+            vision: OnceCell::new(),
+            faces: OnceCell::new(),
+            meanings: Meanings::default(),
+            looking: AtomicBool::new(true),
+        }
     }
 
     /// Somebody opens the photos, and may search them next.
@@ -44,6 +62,7 @@ impl Eyes {
         if let Some(vision) = self.vision.get() {
             vision.release(Duration::from_secs(5 * 60));
         }
+        self.meanings.rest();
     }
 }
 
@@ -51,6 +70,7 @@ impl Files {
     /// Looks at all pictures the model has not seen, going by their previews. So whatever has a preview can be found.
     pub(crate) async fn look_at_pictures(&self) -> Result<()> {
         let Some(folder) = &self.0.eyes.folder else { return Ok(()) };
+        self.0.eyes.looking.store(true, Ordering::Relaxed);
         // Tried again the next time, for example after the disk was away for a while.
         let mut failed: Vec<Vec<u8>> = Vec::new();
         loop {
@@ -74,14 +94,15 @@ impl Files {
                 if any {
                     self.learn_notions(open().await?).await?;
                 }
+                self.0.eyes.looking.store(!failed.is_empty(), Ordering::Relaxed);
                 return Ok(());
             };
             let vision = open().await?;
             let vector = match self.look(vision, &preview, audience).await {
-                Ok(vector) => vector.to_bytes(),
+                Ok(vector) => Some(vector),
                 Err(FilesError::Picture(error)) => {
                     tracing::warn!("A preview cannot be read: {error}");
-                    Vec::new()
+                    None
                 }
                 Err(error) => {
                     tracing::warn!("Looking at a picture failed: {error}");
@@ -94,11 +115,14 @@ impl Files {
                 "insert into meanings (source, model, vector) select id, $2, $3 from blobs where id = $1
                  on conflict do nothing",
             )
-            .bind(source)
+            .bind(&source)
             .bind(self.0.eyes.kind.name)
-            .bind(vector)
+            .bind(vector.as_ref().map(Vector::to_bytes).unwrap_or_default())
             .execute(&self.0.pool)
             .await?;
+            if let Some(vector) = vector {
+                self.0.eyes.meanings.add(&source, audience, vector).await;
+            }
         }
     }
 
@@ -129,49 +153,93 @@ impl Files {
         .await?;
         let (people, rest) = people(&words, &names);
 
-        let meaning = match self.0.eyes.vision.get() {
-            Some(vision) if !rest.is_empty() => {
-                let text = if people.is_empty() { text.trim().to_owned() } else { rest.join(" ") };
-                Some(vision.text(&text).await?)
-            }
-            _ => None,
+        let meaning = async {
+            Ok::<_, FilesError>(match self.0.eyes.vision.get() {
+                Some(vision) if !rest.is_empty() => {
+                    let text = if people.is_empty() { text.trim().to_owned() } else { rest.join(" ") };
+                    Some(vision.text(&text).await?)
+                }
+                _ => None,
+            })
         };
 
-        let (persons, groups): (Vec<Uuid>, Vec<i32>) =
-            people.iter().enumerate().flat_map(|(n, same)| same.iter().map(move |id| (*id, n as i32))).unzip();
-        let mut candidates = sqlx::query_as::<_, (Uuid, bool, Option<Vec<u8>>)>(
-            "select id, named, vector from (
-                 select i.id, i.taken_at,
-                     not exists (select from unnest($2::text[]) word where strpos(lower(concat_ws(' ', i.name,
-                         (select f.name from items f where f.id = i.parent),
-                         (select string_agg(a.name, ' ') from album_items ai join albums a on a.id = ai.album where ai.item = i.id),
-                         (select string_agg(t.name, ' ') from tags t where t.item = i.id))), word) = 0) as named,
-                     m.vector,
-                     (select count(distinct g.n) from tags t join unnest($4::uuid[], $5::integer[]) g (person, n)
-                         on g.person = t.person where t.item = i.id) as people
-                 from items i left join meanings m on m.source = i.blob and m.model = $3
-                 where i.audience = any($1) and i.trashed_at is null and i.kind <> 'part'
-             ) found where named or people = $6 and ($6 > 0 or vector is not null) order by taken_at desc",
+        // Whose name, folder, albums and people contain all words.
+        let named = sqlx::query_as(
+            "with words as (select * from unnest($2::text[]) with ordinality words (word, n)),
+             said as (
+                 select w.n, i.id from words w join items i on strpos(lower(i.name), w.word) > 0
+                 where i.audience = any($1) and i.trashed_at is null
+                 union
+                 select w.n, i.id from words w join items f on f.kind = 'folder' and strpos(lower(f.name), w.word) > 0
+                 join items i on i.parent = f.id
+                 where f.audience = any($1)
+                 union
+                 select w.n, ai.item from words w join albums a on strpos(lower(a.name), w.word) > 0
+                 join album_items ai on ai.album = a.id
+                 union
+                 select w.n, t.item from words w join tags t on strpos(lower(t.name), w.word) > 0
+             )
+             select i.id, i.blob, true
+             from (select id from said group by id having count(*) = cardinality($2)) all_said
+             join items i on i.id = all_said.id
+             where i.audience = any($1) and i.trashed_at is null and i.kind <> 'part'
+             order by i.taken_at desc limit $3",
         )
         .bind(&audiences)
         .bind(&words)
-        .bind(self.0.eyes.kind.name)
-        .bind(persons)
-        .bind(groups)
-        .bind(people.len() as i64)
-        .fetch(&self.0.pool);
-        let mut found = Vec::new();
-        while let Some((id, named, vector)) = candidates.try_next().await? {
-            let similarity = match (&meaning, vector) {
-                (Some(meaning), Some(vector)) => meaning.similarity(&Vector::from_bytes(&vector)),
-                _ => 0.0,
-            };
-            // Without people, what a picture shows is the only reason left, so it has to be a good one.
-            if named || !people.is_empty() || similarity >= self.0.eyes.kind.relevant {
-                found.push((id, named, similarity));
-            }
-        }
-        drop(candidates);
+        .bind(SORTED)
+        .fetch_all(&self.0.pool);
+        let named = async { Ok::<Vec<(Uuid, Option<Vec<u8>>, bool)>, FilesError>(named.await?) };
+        // The model takes the most time, so the database looks for names meanwhile.
+        let (meaning, mut found) = tokio::try_join!(meaning, named)?;
+        let mut known: HashSet<Uuid> = found.iter().map(|(id, ..)| *id).collect();
+
+        // Without people, what a picture shows is the only reason left, so it has to be a good one.
+        let least = if people.is_empty() { self.0.eyes.kind.relevant } else { f32::MIN };
+        let similar: HashMap<[u8; 32], f32> = match &meaning {
+            Some(meaning) => self.similar(&audiences, meaning, least).await?,
+            None => HashMap::new(),
+        };
+        let more: Vec<(Uuid, Option<Vec<u8>>, bool)> = if people.is_empty() {
+            let mut closest: Vec<_> = similar.iter().collect();
+            closest.sort_unstable_by(|a, b| b.1.total_cmp(a.1));
+            // Some may be in the trash.
+            closest.truncate(MOST * 5);
+            sqlx::query_as(
+                "select id, blob, false from items
+                 where blob = any($2) and audience = any($1) and trashed_at is null and kind <> 'part'
+                 order by taken_at desc",
+            )
+            .bind(&audiences)
+            .bind(closest.into_iter().map(|(source, _)| source.to_vec()).collect::<Vec<_>>())
+            .fetch_all(&self.0.pool)
+            .await?
+        } else {
+            let (persons, groups): (Vec<Uuid>, Vec<i32>) =
+                people.iter().enumerate().flat_map(|(n, same)| same.iter().map(move |id| (*id, n as i32))).unzip();
+            sqlx::query_as(
+                "select i.id, i.blob, false
+                 from (select t.item from tags t join unnest($2::uuid[], $3::integer[]) g (person, n) on g.person = t.person
+                       group by t.item having count(distinct g.n) = $4) on_them
+                 join items i on i.id = on_them.item
+                 where i.audience = any($1) and i.trashed_at is null order by i.taken_at desc limit $5",
+            )
+            .bind(&audiences)
+            .bind(persons)
+            .bind(groups)
+            .bind(people.len() as i64)
+            .bind(SORTED)
+            .fetch_all(&self.0.pool)
+            .await?
+        };
+        found.extend(more.into_iter().filter(|(id, ..)| known.insert(*id)));
+        let mut found: Vec<(Uuid, bool, f32)> = found
+            .into_iter()
+            .map(|(id, blob, named)| {
+                let similarity = blob.and_then(|blob| similar.get(blob.as_slice()).copied());
+                (id, named, similarity.unwrap_or_default())
+            })
+            .collect();
         // Stable, so the newest comes first among equals.
         found.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.total_cmp(&a.2)));
         found.truncate(MOST);
@@ -185,8 +253,7 @@ impl Files {
         .fetch_all(&self.0.pool)
         .await?;
         let unseen: i64 = match self.0.eyes.folder {
-            None => 0,
-            Some(_) => {
+            Some(_) if self.0.eyes.looking.load(Ordering::Relaxed) => {
                 sqlx::query_scalar(
                     "select count(*) from items i where i.audience = any($1) and i.trashed_at is null
                        and exists (select from previews p where p.source = i.blob)
@@ -197,6 +264,7 @@ impl Files {
                 .fetch_one(&self.0.pool)
                 .await?
             }
+            _ => 0,
         };
         Ok(Found { files: files.into_iter().map(|item| item.show(viewer)).collect(), unseen: unseen as u64 })
     }

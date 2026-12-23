@@ -94,6 +94,14 @@ impl Drive {
         Self::start_with(crate::windows::Explorer { runtime: runtime.clone() }, session, place, runtime)
     }
 
+    /// Takes a folder away that is left from an earlier time, without a word to the hub.
+    #[cfg(windows)]
+    pub fn put_away(place: Place, runtime: &Handle) -> impl Future<Output = bool> + Send + 'static {
+        let explorer = crate::windows::Explorer { runtime: runtime.clone() };
+        let work = runtime.spawn_blocking(move || put_away(&explorer, &place));
+        async move { work.await.unwrap_or(false) }
+    }
+
     pub fn start_with(show: impl Show, session: Session, place: Place, runtime: &Handle) -> Self {
         let (orders, wanted) = unbounded_channel();
         let (say, now) = watch::channel(Now::default());
@@ -147,8 +155,8 @@ pub trait Show: Send + 'static {
     fn show(&self, place: &Place, session: &Session, news: UnboundedSender<Option<String>>) -> io::Result<Self::Shown>;
 
     /// Takes the folder away, with everything in it that the hub has as well. Something else that is still in it stays
-    /// there. `true` if nothing is left.
-    fn take_away(&self, place: &Place, shown: Self::Shown) -> io::Result<bool>;
+    /// there. `true` if nothing is left. Without `shown` it is a folder from an earlier time.
+    fn take_away(&self, place: &Place, shown: Option<Self::Shown>) -> io::Result<bool>;
 }
 
 /// A folder that is there. Files can be opened for as long as this lives.
@@ -314,6 +322,19 @@ impl<S: Shown> Runner<'_, S> {
     }
 }
 
+/// Takes a folder away that nobody keeps up to date any more. What the hub does not know stays, and then this is
+/// `false`.
+fn put_away(show: &impl Show, place: &Place) -> bool {
+    let result = show.take_away(place, None).and_then(|is_empty| match std::fs::remove_file(&place.books) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(is_empty),
+    });
+    result.unwrap_or_else(|error| {
+        tracing::warn!(%error, "the folder of the hub could not be taken away");
+        false
+    })
+}
+
 async fn run(
     show: impl Show,
     session: Session,
@@ -330,7 +351,7 @@ async fn run(
                 // Files cannot be fetched now, but everything stays where it is until somebody decides.
                 while let Some(order) = orders.recv().await {
                     if let Order::Leave(done) = order {
-                        let _ = done.send(false);
+                        let _ = done.send(put_away(&show, &place));
                         return;
                     }
                 }
@@ -351,7 +372,7 @@ async fn run(
             order = orders.recv() => match order {
                 None => return,
                 Some(Order::Leave(done)) => {
-                    let _ = done.send(false);
+                    let _ = done.send(put_away(&show, &place));
                     return;
                 }
                 Some(_) => {}
@@ -394,7 +415,7 @@ async fn once(
     // The books have to be closed before they can go.
     drop((engine, disk));
     let End::Leave(done, _) = end else { return Ok(end) };
-    let is_empty = show.take_away(place, shown)?;
+    let is_empty = show.take_away(place, Some(shown))?;
     std::fs::remove_file(&place.books)?;
     Ok(End::Leave(done, is_settled && is_empty))
 }

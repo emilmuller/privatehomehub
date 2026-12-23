@@ -7,7 +7,9 @@ mod days;
 mod hours;
 mod now;
 mod page;
+mod sky;
 mod sun;
+mod vista;
 mod words;
 
 use hub_app::Section;

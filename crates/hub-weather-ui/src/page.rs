@@ -8,8 +8,8 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, Div, Entity, ScrollHandle, SharedString, Stateful, Task, Window, div, point, px,
 };
 use hub_app::{
-    Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, as_painted, can_undo, failure, go_to,
-    keep_in, on_change, online,
+    Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, failure, go_to, keep_in, on_change,
+    online,
 };
 use hub_client::{
     Error, Session,
@@ -20,14 +20,13 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Icon, Kind, Link, Notice, PAGE_WIDTH, Picked, Place, StyledText, Tone, Toolbar, Vista,
-    menu, motion::Rise, page_width, progress_ring, region, screen, side, side_heading, side_item, side_item_with,
-    side_title,
+    ActiveStyle, Button, Edge, Icon, Kind, Link, Notice, PAGE_WIDTH, Picked, Place, StyledText, Tone, Toolbar, menu,
+    motion::Rise, page_width, progress_ring, region, screen, side, side_heading, side_item, side_item_with, side_title,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::json;
 
-use crate::{TOPICS, days, hours, now, sun, words};
+use crate::{TOPICS, days, hours, now, sun, vista::Vista, words};
 
 /// Under this there is no room for the list beside the page.
 const WITH_LIST: f32 = 720.;
@@ -378,7 +377,7 @@ impl WeatherPage {
             let clock = region().time(zone.to_datetime(moment).time());
             format!("It is {clock} there, and all times here are theirs")
         });
-        let weather = forecast.at(moment).map(|hour| as_painted(hour.outside()));
+        let weather = forecast.at(moment).map(|hour| hour.outside());
         self.vista.update(cx, |vista, cx| {
             vista.look(Place { latitude: at.0, longitude: at.1 }, weather, cx);
         });
