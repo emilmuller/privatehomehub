@@ -68,6 +68,8 @@ struct Inner<P> {
     positions: watch::Sender<HashMap<Uuid, Position>>,
     /// What other devices say right now.
     heard: broadcast::Sender<Heard>,
+    /// Held while a signal is on its way. Others only accept them in the order in which they were sealed.
+    signalling: tokio::sync::Mutex<()>,
     /// The number of the newest signal the hub gave out.
     signals_after: Mutex<i64>,
     /// Where this device is, while it shares that.
@@ -133,6 +135,7 @@ impl<P: Post> Messenger<P> {
             growing: Mutex::default(),
             grows: Notify::new(),
             next_end: Mutex::default(),
+            signalling: tokio::sync::Mutex::new(()),
             wake: Notify::new(),
             news: Mutex::new(News { contacts: true, chats: true, positions: true, signals: true, ..News::default() }),
         })))
@@ -312,14 +315,17 @@ impl<P: Post> Messenger<P> {
         let mut view = self.view();
         for _ in 0..TRIES {
             view.mark_unchanged();
+            let turn = self.0.signalling.lock().await;
             let sealed = lock(&self.0.core).seal_signal(chat, data, about);
-            match sealed {
-                Ok(sealed) => match self.0.post.signal(chat, &sealed).await {
-                    Err(PostError::Conflict) => {}
-                    result => return result,
-                },
-                Err(Error::NotInChat) => {}
+            let result = match sealed {
+                Ok(sealed) => self.0.post.signal(chat, &sealed).await,
+                Err(Error::NotInChat) => Err(PostError::Conflict),
                 Err(error) => return Err(PostError::Refused(error.to_string())),
+            };
+            drop(turn);
+            match result {
+                Err(PostError::Conflict) => {}
+                result => return result,
             }
             // The chat has changed, and the loop finds out how.
             lock(&self.0.news).chats = true;

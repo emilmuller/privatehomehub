@@ -51,7 +51,6 @@ impl Sending {
         kind: Kind,
         source: Source,
         joined: Instant,
-        _: &[Coding],
         inputs: &mpsc::Sender<Input>,
         _: &Views,
     ) -> Self {
@@ -89,6 +88,8 @@ impl Sending {
     pub fn tune(&self, kind: Kind, bits: u32, _: bool, _: Option<u32>) {
         self.0[usize::from(kind == Kind::Small)].store(bits, Relaxed);
     }
+
+    pub fn show_to(&self, _: &[Coding]) {}
 
     pub fn want_whole(&self, _: Kind) {}
 }

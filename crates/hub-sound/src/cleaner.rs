@@ -1,8 +1,8 @@
 //! From the microphone to something worth sending.
 
 use sonora::{
-    AudioProcessing, Config, StreamConfig,
-    config::{AdaptiveDigital, EchoCanceller, GainController2, MaxProcessingRate, Pipeline},
+    AudioProcessing, AudioProcessingBuilder, Config, StreamConfig,
+    config::{AdaptiveDigital, EchoCanceller, EchoCanceller3Config, GainController2, MaxProcessingRate, Pipeline},
 };
 
 use crate::{Frame, Noise, RATE, Result, SILENCE, SoundError};
@@ -34,12 +34,37 @@ pub struct Cleaner {
     pub wanted: Wanted,
 }
 
-fn part(config: Config) -> AudioProcessing {
+fn builder(config: Config) -> AudioProcessingBuilder {
     let pipeline = Pipeline { maximum_internal_processing_rate: MaxProcessingRate::Rate48kHz, ..Pipeline::default() };
     AudioProcessing::builder()
         .config(Config { pipeline, ..config })
         .capture_config(StreamConfig::new(RATE as u32, 1))
         .render_config(StreamConfig::new(RATE as u32, 1))
+}
+
+/// The usual settings are careful: whenever both people talk, they turn down the one here so far that the other one
+/// hardly understands anything. What matters more is what the filter leaves over, and that is little in a room at home.
+/// Each value was chosen by measuring recordings of two people in rooms (`examples/clean_score.rs`): with speakers of
+/// normal loudness, a voice comes through at 2.4 instead of 1.5 (PESQ), and the echo alone is still 45 dB quieter.
+fn without_echo() -> AudioProcessing {
+    let mut echo = EchoCanceller3Config::default();
+    // 120 ms of what a room does to a sound, instead of 52.
+    echo.filter.refined.length_blocks = 30;
+    echo.filter.coarse.length_blocks = 30;
+    // It may believe that the filter works as well as it does.
+    (echo.erle.max_l, echo.erle.max_h) = (100., 30.);
+    let suppressor = &mut echo.suppressor;
+    for mask in [&mut suppressor.nearend_tuning.mask_lf, &mut suppressor.nearend_tuning.mask_hf] {
+        mask.enr_transparent *= 30.;
+        mask.enr_suppress *= 30.;
+    }
+    // While only the other side talks, everything that is left goes away.
+    for mask in [&mut suppressor.normal_tuning.mask_lf, &mut suppressor.normal_tuning.mask_hf] {
+        mask.enr_transparent *= 0.7;
+        mask.enr_suppress *= 0.7;
+    }
+    builder(Config { echo_canceller: Some(EchoCanceller::default()), ..Config::default() })
+        .echo_canceller3_config(echo)
         .build()
 }
 
@@ -50,15 +75,16 @@ fn failed(error: impl std::fmt::Debug) -> SoundError {
 impl Cleaner {
     pub fn new() -> Result<Self> {
         Ok(Self {
-            echo: part(Config { echo_canceller: Some(EchoCanceller::default()), ..Config::default() }),
+            echo: without_echo(),
             noise: Noise::new()?,
-            volume: part(Config {
+            volume: builder(Config {
                 gain_controller2: Some(GainController2 {
                     adaptive_digital: Some(AdaptiveDigital { initial_gain_db: 6., ..AdaptiveDigital::default() }),
                     ..GainController2::default()
                 }),
                 ..Config::default()
-            }),
+            })
+            .build(),
             wanted: Wanted::default(),
         })
     }
@@ -89,6 +115,6 @@ impl Cleaner {
     /// The microphone or the speakers are other ones now.
     pub fn forget(&mut self) {
         self.noise.forget();
-        self.echo = part(Config { echo_canceller: Some(EchoCanceller::default()), ..Config::default() });
+        self.echo = without_echo();
     }
 }

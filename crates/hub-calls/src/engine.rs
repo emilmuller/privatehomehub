@@ -107,6 +107,8 @@ struct Going {
     wants_camera: bool,
     wants_screen: Option<String>,
     showing: Showing,
+    /// In a group, who had a seat last.
+    sitting: Vec<(u16, Part)>,
     /// By seat.
     openings: HashMap<u16, Opening>,
     /// Whether it is clear how to reach the others.
@@ -310,6 +312,7 @@ impl Engine {
             wants_camera: video,
             wants_screen: None,
             showing,
+            sitting: Vec::new(),
             openings: HashMap::new(),
             speaking: Vec::new(),
             agreed: false,
@@ -408,12 +411,19 @@ impl Engine {
     fn meet(&mut self) {
         let (inputs, views) = (&self.inputs, &self.views);
         let Some(going) = self.going.as_mut().filter(|going| going.group.is_some()) else { return };
-        let Some(call) = self.rings.active().filter(|call| call.id == going.call) else { return };
-        let seats: Vec<u16> = going.talk.others().map(|(seat, _)| seat).collect();
+        let sitting: Vec<(u16, Part)> = going.talk.others().collect();
+        // Not everybody can say goodbye, such as a computer that went off.
+        let is_gone = |(_, part): &&(u16, Part)| !sitting.iter().any(|(_, other)| other == part);
+        let gone: Vec<Part> = going.sitting.iter().filter(is_gone).map(|(_, part)| *part).collect();
+        let seats: Vec<u16> = sitting.iter().map(|(seat, _)| *seat).collect();
+        going.sitting = sitting;
         going.openings.retain(|seat, _| seats.contains(seat));
+        let id = going.call;
+        gone.into_iter().for_each(|part| self.rings.gone(id, part));
         for seat in seats {
             going.openings.entry(seat).or_insert_with(|| Opening::start(going.token, seat, inputs, views));
         }
+        let Some(call) = self.rings.active().filter(|call| call.id == id) else { return };
         // Only what everybody can open is of use.
         let can =
             |coding: &Coding| call.others.iter().all(|other| other.part.is_none() || other.opens.contains(coding));
@@ -422,10 +432,7 @@ impl Engine {
         } else {
             Vec::new()
         };
-        if theirs != going.theirs {
-            // Begins again with another way of compressing.
-            (going.theirs, going.camera, going.screen) = (theirs, None, None);
-        }
+        going.theirs = theirs;
         self.start_pictures();
     }
 
@@ -451,7 +458,8 @@ impl Engine {
                         // Ends by itself, because the devices will not find each other.
                         tracing::warn!("The other device cannot be reached: {error}");
                     }
-                    going.theirs = theirs.opens;
+                    // Everybody can open this one.
+                    going.theirs = if theirs.opens.is_empty() { vec![Coding::H264] } else { theirs.opens };
                     going.openings.insert(0, Opening::start(going.token, 0, &inputs, &views));
                     going.agreed = true;
                     going.until = now;
@@ -520,23 +528,20 @@ impl Engine {
         let Some(going) = &mut self.going else { return };
         // Before somebody has answered, the camera is on for the person themselves, and nothing leaves this device.
         let (call, joined) = (going.token, going.talk.joined());
-        let start = |kind, source, theirs: &[Coding]| {
-            Sending::start(call, kind, source, joined, theirs, &self.inputs, &self.views)
-        };
+        let start = |kind, source| Sending::start(call, kind, source, joined, &self.inputs, &self.views);
         let source = |real| if self.setup.pretend { Source::Pretend } else { real };
-        // In a group, nobody knows how to compress before anybody else is there.
-        let is_agreed = going.agreed && (going.group.is_none() || !going.theirs.is_empty());
-        if going.camera.is_none() && going.wants_camera && is_agreed {
+        if going.camera.is_none() && going.wants_camera {
             going.note(&[Trouble::NoCamera, Trouble::CameraNotAllowed], None);
-            going.camera =
-                Some(start(Kind::Camera, source(Source::Camera(self.setup.devices.camera.clone())), &going.theirs));
+            going.camera = Some(start(Kind::Camera, source(Source::Camera(self.setup.devices.camera.clone()))));
         }
         if going.screen.is_none()
-            && is_agreed
             && let Some(screen) = going.wants_screen.clone()
         {
             going.note(&[Trouble::NoScreen], None);
-            going.screen = Some(start(Kind::Screen, source(Source::Screen(screen)), &going.theirs));
+            going.screen = Some(start(Kind::Screen, source(Source::Screen(screen))));
+        }
+        for sending in going.camera.iter().chain(&going.screen) {
+            sending.show_to(&going.theirs);
         }
     }
 
