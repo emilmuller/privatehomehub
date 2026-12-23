@@ -30,6 +30,7 @@ hub-calendar.workspace = true
 hub-accounts.workspace = true
 hub-agent.workspace = true
 hub-apps.workspace = true
+hub-atlas.workspace = true
 hub-crypto.workspace = true
 hub-files.workspace = true
 hub-home.workspace = true

@@ -14,6 +14,7 @@ use crate::{
     core::{ChatRow, Job, Task},
     identity::Address,
     state::{ChatKind, MemberRole},
+    whereabouts::{Shares, Sharing},
 };
 
 /// Everything there is to see at one moment. Cheap to clone.
@@ -30,6 +31,16 @@ pub struct View {
 impl View {
     pub fn chat(&self, id: Uuid) -> Option<&Arc<ChatView>> {
         self.chats.iter().find(|chat| chat.id == id)
+    }
+
+    /// Everybody who shares where they are at this moment, in any chat.
+    pub fn sharing(&self, now: Timestamp) -> impl Iterator<Item = (&Arc<ChatView>, &Message, &Sharing)> {
+        self.chats.iter().flat_map(move |chat| {
+            chat.messages.iter().filter_map(move |message| match &message.body {
+                Body::Location { sharing, .. } if !sharing.is_over(now) => Some((chat, message, sharing)),
+                _ => None,
+            })
+        })
     }
 
     pub fn unread(&self) -> usize {
@@ -111,6 +122,11 @@ pub enum Body {
         reactions: Vec<(String, Vec<Address>)>,
         delivery: Delivery,
     },
+    /// Somebody shares, or shared, where they are.
+    Location {
+        sharing: Sharing,
+        delivery: Delivery,
+    },
     TakenBack,
     /// Something that happened to the chat.
     Event(Event),
@@ -161,6 +177,7 @@ pub(crate) fn chat<'a>(
     names: &Names<'_>,
     items: &BTreeMap<(i64, Uuid), Item>,
     jobs: impl Iterator<Item = &'a Job>,
+    shares: &Shares,
 ) -> ChatView {
     let (row, me) = (names.row, names.me);
     let hub_member = |address: Address| {
@@ -203,11 +220,11 @@ pub(crate) fn chat<'a>(
         .min()
         .unwrap_or(i64::MAX);
     let read = members.iter().find(|member| member.is_me).map_or(0, |member| member.read).max(row.read);
-    let messages = messages(names, items, jobs, read_by_all);
+    let messages = messages(names, items, jobs, shares, read_by_all);
     let is_new = |message: &&Message| {
         !message.is_mine
             && message.number.is_some_and(|number| number > read)
-            && matches!(message.body, Body::Text { .. } | Body::Unreadable)
+            && matches!(message.body, Body::Text { .. } | Body::Location { .. } | Body::Unreadable)
     };
     ChatView {
         id: row.id,
@@ -227,9 +244,10 @@ fn messages<'a>(
     names: &Names<'_>,
     items: &BTreeMap<(i64, Uuid), Item>,
     jobs: impl Iterator<Item = &'a Job>,
+    shares: &Shares,
     read_by_all: i64,
 ) -> Vec<Message> {
-    let mut all = Folding { names, read_by_all, messages: Vec::new(), places: HashMap::new() };
+    let mut all = Folding { names, shares, read_by_all, messages: Vec::new(), places: HashMap::new() };
     for item in items.values() {
         match &item.what {
             What::Said(content) => {
@@ -255,6 +273,7 @@ fn messages<'a>(
 
 struct Folding<'a> {
     names: &'a Names<'a>,
+    shares: &'a Shares,
     read_by_all: i64,
     messages: Vec<Message>,
     /// Where each message is, for those that come later and are about it.
@@ -272,15 +291,15 @@ impl Folding<'_> {
     }
 
     fn add(&mut self, id: Uuid, number: Option<i64>, at: Timestamp, from: Address, content: &Content, failed: bool) {
+        let delivery = match number {
+            None if failed => Delivery::Failed,
+            None => Delivery::OnItsWay,
+            Some(number) if number <= self.read_by_all => Delivery::Read,
+            Some(_) => Delivery::Sent,
+        };
         match content {
             Content::Text(said) => {
                 let answers = said.answers.and_then(|message| self.quote(message));
-                let delivery = match number {
-                    None if failed => Delivery::Failed,
-                    None => Delivery::OnItsWay,
-                    Some(number) if number <= self.read_by_all => Delivery::Read,
-                    Some(_) => Delivery::Sent,
-                };
                 let body = Body::Text {
                     text: said.text.clone(),
                     edited: false,
@@ -316,9 +335,29 @@ impl Folding<'_> {
                     reactions.retain(|(_, people)| !people.is_empty());
                 }
             }
-            Content::Leave => {}
+            Content::Location(_) => self.location(id, id, number, at, from, delivery),
+            Content::LocationAgain { share, .. } => self.location(*share, id, number, at, from, delivery),
+            Content::LocationUntil { .. }
+            | Content::LocationForAi { .. }
+            | Content::LocationEnds { .. }
+            | Content::Leave => {}
             Content::Unknown => self.push(id, number, at, from, Body::Unreadable),
         }
+    }
+
+    /// A share is in the chat once, where whoever looks has first heard of it.
+    fn location(
+        &mut self,
+        share: Uuid,
+        letter: Uuid,
+        number: Option<i64>,
+        at: Timestamp,
+        from: Address,
+        delivery: Delivery,
+    ) {
+        let Some(known) = self.shares.get(&share).filter(|_| !self.places.contains_key(&share)) else { return };
+        self.push(letter, number, at, from, Body::Location { sharing: known.sharing.clone(), delivery });
+        self.places.insert(share, self.messages.len() - 1);
     }
 
     /// The body of an earlier message, if `by` wrote it.

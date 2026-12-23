@@ -22,7 +22,11 @@ use hub_client::{
 use hub_ui::{ActiveStyle, Button, EmojiPicker, Icon, PickedEmoji, StyledText, flyout, progress_ring_on, well};
 use uuid::Uuid;
 
-use crate::{chats::Chats, pictures::for_screen};
+use crate::{
+    chats::Chats,
+    how_long::{Done, HowLong, To},
+    pictures::for_screen,
+};
 
 /// Half as high as the field with one line, so that its ends are round.
 const RADIUS: Pixels = px(25.);
@@ -32,6 +36,8 @@ pub struct Composer {
     chats: Entity<Chats>,
     text: Entity<TextareaState>,
     picker: Entity<EmojiPicker>,
+    /// For how long somebody wants to share where they are, while they are choosing it.
+    sharing: Option<Entity<HowLong>>,
     files: Vec<Waiting>,
     about: Option<About>,
     /// What was there before somebody began to change an earlier message.
@@ -96,6 +102,7 @@ impl Composer {
             chats,
             text,
             picker,
+            sharing: None,
             files: Vec::new(),
             about: None,
             draft: SharedString::default(),
@@ -243,6 +250,22 @@ impl Composer {
             online(cx, async move { session.take_back_chat_file(chat, file.id).await }).detach();
         }
         self.leaves_soon &= !self.files.is_empty();
+        cx.notify();
+    }
+
+    fn ask_how_long(&mut self, is_open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.sharing = is_open.then(|| {
+            let (chat, chats) = (self.chat, self.chats.clone());
+            let sharing = cx.new(|cx| HowLong::new(To::Chat(chat), None, chats, cx));
+            cx.subscribe_in(&sharing, window, |this, _, Done, window, cx| {
+                this.sharing = None;
+                this.focus(window, cx);
+                cx.emit(Sent);
+                cx.notify();
+            })
+            .detach();
+            sharing
+        });
         cx.notify();
     }
 
@@ -481,6 +504,16 @@ impl Render for Composer {
             move |_, _| picker.clone(),
             cx,
         );
+        let sharing = self.sharing.clone();
+        let place = flyout(
+            "place",
+            Button::icon_only("place-button", Icon::Named("place"), "Share where you are"),
+            Anchor::BottomRight,
+            move |_, _| div().children(sharing.clone()),
+            cx,
+        )
+        .open(self.sharing.is_some())
+        .on_open_change(cx.listener(|this, is_open: &bool, window, cx| this.ask_how_long(*is_open, window, cx)));
         div()
             .id("composer")
             .relative()
@@ -513,7 +546,16 @@ impl Render for Composer {
                         ),
                     )
                     .child(div().flex_1().min_w_0().px(px(4.)).child(text))
-                    .child(div().flex().items_center().h(px(40.)).pr(px(4.)).text_color(c.text_secondary).child(emoji))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .h(px(40.))
+                            .pr(px(4.))
+                            .text_color(c.text_secondary)
+                            .child(place)
+                            .child(emoji),
+                    )
                     .child(self.send_button(window, cx)),
             )
     }

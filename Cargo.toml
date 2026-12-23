@@ -27,6 +27,10 @@ hub-icons = { path = "crates/hub-icons" }
 hub-emoji = { path = "crates/hub-emoji" }
 hub-home = { path = "crates/hub-home" }
 hub-blobs = { path = "crates/hub-blobs" }
+hub-map = { path = "crates/hub-map" }
+hub-map-ui = { path = "crates/hub-map-ui" }
+hub-position = { path = "crates/hub-position" }
+hub-atlas = { path = "crates/hub-atlas" }
 hub-live = { path = "crates/hub-live" }
 hub-elements-ui = { path = "crates/hub-elements-ui" }
 hub-figures = { path = "crates/hub-figures" }
@@ -157,6 +161,7 @@ sysinfo = { version = "0.40.5", default-features = false }
 tar = "0.4.47"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
+tiny-skia = "0.12.0"
 thumbhash = "0.1.0"
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "process", "signal", "sync", "time", "fs"] }
 tokio-tungstenite = "0.30.0"
@@ -166,6 +171,7 @@ tower-http = { version = "0.7.1", features = ["trace", "timeout"] }
 tracing = "0.1.45"
 tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+ttf-parser = "0.25.1"
 tzf-rs = "2.3.1"
 unicode-normalization = "0.1"
 url = "2.5.8"
@@ -205,6 +211,14 @@ opt-level = 3
 [profile.dev.package.libcrux-ml-dsa]
 opt-level = 3
 [profile.dev.package.libcrux-ml-kem]
+opt-level = 3
+
+# Drawing the map has to keep up with the mouse.
+[profile.dev.package.hub-map]
+opt-level = 3
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
 opt-level = 3
 
 # Photos that move should do so while developing, too.

@@ -13,6 +13,7 @@ pub static SECTIONS: &[Section] = &[
     hub_messages_ui::MESSAGES,
     hub_chat_ui::ASSISTANT,
     hub_calendar_ui::CALENDAR,
+    hub_messages_ui::MAP,
     hub_weather_ui::WEATHER,
     hub_papers_ui::PAPERWORK,
     hub_files_ui::PHOTOS,

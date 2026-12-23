@@ -4,6 +4,7 @@
 //! - `core` is everything the device knows. It never touches the network.
 //! - `group` is the encryption between devices, `envelope` the one between people, `identity` who they are.
 //! - `state` is what everybody in a chat agrees on, and who may change it.
+//! - `whereabouts` is about people who share where they are.
 //! - `store` is the file in which a device remembers all this.
 //!
 //! An app reaches the hub over the network and the hub's own AI does not have to, so both bring their own [`Post`].
@@ -18,6 +19,7 @@ mod post;
 mod state;
 mod store;
 mod view;
+mod whereabouts;
 
 pub use content::{Attachment, Content, Event, Preview, Text};
 pub use core::Wish;
@@ -26,6 +28,7 @@ pub use messenger::Messenger;
 pub use post::{Post, PostError};
 pub use state::{ChatKind, MemberRole};
 pub use view::{Body, ChatView, Delivery, MemberView, Message, Quote, View};
+pub use whereabouts::{ForAi, Position, Share, Sharing};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

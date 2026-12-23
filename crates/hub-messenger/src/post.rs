@@ -34,6 +34,11 @@ pub trait Post: Send + Sync + 'static {
     fn door(&self, chat: Uuid) -> impl Future<Output = Result<ChatDoor>> + Send;
     fn read(&self, chat: Uuid, number: i64) -> impl Future<Output = Result<()>> + Send;
     fn writing(&self, chat: Uuid) -> impl Future<Output = Result<()>> + Send;
+    /// The newest position of everybody who shares theirs in one of this person's chats.
+    fn positions(&self) -> impl Future<Output = Result<Vec<SealedPosition>>> + Send;
+    fn put_position(&self, chat: Uuid, share: Uuid, position: &NewPosition) -> impl Future<Output = Result<()>> + Send;
+    /// The hub forgets it and takes no other for this share.
+    fn end_position(&self, chat: Uuid, share: Uuid) -> impl Future<Output = Result<()>> + Send;
     fn archive(&self, after: i64) -> impl Future<Output = Result<ArchivePage>> + Send;
     fn put_away(&self, items: &[Archived]) -> impl Future<Output = Result<()>> + Send;
 }

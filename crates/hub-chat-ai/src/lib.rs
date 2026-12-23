@@ -17,12 +17,16 @@ use std::{
 };
 
 use anyhow::Context;
-use hub_agent::{Agents, Member, Room, Said, Spoken, calls};
+use hub_agent::{Agents, Located, Member, Room, Said, Spoken, calls};
 use hub_crypto::account::AccountKey;
 use hub_live::Live;
-use hub_messages::{AiRoom, Messages, Sender};
+use hub_map::Spot;
+use hub_messages::{AiRoom, Messages, PositionForAi, Sender};
 use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, MemberView, Message, Messenger, Text};
-use hub_protocol::{Changed, HubKey, chats::Writing};
+use hub_protocol::{
+    Changed, HubKey,
+    chats::{CHATS, CONTACTS, POSITIONS, Writing},
+};
 use hub_vault::Vault;
 use tokio::{
     sync::{
@@ -91,13 +95,51 @@ impl ChatAi {
     async fn keep_up(&self) {
         let mut changes = self.0.live.listen(self.0.messenger.me().account);
         while let Some(changed) = changes.next().await {
-            self.0.messenger.hear(&match changed {
+            let changed = match changed {
                 hub_live::Changed::Topics(topics) => {
                     Changed { topics: Some(topics.iter().map(|topic| topic.to_string()).collect()) }
                 }
                 hub_live::Changed::Everything => Changed { topics: None },
-            });
+            };
+            self.0.messenger.hear(&changed);
+            if changed.concerns(&[POSITIONS, CHATS, CONTACTS])
+                && let Err(error) = self.follow().await
+            {
+                tracing::error!("The AI does not know where people are: {error:#}");
+            }
         }
+    }
+
+    /// Passes on where those are who let the AI know, and who may hear of it.
+    async fn follow(&self) -> anyhow::Result<()> {
+        let sealed = self.0.messages.positions_for_ai().await?;
+        if sealed.is_empty() {
+            self.0.agents.set_whereabouts(Vec::new());
+            return Ok(());
+        }
+        let contacts = self.0.messages.contacts().await?;
+        let person = |account: Uuid| contacts.iter().find(|contact| contact.account == account);
+        let shared = sealed.into_iter().filter_map(|PositionForAi { chat, share, from, members, sealed }| {
+            let opened = self.0.messenger.open_for_ai(chat, share, &sealed);
+            let opened =
+                opened.inspect_err(|error| tracing::warn!("A position for the AI does not open: {error}")).ok()?;
+            let who = person(from)?;
+            // Whoever left the chat since then does not count any more.
+            let seen_by = opened.seen_by.iter().filter(|account| members.contains(account));
+            let position = opened.position;
+            Some(Located {
+                who: who.person?,
+                name: who.name.clone(),
+                seen_by: seen_by.filter_map(|account| person(*account)?.person).collect(),
+                until: opened.until,
+                spot: Spot { latitude: position.latitude, longitude: position.longitude },
+                accuracy: position.accuracy,
+                speed: position.speed,
+                at: position.at,
+            })
+        });
+        self.0.agents.set_whereabouts(shared.collect());
+        Ok(())
     }
 
     /// The AI goes on with what it planned in its chats.
@@ -330,7 +372,11 @@ impl ChatAi {
             name: (chat.kind == ChatKind::Group).then(|| chat.title.clone()),
             ai_name: chat.me().map(|me| me.name.clone()).unwrap_or_default(),
             people: people(chat)
-                .map(|member| Member { name: member.name.clone(), is_guest: member.address.home != me.home })
+                .map(|member| Member {
+                    name: member.name.clone(),
+                    person: member.person,
+                    is_guest: member.address.home != me.home,
+                })
                 .collect(),
             is_whole_home: at_home.iter().all(is_in),
         })
@@ -360,10 +406,17 @@ fn last_said(chat: &ChatView) -> Option<Uuid> {
 }
 
 fn said(message: &Message) -> Option<Said> {
-    let Body::Text { text, files, answers, .. } = &message.body else { return None };
     if message.is_mine {
         return None;
     }
+    let (text, files, answers) = match &message.body {
+        Body::Text { text, files, answers, .. } => (text, files, answers),
+        Body::Location { .. } => {
+            let text = "(began to share where they are, live on the map in this chat)".into();
+            return Some(Said { name: message.name.clone(), at: message.at, text });
+        }
+        _ => return None,
+    };
     let mut parts = Vec::new();
     if let Some(quote) = answers {
         let start: String = quote.text.chars().take(80).collect();

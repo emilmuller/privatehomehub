@@ -190,6 +190,11 @@ const FONTS: [&[u8]; 3] = [
     include_bytes!("../fonts/Onest-SemiBold.ttf"),
 ];
 
+/// A regular and a strong font, for whoever draws letters into a picture.
+pub fn font_for_pictures() -> (&'static [u8], &'static [u8]) {
+    (FONTS[1], FONTS[2])
+}
+
 /// For words in drawings, which know neither the fonts above nor more than two of their own.
 pub(crate) fn drawn_font(is_strong: bool) -> &'static [u8] {
     FONTS[if is_strong { 2 } else { 0 }]
