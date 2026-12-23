@@ -7,6 +7,7 @@ mod agenda;
 mod dav;
 mod follow;
 mod ics;
+mod import;
 mod items;
 mod provide;
 mod routes;
@@ -23,8 +24,7 @@ use hub_home::{Home, HomeError, PrivateHomes};
 use hub_internet::Internet;
 use hub_protocol::calendar::{
     Agenda, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar, EditEvent,
-    Event, EventDetails, EventDraft, Imported, NewCalendar, PreviewRepeat, ProviderAbout, ReadText, RepeatPreview,
-    SpecialDay,
+    Event, EventDetails, EventDraft, NewCalendar, PreviewRepeat, ProviderAbout, ReadText, RepeatPreview, SpecialDay,
 };
 use jiff::{civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -362,22 +362,6 @@ impl Calendars {
     /// Gives a person a birthday, which then shows up in the live calendar for birthdays, or takes it away.
     pub async fn set_birthday(&self, viewer: Viewer, person: Uuid, birthday: Option<Date>) -> Result<()> {
         self.stores(viewer).await?.family.set_birthday(person, birthday).await
-    }
-
-    pub async fn import(&self, viewer: Viewer, calendar: Uuid, file: &str, zone: &str) -> Result<Imported> {
-        let stores = self.stores(viewer).await?;
-        let calendar = stores.writable(calendar).await?;
-        let store = stores.of(calendar.audience);
-        let ics::File { rows, skipped, .. } = ics::read(file, calendar.id, viewer.person, zone)?;
-        let events = rows.len();
-
-        // Importing a file again brings its events up to date instead of adding them twice.
-        let known = store.imported(calendar.id).await?;
-        let again = known.into_iter().filter(|(uid, _)| rows.iter().any(|row| row.uid.as_ref() == Some(uid)));
-        let mut changes: Vec<Change> = again.map(|(_, id)| Change::Delete(id)).collect();
-        changes.extend(rows.into_iter().map(Change::Add));
-        store.apply(changes).await?;
-        Ok(Imported { events, skipped })
     }
 
     /// The calendar as a file that other calendar programs understand.

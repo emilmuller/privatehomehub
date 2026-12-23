@@ -567,7 +567,7 @@ pub fn icon_of(file: &File) -> Icon {
         FileKind::Folder => Icon::Folder,
         FileKind::Photo => Icon::Photos,
         FileKind::Video => Icon::Video,
-        FileKind::File => Icon::File,
+        FileKind::File | FileKind::Part => Icon::File,
     }
 }
 

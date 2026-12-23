@@ -8,6 +8,7 @@
 mod ai_rooms;
 mod error;
 mod files;
+mod old_chats;
 mod routes;
 
 use std::{

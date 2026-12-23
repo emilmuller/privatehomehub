@@ -75,6 +75,7 @@ pub(crate) fn kind_name(kind: FileKind) -> &'static str {
         FileKind::Photo => "photo",
         FileKind::Video => "video",
         FileKind::File => "file",
+        FileKind::Part => "part",
     }
 }
 
@@ -88,6 +89,7 @@ impl Item {
                 "folder" => FileKind::Folder,
                 "photo" => FileKind::Photo,
                 "video" => FileKind::Video,
+                "part" => FileKind::Part,
                 _ => FileKind::File,
             },
             name: self.name,
@@ -156,7 +158,7 @@ impl Files {
     /// The files that came last. Photos have a wall of their own.
     pub async fn recent(&self, viewer: &Viewer) -> Result<Vec<File>> {
         let items: Vec<Item> = sqlx::query_as(items!(
-            "where i.audience = any($1) and i.trashed_at is null and i.kind <> 'folder'
+            "where i.audience = any($1) and i.trashed_at is null and i.kind not in ('folder', 'part')
                and (i.parent is not null or i.kind = 'file')
              order by i.added_at desc, i.id desc limit $2"
         ))

@@ -186,3 +186,26 @@ impl Writing {
         Some(Self { chat: chat.parse().ok()?, account: account.parse().ok()? })
     }
 }
+
+/// Changes when somebody brought a chat along from another app.
+pub const OLD_CHATS: &str = "old_chats";
+
+/// A chat from another app that somebody brought along. Only their own devices can open it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OldChatCover {
+    pub id: Uuid,
+    pub version: i64,
+    /// Sealed: what the chat is and which pages it has.
+    pub data: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewOldChatCover {
+    /// The one it replaces, or zero.
+    pub version: i64,
+    pub data: Bytes,
+    /// All pages the chat has from now on. The hub deletes the others.
+    pub pages: Vec<Uuid>,
+    /// All files it has, to have the others deleted. Not set while more are on their way.
+    pub files: Option<Vec<Uuid>>,
+}
