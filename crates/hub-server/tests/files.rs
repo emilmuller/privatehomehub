@@ -1012,6 +1012,7 @@ async fn photos_in_the_calendar() {
     assert!(hears(&mut news, "calendars").await);
 }
 
+#[tokio::test(flavor = "multi_thread")]
 async fn photos_that_do_not_know_when_and_where() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
@@ -1048,7 +1049,7 @@ async fn photos_that_do_not_know_when_and_where() {
     assert_eq!(now.taken_at, after[1].taken_at);
 
     // Others from the same days were probably taken there too.
-    let near = emil.find_towns("", Some(after[0].taken_at)).await.unwrap();
+    let near = emil.find_towns("", Some(after[1].taken_at)).await.unwrap();
     assert_eq!(near.iter().map(|place| place.address.as_str()).next(), Some("Rome, Latium, Italy"));
     assert_eq!(emil.find_towns("59.913, 10.752", None).await.unwrap()[0].address, "Oslo, Norway");
 
