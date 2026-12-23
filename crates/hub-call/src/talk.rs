@@ -81,12 +81,16 @@ pub struct Talk {
     other: Option<Other>,
     budget: Budget,
     split: Split,
+    /// The next key, and when to begin sealing with it.
+    next_key: Option<(Instant, CallKey)>,
     /// Old keys open nothing anymore after this.
     forget_at: Option<Instant>,
 }
 
-/// How long something that was on the way when somebody left may still arrive.
-const CHANGING: Duration = Duration::from_secs(3);
+/// Not everybody has a new key at the same moment, so it is only used after this long. Until then nobody is cut off.
+const SWITCHING: Duration = Duration::from_secs(2);
+/// How long things sealed with the key before may still arrive, from others that heard of the new one later.
+const CHANGING: Duration = Duration::from_secs(8);
 
 /// When asking for a lost piece of the voice takes longer than this, the packets after it bring it sooner.
 const SOON: Duration = Duration::from_millis(30);
@@ -122,6 +126,7 @@ impl Talk {
             other: None,
             budget,
             split,
+            next_key: None,
             forget_at: None,
         })
     }
@@ -144,14 +149,22 @@ impl Talk {
 
     /// Somebody came to the chat or left it.
     pub fn renew(&mut self, now: Instant, key: CallKey) {
-        self.voice.renew(&key);
-        self.showing.values_mut().for_each(|showed| showed.sealer.renew(&key));
         if let Some(other) = &mut self.other {
             other.voice.renew(&key);
             other.watching.values_mut().for_each(|watching| watching.opener.renew(&key));
         }
-        self.key = key;
+        // Before the devices are connected, nothing is lost by using it at once.
+        self.next_key = Some((if self.connected { now + SWITCHING } else { now }, key));
         self.forget_at = Some(now + CHANGING);
+        self.switch(now);
+    }
+
+    fn switch(&mut self, now: Instant) {
+        if let Some((_, key)) = self.next_key.take_if(|(at, _)| now >= *at) {
+            self.voice.renew(&key);
+            self.showing.values_mut().for_each(|showed| showed.sealer.renew(&key));
+            self.key = key;
+        }
     }
 
     /// Says 10 ms. Has to be called for silence as well, or the clocks of sound and pictures drift apart.
@@ -210,11 +223,19 @@ impl Talk {
         }
     }
 
+    /// A picture that arrived does not open, so nothing that builds on it will.
+    pub fn broken(&mut self, kind: Kind) {
+        if let Some(watching) = self.other.as_mut().and_then(|other| other.watching.get_mut(&kind)) {
+            watching.gathering.broken();
+        }
+    }
+
     pub fn arrived(&mut self, now: Instant, from: SocketAddr, to: SocketAddr, data: &[u8]) -> Result<()> {
         self.line.arrived(now, from, to, data)
     }
 
     pub fn tick(&mut self, now: Instant) -> Result<()> {
+        self.switch(now);
         if self.forget_at.is_some_and(|at| now >= at)
             && let Some(other) = &mut self.other
         {

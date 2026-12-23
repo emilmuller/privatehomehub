@@ -124,9 +124,9 @@ fn a_call_goes_on_when_the_key_changes() {
     let mut pair = Pair::new(Weather::HOME, [key(1), key(1)]);
     pair.connect();
     let mut heard = Vec::new();
-    for piece in 0..400 {
+    for piece in 0..700 {
         // The other side learns about it a moment later.
-        for (n, at) in [(0, 200), (1, 205)] {
+        for (n, at) in [(0, 200), (1, 260)] {
             if piece == at {
                 let now = pair.now;
                 pair.talks[n].renew(now, key(2));
@@ -134,7 +134,9 @@ fn a_call_goes_on_when_the_key_changes() {
         }
         heard.extend(pair.pass(&hum(piece)));
     }
-    assert!(power(&heard[300 * 480..]) > 0.015);
+    for second in 1..7 {
+        assert!(power(&heard[second * 48_000..(second + 1) * 48_000]) > 0.015, "quiet after {second} s");
+    }
 }
 
 #[test]
