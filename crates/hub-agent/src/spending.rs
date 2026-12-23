@@ -3,7 +3,7 @@
 //! Every request to a model goes through [`Spending::reply`], so that nothing can be spent that is not counted. The
 //! amounts are worked out from the tokens, because providers do not say what an answer cost.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
+use std::{collections::BTreeMap, path::PathBuf, sync::Mutex, time::Instant};
 
 use hub_ai::{Client, Error, Model, Piece, Reply, Request, Usage, cost};
 use hub_protocol::ai::AiSpending;
@@ -56,13 +56,18 @@ impl Spending {
             return Err(Error::LimitReached);
         }
         let mut open = Open { spending: self, model, usage: Usage::default() };
+        let began = Instant::now();
         let mut has_begun = false;
+        let mut first_word = None;
         let reply = self
             .client
             .reply(model, request, |piece| {
                 if !has_begun {
                     has_begun = true;
                     open.usage = asked(request);
+                }
+                if matches!(piece, Piece::Text(_) | Piece::Call(_)) {
+                    first_word.get_or_insert_with(|| began.elapsed());
                 }
                 if let Piece::Thinking(text) | Piece::Text(text) = &piece {
                     open.usage.output += context::tokens(text) as u64;
@@ -75,6 +80,21 @@ impl Spending {
         {
             open.usage = reply.usage;
         }
+        // Where time and money go. Never what it was about.
+        let usage = open.usage;
+        tracing::info!(
+            model = model.name,
+            tools = request.tools.len(),
+            messages = request.messages.len(),
+            read = usage.input,
+            remembered = usage.cached,
+            written = usage.output,
+            searches = usage.searches,
+            cents = format_args!("{:.2}", cost(model, usage) * 100.),
+            first_word_ms = first_word.map(|time| time.as_millis() as u64),
+            all_ms = began.elapsed().as_millis() as u64,
+            "Asked a model"
+        );
         reply
     }
 
