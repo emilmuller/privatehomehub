@@ -20,6 +20,7 @@ pub static SECTIONS: &[Section] = &[
     pages::YOUR_HOME,
     pages::DEVICES,
     pages::NOTIFICATIONS,
+    hub_chat_ui::MIND,
     hub_apps_ui::CONNECTED_APPS,
     hub_files_ui::BACKUPS,
     pages::RESTORE_POINTS,
@@ -30,7 +31,8 @@ pub const SETTINGS: &str = "settings";
 
 /// The sections that have windows of their own, for whoever is signed in.
 pub fn places(cx: &App) -> Vec<&'static Section> {
-    SECTIONS.iter().filter(|section| !section.setting && section.is_for_me(cx)).collect()
+    let has_windows = |section: &&Section| !section.setting && section.within.is_none() && section.is_for_me(cx);
+    SECTIONS.iter().filter(has_windows).collect()
 }
 
 pub fn section(id: &str) -> Option<&'static Section> {
@@ -47,7 +49,13 @@ pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
         return Some(hub_screens_ui::thing(rest.parse().ok()?, cx));
     }
     let section = section(id).filter(|section| !section.setting && section.is_for_me(cx))?;
-    if rest.is_empty() { Some(section.thing()) } else { (section.things?)(rest, cx) }
+    if !rest.is_empty() {
+        return (section.things?)(rest, cx);
+    }
+    Some(match section.within {
+        Some(within) => self::section(within.section)?.thing(),
+        None => section.thing(),
+    })
 }
 
 pub fn settings(section: Option<&'static Section>) -> Thing {

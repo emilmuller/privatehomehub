@@ -6290,6 +6290,7 @@ dependencies = [
  "hub-app",
  "hub-chat-ui",
  "hub-client",
+ "hub-elements-ui",
  "hub-ui",
  "image",
  "jiff 1.1.1",
