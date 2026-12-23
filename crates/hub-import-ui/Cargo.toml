@@ -12,6 +12,7 @@ futures.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true
 hub-client.workspace = true
+hub-files-ui.workspace = true
 hub-import.workspace = true
 hub-ui.workspace = true
 jiff.workspace = true

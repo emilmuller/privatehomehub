@@ -165,7 +165,7 @@ fn decide(messages: &[Value]) -> Say {
     // The hub shows a chat as lines that begin with the time, and the last one is what is new.
     let last = question.lines().rfind(|line| line.starts_with('[')).unwrap_or_default();
     if is_told("Decide whether the AI should say something now") {
-        let is_for_me = ["dentist", "packing list", "remind"].iter().any(|word| last.contains(word));
+        let is_for_me = ["dentist", "packing list", "remind", "electricity"].iter().any(|word| last.contains(word));
         return Say { text: if is_for_me { "speak" } else { "quiet" }, ..Say::default() };
     }
     if is_told("Here you are a member of a chat") {
@@ -258,6 +258,7 @@ fn in_a_chat(last: &str, turn: usize) -> Say {
             Say { text: "Leo is at the dentist on **Wednesday** from 14:15 to 15:00.", ..Say::default() }
         }
         _ if about("packing list") => packing().turn(turn),
+        _ if about("electricity") => piece("", ELECTRICITY, "Electricity", ELECTRICITY_CODE),
         _ if about("remind") => Say { text: "I will. You'll hear from me here.", ..Say::default() },
         _ => Say {
             text: "I'm only pretending to be an AI here. Ask me when Leo's dentist appointment is, or to make a \

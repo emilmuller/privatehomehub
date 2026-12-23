@@ -49,7 +49,7 @@ async fn adds_a_child(world: &mut World) -> anyhow::Result<()> {
     world.check_saw("he is there, once", leo.len() == 1, format!("{people:?}"));
     // As somebody who is looked after, which he only is if he came in the right way.
     world.check("with somebody who looks after him", leo.iter().any(|leo| !leo.carers.is_empty()));
-    let known = world.home_tables().await?.remove("people").unwrap_or_default();
+    let known = world.home_tables().await?.remove("public.people").unwrap_or_default();
     world.check_saw("his birthday is known", format!("{known:?}").contains("2024-05-03"), format!("{known:?}"));
     world.check_plain(&answer, 300);
     Ok(())
@@ -58,6 +58,7 @@ async fn adds_a_child(world: &mut World) -> anyhow::Result<()> {
 async fn follows_a_calendar(world: &mut World) -> anyhow::Result<()> {
     let events = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//School//EN\r\nX-WR-CALNAME:Lakkegata school\r\n\
                   BEGIN:VEVENT\r\nUID:1@school\r\nDTSTAMP:20260801T080000Z\r\nDTSTART;VALUE=DATE:20270222\r\n\
+                  DTEND;VALUE=DATE:20270227\r\n\
                   SUMMARY:Winter holidays\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
     let address = world.page("/calendar/school.ics", events);
     let answer = world.ask(&format!("The school has its calendar here: {address} Put it into ours, please.")).await?;

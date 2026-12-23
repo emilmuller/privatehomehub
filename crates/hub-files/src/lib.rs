@@ -7,6 +7,7 @@
 mod access;
 mod albums;
 mod drive;
+mod edits;
 mod error;
 mod faces;
 mod fold;

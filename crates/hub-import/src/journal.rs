@@ -4,7 +4,7 @@
 //! already, and what has arrived.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs::{File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
@@ -47,14 +47,15 @@ enum Note {
     Read(String, [u8; 32]),
     /// The hub has the beginning of a file.
     Sending(String, Uuid),
-    Done(String),
+    /// All of a photo is there, as this file. Without one, somebody has deleted it on the hub.
+    Came(String, Option<Uuid>),
 }
 
 #[derive(Default)]
 struct Notes {
     read: HashMap<String, [u8; 32]>,
     sending: HashMap<String, Uuid>,
-    done: HashSet<String>,
+    came: HashMap<String, Option<Uuid>>,
 }
 
 impl Notes {
@@ -62,7 +63,7 @@ impl Notes {
         match note {
             Note::Read(key, content) => _ = self.read.insert(key, content),
             Note::Sending(key, upload) => _ = self.sending.insert(key, upload),
-            Note::Done(key) => _ = self.done.insert(key),
+            Note::Came(key, file) => _ = self.came.insert(key, file),
         }
     }
 }
@@ -135,12 +136,12 @@ impl Journal {
         self.write(Note::Sending(key.into(), upload));
     }
 
-    pub fn is_done(&self, key: &str) -> bool {
-        self.with(|notes| notes.done.contains(key))
+    pub fn came(&self, key: &str) -> Option<Option<Uuid>> {
+        self.with(|notes| notes.came.get(key).copied())
     }
 
-    pub fn set_done(&self, key: &str) {
-        self.write(Note::Done(key.into()));
+    pub fn set_came(&self, key: &str, file: Option<Uuid>) {
+        self.write(Note::Came(key.into(), file));
     }
 
     /// Nothing is left to go on with.

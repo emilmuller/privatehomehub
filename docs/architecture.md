@@ -470,6 +470,8 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 **Later.** An `Address` names a home and an account, and so do the certificates of devices, so people of other homes can become members once hubs can pass letters to each other: one hub gives the order, the others fetch. 
 
+What the AI says in a chat grows in front of everybody. Until it is finished it travels as signals: each one has all of it so far, replaces the one before on the hub, and is only believed from the member who is the AI. The finished letter has the same id and takes its place, so nothing moves. The answer has its words, the names of its steps, what it shows and which model it was. What went into a step and came out stays on the hub of the AI, and only those members of that home get it who were in the chat from the start. One view (`Transcript` in `hub-chat-ui`) draws answers in both kinds of chats.
+
 ## Calls
 
 Two people talk directly from device to device, so what they say never makes a detour and the hub has nothing to do. `hub-sound` makes sound clean, `hub-call` carries it. Neither opens a socket or looks at a clock, so a minute of a call over a bad network is tried in a second, the same way every time: `cargo run -p hub-call --example call_score` prints how late voice and pictures are, what is missing and how much fits.

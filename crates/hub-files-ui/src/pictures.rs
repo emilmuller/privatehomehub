@@ -151,11 +151,34 @@ impl Pictures {
         }
     }
 
+    /// A photo looks different now. What was there stays until the new one has arrived.
+    pub fn renew(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.glimpses.remove(&id);
+        self.failed.retain(|(other, _)| *other != id);
+        let there = [PreviewSize::Large, PreviewSize::Small].map(|size| (id, size));
+        self.wanted.extend(there.into_iter().filter(|key| self.kept.contains_key(key)));
+        self.load_more(cx);
+    }
+
+    /// The same if the new picture is there already.
+    pub fn exchange(&mut self, id: Uuid, size: PreviewSize, image: Arc<RenderImage>, cx: &mut Context<Self>) {
+        self.glimpses.remove(&id);
+        self.keep((id, size), image, cx);
+        cx.notify();
+    }
+
     fn keep(&mut self, key: Key, image: Arc<RenderImage>, cx: &mut Context<Self>) {
         let size = image.size(0);
         let bytes = size.width.0 as usize * size.height.0 as usize * 4;
         self.bytes += bytes;
-        self.kept.insert(key, Kept { picture: Picture { image, since: Instant::now() }, bytes, used: self.clock });
+        let mut picture = Picture { image, since: Instant::now() };
+        if let Some(old) = self.kept.remove(&key) {
+            self.bytes -= old.bytes;
+            // Nothing has to fade in where a picture was before.
+            picture.since = old.picture.since;
+            cx.drop_image(old.picture.image, None);
+        }
+        self.kept.insert(key, Kept { picture, bytes, used: self.clock });
         if self.bytes > ROOM {
             let mut oldest: Vec<(u64, Key)> = self.kept.iter().map(|(key, kept)| (kept.used, *key)).collect();
             oldest.sort_unstable_by_key(|(used, _)| *used);

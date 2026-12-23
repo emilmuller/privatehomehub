@@ -1,36 +1,44 @@
 //! The page with the weather, for home and for every other place somebody wants to know about.
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use futures::future::join_all;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, ScrollHandle, SharedString, Stateful, Task, Window, div, point, px,
+    Anchor, AnyElement, App, Context, Div, Entity, MouseButton, ScrollHandle, SharedString, Stateful, Task, Window,
+    div, point, px,
 };
 use hub_app::{
-    Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, failure, go_to, keep_in, on_change,
-    online,
+    Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, failure, go_to, gone, keep_in,
+    on_change, online,
 };
 use hub_client::{
     Error, Session,
     protocol::{
         Location, Role,
-        calendar::{Audience, CalendarContent, CalendarDetails, NewCalendar},
+        calendar::{Audience, Calendar, CalendarContent, CalendarDetails, NewCalendar},
         weather::Forecast,
     },
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Icon, Kind, Link, Notice, PAGE_WIDTH, Picked, Place, StyledText, Tone, Toolbar, menu,
-    motion::Rise, page_width, progress_ring, region, screen, side, side_heading, side_item, side_item_with, side_title,
+    motion::Rise, open_menu, page_width, progress_ring, region, screen, side, side_heading, side_item, side_item_with,
+    side_title,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::json;
 
 use crate::{TOPICS, days, hours, now, sun, vista::Vista, words};
 
+type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
 /// Under this there is no room for the list beside the page.
 const WITH_LIST: f32 = 720.;
 const YR: &str = "https://www.yr.no";
+
+/// How long the last place stays while the forecast for a new one is on its way. After that, a ring says that it takes
+/// a while.
+const PATIENCE: Duration = Duration::from_millis(700);
 
 /// Somewhere with weather.
 #[derive(Clone)]
@@ -38,8 +46,8 @@ struct Spot {
     name: SharedString,
     /// None for home, which can move.
     place: Option<Location>,
-    /// Whether there is a calendar with the weather there.
-    has_calendar: bool,
+    /// Those with the weather there.
+    calendars: Vec<Calendar>,
     forecast: Option<Forecast>,
 }
 
@@ -49,6 +57,9 @@ pub struct WeatherPage {
     /// Somewhere somebody only wanted to have a look at.
     visited: Option<Location>,
     visit: Loaded<Option<Forecast>>,
+    /// What was shown before that. It stays until the forecast is there, unless that takes long.
+    before: Option<Spot>,
+    patience: Task<()>,
     /// None for home.
     showing: Option<Location>,
     finder: Entity<PlaceSearch>,
@@ -62,21 +73,21 @@ pub struct WeatherPage {
 }
 
 async fn spots(session: Session) -> Result<Vec<Spot>, Error> {
-    let home = Spot { name: "Home".into(), place: None, has_calendar: false, forecast: None };
+    let home = Spot { name: "Home".into(), place: None, calendars: Vec::new(), forecast: None };
     let mut spots = vec![home];
     for calendar in session.calendars().await? {
-        let CalendarContent::Provided { by, options } = calendar.details.content else { continue };
+        let CalendarContent::Provided { by, options } = &calendar.details.content else { continue };
         if by != "weather" {
             continue;
         }
         let place = options.get("place").and_then(|place| serde_json::from_value::<Location>(place.clone()).ok());
         // Two calendars can be about the same place, such as one for the family and one with the sun.
         match spots.iter_mut().find(|spot| is_same(spot.place.as_ref(), place.as_ref())) {
-            Some(spot) => spot.has_calendar = true,
+            Some(spot) => spot.calendars.push(calendar),
             None => spots.push(Spot {
                 name: place.as_ref().map(short).unwrap_or_default(),
                 place,
-                has_calendar: true,
+                calendars: vec![calendar],
                 forecast: None,
             }),
         }
@@ -140,6 +151,8 @@ impl WeatherPage {
             spots: Loaded::Loading,
             visited: None,
             visit: Loaded::Loading,
+            before: None,
+            patience: Task::ready(()),
             showing: None,
             finder,
             trouble: None,
@@ -157,6 +170,16 @@ impl WeatherPage {
             spots.iter().any(|spot| spot.place.is_some() && is_same(spot.place.as_ref(), Some(&place)))
         });
         if !is_known {
+            // Whoever is quick can look up the next place while the last one is still on its way.
+            let shown = self.waits_with().or_else(|| self.here(&self.all()));
+            self.before = shown.filter(|spot| spot.forecast.is_some());
+            self.patience = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PATIENCE).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.before = None;
+                    cx.notify();
+                });
+            });
             self.visited = Some(place.clone());
             self.visit = Loaded::Loading;
             self.fetch_visited(cx);
@@ -178,6 +201,20 @@ impl WeatherPage {
         cx.notify();
     }
 
+    fn here(&self, all: &[Spot]) -> Option<Spot> {
+        let here = all.iter().find(|spot| is_same(spot.place.as_ref(), self.showing.as_ref()));
+        // A calendar that somebody deleted takes its place along, and then this is home again.
+        here.or(all.first()).cloned()
+    }
+
+    /// What to show while the forecast for somewhere new is on its way.
+    fn waits_with(&self) -> Option<Spot> {
+        let is_waiting = matches!(self.visit, Loaded::Loading)
+            && self.visited.is_some()
+            && is_same(self.visited.as_ref(), self.showing.as_ref());
+        self.before.clone().filter(|_| is_waiting)
+    }
+
     /// Everything in the list. The place somebody looked up comes last, until it has a calendar.
     fn all(&self) -> Vec<Spot> {
         let mut all = self.spots.ready().cloned().unwrap_or_default();
@@ -187,7 +224,7 @@ impl WeatherPage {
             all.push(Spot {
                 name: short(place),
                 place: Some(place.clone()),
-                has_calendar: false,
+                calendars: Vec::new(),
                 forecast: self.visit.ready().cloned().flatten(),
             });
         }
@@ -228,6 +265,62 @@ impl WeatherPage {
         cx.notify();
     }
 
+    /// Takes a place out of the list, and its calendars along with it. Somebody can have it back right away.
+    fn remove(&mut self, spot: &Spot, cx: &mut Context<Self>) {
+        let (session, place) = (Account::session(cx), spot.place.clone());
+        let calendars: Vec<_> = spot.calendars.iter().map(|calendar| calendar.id).collect();
+        if calendars.is_empty() {
+            return self.forget(place.as_ref(), cx);
+        }
+        let again: Vec<_> = spot
+            .calendars
+            .iter()
+            .map(|calendar| NewCalendar { audience: calendar.audience, details: calendar.details.clone() })
+            .collect();
+        let words = match &spot.place {
+            Some(_) => format!("The weather in {} is gone", spot.name),
+            None => "The weather at home is out of the calendar".into(),
+        };
+        let call = online(cx, async move {
+            for id in calendars {
+                session.delete_calendar(id).await?;
+            }
+            Ok(())
+        });
+        self.trouble = None;
+        cx.spawn(async move |this, cx| {
+            let answer = call.await;
+            let _ = this.update(cx, |this, cx| match answer {
+                Ok(()) => {
+                    this.forget(place.as_ref(), cx);
+                    let back = move |session: Session| async move {
+                        for calendar in again {
+                            session.add_calendar(&calendar).await?;
+                        }
+                        Ok(())
+                    };
+                    gone(words, back, cx);
+                }
+                Err(error) => {
+                    this.trouble = Some(failure(&error, cx));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Does not show a place any longer that somebody only had a look at.
+    fn forget(&mut self, place: Option<&Location>, cx: &mut Context<Self>) {
+        if self.visited.is_some() && is_same(self.visited.as_ref(), place) {
+            self.visited = None;
+        }
+        if self.showing.is_some() && is_same(self.showing.as_ref(), place) {
+            self.go(None, cx);
+        }
+        cx.notify();
+    }
+
     fn allow(&mut self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
         let call = online(cx, async move { session.allow_weather(true).await });
@@ -258,7 +351,60 @@ impl WeatherPage {
             }
         };
         let place = spot.place.clone();
-        item.on_click(cx.listener(move |this, _, _, cx| this.go(place.clone(), cx)))
+        let item = item.on_click(cx.listener(move |this, _, _, cx| this.go(place.clone(), cx)));
+        let (options, on_pick) = Self::deeds(spot, cx);
+        if options.is_empty() {
+            return item;
+        }
+        let open = Rc::new(move |at, window: &mut Window, cx: &mut App| {
+            let on_pick = on_pick.clone();
+            open_menu(at, options.clone(), move |index, window, cx| on_pick(index, window, cx), window, cx);
+        });
+        let (from_button, group) = (open.clone(), SharedString::from(format!("spot-{at}")));
+        let more = Button::icon_only(("spot-more", at), Icon::More, "More").on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            from_button(event.position(), window, cx);
+        });
+        item.group(group.clone())
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                cx.stop_propagation();
+                open(event.position, window, cx);
+            })
+            .child(
+                div()
+                    .absolute()
+                    .right(px(4.))
+                    .opacity(0.)
+                    .group_hover(group, |this| this.opacity(1.))
+                    .child(div().rounded(px(6.)).bg(cx.style().colors.flyout).child(more)),
+            )
+    }
+
+    /// What can be done with a place in the list.
+    fn deeds(spot: &Spot, cx: &Context<Self>) -> (Vec<Picked>, OnPick) {
+        let mut options = Vec::new();
+        let has_calendar = !spot.calendars.is_empty();
+        if has_calendar {
+            options.push(Picked::from("Open the calendar").icon(Icon::Calendar));
+        }
+        if has_calendar || spot.place.is_some() {
+            let words = if spot.place.is_some() { "Remove" } else { "Take out of the calendar" };
+            let is_shared = spot.calendars.iter().any(|calendar| calendar.audience == Audience::Family);
+            let remove = Picked::from(words).icon(Icon::Delete);
+            options.push(match (is_shared, spot.place.is_some() && has_calendar) {
+                (true, _) => remove.note("From everyone's calendar too"),
+                (false, true) => remove.note("From your calendar too"),
+                (false, false) => remove,
+            });
+        }
+        let (this, spot) = (cx.entity().downgrade(), spot.clone());
+        let on_pick = move |index: usize, _: &mut Window, cx: &mut App| {
+            if has_calendar && index == 0 {
+                return go_to("calendar", cx);
+            }
+            let _ = this.update(cx, |this, cx| this.remove(&spot, cx));
+        };
+        (options, Rc::new(on_pick))
     }
 
     fn list(&self, all: &[Spot], window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -298,12 +444,11 @@ impl WeatherPage {
                 let _ = this.update(cx, |this, cx| this.go(places.get(at).cloned().flatten(), cx));
             }));
         }
-        if spot.has_calendar {
-            if !has_list {
-                return bar;
-            }
+        if !spot.calendars.is_empty() {
             let button = Button::new("in-calendar", "In the calendar").kind(Kind::Subtle).icon(Icon::Calendar);
-            return bar.right(button.on_click(|_, _, cx| go_to("calendar", cx)));
+            let (options, on_pick) = Self::deeds(spot, cx);
+            let pick = move |index, window: &mut Window, cx: &mut App| on_pick(index, window, cx);
+            return bar.right(menu("in-calendar-menu", button, Anchor::TopRight, options, pick));
         }
         if spot.forecast.is_none() {
             return bar;
@@ -449,9 +594,7 @@ fn empty(title: &'static str, words: &'static str, button: Option<Button>, cx: &
 impl Render for WeatherPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let all = self.all();
-        let here = all.iter().find(|spot| is_same(spot.place.as_ref(), self.showing.as_ref()));
-        // A calendar that somebody deleted takes its place along, and then this is home again.
-        let here = here.or(all.first()).cloned();
+        let here = self.waits_with().or_else(|| self.here(&all));
         let whole = page_width(window, cx).as_f32();
         let has_list = whole >= WITH_LIST;
         let width = if has_list { whole - hub_ui::side_width("weather-places-list", 220., cx) } else { whole };

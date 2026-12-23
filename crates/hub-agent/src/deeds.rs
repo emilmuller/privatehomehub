@@ -238,6 +238,15 @@ pub static DEEDS: &[Deed] = &[
         "Hearts and comments on a photo, and what is known about it.",
     ),
     deed(
+        "photos.edit",
+        "PUT",
+        "/files/{id}/edit",
+        Shared,
+        "{ id, turns: 0 to 3 quarters clockwise, tilt: -45 to 45 degrees, crop: { x, y, width, height } }",
+        "Turns, straightens and crops a photo, with crop in shares of 1 after turning. The original is kept: turns 0, \
+         tilt 0 and the whole crop bring it back.",
+    ),
+    deed(
         "photos.on_home",
         "PUT",
         "/photos/home",

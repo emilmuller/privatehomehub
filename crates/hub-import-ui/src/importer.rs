@@ -1,6 +1,6 @@
 //! What goes on with the files somebody chose, whichever page they are on.
 
-use std::{path::PathBuf, pin::pin, rc::Rc, time::Duration};
+use std::{collections::HashSet, path::PathBuf, pin::pin, rc::Rc, sync::Arc, time::Duration};
 
 use futures::{FutureExt, Stream};
 use gpui_kit::{App, Context, SharedString, Task, Window};
@@ -10,6 +10,7 @@ use hub_app::{
 use hub_client::Error;
 use hub_import::{Choices, Found, Hints, Import, Outcome, Progress, State, Unfinished, give_up, look, unfinished};
 use jiff::ZonedDateTime;
+use uuid::Uuid;
 
 use crate::BRING;
 
@@ -29,7 +30,10 @@ pub enum Now {
         albums: usize,
     },
     Going(Progress),
-    Done(Outcome),
+    Done {
+        outcome: Outcome,
+        photos: Arc<HashSet<Uuid>>,
+    },
     /// The app was closed in the middle, and what was chosen is not there any more.
     Lost(Vec<PathBuf>),
 }
@@ -43,7 +47,7 @@ pub struct Importer {
 
 enum Step {
     Now(Progress),
-    Ended(Result<Outcome, Error>),
+    Ended(Result<(Outcome, HashSet<Uuid>), Error>),
 }
 
 impl Importer {
@@ -142,10 +146,10 @@ impl Importer {
                 let told = this.update(cx, |this, cx| {
                     match step {
                         Step::Now(progress) => this.tell(progress, cx),
-                        Step::Ended(Ok(outcome)) => {
+                        Step::Ended(Ok((outcome, photos))) => {
                             let words = summary(&outcome).into();
                             done_doing(DOING, Some(("Everything is here".into(), words)), cx);
-                            this.now = Now::Done(outcome);
+                            this.now = Now::Done { outcome, photos: Arc::new(photos) };
                         }
                         Step::Ended(Err(error)) => {
                             done_doing(DOING, None, cx);
@@ -199,7 +203,7 @@ fn steps(import: Import) -> impl Stream<Item = Step> + Send {
         loop {
             tokio::select! {
                 outcome = &mut run => {
-                    yield Step::Ended(outcome);
+                    yield Step::Ended(outcome.map(|outcome| (outcome, import.photos())));
                     return;
                 }
                 _ = tick.tick() => {}

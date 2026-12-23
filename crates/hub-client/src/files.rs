@@ -3,9 +3,9 @@ use std::{ops::Range, path::Path, time::Duration};
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
 use hub_protocol::{
-    Album, ChangeFile, Comment, Deed, Destination, Face, File, FileDetails, FolderPlace, Found, HomeChoice, HomePhotos,
-    InPhotos, KeepsOrder, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PhotoSort, Photos, PreviewSize, Rename,
-    Seen, Space, Tag, Tree, UploadState, WallPhoto,
+    Album, ChangeFile, Comment, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
+    HomePhotos, InPhotos, KeepsOrder, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PhotoSort, Photos,
+    PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use reqwest::{Method, header::RANGE};
@@ -101,6 +101,11 @@ impl Session {
     /// Copies a file, or a folder with everything in it. The copy gets a number if there is something of its name.
     pub async fn copy_file(&self, id: Uuid, to: Destination) -> Result<File, Error> {
         self.post(&format!("/files/{id}/copy"), &to).await
+    }
+
+    /// Turns or crops a photo. An [`Edit`] that is nothing brings back the photo as it was taken.
+    pub async fn edit_photo(&self, id: Uuid, edit: &Edit) -> Result<File, Error> {
+        self.put(&format!("/files/{id}/edit"), edit).await
     }
 
     /// Renames or moves a file or folder, also between the household and private files.
