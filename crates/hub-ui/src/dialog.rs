@@ -11,7 +11,10 @@ use gpui_kit::{
     div, point, px, size,
 };
 
-use crate::{ActiveStyle, Button, Kind, Platform, Style, StyledText, frame::drag_area, window::close_button};
+use crate::{
+    ActiveStyle, Button, Kind, Platform, Style, StyledText, frame::drag_area, smooth::take_to_come,
+    window::close_button,
+};
 
 actions!(dialog, [CloseDialog]);
 
@@ -178,11 +181,18 @@ impl Render for DialogWindow {
         let c = &style.colors;
         let mac = style.platform == Platform::MacOs;
         let title = self.title.clone();
+        // Other windows are none of its business.
+        take_to_come();
         let most = most(window, cx);
         // Tells how high everything is, and makes the window fit.
         let measure = canvas(
             move |bounds: Bounds<Pixels>, window, cx| {
-                let wanted = bounds.size.height.ceil().min(most);
+                // It makes room at once for what glides open, and only gives it back when that is done.
+                let to_come = take_to_come();
+                if to_come < px(0.) {
+                    return;
+                }
+                let wanted = (bounds.size.height + to_come).ceil().min(most);
                 let now = window.viewport_size();
                 if (now.height - wanted).abs() > px(1.) {
                     cx.default_global::<Heights>().0.insert(title, wanted);
@@ -219,7 +229,6 @@ impl Render for DialogWindow {
                     .flex()
                     .flex_col()
                     .w_full()
-                    .child(measure)
                     .child(
                         div()
                             .relative()
@@ -239,7 +248,8 @@ impl Render for DialogWindow {
                             )
                             .when(!mac, |this| this.child(close_button(&style, window))),
                     )
-                    .child(div().relative().px(px(22.)).pt(px(8.)).pb(px(20.)).child(self.view.clone())),
+                    .child(div().relative().px(px(22.)).pt(px(8.)).pb(px(20.)).child(self.view.clone()))
+                    .child(measure),
             )
     }
 }

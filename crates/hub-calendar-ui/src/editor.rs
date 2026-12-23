@@ -6,7 +6,7 @@ use hub_app::{Account, Loaded, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, Choice, DateField, Field, Icon, IconChoice, Kind, Notice, StyledText, Tone,
-    close_dialog, date_state, dialog_buttons, dialog_content, open_beside, region, switch,
+    close_dialog, date_state, dialog_buttons, dialog_content, open_beside, region, smooth, switch,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -810,7 +810,11 @@ impl Render for Editor {
             .flex_col()
             .gap(px(12.))
             .child(dialog_content(content, window, cx))
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+            .child(
+                smooth("trouble")
+                    .in_gap(px(12.))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+            )
             .child(buttons)
     }
 }

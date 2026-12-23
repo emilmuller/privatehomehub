@@ -17,7 +17,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Faces, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_dialog,
-    progress_ring_on,
+    progress_ring_on, smooth,
 };
 use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use uuid::Uuid;
@@ -597,7 +597,11 @@ impl Render for Choosing {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+            .child(
+                smooth("trouble")
+                    .in_gap(px(14.))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+            )
             .child(
                 div()
                     .flex()

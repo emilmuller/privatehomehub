@@ -14,7 +14,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, motion::Rise, open_dialog, page, paper, progress_ring, row,
+    dialog_content, motion::Rise, open_dialog, page, paper, progress_ring, row, smooth,
 };
 use uuid::Uuid;
 
@@ -574,9 +574,9 @@ impl Render for BackupsPage {
                 .flex()
                 .flex_col()
                 .gap(px(20.))
-                .children(
+                .child(smooth("trouble").in_gap(px(20.)).children(
                     self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)),
-                )
+                ))
                 .child(verdict)
                 .children(frozen)
                 .child(self.stations(&overview, cx))
@@ -718,7 +718,9 @@ impl Render for HomeForm {
             ))
             .child(div().flex().flex_col().gap(px(8.)).children(home).child(disk).child(service))
             .children(self.busy.then(|| progress_ring("coming-home", px(20.), cx)))
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)))
+            .child(smooth("trouble").in_gap(px(8.)).children(
+                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)),
+            ))
     }
 }
 
@@ -923,9 +925,9 @@ impl Render for DiskForm {
             .gap(px(16.))
             .child(div().text_body(&style).text_color(c.text_secondary).child(words))
             .child(div().flex().flex_col().gap(px(8.)).child(list).child(self.other_folder(cx)))
-            .children(
+            .child(smooth("trouble").in_gap(px(8.)).children(
                 self.trouble.clone().map(|words| Notice::new(Tone::Critical, "This place does not work").text(words)),
-            )
+            ))
             .child(dialog_buttons(
                 Button::new("use-disk", button)
                     .primary()
@@ -1125,9 +1127,9 @@ impl Render for ServiceForm {
                     ),
             )
             .child(dialog_content(fields, window, cx))
-            .children(
+            .child(smooth("trouble").in_gap(px(16.)).children(
                 self.trouble.clone().map(|words| Notice::new(Tone::Critical, "This does not work yet").text(words)),
-            )
+            ))
             .child(dialog_buttons(
                 Button::new(
                     "use-service",

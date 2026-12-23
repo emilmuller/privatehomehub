@@ -151,15 +151,11 @@ impl Welcome {
             })
             .into_any_element()
         });
-        let somebody = Portrait::empty(
-            "somebody",
-            "Somebody else",
-            cx.listener(|this, _, window, cx| {
-                if !this.busy {
-                    this.let_somebody_in(window, cx);
-                }
-            }),
-        );
+        let somebody = Portrait::empty("somebody", "Somebody else").on_click(cx.listener(|this, _, window, cx| {
+            if !this.busy {
+                this.let_somebody_in(window, cx);
+            }
+        }));
         let portraits: Vec<_> =
             portraits.chain((!self.tidying).then(|| somebody.into_any_element())).enumerate().collect();
         let (title, text) = if self.tidying {

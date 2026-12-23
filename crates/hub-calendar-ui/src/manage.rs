@@ -9,7 +9,7 @@ use hub_app::{Account, HomeLocation, Loaded, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Field, Icon, IconChoice, Kind, Notice, Picture, StyledText, Tone, close_dialog,
-    dialog_buttons, dialog_content, open_dialog, region,
+    dialog_buttons, dialog_content, open_dialog, region, smooth,
 };
 use jiff::civil::Date;
 use serde_json::Value;
@@ -802,8 +802,16 @@ impl Render for CalendarEditor {
             .flex_col()
             .gap(px(12.))
             .child(dialog_content(form, window, cx))
-            .children(self.good.clone().map(|words| Notice::new(Tone::Success, words)))
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+            .child(
+                smooth("good")
+                    .in_gap(px(12.))
+                    .children(self.good.clone().map(|words| Notice::new(Tone::Success, words))),
+            )
+            .child(
+                smooth("trouble")
+                    .in_gap(px(12.))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+            )
             .child(self.buttons(cx))
     }
 }

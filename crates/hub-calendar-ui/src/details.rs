@@ -4,7 +4,7 @@ use hub_app::{Account, Loaded, failure, gone, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
     ActiveStyle, Button, Icon, Kind, Notice, Picture, StyledText, Tone, close_dialog, dialog_buttons, open_beside,
-    open_dialog, region,
+    open_dialog, region, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -223,7 +223,11 @@ impl Render for Details {
                     ),
                 ))
             })
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+            .child(
+                smooth("trouble")
+                    .in_gap(px(14.))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+            )
             .child(buttons)
     }
 }

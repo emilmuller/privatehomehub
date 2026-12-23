@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Window, div};
+use gpui_kit::{App, Context, Entity, Window, div, px};
 use hub_app::Loaded;
 use hub_client::{Error, Session, protocol::calendar::*};
 use hub_ui::{ActiveStyle, StyledText};
@@ -68,7 +68,9 @@ impl Render for With {
                 .collect();
             let style = cx.style();
             let nothing = lines.is_empty().then(|| {
+                // As far in as the lines.
                 div()
+                    .px(px(12.))
                     .text_body(&style)
                     .text_color(style.colors.text_secondary)
                     .child("Nothing planned in the next weeks")
