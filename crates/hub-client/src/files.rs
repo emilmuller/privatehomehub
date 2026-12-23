@@ -2,7 +2,7 @@ use std::{ops::Range, path::Path, time::Duration};
 
 use bytes::Bytes;
 use hub_protocol::{
-    Album, ChangeFile, Comment, Face, FaceChoice, File, FileDetails, Found, NewAlbum, NewComment, NewFolder, NewTag,
+    Album, ChangeFile, Comment, Face, File, FileDetails, Found, InPhotos, NewAlbum, NewComment, NewFolder, NewTag,
     NewUpload, PreviewSize, Space, Tag, UploadState, WallPhoto,
 };
 use jiff::Timestamp;
@@ -260,8 +260,9 @@ impl Session {
         self.get(&format!("/files/{file}/faces")).await
     }
 
-    pub async fn face_choices(&self) -> Result<Vec<FaceChoice>, Error> {
-        self.get("/people/faces").await
+    /// What photos know about everybody at home.
+    pub async fn people_in_photos(&self) -> Result<Vec<InPhotos>, Error> {
+        self.get("/photos/people").await
     }
 
     /// Says for somebody whether they want to be recognised in new photos.

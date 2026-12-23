@@ -1,6 +1,6 @@
 //! One photo, as large as the window. It grows out of its place on the wall and goes back there.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -12,9 +12,12 @@ use gpui_kit::{
 use hub_app::{Account, Loaded, failure, on_change, online, words};
 use hub_client::{
     Error, Session,
-    protocol::{Album, Comment, FileDetails, NewTag, Person, PreviewSize, Space, Tag, WallPhoto},
+    protocol::{Album, Comment, Face, FileDetails, NewTag, Person, PreviewSize, Space, Tag, WallPhoto},
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Kind, StyledText, TitleBar, details_row, progress_ring_on};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Field, Icon, Kind, Picked, StyledText, TitleBar, details_row, menu_at,
+    progress_ring_on,
+};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
@@ -42,6 +45,13 @@ pub enum ViewerEvent {
 
 impl EventEmitter<ViewerEvent> for Viewer {}
 
+/// A face in the photo, and who it is if somebody said so.
+#[derive(Clone)]
+struct Spot {
+    face: Face,
+    tag: Option<Tag>,
+}
+
 pub struct Viewer {
     photos: Arc<Vec<WallPhoto>>,
     index: usize,
@@ -65,6 +75,12 @@ pub struct Viewer {
     busy: bool,
     /// A video is on its way to the player.
     playing: bool,
+    /// Where the hub sees faces, and in which photo.
+    faces: Option<(Uuid, Vec<Face>)>,
+    /// The pointer is on the photo.
+    over: bool,
+    /// A face somebody clicked, and where.
+    asked: Option<(Spot, Point<Pixels>)>,
     trouble: Option<SharedString>,
     pictures: Entity<Pictures>,
     focus: FocusHandle,
@@ -107,11 +123,15 @@ impl Viewer {
             comment,
             busy: false,
             playing: false,
+            faces: None,
+            over: false,
+            asked: None,
             trouble: None,
             pictures: follow(cx),
             focus,
         };
         this.load(cx);
+        this.find_faces(cx);
         on_change(cx, &["files", "albums", "tags", "talk"], |this, cx| this.load(cx));
         Loaded::follow(cx, &["albums"], |this: &mut Self| &mut this.albums, async |session| session.albums().await);
         this
@@ -146,6 +166,170 @@ impl Viewer {
         .detach();
     }
 
+    /// Asks where faces are, once somebody stays with a photo.
+    fn find_faces(&mut self, cx: &mut Context<Self>) {
+        const STAY: Duration = Duration::from_millis(350);
+        if self.photos[self.index].video {
+            return;
+        }
+        let (session, id) = (Account::session(cx), self.current());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STAY).await;
+            let asked = this.update(cx, |this, cx| {
+                (this.current() == id).then(|| online(cx, async move { session.faces(id).await }))
+            });
+            let Ok(Some(answer)) = asked else { return };
+            // Without them, people can still be named in the list.
+            let Ok(faces) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.faces = Some((id, faces));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The faces of the photo in view: those with a name, and those the hub sees.
+    fn spots(&self) -> Vec<Spot> {
+        let Some(details) = self.details.ready().filter(|_| !self.stale) else { return Vec::new() };
+        let named = details.tags.iter().filter_map(|tag| Some(Spot { face: tag.tag.face?, tag: Some(tag.clone()) }));
+        let mut spots: Vec<Spot> = named.collect();
+        let named = spots.len();
+        if let Some((_, faces)) = self.faces.as_ref().filter(|(photo, _)| *photo == self.current()) {
+            for face in faces {
+                let (x, y) = (face.x + face.width / 2., face.y + face.height / 2.);
+                let is_inside =
+                    |it: &Face| (it.x..it.x + it.width).contains(&x) && (it.y..it.y + it.height).contains(&y);
+                if !spots[..named].iter().any(|spot| is_inside(&spot.face)) {
+                    spots.push(Spot { face: *face, tag: None });
+                }
+            }
+        }
+        spots
+    }
+
+    /// Rings around faces while the pointer is on the photo, which is at `place`.
+    fn rings(&self, place: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let shown = spring("faces", f32::from(self.over || self.asked.is_some()), window, cx).clamp(0., 1.);
+        let still = self.turning.is_none() && self.closing.is_none();
+        if shown < 0.01 || !still {
+            return None;
+        }
+        let style = cx.style();
+        let rings = self.spots().into_iter().enumerate().map(|(n, spot)| {
+            const AIR: f32 = 0.1;
+            let face = spot.face;
+            let (width, height) = (place.size.width * face.width, place.size.height * face.height);
+            let words = match &spot.tag {
+                Some(tag) if tag.confirmed => tag.tag.name.clone(),
+                Some(tag) => format!("{}?", tag.tag.name),
+                None => "Who is it?".to_owned(),
+            };
+            let unknown = spot.tag.is_none();
+            div()
+                .id(("face", n))
+                .group("face")
+                .role(Role::Button)
+                .aria_label(words.clone())
+                .absolute()
+                .left(place.origin.x + place.size.width * face.x - width * AIR)
+                .top(place.origin.y + place.size.height * face.y - height * AIR)
+                .w(width * (1. + 2. * AIR))
+                .h(height * (1. + 2. * AIR))
+                .rounded(px(18.).min(width * 0.3))
+                .border_2()
+                .border_color(faint(if unknown { 0.6 } else { 0.92 }))
+                .cursor_pointer()
+                .hover(|this| this.border_color(white()).bg(faint(0.08)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.asked = Some((spot.clone(), event.position()));
+                    cx.notify();
+                }))
+                .child(
+                    // Wider than the face, so that a long name still has its middle below it.
+                    div()
+                        .absolute()
+                        .top_full()
+                        .left(px(-80.))
+                        .right(px(-80.))
+                        .pt(px(8.))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .px(px(11.))
+                                .py(px(4.))
+                                .rounded_full()
+                                .bg(Hsla { a: 0.68, ..black() })
+                                .text_caption(&style)
+                                .text_color(white())
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .whitespace_nowrap()
+                                .when(unknown, |this| this.opacity(0.).group_hover("face", |this| this.opacity(1.)))
+                                .child(words),
+                        ),
+                )
+        });
+        let rings: Vec<_> = rings.collect();
+        Some(div().absolute().inset_0().opacity(shown).children(rings).into_any_element())
+    }
+
+    /// What can be said about the face somebody clicked.
+    fn face_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (Spot { face, tag }, place) = self.asked.clone()?;
+        let there = self.details.ready().map(|details| details.tags.clone()).unwrap_or_default();
+        let name_it = move |person: &Person| NewTag {
+            person: person.id,
+            home: None,
+            name: person.name.clone(),
+            face: Some(face),
+        };
+        let mut options = Vec::new();
+        let mut deeds: Vec<Result<NewTag, Uuid>> = Vec::new();
+        match tag {
+            Some(tag) => {
+                if !tag.confirmed {
+                    options.push(Picked::from(format!("Yes, this is {}", tag.tag.name)).icon(Icon::Check));
+                    deeds.push(Ok(NewTag { face: Some(face), ..tag.tag.clone() }));
+                }
+                options.push(Picked::from(format!("This is not {}", tag.tag.name)).icon(Icon::Close));
+                deeds.push(Err(tag.id));
+            }
+            None => {
+                for person in &self.people {
+                    // Whoever is here already has a face, or is waiting for one.
+                    if !there.iter().any(|tag| tag.tag.person == person.id && tag.tag.face.is_some()) {
+                        options.push(Picked::from(person.name.clone()).icon(Icon::Person));
+                        deeds.push(Ok(name_it(person)));
+                    }
+                }
+            }
+        }
+        let (this, closing) = (cx.entity().downgrade(), cx.entity().downgrade());
+        Some(menu_at(
+            place,
+            &options,
+            move |index, _, cx| {
+                let deed = deeds[index].clone();
+                let _ = this.update(cx, |this, cx| {
+                    this.call(cx, async move |session: Session, id| match deed {
+                        Ok(tag) => session.add_tag(id, &tag).await.map(drop),
+                        Err(tag) => session.remove_tag(id, tag).await,
+                    });
+                });
+            },
+            move |_, cx| {
+                let _ = closing.update(cx, |this, cx| {
+                    this.asked = None;
+                    cx.notify();
+                });
+            },
+            cx,
+        ))
+    }
+
     fn turn_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index == self.index || index >= self.photos.len() || self.closing.is_some() {
             return;
@@ -158,7 +342,9 @@ impl Viewer {
         self.moved = Point::default();
         self.stale = true;
         self.trouble = None;
+        self.asked = None;
         self.load(cx);
+        self.find_faces(cx);
         cx.emit(ViewerEvent::Turned(self.current()));
         cx.notify();
     }
@@ -307,6 +493,7 @@ impl Viewer {
         // While somebody writes, the keys belong to the text.
         let writing = !self.focus.is_focused(window);
         match event.keystroke.key.as_str() {
+            "escape" if self.asked.is_some() => self.asked = None,
             "escape" if writing => window.focus(&self.focus, cx),
             "escape" => self.close(cx),
             _ if writing => return,
@@ -653,7 +840,30 @@ impl Viewer {
             .border_1()
             .border_color(c.control_border)
             .child(Avatar::new(tag.tag.name.clone()).size(px(26.)))
-            .child(div().text_body(&style).child(tag.tag.name.clone()))
+            .child(div().text_body(&style).child(match tag.confirmed {
+                true => tag.tag.name.clone(),
+                false => format!("{}?", tag.tag.name),
+            }))
+            .when(!tag.confirmed, |this| {
+                let right = tag.tag.clone();
+                this.child(
+                    div()
+                        .id("right")
+                        .role(Role::Button)
+                        .aria_label(format!("Yes, this is {}", tag.tag.name))
+                        .rounded_full()
+                        .p(px(5.))
+                        .bg(c.accent)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let right = right.clone();
+                            this.call(cx, async move |session: Session, file| {
+                                session.add_tag(file, &right).await.map(drop)
+                            });
+                        }))
+                        .child(Icon::Check.size(px(12.)).text_color(c.on_accent)),
+                )
+            })
             .child(
                 div()
                     .id("untag")
@@ -830,6 +1040,8 @@ impl Render for Viewer {
             );
         }
 
+        let rings = (there == 1.).then(|| self.rings(place, window, cx)).flatten();
+        let face_menu = self.face_menu(cx);
         let grabbing = self.grabbed.is_some();
         let center = room.center();
         let width = (whole.width - side).as_f32() + 20. * sheet;
@@ -887,7 +1099,12 @@ impl Render for Viewer {
                                     }
                                 }),
                             )
-                            .on_mouse_move(cx.listener(|this, event: &gpui_kit::MouseMoveEvent, _, cx| {
+                            .on_mouse_move(cx.listener(move |this, event: &gpui_kit::MouseMoveEvent, _, cx| {
+                                let over = place.contains(&event.position);
+                                if this.over != over {
+                                    this.over = over;
+                                    cx.notify();
+                                }
                                 if let Some(grabbed) = this.grabbed {
                                     if event.pressed_button == Some(MouseButton::Left) {
                                         this.moved = event.position - grabbed;
@@ -904,7 +1121,8 @@ impl Render for Viewer {
                                     cx.notify();
                                 }),
                             )
-                            .children(frames),
+                            .children(frames)
+                            .children(rings),
                     )
                     .when(is_video, |this| {
                         this.child(div().opacity(loose * arriving).child(self.play_button(place.center(), cx)))
@@ -938,7 +1156,8 @@ impl Render for Viewer {
                                 .opacity(there)
                                 .child(self.sheet(cx)),
                         )
-                    }),
+                    })
+                    .children(face_menu),
             ),
         )
         .with_priority(1)

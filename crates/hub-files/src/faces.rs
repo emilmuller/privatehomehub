@@ -7,10 +7,13 @@
 //! What somebody looks like in a private photo is only used for private photos of the same user. Otherwise a name in a
 //! shared photo could tell others about it.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use futures::TryStreamExt;
-use hub_protocol::{Face, FaceChoice};
+use hub_protocol::{Face, FaceIn, Guess, InPhotos};
 use hub_vision::{Faces, Seen, Vector};
 use image::RgbImage;
 use uuid::Uuid;
@@ -59,19 +62,52 @@ impl At {
 impl Files {
     // Choices
 
-    /// Who is recognised, and whose choice the one who asks can make.
-    pub async fn face_choices(&self, viewer: &Viewer) -> Result<Vec<FaceChoice>> {
-        let chosen: Vec<Uuid> = sqlx::query_scalar("select person from recognised").fetch_all(&self.0.pool).await?;
+    /// Everybody at home, with how often and where they are in the photos that whoever asks can see.
+    pub async fn people_in_photos(&self, viewer: &Viewer) -> Result<Vec<InPhotos>> {
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            id: Uuid,
+            item: Uuid,
+            person: Uuid,
+            confirmed: bool,
+            #[sqlx(flatten)]
+            at: At,
+        }
+        let recognised: Vec<Uuid> = sqlx::query_scalar("select person from recognised").fetch_all(&self.0.pool).await?;
         let accounts: HashSet<Uuid> = self.0.vault.accounts().await?.into_iter().map(|(person, _)| person).collect();
-        let people = self.0.home.people().await?;
-        Ok(people
-            .into_iter()
-            .map(|person| FaceChoice {
-                recognised: chosen.contains(&person.id),
-                may_decide: decides(viewer, person.id, accounts.contains(&person.id)),
+        let tags: Vec<Row> = sqlx::query_as(
+            "select t.id, t.item, t.person, t.confirmed, t.face_x, t.face_y, t.face_w, t.face_h
+             from tags t join items i on i.id = t.item
+             where t.home is null and i.audience = any($1) and i.trashed_at is null order by i.taken_at desc, i.id",
+        )
+        .bind(viewer.audiences())
+        .fetch_all(&self.0.pool)
+        .await?;
+        let mut of: HashMap<Uuid, Vec<Row>> = HashMap::new();
+        for tag in tags {
+            of.entry(tag.person).or_default().push(tag);
+        }
+        let people = self.0.home.people().await?.into_iter().map(|person| {
+            let tags = of.remove(&person.id).unwrap_or_default();
+            // The largest face among the newest, and any photo at all if there is none.
+            let size = |face: &Face| face.width * face.height;
+            let face = tags.iter().filter(|tag| tag.confirmed).filter_map(|tag| Some((tag.item, tag.at.face()?)));
+            let largest = face.take(12).max_by(|a, b| size(&a.1).total_cmp(&size(&b.1)));
+            let portrait = largest.map(|(file, face)| FaceIn { file, face: Some(face) });
+            let guesses = tags.iter().filter(|tag| !tag.confirmed);
+            InPhotos {
                 person: person.id,
-            })
-            .collect())
+                count: tags.len() as u64,
+                portrait: portrait.or_else(|| tags.first().map(|tag| FaceIn { file: tag.item, face: tag.at.face() })),
+                recognised: recognised.contains(&person.id),
+                may_decide: decides(viewer, person.id, accounts.contains(&person.id)),
+                guesses: guesses
+                    .filter_map(|tag| Some(Guess { tag: tag.id, file: tag.item, face: tag.at.face()? }))
+                    .take(24)
+                    .collect(),
+            }
+        });
+        Ok(people.collect())
     }
 
     /// Says yes or no for somebody. After a no, everything is gone that was known about their face, and all guesses.

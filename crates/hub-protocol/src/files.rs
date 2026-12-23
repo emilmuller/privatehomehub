@@ -202,13 +202,34 @@ pub struct NewTag {
     pub face: Option<Face>,
 }
 
-/// Whether somebody is recognised in new photos. Nobody is until somebody says yes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FaceChoice {
+/// What photos know about somebody at home.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InPhotos {
     pub person: Uuid,
+    /// How many photos and videos whoever asks can see of them.
+    pub count: u64,
+    /// A good one of them.
+    pub portrait: Option<FaceIn>,
+    /// Whether the hub recognises them in new photos. It recognises nobody until somebody says yes.
     pub recognised: bool,
-    /// Whether whoever asks can change it: everybody for themselves, and the owner for those without an account.
+    /// Whether whoever asks can change that: everybody for themselves, and the owner for those without an account.
     pub may_decide: bool,
+    /// Where the hub thinks that it saw them and nobody has said yet whether that is right. Only the newest.
+    pub guesses: Vec<Guess>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FaceIn {
+    pub file: Uuid,
+    pub face: Option<Face>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Guess {
+    /// The tag to remove if it is wrong.
+    pub tag: Uuid,
+    pub file: Uuid,
+    pub face: Face,
 }
 
 /// Where a face is, as shares of the photo's width and height between 0 and 1.
