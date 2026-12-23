@@ -185,6 +185,11 @@ const FONTS: [&[u8]; 3] = [
     include_bytes!("../fonts/Onest-SemiBold.ttf"),
 ];
 
+/// For words in drawings, which know neither the fonts above nor more than two of their own.
+pub(crate) fn drawn_font(is_strong: bool) -> &'static [u8] {
+    FONTS[if is_strong { 2 } else { 0 }]
+}
+
 pub(crate) fn init(cx: &mut App) {
     if let Err(error) = cx.text_system().add_fonts(FONTS.map(Cow::Borrowed).to_vec()) {
         tracing::error!(%error, "the fonts of the app could not be loaded");

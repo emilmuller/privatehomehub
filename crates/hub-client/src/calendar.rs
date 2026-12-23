@@ -80,6 +80,12 @@ impl Session {
         self.get(&here("/calendar/providers")).await
     }
 
+    /// Ticks off or moves something that another part of the hub put into this calendar.
+    pub async fn touch_provided(&self, calendar: Uuid, touch: &TouchProvided) -> Result<(), Error> {
+        let path = format!("/calendars/{calendar}/touch");
+        self.send(Method::POST, &path, |request| request.json(touch)).await.map(drop)
+    }
+
     /// The countries whose public holidays the hub knows.
     pub async fn holiday_countries(&self) -> Result<Vec<Country>, Error> {
         self.get("/calendar/countries").await

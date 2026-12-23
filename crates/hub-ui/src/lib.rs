@@ -35,6 +35,7 @@ mod parts;
 mod passing;
 mod people;
 mod region;
+mod sign;
 mod style;
 mod system;
 mod taskbar;
@@ -53,9 +54,9 @@ pub use faces::{Face, Faces, face_icon};
 pub use field::Field;
 pub use file_icon::FileIcon;
 pub use frame::{
-    Edge, KnownSides, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_rail,
-    set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width, side_widths,
-    status_bar, window_menu_button,
+    Edge, KnownSides, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
+    set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
+    side_widths, status_bar, window_menu_button,
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, paper, well};
 pub use icon::{Assets, Icon, logo};
@@ -72,6 +73,7 @@ pub use parts::{
 pub use passing::passing;
 pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
 pub use region::{Region, region};
+pub use sign::Sign;
 pub use style::{
     ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, home_place, outlook, set_place, set_weather,
 };

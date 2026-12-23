@@ -3,9 +3,9 @@
 use std::{fs, io};
 
 use gpui_kit::{App, Window};
-use hub_ui::{TaskbarGroup, icon_file, set_taskbar_group};
+use hub_ui::{Sign, TaskbarGroup, icon_file, set_taskbar_group};
 
-use crate::windows::{APP_ID, Sign, thing};
+use crate::windows::{APP_ID, thing};
 
 /// What the program takes to open something, before its key.
 pub const OPEN: &str = "--open";

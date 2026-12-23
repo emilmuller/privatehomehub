@@ -12,7 +12,7 @@ use tokio::{
         oneshot, watch,
     },
     task::JoinHandle,
-    time::{Instant, sleep_until},
+    time::{Instant, sleep, sleep_until},
 };
 use uuid::Uuid;
 
@@ -88,20 +88,23 @@ impl Drive {
     /// Whether this system can show the files as a folder.
     pub const IS_POSSIBLE: bool = cfg!(windows);
 
+    /// Shows the folder in Windows Explorer.
+    #[cfg(windows)]
     pub fn start(session: Session, place: Place, runtime: &Handle) -> Self {
+        Self::start_with(crate::windows::Explorer { runtime: runtime.clone() }, session, place, runtime)
+    }
+
+    pub fn start_with(show: impl Show, session: Session, place: Place, runtime: &Handle) -> Self {
         let (orders, wanted) = unbounded_channel();
         let (say, now) = watch::channel(Now::default());
-        #[cfg(windows)]
-        {
+        // Reading a disk takes a moment every time, and nobody else should have to wait for it.
+        let work = {
             let (place, runtime) = (place.clone(), runtime.clone());
-            // Reading a disk takes a moment every time, and nobody else should have to wait for it.
-            let work = move || runtime.clone().block_on(on_windows::run(session, place, runtime, wanted, say));
-            if let Err(error) = std::thread::Builder::new().name("drive".into()).spawn(work) {
-                tracing::warn!(%error, "the folder cannot be kept up to date");
-            }
+            move || runtime.block_on(run(show, session, place, wanted, say))
+        };
+        if let Err(error) = std::thread::Builder::new().name("drive".into()).spawn(work) {
+            tracing::warn!(%error, "the folder cannot be kept up to date");
         }
-        #[cfg(not(windows))]
-        let _ = (session, runtime, wanted, say);
         Self { place, orders, now }
     }
 
@@ -135,17 +138,42 @@ impl Drive {
     }
 }
 
+/// How a system shows a folder whose files come from somewhere else.
+pub trait Show: Send + 'static {
+    type Shown: Shown;
+
+    /// Everything that happens in the folder is told to `news` with the folder it happened in, or without one if it can
+    /// be anywhere.
+    fn show(&self, place: &Place, session: &Session, news: UnboundedSender<Option<String>>) -> io::Result<Self::Shown>;
+
+    /// Takes the folder away, with everything in it that the hub has as well. Something else that is still in it stays
+    /// there. `true` if nothing is left.
+    fn take_away(&self, place: &Place, shown: Self::Shown) -> io::Result<bool>;
+}
+
+/// A folder that is there. Files can be opened for as long as this lives.
+pub trait Shown: Send {
+    type Disk: Disk;
+
+    fn disk(&self) -> Arc<Self::Disk>;
+
+    /// So that the system can show how things are, too.
+    fn say(&self, _now: &Now) {}
+}
+
 /// Why it came to an end.
 enum End {
     /// Nobody needs it any more.
     LetGo,
     SignedOut,
-    Leave(oneshot::Sender<bool>),
+    /// And whether everything is on the hub, and nothing left here.
+    Leave(oneshot::Sender<bool>, bool),
 }
 
-struct Runner<'a, D> {
-    engine: Engine<Session, D>,
-    disk: Arc<D>,
+struct Runner<'a, S: Shown> {
+    engine: Engine<Session, S::Disk>,
+    shown: S,
+    disk: Arc<S::Disk>,
     now: &'a watch::Sender<Now>,
     is_away: bool,
     /// Folders in which something happened, and since when.
@@ -154,18 +182,17 @@ struct Runner<'a, D> {
     tending: Option<JoinHandle<()>>,
 }
 
-impl<D: Disk> Runner<'_, D> {
+impl<S: Shown> Runner<'_, S> {
     fn say(&self) {
         let now = Now {
             going: if self.is_away { Going::Away } else { Going::Well },
             state: self.engine.state(),
             is_settled: self.engine.is_settled(),
         };
-        self.now.send_if_modified(|old| {
-            let is_new = *old != now;
-            *old = now;
-            is_new
-        });
+        if *self.now.borrow() != now {
+            self.shown.say(&now);
+            self.now.send_replace(now);
+        }
     }
 
     fn away(&mut self, is_away: bool) {
@@ -259,7 +286,7 @@ impl<D: Disk> Runner<'_, D> {
                     Some(Order::ForgetNotices) => self.engine.forget_notices(),
                     Some(Order::Leave(done)) => {
                         self.last_files().await?;
-                        return Ok(End::Leave(done));
+                        return Ok(End::Leave(done, false));
                     }
                 },
             }
@@ -287,107 +314,87 @@ impl<D: Disk> Runner<'_, D> {
     }
 }
 
-#[cfg_attr(not(windows), expect(dead_code, reason = "only Windows shows the folder so far"))]
-fn runner<'a, D: Disk>(
+async fn run(
+    show: impl Show,
+    session: Session,
+    place: Place,
+    mut orders: UnboundedReceiver<Order>,
+    now: watch::Sender<Now>,
+) {
+    let mut failures = 0u32;
+    loop {
+        match once(&show, &session, &place, &mut orders, &now).await {
+            Ok(End::LetGo) => return,
+            Ok(End::SignedOut) => {
+                now.send_modify(|now| now.going = Going::SignedOut);
+                // Files cannot be fetched now, but everything stays where it is until somebody decides.
+                while let Some(order) = orders.recv().await {
+                    if let Order::Leave(done) = order {
+                        let _ = done.send(false);
+                        return;
+                    }
+                }
+                return;
+            }
+            Ok(End::Leave(done, is_all)) => {
+                let _ = done.send(is_all);
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the folder of the hub does not work");
+                now.send_modify(|now| now.going = Going::Broken(error.to_string()));
+            }
+        }
+        failures += 1;
+        tokio::select! {
+            () = sleep(Duration::from_secs(1 << failures.min(6))) => {}
+            order = orders.recv() => match order {
+                None => return,
+                Some(Order::Leave(done)) => {
+                    let _ = done.send(false);
+                    return;
+                }
+                Some(_) => {}
+            }
+        }
+    }
+}
+
+/// Shows the folder until it breaks or is not needed any more.
+async fn once(
+    show: &impl Show,
     session: &Session,
-    disk: Arc<D>,
     place: &Place,
-    now: &'a watch::Sender<Now>,
-) -> io::Result<Runner<'a, D>> {
+    orders: &mut UnboundedReceiver<Order>,
+    now: &watch::Sender<Now>,
+) -> io::Result<End> {
     if let Some(folder) = place.books.parent() {
         std::fs::create_dir_all(folder)?;
     }
     let books = Books::open(&place.books).map_err(io::Error::other)?;
-    Ok(Runner {
+    let (say, mut news) = unbounded_channel();
+    let shown = show.show(place, session, say)?;
+    let disk = shown.disk();
+    let mut runner = Runner {
         engine: Engine::new(session.clone(), disk.clone(), books, place.who.clone()),
+        shown,
         disk,
         now,
         is_away: false,
         folders: HashSet::new(),
         since: None,
         tending: None,
-    })
-}
-
-#[cfg(windows)]
-mod on_windows {
-    use cloud_filter::ext::ProviderStatus;
-
-    use super::*;
-    use crate::windows::Root;
-
-    pub async fn run(
-        session: Session,
-        place: Place,
-        runtime: Handle,
-        mut orders: UnboundedReceiver<Order>,
-        now: watch::Sender<Now>,
-    ) {
-        let mut failures = 0u32;
-        loop {
-            match once(&session, &place, &runtime, &mut orders, &now).await {
-                Ok(true) => return,
-                Ok(false) => {
-                    now.send_modify(|now| now.going = Going::SignedOut);
-                    // Files cannot be fetched now, but everything stays where it is until somebody decides.
-                    while let Some(order) = orders.recv().await {
-                        if let Order::Leave(done) = order {
-                            let _ = done.send(false);
-                            return;
-                        }
-                    }
-                    return;
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "the folder of the hub does not work");
-                    now.send_modify(|now| now.going = Going::Broken(error.to_string()));
-                }
-            }
-            failures += 1;
-            tokio::select! {
-                () = tokio::time::sleep(Duration::from_secs(1 << failures.min(6))) => {}
-                order = orders.recv() => match order {
-                    None => return,
-                    Some(Order::Leave(done)) => {
-                        let _ = done.send(false);
-                        return;
-                    }
-                    Some(_) => {}
-                }
-            }
-        }
+    };
+    let end = runner.run(session, &mut news, orders).await.map_err(io::Error::other)?;
+    let Runner { engine, shown, disk, tending, .. } = runner;
+    if let Some(tending) = tending {
+        let _ = tending.await;
     }
-
-    /// `true` if nobody needs the folder any more.
-    async fn once(
-        session: &Session,
-        place: &Place,
-        runtime: &Handle,
-        orders: &mut UnboundedReceiver<Order>,
-        now: &watch::Sender<Now>,
-    ) -> io::Result<bool> {
-        let (say, mut news) = unbounded_channel();
-        let Place { person, path, name, icon, .. } = place.clone();
-        let root = Root { person, path, name, icon };
-        let mounted = root.mount(session.clone(), runtime.clone(), say)?;
-        mounted.say(ProviderStatus::Idle);
-        let mut runner = runner(session, mounted.disk.clone(), place, now)?;
-        let end = runner.run(session, &mut news, orders).await.map_err(io::Error::other)?;
-        if let Some(tending) = runner.tending.take() {
-            tending.abort();
-        }
-        let is_settled = runner.engine.is_settled();
-        // The books have to be closed before they can go.
-        drop(runner);
-        match end {
-            End::LetGo => Ok(true),
-            End::SignedOut => Ok(false),
-            End::Leave(done) => {
-                let is_empty = root.remove(mounted)?;
-                std::fs::remove_file(&place.books)?;
-                let _ = done.send(is_settled && is_empty);
-                Ok(true)
-            }
-        }
-    }
+    let is_settled = engine.is_settled();
+    // The books have to be closed before they can go.
+    drop((engine, disk));
+    let End::Leave(done, _) = end else { return Ok(end) };
+    let is_empty = show.take_away(place, shown)?;
+    std::fs::remove_file(&place.books)?;
+    Ok(End::Leave(done, is_settled && is_empty))
 }

@@ -27,6 +27,7 @@ hub-home = { path = "crates/hub-home" }
 hub-blobs = { path = "crates/hub-blobs" }
 hub-live = { path = "crates/hub-live" }
 hub-elements-ui = { path = "crates/hub-elements-ui" }
+hub-figures = { path = "crates/hub-figures" }
 hub-files = { path = "crates/hub-files" }
 hub-media = { path = "crates/hub-media" }
 hub-backup = { path = "crates/hub-backup" }
@@ -103,6 +104,9 @@ tray-icon = "0.29.0"
 jiff = { version = "1.1.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
 jpeg-encoder = "0.7.1"
+# The same as in gpui-base, which hands out what it has read.
+markdown = "1.0.0"
+merman = { version = "0.13.1", features = ["parity-svg"] }
 mail-parser = "1.0.6"
 mdns-sd = "0.23.1"
 liblzma = { version = "0.4.9", features = ["static"] }
@@ -121,6 +125,10 @@ pollster = "1.0.3"
 redb = "5.0.1"
 regex-lite = "0.1.9"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
+ratex-layout = "0.1.16"
+ratex-parser = "0.1.16"
+ratex-svg = { version = "0.1.16", features = ["embed-fonts"] }
+ratex-types = "0.1.16"
 resvg = { version = "0.49.0", default-features = false }
 reqsign-aws-v4 = { version = "4.0.0", default-features = false }
 reqsign-core = { version = "4.0.0", default-features = false }

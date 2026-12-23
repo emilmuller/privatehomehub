@@ -13,9 +13,14 @@ use axum::{
 use common::{TestHub, family, owner, refusal};
 use hub_client::{
     Error, Session,
-    protocol::{ProblemCode, calendar::*},
+    protocol::{
+        ProblemCode,
+        calendar::*,
+        screens::{Doing, Touch},
+    },
 };
 use jiff::civil::{Date, date};
+use serde_json::{Value, json};
 use sqlx::Connection;
 use uuid::Uuid;
 
@@ -508,4 +513,53 @@ async fn icons_of_calendars_and_events() {
     let sky = emil.add_calendar(&calendar("Feasts", Audience::Family, sky)).await.unwrap();
     let shown = agenda(&emil, date(2027, 12, 24), date(2027, 12, 25), &[sky.id]).await;
     assert_eq!(shown[0].icon.as_deref(), Some("🎄"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chores_are_in_a_calendar_of_their_own() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    // Every home has it from the first day, and nobody had to add it.
+    let chores = named(&emil, "Chores").await;
+    assert_eq!(chores.audience, Audience::Family);
+    let CalendarContent::Provided { by, .. } = &chores.details.content else { panic!("{:?}", chores.details) };
+    let screen = by.strip_prefix("screen:").unwrap().parse().unwrap();
+
+    let act = |action: &str, values: Value| Touch {
+        act: Some(Doing {
+            action: action.into(),
+            with: Default::default(),
+            values: serde_json::from_value(values).unwrap(),
+        }),
+        ..Touch::default()
+    };
+    emil.screen(screen, &act("add", json!({ "name": "Take out the bins" }))).await.unwrap();
+    let (day, next) = (date(2027, 5, 4), date(2027, 5, 5));
+    let only = [chores.id];
+    let seen = |from: Date, to: Date| agenda(&emil, from, to, &only);
+    assert!(seen(date(2027, 1, 1), date(2028, 1, 1)).await.is_empty(), "without a day it stays in the list");
+    let look = emil.screen(screen, &Touch::default()).await.unwrap();
+    let id = serde_json::to_string(&look).unwrap();
+    let id = id.split(r#""id":""#).nth(1).unwrap().split('"').next().unwrap().to_owned();
+    let due = json!({ "id": id, "name": "Take out the bins", "who": "", "due": "2027-05-04" });
+    emil.screen(screen, &act("change", due)).await.unwrap();
+
+    let shown = seen(day, next).await;
+    let [bins] = &shown[..] else { panic!("{shown:?}") };
+    assert_eq!((bins.title.as_str(), &bins.look), ("Take out the bins", &Look::Task { done: false }));
+    let touch = |with: &Option<Value>, when| TouchProvided {
+        with: with.clone().unwrap(),
+        when,
+        time_zone: "Europe/Copenhagen".into(),
+    };
+    emil.touch_provided(chores.id, &touch(&bins.check, None)).await.unwrap();
+    assert_eq!(seen(day, next).await[0].look, Look::Task { done: true });
+    let moved = touch(&bins.to_move, Some(When::Days { first: next, last: next }));
+    emil.touch_provided(chores.id, &moved).await.unwrap();
+    assert!(seen(day, next).await.is_empty());
+    assert_eq!(seen(next, date(2027, 5, 6)).await.len(), 1);
+
+    // It is only offered once.
+    emil.delete_calendar(chores.id).await.unwrap();
+    assert!(emil.calendars().await.unwrap().iter().all(|calendar| calendar.details.name != "Chores"));
 }
