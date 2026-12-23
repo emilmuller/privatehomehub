@@ -23,10 +23,10 @@ use hub_crypto::account::AccountKey;
 use hub_live::Live;
 use hub_map::Spot;
 use hub_messages::{AiRoom, Messages, PositionForAi, Sender};
-use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, MemberView, Message, Messenger, Text};
+use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, MemberView, Message, Messenger};
 use hub_protocol::{
     Changed, HubKey,
-    ai::ChatAnswer,
+    ai::{AnswerPart, ChatAnswer},
     chats::{CHATS, CONTACTS, POSITIONS, Writing},
 };
 use hub_vault::Vault;
@@ -268,10 +268,24 @@ impl ChatAi {
         let room = self.room(&chat, &known).await?;
         let is_called = said.iter().any(|said| calls(&said.text, &room.ai_name));
 
-        let (tell, so_far) = watch::channel(None);
+        // The message that comes of it. Everybody sees it grow under the same id.
+        let letter = Uuid::now_v7();
+        // By now people may be talking about something else.
+        let answers = || self.chat(id).filter(|now| said_since(now, last)).and_then(|_| last_said(&chat));
+        let (tell, so_far) = watch::channel(ChatAnswer::default());
+        let show = async |mut so_far: watch::Receiver<ChatAnswer>| {
+            while so_far.changed().await.is_ok() {
+                let answer = so_far.borrow_and_update().clone();
+                // Nobody asked, so it may still decide to say nothing.
+                if is_called || answer.parts.iter().any(|part| !matches!(part, AnswerPart::Step { .. })) {
+                    self.show(&known, letter, answers(), &answer);
+                }
+            }
+            std::future::pending::<()>().await;
+        };
         let answer = tokio::select! {
-            answer = self.0.agents.hear(room, said, |answer| drop(tell.send(Some(answer)))) => answer,
-            () = self.write(id, so_far) => return Ok(()),
+            answer = self.0.agents.hear(room, said, |answer| drop(tell.send(answer))) => answer,
+            () = show(so_far) => return Ok(()),
         };
         let answer = match answer {
             Ok(answer) => answer,
@@ -280,30 +294,30 @@ impl ChatAi {
                 is_called.then(|| NO_ANSWER.to_owned().into())
             }
         };
-        if let Some(answer) = answer {
-            // By now people may be talking about something else.
-            let answers = self.chat(id).filter(|now| said_since(now, last)).and_then(|_| last_said(&chat));
-            self.say(&known, answer, answers)?;
+        match answer {
+            Some(answer) => self.say(&known, letter, answer, answers())?,
+            None => self.0.messenger.drop_reply(id, letter),
         }
         Ok(())
     }
 
-    /// Shows that the AI is writing, from the moment there is an answer, however empty. Never comes to an end by itself.
-    async fn write(&self, chat: Uuid, mut so_far: watch::Receiver<Option<ChatAnswer>>) {
-        if so_far.wait_for(Option::is_some).await.is_err() {
-            return std::future::pending().await;
-        }
-        loop {
-            self.0.messenger.tell_writing(chat).await;
-            tokio::time::sleep(Duration::from_secs(1)).await;
+    /// The chat, unless somebody came in who was not there for everything that an answer may rest on.
+    fn chat_that_may_know(&self, known: &AiRoom) -> Option<Arc<ChatView>> {
+        self.chat(known.chat).filter(|chat| may_know(known, chat))
+    }
+
+    /// Lets everybody in the chat see how far an answer is.
+    fn show(&self, known: &AiRoom, letter: Uuid, answers: Option<Uuid>, answer: &ChatAnswer) {
+        match self.chat_that_may_know(known) {
+            Some(chat) => self.0.messenger.tell_reply(chat.id, letter, answers, answer),
+            None => self.0.messenger.drop_reply(known.chat, letter),
         }
     }
 
-    fn say(&self, known: &AiRoom, answer: ChatAnswer, answers: Option<Uuid>) -> anyhow::Result<()> {
-        // What it says may rest on what was said before somebody came in.
-        if let Some(chat) = self.chat(known.chat).filter(|chat| may_know(known, chat)) {
-            let text = answer.text();
-            self.0.messenger.say(chat.id, Content::Text(Text { text, answers, files: Vec::new() }))?;
+    fn say(&self, known: &AiRoom, letter: Uuid, reply: ChatAnswer, answers: Option<Uuid>) -> anyhow::Result<()> {
+        match self.chat_that_may_know(known) {
+            Some(chat) => self.0.messenger.say_as(chat.id, letter, Content::Reply { answers, reply })?,
+            None => self.0.messenger.drop_reply(known.chat, letter),
         }
         Ok(())
     }
@@ -317,7 +331,7 @@ impl ChatAi {
                 Err(RecvError::Closed) => return,
             };
             let known = self.0.rooms.lock().await.values().find(|room| room.memory == memory).cloned();
-            if let Some(Err(error)) = known.map(|known| self.say(&known, answer, None)) {
+            if let Some(Err(error)) = known.map(|known| self.say(&known, Uuid::now_v7(), answer, None)) {
                 tracing::warn!("The AI could not say something: {error:#}");
             }
         }

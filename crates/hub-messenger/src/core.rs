@@ -622,8 +622,13 @@ impl Core {
         }
 
         if self.has(chat, letter.id) {
-            // From the archive, where another device of this person was faster. The keys still have to move on.
-            let _ = self.device.open(chat, letter.data.as_ref(), &[]);
+            // From the archive, where another device of this person was faster. The keys still have to move on,
+            // and whoever wants to go still has to be let go.
+            if let Ok(Opened::Message { from, data, .. }) = self.device.open(chat, letter.data.as_ref(), &[])
+                && serde_json::from_slice(&data).is_ok_and(|content: Content| content == Content::Leave)
+            {
+                self.row_mut(chat)?.leaving.push(from);
+            }
             return Ok(None);
         }
         match self.device.open(chat, letter.data.as_ref(), &[]) {
