@@ -163,7 +163,8 @@ impl Composer {
             self.looks.insert(id.into(), look);
         }
         let title = tools::shown_title(tools::SHOW, input).unwrap_or_default().into();
-        Some(AnswerPart::Piece { call: id.into(), title, look: self.looks.get(id)?.clone() })
+        let is_live = input["code"].as_str().is_some_and(|code| code.contains("sql"));
+        Some(AnswerPart::Piece { call: id.into(), title, look: self.looks.get(id)?.clone(), is_live })
     }
 }
 

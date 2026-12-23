@@ -730,7 +730,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
     // Everybody sees the answer grow, with the steps on the way and something to use at the end.
     let (answer, grown) = grow(&room, "Hubert, show us what to pack").await;
     let answer = answer.unwrap();
-    let [AnswerPart::Text { text }, AnswerPart::Piece { call, title, look }] = &answer.parts[..] else {
+    let [AnswerPart::Text { text }, AnswerPart::Piece { call, title, look, is_live: false }] = &answer.parts[..] else {
         panic!("{answer:?}")
     };
     assert_eq!((text.as_str(), title.as_str(), titles(look).len()), ("Here is all of it.", "What to pack", 2));
