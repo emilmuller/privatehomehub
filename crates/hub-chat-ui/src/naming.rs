@@ -1,13 +1,17 @@
-//! What the family calls its assistant. Anybody at home can give it a name, and everybody sees it at once.
+//! What the family calls its assistant, and what it looks like. Anybody at home can give it a name and a picture, and
+//! everybody sees it at once.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{Context, Entity, Pixels, SharedString, Window, div, px};
 use hub_app::{Account, HomeAssistant, failure, online};
 use hub_client::protocol::clean_name;
-use hub_ui::{ActiveStyle, Button, Card, Field, Light, Notice, StyledText, Tone};
+use hub_files_ui::choose_picture;
+use hub_ui::{ActiveStyle, Button, Card, Changeable, Field, Notice, StyledText, Tone};
 
-/// A card with the name of the assistant, for wherever a home is set up or changed.
+const FACE: Pixels = px(48.);
+
+/// A card with the name and the picture of the assistant, for wherever a home is set up or changed.
 pub struct Naming {
     name: Entity<InputState>,
     /// What it was called when the field was filled in, to notice when somebody else changes it.
@@ -65,11 +69,17 @@ impl Render for Naming {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let is_changed = self.new_name(cx).is_some() || self.is_saving;
+        let face = HomeAssistant::face("naming-face", FACE, cx).working(self.is_saving);
+        let face = Changeable::around("change-face", "Choose a picture for it", face, FACE, |_, window, cx| {
+            if let Some(person) = HomeAssistant::person(cx).cloned() {
+                choose_picture(person, None, window, cx);
+            }
+        });
         let field = div()
             .flex()
             .items_end()
-            .gap(px(16.))
-            .child(div().flex_none().pb(px(2.)).child(Light::new("naming-face", px(34.)).working(self.is_saving)))
+            .gap(px(14.))
+            .child(face)
             .child(div().flex_1().min_w_0().child(Field::new(&self.name, "What do you call it?")))
             .when(is_changed, |this| {
                 let save = Button::new("save-name", "Save")
@@ -78,13 +88,13 @@ impl Render for Naming {
                     .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
                 this.child(div().flex_none().pb(px(4.)).child(save))
             });
-        let words = "The same name for everybody at home. In a chat with others it answers when somebody calls it.";
+        let words = "The same for everybody at home. In a chat with others it answers when somebody calls it.";
         let card = div()
             .flex()
             .flex_col()
             .gap(px(10.))
             .child(field)
-            .child(div().pl(px(50.)).text_caption(&style).child(words))
+            .child(div().pl(FACE + px(14.)).text_caption(&style).child(words))
             .children(
                 self.trouble.clone().map(|trouble| Notice::new(Tone::Caution, "That did not work").text(trouble)),
             );

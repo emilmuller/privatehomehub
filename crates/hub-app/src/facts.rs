@@ -3,9 +3,9 @@
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Global, SharedString};
+use gpui_kit::{App, Context, ElementId, Entity, Global, Pixels, SharedString};
 use hub_client::protocol::{Location, Me, Outside, Person, PersonSummary};
-use hub_ui::{Place, Weather, set_place, set_weather};
+use hub_ui::{Light, Place, Weather, set_place, set_weather};
 use uuid::Uuid;
 
 use crate::{Account, Loaded};
@@ -94,7 +94,7 @@ fn only(people: &[Person], name: &str) -> Option<Uuid> {
 
 /// The AI of the home, as the family calls it.
 #[derive(Default)]
-pub struct HomeAssistant(Option<SharedString>);
+pub struct HomeAssistant(Option<Person>);
 
 impl Global for HomeAssistant {}
 
@@ -104,7 +104,17 @@ const ASSISTANT: &str = "Assistant";
 impl HomeAssistant {
     /// For a title.
     pub fn name(cx: &App) -> SharedString {
-        cx.global::<Self>().0.clone().unwrap_or(ASSISTANT.into())
+        cx.global::<Self>().0.as_ref().map_or(ASSISTANT.into(), |assistant| assistant.name.clone().into())
+    }
+
+    /// `None` until the hub has said who it is.
+    pub fn person(cx: &App) -> Option<&Person> {
+        cx.global::<Self>().0.as_ref()
+    }
+
+    /// Its light, or the picture that the family chose for it. Takes as much room as an avatar.
+    pub fn face(id: impl Into<ElementId>, size: Pixels, cx: &App) -> Light {
+        Light::in_place_of(id, Self::person(cx).map_or(Uuid::nil(), |assistant| assistant.id), size)
     }
 
     /// For the middle of a sentence: “the assistant”, or its name.
@@ -192,9 +202,9 @@ impl TheFacts {
                 }
             }
             if let Some(assistant) = facts.read(cx).assistant.ready() {
-                let name = Some(SharedString::from(assistant.name.clone()));
-                if name != cx.global::<HomeAssistant>().0 {
-                    cx.set_global(HomeAssistant(name));
+                let assistant = Some(assistant.clone());
+                if assistant != cx.global::<HomeAssistant>().0 {
+                    cx.set_global(HomeAssistant(assistant));
                     cx.refresh_windows();
                 }
             }

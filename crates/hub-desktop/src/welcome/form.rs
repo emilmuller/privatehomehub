@@ -12,9 +12,11 @@ pub enum Ask {
     Name,
     Username,
     Password,
+    /// What the family calls the AI of its home.
+    Assistant,
 }
 
-const ALL: [Ask; 5] = [Ask::Place, Ask::HubName, Ask::Name, Ask::Username, Ask::Password];
+const ALL: [Ask; 6] = [Ask::Place, Ask::HubName, Ask::Name, Ask::Username, Ask::Password, Ask::Assistant];
 
 pub struct Form([Entity<InputState>; ALL.len()]);
 
@@ -30,6 +32,7 @@ impl Form {
             let example = match ask {
                 Ask::Place => "homehub://join/…",
                 Ask::HubName => "Our home",
+                Ask::Assistant => "Assistant",
                 _ => "",
             };
             let state = cx.new(|cx| InputState::new(window, cx).placeholder(example).masked(ask == Ask::Password));
