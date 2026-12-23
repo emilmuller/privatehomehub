@@ -120,7 +120,7 @@ pub fn wait_quietly(cx: &mut App) {
         let [Known { saved: Some(saved), .. }] = &people[..] else { return };
         let mut wait = FIRST;
         while saved.is_open() {
-            match cx.update(|cx| online(cx, try_again(Again::Session(saved.clone())))).await {
+            match cx.update(|cx| online(cx, try_again(Again::Session(saved.clone().into())))).await {
                 Start::Inside(session, me) => {
                     return cx.update(|cx| {
                         // Dropping the task that this runs in has to wait.

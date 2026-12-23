@@ -31,6 +31,10 @@ tokio = { workspace = true, features = ["io-util", "sync"] }
 tracing.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tracing-subscriber.workspace = true
+
 [target.'cfg(not(windows))'.dependencies]
 mdns-sd.workspace = true
 

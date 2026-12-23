@@ -231,7 +231,7 @@ impl Session {
             }
             let piece = Bytes::from(piece);
             let path = format!("/uploads/{upload}?offset={offset}");
-            let sent = self.send(Method::PATCH, &path, |request| request.body(piece.clone())).await;
+            let sent = self.send_large(Method::PATCH, &path, |request| request.body(piece.clone())).await;
             let state = match sent {
                 Ok(response) => read(response).await,
                 Err(Error::Unreachable) if failures < RETRIES => {
@@ -262,7 +262,7 @@ impl Session {
 
     /// Saves a file on this device. It appears under its name only once it is complete.
     pub async fn download(&self, id: Uuid, to: &Path) -> Result<(), Error> {
-        let mut response = self.send(Method::GET, &format!("/files/{id}/content"), |request| request).await?;
+        let mut response = self.send_large(Method::GET, &format!("/files/{id}/content"), |request| request).await?;
         let mut partial = to.as_os_str().to_owned();
         partial.push(".part");
         let result = async {
@@ -288,12 +288,12 @@ impl Session {
         }
         let range = format!("bytes={}-{}", range.start, range.end - 1);
         let path = format!("/files/{id}/content");
-        Ok(self.send(Method::GET, &path, |request| request.header(RANGE, &range)).await?.bytes().await?)
+        Ok(self.send_large(Method::GET, &path, |request| request.header(RANGE, &range)).await?.bytes().await?)
     }
 
     /// The whole video of a photo that moves. It is only a few seconds long.
     pub async fn motion(&self, id: Uuid) -> Result<Bytes, Error> {
-        Ok(self.send(Method::GET, &format!("/files/{id}/motion"), |request| request).await?.bytes().await?)
+        Ok(self.send_large(Method::GET, &format!("/files/{id}/motion"), |request| request).await?.bytes().await?)
     }
 
     /// Part of a file as it arrives, but only if the file still holds what the caller knows of. `of` is the BLAKE3 of that.
@@ -307,7 +307,7 @@ impl Session {
         let range = format!("bytes={}-{}", range.start, range.end.saturating_sub(1));
         let path = format!("/files/{id}/content");
         let response =
-            self.send(Method::GET, &path, |request| request.query(&[("of", of)]).header(RANGE, &range)).await?;
+            self.send_large(Method::GET, &path, |request| request.query(&[("of", of)]).header(RANGE, &range)).await?;
         Ok(response.bytes_stream().map_err(Error::from))
     }
 
@@ -317,7 +317,11 @@ impl Session {
             PreviewSize::Small => "small",
             PreviewSize::Large => "large",
         };
-        Ok(self.send(Method::GET, &format!("/files/{id}/preview/{size}"), |request| request).await?.bytes().await?)
+        Ok(self
+            .send_large(Method::GET, &format!("/files/{id}/preview/{size}"), |request| request)
+            .await?
+            .bytes()
+            .await?)
     }
 
     pub async fn albums(&self) -> Result<Vec<Album>, Error> {

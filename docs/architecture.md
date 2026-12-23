@@ -19,6 +19,7 @@ flowchart LR
     desktop --> sync[hub-sync]
     sync --> client
     client --> map[hub-map]
+    client --> away[hub-away]
     screens --> position[hub-position]
     position --> messenger
     screens --> mapui[hub-map-ui]
@@ -38,6 +39,10 @@ flowchart LR
     homes --> bridge[hub-bridge]
     homes --> web
     bridge --> tls
+    bridge --> reach[hub-reach]
+    server --> away
+    away --> reach
+    reach --> protocol
     server --> messages[hub-messages]
     server --> papers[hub-papers]
     papers --> calendar
@@ -97,6 +102,8 @@ flowchart LR
 | `hub-accounts` | The accounts people have at other services, which services there are, and what each account is used for |
 | `hub-tls` | The hub's identity and encrypted connections pinned to it |
 | `hub-bridge` | Connects this hub with those of other homes, wherever they are: finding, sealing, requests and packets |
+| `hub-away` | The way between a device that is not at home and its hub: the door on the hub, the address on the device |
+| `hub-reach` | Network endpoints that can be found from anywhere, for the two above |
 | `hub-homes` | Homes that are connected with this one: invitations, who can be found, and what each may see |
 | `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
 | `hub-vault` | Accounts, devices, links to set up, join or recover, and the pictures people chose for themselves |
@@ -536,6 +543,25 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 
 **Not built yet**: several people of one home in a call that another home keeps get everything several times through the line between the homes. Their hub could get it once and share it out. Two devices of different homes could also look for a direct way.
 
+## Away from home
+
+An app looks for its hub in three ways, and takes the first where it answers: at the addresses it knows, around it on the network a moment later, and after 400 ms through the internet (`hub-client/src/road.rs`). When it went the long way it keeps looking for the short one, and it looks at once whenever the device comes to another network or wakes up. Everything else in the app does not notice.
+
+**The way** is that of other homes: both ends go out, meet at a relay, and look for a direct way through their routers. `hub-away` turns it into an address on the device itself, `127.0.0.1` with some port. What the app sends there is exactly what it sends at home, with the same TLS, the same proof of who the hub is and the same signed requests inside. So nothing about security depends on this part, and a relay sees which addresses talk to each other, when, and how much.
+
+**The door** is only there while the owner wants it (`Away from home` under **Your home**, off until then), and few get to it:
+
+- Devices that somebody signed in on. The network layer knows a device by an Ed25519 key, which follows from the key it signs requests with, so the device has nothing more to keep. The hub learns the public half when somebody signs in. A device that is signed out from another one is turned away, and so are all devices of somebody who chose a new password with a link. Whoever signed out on the device itself can sign in there again from anywhere.
+- People with an invitation, for as long as that is good. Their key follows from the secret in the link.
+
+Everybody else is sent away before they can say a word, so a stranger on the internet does not even see a sign-in. How a hub is found is in no directory: devices hear it from the hub and keep it with their session, and invitations contain it.
+
+Photos and other large things have a connection of their own while the device is away. Over a bad line, asking something took 14 s while a photo was on its way before that, and 0.2 s since.
+
+`crates/hub-client/examples/elsewhere.sh` tries all of this on one computer: two routers that let nobody in, a relay, and an internet that is as slow and bad as wanted. With `moving`, the device leaves home and comes back: the app needs about 2 s to get to the hub from its new place, and nothing at all when it returns.
+
+**Not built yet**: calls of somebody who is not at home. They need packets that may get lost, over the same connection.
+
 ## Other homes
 
 People connect their home with those of friends. Everything between homes builds on this: messages, calls, shared albums and calendars, and questions from one AI to another. `hub-bridge` moves bytes between two hubs and knows nothing about people. `hub-homes` knows which homes belong together and what each may see.
@@ -653,7 +679,6 @@ What this does not protect against yet: somebody with full access to the hub's c
 ## Later
 
 - **A certificate of the hub's own** for the door, so that other apps on phones and laptops work without Tailscale or a tunnel.
-- **Reaching the hub from outside with our own apps.** Tailscale works as it is. The bridge can do it without any setup: an app would reach its hub the way another hub does, and talk to it as it does at home.
 - **Friends as relays.** A hub that can be reached could be the relay for the homes it is connected with.
 - **Asking other homes.** A friend's AI may ask ours about one event, a whole calendar or everything of a kind. People answer with a share, and take it back like any other.
 - **Passkeys**, once the hub has a public name.

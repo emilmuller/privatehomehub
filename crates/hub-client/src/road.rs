@@ -70,6 +70,8 @@ struct State {
 struct Afar {
     way: Arc<Way>,
     http: Client,
+    /// A connection of its own for what is large. The way gives each connection its share.
+    large: Client,
 }
 
 /// Where the hub answered.
@@ -139,11 +141,11 @@ impl Road {
         self.key
     }
 
-    /// Where to send requests now, and with what.
-    pub fn now(&self) -> (Client, String) {
+    /// Where to send requests now, and with what. Something large must not make everything else wait.
+    pub fn now(&self, is_large: bool) -> (Client, String) {
         let state = self.state();
         match &state.afar {
-            Some(Afar { way, http }) => (http.clone(), way.address().to_string()),
+            Some(Afar { way, http, large }) => (if is_large { large } else { http }.clone(), way.address().to_string()),
             None => (self.http.clone(), state.addresses.first().cloned().unwrap_or_default()),
         }
     }
@@ -172,20 +174,15 @@ impl Road {
     /// Remembers what the hub itself says about its addresses, for when it does not answer where it does now.
     pub fn learn_addresses(&self, more: &[String]) {
         let mut state = self.state_mut();
-        let before = state.addresses.clone();
-        // The hub may not know every way that leads to it, so the others stay too.
-        let others: Vec<_> = state.addresses.drain(..).collect();
-        let mut others = others.into_iter();
-        let working = others.next();
-        let more = more.iter().filter(|address| Some(*address) != working.as_ref()).cloned();
-        let mut addresses: Vec<_> = working.clone().into_iter().chain(more).collect();
-        for other in others {
-            if !addresses.contains(&other) {
-                addresses.push(other);
+        // The one that works stays first, and the hub may not know every way that leads to it, so the others stay too.
+        let mut addresses: Vec<_> = state.addresses.first().cloned().into_iter().collect();
+        for address in more.iter().chain(&state.addresses) {
+            if !addresses.contains(address) {
+                addresses.push(address.clone());
             }
         }
         addresses.truncate(MOST);
-        let is_news = addresses.iter().any(|address| !before.contains(address));
+        let is_news = addresses.iter().any(|address| !state.addresses.contains(address));
         state.addresses = addresses;
         drop(state);
         if is_news {
@@ -251,7 +248,7 @@ impl Road {
         let known = self.state().afar.clone().filter(|afar| Arc::ptr_eq(&afar.way, &way));
         let afar = match known {
             Some(afar) => afar,
-            None => Afar { http: patient(self.key)?, way },
+            None => Afar { http: patient(self.key)?, large: patient(self.key)?, way },
         };
         let info = hello(&afar.http, &afar.way.address().to_string()).await?;
         Ok((Found::Afar(afar), info))
@@ -383,7 +380,7 @@ pub(crate) fn client(trust: Trust) -> Result<ClientBuilder, Error> {
 pub(crate) fn direct(key: HubKey) -> Result<Client, Error> {
     client(Trust::Only(key))?
         .connect_timeout(Duration::from_secs(6))
-        .http2_keep_alive_interval(Duration::from_secs(10))
+        .http2_keep_alive_interval(Duration::from_secs(5))
         .http2_keep_alive_timeout(Duration::from_secs(5))
         .http2_initial_connection_window_size(16 << 20)
         .build()

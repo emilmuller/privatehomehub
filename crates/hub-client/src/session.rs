@@ -350,9 +350,29 @@ impl Session {
         path: &str,
         build: impl Fn(RequestBuilder) -> RequestBuilder,
     ) -> Result<Response, Error> {
+        self.send_sized(false, method, path, build).await
+    }
+
+    /// The same for a photo and everything else that takes a while to come or go.
+    pub(crate) async fn send_large(
+        &self,
+        method: Method,
+        path: &str,
+        build: impl Fn(RequestBuilder) -> RequestBuilder,
+    ) -> Result<Response, Error> {
+        self.send_sized(true, method, path, build).await
+    }
+
+    async fn send_sized(
+        &self,
+        is_large: bool,
+        method: Method,
+        path: &str,
+        build: impl Fn(RequestBuilder) -> RequestBuilder,
+    ) -> Result<Response, Error> {
         let mut retried = false;
         loop {
-            let response = build(self.signed(method.clone(), path)).send().await?;
+            let response = build(self.signed(is_large, method.clone(), path)).send().await?;
             if let Some(nonce) = response.headers().get("dpop-nonce").and_then(|nonce| nonce.to_str().ok()) {
                 *self.nonce() = nonce.into();
             }
@@ -366,9 +386,9 @@ impl Session {
         }
     }
 
-    fn signed(&self, method: Method, path: &str) -> RequestBuilder {
+    fn signed(&self, is_large: bool, method: Method, path: &str) -> RequestBuilder {
         let Inner { hub, token, device_key, .. } = &*self.0;
-        let (http, address) = hub.road.now();
+        let (http, address) = hub.road.now(is_large);
         let url = url(&address, path);
         // The signature covers the address without the query.
         let signed_url = url.split_once('?').map_or(url.as_str(), |(address, _)| address);

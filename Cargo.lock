@@ -6487,6 +6487,7 @@ dependencies = [
  "thumbhash",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
  "windows 0.62.2",
  "windows-collections 0.3.2",

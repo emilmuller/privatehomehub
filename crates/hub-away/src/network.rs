@@ -23,7 +23,7 @@ impl Network {
     pub async fn changed(&mut self) -> Result<()> {
         loop {
             let before = std::mem::replace(&mut self.now, self.states.updated().await.map_err(AwayError::setup)?);
-            if self.now.is_major_change(&before) {
+            if self.now.is_major_change(&before) || self.now.last_unsuspend != before.last_unsuspend {
                 return Ok(());
             }
         }

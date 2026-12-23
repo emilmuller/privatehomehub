@@ -130,21 +130,22 @@ impl YourHome {
                 cx,
             ))
             .when(owner && known, |this| this.child(self.weather(cx)))
-            .children(self.from_anywhere.ready().map(|on| self.from_anywhere(*on, cx)))
+            .children(self.from_anywhere.ready().map(|on| self.away_from_home(*on, cx)))
             .children(self.starts.ready().copied().flatten().map(|starts| self.starts_by_itself(starts.on, cx)))
     }
 
-    fn from_anywhere(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn away_from_home(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let turn = cx.listener(|this, on: &bool, _, cx| {
             let (session, on) = (Account::session(cx), *on);
             this.change(async move { session.open_from_anywhere(on).await }, cx);
         });
+        // Both take as much room, so that nothing moves when it is switched.
         let words = if on {
-            "Every device that somebody signed in on finds your hub from anywhere, and so does whoever you invite. \
-             Nobody else gets to its door. Relays on the internet help them find each other and cannot read anything."
+            "Devices that somebody signed in on find your hub from anywhere, and so does whoever you invite. Nobody else \
+             gets to its door, and no relay on the way can read anything."
         } else {
-            "Your hub only answers at home. Switch this on to use the app from anywhere, and to invite people who live \
-             elsewhere."
+            "Use the app from anywhere, and invite people who live elsewhere. Only devices that somebody signed in on get \
+             to your hub's door, and no relay on the way can read anything."
         };
         let pick =
             switch("from-anywhere", if on { "On" } else { "Off" }, on, cx, move |on, window, cx| turn(&on, window, cx));
