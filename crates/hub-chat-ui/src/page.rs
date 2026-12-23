@@ -29,6 +29,7 @@ use crate::{
     mind::Mind,
     motion::{quick, smooth},
     setup::{Chosen, Setup},
+    timeline::Timeline,
     transcript::Transcript,
 };
 
@@ -42,6 +43,8 @@ pub struct Assistant {
     pub(crate) conversations: Loaded<Vec<Conversation>>,
     /// The open conversation. A new one when empty.
     pub(crate) open: Option<Entity<Transcript>>,
+    /// Shows the open conversation.
+    timeline: Option<Entity<Timeline>>,
     /// Those that were opened since the app started, so that going back to one is instant.
     known: HashMap<Uuid, Entity<Transcript>>,
     composer: Option<Entity<Composer>>,
@@ -114,6 +117,7 @@ impl Assistant {
             status: Loaded::Loading,
             conversations: Loaded::Loading,
             open: None,
+            timeline: None,
             known: HashMap::new(),
             composer: None,
             mind: None,
@@ -224,6 +228,7 @@ impl Assistant {
                 transcript
             }
         };
+        self.timeline = Some(cx.new(|cx| Timeline::of(transcript.clone(), cx)));
         self.open = Some(transcript);
         cx.notify();
     }
@@ -267,6 +272,7 @@ impl Assistant {
             None => {
                 let transcript = cx.new(|cx| Transcript::begin(content, self.model.take(), self.computer.take(), cx));
                 self.watch(&transcript, cx);
+                self.timeline = Some(cx.new(|cx| Timeline::of(transcript.clone(), cx)));
                 self.open = Some(transcript);
             }
         }
@@ -548,7 +554,7 @@ impl Render for Assistant {
             );
         }
         let middle = match &self.open {
-            Some(open) => div().size_full().child(open.clone()).into_any_element(),
+            Some(_) => div().size_full().children(self.timeline.clone()).into_any_element(),
             None => self.greeting(cx).into_any_element(),
         };
         let talk = div()
