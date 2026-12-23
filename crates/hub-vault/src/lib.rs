@@ -4,6 +4,7 @@
 //! older versions of it can be brought back, and neither may ever affect who can sign in.
 
 mod apps;
+mod pictures;
 
 pub use apps::{AppOfUser, NewConnection, Tokens};
 

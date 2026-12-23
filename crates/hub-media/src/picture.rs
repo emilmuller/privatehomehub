@@ -5,7 +5,7 @@ use std::io::Cursor;
 use hub_protocol::PreviewSize;
 use image::{
     DynamicImage, GenericImageView, ImageDecoder, ImageReader, RgbImage, RgbaImage, codecs::jpeg::JpegEncoder,
-    metadata::Orientation,
+    imageops::FilterType, metadata::Orientation,
 };
 use moxcms::{ColorProfile, Layout, TransformOptions};
 
@@ -50,6 +50,25 @@ pub fn open(picture: &[u8]) -> Result<DynamicImage> {
         }
     }
     Ok(picture)
+}
+
+/// How large the picture of a person is kept, in pixels along each side.
+const FACE: u32 = 512;
+
+/// A picture of a person as every app shows it: square, and with nothing in the file about where it was taken.
+pub fn face(picture: &[u8]) -> Result<Vec<u8>> {
+    let mut picture = on_white(open(picture)?);
+    let (width, height) = picture.dimensions();
+    if width != height {
+        let side = width.min(height);
+        picture = picture.crop_imm((width - side) / 2, (height - side) / 2, side, side);
+    }
+    if picture.width() > FACE {
+        picture = picture.resize_exact(FACE, FACE, FilterType::Lanczos3);
+    }
+    let mut jpeg = Vec::new();
+    picture.write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, 90))?;
+    Ok(jpeg)
 }
 
 /// The picture as it was saved, how to turn it, and what its colours mean.

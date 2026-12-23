@@ -34,6 +34,7 @@ hub-files.workspace = true
 hub-home.workspace = true
 hub-internet.workspace = true
 hub-live.workspace = true
+hub-media.workspace = true
 hub-chat-ai.workspace = true
 hub-messages.workspace = true
 hub-postgres.workspace = true

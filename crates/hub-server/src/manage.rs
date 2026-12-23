@@ -2,15 +2,17 @@ use std::collections::HashMap;
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
-    http::StatusCode,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path, State},
+    http::{StatusCode, header::CONTENT_TYPE},
+    response::IntoResponse,
     routing::{delete, get, post, put},
 };
 use hub_home::{Home, RestorePoints};
 use hub_live::{Live, To};
 use hub_protocol::{
-    Device, InviteCreated, NewHubName, NewPerson, NewRestorePoint, Person, PersonSummary, RestorePoint,
-    RestorePointReason, clean_name,
+    Device, InviteCreated, NewHubName, NewPerson, NewRestorePoint, Person, PersonPicture, PersonSummary, ProblemCode,
+    RestorePoint, RestorePointReason, Role, clean_name,
 };
 use hub_vault::{Vault, VaultError};
 use hub_web::{ApiError, Owner, SignedIn};
@@ -21,6 +23,9 @@ use crate::{
     live::{ACCOUNTS, DEVICES},
 };
 
+/// Apps cut out the face before they send it, so nobody ever sends more.
+const LARGEST_PICTURE: usize = 8 << 20;
+
 pub fn router() -> Router<App> {
     Router::new()
         .route("/devices", get(devices))
@@ -28,6 +33,11 @@ pub fn router() -> Router<App> {
         .route("/hub/name", put(rename_hub))
         .route("/people", get(people).post(add_person))
         .route("/people/{id}/invite", post(invite))
+        .route("/people/pictures", get(pictures))
+        .route(
+            "/people/{id}/picture",
+            get(picture).put(choose_picture).delete(remove_picture).layer(DefaultBodyLimit::max(LARGEST_PICTURE)),
+        )
         .route("/restore-points", get(restore_points).post(create_restore_point))
         .route("/restore-points/{id}/restore", post(restore))
 }
@@ -85,6 +95,58 @@ async fn invite(
     app.home.person(person).await?.ok_or(VaultError::NotFound)?;
     let (secret, expires_at) = app.vault.join_link(person, me.user_id).await?;
     Ok((StatusCode::CREATED, Json(InviteCreated { link: app.about.link(secret).to_string(), expires_at })))
+}
+
+async fn pictures(State(vault): State<Vault>, _: SignedIn) -> Result<Json<Vec<PersonPicture>>, ApiError> {
+    Ok(Json(vault.pictures().await?))
+}
+
+async fn picture(
+    State(vault): State<Vault>,
+    _: SignedIn,
+    Path(person): Path<Uuid>,
+) -> Result<impl IntoResponse, ApiError> {
+    let picture = vault.picture(person).await?.ok_or_else(ApiError::not_found)?;
+    Ok(([(CONTENT_TYPE, "image/jpeg")], picture))
+}
+
+async fn choose_picture(
+    State(app): State<App>,
+    me: SignedIn,
+    Path(person): Path<Uuid>,
+    picture: Bytes,
+) -> Result<StatusCode, ApiError> {
+    may_choose_for(&app, &me, person).await?;
+    let picture = tokio::task::spawn_blocking(move || hub_media::face(&picture))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(|_| ApiError::refused("The hub cannot read this picture"))?;
+    app.vault.set_picture(person, &picture).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_picture(
+    State(app): State<App>,
+    me: SignedIn,
+    Path(person): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    may_choose_for(&app, &me, person).await?;
+    app.vault.remove_picture(person).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Everybody chooses their own picture. The owner does it for those who cannot, because they have no account.
+async fn may_choose_for(app: &App, me: &SignedIn, person: Uuid) -> Result<(), ApiError> {
+    if person == me.person_id {
+        return Ok(());
+    }
+    let person = app.home.person(person).await?.ok_or(VaultError::NotFound)?;
+    let words = match app.vault.account_of(person.id).await? {
+        Some(_) => format!("Only {} can choose this picture", person.name),
+        None if me.role != Role::Owner => "Only the owner of the hub can do this".into(),
+        None => return Ok(()),
+    };
+    Err(ApiError::new(ProblemCode::NotAllowed, words))
 }
 
 async fn restore_points(State(points): State<RestorePoints>, _: Owner) -> Result<Json<Vec<RestorePoint>>, ApiError> {

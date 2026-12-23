@@ -5982,6 +5982,7 @@ dependencies = [
  "hub-internet",
  "hub-live",
  "hub-local",
+ "hub-media",
  "hub-messages",
  "hub-postgres",
  "hub-protocol",

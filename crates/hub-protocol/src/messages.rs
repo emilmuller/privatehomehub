@@ -129,6 +129,14 @@ pub struct Person {
     pub name: String,
 }
 
+/// Somebody who chose a picture.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PersonPicture {
+    pub person: Uuid,
+    /// Another one whenever the picture is another one.
+    pub version: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonSummary {
     #[serde(flatten)]

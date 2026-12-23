@@ -4,10 +4,11 @@
 
 mod common;
 
-use common::{TestHub, ai_role, connect, form, owner, refusal};
+use common::{TestHub, ai_role, connect, family, form, hears, owner, refusal};
+use futures::StreamExt;
 use hub_client::{
     Error, Hub as FoundHub, SavedSession, Session,
-    protocol::{HubLink, LinkPurpose, Location, ProblemCode, RestorePointReason, Role},
+    protocol::{Changed, HubLink, LinkPurpose, Location, ProblemCode, RestorePointReason, Role},
 };
 use hub_server::{Config, Maintenance};
 use sqlx::{Connection, PgConnection};
@@ -243,4 +244,46 @@ async fn an_app_can_read_why_the_hub_is_not_there() {
     let config = common::config(folder.path(), "127.0.0.1:0");
     let error = hub_server::run(&config, |_| panic!("it cannot start")).await.unwrap_err();
     assert_eq!(std::fs::read_to_string(&trouble).unwrap(), format!("{error:#}"));
+}
+
+#[tokio::test]
+async fn people_choose_their_own_picture() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let mut annas = anna.changes();
+    assert_eq!(annas.next().await, Some(Changed::EVERYTHING));
+    let (me, her) = (emil.me().await.unwrap().person.id, anna.me().await.unwrap().person.id);
+
+    // Whatever is sent, the hub keeps a small square.
+    let picture = |width, height| {
+        let mut png = Vec::new();
+        let picture = image::RgbImage::from_pixel(width, height, image::Rgb([200, 30, 90]));
+        picture.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        png
+    };
+    emil.choose_picture(me, picture(1200, 900)).await.unwrap();
+    assert!(hears(&mut annas, "pictures").await);
+    let first = anna.pictures().await.unwrap();
+    assert_eq!(first.iter().map(|picture| picture.person).collect::<Vec<_>>(), [me]);
+    let shown = image::load_from_memory(&anna.picture(me).await.unwrap()).unwrap();
+    assert_eq!((shown.width(), shown.height()), (512, 512));
+
+    // Another picture has another version, and nonsense changes nothing.
+    emil.choose_picture(me, picture(300, 400)).await.unwrap();
+    let second = anna.pictures().await.unwrap();
+    assert_ne!(first, second);
+    assert_eq!(refusal(emil.choose_picture(me, b"not a picture".into()).await.unwrap_err()), ProblemCode::Refused);
+    assert_eq!(anna.pictures().await.unwrap(), second);
+
+    // Nobody chooses for somebody who can do it, and only the owner for somebody who cannot.
+    let leo = emil.add_person("Leo").await.unwrap().id;
+    assert_eq!(refusal(emil.choose_picture(her, picture(9, 9)).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(anna.remove_picture(me).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(anna.choose_picture(leo, picture(9, 9)).await.unwrap_err()), ProblemCode::NotAllowed);
+    emil.choose_picture(leo, picture(9, 9)).await.unwrap();
+
+    emil.remove_picture(me).await.unwrap();
+    assert_eq!(anna.pictures().await.unwrap().iter().map(|picture| picture.person).collect::<Vec<_>>(), [leo]);
+    assert_eq!(refusal(anna.picture(me).await.unwrap_err()), ProblemCode::NotFound);
+    hub.running.stop().await.unwrap();
 }
