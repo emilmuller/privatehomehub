@@ -6,7 +6,9 @@ mod heaven;
 mod pictures;
 mod shot;
 
-use anyhow::Result;
+use std::thread;
+
+use anyhow::{Context, Result};
 use glam::Vec3;
 use jiff::Timestamp;
 
@@ -58,9 +60,15 @@ impl Earth {
     pub fn new(moment: Timestamp, card: Option<&str>) -> Result<Self> {
         let gpu = Gpu::find(card)?;
         let shader = gpu.shader(include_str!("earth.wgsl"));
-        let ball = gpu.painter(&shader, "corner", "picture", None);
-        let stars = gpu.painter(&shader, "star", "speck", Some(heaven::STARS));
-        let pictures = Pictures::of(moment, &gpu)?;
+        // Some drivers take as long to get the shader ready as it takes to read the pictures.
+        let (ball, stars, pictures) = thread::scope(|scope| {
+            let ball = scope.spawn(|| gpu.painter(&shader, "corner", "picture", None));
+            let stars = scope.spawn(|| gpu.painter(&shader, "star", "speck", Some(heaven::STARS)));
+            let pictures = Pictures::of(moment, &gpu);
+            (ball.join(), stars.join(), pictures)
+        });
+        let ready = |painter: thread::Result<Painter>| painter.ok().context("the shader of the earth does not work");
+        let (ball, stars, pictures) = (ready(ball)?, ready(stars)?, pictures?);
         Ok(Self { gpu, ball, stars, pictures, canvas: None })
     }
 
