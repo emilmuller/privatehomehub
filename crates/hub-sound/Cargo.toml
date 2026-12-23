@@ -1,0 +1,21 @@
+[package]
+name = "hub-sound"
+description = "Clean sound from a microphone: no echo, no noise, even volume. And playing sound. For calls and for talking to the AI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+realfft.workspace = true
+rten.workspace = true
+rten-tensor.workspace = true
+sonora.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+hound.workspace = true
+
+[lints]
+workspace = true

@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 hub-protocol = { path = "crates/hub-protocol" }
+hub-call = { path = "crates/hub-call" }
 hub-calendar = { path = "crates/hub-calendar" }
 hub-calendar-ui = { path = "crates/hub-calendar-ui" }
 hub-dates = { path = "crates/hub-dates" }
@@ -46,6 +47,7 @@ hub-screens = { path = "crates/hub-screens" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
 hub-server = { path = "crates/hub-server" }
 hub-client = { path = "crates/hub-client" }
+hub-sound = { path = "crates/hub-sound" }
 hub-ui = { path = "crates/hub-ui" }
 hub-papers = { path = "crates/hub-papers" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
@@ -78,6 +80,7 @@ eventsource-stream = "0.2.3"
 gethostname = "1.1.0"
 # Brings the matching gpui with it. Never add gpui on its own: two copies do not mix.
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "x11"] }
+hound = "3.5.1"
 http = "1.4"
 hayro = "0.10.0"
 htmd = "0.8.1"
@@ -107,6 +110,7 @@ openmls_libcrux_crypto = { version = "0.5.0", features = ["draft-ietf-mls-pq-cip
 openmls_memory_storage = "0.7.0"
 openmls_traits = "0.7.0"
 percent-encoding = "2.3"
+realfft = "3.5.1"
 redb = "5.0.1"
 regex-lite = "0.1.9"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
@@ -123,6 +127,7 @@ rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs
 say-when = "0.1.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sonora = "0.3.0"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "uuid", "json", "tls-rustls-aws-lc-rs"] }
 sys-locale = "0.3.2"
 sysinfo = { version = "0.40.5", default-features = false }
@@ -182,6 +187,24 @@ opt-level = 3
 [profile.dev.package.rust_h264]
 opt-level = 3
 [profile.dev.package.hub-media]
+opt-level = 3
+
+# Sound comes every 10 ms, whether the program is fast or not.
+[profile.dev.package.hub-sound]
+opt-level = 3
+[profile.dev.package.rten]
+opt-level = 3
+[profile.dev.package.rten-gemm]
+opt-level = 3
+[profile.dev.package.rten-simd]
+opt-level = 3
+[profile.dev.package.rten-vecmath]
+opt-level = 3
+[profile.dev.package.rten-tensor]
+opt-level = 3
+[profile.dev.package.sonora]
+opt-level = 3
+[profile.dev.package.sonora-aec3]
 opt-level = 3
 
 # The same goes for the model that looks at photos.
