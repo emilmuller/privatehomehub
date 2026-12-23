@@ -64,7 +64,7 @@ impl Render for ModelInUse {
             options.push(Picked::from("Choose others").icon(Icon::Chip).divided());
         }
         let names: Vec<String> = status.models.iter().map(|choice| choice.name.clone()).collect();
-        let trigger = Button::new("model", now.name.clone()).icon(icon).kind(Kind::Subtle);
+        let trigger = Button::new("model", now.name.clone()).icon(icon).kind(Kind::Subtle).opens_menu();
         let trigger = match &self.trouble {
             Some(trouble) => trigger.hint(trouble.clone()),
             None => trigger,

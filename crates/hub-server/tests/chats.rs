@@ -675,6 +675,19 @@ async fn sharing_where_somebody_is() {
         sqlx::query_scalar(tables).fetch_one(&mut common::connect(&options).await).await.unwrap()
     };
     assert_eq!(kept, 0);
+
+    // So after the hub started again, Emil says where he is once more, although he did not move.
+    let hub = hub.restart().await;
+    let is_back = async {
+        loop {
+            let there: Result<Vec<SealedPosition>, _> = anna.session.get("/chats/positions").await;
+            if there.is_ok_and(|there| there.iter().any(|position| position.share == longer)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), is_back).await.expect("nobody knows where Emil is any more");
     drop((emil, anna, leo, tablet));
     hub.running.stop().await.unwrap();
 }

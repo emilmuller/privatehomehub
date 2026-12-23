@@ -39,6 +39,7 @@ pub struct Button {
     busy: bool,
     disabled: bool,
     held: bool,
+    leads_to_menu: bool,
     hint: Option<SharedString>,
     on_click: Option<OnClick>,
 }
@@ -65,6 +66,7 @@ impl Button {
             busy: false,
             disabled: false,
             held: false,
+            leads_to_menu: false,
             hint: None,
             on_click: None,
         }
@@ -113,6 +115,12 @@ impl Button {
         self
     }
 
+    /// With a small arrow, so that a word does not look like a label when a menu opens from it.
+    pub fn opens_menu(mut self) -> Self {
+        self.leads_to_menu = true;
+        self
+    }
+
     pub fn on_click(mut self, listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(listener));
         self
@@ -151,7 +159,9 @@ impl RenderOnce for Button {
         let hint = self.hint.map(|hint| {
             div().text_caption(&style).text_color(c.text_tertiary).font_weight(FontWeight::NORMAL).child(hint)
         });
-        let words = div().flex().items_center().gap(px(7.)).children(front).children(self.label).children(hint);
+        let arrow = self.leads_to_menu.then(|| Icon::ChevronDown.size(px(12.)).plain().text_color(c.text_tertiary));
+        let words = div().flex().items_center().gap(px(7.));
+        let words = words.children(front).children(self.label).children(hint).children(arrow);
         // The ring takes the place of the words, so that the button keeps its size.
         let words = match self.busy {
             true => words.late("makes-room", |this, t| this.opacity(1. - t)).into_any_element(),

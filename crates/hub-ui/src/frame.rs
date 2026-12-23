@@ -121,6 +121,11 @@ pub fn page_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
     Bounds { origin: point(rail, strip), size: size(whole.width - rail, whole.height - strip) }
 }
 
+/// A toolbar with less room than this has its quieter words under the title and not after it.
+const ROOM_FOR_ONE_LINE: f32 = 560.;
+/// About what the list takes that is beside an inner toolbar.
+const LIST: f32 = 280.;
+
 /// The top of a page. It moves the window, and has the tools of the page and the buttons of the window in it.
 #[derive(IntoElement, Default)]
 pub struct Toolbar {
@@ -182,6 +187,8 @@ impl RenderOnce for Toolbar {
         let active = window.is_window_active();
         let edge = if self.inner { px(16.) } else { edge(window, cx) };
         let at_top = is_at_top(window, cx);
+        let room = page_width(window, cx) - px(if self.inner { LIST } else { 0. });
+        let is_stacked = self.detail.is_some() && room < px(ROOM_FOR_ONE_LINE);
         let menu =
             window_menu_button(window, cx).filter(|_| at_top && !self.inner && around(window, cx).rail <= px(0.));
         // Tools are not for moving the window. Without this Windows would take every click on them for that.
@@ -210,14 +217,21 @@ impl RenderOnce for Toolbar {
                     .child(
                         div()
                             .flex()
-                            .items_baseline()
                             .min_w_0()
-                            .gap(px(8.))
                             .pr(px(8.))
+                            .map(|this| match is_stacked {
+                                true => this.flex_col(),
+                                false => this.items_baseline().gap(px(8.)),
+                            })
                             .child(
                                 div()
                                     .text_subtitle(&style)
                                     .truncate()
+                                    // The quieter words make room first.
+                                    .map(|mut this| {
+                                        this.style().flex_shrink = Some(0.001);
+                                        this
+                                    })
                                     .when(!active, |this| this.text_color(c.text_secondary))
                                     .child(self.title),
                             )

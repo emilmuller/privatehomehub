@@ -8,6 +8,7 @@ use hub_app::{Account, Loaded, failure, gone, online, show};
 use hub_client::protocol::{Album, HomeChanges, HomeChoice, HomePhoto, HomePhotos, HomeReason, HomeShows, PreviewSize};
 use hub_ui::{Button, Choice, Icon, Picked, menu, open_menu};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
+use uuid::Uuid;
 
 use crate::{pictures::Pictures, viewer::Viewer};
 
@@ -21,6 +22,8 @@ pub struct PhotoOfTheDay {
     turn: Option<(HomeChoice, i64)>,
     /// How far down the list it is.
     at: usize,
+    /// The one that somebody took away last, and whether the list came without it since.
+    away: Option<(Uuid, bool)>,
     /// When Home opened.
     opened: Timestamp,
     day: Date,
@@ -63,6 +66,7 @@ impl PhotoOfTheDay {
             chosen: None,
             turn: None,
             at: 0,
+            away: None,
             opened: Timestamp::now(),
             day: ZonedDateTime::now().date(),
             _hours: hours,
@@ -89,6 +93,17 @@ impl PhotoOfTheDay {
             HomeChanges::EveryTime => (0, self.opened.as_second() as usize),
         };
         let turn = Some((home.choice, turn));
+        if let Some((id, is_gone)) = self.away {
+            match home.photos.iter().position(|photo| photo.photo.id == id) {
+                None => self.away = Some((id, true)),
+                // Whoever takes that back wants to see it again.
+                Some(at) if is_gone => {
+                    (self.away, self.turn, self.at) = (None, turn, at);
+                    return self.show(cx);
+                }
+                Some(_) => {}
+            }
+        }
         if self.turn != turn {
             (self.turn, self.at) = (turn, first);
         } else if self.chosen.as_ref().is_some_and(|is| home.photos.iter().any(|photo| photo.photo.id == is.photo.id)) {
@@ -151,6 +166,7 @@ impl PhotoOfTheDay {
         let id = chosen.photo.id;
         let session = Account::session(cx);
         let answer = online(cx, async move { session.never_on_home(id, true).await });
+        self.away = Some((id, false));
         self.another(cx);
         cx.spawn(async move |_, cx| {
             let answer = answer.await;
