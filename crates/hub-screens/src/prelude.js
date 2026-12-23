@@ -49,6 +49,8 @@
         ({ ...more, fields: fields.filter(Boolean).map(f => isPlain(f) ? f : field(f)), done: press(done) });
     const field = (name, label = '', more = {}) => ({ name, label, ...more });
 
+    const found = which => Array.isArray(which) ? { ids: which } : { search: which };
+
     // Dates are texts such as 2026-12-24. The time of day of a longer one does not matter here.
     const date = text => new Date(`${String(text).slice(0, 10)}T00:00:00Z`);
     const DAY = 24 * 60 * 60 * 1000;
@@ -93,6 +95,11 @@
         search: (name, placeholder) => ({ part: 'search', name, placeholder, value: state()[name] ?? '' }),
         empty: (title, more = {}) => ({ part: 'empty', title, ...more }),
         divider: () => ({ part: 'divider' }),
+        event: (id, more = {}) => ({ part: 'event', id, ...more }),
+        agenda: (from, until, more = {}) => ({ part: 'agenda', from, until, ...more }),
+        photos: (which, more) => ({ part: 'photos', ...found(which), ...more }),
+        files: (which, more) => ({ part: 'files', ...found(which), ...more }),
+        drawing: (svg, about = '') => ({ part: 'drawing', svg, about }),
 
         field,
         act: act_,

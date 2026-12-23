@@ -98,6 +98,7 @@ impl Thread {
 
         let is_my_turn = match context::last_said(self.path()) {
             Some(Body::Ai { reply }) => reply.stop == Stop::Pause,
+            Some(Body::Result { .. }) => !tools::is_end(self.path()),
             Some(_) => true,
             None => false,
         };
@@ -428,10 +429,7 @@ impl Thread {
         let account = self.account.clone();
         account.books.set_run_state(run.id, RunState::Done).await?;
         account.show(account.books.set_state(talk.shown.id, ConversationState::Idle, None).await?.shown);
-        let answer = match context::last_said(self.path()) {
-            Some(Body::Ai { reply }) => reply.text(),
-            _ => String::new(),
-        };
+        let answer = context::answer(self.path());
         self.report(talk, run, &answer).await?;
 
         let is_chat = talk.shown.kind == ConversationKind::Chat;

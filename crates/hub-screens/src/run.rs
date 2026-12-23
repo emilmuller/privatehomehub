@@ -4,6 +4,7 @@
 //! its own, and a query waits there for the answer. Everything one touch does is one transaction.
 
 use std::{
+    borrow::Cow,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -22,6 +23,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection};
 use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
 
 use crate::{ScreenError, check};
 
@@ -48,7 +50,7 @@ pub struct Reach<'a> {
 /// Who looks, and from where.
 #[derive(Clone)]
 pub struct Viewer {
-    pub id: uuid::Uuid,
+    pub id: Uuid,
     pub name: String,
     pub zone: TimeZone,
 }
@@ -128,6 +130,8 @@ pub struct Seen {
     pub refused: Option<String>,
     /// What is behind the tabs. It only has to work.
     pub behind: Vec<Value>,
+    /// Events, photos and files that it shows and that are not there.
+    pub missing: Vec<Uuid>,
 }
 
 async fn once(reach: Reach<'_>, code: &str, about: &Value, task: &Arc<Task>) -> std::result::Result<Seen, Failure> {
@@ -176,11 +180,44 @@ async fn once(reach: Reach<'_>, code: &str, about: &Value, task: &Arc<Task>) -> 
     if let Some(trouble) = lost {
         return Err(Failure::Home(trouble));
     }
-    let seen = result.map_err(|error| Failure::Program(error.to_string()))?.map_err(Failure::Program)?;
+    let mut seen = result.map_err(|error| Failure::Program(error.to_string()))?.map_err(Failure::Program)?;
+    if matches!(**task, Task::Try(_)) {
+        let mut things = Vec::new();
+        seen.looks.iter().chain(&seen.behind).for_each(|look| referred_to(&look["parts"], &mut things));
+        for connection in std::iter::once(&mut *own_tx).chain(family_tx.as_deref_mut()) {
+            if things.is_empty() {
+                break;
+            }
+            // The AI can reshape these databases, and then this cannot tell.
+            let there = sqlx::query_scalar("select id from entities where id = any($1)").bind(&things);
+            let Ok(there) = there.fetch_all(connection).await else { return Ok(seen) };
+            things.retain(|id: &Uuid| !there.contains(id));
+        }
+        seen.missing = things;
+    }
     if matches!(**task, Task::Act(_)) && seen.refused.is_none() {
         own_tx.commit().await?;
     }
     Ok(seen)
+}
+
+/// The events, photos and files that are shown by their ids.
+fn referred_to(shown: &Value, found: &mut Vec<Uuid>) {
+    let id = |value: &Value| value.as_str().and_then(|id| id.parse::<Uuid>().ok());
+    match shown {
+        Value::Array(all) => all.iter().for_each(|inside| referred_to(inside, found)),
+        Value::Object(part) => {
+            match part.get("part").and_then(Value::as_str) {
+                Some("event") => found.extend(part.get("id").and_then(id)),
+                Some("photos" | "files") => {
+                    found.extend(part.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(id))
+                }
+                _ => {}
+            }
+            part.get("parts").into_iter().for_each(|inside| referred_to(inside, found));
+        }
+        _ => {}
+    }
 }
 
 async fn open(home: &Home) -> std::result::Result<HomeConnection, Trouble> {
@@ -313,7 +350,7 @@ fn start<'js>(
     ctx.globals().set("__call", Function::new(ctx.clone(), call)?)?;
     evaluate::<()>(ctx, "hub", include_str!("prelude.js"))?;
     evaluate::<()>(ctx, "hub", &format!("__hub.begin({about})"))?;
-    evaluate::<()>(ctx, "screen", code)?;
+    evaluate::<()>(ctx, "screen", &complete(code))?;
 
     let look = || -> rquickjs::Result<Value> {
         let seen: String = evaluate(ctx, "hub", "__hub.view(view)")?;
@@ -370,6 +407,21 @@ fn start<'js>(
         }
     }
     Ok(seen)
+}
+
+/// Something small can also be only what there is to see, without a function around it.
+fn complete(code: &str) -> Cow<'_, str> {
+    let has_view =
+        code.contains("function view") || code.split("view").skip(1).any(|rest| rest.trim_start().starts_with('='));
+    if has_view {
+        return code.into();
+    }
+    let is_statement = ["const ", "let ", "var ", "return ", "if ", "function "];
+    if is_statement.iter().any(|word| code.trim_start().starts_with(word)) {
+        format!("function view(state) {{ {code}\n}}").into()
+    } else {
+        format!("const view = state => [{}\n]", code.trim_end().trim_end_matches([';', ','])).into()
+    }
 }
 
 /// What an action answers.
@@ -476,6 +528,23 @@ mod tests {
         assert_eq!(found("drop", "Milk"), Some(json!({})));
         assert_eq!(found("tick", "Eggs"), Some(json!({})));
         assert_eq!(found("tick", "Butter"), None);
+    }
+
+    #[test]
+    fn small_ones_need_no_function() {
+        let title = |code: &str| {
+            let seen = execute(code, "{}", &Task::Look, mpsc::unbounded_channel().0, Arc::default()).unwrap();
+            seen.looks[0]["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|part| part["text"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(title("'one', text('two');"), ["one", "two"]);
+        assert_eq!(title("[heading('one'), text(\"what the view\")]"), ["one", "what the view"]);
+        assert_eq!(title("const n = 2;\nreturn [`${n} // of them`]"), ["2 // of them"]);
+        assert_eq!(title("let view = () => 'one'"), ["one"]);
     }
 
     #[test]

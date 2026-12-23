@@ -953,6 +953,72 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
 }
 
 #[tokio::test]
+async fn it_answers_with_something_people_can_use() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let piece = |title: &str, place: &str, code: &str| {
+        call("show", json!({ "title": title, "place": place, "code": code, "last": true }))
+    };
+    let packing = "function view() { return [list(sql`select id, name, done from packing order by name`.map(i => (
+            { title: i.name, checked: i.done, check: act('tick', { id: i.id, done: !i.done }) })))]; }
+        const actions = { tick({ id, done }) { sql`update packing set done = ${done} where id = ${id}`; } };";
+    let made =
+        "create table packing as select * from (values (1, 'Boots', false), (2, 'Tent', false)) t (id, name, done)";
+    let model = model(&emil, 100_000, move |seen| {
+        let results = seen.messages().iter().filter(|message| message["role"] == "tool").count();
+        match (seen.last().contains("private"), results) {
+            (_, 0) => call("change_data", json!({ "database": "home", "summary": "Packing", "statements": [made] })),
+            (_, 1) => piece("What to pack", "home", "event('019b4a00-0000-7000-8000-000000000001')"),
+            (_, 2) => Say { text: "This is left to pack.".into(), ..piece("What to pack", "home", packing) },
+            (true, 3) => {
+                piece("Yours", "private", "family_sql`select count(*)::int as n from packing`[0].n + ' to pack'")
+            }
+            _ => say("I was asked although all was said"),
+        }
+    })
+    .await;
+
+    let ai = emil.ai();
+    let chat = new_chat(&ai).await;
+    ai.say(chat, "What do we have to pack?").await.unwrap();
+    let details = until_idle(&ai, chat).await;
+    let results = results(&details);
+    assert!(results[1].1 && results[1].0.contains("There is no event"), "{results:?}");
+    assert!(!results[2].1, "{results:?}");
+    // The piece was the end of the answer, so the model is not asked again.
+    let asked = model.seen.lock().unwrap().iter().filter(|seen| !Seen((*seen).clone()).is_title()).count();
+    assert_eq!((results.len(), asked), (3, 3));
+
+    let pieces = |details: &ConversationDetails| -> Vec<String> {
+        let parts = details.entries.iter().filter_map(|entry| match &entry.body {
+            EntryBody::Ai { parts, .. } => Some(parts),
+            _ => None,
+        });
+        let calls = parts.flatten().filter_map(|part| match part {
+            AiPart::Call { id, name, .. } if name == "show" => Some(id.clone()),
+            _ => None,
+        });
+        calls.collect()
+    };
+    let shown = pieces(&details).pop().unwrap();
+    let look = ai.piece(chat, &shown, &Touch::default()).await.unwrap();
+    assert_eq!(titles(&look), [("Boots".into(), Some(false)), ("Tent".into(), Some(false))]);
+    let ticked = ai.piece(chat, &shown, &doing("tick", json!({ "id": 1, "done": true }))).await.unwrap();
+    assert_eq!(titles(&ticked)[0].1, Some(true));
+    let look = ai.piece(chat, &shown, &Touch::default()).await.unwrap();
+    assert_eq!(titles(&look)[0].1, Some(true), "what is ticked in the conversation is ticked in the home");
+    assert_eq!(refusal(anna.ai().piece(chat, &shown, &Touch::default()).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(refusal(ai.piece(chat, "other", &Touch::default()).await.unwrap_err()), ProblemCode::NotFound);
+
+    // The conversation goes on as usual after one, and a private one can look at both.
+    ai.say(chat, "And only for me, private").await.unwrap();
+    let details = until_idle(&ai, chat).await;
+    let look = ai.piece(chat, &pieces(&details)[2], &Touch::default()).await.unwrap();
+    assert!(matches!(&look.parts[0], Part::Text { text, .. } if text == "2 to pack"), "{look:?}");
+    assert!(!ai.search("what to pack").await.unwrap().is_empty(), "found by its title");
+}
+
+#[tokio::test]
 async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     if !hub_browser::Browsers::is_there() {
         return;

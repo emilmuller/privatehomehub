@@ -13,7 +13,7 @@ use crate::{
     clock,
 };
 
-fn reach(account: &Account, place: Place) -> Reach<'_> {
+pub fn reach(account: &Account, place: Place) -> Reach<'_> {
     match place {
         Place::Home => Reach { own: &account.home.home, family: None },
         Place::Private => Reach { own: &account.private.home, family: Some(&account.home.home) },
@@ -25,7 +25,7 @@ async fn find(account: &Account, place: Place, name: &str) -> Result<Option<Row>
     Ok(all.into_iter().find(|row| row.name.to_lowercase() == name.trim().to_lowercase()))
 }
 
-async fn viewer(account: &Account) -> Result<Viewer, Failure> {
+pub async fn viewer(account: &Account) -> Result<Viewer, Failure> {
     let zone = clock::zone(&account.books.time_zone().await?);
     let person = match &account.works_for {
         WorksFor::Person(id) => account.home.home.person(*id).await?,

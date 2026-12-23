@@ -13,7 +13,7 @@ use jiff::Timestamp;
 use crate::{
     Shared,
     account::{Account, Space, WorksFor},
-    books::{Body, Entry, Talk, text_of},
+    books::{self, Body, Entry, Talk, text_of},
     clock,
     pages::{self, CHARACTER, Row},
     tools,
@@ -443,6 +443,15 @@ fn message(body: &Body) -> Option<Message> {
             Some(Message::Tool { call_id: call.clone(), name: name.clone(), output: output.clone(), is_error: *failed })
         }
     }
+}
+
+/// What the AI said last. A piece speaks with its title.
+pub fn answer(path: &[Entry]) -> String {
+    let said = path.iter().rev().find_map(|entry| match &entry.body {
+        Body::Ai { reply } => Some(reply),
+        _ => None,
+    });
+    said.map(|reply| books::said(reply)).unwrap_or_default()
 }
 
 /// The step that decides whether it is the AI's turn. The others only add something for the AI.

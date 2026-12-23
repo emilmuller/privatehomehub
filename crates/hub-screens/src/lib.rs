@@ -26,7 +26,10 @@ use serde_json::Map;
 use uuid::Uuid;
 
 /// How the AI learns to build them.
-pub const GUIDE: &str = include_str!("guide.md");
+pub const GUIDE: &str = concat!(include_str!("guide.md"), "\n", include_str!("parts.md"));
+
+/// What a program can use. This is all it takes for something small.
+pub const PARTS: &str = include_str!("parts.md");
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScreenError {
