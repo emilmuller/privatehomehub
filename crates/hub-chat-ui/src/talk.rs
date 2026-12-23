@@ -134,6 +134,67 @@ pub enum StepState {
     Failed,
 }
 
+impl Step {
+    /// What it does, or did once it is over.
+    pub fn words(&self) -> SharedString {
+        match self.state {
+            StepState::Running => self.title.clone(),
+            StepState::Done | StepState::Failed => in_the_past(&self.title).map_or(self.title.clone(), Into::into),
+        }
+    }
+}
+
+/// The hub says what a step does while it does it: “Reading the news” is “Read the news” afterwards. The AI words some
+/// of them itself, and what is not known here stays as it is.
+fn in_the_past(title: &str) -> Option<String> {
+    let (first, rest) = title.split_once(' ')?;
+    let did = match first {
+        "Adding" => "Added",
+        "Asking" => "Asked",
+        "Building" => "Built",
+        "Calculating" => "Calculated",
+        "Changing" => "Changed",
+        "Checking" => "Checked",
+        "Choosing" => "Chose",
+        "Clicking" => "Clicked",
+        "Comparing" => "Compared",
+        "Counting" => "Counted",
+        "Creating" => "Created",
+        "Deleting" => "Deleted",
+        "Drawing" => "Drew",
+        "Filling" => "Filled",
+        "Finding" => "Found",
+        "Forgetting" => "Forgot",
+        "Getting" => "Got",
+        "Going" => "Went",
+        "Letting" => "Let",
+        "Listing" => "Listed",
+        "Looking" => "Looked",
+        "Making" => "Made",
+        "Opening" => "Opened",
+        "Pausing" => "Paused",
+        "Planning" => "Planned",
+        "Reading" => "Read",
+        "Remembering" => "Remembered",
+        "Removing" => "Removed",
+        "Running" => "Ran",
+        "Saving" => "Saved",
+        "Scrolling" => "Scrolled",
+        "Searching" => "Searched",
+        "Sending" => "Sent",
+        "Setting" => "Set",
+        "Showing" => "Showed",
+        "Trying" => "Tried",
+        "Typing" => "Typed",
+        "Updating" => "Updated",
+        "Using" => "Used",
+        "Working" => "Worked",
+        "Writing" => "Wrote",
+        _ => return None,
+    };
+    Some(format!("{did} {rest}"))
+}
+
 /// A finished piece of the conversation, ready to be put into rows.
 enum Piece {
     Person(Said),

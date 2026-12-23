@@ -293,8 +293,9 @@ impl Messages {
             title: ASSISTANT.name.into(),
             words,
             at: last.map(|(_, at)| at),
-            unread: assistant.unread(),
-            is_lively: busy.is_some(),
+            // A question waits like something that nobody read.
+            unread: assistant.unread().max(usize::from(busy == Some(false))),
+            is_lively: busy == Some(true),
             is_selected: self.is_with_assistant && !self.is_narrow,
         };
         let line = entry

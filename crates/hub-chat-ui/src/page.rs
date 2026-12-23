@@ -4,10 +4,11 @@
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
 use gpui_kit::base::motion::transition;
+use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, WeakEntity, Window, WindowId,
-    div, px,
+    Anchor, AnyElement, App, Context, Entity, EventEmitter, Pixels, SharedString, Subscription, WeakEntity, Window,
+    WindowId, div, px,
 };
 use hub_app::{Account, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, show};
 use hub_client::protocol::{
@@ -17,7 +18,7 @@ use hub_client::protocol::{
         ConversationState, Notification, Placed,
     },
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, Toolbar, menu};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Picked, StyledText, Toolbar, menu, page_width};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -38,6 +39,11 @@ use crate::{
 
 /// How many topics are loaded at a time.
 const DEPTH: usize = 12;
+
+/// With less room than this the topics are over the chat and not beside it.
+const ROOM_FOR_BOTH: f32 = 800.;
+/// About what the list of chats takes.
+const LIST: f32 = 292.;
 
 pub struct Assistant {
     /// Whether this is the one that hears from the hub and tells everybody else: the pages in the windows, the list of
@@ -525,7 +531,7 @@ impl Assistant {
             return None;
         }
         let (this, names) = (cx.weak_entity(), models.to_vec());
-        let trigger = Button::new("model", now).kind(Kind::Subtle);
+        let trigger = Button::new("model", now).kind(Kind::Subtle).opens_menu();
         let menu = menu("models", trigger, Anchor::TopRight, options, move |index, window, cx| {
             let _ = this.update(cx, |this, cx| match names.get(index) {
                 Some(name) => this.use_model(name.clone(), cx),
@@ -730,7 +736,12 @@ impl Assistant {
         self.open.is_none() && is_known && is_empty && self.topics().next().is_none() && self.fresh.is_empty()
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
+    /// About how wide this is.
+    fn room(&self, window: &Window, cx: &App) -> Pixels {
+        page_width(window, cx) - px(if self.is_inner { LIST } else { 0. })
+    }
+
+    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Toolbar {
         let topic = self.open.as_ref().and_then(|open| open.read(cx).conversation());
         let title = match (self.shows_jobs, topic) {
             (true, _) => jobs::NAME.into(),
@@ -744,7 +755,7 @@ impl Assistant {
         toolbar = match (self.shows_jobs, &self.open) {
             (true, _) => toolbar,
             (_, Some(_)) => toolbar.detail("Topic with the assistant"),
-            _ => toolbar.detail("The hub reads this, to answer you"),
+            _ => toolbar.detail("Read by the hub and its AI, by nobody else at home"),
         };
         if self.is_inner {
             toolbar = toolbar.inner();
@@ -767,7 +778,9 @@ impl Assistant {
                 _ => toolbar.lead(div().pr(px(4.)).child(Light::new("assistant-face", px(22.)))),
             };
         }
-        if let Some(models) = self.model_menu(cx).filter(|_| !self.shows_jobs) {
+        // The whole chat always has the usual model, so its name is the first to go when there is little room.
+        let is_tight = self.open.is_none() && self.room(window, cx) < px(480.);
+        if let Some(models) = self.model_menu(cx).filter(|_| !self.shows_jobs && !is_tight) {
             toolbar = toolbar.right(models);
         }
         if self.only.is_some() || self.shows_jobs {
@@ -779,13 +792,12 @@ impl Assistant {
                     .on_click(cx.listener(move |this, _, _, cx| this.open_apart(id, cx))),
             );
         }
-        let about = if self.shows_about { "Hide the topics" } else { "Topics, and what I do for you" };
-        toolbar.right(Button::icon_only("about", Icon::Named("properties"), about).on_click(cx.listener(
-            |this, _, _, cx| {
-                this.shows_about = !this.shows_about;
-                cx.notify();
-            },
-        )))
+        let name = if self.shows_about { "Hide the topics" } else { "Topics, and what I do for you" };
+        let about = Button::icon_only("about", Icon::Named("properties"), name).selected(self.shows_about);
+        toolbar.right(about.on_click(cx.listener(|this, _, _, cx| {
+            this.shows_about = !this.shows_about;
+            cx.notify();
+        })))
     }
 }
 
@@ -798,12 +810,12 @@ impl Render for Assistant {
             Loaded::Ready(_) => {}
             other => {
                 let waiting = other.show(cx, |_| div().into_any_element());
-                return pane.child(self.toolbar(cx)).child(div().p(px(40.)).child(waiting));
+                return pane.child(self.toolbar(window, cx)).child(div().p(px(40.)).child(waiting));
             }
         }
         if let Some(setup) = &self.setup {
             let setup = div().flex_1().min_h_0().child(setup.clone());
-            return pane.child(self.toolbar(cx)).child(setup);
+            return pane.child(self.toolbar(window, cx)).child(setup);
         }
         let composer = self.composer(window, cx);
         let chat = (self.only.is_none()).then(|| self.chat(cx));
@@ -854,10 +866,25 @@ impl Render for Assistant {
         let shows_about = self.shows_about && self.only.is_none() && !self.shows_jobs;
         let width = transition("about", if shows_about { ABOUT_WIDTH } else { 0. }, smooth(), window, cx);
         let strength = transition("about-strength", if shows_about { 1.0_f32 } else { 0. }, quick(), window, cx);
+        // Beside the chat when both have room, and otherwise over it.
+        let is_over = self.room(window, cx) < px(ROOM_FOR_BOTH);
         let about = (width > 0.).then(|| {
-            div().flex_none().w(px(width)).h_full().overflow_hidden().opacity(strength).child(self.about(window, cx))
+            div()
+                .flex_none()
+                .w(px(width))
+                .h_full()
+                .overflow_hidden()
+                .opacity(strength)
+                .when(is_over, |this| this.absolute().top_0().right_0().occlude().shadow_lg())
+                .child(self.about(window, cx))
         });
-        pane.child(self.toolbar(cx)).child(
+        let leave = (is_over && shows_about).then(|| {
+            div().id("leave-about").absolute().inset_0().occlude().on_click(cx.listener(|this, _, _, cx| {
+                this.shows_about = false;
+                cx.notify();
+            }))
+        });
+        pane.child(self.toolbar(window, cx)).child(
             div()
                 .relative()
                 .flex()
@@ -865,6 +892,7 @@ impl Render for Assistant {
                 .min_h_0()
                 .w_full()
                 .child(div().flex_1().min_w_0().h_full().child(main))
+                .children(leave)
                 .children(about),
         )
     }

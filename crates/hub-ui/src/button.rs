@@ -40,6 +40,7 @@ pub struct Button {
     busy: bool,
     disabled: bool,
     held: bool,
+    leads_to_menu: bool,
     hint: Option<SharedString>,
     on_click: Option<OnClick>,
 }
@@ -66,6 +67,7 @@ impl Button {
             busy: false,
             disabled: false,
             held: false,
+            leads_to_menu: false,
             hint: None,
             on_click: None,
         }
@@ -111,6 +113,12 @@ impl Button {
     /// With quiet words after the label, such as the keys that do the same.
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    /// With a small arrow, so that a word does not look like a label when a menu opens from it.
+    pub fn opens_menu(mut self) -> Self {
+        self.leads_to_menu = true;
         self
     }
 
@@ -201,6 +209,9 @@ impl RenderOnce for Button {
             .children(self.hint.map(|hint| {
                 div().text_caption(&style).text_color(c.text_tertiary).font_weight(FontWeight::NORMAL).child(hint)
             }))
+            .when(self.leads_to_menu, |this| {
+                this.child(Icon::ChevronDown.size(px(12.)).plain().text_color(c.text_tertiary))
+            })
             .children(focus.as_ref().and_then(|focus| focus.ring(radius, &style)))
             .warm(&id, lit, move |this, light| surface(this, kind, disabled, light, &style.colors))
     }
