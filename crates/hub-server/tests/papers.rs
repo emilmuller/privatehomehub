@@ -18,7 +18,7 @@ use hub_client::{
         ProblemCode, Space,
         ai::{AiModel, AiProtocol, AiProvider, AiSettings},
         calendar::Audience,
-        papers::{Accept, Paper, PaperState, ProposalState, Suggested},
+        papers::{Accept, Page, Paper, PaperState, ProposalState, Suggested},
     },
 };
 use serde_json::{Value, json};
@@ -101,7 +101,7 @@ async fn hand_in(session: &Session, name: &str, content: &[u8]) -> Paper {
     let path = device.path().join(name);
     std::fs::write(&path, content).unwrap();
     let file = session.upload(&path, place.space, place.parent, |_| {}).await.unwrap();
-    session.hand_in(&[file]).await.unwrap()
+    session.hand_in(&[file.id]).await.unwrap()
 }
 
 async fn once_read(session: &Session, id: Uuid) -> Paper {
@@ -144,11 +144,15 @@ async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
     // The model that reads what strangers write cannot do anything but fill in the form.
     assert_eq!(seen.lock().await[0]["tools"].as_array().unwrap().len(), 1);
 
+    let pages = emil.paper_pages(paper.id).await.unwrap();
+    assert_eq!(pages, [Page::Text { text: "Hei! Torsdag 14. januar skal vi på tur.".into() }]);
+
     // Anna sees nothing of it.
+    assert!(anna.paper_pages(paper.id).await.is_err());
     assert!(anna.papers().await.unwrap().is_empty());
     assert_eq!(refusal(anna.paper(paper.id).await.unwrap_err()), ProblemCode::NotFound);
     assert!(anna.file(paper.originals[0].file).await.is_err());
-    assert!(anna.hand_in(&[emil.file(paper.originals[0].file).await.unwrap()]).await.is_err());
+    assert!(anna.hand_in(&[paper.originals[0].file]).await.is_err());
 
     // Emil changes the title and says yes to both. Saying it twice adds nothing twice.
     let mut accepted = yes(&paper);

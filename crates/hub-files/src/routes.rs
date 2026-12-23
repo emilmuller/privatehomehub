@@ -14,8 +14,8 @@ use axum::{
 };
 use hub_protocol::{
     Album, Bytes, ChangeFile, Comment, Destination, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
-    HomePhotos, InPhotos, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PreviewSize, Role, Seen, Space, Tag,
-    Tree, UploadState, WallPhoto,
+    HomePhotos, InPhotos, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, Photos, PreviewSize, Role, Seen, Space,
+    Tag, Tree, UploadState,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -187,8 +187,14 @@ async fn photos(As(files, me): As, Query(q): Query<PhotosQuery>) -> Reply<Vec<Fi
     Ok(Json(files.photos(&me, q.space, q.before.zip(q.before_id)).await?))
 }
 
-async fn wall(As(files, me): As) -> Reply<Vec<WallPhoto>> {
-    Ok(Json(files.wall(&me).await?))
+#[derive(Deserialize)]
+struct WallQuery {
+    since: Option<String>,
+    newest: Option<u32>,
+}
+
+async fn wall(As(files, me): As, Query(q): Query<WallQuery>) -> Reply<Photos> {
+    Ok(Json(files.wall(&me, q.since.as_deref(), q.newest).await?))
 }
 
 #[derive(Deserialize)]

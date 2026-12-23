@@ -52,6 +52,7 @@ hub-sources = { path = "crates/hub-sources" }
 hub-server = { path = "crates/hub-server" }
 hub-client = { path = "crates/hub-client" }
 hub-ui = { path = "crates/hub-ui" }
+hub-papers-ui = { path = "crates/hub-papers-ui" }
 hub-papers = { path = "crates/hub-papers" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
@@ -206,6 +207,8 @@ opt-level = 3
 opt-level = 3
 
 # The same goes for the model that looks at photos.
+[profile.dev.package.hub-vision]
+opt-level = 3
 [profile.dev.package.candle-core]
 opt-level = 3
 [profile.dev.package.gemm]

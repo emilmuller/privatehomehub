@@ -14,6 +14,7 @@ use crate::{
     layout::{self, Bar},
     marks::{GAP, marks},
     page::{CalendarPage, Tints},
+    tasks::{circle, done, faces},
     tint::Tint,
     words,
 };
@@ -37,8 +38,10 @@ pub fn draw(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
     let lanes = ((height - TOP - 1.) / LANE).floor().max(1.) as usize;
 
     let mut items: Vec<Item> = page.visible().into_iter().map(|occurrence| Item::new(occurrence, page)).collect();
-    // Bars first and the longest of them on top, then everything with a time.
-    items.sort_by_key(|item| (!item.bar, item.first, std::cmp::Reverse(item.last), item.occurrence.starts_at));
+    // Things to do after the events, and those that are done last. Before them bars first and the longest of them on top, then everything with a time.
+    items.sort_by_key(|item| {
+        (done(&item.occurrence), !item.bar, item.first, std::cmp::Reverse(item.last), item.occurrence.starts_at)
+    });
     let items = Rc::new(items);
     let tints = page.tints(cx);
 
@@ -319,6 +322,25 @@ fn chip(
         .text_caption(&style)
         .when(!bar.continues_before, |this| this.rounded_l(radius))
         .when(!bar.continues_after, |this| this.rounded_r(radius));
+    if let Some(done) = done(occurrence) {
+        let c = &style.colors;
+        // Late is not over.
+        let tint = if done { tints.of(occurrence, cx).faded(&style) } else { tints.of(occurrence, cx) };
+        return element
+            .hover(|this| this.bg(c.subtle_hover))
+            .text_color(if done { c.text_tertiary } else { c.text })
+            .children(circle(occurrence, 13., tint, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(done, |this| this.line_through())
+                    .child(occurrence.title.clone()),
+            )
+            .when(page.room.get().0 / 7. > ROOM_FOR_NAMES, |this| this.children(faces(page, occurrence, 16.)))
+            .into_any_element();
+    }
     let icon = page.icon(occurrence, 14.).map(|icon| icon.when(over, |this| this.opacity(0.6)));
     if is_bar {
         return element
@@ -379,7 +401,7 @@ pub fn event(
                 this.event_menu(&with_menu, event.position, window, cx);
             }),
         )
-        .when(page.is_editable(occurrence), |this| {
+        .when(page.is_editable(occurrence) || occurrence.to_move.is_some(), |this| {
             let (down, moved) = (page.pressed.clone(), page.pressed.clone());
             let page = cx.weak_entity();
             this.capture_any_mouse_down(move |event, _, _| down.set(event.position)).on_drag(

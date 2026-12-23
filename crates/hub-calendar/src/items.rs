@@ -119,8 +119,8 @@ impl Shelf<'_> {
             calendars: vec![calendar.id],
         };
         // Without access to what is private, only what the whole family may see.
-        let user = self.private.then_some(self.viewer.user);
-        let found = agenda::agenda(&self.stores, user, &request).await?.occurrences;
+        let viewer = self.private.then_some(self.viewer);
+        let found = agenda::agenda(&self.stores, viewer, &request).await?.occurrences;
         // Programs can only show words.
         let found = found.into_iter().filter(|day| !matches!(day.look, Look::Photos { .. }));
         Ok(found.map(|day| Item::new(found_day(day))).collect())

@@ -527,6 +527,52 @@ async fn folders_that_stay_out_of_photos() {
     assert_eq!(refusal(problem), ProblemCode::BadRequest);
 }
 
+#[tokio::test]
+async fn only_what_changed_comes_to_the_wall() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let add = async |session: &Session, seed, space, parent| {
+        let path = write(device.path(), &format!("{seed}.jpg"), &photo(seed));
+        let file = session.upload(&path, space, parent, |_| ()).await.unwrap();
+        with_preview(session, file.id).await.id
+    };
+    let (one, two) = (add(&emil, 1, Space::Household, None).await, add(&emil, 2, Space::Household, None).await);
+    let secret = add(&emil, 3, Space::Private, None).await;
+    // What is new, what is gone, and the cursor for the next time.
+    let ask = async |cursor: &Option<String>| {
+        let photos = anna.photos_since(cursor.as_deref(), None).await.unwrap();
+        let ids: Vec<uuid::Uuid> = photos.photos.iter().map(|photo| photo.id).collect();
+        assert!(!ids.contains(&secret) && !photos.gone.contains(&secret));
+        (ids, photos.gone, photos.cursor, photos.complete)
+    };
+
+    let first = anna.photos_since(None, Some(1)).await.unwrap();
+    assert_eq!((first.photos.len(), first.complete, first.cursor), (1, false, None));
+    let (all, _, cursor, complete) = ask(&None).await;
+    assert_eq!((all.len(), complete), (2, true));
+    let (none, gone, cursor, complete) = ask(&cursor).await;
+    assert_eq!((none, gone, complete), (vec![], vec![], false));
+
+    let three = add(&emil, 4, Space::Household, None).await;
+    emil.move_to_trash(one).await.unwrap();
+    let (new, gone, cursor, _) = ask(&cursor).await;
+    assert_eq!((new, gone), (vec![three], vec![one]));
+    // What becomes private is gone for everybody else.
+    let to = |space, parent| ChangeFile { move_to: Some(Destination { space, parent }), ..Default::default() };
+    emil.change_file(two, &to(Space::Private, None)).await.unwrap();
+    emil.bring_back(one).await.unwrap();
+    let (new, gone, cursor, _) = ask(&cursor).await;
+    assert_eq!((new, gone), (vec![one], vec![two]));
+    // A folder can hold anything, so everything comes again.
+    let folder =
+        NewFolder { space: Space::Household, parent: None, name: "Paperwork".into(), keep_out_of_photos: true };
+    let folder = emil.create_folder(&folder).await.unwrap();
+    emil.change_file(three, &to(Space::Household, Some(folder.id))).await.unwrap();
+    let (all, _, _, complete) = ask(&cursor).await;
+    assert_eq!((all, complete), (vec![one], true));
+}
+
 /// A wide landscape with a calm sky, or with a lot going on where the words of Home are.
 fn landscape(seed: u8, calm: bool) -> Vec<u8> {
     let picture = image::RgbImage::from_fn(1500, 900, |x, y| {

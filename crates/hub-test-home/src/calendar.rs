@@ -1,7 +1,14 @@
 //! A calendar that looks like a family lives with it, around whatever day it is today.
 
-use hub_client::{Session, protocol::calendar::*};
+use hub_client::{
+    Session,
+    protocol::{
+        calendar::*,
+        screens::{Doing, Touch},
+    },
+};
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::family::Family;
@@ -82,11 +89,63 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     let both = CalendarContent::Combined { calendars: vec![home, kids] };
     add(bob, Audience::Family, "Family and kids", "#7A8794", None, both).await?;
 
+    let weather = CalendarContent::Provided { by: "weather".into(), options: Value::Null };
+    add(bob, Audience::Family, "Weather", "#2F8FD8", Some("🌤️"), weather).await?;
+
     plan(bob, home, FAMILY).await?;
     plan(bob, kids, KIDS).await?;
     plan(alice, work, WORK).await?;
     plan(bob, named(bob, "Personal").await?, BOB_PERSONAL).await?;
-    plan(alice, named(alice, "Personal").await?, ALICE_PERSONAL).await
+    plan(alice, named(alice, "Personal").await?, ALICE_PERSONAL).await?;
+    chores(bob).await
+}
+
+/// What there is to do, who does it, how many days from now, and whether it is done.
+const CHORES: &[(&str, &str, Option<i32>, bool)] = &[
+    ("Sort the recycling", "Emma", Some(-1), true),
+    ("Take out the bins", "Leo", Some(0), false),
+    ("Wrap the presents", "Alice", Some(1), false),
+    ("Bake ginger biscuits", "Rose", Some(1), true),
+    ("Water the plants", "Emma", Some(3), false),
+    ("Take out the bins again", "Leo", Some(7), false),
+    ("Fix the hall lamp", "Bob", None, false),
+];
+
+/// Fills the screen for chores the way people do, which also puts them into the calendar.
+async fn chores(session: &Session) -> anyhow::Result<()> {
+    let screens = session.screens().await?;
+    let screen = screens.into_iter().find(|screen| screen.name == "Chores").map(|screen| screen.id);
+    let screen = screen.ok_or_else(|| anyhow::anyhow!("there is no screen for chores"))?;
+    let run = async |action: &str, values: Value| {
+        let doing = Doing { action: action.into(), with: Default::default(), values: serde_json::from_value(values)? };
+        anyhow::Ok(session.screen(screen, &Touch { act: Some(doing), ..Touch::default() }).await?)
+    };
+    let people = session.people().await?;
+    let today = ZonedDateTime::now().date();
+    for (name, who, days, done) in CHORES {
+        let look = run("add", json!({ "name": name })).await?;
+        let Some(id) = id_of(&serde_json::to_value(look)?, name) else { continue };
+        let who = people.iter().map(|person| &person.person).find(|person| person.name.starts_with(who));
+        let due = days.map(|days| today.saturating_add(days.days()).to_string());
+        let chore = json!({ "id": id, "name": name, "who": who.map(|who| who.id), "due": due });
+        run("change", chore).await?;
+        if *done {
+            run("tick", json!({ "id": id, "done": true })).await?;
+        }
+    }
+    Ok(())
+}
+
+/// The id that ticking off the item with this title passes on.
+fn id_of(look: &Value, title: &str) -> Option<Value> {
+    match look {
+        Value::Object(item) if item.get("title").is_some_and(|known| known == title) => {
+            look.pointer("/check/run/with/id").cloned()
+        }
+        Value::Object(parts) => parts.values().find_map(|part| id_of(part, title)),
+        Value::Array(parts) => parts.iter().find_map(|part| id_of(part, title)),
+        _ => None,
+    }
 }
 
 async fn named(session: &Session, name: &str) -> anyhow::Result<Uuid> {
