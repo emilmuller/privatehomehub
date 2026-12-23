@@ -2,43 +2,18 @@ use std::rc::Rc;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Render, SharedString, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Context, Pixels, Point, SharedString, div, px, relative};
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
 use hub_ui::{ActiveStyle, StyledText, glass, region};
 use jiff::civil::Date;
 
 use crate::{
+    drag::{Dragged, Ghost, grab_in_days},
     layout::{self, Bar},
     page::{CalendarPage, Tints},
     tint::Tint,
     words,
 };
-
-/// An event on its way to another day.
-pub struct Dragged(pub Occurrence);
-
-/// What is under the pointer while it is.
-pub struct Ghost {
-    pub title: SharedString,
-    pub tint: Tint,
-}
-
-impl Render for Ghost {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        div()
-            .max_w(px(220.))
-            .px(px(10.))
-            .py(px(5.))
-            .rounded(style.metrics.control_radius)
-            .bg(self.tint.solid)
-            .shadow_lg()
-            .text_caption(&style)
-            .text_color(self.tint.on_solid)
-            .truncate()
-            .child(self.title.clone())
-    }
-}
 
 /// How far down the first event of a day is, and how far apart they are.
 const TOP: f32 = 31.;
@@ -259,8 +234,7 @@ fn day_cell(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> g
         .on_click(cx.listener(move |this, _, window, cx| this.new_event(day.at(9, 0, 0, 0), true, window, cx)))
         .drag_over::<Dragged>(move |this, _, _, _| this.bg(highlight))
         .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
-            let time = this.zone.to_datetime(dragged.0.starts_at).time();
-            this.move_to(&dragged.0, day.to_datetime(time), window, cx);
+            this.move_to(&dragged.occurrence, dragged.start_on(day, &this.zone), window, cx);
         }))
         .children(moon.notable.then(|| {
             div()
@@ -317,7 +291,10 @@ fn chip(
     let tint = tints.of(occurrence, cx);
     let tint = if over { tint.faded(&style) } else { tint };
     let radius = px(if style.metrics.control_radius > px(6.) { 6. } else { 4. });
-    let element = event(("event", bar.index), page, occurrence, tint, cx)
+    let (first, _) = layout::days(occurrence, &page.zone);
+    let (drawn_from, width) = (words::days_after(week, bar.from as i32), (page.room.get().0 - WEEK_NUMBERS) / 7.);
+    let grab = move |at: Point<Pixels>| grab_in_days(first, drawn_from, at.x, width);
+    let element = event(("event", bar.index), page, occurrence, tint, grab, cx)
         .id(SharedString::from(format!("event-{week}-{}", bar.index)))
         .flex()
         .items_center()
@@ -356,12 +333,14 @@ fn chip(
         .into_any_element()
 }
 
-/// What every drawing of an event does: open with a click, and move by dragging.
+/// What every drawing of an event does: open with a click, and move by dragging. `grab` says how many minutes after the
+/// start of the event a place in the drawing is.
 pub fn event(
     id: impl Into<gpui_kit::ElementId>,
     page: &CalendarPage,
     occurrence: &Occurrence,
     tint: Tint,
+    grab: impl Fn(Point<Pixels>) -> i64 + 'static,
     cx: &mut Context<CalendarPage>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let opened = occurrence.clone();
@@ -377,10 +356,17 @@ pub fn event(
             this.open(&opened, window, cx);
         }))
         .when(page.is_editable(occurrence), |this| {
-            this.on_drag(Dragged(occurrence.clone()), move |_, _, _, cx: &mut App| {
-                let title = title.clone();
-                cx.new(|_| Ghost { title, tint })
-            })
+            let (down, moved) = (page.pressed.clone(), page.pressed.clone());
+            let page = cx.weak_entity();
+            this.capture_any_mouse_down(move |event, _, _| down.set(event.position)).on_drag(
+                Dragged::new(occurrence.clone()),
+                move |dragged, at, window, cx: &mut App| {
+                    // The pointer has already moved a bit by now.
+                    dragged.grabbed(grab(at - (window.mouse_position() - moved.get())));
+                    let title = title.clone();
+                    cx.new(|_| Ghost { title, tint, page: page.clone() })
+                },
+            )
         })
 }
 

@@ -33,6 +33,7 @@ where
         .route("/calendar/events", post(add_event))
         .route("/calendar/events/{id}", get(event).put(change_event))
         .route("/calendar/events/{id}/delete", post(delete_event))
+        .route("/calendar/undo/{id}", post(undo))
         .route("/calendar/read", post(read))
         .route("/calendar/preview", post(show_preview))
         .route("/calendar/special-days", get(list_special_days))
@@ -200,6 +201,11 @@ async fn delete_event(
     Body(delete): Body<DeleteEvent>,
 ) -> Result<StatusCode> {
     calendars.delete_event(viewer(&me), id, delete, &place.zone()?).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn undo(State(calendars): State<Calendars>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode> {
+    calendars.undo(viewer(&me), id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

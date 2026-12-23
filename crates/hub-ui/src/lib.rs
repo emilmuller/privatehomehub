@@ -23,6 +23,7 @@ mod light;
 pub mod motion;
 mod page;
 mod parts;
+mod passing;
 mod people;
 mod region;
 mod style;
@@ -42,6 +43,7 @@ pub use parts::{
     Card, Door, NavItem, Navigation, Notice, Tile, Tone, badge, details_row, nav_is_narrow, nav_width, progress_ring,
     progress_ring_on,
 };
+pub use passing::passing;
 pub use people::{Avatar, Portrait, Profile, colors_of};
 pub use region::{Region, region};
 pub use style::{

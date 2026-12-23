@@ -56,6 +56,11 @@ impl Session {
         self.send(Method::POST, &path, |request| request.json(delete)).await.map(drop)
     }
 
+    /// Takes back a change that was given this name, see [`EditEvent::undo`].
+    pub async fn undo_event_change(&self, undo: Uuid) -> Result<(), Error> {
+        self.send(Method::POST, &format!("/calendar/undo/{undo}"), |request| request).await.map(drop)
+    }
+
     /// Understands an event in plain English without saving it.
     pub async fn read_event(&self, typed: &ReadText) -> Result<EventDraft, Error> {
         self.post("/calendar/read", typed).await

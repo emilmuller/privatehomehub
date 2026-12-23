@@ -215,7 +215,7 @@ impl Shelf<'_> {
         for row in events {
             changes.push(Change::Add(checked(Row { uid: None, ..like(row, &event) })?));
         }
-        self.calendars.save(self.stores.of(calendar.audience), changes).await
+        self.calendars.save(self.stores.of(calendar.audience), changes).await.map(drop)
     }
 
     pub async fn delete(&self, calendar: &Calendar, item: Item) -> Result<()> {

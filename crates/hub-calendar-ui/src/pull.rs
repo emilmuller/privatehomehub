@@ -6,15 +6,15 @@ use gpui_kit::{AnyElement, Context, MouseButton, MouseMoveEvent, Pixels, Statefu
 use hub_client::protocol::calendar::{Occurrence, When};
 use hub_ui::{ActiveStyle, StyledText, region};
 use jiff::{
-    ToSpan,
+    SpanRelativeTo, ToSpan, Unit,
     civil::{Date, DateTime, Time},
     tz::TimeZone,
 };
 
-use crate::{page::CalendarPage, week::HOUR};
+use crate::{drag::Landing, page::CalendarPage, week::HOUR};
 
 /// Everything snaps to a quarter of an hour.
-const STEP: i64 = 15;
+pub const STEP: i64 = 15;
 /// The least a new event takes, which is also what one place to click is.
 const SLOT: i64 = 30;
 
@@ -84,11 +84,27 @@ impl Pull {
 
     /// The new event in the column of its day.
     pub fn draw(&self, day: Date, cx: &Context<CalendarPage>) -> Option<AnyElement> {
-        let (from, to) = self.drawn().filter(|_| self.day == day)?;
+        let (from, to) = self.drawn()?;
+        let landing =
+            Landing { from: minute(self.day, from), to: minute(self.day, to), lasts_days: false, title: None };
+        landing.draw(day, cx)
+    }
+}
+
+impl Landing {
+    /// The part of it in the column of a day.
+    pub fn draw(&self, day: Date, cx: &Context<CalendarPage>) -> Option<AnyElement> {
+        let since_midnight =
+            |at: DateTime| (at - minute(day, 0)).total((Unit::Minute, SpanRelativeTo::days_are_24_hours()));
+        let from = since_midnight(self.from).ok()?.max(0.);
+        let to = since_midnight(self.to).ok()?.min(24. * 60.);
+        if from >= to {
+            return None;
+        }
         let style = cx.style();
         let c = &style.colors;
-        let time = |at| region().time(minute(day, at).time());
-        let of_a_day = |minutes: i64| relative(minutes as f32 / (24. * 60.));
+        let time = |at: DateTime| region().time(at.time());
+        let of_a_day = |minutes: f64| relative(minutes as f32 / (24. * 60.));
         Some(
             div()
                 .absolute()
@@ -99,19 +115,22 @@ impl Pull {
                 .rounded(px(8.))
                 .border_1()
                 .border_color(c.glow_border)
-                .bg(c.accent.opacity(0.22))
+                .bg(if self.title.is_some() { c.flyout.blend(c.accent.opacity(0.3)) } else { c.accent.opacity(0.22) })
                 .px(px(9.))
                 .pt(px(5.))
                 .overflow_hidden()
                 .text_caption(&style)
                 .text_color(c.accent_text)
-                .child(format!("{} to {}", time(from), time(to)))
+                .children(self.title.clone().map(|title| {
+                    div().truncate().text_size(px(12.5)).font_weight(gpui_kit::FontWeight::SEMIBOLD).child(title)
+                }))
+                .when(!self.lasts_days, |this| this.child(format!("{} to {}", time(self.from), time(self.to))))
                 .into_any_element(),
         )
     }
 }
 
-fn minute(day: Date, minutes: i64) -> DateTime {
+pub fn minute(day: Date, minutes: i64) -> DateTime {
     day.to_datetime(Time::midnight()).saturating_add(minutes.minutes())
 }
 

@@ -399,12 +399,14 @@ impl Editor {
         details.notes = self.notes.read(cx).value().to_string();
         details.when = self.when(cx);
         details.repeat = self.repeat(cx);
+        let undo = Uuid::now_v7();
+        let changed = self.existing.is_some().then(|| format!("Changed {}", details.title));
         let existing = self.existing.as_ref().map(|(event, original)| (event.id, event.version, *original));
         let session = Account::session(cx);
         let call = online(cx, async move {
             match existing {
                 Some((id, version, original)) => {
-                    session.change_event(id, &EditEvent { version, scope, original, details }).await
+                    session.change_event(id, &EditEvent { version, scope, original, undo: Some(undo), details }).await
                 }
                 None => session.add_event(&details).await,
             }
@@ -415,6 +417,9 @@ impl Editor {
                 this.saving = false;
                 match answer {
                     Ok(_) => {
+                        if let Some(words) = changed {
+                            let _ = this.known.page.update(cx, |page, cx| page.can_undo(undo, words, cx));
+                        }
                         close_dialog(window, cx);
                     }
                     Err(error) => {
