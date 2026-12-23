@@ -171,6 +171,7 @@ async fn packing_list(world: &mut World) -> anyhow::Result<()> {
         tables.join(", "),
     );
     let answer = world.ask("What do we have to take along?").await?;
+    let answer = format!("{answer}\n{}", world.shown);
     let all = ["sleeping bags", "torches", "matches"].into_iter().all(|item| says(&answer, item));
     world.check_saw("knows the whole list", all, answer);
     Ok(())

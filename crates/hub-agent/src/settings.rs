@@ -192,6 +192,19 @@ fn in_safe(provider: &AiProvider) -> String {
 
 /// Replaces a file that only the hub may read.
 pub fn write_file(file: &Path, content: &[u8]) -> std::io::Result<()> {
+    // On Windows, a virus scanner that looks at the last version keeps it from being replaced for a moment.
+    for pause in [10, 40, 160] {
+        match replace_file(file, content) {
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                std::thread::sleep(std::time::Duration::from_millis(pause));
+            }
+            other => return other,
+        }
+    }
+    replace_file(file, content)
+}
+
+fn replace_file(file: &Path, content: &[u8]) -> std::io::Result<()> {
     // Written under another name first, so a power cut cannot leave half a file behind.
     let new = file.with_extension("new");
     let _ = std::fs::remove_file(&new);
