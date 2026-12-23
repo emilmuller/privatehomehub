@@ -31,7 +31,10 @@ impl TestHub {
     }
 
     pub async fn start_with(change: impl FnOnce(&mut Config)) -> Self {
-        let _ = tracing_subscriber::fmt().with_env_filter("warn,hub_server=info").with_test_writer().try_init();
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter("warn,hub_server=info,hub_messenger=debug")
+            .with_test_writer()
+            .try_init();
         let folder = tempfile::tempdir().unwrap();
         let mut config = config(folder.path(), "127.0.0.1:0");
         change(&mut config);
