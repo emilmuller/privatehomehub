@@ -205,11 +205,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
             if combined {
                 this.only = if this.only == Some(id) { None } else { Some(id) };
             } else {
-                // Picking among all calendars ends looking at a single one.
-                this.only = None;
-                if !this.hidden.remove(&id) {
-                    this.hidden.insert(id);
-                }
+                this.tick_calendar(id, cx);
             }
             this.keep(cx);
             cx.notify();

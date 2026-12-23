@@ -6181,6 +6181,7 @@ dependencies = [
  "jiff 1.1.1",
  "serde_json",
  "tokio",
+ "tracing",
  "uuid",
 ]
 

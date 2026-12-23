@@ -206,7 +206,7 @@ impl People {
                     )
             }
         };
-        flyout("somebody-else", Portrait::empty("new", "Somebody else"), Anchor::TopCenter, content, cx)
+        flyout("somebody-else", Portrait::empty("new", "Somebody else").note(""), Anchor::TopCenter, content, cx)
             .open(self.asks)
             .on_open_change(move |open, window, cx| {
                 this.update(cx, |this, cx| {
@@ -247,7 +247,9 @@ impl Render for People {
                     .flex_wrap()
                     .justify_center()
                     .gap(px(14.))
+                    .w_full()
                     .max_w(px(900.))
+                    .mx_auto()
                     .children(faces)
                     .into_any_element()
             }
@@ -270,7 +272,8 @@ impl Render for People {
                         .justify_center()
                         .px(px(28.))
                         .pb(relative(0.18))
-                        .child(faces),
+                        // Another row moves the ones that are there.
+                        .child(smooth("faces").child(faces)),
                 ),
             )
     }

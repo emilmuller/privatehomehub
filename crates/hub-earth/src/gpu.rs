@@ -1,5 +1,7 @@
 //! Lets the graphics card draw a picture that nobody sees until the app shows it.
 
+use std::sync::OnceLock;
+
 use anyhow::{Context, Result};
 use image::{DynamicImage, GenericImageView};
 
@@ -12,12 +14,20 @@ pub(crate) struct Gpu {
     queue: wgpu::Queue,
     /// Whether it is one, and not the processor that pretends to be.
     pub is_real: bool,
+    /// Make a picture half as large, one for each kind of picture.
+    halves: [OnceLock<Painter>; 2],
 }
 
 impl Gpu {
     /// The one with this name, if there is one.
     pub fn find(name: Option<&str>) -> Result<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let mut wanted = wgpu::InstanceDescriptor::new_without_display_handle();
+        // Windows has it, and it is all that is needed there. Looking for Vulkan and OpenGL as well would bring large
+        // drivers into the app, and whatever overlays for games and recorders have added to them.
+        if cfg!(windows) {
+            wanted.backends = wgpu::Backends::DX12;
+        }
+        let instance = wgpu::Instance::new(wanted);
         let named = name.and_then(|name| {
             let all = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
             all.into_iter().find(|adapter| adapter.get_info().name == name)
@@ -37,7 +47,7 @@ impl Gpu {
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         }))?;
-        Ok(Self { device, queue, is_real })
+        Ok(Self { device, queue, is_real, halves: Default::default() })
     }
 
     /// Hands a picture to the graphics card, with smaller copies for where it is far away.
@@ -67,7 +77,9 @@ impl Gpu {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * depth), rows_per_image: None },
             texture.size(),
         );
-        let halve = Painter::new(self, &self.shader(include_str!("halve.wgsl")), ["corner", "picture"], format, None);
+        let halve = self.halves[usize::from(depth == 1)].get_or_init(|| {
+            Painter::new(self, &self.shader(include_str!("halve.wgsl")), ["corner", "picture"], format, None)
+        });
         let level = |level| {
             texture.create_view(&wgpu::TextureViewDescriptor {
                 base_mip_level: level,
@@ -78,7 +90,7 @@ impl Gpu {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         for smaller in 1..mip_level_count {
             let sources = [wgpu::BindingResource::TextureView(&level(smaller - 1))];
-            paint(self, &mut encoder, &level(smaller), &[(&halve, &sources)]);
+            paint(self, &mut encoder, &level(smaller), &[(halve, &sources)]);
         }
         self.queue.submit([encoder.finish()]);
         texture.create_view(&Default::default())

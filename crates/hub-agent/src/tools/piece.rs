@@ -25,19 +25,26 @@ const COMPLETE: &str = "It is in the conversation now. This was the end of your 
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ShowInput {
+    /// Your answer in words, in Markdown, which stands above the piece: "It is under warranty until 14 March 2028." People
+    /// read it as you write it. What you say before a call instead can get lost.
+    #[serde(default)]
+    answer: Option<String>,
     /// What it shows, in a few words for people, such as "What to pack for the cabin".
     title: String,
     /// The database that sql works with. home also for what needs none. A private one can also read home with
     /// family_sql.
     place: Place,
     code: String,
-    /// True if your answer ends here, which it usually does. You are not asked again then, so say what you have to say
-    /// before.
+    /// True if your answer ends here, which it usually does. You are not asked again then, so everything you
+    /// have to say is in `answer`.
     last: bool,
 }
 
 /// The name of the tool.
 pub const SHOW: &str = "show";
+
+/// The field with what the AI says.
+pub const ANSWER: &str = "answer";
 
 pub struct Show;
 
@@ -115,6 +122,12 @@ pub async fn touch(
     }
     let task = touch.act.map_or(Task::Look, Task::Act);
     Ok(hub_screens::run(reach, &input.code, &viewer, touch.state, task).await?.looks.pop())
+}
+
+/// What the AI says with a call, which stands above what it shows.
+pub fn words<'a>(name: &str, input: &'a Value) -> Option<&'a str> {
+    let words = if name == Show::NAME { input[ANSWER].as_str() } else { None };
+    words.map(str::trim).filter(|words| !words.is_empty())
 }
 
 /// Whether the AI ended its answer with a piece, so that there is nothing to ask it.

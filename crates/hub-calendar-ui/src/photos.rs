@@ -1,5 +1,6 @@
-//! What was photographed on a day: behind the day in the month, and above the hours in the week and the day.
+//! What was photographed on a day: in the month, and above the hours in the week and the day.
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, FontWeight, Role, SharedString, Window, black, div, linear_color_stop, linear_gradient, px,
@@ -41,10 +42,6 @@ fn of<'a>(occurrence: &'a Occurrence, page: &CalendarPage, day: Date) -> Option<
 }
 
 impl CalendarPage {
-    pub fn has_photos(&self, day: Date) -> bool {
-        self.occurrences.iter().any(|it| of(it, self, day).is_some() && self.shown().contains(&it.calendar))
-    }
-
     pub fn photos(&self, day: Date) -> Option<DayPhotos> {
         let mut found: Vec<_> = self.occurrences.iter().filter_map(|it| Some((it, of(it, self, day)?))).collect();
         if found.is_empty() {
@@ -118,7 +115,40 @@ fn tally(count: u32) -> gpui_kit::Div {
         .child(count.to_string())
 }
 
-/// The best photo of a day, behind everything else in it. `faint` is for a day of another month.
+/// The best photo of a day as a small square beside the date, where the day has other things to show.
+pub fn beside(
+    page: &CalendarPage,
+    day: Date,
+    photos: &DayPhotos,
+    left: f32,
+    window: &mut Window,
+    cx: &mut Context<CalendarPage>,
+) -> AnyElement {
+    let words = photos.words(day);
+    let (best, tip) = (&photos.best[0], words.clone());
+    let id = best.id;
+    div()
+        .id(SharedString::from(format!("photo-{day}")))
+        .role(Role::Button)
+        .aria_label(words)
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .absolute()
+        .top(px(5.))
+        .left(px(left))
+        .size(px(22.))
+        .rounded(px(5.))
+        .overflow_hidden()
+        .cursor_pointer()
+        .hover(|this| this.opacity(0.85))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.open_photos(day, id, cx);
+        }))
+        .child(page.shelf.photo(best, false, px(5.), window, cx))
+        .into_any_element()
+}
+
+/// The best photo of a day, filling a day with nothing else in it. `faint` is for a day of another month.
 pub fn behind(
     page: &CalendarPage,
     day: Date,

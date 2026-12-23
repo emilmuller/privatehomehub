@@ -106,6 +106,11 @@ impl Composer {
             match &entry.body {
                 Body::Ai { reply, made } => {
                     for part in &reply.parts {
+                        if let Part::Call(call) = part
+                            && let Some(words) = tools::shown_words(&call.name, &call.input)
+                        {
+                            answer.parts.push(AnswerPart::Text { text: words.into() });
+                        }
                         answer.parts.extend(self.part(part));
                     }
                     if let Some(made) = made {
