@@ -186,6 +186,7 @@ impl Welcome {
         let words = self.trouble.as_ref().map(|trouble| trouble.words.clone()).unwrap_or_default();
         column()
             .child(heading("Looking for your hub", words, cx))
+            .children(self.failure(cx))
             .child(
                 div()
                     .flex()
@@ -230,7 +231,8 @@ impl Welcome {
             .child("Looking around on your network");
         let page = column()
             .child(heading("Come on in", "Connect this device to the hub in your home.", cx))
-            .children(self.notice());
+            .children(self.notice())
+            .children(self.failure(cx));
         let page = if self.nearby.is_empty() {
             page.child(searching)
         } else {
@@ -398,6 +400,24 @@ impl Welcome {
     fn notice(&self) -> Option<impl IntoElement> {
         let trouble = self.trouble.as_ref().filter(|trouble| trouble.at.is_none())?;
         Some(Notice::new(Tone::Caution, trouble.words.clone()))
+    }
+
+    /// The hub on this computer could not start. The reason comes from its log and is only for whoever asks.
+    fn failure(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let reason = self.failure_here.clone()?;
+        let more = Link::new(
+            "why",
+            if self.shows_help { "Hide the reason" } else { "Show the reason" },
+            cx.listener(|this, _, _, cx| {
+                this.shows_help = !this.shows_help;
+                cx.notify();
+            }),
+        );
+        Some(
+            Notice::new(Tone::Caution, "The hub on this computer could not start")
+                .when(self.shows_help, |this| this.child(div().py(px(4.)).text_caption(&cx.style()).child(reason)))
+                .child(div().flex().child(more)),
+        )
     }
 
     fn go_on(&self, label: &'static str, cx: &mut Context<Self>) -> impl IntoElement {

@@ -19,7 +19,7 @@ use crate::{
     remember::{self, Known, Person},
 };
 use form::{Ask, Form, Strength};
-use start::{Again, Start, find_out, sign_in, try_again};
+use start::{Again, Start, find_out, new_here, sign_in, try_again};
 
 /// Everything before somebody is signed in.
 pub struct Welcome {
@@ -45,6 +45,9 @@ pub struct Welcome {
     /// Hubs on this network, while looking for one to connect to.
     nearby: Vec<Hub>,
     looks_around: Option<Task<()>>,
+    /// Why the hub on this very computer could not start.
+    failure_here: Option<SharedString>,
+    looks_here: Option<Task<()>>,
     /// Somebody wants to use a link although there are hubs to pick from.
     has_link: bool,
 }
@@ -120,6 +123,8 @@ impl Welcome {
             keep_trying: None,
             nearby: Vec::new(),
             looks_around: None,
+            failure_here: None,
+            looks_here: None,
             has_link: false,
         }
     }
@@ -250,6 +255,8 @@ impl Welcome {
         self.trouble = None;
         self.keep_trying = None;
         self.looks_around = matches!(self.step, Step::Find).then(|| self.look_around(cx));
+        // A test goes to a hub of its own and has nothing to do with the one that lives here.
+        self.looks_here = (self.has_no_hub() && test_account().is_none()).then(|| self.look_here(window, cx));
         self.busy = false;
         self.shows_help = false;
         self.has_link = false;
@@ -291,6 +298,43 @@ impl Welcome {
                 if shown.is_err() {
                     return;
                 }
+            }
+        })
+    }
+
+    fn has_no_hub(&self) -> bool {
+        matches!(self.step, Step::Find | Step::Unreachable(_))
+    }
+
+    /// Watches the hub on this very computer while the app has none to go to. It may only just be starting for the first
+    /// time, and when it cannot start, nobody else says so.
+    fn look_here(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let look = async { (new_here().await, hub_client::local_trouble()) };
+                let Ok(call) = this.update(cx, |_, cx| online(cx, look)) else { return };
+                let (new, failure) = call.await;
+                let failure = failure.map(SharedString::from);
+                let shown = this.update_in(cx, |this, window, cx| {
+                    if this.failure_here != failure {
+                        this.failure_here = failure;
+                        cx.notify();
+                    }
+                    let Some(new) = new else { return };
+                    // Going on replaces this very task, so that must not happen from inside it.
+                    cx.defer_in(window, |this, window, cx| {
+                        // Whoever is typing an address wants to go somewhere else.
+                        if this.has_no_hub() && !this.busy && this.form.is_empty(Ask::Place, cx) {
+                            // It is as if the app had found it right away.
+                            this.step = Step::Looking;
+                            this.begin(new, window, cx);
+                        }
+                    });
+                });
+                if shown.is_err() {
+                    return;
+                }
+                cx.background_executor().timer(Duration::from_secs(2)).await;
             }
         })
     }

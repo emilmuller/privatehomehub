@@ -29,12 +29,8 @@ pub enum Again {
 
 /// `last` is the hub that this computer used last.
 pub async fn find_out(last: Option<KnownHub>) -> Start {
-    if let Some(link) = hub_client::local_setup_link()
-        && let Ok(hub) = Hub::from_link(&link).await
-        && let Ok(details) = hub.inspect(&link).await
-        && details.purpose == LinkPurpose::Claim
-    {
-        return Start::SetUp(hub, link, details);
+    if let Some(new) = new_here().await {
+        return new;
     }
     if let Some(last) = last {
         return try_again(Again::Hub(last)).await;
@@ -44,6 +40,14 @@ pub async fn find_out(last: Option<KnownHub>) -> Start {
         Ok(Ok(hub)) if hub.info().claimed => Start::SignIn(hub),
         _ => Start::Find,
     }
+}
+
+/// A new hub on this very computer that waits for its owner.
+pub async fn new_here() -> Option<Start> {
+    let link = hub_client::local_setup_link()?;
+    let hub = Hub::from_link(&link).await.ok()?;
+    let details = hub.inspect(&link).await.ok()?;
+    (details.purpose == LinkPurpose::Claim).then_some(Start::SetUp(hub, link, details))
 }
 
 pub async fn try_again(again: Again) -> Start {
