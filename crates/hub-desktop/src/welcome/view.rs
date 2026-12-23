@@ -138,7 +138,12 @@ impl Welcome {
     /// Everybody who uses this computer. One click, and a password for whoever wants to be asked for it.
     fn who_is_here(&self, cx: &mut Context<Self>) -> Div {
         let homes: HashSet<_> = self.people.iter().map(|known| known.person.hub.key).collect();
-        let portraits = self.people.iter().enumerate().map(|(index, known)| {
+        // Whoever was here last is the first one in the list, but a face that is in another place every time is one that
+        // people click by mistake.
+        let mut in_order: Vec<usize> = (0..self.people.len()).collect();
+        in_order.sort_by_cached_key(|index| self.people[*index].person.name.to_lowercase());
+        let portraits = in_order.into_iter().map(|index| {
+            let known = &self.people[index];
             let person = &known.person;
             let namesake = |other: &&Known| other.person.first_name() == person.first_name();
             let call = if self.people.iter().filter(namesake).count() > 1 { &person.name } else { person.first_name() };

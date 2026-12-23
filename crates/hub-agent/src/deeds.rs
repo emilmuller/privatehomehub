@@ -208,6 +208,43 @@ pub static DEEDS: &[Deed] = &[
         "Removes what was added because of a proposal.",
     ),
     deed("letters.share", "POST", "/papers/{id}/share", Final, "{ id }", "Shows a letter to everybody at home."),
+    // Photos and files, for which there are also tools that take many at once
+    deed("photos.order", "GET", "/photos/order/spaces", Looks, "", "Whether the hub keeps photos in order by itself."),
+    deed(
+        "photos.keep_order",
+        "PUT",
+        "/photos/order/spaces",
+        Shared,
+        "{ space: \"household\" | \"private\", on: boolean }",
+        "Turns on or off that the hub makes albums, finds the best of nearly equal photos, and sets screenshots and \
+         papers apart. What it did stays.",
+    ),
+    deed(
+        "photos.folder_apart",
+        "PATCH",
+        "/files/{id}",
+        Shared,
+        "{ id, keep_out_of_photos: boolean }",
+        "Keeps what is in a folder out of Photos, such as scans of letters, or shows it there again.",
+    ),
+    deed("photos.heart", "PUT", "/files/{id}/heart", Shared, "{ id }", "Take it back with photos.no_heart."),
+    deed("photos.no_heart", "DELETE", "/files/{id}/heart", Shared, "{ id }", "Takes the person's heart back."),
+    deed(
+        "photos.details",
+        "GET",
+        "/files/{id}/details",
+        Looks,
+        "{ id }",
+        "Hearts and comments on a photo, and what is known about it.",
+    ),
+    deed(
+        "photos.on_home",
+        "PUT",
+        "/photos/home",
+        Mine,
+        "{ shows: \"mix\" | { album: id } | { photo: id }, changes: \"every_time\" | \"hourly\" | \"daily\" }",
+        "Which photos the person sees at the top of Home. Usually mix and daily.",
+    ),
     // The home
     deed(
         "weather",

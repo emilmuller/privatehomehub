@@ -1,0 +1,662 @@
+//! Photos and files: finding them, putting them in order and taking that back. Nothing here is lost for good, because
+//! only people empty the trash.
+
+use std::collections::HashMap;
+
+use hub_files::{Only, Viewer};
+use hub_protocol::{
+    ChangeFile, DeedKind, Destination, File, FolderPlace, NewAlbum, NewFolder, NewTag, PhotoSort, Space,
+};
+use jiff::{ToSpan, civil::Date, tz::TimeZone};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use uuid::Uuid;
+
+use super::{
+    Failure, Job, Output, Place, Request, Work, first_words,
+    reading::{about, viewer},
+    sharing,
+};
+use crate::{account::WorksFor, clock};
+
+const USUALLY: usize = 40;
+const MOST: usize = 200;
+
+/// Where somebody means. Everything in a chat belongs to everybody at home.
+fn space(work: &Work, place: Place) -> Result<Space, Failure> {
+    match (place, &work.account.works_for) {
+        (Place::Home, _) => Ok(Space::Household),
+        (Place::Private, WorksFor::Person { .. }) => Ok(Space::Private),
+        (Place::Private, WorksFor::Chat(_)) => Err(Failure("A chat has no private files. Use home.".into())),
+    }
+}
+
+async fn zone(work: &Work) -> Result<TimeZone, Failure> {
+    Ok(clock::zone(&work.account.books.time_zone().await?))
+}
+
+fn is_private(files: &[File]) -> bool {
+    files.iter().any(|file| file.space == Space::Private)
+}
+
+fn lines(files: &[File], zone: &TimeZone) -> String {
+    files.iter().map(|file| format!("- {}\n", about(file, zone))).collect()
+}
+
+/// "1 photo" or "3 photos".
+fn many(count: usize, one: &str) -> String {
+    format!("{count} {one}{}", if count == 1 { "" } else { "s" })
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    /// Photos and videos.
+    Photos,
+    /// Everything else.
+    Documents,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct FindFilesInput {
+    /// What photos show, names of people, places, albums or files, or words written in them, such as: Anna with a dog in
+    /// Italy. Leave it out to get the newest ones that fit the rest.
+    #[serde(default)]
+    text: Option<String>,
+    /// The first day, such as 2026-07-01. Photos count from when they were taken.
+    #[serde(default)]
+    #[schemars(with = "Option<String>")]
+    from: Option<Date>,
+    /// The last day.
+    #[serde(default)]
+    #[schemars(with = "Option<String>")]
+    to: Option<Date>,
+    /// Ids of people who are all in the photo.
+    #[serde(default)]
+    people: Vec<Uuid>,
+    /// Only what is in this album.
+    #[serde(default)]
+    album: Option<Uuid>,
+    #[serde(default)]
+    kind: Option<Kind>,
+    #[serde(default)]
+    place: Option<Place>,
+    /// How many to show, up to 200. Usually 40.
+    #[serde(default)]
+    most: Option<usize>,
+}
+
+pub struct FindFiles;
+
+impl Job for FindFiles {
+    type Input = FindFilesInput;
+    const NAME: &'static str = "find_photos_and_files";
+    const ABOUT: &'static str = "Finds photos, videos and files of the home hub by what they show, who is in them, where \
+        and when they were taken, their album or their name. The best matches come first. Photos that look similar to the \
+        text come after those that really match, so the last ones may be wrong. For what is written in documents, \
+        find_text is better.";
+
+    fn title(input: &Self::Input) -> String {
+        match input.text.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+            Some(text) => format!("Looking for {}", first_words(text, 60)),
+            None => "Looking through photos and files".into(),
+        }
+    }
+
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        let viewer = viewer(work).await?;
+        let zone = zone(work).await?;
+        let start = |day: Date| zone.to_timestamp(day.at(0, 0, 0, 0));
+        let only = Only {
+            from: input.from.map(start).transpose()?,
+            until: input.to.map(|day| start(day.checked_add(1.day())?)).transpose()?,
+            album: input.album,
+            people: input.people,
+            // Without anything to go by, what is newest is what somebody means.
+            photos: input.kind.map(|kind| matches!(kind, Kind::Photos)),
+        };
+        let place = input.place.map(|place| space(work, place)).transpose()?;
+        let text = input.text.unwrap_or_default();
+        let files = &work.account.hub.files;
+        if text.trim().is_empty() && only.is_everything() {
+            let mut recent = files.recent(&viewer).await?;
+            recent.retain(|file| place.is_none_or(|place| file.space == place));
+            return Ok(Output {
+                text: format!("The newest:\n{}", lines(&recent, &zone)),
+                private: is_private(&recent),
+            });
+        }
+        let mut found = files.search_only(&viewer, place, &text, &only).await?;
+        let all = found.files.len();
+        found.files.truncate(input.most.unwrap_or(USUALLY).clamp(1, MOST));
+        let mut said = match all {
+            0 => "Nothing fits.\n".into(),
+            _ => lines(&found.files, &zone),
+        };
+        if all > found.files.len() {
+            let more = if all < MOST { all.to_string() } else { format!("at least {all}") };
+            said += &format!("[These are {} of {more}.]\n", found.files.len());
+        }
+        if found.unseen > 0 {
+            said += &format!("[The hub has not looked at {} yet.]\n", many(found.unseen as usize, "new photo"));
+        }
+        Ok(Output { text: said, private: is_private(&found.files) })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Part {
+    /// All albums.
+    Albums,
+    /// All folders.
+    Folders,
+    /// What is in one folder, or at the top without a folder.
+    Folder,
+    Trash,
+    /// What the hub did by itself to keep photos in order: albums it made, screenshots, papers and nearly equal photos
+    /// it put aside. Each can be undone.
+    Order,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct BrowseFilesInput {
+    show: Part,
+    /// The id of the folder to look into.
+    #[serde(default)]
+    folder: Option<Uuid>,
+    /// Which files to look at if no folder is given. Both if it is left out.
+    #[serde(default)]
+    place: Option<Place>,
+    /// Leave out so many, to see what comes after them.
+    #[serde(default)]
+    skip: u32,
+}
+
+pub struct BrowseFiles;
+
+impl Job for BrowseFiles {
+    type Input = BrowseFilesInput;
+    const NAME: &'static str = "browse_files";
+    const ABOUT: &'static str = "Shows how photos and files are arranged in the home hub, with the ids to change them: \
+        albums, folders, what is in a folder, the trash, and what the hub did by itself to keep photos in order.";
+
+    fn title(input: &Self::Input) -> String {
+        match input.show {
+            Part::Albums => "Looking at the albums",
+            Part::Folders | Part::Folder => "Looking at the files",
+            Part::Trash => "Looking into the trash",
+            Part::Order => "Looking at what was put in order",
+        }
+        .into()
+    }
+
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        let viewer = viewer(work).await?;
+        let zone = zone(work).await?;
+        let files = &work.account.hub.files;
+        let place = input.place.map(|place| space(work, place)).transpose()?;
+        let fits = |space: Space| place.is_none_or(|place| place == space);
+        let mut rows: Vec<(Space, String)> = Vec::new();
+        match input.show {
+            Part::Albums => {
+                let albums = files.albums(&viewer).await?.into_iter().map(|album| {
+                    let count = many(album.count as usize, "photo");
+                    (album.space, format!("“{}” ({count}, {}, id {})", album.name, whose(album.space), album.id))
+                });
+                rows.extend(albums);
+            }
+            Part::Folders => {
+                let folders = files.folders(&viewer).await?;
+                let mut paths: Vec<_> = folders.iter().map(|folder| (path(&folders, folder), folder)).collect();
+                paths.sort_by(|a, b| a.0.cmp(&b.0));
+                let line = |(path, folder): (String, &FolderPlace)| {
+                    (folder.space, format!("{path} ({}, id {})", whose(folder.space), folder.id))
+                };
+                rows.extend(paths.into_iter().map(line));
+            }
+            Part::Folder => {
+                let spaces = match input.folder {
+                    Some(folder) => vec![files.file(&viewer, folder).await?.space],
+                    // To a chat both are the same.
+                    None if matches!(work.account.works_for, WorksFor::Chat(_)) => vec![Space::Household],
+                    None => [Space::Household, Space::Private].into_iter().filter(|space| fits(*space)).collect(),
+                };
+                for space in spaces {
+                    let inside = files.list(&viewer, space, input.folder, input.skip.into()).await?;
+                    rows.extend(inside.iter().map(|file| (space, about(file, &zone))));
+                }
+            }
+            Part::Trash => {
+                rows.extend(files.trash(&viewer).await?.iter().map(|file| (file.space, about(file, &zone))));
+            }
+            Part::Order => {
+                for deed in files.deeds(&viewer).await? {
+                    let photos = many(deed.count as usize, "photo");
+                    let what = match (deed.what, &deed.name) {
+                        (DeedKind::Album, Some(name)) => format!("made the album “{name}” with {photos}"),
+                        (DeedKind::Album, None) => format!("made an album with {photos}"),
+                        (DeedKind::Screenshots, _) => format!("put {photos} with the screenshots"),
+                        (DeedKind::Papers, _) => format!("put {photos} with the papers"),
+                        (DeedKind::Alike, _) => format!("put {photos} behind nearly equal better ones"),
+                    };
+                    let day = zone.to_datetime(deed.at).date();
+                    let undone = if deed.undone { ", undone" } else { "" };
+                    let album = deed.album.map(|album| format!(", album {album}")).unwrap_or_default();
+                    let line = format!("{day}: {what} ({}{undone}{album}, id {})", whose(deed.space), deed.id);
+                    rows.push((deed.space, line));
+                }
+            }
+        }
+        rows.retain(|(space, _)| fits(*space) || input.folder.is_some());
+        if !matches!(input.show, Part::Folder) {
+            rows.drain(..rows.len().min(input.skip as usize));
+        }
+        if rows.is_empty() {
+            return Ok("There is nothing.".into());
+        }
+        let all = rows.len();
+        rows.truncate(MOST);
+        let mut text: String = rows.iter().map(|(_, line)| format!("- {line}\n")).collect();
+        if all > MOST {
+            text += &format!("[There are more. Go on with skip {}.]\n", input.skip as usize + MOST);
+        }
+        Ok(Output { text, private: rows.iter().any(|(space, _)| *space == Space::Private) })
+    }
+}
+
+fn whose(space: Space) -> &'static str {
+    if space == Space::Private { "private" } else { "home" }
+}
+
+/// Such as "House/Insurance".
+fn path(folders: &[FolderPlace], folder: &FolderPlace) -> String {
+    let by_id: HashMap<Uuid, &FolderPlace> = folders.iter().map(|folder| (folder.id, folder)).collect();
+    let above = |folder: &&FolderPlace| folder.parent.and_then(|id| by_id.get(&id).copied());
+    let mut names: Vec<&str> = std::iter::successors(Some(folder), above).map(|folder| &*folder.name).collect();
+    names.reverse();
+    names.join("/")
+}
+
+/// Asks before the family sees something private, and before a conversation that knows something private writes where
+/// the family reads.
+fn before_changing(work: &Work, touched: &[File], reaches_home: bool, what: String) -> Option<Request> {
+    let private: Vec<&File> = touched.iter().filter(|file| file.space == Space::Private).collect();
+    let names = |files: &[&File]| {
+        let names: Vec<&str> = files.iter().take(20).map(|file| &*file.name).collect();
+        let more = if files.len() > 20 { format!("\nand {} more", files.len() - 20) } else { String::new() };
+        names.join("\n") + &more
+    };
+    if reaches_home && !private.is_empty() {
+        return Some(Request {
+            key: "files:share".into(),
+            question: format!("Let everybody at home see {} of yours?", many(private.len(), "file")),
+            details: names(&private),
+            can_always: false,
+        });
+    }
+    let at_home = reaches_home || touched.iter().any(|file| file.space == Space::Household);
+    if !at_home {
+        return None;
+    }
+    let all: Vec<&File> = touched.iter().collect();
+    sharing(work, "Change photos or files that everybody at home sees?", format!("{what}\n{}", names(&all)))
+}
+
+/// Those that exist. The others are told about when the job runs.
+async fn those(work: &Work, viewer: &Viewer, ids: &[Uuid]) -> Vec<File> {
+    let mut files = Vec::new();
+    for id in ids {
+        files.extend(work.account.hub.files.file(viewer, *id).await);
+    }
+    files
+}
+
+/// Does the same with each of them, and says for which it did not work.
+async fn each<T, F: Future<Output = hub_files::Result<T>>>(
+    ids: &[Uuid],
+    change: impl Fn(Uuid) -> F,
+) -> Result<(Vec<T>, String), Failure> {
+    if ids.is_empty() {
+        return Err(Failure("Say which ones, by their ids".into()));
+    }
+    let (mut done, mut failed) = (Vec::new(), String::new());
+    for id in ids {
+        match change(*id).await {
+            Ok(changed) => done.push(changed),
+            Err(error) => failed += &format!("\nNot {id}: {error}"),
+        }
+    }
+    if done.is_empty() { Err(Failure(failed.trim_start().into())) } else { Ok((done, failed)) }
+}
+
+fn needed<T>(value: Option<T>, name: &str) -> Result<T, Failure> {
+    value.ok_or_else(|| Failure(format!("This needs {name}")))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum FileChange {
+    /// Gives one file or folder a new name.
+    Rename,
+    /// Into another folder, or between home and private.
+    Move,
+    /// Puts a copy there.
+    Copy,
+    Trash,
+    /// Out of the trash.
+    BringBack,
+    /// Makes a new folder with a name.
+    CreateFolder,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ChangeFilesInput {
+    /// What to do.
+    change: FileChange,
+    /// Ids of files, photos or folders. Give all at once if the same happens to them.
+    #[serde(default)]
+    ids: Vec<Uuid>,
+    /// The new name. A file keeps its ending, such as .pdf.
+    #[serde(default)]
+    name: Option<String>,
+    /// The id of the folder to move or copy into, or to create the new one in.
+    #[serde(default)]
+    folder: Option<Uuid>,
+    /// Instead of a folder: the top of the files of the home or of the private ones.
+    #[serde(default)]
+    place: Option<Place>,
+}
+
+impl ChangeFilesInput {
+    async fn destination(&self, work: &Work, viewer: &Viewer) -> Result<Destination, Failure> {
+        Ok(match self.folder {
+            Some(folder) => {
+                let space = work.account.hub.files.file(viewer, folder).await?.space;
+                Destination { space, parent: Some(folder) }
+            }
+            None => Destination { space: space(work, needed(self.place, "a folder or a place")?)?, parent: None },
+        })
+    }
+
+    fn has_destination(&self) -> bool {
+        matches!(self.change, FileChange::Move | FileChange::Copy | FileChange::CreateFolder)
+    }
+}
+
+pub struct ChangeFiles;
+
+impl Job for ChangeFiles {
+    type Input = ChangeFilesInput;
+    const NAME: &'static str = "change_files";
+    const CHANGES: bool = true;
+    const ABOUT: &'static str = "Renames, moves, copies and trashes photos, files and folders of the home hub, brings \
+        them back from the trash, and creates folders. Moving to home shares something with everybody at home, moving to \
+        private takes it away from the others. Only people can delete for good. If somebody asked for it, do it and \
+        say how to take it back. If you think of it yourself and it is about many files, ask first.";
+
+    fn title(input: &Self::Input) -> String {
+        let files = many(input.ids.len(), "file");
+        match input.change {
+            FileChange::Rename => "Renaming a file".into(),
+            FileChange::Move => format!("Moving {files}"),
+            FileChange::Copy => format!("Copying {files}"),
+            FileChange::Trash => format!("Moving {files} to the trash"),
+            FileChange::BringBack => format!("Bringing back {files}"),
+            FileChange::CreateFolder => {
+                format!("Creating the folder {}", first_words(input.name.as_deref().unwrap_or_default(), 60))
+            }
+        }
+    }
+
+    async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        let viewer = viewer(work).await?;
+        let touched = those(work, &viewer, &input.ids).await;
+        let reaches_home = input.has_destination() && input.destination(work, &viewer).await?.space == Space::Household;
+        let mut what = Self::title(input);
+        if let Some(name) = &input.name {
+            what += &format!(": {name}");
+        }
+        Ok(before_changing(work, &touched, reaches_home, what))
+    }
+
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        let viewer = &viewer(work).await?;
+        let zone = zone(work).await?;
+        let files = &work.account.hub.files;
+        let ids = &input.ids;
+        let (changed, failed, hint) = match input.change {
+            FileChange::Rename => {
+                let [id] = ids[..] else { return Err(Failure("Rename one at a time".into())) };
+                let before = files.file(viewer, id).await?.name;
+                let change = ChangeFile { name: Some(needed(input.name, "a name")?), ..Default::default() };
+                let file = files.change(viewer, id, change).await?;
+                (vec![file], String::new(), format!("It was called “{before}”."))
+            }
+            FileChange::Move => {
+                let to = input.destination(work, viewer).await?;
+                // Where each was, so that it can go back there.
+                let mut before = String::new();
+                for file in those(work, viewer, ids).await {
+                    let folder = file.parent.map_or("at the top".into(), |folder| format!("in folder {folder}"));
+                    before += &format!("\n{} was {folder} of {}", file.id, whose(file.space));
+                }
+                let change = || ChangeFile { move_to: Some(to), whole: true, ..Default::default() };
+                let (moved, failed) = each(ids, |id| files.change(viewer, id, change())).await?;
+                (moved, failed, format!("To take it back, move them to where they were:{before}"))
+            }
+            FileChange::Copy => {
+                let to = input.destination(work, viewer).await?;
+                let (copies, failed) = each(ids, |id| files.copy_beside(viewer, id, to)).await?;
+                (copies, failed, "These are the copies.".into())
+            }
+            FileChange::Trash => {
+                let gone = |id| async move {
+                    files.move_to_trash(viewer, id, None, true).await?;
+                    files.file(viewer, id).await
+                };
+                let (gone, failed) = each(ids, gone).await?;
+                (gone, failed, "They are in the trash. bring_back takes them out again.".into())
+            }
+            FileChange::BringBack => {
+                let (back, failed) = each(ids, |id| files.bring_back(viewer, id)).await?;
+                (back, failed, "They are back.".into())
+            }
+            FileChange::CreateFolder => {
+                let Destination { space, parent } = input.destination(work, viewer).await?;
+                let name = needed(input.name, "a name")?;
+                let folder = files.create_folder(viewer, NewFolder { space, parent, name, keep_out_of_photos: false });
+                (vec![folder.await?], String::new(), "The folder is empty.".into())
+            }
+        };
+        let text = format!("Done with {}:\n{}{hint}{failed}", changed.len(), lines(&changed, &zone));
+        Ok(Output { text, private: is_private(&changed) })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Arrangement {
+    /// A new album with a name in a place, with these photos if there are any.
+    CreateAlbum,
+    AddToAlbum,
+    /// The photos themselves stay.
+    RemoveFromAlbum,
+    RenameAlbum,
+    /// The photos themselves stay.
+    DeleteAlbum,
+    /// Says that a person is in the photos.
+    TagPerson,
+    /// Says that a person is not in the photos.
+    UntagPerson,
+    /// They are screenshots. Those are kept apart from the photos.
+    IsScreenshot,
+    /// They are pictures of papers, such as receipts. Those are kept apart from the photos.
+    IsPaper,
+    /// They are real photos, neither screenshots nor papers.
+    IsPhoto,
+    /// Shows this one of nearly equal photos, in front of the others.
+    IsBest,
+    /// Shows it on its own again, apart from nearly equal ones.
+    ShowAlone,
+    /// Takes back something the hub did by itself, see browse_files.
+    Undo,
+    /// Does it again after it was taken back.
+    Redo,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ArrangePhotosInput {
+    /// What to do.
+    change: Arrangement,
+    /// Ids of photos or videos. Give all at once if the same happens to them.
+    #[serde(default)]
+    photos: Vec<Uuid>,
+    /// The id of the album.
+    #[serde(default)]
+    album: Option<Uuid>,
+    /// The name of the album.
+    #[serde(default)]
+    name: Option<String>,
+    /// Where a new album belongs. An album of the home only holds photos of the home.
+    #[serde(default)]
+    place: Option<Place>,
+    /// The id of the person.
+    #[serde(default)]
+    person: Option<Uuid>,
+    /// The id of what the hub did.
+    #[serde(default)]
+    done: Option<Uuid>,
+}
+
+pub struct ArrangePhotos;
+
+impl Job for ArrangePhotos {
+    type Input = ArrangePhotosInput;
+    const NAME: &'static str = "arrange_photos";
+    const CHANGES: bool = true;
+    const ABOUT: &'static str = "Puts photos in order: makes and changes albums, says who is in photos, sorts \
+        screenshots and pictures of papers out, chooses the best of nearly equal photos, and takes back what the hub \
+        did by itself. The hub learns from it. Look at the photos you found with find_photos_and_files before you put \
+        them into an album, and leave out what does not belong there. Nothing is deleted, so do it and say \
+        what you did instead of asking first. Only tag people if somebody told you who it is.";
+
+    fn title(input: &Self::Input) -> String {
+        let photos = many(input.photos.len(), "photo");
+        let name = first_words(input.name.as_deref().unwrap_or("an album"), 60);
+        match input.change {
+            Arrangement::CreateAlbum => format!("Making the album {name}"),
+            Arrangement::AddToAlbum => format!("Adding {photos} to an album"),
+            Arrangement::RemoveFromAlbum => format!("Taking {photos} out of an album"),
+            Arrangement::RenameAlbum => format!("Renaming an album to {name}"),
+            Arrangement::DeleteAlbum => "Removing an album, but not its photos".into(),
+            Arrangement::TagPerson | Arrangement::UntagPerson => format!("Saying who is in {photos}"),
+            Arrangement::Undo | Arrangement::Redo => "Changing what was put in order".into(),
+            _ => format!("Putting {photos} in order"),
+        }
+    }
+
+    async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        let viewer = viewer(work).await?;
+        let files = &work.account.hub.files;
+        // Nothing private gets into an album of the home, so nothing is shared here but names.
+        let touched = those(work, &viewer, &input.photos).await;
+        let mut at_home = touched.iter().any(|file| file.space == Space::Household);
+        at_home |= input.change == Arrangement::CreateAlbum && input.place == Some(Place::Home);
+        if let Some(album) = input.album {
+            let albums = files.albums(&viewer).await?;
+            at_home |= albums.iter().any(|other| other.id == album && other.space == Space::Household);
+        }
+        if let Some(done) = input.done {
+            let deeds = files.deeds(&viewer).await?;
+            at_home |= deeds.iter().any(|deed| deed.id == done && deed.space == Space::Household);
+        }
+        Ok(before_changing(work, &[], at_home, Self::title(input)))
+    }
+
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        let viewer = &viewer(work).await?;
+        let files = &work.account.hub.files;
+        let photos = &input.photos;
+        let done =
+            |count: usize, failed: String, hint: &str| format!("Done with {}. {hint}{failed}", many(count, "photo"));
+        let text = match input.change {
+            Arrangement::CreateAlbum => {
+                let space = space(work, needed(input.place, "a place")?)?;
+                let name = needed(input.name, "a name")?;
+                let album = files.create_album(viewer, NewAlbum { space, name }).await?;
+                let made = format!("Made the album “{}” in {}, id {}.", album.name, whose(space), album.id);
+                if photos.is_empty() {
+                    return Ok(Output { text: made, private: space == Space::Private });
+                }
+                match each(photos, |id| files.add_to_album(viewer, album.id, id)).await {
+                    Ok((added, failed)) => format!("{made} It has {}.{failed}", many(added.len(), "photo")),
+                    Err(Failure(failed)) => format!("{made} It is empty, because no photo could be added.\n{failed}"),
+                }
+            }
+            Arrangement::AddToAlbum => {
+                let album = needed(input.album, "an album")?;
+                let (added, failed) = each(photos, |id| files.add_to_album(viewer, album, id)).await?;
+                done(added.len(), failed, "remove_from_album takes them out again.")
+            }
+            Arrangement::RemoveFromAlbum => {
+                let album = needed(input.album, "an album")?;
+                let (gone, failed) = each(photos, |id| files.remove_from_album(viewer, album, id)).await?;
+                done(gone.len(), failed, "add_to_album puts them in again.")
+            }
+            Arrangement::RenameAlbum => {
+                let album = needed(input.album, "an album")?;
+                let before = files.albums(viewer).await?.into_iter().find(|other| other.id == album);
+                files.rename_album(viewer, album, &needed(input.name, "a name")?).await?;
+                format!("Done. It was called “{}”.", before.map(|album| album.name).unwrap_or_default())
+            }
+            Arrangement::DeleteAlbum => {
+                let album = needed(input.album, "an album")?;
+                files.delete_album(viewer, album).await?;
+                "The album is gone. All of its photos are still there.".into()
+            }
+            Arrangement::TagPerson => {
+                let person = needed(input.person, "a person")?;
+                let tag = || NewTag { person, home: None, name: String::new(), face: None };
+                let (tags, failed) = each(photos, |id| files.add_tag(viewer, id, tag())).await?;
+                done(tags.len(), failed, "untag_person takes it back.")
+            }
+            Arrangement::UntagPerson => {
+                let person = needed(input.person, "a person")?;
+                let untag = |id| async move {
+                    for tag in files.tags(viewer, id).await? {
+                        if tag.tag.person == person && tag.tag.home.is_none() {
+                            files.remove_tag(viewer, id, tag.id).await?;
+                        }
+                    }
+                    Ok(())
+                };
+                let (tags, failed) = each(photos, untag).await?;
+                done(tags.len(), failed, "tag_person takes it back.")
+            }
+            Arrangement::IsScreenshot | Arrangement::IsPaper | Arrangement::IsPhoto => {
+                let sort = match input.change {
+                    Arrangement::IsScreenshot => Some(PhotoSort::Screenshot),
+                    Arrangement::IsPaper => Some(PhotoSort::Paper),
+                    _ => None,
+                };
+                let (sorted, failed) = each(photos, |id| files.sort_by_hand(viewer, id, sort)).await?;
+                done(sorted.len(), failed, "The hub will treat photos that look like them the same way.")
+            }
+            Arrangement::IsBest => {
+                let (best, failed) = each(photos, |id| files.choose_best(viewer, id)).await?;
+                done(best.len(), failed, "The others are behind it.")
+            }
+            Arrangement::ShowAlone => {
+                let (alone, failed) = each(photos, |id| files.stand_alone(viewer, id)).await?;
+                done(alone.len(), failed, "They are shown on their own.")
+            }
+            Arrangement::Undo | Arrangement::Redo => {
+                let undo = input.change == Arrangement::Undo;
+                files.undo_deed(viewer, needed(input.done, "the id of what the hub did, as done")?, undo).await?;
+                if undo { "It is taken back. redo does it again.".into() } else { "It is done again.".into() }
+            }
+        };
+        Ok(text.into())
+    }
+}

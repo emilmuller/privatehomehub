@@ -26,6 +26,7 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
                     .text("Photos, videos, calendar files and exported chats can. Did you choose the right files?"),
             )
             .children(unreadable(&things.unreadable))
+            .children(left_out(&things.left_out))
             .child(
                 div().flex().child(
                     Button::new("back", "Choose something else")
@@ -72,6 +73,7 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
         .children(missing(&found.missing_parts))
         .child(div().child(Card::new().flush().children(rows)).rise("found", 0))
         .children(unreadable(&things.unreadable))
+        .children(left_out(&things.left_out))
         .child(
             div()
                 .flex()
@@ -221,6 +223,19 @@ fn missing(parts: &[u32]) -> Option<AnyElement> {
 fn unreadable(files: &[Unreadable]) -> Option<AnyElement> {
     let failed: Vec<_> = files.iter().map(|file| (file.name.clone(), file.why.clone())).collect();
     trouble("cannot be read", &failed)
+}
+
+/// Nobody should have to wonder where something went.
+fn left_out(names: &[String]) -> Option<AnyElement> {
+    let such_as = match names {
+        [] => return None,
+        [one] => format!("It is {one}."),
+        [one, other] => format!("They are {one} and {other}."),
+        [one, other, ..] => format!("Such as {one} and {other}."),
+    };
+    let title = format!("{} cannot come along here", words::many(names.len(), "file", "files"));
+    let text = format!("{such_as} Only photos, videos, calendars and chats can. Anything else has its place in Files.");
+    Some(Notice::new(Tone::Info, title).text(text).into_any_element())
 }
 
 /// Names what did not work, or the first of many.

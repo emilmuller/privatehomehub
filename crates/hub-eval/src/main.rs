@@ -9,6 +9,7 @@ mod model;
 mod tasks;
 mod acts;
 mod chats;
+mod library;
 mod papers;
 mod topics;
 mod world;
@@ -102,6 +103,7 @@ async fn main() -> anyhow::Result<()> {
         .chain(chats::ALL.iter().map(|task| (Place::Chat, task)))
         .chain(acts::ALL.iter().map(|task| (Place::Acts, task)))
         .chain(papers::ALL.iter().map(|task| (Place::Papers, task)))
+        .chain(library::ALL.iter().map(|task| (Place::Library, task)))
         .chain(topics::ALL.iter().map(|task| (Place::Topics, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {
             [] => args.set.has(*place, task),

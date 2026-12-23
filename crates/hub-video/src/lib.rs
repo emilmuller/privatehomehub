@@ -79,6 +79,16 @@ pub struct Image {
     pub data: Vec<u8>,
 }
 
+impl Image {
+    /// As in a mirror, which is how people know themselves.
+    pub fn mirrored(mut self) -> Self {
+        for row in self.data.chunks_exact_mut(self.width as usize * 4) {
+            row.as_chunks_mut::<4>().0.reverse();
+        }
+        self
+    }
+}
+
 /// A compressed picture.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Compressed {

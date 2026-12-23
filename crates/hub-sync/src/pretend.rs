@@ -466,6 +466,7 @@ fn as_file(item: &TreeItem) -> File {
         seconds: None,
         taken_at: item.taken_at,
         place: None,
+        location: String::new(),
         has_preview: false,
         glimpse: None,
         inside: None,

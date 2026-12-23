@@ -8,8 +8,10 @@ use std::{
 };
 
 use futures::TryStreamExt;
-use hub_protocol::{Found, Space};
+use hub_protocol::{File, Found, Space};
 use hub_vision::{Faces, Kind, Vector, Vision};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx;
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
@@ -21,6 +23,19 @@ use crate::{
 };
 
 const MOST: usize = 200;
+/// Only files that are like this.
+#[derive(Debug, Clone, Default)]
+pub struct Only {
+    /// Taken on or after this moment, and before the other one.
+    pub from: Option<Timestamp>,
+    pub until: Option<Timestamp>,
+    pub album: Option<Uuid>,
+    /// All of them are in it.
+    pub people: Vec<Uuid>,
+    /// Photos and videos, or everything else. Both if it is not set.
+    pub photos: Option<bool>,
+}
+
 /// Of so many that fit in the same way, the newest ones, the best are chosen.
 const SORTED: i64 = 5000;
 
@@ -67,6 +82,13 @@ impl Eyes {
             vision.release(Duration::from_secs(5 * 60));
         }
         self.meanings.rest();
+    }
+}
+
+impl Only {
+    pub fn is_everything(&self) -> bool {
+        let Self { from, until, album, people, photos } = self;
+        from.is_none() && until.is_none() && album.is_none() && people.is_empty() && photos.is_none()
     }
 }
 
@@ -140,13 +162,22 @@ impl Files {
     /// The best matches first: everything whose name, folder, albums, people and text contain all words, then pictures that
     /// show what the text describes. If it names people, such as in "Anna on the beach", all of them must be tagged.
     pub async fn search(&self, viewer: &Viewer, space: Option<Space>, text: &str) -> Result<Found> {
+        self.search_only(viewer, space, text, &Only::default()).await
+    }
+
+    /// The same among fewer files. Without a text, the newest come first.
+    pub async fn search_only(&self, viewer: &Viewer, space: Option<Space>, text: &str, only: &Only) -> Result<Found> {
         let audiences = match space {
             Some(space) => vec![viewer.audience(space)],
             None => viewer.audiences().to_vec(),
         };
         let words = words(text);
         if words.is_empty() {
-            return Ok(Found { files: Vec::new(), unseen: 0 });
+            let newest = match only.is_everything() {
+                true => Vec::new(),
+                false => self.those_like(&audiences, None, only, MOST as i64).await?,
+            };
+            return Ok(Found { files: self.found(viewer, &audiences, newest).await?, unseen: 0 });
         }
         // Only the names this person can see anyway.
         let names: Vec<(Uuid, String)> = sqlx::query_as(
@@ -157,11 +188,13 @@ impl Files {
         .fetch_all(&self.0.pool)
         .await?;
         let (people, rest) = people(&words, &names);
+        let (places, rest) = self.places_in(&audiences, &rest).await?;
 
         let meaning = async {
             Ok::<_, FilesError>(match self.0.eyes.vision.get() {
                 Some(vision) if !rest.is_empty() => {
-                    let text = if people.is_empty() { text.trim().to_owned() } else { rest.join(" ") };
+                    let text =
+                        if people.is_empty() && places.is_empty() { text.trim().to_owned() } else { rest.join(" ") };
                     Some(vision.text(&text).await?)
                 }
                 _ => None,
@@ -212,16 +245,17 @@ impl Files {
         let mut known: HashSet<Uuid> = found.iter().map(|(id, ..)| *id).collect();
 
         // Without people, what a picture shows is the only reason left, so it has to be a good one.
-        let least = if people.is_empty() { self.0.eyes.kind.relevant } else { f32::MIN };
+        let is_plain = people.is_empty() && places.is_empty();
+        let least = if is_plain { self.0.eyes.kind.relevant } else { f32::MIN };
         let similar: HashMap<[u8; 32], f32> = match &meaning {
             Some(meaning) => self.similar(&audiences, meaning, least).await?,
             None => HashMap::new(),
         };
-        let more: Vec<(Uuid, Option<Vec<u8>>, bool)> = if people.is_empty() {
+        let more: Vec<(Uuid, Option<Vec<u8>>, bool)> = if is_plain {
             let mut closest: Vec<_> = similar.iter().collect();
             closest.sort_unstable_by(|a, b| b.1.total_cmp(a.1));
             // Some may be in the trash.
-            closest.truncate(MOST * 5);
+            closest.truncate(if only.is_everything() { MOST * 5 } else { SORTED as usize });
             sqlx::query_as(
                 "select id, blob, false from items
                  where blob = any($2) and audience = any($1) and trashed_at is null and kind <> 'part'
@@ -236,20 +270,30 @@ impl Files {
                 people.iter().enumerate().flat_map(|(n, same)| same.iter().map(move |id| (*id, n as i32))).unzip();
             sqlx::query_as(
                 "select i.id, i.blob, false
-                 from (select t.item from tags t join unnest($2::uuid[], $3::integer[]) g (person, n) on g.person = t.person
-                       group by t.item having count(distinct g.n) = $4) on_them
-                 join items i on i.id = on_them.item
-                 where i.audience = any($1) and i.trashed_at is null order by i.taken_at desc limit $5",
+                 from items i
+                 where i.audience = any($1) and i.trashed_at is null and i.kind <> 'part'
+                   and ($4 = 0 or i.id in (
+                       select t.item from tags t join unnest($2::uuid[], $3::integer[]) g (person, n) on g.person = t.person
+                       group by t.item having count(distinct g.n) = $4))
+                   and ($6::text[] = '{}' or i.location = any($6))
+                 order by i.taken_at desc limit $5",
             )
             .bind(&audiences)
             .bind(persons)
             .bind(groups)
             .bind(people.len() as i64)
             .bind(SORTED)
+            .bind(places)
             .fetch_all(&self.0.pool)
             .await?
         };
         found.extend(more.into_iter().filter(|(id, ..)| known.insert(*id)));
+        if !only.is_everything() {
+            let ids = found.iter().map(|(id, ..)| *id).collect();
+            let fits = self.those_like(&audiences, Some(ids), only, i64::MAX).await?;
+            let fits: HashSet<Uuid> = fits.into_iter().collect();
+            found.retain(|(id, ..)| fits.contains(id));
+        }
         let mut found: Vec<(Uuid, bool, f32)> = found
             .into_iter()
             .map(|(id, blob, named)| {
@@ -262,15 +306,7 @@ impl Files {
         found.truncate(MOST);
 
         let ids: Vec<Uuid> = found.into_iter().map(|(id, ..)| id).collect();
-        let files: Vec<Item> = sqlx::query_as(items!(
-            "where i.id = any($1) and i.audience = any($2) and i.trashed_at is null
-               and i.id not in (select id from motions)
-               and (i.stack is null or i.stack = i.id or i.stack <> all($1)) order by array_position($1, i.id)"
-        ))
-        .bind(ids)
-        .bind(&audiences)
-        .fetch_all(&self.0.pool)
-        .await?;
+        let files = self.found(viewer, &audiences, ids).await?;
         let unseen: i64 = match self.0.eyes.folder {
             Some(_) if self.0.eyes.looking.load(Ordering::Relaxed) => {
                 sqlx::query_scalar(
@@ -285,7 +321,45 @@ impl Files {
             }
             _ => 0,
         };
-        Ok(Found { files: files.into_iter().map(|item| item.show(viewer)).collect(), unseen: unseen as u64 })
+        Ok(Found { files, unseen: unseen as u64 })
+    }
+
+    /// Those of some items, or of all, that are like this. The newest first.
+    async fn those_like(&self, audiences: &[Uuid], of: Option<Vec<Uuid>>, only: &Only, most: i64) -> Result<Vec<Uuid>> {
+        let ids = sqlx::query_scalar(
+            "select i.id from items i
+             where i.audience = any($1) and i.trashed_at is null and i.kind <> 'part'
+               and ($2::uuid[] is null or i.id = any($2))
+               and ($3::timestamptz is null or i.taken_at >= $3) and ($4::timestamptz is null or i.taken_at < $4)
+               and ($5::uuid is null or i.id in (select item from album_items where album = $5))
+               and ($6::uuid[] = '{}' or i.id in (
+                   select item from tags where person = any($6) group by item having count(distinct person) = cardinality($6)))
+               and ($7::boolean is null or (i.kind in ('photo', 'video')) = $7)
+             order by i.taken_at desc, i.id desc limit $8",
+        )
+        .bind(audiences)
+        .bind(of)
+        .bind(only.from.map(|at| at.to_sqlx()))
+        .bind(only.until.map(|at| at.to_sqlx()))
+        .bind(only.album)
+        .bind(&only.people)
+        .bind(only.photos)
+        .bind(most);
+        Ok(ids.fetch_all(&self.0.pool).await?)
+    }
+
+    /// These items in this order, without photos that are nearly equal to a better one of them.
+    async fn found(&self, viewer: &Viewer, audiences: &[Uuid], ids: Vec<Uuid>) -> Result<Vec<File>> {
+        let files: Vec<Item> = sqlx::query_as(items!(
+            "where i.id = any($1) and i.audience = any($2) and i.trashed_at is null
+               and i.id not in (select id from motions)
+               and (i.stack is null or i.stack = i.id or i.stack <> all($1)) order by array_position($1, i.id)"
+        ))
+        .bind(ids)
+        .bind(audiences)
+        .fetch_all(&self.0.pool)
+        .await?;
+        Ok(files.into_iter().map(|item| item.show(viewer)).collect())
     }
 }
 

@@ -14,6 +14,7 @@ futures.workspace = true
 hayro.workspace = true
 hub-ai.workspace = true
 hub-calendar.workspace = true
+hub-dates.workspace = true
 hub-emoji.workspace = true
 hub-files.workspace = true
 hub-home.workspace = true
