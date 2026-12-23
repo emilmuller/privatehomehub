@@ -2,7 +2,7 @@
 
 use std::{
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
         mpsc,
     },
@@ -96,6 +96,8 @@ struct Wishes {
     /// How high the large one is drawn at most. Zero if nobody knows.
     height: AtomicU32,
     stop: AtomicBool,
+    /// What everybody can open. Empty until somebody is there, and as long the camera is only a mirror.
+    theirs: Mutex<Vec<Coding>>,
 }
 
 impl Wishes {
@@ -116,7 +118,6 @@ impl Sending {
         kind: Kind,
         source: Source,
         joined: Instant,
-        theirs: &[Coding],
         inputs: &mpsc::Sender<Input>,
         views: &Views,
     ) -> Self {
@@ -125,7 +126,6 @@ impl Sending {
             call,
             kind,
             joined,
-            theirs: theirs.to_vec(),
             wishes: wishes.clone(),
             inputs: inputs.clone(),
             views: views.clone(),
@@ -147,6 +147,14 @@ impl Sending {
             }
         });
         Self { wishes }
+    }
+
+    /// Says what the others can open. Nothing leaves this device before.
+    pub fn show_to(&self, theirs: &[Coding]) {
+        let mut now = self.wishes.theirs.lock().unwrap_or_else(PoisonError::into_inner);
+        if *now != theirs {
+            *now = theirs.to_vec();
+        }
     }
 
     /// `height` is how high others draw it, if that is known.
@@ -219,7 +227,6 @@ struct Film {
     call: Uuid,
     kind: Kind,
     joined: Instant,
-    theirs: Vec<Coding>,
     wishes: Arc<Wishes>,
     inputs: mpsc::Sender<Input>,
     views: Views,
@@ -266,10 +273,9 @@ impl Film {
 
     fn run(&mut self, source: &Source) -> Result<(), VideoError> {
         let Abilities { gpu, compresses, .. } = abilities().ok_or(VideoError::None)?;
-        let coding = Coding::best(compresses, &self.theirs);
         let mut filming = Filming::start(gpu, source)?;
         let most = filming.most();
-        _ = self.inputs.send(Input::Wants(self.call, self.kind, most.enough(coding)));
+        let mut chosen = None;
         // The last picture of a screen, which may have to be sent again although nothing on it moves.
         let mut still: Option<Texture> = None;
         while !self.wishes.stop.load(Relaxed) {
@@ -280,7 +286,7 @@ impl Film {
             {
                 let (width, height) = self.views.fitting(Place::Mine, picture.width, picture.height);
                 let mine = gpu.show(picture, width, height)?;
-                self.views.show(Place::Mine, Some(mine));
+                self.views.show(Place::Mine, Some(mine.mirrored()));
             }
             let is_screen = self.kind == Kind::Screen;
             let wants_again = is_screen && self.wishes.large.whole.load(Relaxed);
@@ -289,6 +295,21 @@ impl Film {
                 // A copy, because the screen needs its own back.
                 still = Some(gpu.copy(&picture)?);
             }
+            let coding = {
+                let theirs = self.wishes.theirs.lock().unwrap_or_else(PoisonError::into_inner);
+                (!theirs.is_empty()).then(|| Coding::best(compresses, &theirs))
+            };
+            if coding != chosen {
+                chosen = coding;
+                for making in [&mut self.large, &mut self.small] {
+                    making.compressor = None;
+                    self.wishes.of(making.kind).whole.store(true, Relaxed);
+                }
+                if let Some(coding) = coding {
+                    _ = self.inputs.send(Input::Wants(self.call, self.kind, most.enough(coding)));
+                }
+            }
+            let Some(coding) = coding else { continue };
             for making in [&mut self.large, &mut self.small] {
                 let kind = making.kind;
                 making.send(gpu, coding, &picture, at, most.pace, &self.wishes, |picture| {

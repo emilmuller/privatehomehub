@@ -252,6 +252,8 @@ impl Rings {
     /// The hub let this device into the call of a group. `really` is the number of that call, which is another one than
     /// asked for if there was one already.
     pub fn joined(&mut self, now: Instant, id: Uuid, really: Uuid, is_first: bool) -> Vec<Act> {
+        // It rang here before, or this person was in it already.
+        self.over.remove(&really);
         if really != id {
             self.calls.retain(|call| call.id != really);
         }
@@ -268,6 +270,13 @@ impl Rings {
         }
         acts.push(Act::Introduce { call: really, answers: false });
         acts
+    }
+
+    /// The hub says that a device is not in the call of a group any more, although it said nothing.
+    pub fn gone(&mut self, id: Uuid, part: Part) {
+        if let Some(call) = self.calls.iter_mut().find(|call| call.id == id && call.group) {
+            call.others.retain(|other| other.part != Some(part));
+        }
     }
 
     fn begin(&mut self, now: Instant, id: Uuid, chat: Uuid, video: bool, group: bool) -> Vec<Act> {
@@ -585,6 +594,32 @@ mod tests {
         let happened = spread(&mut devices, 3, acts);
         assert!(happened.iter().any(|(n, act)| *n == 1 && matches!(act, Act::End { .. })));
         assert!(devices.iter().all(|device| device.rings.calls().is_empty()));
+    }
+
+    #[test]
+    fn whoever_hung_up_comes_back_and_whoever_vanished_is_gone() {
+        let (chat, now, id) = (Uuid::new_v4(), Instant::now(), Uuid::new_v4());
+        let mut devices: Vec<Device> = (0..3).map(|_| device(chat, Uuid::new_v4())).collect();
+        devices[0].rings.call_group(now, id, chat, false);
+        enter(&mut devices, 0, id, id, true);
+        devices[1].rings.answer_group(now, id);
+        enter(&mut devices, 1, id, id, false);
+        let known = |device: &Device| {
+            let call = device.rings.active().unwrap();
+            call.others.iter().filter(|other| other.part.is_some()).count()
+        };
+        // One did not want to, and one leaves. Both come back with the button in the chat.
+        for (who, others) in [(2, 2), (1, 2)] {
+            let acts = devices[who].rings.hang_up(now, id);
+            spread(&mut devices, who, acts);
+            assert!(devices[who].rings.calls().is_empty());
+            let mine = Uuid::new_v4();
+            devices[who].rings.call_group(now, mine, chat, false);
+            enter(&mut devices, who, mine, id, false);
+            assert_eq!(devices.iter().map(known).collect::<Vec<_>>(), [others; 3], "{who}");
+        }
+        devices[0].rings.gone(id, [2; 16]);
+        assert_eq!(known(&devices[0]), 1);
     }
 
     #[test]
