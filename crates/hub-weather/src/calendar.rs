@@ -85,7 +85,12 @@ impl Provider for WeatherService {
             for day in from.series(1.day()).take_while(|day| *day < to) {
                 let sun = sun_on(day, &zone, place.latitude, place.longitude);
                 if let Some(weather) = forecast.as_ref().and_then(|forecast| forecast.day(day)) {
-                    found.push(mark(day, weather.sky.emoji(false), temperatures(weather), words(weather, sun, &zone)));
+                    found.push(mark(
+                        day,
+                        weather.sky.emoji(sun == SunDay::StaysDown),
+                        temperatures(weather),
+                        words(weather, sun, &zone),
+                    ));
                 }
                 if wants_sun {
                     let (icon, title) = match sun {
@@ -123,7 +128,7 @@ fn temperatures(weather: &WeatherDay) -> String {
 /// Such as `Light snow, 3 mm. Wind 5 m/s. Sun 09:18 to 15:13`.
 fn words(weather: &WeatherDay, sun: SunDay, zone: &TimeZone) -> String {
     let fallen = if weather.sky.is_wet() { format!(", {} mm", weather.precipitation) } else { String::new() };
-    format!("{}{fallen}. Wind {:.0} m/s. {}", weather.sky.words(), weather.wind, sun_words(sun, zone))
+    format!("{}{fallen}. Wind {:.0} m/s. {}", weather.sky.words(), weather.wind.round(), sun_words(sun, zone))
 }
 
 fn sun_words(sun: SunDay, zone: &TimeZone) -> String {

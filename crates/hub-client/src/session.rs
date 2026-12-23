@@ -250,6 +250,16 @@ impl Session {
         self.send(Method::PUT, "/hub/name", |request| request.json(&name)).await.map(drop)
     }
 
+    /// The AI of the home, as the family calls it.
+    pub async fn assistant(&self) -> Result<Person, Error> {
+        self.get("/assistant").await
+    }
+
+    pub async fn name_assistant(&self, name: &str) -> Result<(), Error> {
+        let new = NewPerson { name: name.into() };
+        self.send(Method::PUT, "/assistant/name", |request| request.json(&new)).await.map(drop)
+    }
+
     pub async fn restore_points(&self) -> Result<Vec<RestorePoint>, Error> {
         self.get("/restore-points").await
     }

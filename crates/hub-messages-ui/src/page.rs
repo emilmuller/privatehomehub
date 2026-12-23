@@ -9,9 +9,9 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, Role,
     SharedString, Stateful, Subscription, Task, Window, div, px,
 };
-use hub_app::{Hit, Sign, Thing, go_to_and, keep_in, now_showing, own_window, show};
+use hub_app::{Hit, HomeAssistant, Sign, Thing, go_to_and, keep_in, now_showing, own_window, show};
 use hub_chat_ui::{
-    ASSISTANT, Assistant, Back, ComeForward,
+    Assistant, Back, ComeForward,
     days::short_time,
     motion::{quick, smooth},
 };
@@ -39,7 +39,7 @@ use crate::{
 
 const LIST_WIDTH: f32 = 292.;
 /// With less room than this there is only the list.
-const NARROW: gpui_kit::Pixels = px(600.);
+const NARROW: gpui_kit::Pixels = px(700.);
 
 pub struct Messages {
     chats: Entity<Chats>,
@@ -275,7 +275,7 @@ impl Messages {
         let found = match words.is_empty() {
             true => None,
             false => Some(assistant.topic_called(words).or_else(|| {
-                let is_it = ASSISTANT.name.to_lowercase().contains(words);
+                let is_it = HomeAssistant::name(cx).to_lowercase().contains(words);
                 is_it.then(|| (None, assistant.last_words(cx).map(|(words, _)| words).unwrap_or_default()))
             })?),
         };
@@ -290,11 +290,12 @@ impl Messages {
             _ => "Ask me anything".into(),
         };
         let entry = Entry {
-            title: ASSISTANT.name.into(),
+            title: HomeAssistant::name(cx),
             words,
             at: last.map(|(_, at)| at),
-            unread: assistant.unread(),
-            is_lively: busy.is_some(),
+            // A question waits like something that nobody read.
+            unread: assistant.unread().max(usize::from(busy == Some(false))),
+            is_lively: busy == Some(true),
             is_selected: self.is_with_assistant && !self.is_narrow,
         };
         let line = entry
@@ -317,7 +318,7 @@ impl Messages {
             div()
                 .id("ai-is-here")
                 .role(Role::Button)
-                .aria_label("The AI takes part in this chat")
+                .aria_label(format!("{} takes part in this chat", HomeAssistant::begins(cx)))
                 .flex()
                 .items_center()
                 .gap(px(7.))
@@ -335,10 +336,15 @@ impl Messages {
                     cx.notify();
                 }))
                 .child(Light::new("header-light", px(11.)))
-                .child(div().text_caption(&style).text_color(c.text).child("The AI is here"))
+                .child(
+                    div()
+                        .text_caption(&style)
+                        .text_color(c.text)
+                        .child(format!("{} is here", HomeAssistant::begins(cx))),
+                )
         });
         let words = if has_ai && names.len() < 2 && !chat.gone {
-            "Sealed. The two of you and the AI can read it".to_owned()
+            format!("Sealed. The two of you and {} can read it", HomeAssistant::called(cx))
         } else {
             words
         };
@@ -690,7 +696,7 @@ impl Render for Messages {
         if let Some(open) = &self.open {
             let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
             let room = page_width(window, cx) - px(list + width);
-            open.update(cx, |open, _| open.is_narrow = room < px(560.));
+            open.update(cx, |open, _| open.room = room);
         }
         let about = chat.as_ref().filter(|_| width > 0.).map(|chat| details(chat, cx));
 

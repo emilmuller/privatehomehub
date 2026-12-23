@@ -19,7 +19,7 @@ use gpui_kit::{
     ListAlignment, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, StyleRefinement, Subscription,
     Window, anchored, deferred, div, point, px,
 };
-use hub_app::{Account, DraggedFiles, failure, online, open, words::length};
+use hub_app::{Account, DraggedFiles, HomeAssistant, failure, online, open, words::length};
 use hub_chat_ui::{
     bubble::{self, Side, WIDTH},
     days::between,
@@ -56,7 +56,7 @@ const SHINING: Duration = Duration::from_millis(1600);
 pub struct Conversation {
     pub id: Uuid,
     /// There is little room next to messages.
-    pub is_narrow: bool,
+    pub room: Pixels,
     chats: Entity<Chats>,
     pictures: Entity<Pictures>,
     pub composer: Entity<Composer>,
@@ -141,7 +141,7 @@ impl Conversation {
             saving: HashSet::new(),
             trouble: None,
             since: Instant::now(),
-            is_narrow: false,
+            room: px(WIDTH),
             _changes: changes,
         };
         this.arrive(cx);
@@ -413,8 +413,10 @@ impl Conversation {
             (_, [name, ..]) => format!("With {name}."),
         };
         let secret = match chat.has_ai() {
-            true => "Sealed on your devices. Only the people here and the AI can read it.",
-            false => "Sealed on your devices. Only the people here can read it, not even the hub.",
+            true => {
+                format!("Sealed on your devices. Only the people here and {} can read it.", HomeAssistant::called(cx))
+            }
+            false => "Sealed on your devices. Only the people here can read it, not even the hub.".to_owned(),
         };
         div()
             .w_full()
@@ -767,7 +769,9 @@ impl Conversation {
 
     fn photos(&self, files: &[&Attachment], id: u64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         const LARGE: (f32, f32) = (360., 340.);
-        const SMALL: f32 = 172.;
+        // The edges of the page, a face, and the button beside the message are not for pictures.
+        let fit = ((self.room.as_f32() - 130.) / LARGE.0).clamp(0.3, 1.);
+        let small = 172. * fit;
         let chat = self.id;
         let round = px(16.);
         let one = |index: usize, file: &Attachment, width: f32, height: f32, cx: &mut Context<Self>| {
@@ -802,9 +806,9 @@ impl Conversation {
             [file] => {
                 let (width, height) = file.shape.unwrap_or((4, 3));
                 let (width, height) = (width.max(1) as f32, height.max(1) as f32);
-                let scale = (LARGE.0 / width).min(LARGE.1 / height);
+                let scale = (LARGE.0 / width).min(LARGE.1 / height) * fit;
                 // Very long ones are cut off instead of becoming a thin line.
-                let (width, height) = ((width * scale).max(140.), (height * scale).max(110.));
+                let (width, height) = ((width * scale).max(140. * fit), (height * scale).max(110. * fit));
                 place.child(one(0, file, width, height, cx)).into_any_element()
             }
             files => {
@@ -814,10 +818,10 @@ impl Conversation {
                     .enumerate()
                     .map(|(index, file)| {
                         let is_wide = is_odd && index == 0;
-                        one(index, file, if is_wide { SMALL * 2. + 4. } else { SMALL }, SMALL, cx)
+                        one(index, file, if is_wide { small * 2. + 4. } else { small }, small, cx)
                     })
                     .collect();
-                place.w(px(SMALL * 2. + 12.)).children(tiles).into_any_element()
+                place.w(px(small * 2. + 12.)).children(tiles).into_any_element()
             }
         }
     }
@@ -949,7 +953,7 @@ impl Conversation {
             .text_color(style.colors.text_secondary)
             .when(!is_open, |this| this.opacity(0.).group_hover(group, |this| this.opacity(1.)))
             // The menu has both of them, too.
-            .when(!self.is_narrow, |this| {
+            .when(self.room >= px(560.), |this| {
                 this.child(Button::icon_only(("react", id), Icon::Named("react"), "React").on_click(popup(true)))
                     .child(Button::icon_only(("answer", id), Icon::Reply, "Answer").on_click(answer))
             })
@@ -1326,6 +1330,7 @@ impl Render for Conversation {
                     })
                     .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
                     .with_jump_button_label("Go to the newest")
+                    .with_jump_button_style(hub_chat_ui::look::jump(&style))
                     .size_full(),
                 ),
             )

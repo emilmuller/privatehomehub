@@ -4,6 +4,7 @@
 //! for. So neither the AI nor a restore point can point somebody's account at something it was not meant for.
 
 mod services;
+mod web;
 
 use std::{
     collections::BTreeMap,
@@ -11,7 +12,7 @@ use std::{
 };
 
 use data_encoding::BASE64;
-use hub_internet::reqwest::header::HeaderValue;
+use hub_internet::{Internet, reqwest::header::HeaderValue};
 use hub_protocol::accounts::{self, Service};
 use hub_safe::Safe;
 use serde::{Deserialize, Serialize};
@@ -19,12 +20,18 @@ use serde_json::Value;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-pub use services::{OTHER, all as services, get as service, of as service_of, places_for_calendars};
+pub use services::{OTHER, places_for_calendars};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("there is no such account")]
     NotFound,
+    /// Only the person themselves can change that, by signing in again.
+    #[error("{0}")]
+    SignIn(String),
+    /// It may work later.
+    #[error("{0}")]
+    Later(String),
     #[error(transparent)]
     Safe(#[from] hub_safe::Error),
 }
@@ -47,7 +54,11 @@ pub struct Account {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Login {
-    Password { password: String },
+    Password {
+        password: String,
+    },
+    /// Somebody signed in on a page of the service, which gave the hub a key of its own.
+    Tokens(web::Tokens),
 }
 
 impl Account {
@@ -63,28 +74,14 @@ impl Account {
         }
     }
 
-    /// What proves to the service who asks.
-    pub fn key(&self) -> HeaderValue {
-        let Login::Password { password } = &self.login;
-        let both = Zeroizing::new(format!("{}:{password}", self.username));
-        let text = Zeroizing::new(format!("Basic {}", BASE64.encode(both.as_bytes())));
-        let mut key = HeaderValue::from_str(&text).expect("only letters and digits");
-        key.set_sensitive(true);
-        key
-    }
-
     /// Lets the hub in again after the password there has changed.
     pub fn set_password(&mut self, password: &str) {
         self.login = Login::Password { password: password.into() };
     }
 
-    pub fn service(&self) -> Service {
-        services::get(&self.service).or_else(|| services::get(OTHER)).expect("there are always others")
-    }
-
-    /// For the person it belongs to.
-    pub fn about(&self) -> accounts::Account {
-        accounts::Account { id: self.id, service: self.service(), username: self.username.clone() }
+    /// Lets the hub in again the way it gets into another one.
+    pub fn sign_in_like(&mut self, other: &Account) {
+        self.login = other.login.clone();
     }
 
     pub fn used_for<T: for<'a> Deserialize<'a> + Default>(&self, part: &str) -> T {
@@ -100,12 +97,54 @@ impl Account {
 #[derive(Clone)]
 pub struct Accounts {
     safe: Safe,
+    internet: Internet,
+    /// Only in tests: stands in for the services that have a page to sign in.
+    pretend: Option<String>,
     changing: Arc<Mutex<()>>,
+    waiting: web::Waiting,
+    /// Only one at a time gets a new key.
+    renewing: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Accounts {
-    pub fn new(safe: Safe) -> Self {
-        Self { safe, changing: Arc::default() }
+    pub fn new(safe: Safe, internet: Internet, pretend: Option<String>) -> Self {
+        let (changing, waiting, renewing) = Default::default();
+        Self { safe, internet, pretend, changing, waiting, renewing }
+    }
+
+    /// The services that people can choose from.
+    pub fn services(&self) -> Vec<Service> {
+        services::all(&self.registered())
+    }
+
+    pub fn service(&self, id: &str) -> Option<Service> {
+        self.services().into_iter().find(|service| service.id == id)
+    }
+
+    /// Where an email address belongs. `None` if it is not one.
+    pub fn service_of(&self, email: &str) -> Option<Service> {
+        services::of(email, &self.registered())
+    }
+
+    /// For the person it belongs to.
+    pub fn about(&self, account: &Account) -> accounts::Account {
+        let service = self.service(&account.service).or_else(|| self.service(OTHER)).expect("there are always others");
+        accounts::Account { id: account.id, service, username: account.username.clone() }
+    }
+
+    /// What proves to the service who asks.
+    pub async fn key(&self, account: &Account) -> Result<HeaderValue> {
+        let text = match &account.login {
+            Login::Password { password } => {
+                let both = Zeroizing::new(format!("{}:{password}", account.username));
+                format!("Basic {}", BASE64.encode(both.as_bytes()))
+            }
+            Login::Tokens(tokens) => format!("Bearer {}", *self.access(account, tokens).await?),
+        };
+        let mut key = HeaderValue::from_str(&Zeroizing::new(text))
+            .map_err(|_| Error::SignIn("The hub has to sign in there again".into()))?;
+        key.set_sensitive(true);
+        Ok(key)
     }
 
     fn read(&self, name: &str) -> Result<Option<Account>> {

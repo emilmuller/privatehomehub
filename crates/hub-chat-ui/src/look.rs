@@ -75,3 +75,9 @@ pub fn markdown(style: &Style, _: &App) -> TextViewStyle {
     .table_cell(StyleRefinement::default().px(px(14.)).py(px(9.)))
     .inline_code(HighlightStyle { background_color: Some(c.subtle_pressed), ..Default::default() })
 }
+
+/// The button that leads to the newest message. It lies over words, so it needs a surface of its own.
+pub fn jump(style: &Style) -> StyleRefinement {
+    let c = &style.colors;
+    StyleRefinement::default().rounded_full().bg(c.flyout).border_1().border_color(c.control_border).shadow_md()
+}

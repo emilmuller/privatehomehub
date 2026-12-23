@@ -12,7 +12,7 @@ pub fn draw(
     forecast: &Forecast,
     now: Timestamp,
     zone: &TimeZone,
-    clock: Option<String>,
+    clock: String,
     vista: &Entity<Vista>,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -44,7 +44,7 @@ pub fn draw(
 #[derive(IntoElement)]
 struct Front {
     hour: WeatherHour,
-    clock: Option<String>,
+    clock: String,
     range: Option<String>,
     about: SharedString,
 }
@@ -65,7 +65,7 @@ impl RenderOnce for Front {
                 div()
                     .flex()
                     .flex_col()
-                    .children(clock.map(|clock| div().text_caption(&style).child(clock)))
+                    .child(div().text_caption(&style).child(clock))
                     .child(
                         div()
                             .flex()
@@ -89,8 +89,8 @@ fn facts(hour: &WeatherHour, range: Option<String>, cx: &App) -> impl IntoElemen
         )
     };
     let wind = match hour.gusts.filter(|gusts| gusts - hour.wind >= 3.) {
-        Some(gusts) => format!("{:.0} m/s, gusts {:.0}", hour.wind, gusts),
-        None => format!("{:.0} m/s", hour.wind),
+        Some(gusts) => format!("{:.0} m/s, gusts {:.0}", hour.wind.round(), gusts.round()),
+        None => format!("{:.0} m/s", hour.wind.round()),
     };
     let arrow = hour.wind_from.map(|from| arrow(from, 14., style.colors.text).into_any_element());
     let mut facts: Vec<_> = range.map(|range| fact("Temperature", range, None)).into_iter().collect();

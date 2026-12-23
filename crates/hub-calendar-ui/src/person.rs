@@ -112,15 +112,20 @@ pub async fn birthdays(session: Session) -> Result<Vec<Birthday>, Error> {
     Ok(found)
 }
 
-/// Understands `text` as the day somebody was born and tells the hub. `None` if it does not say one.
-pub async fn set_birthday(session: Session, person: Uuid, text: String) -> Result<Option<Date>, Error> {
+/// Understands `text` as the day somebody was born. `None` if it does not say one.
+pub async fn read_birthday(session: &Session, text: String) -> Result<Option<Date>, Error> {
     let today = ZonedDateTime::now().date();
     let now = today.to_datetime(Time::midnight());
     let typed = ReadText { text, now, time_zone: hub_client::time_zone(), clock_24: true };
     let draft = session.read_event(&typed).await?;
     // Whatever was not understood is still in the title.
     let day = Some(draft.when.start().date()).filter(|_| draft.title.is_empty());
-    let day = day.and_then(|day| born(day, today));
+    Ok(day.and_then(|day| born(day, today)))
+}
+
+/// The same, and tells the hub if it is a day.
+pub async fn set_birthday(session: Session, person: Uuid, text: String) -> Result<Option<Date>, Error> {
+    let day = read_birthday(&session, text).await?;
     if day.is_some() {
         session.set_birthday(person, day).await?;
     }

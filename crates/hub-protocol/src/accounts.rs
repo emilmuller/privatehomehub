@@ -9,6 +9,55 @@ pub struct Service {
     pub id: String,
     pub name: String,
     pub sign_in: SignIn,
+    /// What the owner of the hub has to do once, before anybody can sign in on a page of the service.
+    #[serde(default)]
+    pub setup: Option<Setup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Setup {
+    pub about: String,
+    /// What to do there, one after the other.
+    pub steps: Vec<String>,
+    pub link: String,
+    pub is_done: bool,
+}
+
+/// The name of this hub at a service.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Registration {
+    pub id: String,
+    /// Some services give one to programs, although it is not much of a secret there.
+    #[serde(default)]
+    pub secret: Option<String>,
+}
+
+/// Somebody wants to sign in on a page of the service. Their app waits for the answer on their own device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BeginSignIn {
+    /// The id of the service.
+    pub service: String,
+    /// Where the app waits.
+    pub port: u16,
+    /// Who they are there, if they said so already.
+    #[serde(default)]
+    pub username: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignInPage {
+    pub id: Uuid,
+    /// The page to open in a browser.
+    pub address: String,
+    /// The answer that belongs to it contains this.
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FinishSignIn {
+    pub id: Uuid,
+    /// What came after the question mark.
+    pub answer: String,
 }
 
 /// How people let the hub into their account.
@@ -21,6 +70,11 @@ pub enum SignIn {
         about: Option<String>,
         /// Where to get one.
         link: Option<String>,
+    },
+    /// On a page of the service, in a browser.
+    Page {
+        /// What to expect there.
+        about: Option<String>,
     },
     /// Not at all. There is only a link that shows what is in there.
     OnlyLink {

@@ -86,10 +86,14 @@ pub struct Shape {
     pub closes: bool,
     /// Nothing of the same one follows, also no picture or list, so the time stands under it.
     pub ends: bool,
+    /// Somebody said something after it, here or about another topic.
+    pub is_past: bool,
 }
 
 /// What the list that shows a conversation has to know about its rows.
 pub enum Moved {
+    /// It is there now, or could not be loaded. It may have no rows.
+    Loaded,
     /// There may be more or fewer of them, and these changed.
     Rows(Range<usize>),
     /// This one was looked for.
@@ -241,6 +245,7 @@ impl Transcript {
                         }
                     }
                 }
+                cx.emit(Moved::Loaded);
                 cx.notify();
             })
         })
@@ -426,7 +431,15 @@ impl Transcript {
             Row::Answer { number, text, is_writing } => self.answer_text(number, text, is_writing, shape, cx),
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),
             Row::Piece(shown) => match self.piece(&shown, cx) {
-                Some(piece) => div().w_full().max_w(px(WIDTH)).py(px(4.)).child(piece).into_any_element(),
+                Some(piece) => {
+                    let next = self.rows[index..].iter().find_map(|row| match row {
+                        Row::Person(said) => Some(said.text.clone()),
+                        _ => None,
+                    });
+                    let answer = next.or(shape.is_past.then(SharedString::default));
+                    piece.update(cx, |piece, _| piece.answered_with(answer));
+                    div().w_full().max_w(px(WIDTH)).py(px(4.)).child(piece).into_any_element()
+                }
                 None => div().into_any_element(),
             },
             Row::Foot { number, turn } => self.foot(index, number, &turn, time, window, cx),
@@ -671,12 +684,12 @@ impl Transcript {
         let running = steps.iter().rev().find(|step| step.state == StepState::Running);
         let did = || steps.iter().filter(|step| step.kind != StepKind::Thinking);
         let words: SharedString = match (did().next_back(), did().count()) {
-            _ if running.is_some() => running.map(|step| step.title.clone()).unwrap_or_default(),
+            _ if running.is_some() => running.map(Step::words).unwrap_or_default(),
             (None, _) => "Thought about it".into(),
-            (Some(last), 1) => last.title.clone(),
+            (Some(last), 1) => last.words(),
             (Some(last), count) => {
                 let more = count - 1;
-                format!("{} and {more} more step{}", last.title, if more == 1 { "" } else { "s" }).into()
+                format!("{} and {more} more step{}", last.words(), if more == 1 { "" } else { "s" }).into()
             }
         };
         let openness = transition(
@@ -776,7 +789,7 @@ impl Transcript {
             .gap(px(6.))
             .text_body(&style)
             .text_color(c.text_secondary)
-            .child(step.title.clone())
+            .child(step.words())
             .when(has_more, |this| {
                 this.cursor_pointer()
                     .hover(|this| this.text_color(c.text))
@@ -922,7 +935,6 @@ impl Transcript {
                                 this.answer(id, Answer::Text { text: choice.clone() }, cx);
                             }))
                             .child(div().flex_1().text_body(&style).child(words))
-                            .child(Icon::ChevronRight.size(px(12.)).text_color(c.text_tertiary))
                     })
                     .collect();
                 let hint = if choices.is_empty() { "Write your answer below" } else { "Or write something else below" };
@@ -1209,8 +1221,9 @@ impl Render for Beside {
         let count = self.transcript.read(cx).rows().len();
         let rows: Vec<_> = (0..count)
             .map(|index| {
-                self.transcript
-                    .update(cx, |this, cx| this.row(index, Shape { opens: true, closes: true, ends: true }, window, cx))
+                self.transcript.update(cx, |this, cx| {
+                    this.row(index, Shape { opens: true, closes: true, ends: true, is_past: false }, window, cx)
+                })
             })
             .collect();
         let rows = div().flex().flex_col().gap(px(14.)).pb(px(8.)).children(rows);

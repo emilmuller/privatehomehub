@@ -2,13 +2,21 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, div, linear_color_stop, linear_gradient, px, relative};
-use hub_client::protocol::weather::{Forecast, WeatherDay};
+use hub_client::protocol::weather::{Forecast, SunDay, WeatherDay};
+use hub_dates::sun_on;
 use hub_ui::{ActiveStyle, Card, Icon, StyledText, region};
-use jiff::civil::Date;
+use jiff::{civil::Date, tz::TimeZone};
 
 use crate::words;
 
-pub fn draw(forecast: &Forecast, today: Date, is_narrow: bool, cx: &App) -> Option<AnyElement> {
+pub fn draw(
+    forecast: &Forecast,
+    today: Date,
+    zone: &TimeZone,
+    (latitude, longitude): (f64, f64),
+    is_narrow: bool,
+    cx: &App,
+) -> Option<AnyElement> {
     let days: Vec<&WeatherDay> = forecast.days.iter().filter(|day| day.day >= today).collect();
     if days.is_empty() {
         return None;
@@ -16,7 +24,10 @@ pub fn draw(forecast: &Forecast, today: Date, is_narrow: bool, cx: &App) -> Opti
     let style = cx.style();
     let low = days.iter().map(|day| day.low).fold(f64::INFINITY, f64::min);
     let high = days.iter().map(|day| day.high).fold(f64::NEG_INFINITY, f64::max);
-    let rows = days.iter().enumerate().map(|(at, day)| row(day, today, (low, high), at == 0, is_narrow, cx));
+    let rows = days.iter().enumerate().map(|(at, day)| {
+        let is_dark = sun_on(day.day, zone, latitude, longitude) == SunDay::StaysDown;
+        row(day, words::icon(day.sky, is_dark), today, (low, high), at == 0, is_narrow, cx)
+    });
     Some(
         Card::new()
             .flush()
@@ -28,6 +39,7 @@ pub fn draw(forecast: &Forecast, today: Date, is_narrow: bool, cx: &App) -> Opti
 
 fn row(
     day: &WeatherDay,
+    icon: Icon,
     today: Date,
     (low, high): (f64, f64),
     is_first: bool,
@@ -65,7 +77,7 @@ fn row(
         .px(px(18.))
         .when(!is_first, |this| this.border_t_1().border_color(c.divider))
         .child(div().flex_none().w(px(88.)).text_strong(&style).child(name))
-        .child(words::icon(day.sky, false).size(px(26.)))
+        .child(icon.size(px(26.)))
         .when(!is_narrow, |this| {
             let words = div().w(px(148.)).flex_none().truncate().text_body(&style).text_color(c.text_secondary);
             this.child(words.child(day.sky.words()))
@@ -74,7 +86,7 @@ fn row(
         .child(degrees(day.low).text_right().text_color(c.text_secondary))
         .child(bar(day, low, high, cx))
         .child(degrees(day.high))
-        .when(!is_narrow, |this| this.child(quiet(Icon::Named("wind"), format!("{:.0} m/s", day.wind), 58.)))
+        .when(!is_narrow, |this| this.child(quiet(Icon::Named("wind"), format!("{:.0} m/s", day.wind.round()), 58.)))
 }
 
 /// From the coldest to the warmest of the day, on the same scale for all days.

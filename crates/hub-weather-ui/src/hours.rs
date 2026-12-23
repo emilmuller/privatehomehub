@@ -114,7 +114,7 @@ pub fn draw(
                     .gap(px(3.))
                     .pt(px(26.))
                     .children(hour.wind_from.map(|from| arrow(from, 12., c.text_secondary)))
-                    .child(div().text_caption(&style).child(format!("{:.0}", hour.wind))),
+                    .child(div().text_caption(&style).child(format!("{:.0}", hour.wind.round()))),
             )
     });
 
@@ -244,8 +244,8 @@ fn about(hour: &WeatherHour, zone: &TimeZone) -> String {
     if !falls.is_empty() {
         lines.push(falls.join(", "));
     }
-    let gusts = hour.gusts.map(|gusts| format!(", up to {gusts:.0} in gusts")).unwrap_or_default();
-    lines.push(format!("Wind {:.0} m/s{gusts}", hour.wind));
+    let gusts = hour.gusts.map(|gusts| format!(", up to {:.0} in gusts", gusts.round())).unwrap_or_default();
+    lines.push(format!("Wind {:.0} m/s{gusts}", hour.wind.round()));
     lines.join("\n")
 }
 

@@ -55,6 +55,8 @@ pub struct Live {
     /// Things of the home that other crates draw, by where they are.
     own: HashMap<String, (Part, Option<AnyView>)>,
     pub(crate) drawings: HashMap<String, (String, Entity<Drawing>)>,
+    /// What somebody said after it, when the conversation went on.
+    answer: Option<SharedString>,
     /// Boxes that were ticked a moment ago. They look ticked before the hub has said so.
     pub(crate) ticked: HashMap<String, bool>,
     said: Option<Said>,
@@ -85,6 +87,7 @@ impl Live {
             searches: HashMap::new(),
             own: HashMap::new(),
             drawings: HashMap::new(),
+            answer: None,
             ticked: HashMap::new(),
             said: None,
             broken: None,
@@ -97,6 +100,16 @@ impl Live {
     pub fn rename(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.program.name = name.into();
         cx.notify();
+    }
+
+    /// The conversation went on with these words, so this is not what anybody is asked right now. It is for the one who
+    /// draws the conversation, just before drawing this.
+    pub fn answered_with(&mut self, words: Option<SharedString>) {
+        self.answer = words;
+    }
+
+    pub(crate) fn answer(&self) -> Option<&SharedString> {
+        self.answer.as_ref()
     }
 
     pub(crate) fn room(&self) -> Room {

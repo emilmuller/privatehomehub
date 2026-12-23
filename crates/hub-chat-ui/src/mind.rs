@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::{
     jobs::{edges, nothing},
     look,
+    naming::Naming,
     page::Assistant,
 };
 
@@ -33,6 +34,7 @@ pub struct Mind {
     page: Option<Open>,
     new_memory: Entity<InputState>,
     trouble: Option<gpui_kit::SharedString>,
+    naming: Entity<Naming>,
     _typing: Subscription,
 }
 
@@ -61,6 +63,7 @@ impl Mind {
             page: None,
             new_memory,
             trouble: None,
+            naming: cx.new(|cx| Naming::new(window, cx)),
             _typing: typing,
         };
         this.load(cx);
@@ -394,12 +397,18 @@ impl Render for Mind {
             }
             _ => self.allowed(cx),
         };
-        let body =
-            div().flex().flex_col().gap(px(16.)).child(div().flex().child(parts)).children(self.trouble()).child(shown);
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(self.naming.clone())
+            .child(div().flex().child(parts))
+            .children(self.trouble())
+            .child(shown);
         page(
             "mind",
             "Assistant",
-            "What your assistant knows about you, and what you let it do. You can change all of it.",
+            "What you call your assistant, what it knows about you, and what you let it do. You can change all of it.",
             body,
             cx,
         )

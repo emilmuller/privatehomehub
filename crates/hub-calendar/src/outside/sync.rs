@@ -68,11 +68,42 @@ impl Calendars {
         let CalendarContent::Connected { can_write, .. } = found.details.content else { return Ok(()) };
         let zone = TimeZone::system();
         let zone_name = zone.iana_name().unwrap_or("UTC").to_owned();
-        let known = store.known(calendar).await?.into_iter().map(|known| (known.address.clone(), known)).collect();
-        let client = Client { internet: &self.internet, key: account.key() };
-        let mut pair =
-            Pair { client, store, calendar, address, can_write, zone, zone_name, known, again: false, has_new: false };
-        let went = pair.run(look).await;
+        let known: HashMap<_, _> =
+            store.known(calendar).await?.into_iter().map(|known| (known.address.clone(), known)).collect();
+        let mut account = account.clone();
+        let mut is_again = false;
+        let (mut pair, went) = loop {
+            let key = match self.accounts.key(&account).await {
+                Ok(key) => key,
+                Err(error) => {
+                    let trouble = Trouble::from(error);
+                    store.went(calendar, None, Some(&trouble)).await?;
+                    return Err(trouble.into());
+                }
+            };
+            let client = Client { internet: &self.internet, key };
+            let mut pair = Pair {
+                client,
+                store: store.clone(),
+                calendar,
+                address,
+                can_write,
+                zone: zone.clone(),
+                zone_name: zone_name.clone(),
+                known: HashMap::clone(&known),
+                again: false,
+                has_new: false,
+            };
+            let went = pair.run(look).await;
+            // A key can end before its time. The next one may still work.
+            let is_refused = matches!(went, Err(Failed::There(Trouble::SignIn(_))));
+            if is_refused && !is_again && self.accounts.was_refused(&account).map_err(CalendarError::from)? {
+                is_again = true;
+                account = self.accounts.get(account.user, account.id).map_err(CalendarError::from)?;
+                continue;
+            }
+            break (pair, went);
+        };
         match &went {
             Ok(token) if look => pair.store.went(calendar, token.as_deref(), None).await?,
             Err(Failed::There(trouble)) => pair.store.went(calendar, None, Some(trouble)).await?,

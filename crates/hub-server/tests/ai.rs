@@ -276,6 +276,24 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
 }
 
 #[tokio::test]
+async fn the_family_gives_it_a_name() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |_| say("Hello")).await;
+    assert_eq!(anna.assistant().await.unwrap().name, "Assistant");
+
+    anna.name_assistant("Hubert").await.unwrap();
+    assert_eq!(emil.assistant().await.unwrap().name, "Hubert");
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    ai.say(id, "Hello").await.unwrap();
+    until_idle(&ai, id).await;
+    let seen = model.seen.lock().unwrap().first().unwrap().clone();
+    assert!(Seen(seen.clone()).all().contains("You are Hubert, the AI of"), "{seen}");
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn private_things_stay_private_and_leaving_needs_permission() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;

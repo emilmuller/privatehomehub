@@ -6,6 +6,7 @@ use std::ops::Range;
 use gpui_kit::base::motion::transition;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, EventEmitter, FontWeight, Role, SharedString, StyleRefinement, Subscription,
@@ -229,6 +230,7 @@ impl Timeline {
 
     fn follow(&mut self, transcript: &Entity<Transcript>, moved: &Moved, cx: &mut Context<Self>) {
         match moved {
+            Moved::Loaded => self.arrange(cx),
             Moved::Rows(changed) => {
                 self.arrange(cx);
                 self.measure_rows(transcript, changed.clone(), cx);
@@ -375,7 +377,8 @@ impl Timeline {
         let after = self.items.get(place + 1).map(|item| self.from(item, cx));
         let closes = after != Some(from);
         let ends = closes && !(from == From::Ai && matches!(after, Some(From::Work | From::Foot)));
-        let shape = Shape { opens: before != Some(from), closes, ends };
+        let is_past = self.items[place + 1..].iter().any(|item| self.from(item, cx) == From::Person);
+        let shape = Shape { opens: before != Some(from), closes, ends, is_past };
         let gap = match (&item, from, before) {
             (Item::Day(_), ..) => 22.,
             (Item::Topic(..), _, Some(From::Nobody)) => 10.,
@@ -430,6 +433,7 @@ impl Timeline {
                     .id(("about", place))
                     .role(Role::Link)
                     .aria_label(format!("Show only {title}"))
+                    .tooltip(|window, cx| Tooltip::new("Show only this topic").build(window, cx))
                     .flex()
                     .items_center()
                     .gap(px(4.))
@@ -579,6 +583,7 @@ impl Render for Timeline {
                     })
                     .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
                     .with_jump_button_label("Go to the newest")
+                    .with_jump_button_style(look::jump(&style))
                     .size_full(),
                 ),
             )

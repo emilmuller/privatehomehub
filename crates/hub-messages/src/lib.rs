@@ -118,7 +118,12 @@ impl Messages {
         for (account, signing, sealing, is_ai) in rows {
             let identity = PublicIdentity { signing: signing.into(), sealing: sealing.into() };
             if is_ai {
-                ai = Some(Contact { account, person: None, name: "AI".into(), identity: Some(identity) });
+                ai = Some(Contact {
+                    account,
+                    person: None,
+                    name: self.0.home.assistant().await?.name,
+                    identity: Some(identity),
+                });
             } else {
                 identities.insert(account, identity);
             }

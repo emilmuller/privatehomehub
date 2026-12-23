@@ -154,28 +154,29 @@ impl Composer {
         }
     }
 
-    /// Picks a folder on this computer, one of the last ones or another.
-    fn folder_menu(&self, cx: &mut Context<Self>) -> AnyElement {
-        const NAME: &str = "Work in a folder on this computer";
+    /// What can go along with the words: pictures, or a folder on this computer to work in.
+    fn more_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut known = Hands::of_the_ai(cx).read(cx).folders.mine();
         known.retain(|folder| folder.is_dir());
         known.truncate(5);
-        if known.is_empty() {
-            return Button::icon_only("folder", Icon::Folder, NAME)
-                .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx)))
-                .into_any_element();
-        }
-        let mut options: Vec<Picked> = known
-            .iter()
-            .map(|folder| Picked::from(name(folder)).icon(Icon::Folder).note(folder.to_string_lossy().into_owned()))
-            .collect();
-        options.push(Picked::from("Another folder").icon(Icon::Add).divided());
+        let mut options = vec![Picked::from("Add pictures").icon(Icon::Attach)];
+        let work = "Work in a folder on this computer";
+        options.extend(known.iter().enumerate().map(|(place, folder)| {
+            let one = Picked::from(format!("Work in {}", name(folder))).icon(Icon::Folder);
+            let one = one.note(folder.to_string_lossy().into_owned());
+            if place == 0 { one.divided() } else { one }
+        }));
+        options.push(match known.is_empty() {
+            true => Picked::from(work).icon(Icon::Folder),
+            false => Picked::from("Work in another folder").icon(Icon::Add),
+        });
         let this = cx.weak_entity();
-        let trigger = Button::icon_only("folder", Icon::Folder, NAME);
-        menu("folders", trigger, Anchor::BottomLeft, options, move |index, window, cx| {
-            let _ = this.update(cx, |this, cx| match known.get(index) {
-                Some(folder) => cx.emit(Said::WorkIn(Some(folder.clone()))),
-                None => this.choose_folder(cx),
+        let trigger = Button::icon_only("more", Icon::Add, "Add pictures, or a folder to work in");
+        menu("more", trigger, Anchor::BottomLeft, options, move |index, window, cx| {
+            let _ = this.update(cx, |this, cx| match index.checked_sub(1).map(|index| known.get(index)) {
+                None => this.choose_pictures(cx),
+                Some(Some(folder)) => cx.emit(Said::WorkIn(Some(folder.clone()))),
+                Some(None) => this.choose_folder(cx),
             });
             // The menu gives the focus back to its button when it closes, and people want to write now.
             let this = this.clone();
@@ -337,7 +338,7 @@ impl Render for Composer {
                 )
         });
         let pictures: Vec<_> = pictures.collect();
-        let folder = self.folder_menu(cx);
+        let more = self.more_menu(cx);
         let place = self.computer.as_ref().map(|computer| self.place(computer, cx));
         let dropped = c.selected;
         let this = cx.weak_entity();
@@ -383,19 +384,7 @@ impl Render for Composer {
                 div()
                     .flex()
                     .items_end()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .h(px(40.))
-                            .pl(px(2.))
-                            .text_color(c.text_secondary)
-                            .child(
-                                Button::icon_only("attach", Icon::Attach, "Add pictures")
-                                    .on_click(cx.listener(|this, _, _, cx| this.choose_pictures(cx))),
-                            )
-                            .child(folder),
-                    )
+                    .child(div().flex().items_center().h(px(40.)).pl(px(2.)).text_color(c.text_secondary).child(more))
                     .child(div().flex_1().min_w_0().child(text))
                     .child(self.button(is_empty, window, cx)),
             )

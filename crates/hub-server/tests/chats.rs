@@ -10,7 +10,7 @@ use std::{
 
 use common::{TestHub, family, form};
 use hub_client::{
-    Chats, Hub as FoundHub, Session,
+    Chats, Error, Hub as FoundHub, Session,
     messenger::{
         Body, CallEnd, ChatKind, ChatView, Content, Delivery, Event, Heard, MemberRole, Position, Sharing, Text, View,
         Wish,
@@ -669,10 +669,16 @@ async fn sharing_where_somebody_is() {
     anna.sees_at(share, 3.).await;
     let epoch = |chats: Vec<Chat>| chats.into_iter().find(|it| it.id == chat).unwrap().epoch;
     let put = async |session: &Session, data: &Bytes| {
-        let epoch = epoch(session.get("/chats").await.unwrap());
-        let position = NewPosition { epoch, until: None, data: data.clone(), for_ai: None };
-        let path = format!("/chats/{chat}/positions/{share}");
-        session.send(reqwest::Method::PUT, &path, |request| request.json(&position)).await.map(drop)
+        loop {
+            let epoch = epoch(session.get("/chats").await.unwrap());
+            let position = NewPosition { epoch, until: None, data: data.clone(), for_ai: None };
+            let path = format!("/chats/{chat}/positions/{share}");
+            match session.send(reqwest::Method::PUT, &path, |request| request.json(&position)).await {
+                // Somebody tidied the chat up at the same moment.
+                Err(Error::Refused(problem)) if problem.code == ProblemCode::Conflict => {}
+                other => break other.map(drop),
+            }
+        }
     };
     put(&emil.session, &old[0].data).await.unwrap();
     assert!(put(&anna.session, &old[0].data).await.is_err(), "only the device that shares can say where it is");
@@ -735,6 +741,19 @@ async fn sharing_where_somebody_is() {
         sqlx::query_scalar(tables).fetch_one(&mut common::connect(&options).await).await.unwrap()
     };
     assert_eq!(kept, 0);
+
+    // So after the hub started again, Emil says where he is once more, although he did not move.
+    let hub = hub.restart().await;
+    let is_back = async {
+        loop {
+            let there: Result<Vec<SealedPosition>, _> = anna.session.get("/chats/positions").await;
+            if there.is_ok_and(|there| there.iter().any(|position| position.share == longer)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), is_back).await.expect("nobody knows where Emil is any more");
     drop((emil, anna, leo, tablet));
     hub.running.stop().await.unwrap();
 }

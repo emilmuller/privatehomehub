@@ -256,7 +256,10 @@ impl Core {
 
     /// Everything that is shared at this moment.
     pub fn sharing(&self) -> impl Iterator<Item = &Sharing> {
-        let now = Timestamp::now();
+        self.sharing_at(Timestamp::now())
+    }
+
+    pub fn sharing_at(&self, now: Timestamp) -> impl Iterator<Item = &Sharing> {
         let all = self.shares.values().flat_map(|shares| shares.values());
         all.map(|known| &known.sharing).filter(move |sharing| !sharing.is_over(now))
     }
