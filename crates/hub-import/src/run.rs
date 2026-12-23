@@ -28,7 +28,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::{
-    CalendarFile, Chat, Found, Id, Photo, Unfinished,
+    CalendarFile, Chat, Entry, Found, Id, Photo, Unfinished,
     journal::{Journal, short},
     moment,
 };
@@ -47,6 +47,8 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 #[serde(default)]
 pub struct Choices {
     pub without_photos: bool,
+    /// Whether each folder becomes an album. Only for folders that were chosen as they are, because exports have albums.
+    pub folders_as_albums: bool,
     /// Names of calendars that stay behind.
     pub without_calendars: BTreeSet<String>,
     /// Titles of chats that stay behind.
@@ -291,7 +293,12 @@ impl Import {
     /// Brings a photo with its parts, and says so only when all of it is there.
     async fn photo(&self, photo: &Photo) -> Result<(), Error> {
         let entries = &self.found.bundle.entries;
-        let history = serde_json::to_string(&photo.history).expect("plain data");
+        let mut albums = photo.history.albums.clone();
+        if self.choices.folders_as_albums && albums.is_empty() {
+            albums.extend(folder_name(&entries[photo.file]));
+        }
+        let known = History { albums, ..photo.history.clone() };
+        let history = serde_json::to_string(&known).expect("plain data");
         let mut parts = vec![entries[photo.file].key.as_str(), photo.name.as_str(), history.as_str()];
         parts.extend(photo.parts.iter().map(|part| entries[*part].key.as_str()));
         let key = short(&parts);
@@ -303,7 +310,7 @@ impl Import {
             return Ok(());
         }
         self.tell(|progress| progress.now.clone_from(&photo.name));
-        let brought = self.bring(photo.file, &photo.name, photo.history.clone()).await;
+        let brought = self.bring(photo.file, &photo.name, known).await;
         let brought = self.note(&photo.name, brought)?;
         let mut is_whole = brought.is_some();
         if let Some(Some(whole)) = brought {
@@ -433,6 +440,20 @@ struct Ready {
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> Result<T, Error> {
     let done = tokio::task::spawn_blocking(work).await;
     Ok(done.unwrap_or_else(|crashed| Err(crashed.into()))?)
+}
+
+/// The folder that somebody made. What cameras and phones call theirs says nothing.
+fn folder_name(entry: &Entry) -> Option<String> {
+    let names = entry.folder().rsplit('/').chain([entry.container.as_str()]);
+    let is_of_a_camera = |name: &str| {
+        let name = name.to_lowercase();
+        let digits = name.chars().take_while(char::is_ascii_digit).count();
+        ["", "dcim", "camera", "camera roll", "pictures", "photos", "images", "bilder", "100media"].contains(&name.as_str())
+            // `100APPLE`, `101_PANA`, and folders for a year, a month or a day.
+            || digits == 3 && name.len() <= 8 && name.len() > 3
+            || name.chars().all(|c| c.is_ascii_digit() || matches!(c, '-' | '_' | '.' | ' '))
+    };
+    names.into_iter().find(|name| !is_of_a_camera(name)).map(str::to_owned)
 }
 
 /// Many apps name photos after the moment, such as `PXL_20240311_183022711.jpg`, `IMG-20240311-WA0001.jpg` and

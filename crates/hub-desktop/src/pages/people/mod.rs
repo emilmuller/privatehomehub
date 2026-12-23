@@ -10,7 +10,7 @@ use gpui_kit::{Context, ElementId, Entity, SharedString, Window, div, px, relati
 use hub_app::{Account, Hit, HomePeople, Loaded, Section, failure, online, show};
 use hub_calendar_ui::{Birthday, birthdays};
 use hub_client::protocol::{PersonSummary, clean_name};
-use hub_ui::{ActiveStyle, Button, Field, Icon, Notice, Portrait, StyledText, Tone, Toolbar, horizon, motion::Rise};
+use hub_ui::{ActiveStyle, Button, Field, Icon, Notice, Portrait, StyledText, Tone, Toolbar, motion::Rise};
 use jiff::ZonedDateTime;
 
 pub const PEOPLE: Section =
@@ -174,7 +174,6 @@ impl Render for People {
             .flex()
             .flex_col()
             .bg(style.colors.pane)
-            .children(horizon(cx))
             .child(Toolbar::new(PEOPLE.name).bare())
             .child(
                 div().id("people").flex_1().min_h_0().overflow_y_scroll().child(

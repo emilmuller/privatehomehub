@@ -42,6 +42,7 @@ hub-postgres.workspace = true
 hub-protocol.workspace = true
 hub-safe.workspace = true
 hub-screens.workspace = true
+hub-sources.workspace = true
 hub-tls.workspace = true
 hub-vault.workspace = true
 hub-weather.workspace = true

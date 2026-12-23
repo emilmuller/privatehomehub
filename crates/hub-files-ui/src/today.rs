@@ -274,7 +274,7 @@ impl PhotoOfTheDay {
         let photo = this.clone();
         let mut choices = vec![
             Choice::new("home-shows", options, selected)
-                .width(px(220.))
+                .width(px(250.))
                 .on_pick(move |index, _, cx| {
                     let shows = shows[index];
                     photo.update(cx, |photo, cx| photo.set(HomeChoice { shows, ..photo.choice() }, cx));
