@@ -469,10 +469,13 @@ impl CallWindow {
                 sitting.camera.read(cx).expect(None, window);
             }
         }
+        let (shown, hidden) = (places.len(), count.saturating_sub(places.len()));
         let tiles = places.into_iter().enumerate().filter_map(|(turn, place)| {
             let tile = self.tile(turn, place.size, window, cx)?;
             let at = place.origin;
             let tile = div().absolute().left(at.x).top(at.y).w(place.size.width).h(place.size.height).child(tile);
+            let is_last = hidden > 0 && turn + 1 == shown;
+            let tile = tile.when(is_last, |this| this.child(more(hidden)));
             Some(tile.into_any_element())
         });
         (screen, tiles.collect())
@@ -549,6 +552,21 @@ struct Sits<'a> {
 
 fn is_tiny(space: Size<Pixels>) -> bool {
     space.height < px(110.)
+}
+
+/// How many more there are than those who can be seen.
+fn more(hidden: usize) -> Div {
+    div()
+        .absolute()
+        .top(px(6.))
+        .right(px(6.))
+        .px(px(7.))
+        .rounded_full()
+        .bg(hsla(0., 0., 0., 0.6))
+        .text_size(px(12.))
+        .line_height(px(18.))
+        .text_color(gpui_kit::white())
+        .child(format!("+{hidden}"))
 }
 
 /// How round the corners of somebody's place are.

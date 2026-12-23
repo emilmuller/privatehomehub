@@ -24,8 +24,37 @@ pub struct Moving {
     caller: Caller,
     place: Place,
     texture: Option<(DynamicTexture, Size<DevicePixels>)>,
-    /// How it is drawn, so that the corners can be cut off.
-    cut: Rc<Cell<Option<Cut>>>,
+    /// How it was drawn last, if its corners are round.
+    frame: Rc<Cell<Option<Frame>>>,
+}
+
+impl Fit {
+    /// How much larger or smaller a picture of `width` and `height` is drawn in this space.
+    fn zoom(self, space: Size<Pixels>, width: f32, height: f32) -> f32 {
+        let (across, down) = (space.width.as_f32() / width, space.height.as_f32() / height);
+        let (fills, whole) = (across.max(down), across.min(down));
+        match self {
+            Self::Fill => fills,
+            Self::Face => fills.min(whole * 1.4),
+            Self::Whole => whole,
+        }
+    }
+}
+
+/// Where a picture with round corners is drawn. The next one may have another size, so this is not in its pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Frame {
+    fit: Fit,
+    space: Size<Pixels>,
+    radius: Pixels,
+}
+
+impl Frame {
+    fn cut(self, image: &Image) -> Cut {
+        let zoom = self.fit.zoom(self.space, image.width as f32, image.height as f32);
+        let [width, height, radius] = [self.space.width, self.space.height, self.radius].map(|it| it.as_f32() / zoom);
+        Cut { width, height, radius }
+    }
 }
 
 /// The part of a picture that can be seen, in its own pixels, and how round the corners of that are.
@@ -75,7 +104,7 @@ impl Moving {
             })
             .detach();
             cx.on_release(|this: &mut Self, _| this.forget()).detach();
-            Self { caller, place, texture: None, cut: Rc::default() }
+            Self { caller, place, texture: None, frame: Rc::default() }
         })
     }
 
@@ -91,11 +120,11 @@ impl Moving {
             self.forget();
             return cx.notify();
         };
-        let picture = match self.cut.get() {
+        let picture = match self.frame.get() {
             None => picture,
-            Some(cut) => {
+            Some(frame) => {
                 let mut image = Arc::unwrap_or_clone(picture);
-                cut.apply(&mut image);
+                frame.cut(&image).apply(&mut image);
                 Arc::new(image)
             }
         };
@@ -148,23 +177,13 @@ impl Moving {
     /// Fills its parent. The corners can be round.
     pub fn view(&self, fit: Fit, radius: Pixels) -> Option<impl IntoElement + use<>> {
         let (texture, whole) = self.texture?;
-        let (caller, place, cut) = (self.caller.clone(), self.place, self.cut.clone());
+        let (caller, place, frame) = (self.caller.clone(), self.place, self.frame.clone());
         let view = canvas(
             |_, _, _| {},
             move |bounds: Bounds<Pixels>, (), window, _| {
                 let (wide, high) = (whole.width.0 as f32, whole.height.0 as f32);
-                let (across, down) = (bounds.size.width.as_f32() / wide, bounds.size.height.as_f32() / high);
-                let (fills, whole_fits) = (across.max(down), across.min(down));
-                let zoom = match fit {
-                    Fit::Fill => fills,
-                    Fit::Face => fills.min(whole_fits * 1.4),
-                    Fit::Whole => whole_fits,
-                };
-                cut.set((radius > px(0.)).then(|| Cut {
-                    width: bounds.size.width.as_f32() / zoom,
-                    height: bounds.size.height.as_f32() / zoom,
-                    radius: radius.as_f32() / zoom,
-                }));
+                let zoom = fit.zoom(bounds.size, wide, high);
+                frame.set((radius > px(0.)).then_some(Frame { fit, space: bounds.size, radius }));
                 let drawn = size(px(wide * zoom), px(high * zoom));
                 // The next pictures come in the size in which they are drawn.
                 let pixels = |length: Pixels| (length.as_f32() * window.scale_factor()).ceil() as u32;
@@ -185,6 +204,15 @@ impl Moving {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_of_another_size_is_cut_at_the_same_place() {
+        let frame = Frame { fit: Fit::Fill, space: size(px(200.), px(100.)), radius: px(10.) };
+        for (width, height, zoom) in [(200, 100, 1.), (400, 200, 0.5), (100, 100, 2.)] {
+            let cut = frame.cut(&Image { width, height, data: Vec::new() });
+            assert_eq!(cut, Cut { width: 200. / zoom, height: 100. / zoom, radius: 10. / zoom });
+        }
+    }
 
     #[test]
     fn cuts_the_corners_and_nothing_else() {

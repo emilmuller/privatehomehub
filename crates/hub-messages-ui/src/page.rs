@@ -418,6 +418,9 @@ impl Messages {
             _ => "Sealed. Only the two of you can read it".to_owned(),
         };
         let has_ai = chat.has_ai();
+        let going = hub_calls_ui::going(chat.id, cx);
+        // Next to the call, the face alone says it, so that the name of the chat keeps its room.
+        let has_words = going.is_none();
         let ai = has_ai.then(|| {
             div()
                 .id("ai-is-here")
@@ -428,7 +431,7 @@ impl Messages {
                 .gap(px(7.))
                 .h(px(26.))
                 .pl(px(9.))
-                .pr(px(11.))
+                .pr(px(if has_words { 11. } else { 9. }))
                 .rounded_full()
                 .bg(c.selected)
                 .border_1()
@@ -440,12 +443,10 @@ impl Messages {
                     cx.notify();
                 }))
                 .child(HomeAssistant::face("header-light", px(16.), cx))
-                .child(
-                    div()
-                        .text_caption(&style)
-                        .text_color(c.text)
-                        .child(format!("{} is here", HomeAssistant::begins(cx))),
-                )
+                .children(has_words.then(|| {
+                    let words = format!("{} is here", HomeAssistant::begins(cx));
+                    div().text_caption(&style).text_color(c.text).child(words)
+                }))
         });
         let words = if has_ai && names.len() < 2 && !chat.gone {
             format!("Sealed. The two of you and {} can read it", HomeAssistant::called(cx))
@@ -479,7 +480,7 @@ impl Messages {
         if let Some(ai) = ai {
             toolbar = toolbar.right(div().pr(px(6.)).child(ai));
         }
-        if let Some(going) = hub_calls_ui::going(id, cx) {
+        if let Some(going) = going {
             let people = if going.people == 1 { "1 person".to_owned() } else { format!("{} people", going.people) };
             let words =
                 if going.is_here { "You are in the call".to_owned() } else { format!("Join the call · {people}") };

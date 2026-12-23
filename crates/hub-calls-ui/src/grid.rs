@@ -5,6 +5,8 @@ use gpui_kit::{Bounds, Pixels, Size, point, px, size};
 /// Faces do not look good in a space that is wider or higher than this.
 const WIDEST: f32 = 16. / 9.;
 const HIGHEST: f32 = 1.;
+/// The least width of a face beside a screen.
+const LEAST: Pixels = px(96.);
 
 /// Places for `count` people, all of one size and as large as possible. The last row is in the middle.
 pub fn grid(count: usize, space: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels>> {
@@ -31,8 +33,8 @@ pub fn grid(count: usize, space: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels
         .collect()
 }
 
-/// A shared screen and the faces beside it: to the right in a wide window, and above it in a high one. Those who do not fit
-/// can still be heard. `top` is what the title needs, and `below` what the buttons do.
+/// A shared screen and the faces beside it: to the right in a wide window, and above it in a high one. The more
+/// there are, the smaller they get. Those who still do not fit can be heard. `top` is what the title needs, and `below` what the buttons do.
 pub fn beside_screen(
     count: usize,
     view: Size<Pixels>,
@@ -42,17 +44,22 @@ pub fn beside_screen(
     if count == 0 {
         return (Bounds { origin: point(px(0.), px(0.)), size: view }, Vec::new());
     }
-    let fits = |room: Pixels, each: Pixels| count.min(((room + gap) / (each + gap)).floor().max(0.) as usize);
+    let fits = |room: Pixels, each: Pixels| count.min(((room + gap) / (each + gap) + 0.001).floor().max(0.) as usize);
     if view.width > view.height * 1.15 {
         let wide = (view.width * 0.17).clamp(px(120.), px(240.));
+        // As small as it takes for everybody to fit, but not smaller than a face that can be recognized.
+        let room = view.height - top - below;
+        let share = ((room + gap) / count as f32 - gap) * WIDEST;
+        let wide = wide.min(share.max(LEAST));
         let each = size(wide, wide / WIDEST);
         let left = view.width - wide - edge;
         let screen = Bounds { origin: point(px(0.), px(0.)), size: size(left - gap, view.height) };
         let place = |turn| point(left, top + (each.height + gap) * turn as f32);
-        let faces = 0..fits(view.height - top - below, each.height);
+        let faces = 0..fits(room, each.height);
         return (screen, faces.map(|turn| Bounds { origin: place(turn), size: each }).collect());
     }
-    let high = (view.height * 0.15).clamp(px(60.), px(130.));
+    let share = (view.width - edge * 2. + gap) / count as f32 - gap;
+    let high = (view.height * 0.15).clamp(px(60.), px(130.)).min(share.max(LEAST) / WIDEST);
     let each = size(high * WIDEST, high);
     let many = fits(view.width - edge * 2., each.width);
     let left = (view.width - each.width * many as f32 - gap * many.saturating_sub(1) as f32) / 2.;
@@ -74,7 +81,7 @@ mod tests {
                 let (screen, faces) = beside_screen(count, view, (px(50.), px(98.)), (px(16.), px(10.)));
                 let area = |it: Size<Pixels>| it.width.as_f32() * it.height.as_f32();
                 assert!(area(screen.size) > area(view) * 0.6);
-                assert_eq!(faces.is_empty(), count == 0);
+                assert!(faces.len() >= count.min(4), "{wide} {high}: {} of {count}", faces.len());
                 for (turn, face) in faces.iter().enumerate() {
                     assert!(!face.intersects(&screen), "{wide} {high} {count}");
                     assert!(face.right() <= view.width && face.bottom() <= view.height && face.left() >= px(0.));
