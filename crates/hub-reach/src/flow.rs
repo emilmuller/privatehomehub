@@ -9,6 +9,8 @@ use bytes::{Bytes, BytesMut};
 use iroh::endpoint::Connection;
 use tokio::sync::mpsc;
 
+use crate::room::Marker;
+
 /// Packets of one flow that wait here. Whoever is further behind than this loses some.
 const MOST_WAITING: usize = 512;
 /// Halves whose other half has not come yet.
@@ -107,7 +109,7 @@ impl FlowsWith {
         let key = (self.who, number);
         let receiving = Receiving { packets: sender, halves: VecDeque::new() };
         self.flows.0.lock().unwrap_or_else(PoisonError::into_inner).insert(key, receiving);
-        let sender = FlowSender { line: self.line.clone(), number, halves: Arc::default() };
+        let sender = FlowSender { line: self.line.clone(), number, marker: Arc::default(), halves: Arc::default() };
         Flow { sender, packets, flows: self.flows.clone(), key }
     }
 }
@@ -126,6 +128,7 @@ pub struct Flow {
 pub struct FlowSender {
     line: Line,
     number: u64,
+    marker: Arc<Mutex<Marker>>,
     halves: Arc<Mutex<u16>>,
 }
 
@@ -159,6 +162,7 @@ impl FlowSender {
     pub fn send(&self, packet: &[u8]) -> bool {
         let Some(connection) = (self.line)() else { return false };
         let Some(most) = connection.max_datagram_size() else { return false };
+        self.marker.lock().unwrap_or_else(PoisonError::into_inner).sends(&connection, packet.len());
         let number = self.number.to_be_bytes();
         if HEAD + packet.len() <= most {
             return connection.send_datagram([&number[..], &[WHOLE], packet].concat().into()).is_ok();
