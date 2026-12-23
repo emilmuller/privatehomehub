@@ -103,6 +103,7 @@ flowchart LR
 | `hub-tls` | The hub's identity and encrypted connections pinned to it |
 | `hub-bridge` | Connects this hub with those of other homes, wherever they are: finding, sealing, requests and packets |
 | `hub-away` | The way between a device that is not at home and its hub: the door on the hub, the address on the device |
+| `hub-call-in` | Takes a device into the calls of its hub, at home and elsewhere, and joins chats, hub and the engine for calls |
 | `hub-reach` | Network endpoints that can be found from anywhere, for the two above |
 | `hub-homes` | Homes that are connected with this one: invitations, who can be found, and what each may see |
 | `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
@@ -539,6 +540,10 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 
 **Other homes.** The call of a chat is always on the hub that keeps the chat. A device of another home cannot reach that hub and does not try: its own hub opens a port for it and passes the packets on, as they are, over the connection that the two homes have anyway (`hub_relay::Passing`, `Homes::flow`). Both ends of the line are the device and the keeper, so what the device measures is the whole way, and the hub in the middle learns nothing. The addresses inside a home never leave it. Two people of different homes also talk like this, although it looks like any call between two to them: it is over when one of them says no or hangs up. A hub only speaks for its own people, devices are told apart together with their home, and the keeper tells the hubs of the members when somebody comes or goes, so *Join* appears in every home. `hub-server/tests/far_calls.rs` tries all of it with two complete hubs.
 
+**Not at home.** A device that is somewhere else only reaches its hub, over the way of `hub-away`. So all its calls go through the hub, also those between two people. `hub-call-in` does on the device what a hub does for a call in another home: it stands in for the hub, hides the addresses of the device, and passes packets on as they are. The hub gives them to its own `hub-relay`, or on to the hub that keeps the chat.
+
+**Leaving the house in the middle of a call.** Two devices begin directly, and either of them can say at any time that both should go on through the hub (`Says::AtHub`): when it knows that it is not at home, when they did not find each other within 3 s, such as in a Wi-Fi that keeps its devices apart, or when the line broke. A device that is in a call through the hub already just comes in again. It is the same call on both sides, the camera and the microphone stay on and keep their clock, and only the line, the part and the keys that follow from it are new. When the device notices that it is in another network, the others hear it again after 0.14 s. When only the silence tells, after 3.6 s.
+
 **Connecting** takes one and a half round trips and a little arithmetic. Two things make sure of it: a first packet of the encryption that comes before this end is sure of the way is kept instead of dropped, because it would only come again a second later, and the way through another hub is known before the device hears of it.
 
 **How much fits through** decides how good a picture is, and WebRTC finds that out slowly: it looks once when a line is new, for as much as is sent at that moment, which is nothing, because the camera is not on yet. So a line looks for a very good picture right away, and looks again every 0.6 s, later every 4 s, as long as less fits than is wanted (`hub_line::line`). At home a camera gets its 10 Mbit/s from the first moment instead of 1 to 4, and far away about twice as much as before in the first seconds. The voice stays the same. `hub-call/tests` measures it for lines from 0.5 to 50 Mbit/s.
@@ -562,7 +567,7 @@ Photos and other large things have a connection of their own while the device is
 
 `crates/hub-client/examples/elsewhere.sh` tries all of this on one computer: two routers that let nobody in, a relay, and an internet that is as slow and bad as wanted. With `moving`, the device leaves home and comes back: the app needs about 2 s to get to the hub from its new place, and nothing at all when it returns.
 
-**Not built yet**: calls of somebody who is not at home. They need packets that may get lost, over the same connection.
+**Calls** need packets that may get lost, and those go over the same connection next to everything else (`Way::flow` on the device, `Visit::flows` on the hub). See *Not at home* under Calls.
 
 ## Other homes
 

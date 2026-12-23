@@ -13,25 +13,19 @@ mod window;
 
 use std::{sync::Arc, time::Duration};
 
-use futures::{Stream, StreamExt, stream};
+use futures::{Stream, stream};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, WeakEntity};
 use hub_app::{Account, Loaded, Online, follow};
-use hub_calls::{CallView, Caller, Chats, Devices, Ending, Entered, Entering, From, Setup, Stage};
+use hub_call_in::{Phone, others};
+use hub_calls::{CallView, Caller, Devices, Ending, Setup, Stage};
 use hub_client::{
-    Chats as Client, Session,
-    messenger::{CallEnd, ChatView, Content, Heard, MemberRole, MemberView, Reach},
-    protocol::chats::{CALLS, GoingCall, JoinCall, JoinedCall, LeftCall},
+    Chats as Client,
+    messenger::{ChatView, MemberView, Reach},
+    protocol::chats::{CALLS, GoingCall},
 };
-use tokio::{
-    runtime::Handle,
-    sync::{
-        broadcast::error::RecvError,
-        mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
-    },
-};
+use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 pub use ringing::GREEN;
 
@@ -42,6 +36,7 @@ const PRETEND: &str = "HOMEHUB_PRETEND_CALLS";
 pub struct Calls {
     client: Client,
     caller: Caller,
+    _phone: Phone,
     calls: Vec<CallView>,
     /// The windows that ring, by call.
     ringing: Vec<(Uuid, AnyWindowHandle)>,
@@ -61,164 +56,35 @@ struct Now(WeakEntity<Calls>);
 impl Global for Now {}
 
 enum News {
-    Heard(Heard),
     Calls(Vec<CallView>),
-    Chats,
     Ended(Ending),
 }
 
-/// Lets the engine speak through the chats.
-#[derive(Clone)]
-struct Bridge {
-    client: Client,
-    session: Session,
-    online: Handle,
-    endings: UnboundedSender<Ending>,
-    /// What to tell the others, one after the other.
-    signals: UnboundedSender<(Uuid, Vec<u8>)>,
-}
-
-impl Chats for Bridge {
-    fn signal(&self, chat: Uuid, data: Vec<u8>) {
-        _ = self.signals.send((chat, data));
-    }
-
-    fn key(&self, chat: Uuid, call: Uuid) -> Option<(u64, Zeroizing<[u8; 32]>)> {
-        self.client.call_key(chat, call).ok()
-    }
-
-    fn over(&self, chat: Uuid, video: bool, ending: Ending) {
-        // Nobody listens any more once somebody signed out.
-        _ = self.endings.send(ending);
-        self.write(chat, video, ending);
-    }
-
-    fn is_group(&self, chat: Uuid) -> bool {
-        self.client.view().borrow().chats.iter().any(|it| it.id == chat && others(it).count() > 1)
-    }
-
-    fn goes_through_hub(&self, chat: Uuid) -> bool {
-        let mut chats = self.client.view().borrow().chats.clone().into_iter();
-        // The devices of different homes only reach each other through their hubs.
-        chats.any(|it| it.id == chat && (others(&it).count() > 1 || others(&it).any(|who| who.home.is_some())))
-    }
-
-    fn enter(&self, entering: Entering, answer: Box<dyn FnOnce(Option<Entered>) + Send>) {
-        let (session, endings) = (self.session.clone(), self.endings.clone());
-        self.online.spawn(async move {
-            let Entering { chat, call, video, part, terms } = entering;
-            let join = JoinCall { call, video, part: part.to_vec().into(), terms };
-            answer(match session.join_call(chat, &join).await {
-                Ok(JoinedCall { call, terms, others, .. }) => {
-                    Some(Entered { chat, call, is_first: others.is_empty(), terms })
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "the hub lets nobody into a call");
-                    _ = endings.send(Ending::NoWay);
-                    None
-                }
-            });
-        });
-    }
-
-    fn leave(&self, chat: Uuid, video: bool) {
-        let this = self.clone();
-        self.online.spawn(async move {
-            match this.session.leave_call(chat).await {
-                Ok(LeftCall { was_last: true, seconds }) => {
-                    let talked = |seconds| Ending::Done { lasted: Duration::from_secs(u64::from(seconds)) };
-                    // Between two people, whoever called says it.
-                    if !this.is_group(chat) {
-                        return;
-                    }
-                    this.write(chat, video, seconds.map_or(Ending::Missed, talked));
-                }
-                Ok(_) => {}
-                // It notices by itself after a while.
-                Err(error) => tracing::debug!(%error, "the hub does not know that somebody left a call"),
-            }
-        });
-    }
-}
-
-impl Bridge {
-    /// Leaves in the chat that there was a call.
-    fn write(&self, chat: Uuid, video: bool, ending: Ending) {
-        let end = match ending {
-            Ending::Done { lasted } => CallEnd::Talked { seconds: lasted.as_secs().max(1) as u32 },
-            Ending::Missed => CallEnd::Missed,
-            Ending::Declined => CallEnd::Declined,
-            Ending::NoWay => CallEnd::Failed,
-            Ending::Elsewhere => return,
-        };
-        if let Err(error) = self.client.say(chat, Content::Call { video, end }) {
-            tracing::warn!(%error, "the chat does not know about a call");
-        }
-    }
-}
-
-/// Everything that the hub, the chats and the engine say, in one stream.
-fn news(client: &Client, caller: &Caller, ended: UnboundedReceiver<Ending>) -> impl Stream<Item = News> + Send + use<> {
-    let heard = stream::unfold(client.signals(), |mut signals| async move {
-        loop {
-            match signals.recv().await {
-                Ok(heard) => return Some((News::Heard(heard), signals)),
-                Err(RecvError::Lagged(_)) => {}
-                Err(RecvError::Closed) => return None,
-            }
-        }
-    });
+/// Everything that the engine says, in one stream.
+fn news(caller: &Caller, ended: UnboundedReceiver<Ending>) -> impl Stream<Item = News> + Send + use<> {
     let calls = stream::unfold(caller.calls(), |mut calls| async move {
         calls.changed().await.ok()?;
         let now = calls.borrow_and_update().clone();
         Some((News::Calls(now), calls))
     });
-    let chats = stream::unfold(client.view(), |mut view| async move {
-        view.changed().await.ok()?;
-        view.mark_unchanged();
-        Some((News::Chats, view))
-    });
     let ended = stream::unfold(ended, |mut ended| async move { Some((News::Ended(ended.recv().await?), ended)) });
-    stream::select_all([heard.boxed(), calls.boxed(), chats.boxed(), ended.boxed()])
+    stream::select(calls, ended)
 }
 
 impl Calls {
     /// Listens for calls in these chats, for as long as somebody holds what comes back. `None` if this device cannot call.
     pub fn listen(client: Client, cx: &mut App) -> Option<Entity<Self>> {
-        let setup = Setup {
-            // Homes make up the numbers of their accounts, so only the mark of an address stands for one person.
-            account: client.me().mark(),
-            device: client.device(),
-            pretend: std::env::var_os(PRETEND).is_some(),
-            devices: chosen::load(),
-            ..Setup::default()
-        };
-        let (endings, ended) = unbounded_channel();
-        let (signals, mut open) = unbounded_channel::<(Uuid, Vec<u8>)>();
-        let telling = client.clone();
-        Online::handle(cx).spawn(async move {
-            while let Some((chat, data)) = open.recv().await {
-                if let Err(error) = telling.signal(chat, &data).await {
-                    tracing::warn!(%error, "the others could not be told something about a call");
-                }
-            }
-        });
-        let bridge = Bridge {
-            client: client.clone(),
-            session: Account::session(cx),
-            online: Online::handle(cx),
-            endings,
-            signals,
-        };
-        let caller = Caller::start(setup, bridge);
-        let caller = caller.inspect_err(|error| tracing::error!(%error, "there can be no calls")).ok()?;
-        let calls = cx.new(|cx| Self::new(client, caller, ended, cx));
+        let pretend = std::env::var_os(PRETEND).is_some();
+        let setup = Setup { pretend, devices: chosen::load(), ..Setup::default() };
+        let phone = Phone::start(Account::session(cx), client.clone(), setup, &Online::handle(cx));
+        let (phone, ended) = phone.inspect_err(|error| tracing::error!(%error, "there can be no calls")).ok()?;
+        let calls = cx.new(|cx| Self::new(client, phone, ended, cx));
         cx.set_global(Now(calls.downgrade()));
         Some(calls)
     }
 
-    fn new(client: Client, caller: Caller, ended: UnboundedReceiver<Ending>, cx: &mut Context<Self>) -> Self {
-        let mut news = follow(cx, news(&client, &caller, ended));
+    fn new(client: Client, phone: Phone, ended: UnboundedReceiver<Ending>, cx: &mut Context<Self>) -> Self {
+        let mut news = follow(cx, news(&phone.caller, ended));
         cx.spawn(async move |this, cx| {
             while let Some(news) = news.recv().await {
                 let heard = this.update(cx, |this, cx| this.hear(news, cx));
@@ -244,7 +110,8 @@ impl Calls {
         .detach();
         Self {
             client,
-            caller,
+            caller: phone.caller.clone(),
+            _phone: phone,
             calls: Vec::new(),
             ringing: Vec::new(),
             seen: Vec::new(),
@@ -258,10 +125,6 @@ impl Calls {
 
     fn hear(&mut self, news: News, cx: &mut Context<Self>) {
         match news {
-            News::Heard(Heard { chat, from, device, data }) => {
-                self.caller.hear(From { chat, account: from.mark(), device }, &data);
-            }
-            News::Chats => self.caller.look_at_keys(),
             News::Ended(ending) => {
                 self.ending = Some(ending);
                 cx.notify();
@@ -373,10 +236,6 @@ impl std::convert::From<&MemberView> for Other {
     fn from(member: &MemberView) -> Self {
         Self { name: member.name.clone(), person: member.person, group: None }
     }
-}
-
-fn others(chat: &ChatView) -> impl Iterator<Item = &MemberView> + Clone {
-    chat.members.iter().filter(|member| !member.is_me && member.role != MemberRole::Ai)
 }
 
 /// Whether there is anybody in this chat to call.

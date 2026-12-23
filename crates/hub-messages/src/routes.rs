@@ -1,5 +1,5 @@
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{DefaultBodyLimit, FromRef, Path, Query, State},
     http::{StatusCode, header::CONTENT_LENGTH},
     response::{IntoResponse, Response},
@@ -7,6 +7,7 @@ use axum::{
 };
 use futures::{StreamExt, TryStreamExt};
 use hub_protocol::chats::*;
+use hub_reach::FlowsWith;
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -168,9 +169,10 @@ async fn join_call(
     State(messages): State<Messages>,
     me: SignedIn,
     Path(chat): Path<Uuid>,
+    away: Option<Extension<FlowsWith>>,
     Body(join): Body<JoinCall>,
 ) -> Result<Json<JoinedCall>> {
-    Ok(Json(messages.join_call(sender(&messages, &me), chat, join).await?))
+    Ok(Json(messages.join_call(sender(&messages, &me), chat, join, away.map(|it| it.0)).await?))
 }
 
 async fn leave_call(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<Json<LeftCall>> {

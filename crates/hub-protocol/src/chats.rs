@@ -266,6 +266,9 @@ pub struct JoinCall {
     pub part: Bytes,
     /// How to reach the device. Only `hub-line` understands it.
     pub terms: serde_json::Value,
+    /// Set when the device is not at home. Its packets come over the way it has to the hub, under this number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -752,7 +752,7 @@ async fn a_group_calls() {
         let places = ["127.0.0.1:40000".parse().unwrap()];
         let mut line = hub_line::line::Line::new(std::time::Instant::now(), &places, true);
         let terms = serde_json::to_value(line.terms()).unwrap();
-        JoinCall { call: Uuid::new_v4(), video, part: Bytes(vec![video.into(); 16]), terms }
+        JoinCall { call: Uuid::new_v4(), video, part: Bytes(vec![video.into(); 16]), terms, flow: None }
     };
 
     // Who is not in a chat neither gets in nor hears of it.

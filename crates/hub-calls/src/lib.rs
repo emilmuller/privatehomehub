@@ -54,9 +54,15 @@ pub trait Chats: Send + 'static {
         false
     }
 
-    /// Whether calls in the chat go through the hub: those of groups, and those with somebody in another home.
+    /// Whether calls in the chat go through the hub from the beginning: those of groups, those with somebody in another
+    /// home, and all calls of a device that is not at home. Others go there when the devices do not reach each other.
     fn goes_through_hub(&self, chat: Uuid) -> bool {
-        self.is_group(chat)
+        self.is_group(chat) || self.is_away()
+    }
+
+    /// Whether this device only gets anywhere through its hub, because it is not at home.
+    fn is_away(&self) -> bool {
+        false
     }
 
     /// Asks the hub to let this device into the call of a chat. `answer` gets `None` if that does not work.
@@ -78,6 +84,8 @@ pub struct Entering {
     pub video: bool,
     pub part: Part,
     pub terms: serde_json::Value,
+    /// This device is in the call already and lost its line.
+    pub again: bool,
 }
 
 /// The hub let this device in.
@@ -315,6 +323,11 @@ impl Caller {
     /// Something changed in the chats, so there may be new keys.
     pub fn look_at_keys(&self) {
         self.tell(Input::Keys);
+    }
+
+    /// This device reaches the hub another way than before, such as after it left the house.
+    pub fn moved(&self) {
+        self.tell(Input::Moved);
     }
 
     pub fn calls(&self) -> watch::Receiver<Vec<CallView>> {

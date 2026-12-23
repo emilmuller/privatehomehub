@@ -11,7 +11,6 @@
 //! Every connection is sealed with X25519 and ML-KEM-768 together, and both hubs prove who they are with the key of
 //! their hub ([`hello`]). This crate knows nothing about people, invitations or what homes share.
 
-mod flow;
 mod hello;
 mod http;
 
@@ -25,7 +24,7 @@ use std::{
 use axum::{Router, extract::Request, response::Response};
 use futures::future::BoxFuture;
 use hub_protocol::HubKey;
-use hub_reach::ReachError;
+use hub_reach::{Flows, ReachError};
 use hub_tls::HubIdentity;
 use iroh::{
     Endpoint, Watcher,
@@ -37,10 +36,9 @@ use tokio::{
     task::JoinHandle,
 };
 
-pub use flow::{Flow, FlowSender};
 pub use http::Caller;
 pub use hub_protocol::Place;
-pub use hub_reach::{Reach, Relays};
+pub use hub_reach::{Flow, FlowSender, Reach, Relays};
 
 const PROTOCOL: &[u8] = b"homehub/home/1";
 
@@ -132,7 +130,7 @@ struct Inner {
     router: Mutex<Router>,
     lines: Mutex<HashMap<HubKey, Vec<Connection>>>,
     kept: Mutex<HashMap<HubKey, Kept>>,
-    flows: flow::Flows,
+    flows: Flows,
     news: broadcast::Sender<News>,
     knocking: Semaphore,
 }
@@ -180,7 +178,7 @@ impl Bridge {
             router: Mutex::new(router),
             lines: Mutex::default(),
             kept: Mutex::default(),
-            flows: flow::Flows::default(),
+            flows: Flows::default(),
             news: broadcast::channel(256).0,
             knocking: Semaphore::new(KNOCKING),
         }));
@@ -270,11 +268,8 @@ impl Bridge {
 
     /// Packets for a call. The other hub opens the flow with the same number.
     pub fn flow(&self, hub: HubKey, number: u64) -> Flow {
-        Flow::open(self.clone(), hub, number)
-    }
-
-    pub(crate) fn flows(&self) -> &flow::Flows {
-        &self.0.flows
+        let bridge = self.clone();
+        self.0.flows.with(hub.0, move || bridge.connection(hub)).open(number)
     }
 
     /// The newest one, because an older one may be dead without knowing it.
@@ -410,12 +405,7 @@ impl Bridge {
                 tokio::spawn(http::serve(hub, streams, lock(&self.0.router).clone()));
             }
         };
-        let packets = async {
-            while let Ok(packet) = connection.read_datagram().await {
-                self.0.flows.arrived(hub, packet);
-            }
-        };
-        tokio::join!(requests, packets);
+        tokio::join!(requests, self.0.flows.follow(hub.0, &connection));
         let is_last = {
             let mut lines = lock(&self.0.lines);
             let Some(others) = lines.get_mut(&hub) else { return };

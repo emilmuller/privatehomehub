@@ -85,13 +85,13 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("A family moves in");
         let family = Family::move_in(link).await?;
         fill(&family, config.listen, &data).await?;
-        ai.take_over(&family.bob).await?;
         family.leave().await?;
-    } else if ai.is_wanted() {
-        tracing::warn!("The family lives here already, so the key is not read. Use --fresh for that");
     }
     let friends = if friends { Some(friends::start(&config, hub.address, &data).await?) } else { None };
     chats::stay(hub.address, &data).await?;
+    if hub.setup_link.is_some() || ai.is_wanted() {
+        ai.take_over(hub.address).await?;
+    }
     tracing::info!(
         "The test home is ready on {}. Sign in as bob, alice, emma or rose with the password 123",
         hub.address

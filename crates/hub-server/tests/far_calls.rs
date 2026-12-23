@@ -4,122 +4,39 @@
 mod common;
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
 use common::{TestHub, family, form, people::Person};
-use hub_calls::{CallView, Caller, Chats, Ending, Entered, Entering, From, Setup, Stage};
+use futures::StreamExt;
+use hub_calls::{CallView, Caller, Ending, Setup, Stage};
 use hub_client::{
     Hub as FoundHub, Session,
     messenger::{ChatKind, Wish},
-    protocol::chats::{Address, GoingCall, JoinCall},
+    protocol::chats::GoingCall,
 };
-use tokio::{runtime::Handle, sync::mpsc};
+use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver};
 use uuid::Uuid;
-use zeroize::Zeroizing;
-
-/// What the app does between its chats and its calls.
-struct Bridge {
-    chats: hub_client::Chats,
-    session: Session,
-    online: Handle,
-    signals: mpsc::UnboundedSender<(Uuid, Vec<u8>)>,
-    over: Arc<Mutex<Vec<Ending>>>,
-}
-
-impl Bridge {
-    fn others(&self, chat: Uuid) -> Vec<Address> {
-        let view = self.chats.view().borrow().clone();
-        let members = view.chat(chat).map(|it| it.members.clone()).unwrap_or_default();
-        members.iter().filter(|member| !member.is_me).map(|member| member.address).collect()
-    }
-}
-
-impl Chats for Bridge {
-    fn signal(&self, chat: Uuid, data: Vec<u8>) {
-        _ = self.signals.send((chat, data));
-    }
-
-    fn key(&self, chat: Uuid, call: Uuid) -> Option<(u64, Zeroizing<[u8; 32]>)> {
-        self.chats.call_key(chat, call).ok()
-    }
-
-    fn over(&self, _: Uuid, _: bool, ending: Ending) {
-        self.over.lock().unwrap().push(ending);
-    }
-
-    fn is_group(&self, chat: Uuid) -> bool {
-        self.others(chat).len() > 1
-    }
-
-    fn goes_through_hub(&self, chat: Uuid) -> bool {
-        self.is_group(chat) || self.others(chat).iter().any(|who| who.home != self.chats.me().home)
-    }
-
-    fn enter(&self, entering: Entering, answer: Box<dyn FnOnce(Option<Entered>) + Send>) {
-        let session = self.session.clone();
-        self.online.spawn(async move {
-            let Entering { chat, call, video, part, terms } = entering;
-            let join = JoinCall { call, video, part: part.to_vec().into(), terms };
-            let joined = session.join_call(chat, &join).await.inspect_err(|error| println!("Not let in: {error}"));
-            let entered = |it: hub_client::protocol::chats::JoinedCall| Entered {
-                chat,
-                call: it.call,
-                is_first: it.others.is_empty(),
-                terms: it.terms,
-            };
-            answer(joined.ok().map(entered));
-        });
-    }
-
-    fn leave(&self, chat: Uuid, _: bool) {
-        let session = self.session.clone();
-        self.online.spawn(async move { session.leave_call(chat).await });
-    }
-}
 
 struct Phone {
     caller: Caller,
-    over: Arc<Mutex<Vec<Ending>>>,
+    ended: Mutex<UnboundedReceiver<Ending>>,
+    _phone: hub_call_in::Phone,
 }
 
 impl Phone {
     fn of(person: &Person) -> Self {
-        let (signals, mut open) = mpsc::unbounded_channel::<(Uuid, Vec<u8>)>();
-        let telling = person.chats.clone();
-        tokio::spawn(async move {
-            while let Some((chat, data)) = open.recv().await {
-                if let Err(error) = telling.signal(chat, &data).await {
-                    println!("Not told: {error}");
-                }
-            }
-        });
-        let over = Arc::<Mutex<Vec<Ending>>>::default();
-        let bridge = Bridge {
-            chats: person.chats.clone(),
-            session: person.session.clone(),
-            online: Handle::current(),
-            signals,
-            over: over.clone(),
-        };
-        let (account, device) = (person.chats.me().mark(), person.chats.device());
-        let caller = Caller::start(Setup { account, device, pretend: true, ..Setup::default() }, bridge).unwrap();
-        let (mut heard, hears) = (person.chats.signals(), caller.clone());
-        tokio::spawn(async move {
-            while let Ok(signal) = heard.recv().await {
-                let from = From { chat: signal.chat, account: signal.from.mark(), device: signal.device };
-                hears.hear(from, &signal.data);
-            }
-        });
-        let (mut view, looks) = (person.chats.view(), caller.clone());
-        tokio::spawn(async move {
-            while view.changed().await.is_ok() {
-                view.mark_unchanged();
-                looks.look_at_keys();
-            }
-        });
-        Self { caller, over }
+        let setup = Setup { pretend: true, ..Setup::default() };
+        let (session, chats) = (person.session.clone(), person.chats.clone());
+        let (phone, ended) = hub_call_in::Phone::start(session, chats, setup, &Handle::current()).unwrap();
+        Self { caller: phone.caller.clone(), ended: Mutex::new(ended), _phone: phone }
+    }
+
+    /// How the calls ended that began here.
+    fn over(&self) -> Vec<Ending> {
+        let mut ended = self.ended.lock().unwrap();
+        std::iter::from_fn(|| ended.try_recv().ok()).collect()
     }
 
     async fn sees(&self, what: &str, look: impl Fn(&[CallView]) -> bool) -> Vec<CallView> {
@@ -201,7 +118,7 @@ async fn two_homes_call_each_other() {
         one.caller.call(chat, false);
         two.caller.hang_up(two.rings().await.id);
         one.is_quiet().await;
-        assert_eq!(one.over.lock().unwrap().drain(..).collect::<Vec<_>>(), [Ending::Declined]);
+        assert_eq!(one.over(), [Ending::Declined]);
 
         let start = Instant::now();
         one.caller.call(chat, true);
@@ -223,9 +140,9 @@ async fn two_homes_call_each_other() {
         }
         two.caller.hang_up(ring.id);
         tokio::join!(one.is_quiet(), two.is_quiet());
-        let over: Vec<Ending> = one.over.lock().unwrap().drain(..).collect();
+        let over = one.over();
         assert!(matches!(over[..], [Ending::Done { .. }]), "{over:?}");
-        assert!(two.over.lock().unwrap().is_empty());
+        assert!(two.over().is_empty());
         goes_on(&emil, "that it is over", <[_]>::is_empty).await;
         goes_on(&kari, "that it is over", <[_]>::is_empty).await;
     }
@@ -287,4 +204,79 @@ async fn two_homes_call_each_other() {
     goes_on(&emil, "that it is over", <[_]>::is_empty).await;
     drop((phones, emil, anna, kari));
     hub.running.stop().await.unwrap();
+}
+
+/// The same device in another place, where none of the addresses at home lead anywhere.
+async fn elsewhere(session: Session) -> Session {
+    let changes = tokio::spawn(session.changes().for_each(|_| async {}));
+    let start = Instant::now();
+    let mut saved = loop {
+        let saved = serde_json::to_value(session.save()).unwrap();
+        if saved.get("place").is_some() {
+            break saved;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "the hub does not say where it is");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    changes.abort();
+    drop(session);
+    saved["addresses"] = serde_json::json!(["127.0.0.1:1"]);
+    let session = Session::restore(serde_json::from_value(saved).unwrap()).await.unwrap();
+    assert!(session.hub().is_away());
+    session
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn somebody_calls_home_from_elsewhere() {
+    let folder = tempfile::tempdir().unwrap();
+    let (hub, other) = tokio::join!(TestHub::start_with(|config| config.unlisted = true), TestHub::start());
+    let (emil, anna) = family(&hub).await;
+    let link = other.setup_link();
+    let place = hub_client::SignUp { hub_name: Some("Kari's place".into()), ..form("kari", "Kari", "horse correct") };
+    let kari = FoundHub::from_link(&link).await.unwrap().sign_up(&link, place).await.unwrap();
+    let invitation = emil.invite_home(vec![emil.me().await.unwrap().person.id]).await.unwrap();
+    kari.connect_home(invitation.link, vec![kari.me().await.unwrap().person.id]).await.unwrap();
+    emil.open_from_anywhere(true).await.unwrap();
+    let emil = elsewhere(emil).await;
+
+    let [emil, anna, kari] = [&emil, &anna, &kari].map(|session| Person::open(session, folder.path()));
+    let (emil, anna, kari) = tokio::join!(emil, anna, kari);
+    for (one, two) in [(&emil, &kari), (&kari, &emil), (&emil, &anna)] {
+        one.sees("somebody to write to", |view| {
+            view.contacts.iter().find(|it| it.address == two.address && it.identity.is_some()).map(drop)
+        })
+        .await;
+    }
+    let [at_emil, at_anna, at_kari] = [&emil, &anna, &kari].map(Phone::of);
+    for (who, at_other) in [(&anna, &at_anna), (&kari, &at_kari)] {
+        for starts in [&emil, who] {
+            // Each home keeps one of the chats with Kari.
+            let kind = if starts.address == emil.address { ChatKind::Direct } else { ChatKind::Group };
+            let with = if starts.address == emil.address { who } else { &emil };
+            let chat = starts.chats.start(kind, "Talk", "", &[with.address], false).unwrap();
+            starts.chats.say(chat, "Can I call?").unwrap();
+            all_in(&[&emil, who], chat).await;
+            for (one, two) in [(&at_emil, at_other), (at_other, &at_emil)] {
+                one.caller.call(chat, true);
+                let ring = two.rings().await;
+                let start = Instant::now();
+                two.caller.answer(ring.id, true);
+                tokio::join!(one.hears(1), two.hears(1));
+                println!("Both hear each other after {:?}", start.elapsed());
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                for phone in [one, two] {
+                    let quality = phone.hears(1).await.quality;
+                    println!("{quality:?}");
+                    assert!(quality.made_up < 0.15, "{quality:?}");
+                }
+                two.caller.hang_up(ring.id);
+                tokio::join!(one.is_quiet(), two.is_quiet());
+                let over = one.over();
+                assert!(matches!(over[..], [Ending::Done { .. }]), "{over:?}");
+                goes_on(&emil, "that it is over", <[_]>::is_empty).await;
+            }
+        }
+    }
+    drop((at_emil, at_anna, at_kari, emil, anna, kari));
+    tokio::join!(async { hub.running.stop().await.unwrap() }, async { other.running.stop().await.unwrap() });
 }

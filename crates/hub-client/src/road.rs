@@ -16,7 +16,7 @@ use futures::{
     FutureExt,
     future::{Either, select, select_ok},
 };
-use hub_away::{Network, Way};
+use hub_away::{Flow, Network, Way};
 use hub_crypto::away::AwayKey;
 use hub_protocol::{HubInfo, HubKey, Place};
 use hub_tls::{Trust, client_config};
@@ -148,6 +148,11 @@ impl Road {
             Some(Afar { way, http, large }) => (if is_large { large } else { http }.clone(), way.address().to_string()),
             None => (self.http.clone(), state.addresses.first().cloned().unwrap_or_default()),
         }
+    }
+
+    /// For packets that may get lost, while this device is not at home. At home it does not need that.
+    pub fn flow(&self, number: u64) -> Option<Flow> {
+        self.state().afar.as_ref().map(|afar| afar.way.flow(number))
     }
 
     pub fn is_away(&self) -> bool {

@@ -1320,11 +1320,11 @@ async fn it_passes_things_on_and_reads_only_the_chats_it_shares_with_somebody() 
         view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= 3 && view.online
     };
     tokio::time::timeout(Duration::from_secs(20), known.wait_for(is_known)).await.unwrap().unwrap();
-    let sealed = annas.start(ChatKind::Group, "A surprise", "", &[emils.me().account], false).unwrap();
+    let sealed = annas.start(ChatKind::Group, "A surprise", "", &[emils.me()], false).unwrap();
     annas.say(sealed, "Pizza for the surprise").unwrap();
     let alone = annas.start(ChatKind::Group, "Without Emil", "", &[], true).unwrap();
     annas.say(alone, "Pizza without Emil").unwrap();
-    let chat = annas.start(ChatKind::Direct, "", "", &[emils.me().account], true).unwrap();
+    let chat = annas.start(ChatKind::Direct, "", "", &[emils.me()], true).unwrap();
     annas.say(chat, "Pizza on Saturday?").unwrap();
     let mut said = String::new();
     for _ in 0..40 {
@@ -1464,7 +1464,7 @@ async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
     };
     tokio::time::timeout(Duration::from_secs(20), known.wait_for(is_known)).await.unwrap().unwrap();
     // The AI is not in this chat, and still hears of it, because Anna lets it.
-    let chat = annas.start(ChatKind::Direct, "", "", &[emils.me().account], false).unwrap();
+    let chat = annas.start(ChatKind::Direct, "", "", &[emils.me()], false).unwrap();
     let at = |latitude: f64| {
         let (at, longitude) = (jiff::Timestamp::now(), 10.7522);
         annas.be_at(Position { latitude, longitude, accuracy: Some(10.), heading: None, speed: Some(10.), at });

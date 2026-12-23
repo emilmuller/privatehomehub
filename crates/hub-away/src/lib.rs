@@ -8,6 +8,7 @@
 //!   internet do not even see a sign-in.
 //! - The device opens a [`Way`], which looks like an address on the device itself. A [`Network`] tells it when it is
 //!   somewhere else.
+//! - For calls, both can open a [`Flow`] of packets that may get lost.
 
 mod door;
 mod network;
@@ -19,7 +20,7 @@ use iroh::endpoint::{QuicTransportConfig, RecvStream, SendStream, VarInt};
 use tokio::io::Join;
 
 pub use door::{Door, Porter, Visit};
-pub use hub_reach::{Reach, Relays, stand_in};
+pub use hub_reach::{Flow, FlowsWith, Reach, Relays, stand_in};
 pub use network::Network;
 pub use way::Way;
 
@@ -70,6 +71,8 @@ fn transport() -> QuicTransportConfig {
         .receive_window(VarInt::from_u32(2 * WINDOW))
         // What waits here holds up everything that comes after it.
         .send_window(4 << 20)
+        // A voice that waits longer than this is of no use.
+        .datagram_send_buffer_size(256 * 1024)
         .max_idle_timeout(SILENCE.try_into().ok())
         .keep_alive_interval(STILL_HERE)
         .build()

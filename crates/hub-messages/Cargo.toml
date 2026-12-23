@@ -15,6 +15,7 @@ hub-home.workspace = true
 hub-homes.workspace = true
 hub-live.workspace = true
 hub-protocol.workspace = true
+hub-reach.workspace = true
 hub-relay.workspace = true
 hub-vault.workspace = true
 hub-web.workspace = true

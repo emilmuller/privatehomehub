@@ -5,7 +5,9 @@
 //! packets on, and cannot open them.
 //!
 //! This crate only decides how such an endpoint is set up here. What goes over it is up to `hub-bridge`, for hubs of
-//! different homes, and `hub-away`, for devices that are not at home.
+//! different homes, and `hub-away`, for devices that are not at home. Both can carry a [`Flow`].
+
+mod flow;
 
 use std::{
     fmt,
@@ -14,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+pub use flow::{Flow, FlowSender, Flows, FlowsWith};
 use hub_protocol::Place;
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr,
