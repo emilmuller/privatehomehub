@@ -48,10 +48,13 @@ if (-not $Remove) {
     finally { Pop-Location }
 }
 
-# Programs that run cannot be replaced. The app is asked to close, and the hub finishes what it is doing.
-Get-Process 'homehub' -ErrorAction SilentlyContinue | Where-Object Path -Like "$programs\*" | ForEach-Object {
-    [void]$_.CloseMainWindow()
-    if (-not $_.WaitForExit(5000)) { $_.Kill(); $_.WaitForExit() }
+# Programs that run cannot be replaced. The app is asked to close completely, and the hub finishes what it is doing.
+$running = Get-Process 'homehub' -ErrorAction SilentlyContinue | Where-Object Path -Like "$programs\*"
+if ($running) {
+    $asks = if ($Remove) { $programs } else { Join-Path $repository 'target\release' }
+    Start-Process (Join-Path $asks 'homehub.exe') '--quit' -Wait
+    # One that is too old to understand it, or that hangs.
+    $running | ForEach-Object { if (-not $_.WaitForExit(5000)) { $_.Kill(); $_.WaitForExit() } }
 }
 if (Test-Path $server) {
     Invoke-Program $server @('stop')
