@@ -108,9 +108,7 @@ impl Seen {
 
     fn open(&self, occurrence: &Occurrence) -> impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + use<> {
         let (occurrence, known) = (occurrence.clone(), self.known.clone());
-        move |_, window, cx| {
-            Details::open(occurrence.clone(), known.is_editable(&occurrence), known.clone(), window, cx)
-        }
+        move |_, window, cx| Details::open_from_elsewhere(occurrence.clone(), known.clone(), window, cx)
     }
 
     /// One event with room around it: the day like on a leaf of a calendar, and next to it everything else.

@@ -17,7 +17,7 @@ with one press what to keep, so it has to be right and short.
 What to write down in `things`:
 - event: something that takes place, such as a trip, a meeting, an appointment, a party or days off.
 - reminder: something the family must do before a certain day, such as paying, answering, signing up or handing in a \
-form. An invoice is one reminder with its amount. If several amounts are possible, take what is to be paid now.
+form. Whatever has to be paid is one reminder with its amount, account and reference, also if it is not an invoice. If several amounts are possible, take what is to be paid now.
 - chore: something practical to do at home that has no day of its own, such as putting names on clothes.
 
 How to choose:
@@ -97,7 +97,8 @@ pub struct Thing {
     /// One emoji that stands for it, such as 🦷 for the dentist.
     #[serde(default)]
     pub icon: Option<String>,
-    /// If something has to be paid.
+    /// What to pay, and where to. Always fill it in for a reminder to pay, also if the letter says it somewhere else than
+    /// the day.
     #[serde(default)]
     pub amount: Option<Amount>,
     pub quote: String,

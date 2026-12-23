@@ -12,7 +12,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, Toolbar, paper, screen,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, Toolbar, paper, screen, smooth,
 };
 use uuid::Uuid;
 
@@ -390,7 +390,11 @@ impl Render for Page {
                 .gap(px(18.))
                 .max_w(PAGE_WIDTH)
                 .child(header)
-                .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+                .child(
+                    smooth("trouble")
+                        .in_gap(px(18.))
+                        .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+                )
                 .child(self.connect(cx))
                 .child(list)
                 .children(self.connected.ready().and_then(|connected| self.addresses(connected, cx))),

@@ -8,7 +8,7 @@ use hub_client::{
 };
 use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{
-    ActiveStyle, Appearance, Button, Card, Field, Icon, Notice, Segmented, StyledText, Tone, page, row, switch,
+    ActiveStyle, Appearance, Button, Card, Field, Icon, Notice, Segmented, StyledText, Tone, page, row, smooth, switch,
 };
 
 use crate::{locate, look};
@@ -242,7 +242,11 @@ impl Render for YourHome {
                 .flex_col()
                 .gap(px(16.))
                 .text_body(&style)
-                .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+                .child(
+                    smooth("trouble")
+                        .in_gap(px(16.))
+                        .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+                )
                 .child(self.home(cx))
                 .child(self.look(cx)),
             cx,

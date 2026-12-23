@@ -1,0 +1,78 @@
+//! Opens an event from anywhere in the app, next to where somebody clicked.
+
+use std::sync::Arc;
+
+use gpui_kit::{App, Window};
+use hub_app::{Account, online};
+use hub_client::{Error, Session, protocol::calendar::*};
+use jiff::{ZonedDateTime, civil::Date};
+use uuid::Uuid;
+
+use crate::{
+    details::Details,
+    page::{self, Known},
+    words,
+};
+
+/// How many days ahead somebody most likely means the next one.
+const SOON: i32 = 60;
+
+/// Opens one occurrence of an event, or something else that is on a calendar.
+pub fn open_event(occurrence: Occurrence, window: &mut Window, cx: &mut App) {
+    open_found(|_| async move { Ok(Some(occurrence)) }, window, cx);
+}
+
+/// The same for a notification, which is in no window. Without any window the calendar opens, too.
+pub fn open_event_from_afar(occurrence: Occurrence, cx: &mut App) {
+    let window = cx.active_window().or_else(|| cx.windows().into_iter().next());
+    let opened = window.map(|window| {
+        window.update(cx, |_, window, cx| {
+            window.activate_window();
+            open_event(occurrence.clone(), window, cx);
+        })
+    });
+    if !matches!(opened, Some(Ok(()))) {
+        page::show(occurrence, cx);
+    }
+}
+
+/// The next one of an event, or else the one on the day it is about.
+pub fn open_event_on(event: Uuid, day: Date, window: &mut Window, cx: &mut App) {
+    let find = move |session: Session| async move {
+        let today = ZonedDateTime::now().date();
+        for (from, days) in [(today, SOON), (day, 1)] {
+            let to = words::days_after(from, days);
+            let request = AgendaRequest { from, to, time_zone: hub_client::time_zone(), calendars: vec![] };
+            let mut found = session.agenda(&request).await?.occurrences.into_iter();
+            if let Some(found) = found.find(|occurrence| occurrence.event == Some(event)) {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
+    };
+    open_found(find, window, cx);
+}
+
+fn open_found<F>(find: impl FnOnce(Session) -> F + Send + 'static, window: &mut Window, cx: &mut App)
+where
+    F: Future<Output = Result<Option<Occurrence>, Error>> + Send + 'static,
+{
+    let session = Account::session(cx);
+    let call = online(cx, async move {
+        let found = find(session.clone());
+        tokio::try_join!(found, session.calendars(), session.people())
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let Ok((Some(occurrence), calendars, people)) = call.await else { return };
+            let now = ZonedDateTime::now();
+            let known = Known {
+                calendars: Arc::new(calendars),
+                people: Arc::new(people.into_iter().map(|person| person.person).collect()),
+                today: now.date(),
+                zone: now.time_zone().clone(),
+            };
+            let _ = cx.update(|window, cx| Details::open_from_elsewhere(occurrence, known, window, cx));
+        })
+        .detach();
+}
