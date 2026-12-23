@@ -36,6 +36,7 @@ pub(crate) struct Item {
     pub taken_at: SqlTimestamp,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
+    pub location: Option<String>,
     pub has_preview: bool,
     pub glimpse: Option<Vec<u8>>,
     pub inside: Option<i64>,
@@ -56,7 +57,7 @@ macro_rules! items {
     ($rest:literal) => {
         concat!(
             "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, i.width, i.height, i.seconds,
-                    i.taken_at, i.latitude, i.longitude, i.uploaded_by, i.added_at, i.trashed_at,
+                    i.taken_at, i.latitude, i.longitude, i.location, i.uploaded_by, i.added_at, i.trashed_at,
                     i.out_of_photos, i.motion_at, i.motion_len, i.motion, i.stack,
                     p.source is not null as has_preview, p.glimpse,
                     case when i.kind = 'folder' then
@@ -111,6 +112,7 @@ impl Item {
             seconds: self.seconds,
             taken_at: self.taken_at.to_jiff(),
             place: self.latitude.zip(self.longitude),
+            location: self.location.unwrap_or_default(),
             has_preview: self.has_preview,
             glimpse: self.glimpse.map(Into::into),
             inside: self.inside.map(|n| n as u64),

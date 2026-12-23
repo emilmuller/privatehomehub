@@ -46,6 +46,9 @@ pub enum Set {
     /// Things that people could do in the app themselves.
     Acts,
     HeldOutActs,
+    /// Photos and files to find, share and put in order.
+    Library,
+    HeldOutLibrary,
     All,
 }
 
@@ -60,6 +63,8 @@ pub enum Place {
     Papers,
     /// The assistant, doing what people do in the app.
     Acts,
+    /// The assistant, with photos and files to put in order.
+    Library,
 }
 
 impl Set {
@@ -75,6 +80,8 @@ impl Set {
             Self::HeldOutPapers => place == Place::Papers && task.held_out,
             Self::Acts => place == Place::Acts && !task.held_out,
             Self::HeldOutActs => place == Place::Acts && task.held_out,
+            Self::Library => place == Place::Library && !task.held_out,
+            Self::HeldOutLibrary => place == Place::Library && task.held_out,
             Self::All => true,
         }
     }

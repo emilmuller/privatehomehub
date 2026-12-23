@@ -47,6 +47,9 @@ pub struct File {
     pub taken_at: Timestamp,
     /// Where it was taken, as latitude and longitude.
     pub place: Option<(f64, f64)>,
+    /// The town, region and country there, such as `Edinburgh, Scotland, United Kingdom`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub location: String,
     pub has_preview: bool,
     /// The picture as a blur, see [`WallPhoto::glimpse`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
