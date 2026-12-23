@@ -1,0 +1,335 @@
+//! The earth from space, for as long as there is no photo to show. It moves slowly while somebody looks at it, stands
+//! still when nobody does, and comes down to the home when somebody comes in.
+
+use std::{
+    f32::consts::TAU,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use futures::{FutureExt, StreamExt, channel::mpsc, select_biased};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Bounds, ContentMask, Context, DevicePixels, DynamicTexture, Pixels, Point, RenderImage, Size, Task, Window, canvas,
+    point, px,
+};
+use hub_earth::{Camera, Earth, Picture, Shot, Spot};
+use image::{Frame, RgbaImage};
+use jiff::Timestamp;
+
+use super::{Backdrop, sky::Place};
+use crate::{motion::settle, style::Outside, system::wants_motion};
+
+/// While it only drifts, so little changes that more would be a waste.
+const DRIFTING: Duration = Duration::from_millis(50);
+/// While it follows the pointer or flies.
+const FLYING: Duration = Duration::from_millis(16);
+/// While it stands still, for the sun.
+const STILL: Duration = Duration::from_secs(60);
+/// How long it takes to come closer when the window opens.
+const ARRIVE: f32 = 2.6;
+/// How long it takes from there down to the home.
+const DOWN: f32 = 1.1;
+/// Seconds after which nobody looks any more, if nothing happens in the window.
+const PATIENCE: f32 = 240.;
+/// A computer that needs longer for a picture has no graphics card worth the name, and shows a still one.
+const SLOW: Duration = Duration::from_millis(45);
+/// How many pictures in a row have to be that slow, because every computer is busy with something else now and then.
+const TOO_MANY: u32 = 12;
+/// More pixels than this nobody sees while everything moves.
+const LARGEST: f32 = 3_700_000.;
+
+pub(super) struct Orbit {
+    texture: Option<(DynamicTexture, Size<DevicePixels>)>,
+    /// What the window looks like out of focus is made from this from time to time.
+    pub still: Option<Arc<RenderImage>>,
+    still_at: Option<Instant>,
+    /// Since when it is there.
+    began: Option<Instant>,
+    /// Since when it comes down.
+    down: Option<Instant>,
+    /// Seconds that it has moved for, and how fast it does now, from 0 to 1.
+    life: f32,
+    pace: f32,
+    last: Instant,
+    /// Where the pointer pulls it, from -1 to 1, and where it is by now.
+    pull: Point<f32>,
+    lean: Point<f32>,
+    touched: Instant,
+    /// Pictures in a row that took too long.
+    slow: u32,
+    wake: mpsc::UnboundedSender<()>,
+    _drawing: Task<()>,
+}
+
+impl Orbit {
+    pub fn new(window: &mut Window, cx: &mut Context<Backdrop>) -> Self {
+        let (wake, mut woken) = mpsc::unbounded();
+        let drawing = cx.spawn_in(window, async move |this, cx| {
+            let made = cx.background_executor().spawn(async { Earth::new(Timestamp::now()) }).await;
+            let earth = match made {
+                Ok(earth) => Arc::new(Mutex::new(earth)),
+                Err(error) => {
+                    tracing::warn!(%error, "the earth cannot be drawn here");
+                    return;
+                }
+            };
+            // The first picture takes longer everywhere, and the second one tells how fast this computer is.
+            let mut rehearsals = 2;
+            loop {
+                let next = this.update_in(cx, |this, window, cx| {
+                    let outside = Outside::get(cx).place;
+                    this.orbit.as_mut().map(|orbit| orbit.next(outside, window))
+                });
+                let Ok(Some((shot, wait))) = next else { break };
+                let started = Instant::now();
+                let drawn = cx.background_executor().spawn({
+                    let earth = earth.clone();
+                    async move { earth.lock().unwrap_or_else(|broken| broken.into_inner()).draw(&shot) }
+                });
+                let picture = match drawn.await {
+                    Ok(picture) => picture,
+                    Err(error) => {
+                        // Such as after the driver was updated. The last picture stays.
+                        tracing::warn!(%error, "the earth could not be drawn");
+                        break;
+                    }
+                };
+                let took = started.elapsed();
+                let shown = this.update_in(cx, |this, window, cx| {
+                    let Some(orbit) = &mut this.orbit else { return };
+                    if rehearsals > 0 {
+                        orbit.slow = if took > SLOW { TOO_MANY } else { 0 };
+                        return;
+                    }
+                    if !orbit.is_slow() {
+                        orbit.slow = if took > SLOW { orbit.slow + 1 } else { 0 };
+                    }
+                    if orbit.show(picture, window) {
+                        this.refocus(Duration::ZERO, window, cx);
+                    }
+                    cx.notify();
+                });
+                if shown.is_err() {
+                    break;
+                }
+                if rehearsals > 0 {
+                    rehearsals -= 1;
+                    continue;
+                }
+                while woken.try_recv().is_ok() {}
+                let mut timer = cx.background_executor().timer(wait.saturating_sub(started.elapsed())).fuse();
+                select_biased! {
+                    () = timer => {}
+                    more = woken.next() => if more.is_none() { break },
+                }
+            }
+        });
+        let now = Instant::now();
+        Self {
+            texture: None,
+            still: None,
+            still_at: None,
+            began: None,
+            down: None,
+            life: 0.,
+            pace: 1.,
+            last: now,
+            pull: Point::default(),
+            lean: Point::default(),
+            touched: now,
+            slow: 0,
+            wake,
+            _drawing: drawing,
+        }
+    }
+
+    /// Somebody is here, with the pointer at this place in the window.
+    pub fn touch(&mut self, at: Point<Pixels>, window: &Window) {
+        let size = window.viewport_size();
+        self.pull = point(at.x / size.width * 2. - 1., at.y / size.height * 2. - 1.);
+        let was_still = self.pace < 0.05;
+        self.touched = Instant::now();
+        if was_still {
+            self.wake();
+        }
+    }
+
+    /// Something else changed, such as the size of the window.
+    pub fn wake(&self) {
+        // Without anybody at the other end there is nothing to draw.
+        drop(self.wake.unbounded_send(()));
+    }
+
+    fn is_slow(&self) -> bool {
+        self.slow >= TOO_MANY
+    }
+
+    pub fn is_close(&self) -> bool {
+        self.down.is_some()
+    }
+
+    /// Comes down to the home.
+    pub fn come_down(&mut self) {
+        if self.down.is_none() {
+            self.down = Some(Instant::now());
+            self.touched = Instant::now();
+            self.wake();
+        }
+    }
+
+    /// How long until it is close enough to the ground for something else to take over.
+    pub fn until_close(&self) -> Duration {
+        let passed = self.down.map_or(Duration::ZERO, |then| then.elapsed());
+        let is_seen = self.texture.is_some() && wants_motion() && !self.is_slow();
+        if is_seen { Duration::from_secs_f32(DOWN * 0.45).saturating_sub(passed) } else { Duration::ZERO }
+    }
+
+    /// What to draw now, and how long that is good for.
+    fn next(&mut self, home: Option<Place>, window: &Window) -> (Shot, Duration) {
+        let now = Instant::now();
+        let passed = (now - self.last).as_secs_f32().min(0.1);
+        self.last = now;
+        let since = |then: Instant| (now - then).as_secs_f32();
+
+        let moves = wants_motion() && !self.is_slow();
+        let is_watched = window.is_window_active() && since(self.touched) < PATIENCE;
+        // It never stops at once, as nothing that heavy does.
+        let pace = if moves && is_watched { 1. } else { 0. };
+        self.pace += (pace - self.pace) * (1. - (-passed * 1.6).exp());
+        self.life += passed * self.pace;
+        let follow = 1. - (-passed * 2.4).exp();
+        let away = point(self.pull.x - self.lean.x, self.pull.y - self.lean.y);
+        self.lean = point(self.lean.x + away.x * follow, self.lean.y + away.y * follow);
+
+        let whole = |since: f32, takes: f32| if moves { settle((since / takes).min(1.)) } else { 1. };
+        let arrived = whole(self.began.map_or(0., since), ARRIVE);
+        let down = self.down.map_or(0., |then| if moves { ease((since(then) / DOWN).min(1.)) } else { 1. });
+        let view = window.viewport_size();
+        let home = home.unwrap_or_else(Place::of_this_computer);
+        let camera = far(home, view, self.life, arrived, self.lean).towards(near(home, self.life, self.lean), down);
+
+        let flies = moves
+            && (arrived < 1.
+                || (self.down.is_some() && down < 1.)
+                || (away.x.abs() + away.y.abs() > 0.02 && is_watched));
+        let wait = if flies {
+            FLYING
+        } else if self.pace > 0.02 {
+            DRIFTING
+        } else {
+            STILL
+        };
+        let (width, height) = (view.width.as_f32().max(1.), view.height.as_f32().max(1.));
+        let detail = window.scale_factor().min((LARGEST / (width * height)).sqrt());
+        let size = ((width * detail).round() as u32, (height * detail).round() as u32);
+        (Shot { size, moment: Timestamp::now(), camera, life: self.life }, wait)
+    }
+
+    /// Whether what is made of glass needs a new look at it as well.
+    fn show(&mut self, picture: Picture, window: &mut Window) -> bool {
+        let size = Size { width: DevicePixels(picture.size.0 as i32), height: DevicePixels(picture.size.1 as i32) };
+        let whole = Bounds { origin: Point::default(), size };
+        let updated = match self.texture {
+            Some((texture, was)) if was == size => {
+                window.update_dynamic_texture(texture, whole, &picture.bytes, picture.stride)
+            }
+            before => window.create_dynamic_texture(size, &picture.bytes, picture.stride).map(|texture| {
+                self.texture = Some((texture, size));
+                if let Some((old, _)) = before {
+                    window.remove_dynamic_texture(old);
+                }
+            }),
+        };
+        if let Err(error) = updated {
+            tracing::warn!(%error, "the picture of the earth could not be shown");
+            return false;
+        }
+        self.began.get_or_insert_with(Instant::now);
+        let is_old = self.still_at.is_none_or(|then| then.elapsed() > Duration::from_millis(700));
+        if is_old {
+            self.still = picture_of(picture);
+            self.still_at = Some(Instant::now());
+        }
+        is_old
+    }
+
+    /// Fills its parent, however large the last picture was.
+    pub fn view(&self) -> Option<impl IntoElement + use<>> {
+        let (texture, size) = self.texture?;
+        let view = canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let (wide, high) = (size.width.0 as f32, size.height.0 as f32);
+                let zoom = (bounds.size.width.as_f32() / wide).max(bounds.size.height.as_f32() / high);
+                let whole = Bounds::centered_at(bounds.center(), gpui_kit::size(px(wide * zoom), px(high * zoom)));
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    if let Err(error) = window.paint_dynamic_texture(whole, texture) {
+                        tracing::debug!(%error, "the earth is gone");
+                    }
+                });
+            },
+        );
+        Some(view.absolute().inset_0())
+    }
+}
+
+impl Drop for Orbit {
+    fn drop(&mut self) {
+        if let Some((texture, _)) = self.texture {
+            texture.remove();
+        }
+    }
+}
+
+/// From where the whole earth is a ball: beside what people fill in, or above it in a narrow window.
+fn far(home: Place, view: Size<Pixels>, life: f32, arrived: f32, lean: Point<f32>) -> Camera {
+    const LENS: f32 = 0.2126;
+    let is_wide = view.width > view.height * 1.05;
+    let (radius, middle, roll) = if is_wide { (1.12, [0.50, -0.30], 14.) } else { (0.95, [0.1, 0.55], 14.) };
+    // Back and forth once in nine minutes, and at first from the side.
+    let sway = 11. * (life / 540. * TAU).sin() - 38. * (1. - arrived) - 3. * lean.x;
+    Camera {
+        over: Spot {
+            // The home is a little above the middle, where the ball does not bend away yet.
+            latitude: (home.latitude * 0.82).clamp(-62., 62.) + f64::from(1.6 * lean.y),
+            longitude: home.longitude + f64::from(sway),
+        },
+        distance: Camera::distance_for(radius * (0.86 + 0.14 * arrived), LENS),
+        middle,
+        lens: LENS,
+        tilt: 0.,
+        roll,
+    }
+}
+
+/// From where the lights of the home are close, and the edge of the earth is an arc.
+fn near(home: Place, life: f32, lean: Point<f32>) -> Camera {
+    let sway = 5. * (life / 420. * TAU).sin() - 1.2 * lean.x;
+    Camera {
+        over: Spot {
+            latitude: (home.latitude - 23.).clamp(-78., 60.) + f64::from(0.6 * lean.y),
+            longitude: home.longitude + f64::from(sway),
+        },
+        distance: 1.38,
+        middle: [0., 0.],
+        lens: 0.36,
+        tilt: 34.,
+        roll: -5.,
+    }
+}
+
+/// Slow at both ends, like everything that is heavy.
+fn ease(t: f32) -> f32 {
+    if t < 0.5 { 4. * t * t * t } else { 1. - (2. - 2. * t).powi(3) / 2. }
+}
+
+fn picture_of(Picture { size: (width, height), bytes, stride }: Picture) -> Option<Arc<RenderImage>> {
+    let row = width as usize * 4;
+    let tight = if stride as usize == row {
+        bytes
+    } else {
+        bytes.chunks_exact(stride as usize).flat_map(|line| &line[..row]).copied().collect()
+    };
+    Some(Arc::new(RenderImage::new(vec![Frame::new(RgbaImage::from_raw(width, height, tight)?)])))
+}

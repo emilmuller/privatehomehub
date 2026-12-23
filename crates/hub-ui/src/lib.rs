@@ -58,13 +58,13 @@ pub use frame::{
     set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
     side_widths, status_bar, window_menu_button,
 };
-pub use glass::{FLOATING_SHADOW, floating_sheet, glass, paper, well};
+pub use glass::{FLOATING_SHADOW, floating_sheet, glass, paper, sheet, well};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
-pub use on_photo::{OnPhoto, on_photo};
+pub use on_photo::{OnPhoto, by_night, on_photo};
 pub use outside::{Backdrop, Place, Sky, Weather};
 pub use page::{PAGE_WIDTH, page, row};
 pub use parts::{
@@ -75,7 +75,8 @@ pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
 pub use region::{Region, region};
 pub use sign::Sign;
 pub use style::{
-    ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, home_place, outlook, set_place, set_weather,
+    ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, home_place, outlook, set_night, set_place,
+    set_weather,
 };
 pub use system::has_material;
 pub use taskbar::{TaskbarGroup, set_taskbar_group};

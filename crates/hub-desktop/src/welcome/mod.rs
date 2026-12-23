@@ -129,6 +129,11 @@ impl Welcome {
         }
     }
 
+    /// Whether it is not clear yet if anybody has to do anything here.
+    pub fn is_looking(&self) -> bool {
+        matches!(self.step, Step::Looking)
+    }
+
     fn arrive_by(&mut self, arrival: Arrival, window: &mut Window, cx: &mut Context<Self>) {
         let last = self.people.first().map(|known| known.person.hub.clone());
         if let (Arrival::Start, Some(TestAccount { username, password, hub })) = (&arrival, test_account()) {

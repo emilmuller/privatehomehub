@@ -54,9 +54,9 @@ impl HomeWeather {
     }
 }
 
-fn as_painted(weather: hub_client::protocol::Weather) -> Weather {
-    let hub_client::protocol::Weather { temperature, clouds, rain, snow, fog, thunder, snow_on_ground } = weather;
-    Weather { temperature, clouds, rain, snow, fog, thunder, snow_on_ground }
+fn as_said(weather: hub_client::protocol::Weather) -> Weather {
+    let hub_client::protocol::Weather { temperature, clouds, rain, snow, fog, thunder, .. } = weather;
+    Weather { temperature, clouds, rain, snow, fog, thunder }
 }
 
 /// Everybody the hub knows at home.
@@ -153,7 +153,7 @@ impl TheFacts {
             let Facts { me, location, outside, .. } = facts.read(cx);
             let (me, location, outside) = (me.ready().cloned(), location.ready().cloned(), outside.ready().cloned());
             if let Some(outside) = outside.filter(|outside| outside != cx.global::<HomeWeather>().get()) {
-                set_weather(outside.weather.map(as_painted), cx);
+                set_weather(outside.weather.map(as_said), cx);
                 cx.set_global(HomeWeather(outside));
             }
             if let Some(me) = me.filter(|me| *me != cx.global::<Account>().me) {
