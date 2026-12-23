@@ -311,6 +311,7 @@ impl Papers {
                 id: proposal.id,
                 already: already.like(&proposal),
                 state: proposal.state(),
+                repeats: repeats(&proposal.what.0),
                 what: proposal.what.0,
                 quote: proposal.quote,
                 doubt: proposal.doubt,
@@ -547,6 +548,11 @@ fn is_passing(error: &anyhow::Error) -> bool {
 }
 
 /// What to tell people. The rest is in the log.
+fn repeats(what: &Suggested) -> Option<String> {
+    let (Suggested::Event(details) | Suggested::Reminder(details)) = what else { return None };
+    Some(hub_dates::describe(&details.when, details.repeat.as_ref()?))
+}
+
 fn in_words(error: &anyhow::Error) -> String {
     if let Some(error) = error.downcast_ref::<LetterError>() {
         return error.to_string();

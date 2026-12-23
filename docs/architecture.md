@@ -38,6 +38,7 @@ flowchart LR
     server --> papers[hub-papers]
     papers --> calendar
     papers --> files
+    papers --> dates
     desktop --> papersui[hub-papers-ui]
     papersui --> calendarui
     calendarui --> filesui
