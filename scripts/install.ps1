@@ -11,7 +11,8 @@ data of the hub is somewhere else and stays as it is.
 For a computer that uses a hub that runs on another one.
 
 .PARAMETER NoAutomaticStart
-The hub does not start with Windows. It can be switched on later in the app, under Settings, Your home.
+The hub does not start with Windows. "Start the hub" in the Start menu starts it. The automatic start can be switched on
+later in the app, under Settings, Your home.
 
 .PARAMETER Remove
 Takes the programs away again. The data stays in %LOCALAPPDATA%\PrivateHomeHub.
@@ -20,13 +21,23 @@ param([switch]$AppOnly, [switch]$NoAutomaticStart, [switch]$Remove)
 
 $ErrorActionPreference = 'Stop'
 $programs = Join-Path $env:LOCALAPPDATA 'Programs\PrivateHomeHub'
-$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Private Home Hub.lnk'
+$startMenu = [Environment]::GetFolderPath('Programs')
+$appShortcut = Join-Path $startMenu 'Private Home Hub.lnk'
+$hubShortcut = Join-Path $startMenu 'Private Home Hub - Start the hub.lnk'
 $server = Join-Path $programs 'homehub-server.exe'
 $isUpdate = Test-Path $server
 
 function Invoke-Program([string]$path, [string[]]$arguments) {
     & $path @arguments
     if ($LASTEXITCODE -ne 0) { throw "$path $arguments failed" }
+}
+
+function New-Shortcut([string]$path, [string]$program, [string]$description) {
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+    $link.TargetPath = Join-Path $programs $program
+    $link.WorkingDirectory = $programs
+    $link.Description = $description
+    $link.Save()
 }
 
 if (-not $Remove) {
@@ -50,7 +61,7 @@ if (Test-Path $server) {
 
 if ($Remove) {
     if (Test-Path $server) { Invoke-Program $server @('start-by-itself', 'off') }
-    Remove-Item $shortcut -ErrorAction SilentlyContinue
+    Remove-Item $appShortcut, $hubShortcut -ErrorAction SilentlyContinue
     if (Test-Path $programs) { Remove-Item $programs -Recurse }
     Write-Host 'Private Home Hub is gone. Its data is still in' (Join-Path $env:LOCALAPPDATA 'PrivateHomeHub')
     return
@@ -59,13 +70,10 @@ if ($Remove) {
 New-Item $programs -ItemType Directory -Force | Out-Null
 foreach ($name in $names) { Copy-Item (Join-Path $repository "target\release\$name.exe") $programs -Force }
 
-$link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
-$link.TargetPath = Join-Path $programs 'homehub.exe'
-$link.WorkingDirectory = $programs
-$link.Description = 'Your home, on your own computer'
-$link.Save()
+New-Shortcut $appShortcut 'homehub.exe' 'Your home, on your own computer'
 
 if (-not $AppOnly) {
+    New-Shortcut $hubShortcut 'homehub-background.exe' 'Starts the hub of your home, without a window'
     if ($NoAutomaticStart) { Invoke-Program $server @('start-by-itself', 'off') }
     elseif (-not $isUpdate) { Invoke-Program $server @('start-by-itself', 'on') }
     Start-Process (Join-Path $programs 'homehub-background.exe')
