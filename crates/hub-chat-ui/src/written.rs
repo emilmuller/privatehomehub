@@ -54,12 +54,13 @@ impl Writings {
         let words = match self.0.get(&id).and_then(|laid| laid.shown.as_ref()) {
             Some(Shown { state, is_sheet, is_wide }) => {
                 let is_sheet = *is_sheet && is_colored;
+                let ink = if is_sheet { style.colors.text } else { ink };
                 let words = with_figures(TextView::new(state))
                     .selectable(true)
                     .style(look::markdown(&style, cx))
                     .text_size(size)
                     .line_height(height)
-                    .text_color(if is_sheet { style.colors.text } else { ink })
+                    .text_color(ink)
                     .list_style(StyleRefinement::default().text_color(ink.opacity(0.75)));
                 let sheet = div()
                     .when(is_sheet, |this| {
