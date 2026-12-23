@@ -14,7 +14,7 @@ use hub_client::{
     Ai, Chats, Error, Session,
     messenger::{ChatKind, Position},
     protocol::{
-        Location, ProblemCode, Space,
+        KeepsOrder, Location, ProblemCode, Space,
         ai::{
             AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Content,
             ConversationDetails, ConversationKind, ConversationState, EntryBody, NewConversation, NewMessage,
@@ -1629,6 +1629,8 @@ async fn it_finds_what_is_written_in_files() {
 async fn it_puts_photos_and_files_in_order() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
+    // Copies would stand behind each other.
+    emil.set_keeps_order(KeepsOrder { space: Space::Household, on: false }).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
     let rome = include_bytes!("../../hub-eval/photos/rome.jpg");
     let oslo = include_bytes!("../../hub-eval/photos/oslo.jpg");

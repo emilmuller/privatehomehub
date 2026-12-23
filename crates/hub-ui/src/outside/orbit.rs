@@ -3,11 +3,16 @@
 
 use std::{
     f32::consts::TAU,
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
+    thread,
     time::{Duration, Instant},
 };
 
-use futures::{FutureExt, StreamExt, channel::mpsc, select_biased};
+use futures::{
+    FutureExt, StreamExt,
+    channel::{mpsc, oneshot},
+    select_biased,
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Bounds, ContentMask, Context, DevicePixels, DynamicTexture, Pixels, Point, RenderImage, Size, Task, Window, canvas,
@@ -28,7 +33,8 @@ const FLYING: Duration = Duration::from_millis(16);
 const STILL: Duration = Duration::from_secs(60);
 /// The same while another window is in front.
 const BEHIND: Duration = Duration::from_secs(600);
-/// How long the graphics card keeps the maps of the earth then. They are large, and other programs may need the room.
+/// How long the graphics card keeps the maps of the earth when nobody sees it. They are large, and other programs may
+/// need the room.
 const KEEP: Duration = Duration::from_secs(20);
 /// How long it takes to come closer when the window opens.
 const ARRIVE: f32 = 2.6;
@@ -50,6 +56,40 @@ const SLOW: Duration = Duration::from_millis(45);
 const TOO_MANY: u32 = 12;
 /// More pixels than this nobody sees while everything moves.
 const LARGEST: f32 = 3_700_000.;
+
+/// See [`expect_earth`].
+static EXPECTED: Mutex<Option<oneshot::Receiver<Earth>>> = Mutex::new(None);
+
+/// Begins to get the earth ready while there is no window yet, for when it is the first thing that somebody sees.
+pub fn expect_earth() {
+    let (give, take) = oneshot::channel();
+    *EXPECTED.lock().unwrap_or_else(PoisonError::into_inner) = Some(take);
+    thread::spawn(move || {
+        // If it does not work, whoever wants to see it finds that out as well.
+        let Ok(earth) = Earth::new(Timestamp::now(), None) else { return };
+        if give.send(earth).is_ok() {
+            thread::sleep(KEEP);
+            drop(expected());
+        }
+    });
+}
+
+fn expected() -> Option<oneshot::Receiver<Earth>> {
+    EXPECTED.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+
+/// The earth, drawn by the graphics card that draws the window.
+async fn get_ready(card: Option<String>) -> Option<Earth> {
+    if let Some(expected) = expected()
+        && let Ok(earth) = expected.await
+        && card.as_ref().is_none_or(|card| earth.card() == card)
+    {
+        return Some(earth);
+    }
+    Earth::new(Timestamp::now(), card.as_deref())
+        .inspect_err(|error| tracing::warn!(%error, "the earth cannot be drawn here"))
+        .ok()
+}
 
 pub(super) struct Orbit {
     texture: Option<(DynamicTexture, Size<DevicePixels>)>,
@@ -88,16 +128,9 @@ impl Orbit {
                     Some(earth) => earth,
                     None => {
                         let Ok(card) = this.update_in(cx, |_, window, _| window.gpu_specs()) else { break };
-                        let made = cx.background_executor().spawn(async move {
-                            Earth::new(Timestamp::now(), card.as_ref().map(|card| card.device_name.as_str()))
-                        });
-                        match made.await {
-                            Ok(earth) => earth,
-                            Err(error) => {
-                                tracing::warn!(%error, "the earth cannot be drawn here");
-                                break;
-                            }
-                        }
+                        let ready = get_ready(card.map(|card| card.device_name));
+                        let Some(earth) = cx.background_executor().spawn(ready).await else { break };
+                        earth
                     }
                 };
                 let next = this.update_in(cx, |this, window, cx| {

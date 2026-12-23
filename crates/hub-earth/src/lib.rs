@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use glam::Vec3;
 use jiff::Timestamp;
 
-use gpu::{Canvas, Gpu, Painter};
+use gpu::{COLOUR, Canvas, Gpu, LIGHT, Painter};
 use pictures::Pictures;
 
 pub use heaven::{Spot, sun_over};
@@ -23,6 +23,7 @@ pub use shot::{Camera, Shot};
 pub struct Earth {
     gpu: Gpu,
     ball: Painter,
+    finish: Painter,
     stars: Painter,
     pictures: Pictures,
     canvas: Option<Canvas>,
@@ -35,7 +36,7 @@ pub struct Picture {
     pub stride: u32,
 }
 
-/// What `earth.wgsl` calls `View`.
+/// What `view.wgsl` calls `View`.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct View {
@@ -59,17 +60,28 @@ impl Earth {
     /// draws the window is awake anyway, so say what it is called if you know. Without any, there is no earth.
     pub fn new(moment: Timestamp, card: Option<&str>) -> Result<Self> {
         let gpu = Gpu::find(card)?;
-        let shader = gpu.shader(include_str!("earth.wgsl"));
-        // Some drivers take as long to get the shader ready as it takes to read the pictures.
-        let (ball, stars, pictures) = thread::scope(|scope| {
-            let ball = scope.spawn(|| gpu.painter(&shader, "corner", "picture", None));
-            let stars = scope.spawn(|| gpu.painter(&shader, "star", "speck", Some(heaven::STARS)));
+        macro_rules! shader {
+            ($name:literal) => {
+                gpu.shader(concat!(include_str!("view.wgsl"), include_str!($name)))
+            };
+        }
+        // Windows takes longer to get a shader ready than it takes to read the pictures, so all of it at once.
+        let specks = Some(heaven::STARS);
+        let (ball, finish, stars, pictures) = thread::scope(|scope| {
+            let ball = scope.spawn(|| gpu.painter(&shader!("earth.wgsl"), ["corner", "ball"], LIGHT, None));
+            let finish = scope.spawn(|| gpu.painter(&shader!("finish.wgsl"), ["corner", "finish"], COLOUR, None));
+            let stars = scope.spawn(|| gpu.painter(&shader!("stars.wgsl"), ["star", "speck"], COLOUR, specks));
             let pictures = Pictures::of(moment, &gpu);
-            (ball.join(), stars.join(), pictures)
+            (ball.join(), finish.join(), stars.join(), pictures)
         });
-        let ready = |painter: thread::Result<Painter>| painter.ok().context("the shader of the earth does not work");
-        let (ball, stars, pictures) = (ready(ball)?, ready(stars)?, pictures?);
-        Ok(Self { gpu, ball, stars, pictures, canvas: None })
+        let ready = |painter: thread::Result<Painter>| painter.ok().context("a shader of the earth does not work");
+        let (ball, finish, stars) = (ready(ball)?, ready(finish)?, ready(stars)?);
+        Ok(Self { gpu, ball, finish, stars, pictures: pictures?, canvas: None })
+    }
+
+    /// What the graphics card that draws it is called.
+    pub fn card(&self) -> &str {
+        &self.gpu.name
     }
 
     /// Whether a graphics card draws it. The processor can as well, but needs all of its strength for it.
@@ -83,6 +95,11 @@ impl Earth {
         }
         let view = self.gpu.uniform(bytemuck::bytes_of(&shot.view()));
         let canvas = self.canvas.as_ref().expect("it was just made");
-        canvas.paint(&self.gpu, &[(&self.ball, &self.pictures.with(&view)), (&self.stars, &[view.as_entire_binding()])])
+        let light = wgpu::BindingResource::TextureView(&canvas.light);
+        canvas.paint(
+            &self.gpu,
+            &[(&self.ball, &self.pictures.with(&view))],
+            &[(&self.finish, &[view.as_entire_binding(), light]), (&self.stars, &[view.as_entire_binding()])],
+        )
     }
 }

@@ -2,7 +2,7 @@
 
 use hub_client::{
     Session,
-    protocol::{Destination, File, NewFolder, Space},
+    protocol::{Destination, File, KeepsOrder, NewFolder, Space},
 };
 use uuid::Uuid;
 
@@ -22,6 +22,8 @@ tasks! {
 /// Photos are found by their names, days and places here, because no model looks at them. Returns those of Rome and
 /// those of Oslo.
 async fn photos(world: &World, space: Space) -> anyhow::Result<(Vec<Uuid>, Vec<Uuid>)> {
+    // The hub would put them behind each other, because they show the same.
+    world.emil.set_keeps_order(KeepsOrder { space, on: false }).await?;
     let (mut rome, mut oslo) = (Vec::new(), Vec::new());
     for (day, is_rome) in [("0510", false), ("0601", true), ("0602", true), ("0603", true), ("0621", false)] {
         let (photo, place) = if is_rome { (ROME, "Italy") } else { (OSLO, "Norway") };

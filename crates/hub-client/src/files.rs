@@ -375,6 +375,11 @@ impl Session {
         self.simple(if undone { Method::DELETE } else { Method::PUT }, format!("/photos/order/{id}")).await
     }
 
+    /// Moves the copies that the hub found into the trash. Returns which ones.
+    pub async fn clear_copies(&self, deed: Uuid) -> Result<Vec<Uuid>, Error> {
+        read(self.send(Method::DELETE, &format!("/photos/order/{deed}/copies"), |request| request).await?).await
+    }
+
     pub async fn keeps_order(&self) -> Result<Vec<KeepsOrder>, Error> {
         self.get("/photos/order/spaces").await
     }

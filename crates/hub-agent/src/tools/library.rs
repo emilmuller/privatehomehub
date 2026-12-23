@@ -246,6 +246,7 @@ impl Job for BrowseFiles {
                         (DeedKind::Album, None) => format!("made an album with {photos}"),
                         (DeedKind::Screenshots, _) => format!("put {photos} with the screenshots"),
                         (DeedKind::Papers, _) => format!("put {photos} with the papers"),
+                        (DeedKind::Copies, _) => format!("put {photos} behind the original, of which they are copies"),
                         (DeedKind::Alike, _) => format!("put {photos} behind nearly equal better ones"),
                     };
                     let day = zone.to_datetime(deed.at).date();

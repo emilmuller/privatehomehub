@@ -46,6 +46,10 @@ fn main() {
         Ask::Home => Some(String::new()),
         Ask::Thing(key) => Some(key.to_owned()),
     };
+    // Whoever has to say first who they are sees the earth meanwhile.
+    if open.is_some() && !matches!(&remember::people()[..], [person] if person.stays) {
+        hub_ui::expect_earth();
+    }
     let app = gpui_kit::application().with_assets(hub_ui::Assets);
     // A click on the icon in the Dock.
     app.on_reopen(desk::show_home);

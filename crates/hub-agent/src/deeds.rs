@@ -238,6 +238,14 @@ pub static DEEDS: &[Deed] = &[
         "Hearts and comments on a photo, and what is known about it.",
     ),
     deed(
+        "photos.clear_copies",
+        "DELETE",
+        "/photos/order/{id}/copies",
+        Shared,
+        "{ id }",
+        "Moves the copies that the hub found into the trash. The id is the one of what the hub did, from browse_files.",
+    ),
+    deed(
         "photos.edit",
         "PUT",
         "/files/{id}/edit",

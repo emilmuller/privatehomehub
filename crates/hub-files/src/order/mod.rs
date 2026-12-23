@@ -5,6 +5,7 @@
 //! learns about it. Each audience is looked at on its own: what is private never decides anything for the others.
 
 mod alike;
+mod copies;
 mod occasions;
 pub(crate) mod sorts;
 
@@ -74,6 +75,7 @@ struct Fresh {
     is_new: bool,
     sorted_by_hand: bool,
     stacked_by_hand: bool,
+    is_copy: bool,
     sort: Option<String>,
 }
 
@@ -91,6 +93,7 @@ impl Files {
         .fetch_all(&self.0.pool)
         .await?;
         for (audience, owner) in audiences {
+            while self.find_copies(audience).await? {}
             if self.0.eyes.folder.is_some() {
                 while self.sort_some(audience).await? {}
             }
@@ -114,7 +117,7 @@ impl Files {
                  order by i.taken_at desc, i.id limit $4
              )
              select i.id, i.name, i.uploaded_by, i.parent, i.taken_at, m.vector, l.sharp, i.stack, i.sort,
-                    i.sorted_by_hand, i.stacked_by_hand, i.motion is not null or i.motion_at is not null as moves,
+                    i.sorted_by_hand, i.stacked_by_hand, i.copy_of is not null as is_copy, i.motion is not null or i.motion_at is not null as moves,
                     (select count(*) from hearts h where h.item = i.id) as hearts,
                     i.id in (select id from fresh) as is_new
              from items i join meanings m on m.source = i.blob and m.model = $3 and m.vector <> ''
@@ -146,7 +149,7 @@ impl Files {
                 sort = sorts::of(&photo.name, &vector, &notions, &taught);
                 sorts.insert(photo.id, sort);
             }
-            if sort.is_none() && !photo.stacked_by_hand {
+            if sort.is_none() && !photo.stacked_by_hand && !photo.is_copy {
                 let score =
                     photo.sharp.unwrap_or(0.3) + 0.5 * photo.hearts.min(2) as f32 + 0.05 * f32::from(photo.moves);
                 people.entry((photo.uploaded_by, photo.parent)).or_default().push(alike::Shot {
@@ -187,6 +190,12 @@ impl Files {
                 .await?;
                 if !changed.is_empty() {
                     sqlx::query("update items set changed = pg_current_xact_id() where id = $1")
+                        .bind(best)
+                        .execute(&mut *tx)
+                        .await?;
+                    // Copies stay where their original is.
+                    sqlx::query("update items set stack = $2 where copy_of = any($1) and stack is distinct from $2")
+                        .bind(&ids)
                         .bind(best)
                         .execute(&mut *tx)
                         .await?;
@@ -420,18 +429,24 @@ impl Files {
             undone: bool,
             shown: Vec<Uuid>,
             count: i64,
+            copies: i64,
+            bytes: i64,
         }
         let rows: Vec<Row> = sqlx::query_as(
             "select d.id, d.audience, d.what, coalesce(a.name, d.name) as name, d.album, d.at,
-                    d.undone_at is not null as undone, there.shown[1:$2] as shown, there.count
+                    d.undone_at is not null as undone, there.shown[1:$2] as shown, there.count,
+                    there.copies, coalesce((select sum(b.len) from blobs b where b.id = any(there.blobs)), 0)::int8 as bytes
              from deeds d left join albums a on a.id = d.album
              cross join lateral (
                  select coalesce(array_agg(i.id order by i.id = any(d.bests) desc, i.taken_at desc), '{}') as shown,
-                        count(*) as count
-                 from items i where i.id = any(d.items) and i.trashed_at is null and i.audience = d.audience
+                        count(*) as count, count(o.id) as copies,
+                        array_agg(distinct i.blob) filter (where o.blob <> i.blob) as blobs
+                 from items i
+                 left join items o on o.id = i.copy_of and o.trashed_at is null and d.what = 'copies'
+                 where i.id = any(d.items) and i.trashed_at is null and i.audience = d.audience
                    and (i.parent = any(array(select id from out_of_photos))) is not true
              ) there
-             where d.audience = any($1) and there.count > 0 and (d.what <> 'album' or d.album is not null or d.undone_at is not null)
+             where d.audience = any($1) and there.count > 0 and (d.what <> 'copies' or there.copies > 0 or d.undone_at is not null) and (d.what <> 'album' or d.album is not null or d.undone_at is not null)
              order by d.at desc limit 100",
         )
         .bind(viewer.audiences())
@@ -449,7 +464,8 @@ impl Files {
                 name: row.name,
                 album: row.album,
                 photos: row.shown.iter().filter_map(|id| shown.get(id).cloned()).collect(),
-                count: row.count as u64,
+                count: if row.what == "copies" { row.copies } else { row.count } as u64,
+                bytes: row.bytes as u64,
                 undone: row.undone,
             })
         };
@@ -510,15 +526,17 @@ impl Files {
                     .execute(&mut *tx)
                     .await?;
             }
-            DeedKind::Alike => {
+            DeedKind::Alike | DeedKind::Copies => {
                 sqlx::query(
-                    "update items i set stacked_by_hand = true, stack = case when $4 then null else s.best end
+                    "update items i set stacked_by_hand = true, stack = case when $4 then null else s.best end,
+                         copy_of = case when $5 and not $4 and s.item <> s.best then s.best end
                      from unnest($1::uuid[], $2::uuid[]) s (item, best) where i.id = s.item and i.audience = $3",
                 )
                 .bind(&items)
                 .bind(&bests)
                 .bind(audience)
                 .bind(undone)
+                .bind(what == DeedKind::Copies)
                 .execute(&mut *tx)
                 .await?;
             }
@@ -686,11 +704,12 @@ fn kind_name(what: DeedKind) -> &'static str {
         DeedKind::Screenshots => "screenshots",
         DeedKind::Papers => "papers",
         DeedKind::Alike => "alike",
+        DeedKind::Copies => "copies",
     }
 }
 
 fn kind_from(name: &str) -> Option<DeedKind> {
-    let all = [DeedKind::Album, DeedKind::Screenshots, DeedKind::Papers, DeedKind::Alike];
+    let all = [DeedKind::Album, DeedKind::Screenshots, DeedKind::Papers, DeedKind::Alike, DeedKind::Copies];
     all.into_iter().find(|kind| kind_name(*kind) == name)
 }
 
