@@ -4,6 +4,7 @@
 //! for the call itself. The work is done by `hub-calls`, on threads of its own, so a call goes on undisturbed whatever
 //! the app is busy with.
 
+mod grid;
 mod picture;
 mod quiet;
 mod ringing;
@@ -14,11 +15,12 @@ use std::{sync::Arc, time::Duration};
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, WeakEntity};
-use hub_app::{Online, follow};
-use hub_calls::{CallView, Caller, Chats, Devices, Ending, From, Setup, Stage};
+use hub_app::{Account, Loaded, Online, follow};
+use hub_calls::{CallView, Caller, Chats, Devices, Ending, Entered, Entering, From, Setup, Stage};
 use hub_client::{
-    Chats as Client,
-    messenger::{CallEnd, ChatView, Content, Heard, MemberRole},
+    Chats as Client, Session,
+    messenger::{CallEnd, ChatView, Content, Heard, MemberRole, MemberView},
+    protocol::chats::{CALLS, GoingCall, JoinCall, JoinedCall, LeftCall},
 };
 use tokio::{
     runtime::Handle,
@@ -29,6 +31,8 @@ use tokio::{
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+pub use ringing::GREEN;
 
 /// Set this to try calls with made-up sound and pictures. No microphone and no camera is opened then.
 const PRETEND: &str = "HOMEHUB_PRETEND_CALLS";
@@ -47,6 +51,8 @@ pub struct Calls {
     devices: Devices,
     /// How the last call that began here ended.
     ending: Option<Ending>,
+    /// The calls that go on in groups, also those that nobody joined on this device.
+    going: Loaded<Vec<GoingCall>>,
 }
 
 struct Now(WeakEntity<Calls>);
@@ -61,8 +67,10 @@ enum News {
 }
 
 /// Lets the engine speak through the chats.
+#[derive(Clone)]
 struct Bridge {
     client: Client,
+    session: Session,
     online: Handle,
     endings: UnboundedSender<Ending>,
 }
@@ -84,6 +92,50 @@ impl Chats for Bridge {
     fn over(&self, chat: Uuid, video: bool, ending: Ending) {
         // Nobody listens any more once somebody signed out.
         _ = self.endings.send(ending);
+        self.write(chat, video, ending);
+    }
+
+    fn is_group(&self, chat: Uuid) -> bool {
+        self.client.view().borrow().chats.iter().any(|it| it.id == chat && others(it).count() > 1)
+    }
+
+    fn enter(&self, entering: Entering, answer: Box<dyn FnOnce(Option<Entered>) + Send>) {
+        let (session, endings) = (self.session.clone(), self.endings.clone());
+        self.online.spawn(async move {
+            let Entering { chat, call, video, part, terms } = entering;
+            let join = JoinCall { call, video, part: part.to_vec().into(), terms };
+            answer(match session.join_call(chat, &join).await {
+                Ok(JoinedCall { call, terms, others, .. }) => {
+                    Some(Entered { chat, call, is_first: others.is_empty(), terms })
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "the hub lets nobody into a call");
+                    _ = endings.send(Ending::NoWay);
+                    None
+                }
+            });
+        });
+    }
+
+    fn leave(&self, chat: Uuid, video: bool) {
+        let this = self.clone();
+        self.online.spawn(async move {
+            match this.session.leave_call(chat).await {
+                Ok(LeftCall { was_last: true, seconds }) => {
+                    let talked = |seconds| Ending::Done { lasted: Duration::from_secs(u64::from(seconds)) };
+                    this.write(chat, video, seconds.map_or(Ending::Missed, talked));
+                }
+                Ok(_) => {}
+                // It notices by itself after a while.
+                Err(error) => tracing::debug!(%error, "the hub does not know that somebody left a call"),
+            }
+        });
+    }
+}
+
+impl Bridge {
+    /// Leaves in the chat that there was a call.
+    fn write(&self, chat: Uuid, video: bool, ending: Ending) {
         let end = match ending {
             Ending::Done { lasted } => CallEnd::Talked { seconds: lasted.as_secs().max(1) as u32 },
             Ending::Missed => CallEnd::Missed,
@@ -132,7 +184,8 @@ impl Calls {
             ..Setup::default()
         };
         let (endings, ended) = unbounded_channel();
-        let bridge = Bridge { client: client.clone(), online: Online::handle(cx), endings };
+        let bridge =
+            Bridge { client: client.clone(), session: Account::session(cx), online: Online::handle(cx), endings };
         let caller = Caller::start(setup, bridge);
         let caller = caller.inspect_err(|error| tracing::error!(%error, "there can be no calls")).ok()?;
         let calls = cx.new(|cx| Self::new(client, caller, ended, cx));
@@ -151,6 +204,12 @@ impl Calls {
             }
         })
         .detach();
+        Loaded::follow(
+            cx,
+            &[CALLS],
+            |this: &mut Self| &mut this.going,
+            |session| async move { session.going_calls().await },
+        );
         cx.on_release(|this, cx| {
             // Whoever signs out hangs up.
             let ringing = this.ringing.drain(..).map(|(_, window)| window);
@@ -169,6 +228,7 @@ impl Calls {
             is_opening: false,
             devices: Devices::default(),
             ending: None,
+            going: Loaded::Loading,
         }
     }
 
@@ -244,12 +304,25 @@ impl Calls {
         self.client.view().borrow().chats.iter().find(|chat| chat.id == id).cloned()
     }
 
-    /// Who is at the other end, as a name and a person to show the picture of.
+    /// Who is at the other end, as a name and a person to show the picture of. In a group that is whoever called.
     fn other(&self, call: &CallView) -> Other {
         let Some(chat) = self.chat(call.chat) else { return Other::default() };
-        let mut others = chat.members.iter().filter(|member| !member.is_me && member.role != MemberRole::Ai);
-        let other = others.clone().find(|member| member.address.account == call.by).or_else(|| others.next());
-        other.map(|other| Other { name: other.name.clone(), person: other.person }).unwrap_or_default()
+        let mut all = others(&chat);
+        let other = all.clone().find(|member| member.address.account == call.by).or_else(|| all.next());
+        let other = other.map(Other::from).unwrap_or_default();
+        if call.group { Other { group: Some(chat.title.clone()), ..other } } else { other }
+    }
+
+    /// Somebody in the chat of a call.
+    fn member(&self, call: &CallView, account: Uuid) -> Other {
+        let chat = self.chat(call.chat);
+        let member = chat.as_ref().and_then(|it| it.members.iter().find(|member| member.address.account == account));
+        member.map(Other::from).unwrap_or_default()
+    }
+
+    /// Everybody who may come into a call.
+    fn invited(&self, call: &CallView) -> Vec<Other> {
+        self.chat(call.chat).map(|chat| others(&chat).map(Other::from).collect()).unwrap_or_default()
     }
 }
 
@@ -257,12 +330,61 @@ impl Calls {
 struct Other {
     name: String,
     person: Option<Uuid>,
+    /// The name of the chat, if there are more people in it.
+    group: Option<String>,
 }
 
-/// Whether this chat can be called: for now, those with one other person in them.
+impl Other {
+    /// Whom a call is with.
+    fn title(&self) -> &str {
+        self.group.as_deref().unwrap_or(&self.name)
+    }
+}
+
+impl std::convert::From<&MemberView> for Other {
+    fn from(member: &MemberView) -> Self {
+        Self { name: member.name.clone(), person: member.person, group: None }
+    }
+}
+
+fn others(chat: &ChatView) -> impl Iterator<Item = &MemberView> + Clone {
+    chat.members.iter().filter(|member| !member.is_me && member.role != MemberRole::Ai)
+}
+
+/// Whether there is anybody in this chat to call.
 pub fn can_call(chat: &ChatView) -> bool {
-    let others = chat.members.iter().filter(|member| !member.is_me && member.role != MemberRole::Ai);
-    !chat.gone && others.count() == 1
+    !chat.gone && others(chat).next().is_some()
+}
+
+/// The call that goes on in a chat, with how many people are in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Going {
+    pub people: usize,
+    /// Whether this device is in it.
+    pub is_here: bool,
+}
+
+impl Calls {
+    /// Every chat in which people talk, to notice when that changes.
+    pub fn everywhere(&self) -> Vec<(Uuid, usize)> {
+        let active = self.active().map(|call| (call.chat, call.others.len()));
+        let going = self.going.ready().into_iter().flatten().map(|call| (call.chat, call.accounts.len()));
+        active.into_iter().chain(going).collect()
+    }
+}
+
+/// What goes on in a chat, or `None` if nobody talks there. It changes with [`Calls::everywhere`].
+pub fn going(chat: Uuid, cx: &App) -> Option<Going> {
+    let calls = cx.try_global::<Now>()?.0.upgrade()?;
+    let calls = calls.read(cx);
+    if let Some(active) = calls.active().filter(|call| call.chat == chat) {
+        return Some(Going { people: active.others.len() + 1, is_here: true });
+    }
+    let going = calls.going.ready()?.iter().find(|call| call.chat == chat)?;
+    let mut people = going.accounts.clone();
+    people.sort_unstable();
+    people.dedup();
+    Some(Going { people: people.len(), is_here: false })
 }
 
 /// Calls everybody in a chat, or shows the call that is going on there.

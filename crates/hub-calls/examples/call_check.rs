@@ -79,7 +79,7 @@ fn main() {
         let places = Some(vec![place]);
         let setup = Setup { account: id, device: id, pretend: true, places, ..Setup::default() };
         let caller = Caller::start(setup, Chat(room.clone(), id)).expect("a thread");
-        caller.drawn_at(Place::Camera, 1920, 1080);
+        caller.drawn_at(Place::Camera(0), 1920, 1080);
         caller.drawn_at(Place::Mine, 320, 180);
         caller
     });
@@ -91,7 +91,7 @@ fn main() {
     two[0].call(Uuid::new_v4(), true);
     let Some(call) = wait(&two[1], |stage| stage == Stage::Ringing) else { return };
     println!("Rings after {:?}", start.elapsed());
-    let (mine, theirs) = (watch(&two[0], Place::Mine), watch(&two[1], Place::Camera));
+    let (mine, theirs) = (watch(&two[0], Place::Mine), watch(&two[1], Place::Camera(0)));
     let start = Instant::now();
     two[1].answer(call, true);
     if wait(&two[0], |stage| matches!(stage, Stage::Talking { .. })).is_none() {

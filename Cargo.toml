@@ -13,6 +13,9 @@ hub-protocol = { path = "crates/hub-protocol" }
 hub-accounts = { path = "crates/hub-accounts" }
 hub-calls-ui = { path = "crates/hub-calls-ui" }
 hub-calls = { path = "crates/hub-calls" }
+hub-sockets = { path = "crates/hub-sockets" }
+hub-relay = { path = "crates/hub-relay" }
+hub-line = { path = "crates/hub-line" }
 hub-call = { path = "crates/hub-call" }
 hub-calendar = { path = "crates/hub-calendar" }
 hub-calendar-ui = { path = "crates/hub-calendar-ui" }

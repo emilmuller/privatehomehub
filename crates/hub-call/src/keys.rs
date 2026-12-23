@@ -13,6 +13,7 @@ use aws_lc_rs::{
     aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey},
     hkdf::{HKDF_SHA384, Salt},
 };
+pub use hub_line::{Kind, Part};
 use zeroize::Zeroize;
 
 use crate::{CallError, Result};
@@ -52,31 +53,10 @@ impl fmt::Debug for CallKey {
     }
 }
 
-/// Somebody's part in a call: a random number, new every time a device joins, also when it joins the same call again.
-pub type Part = [u8; 16];
-
 pub fn new_part() -> Part {
     let mut part = Part::default();
     aws_lc_rs::rand::fill(&mut part).expect("the system has random numbers");
     part
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[repr(u8)]
-pub enum Kind {
-    Voice = 0,
-    Camera = 1,
-    Screen = 2,
-    /// What a shared screen plays.
-    ScreenSound = 3,
-}
-
-impl Kind {
-    pub const ALL: [Self; 4] = [Self::Voice, Self::Camera, Self::Screen, Self::ScreenSound];
-
-    pub const fn is_sound(self) -> bool {
-        matches!(self, Self::Voice | Self::ScreenSound)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

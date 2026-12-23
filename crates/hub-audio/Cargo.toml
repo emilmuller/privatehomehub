@@ -16,8 +16,5 @@ rtrb = "0.3.6"
 thiserror.workspace = true
 tracing.workspace = true
 
-[target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Media"] }
-
 [lints]
 workspace = true

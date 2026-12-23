@@ -1,4 +1,4 @@
-//! One socket for each address of this device. Which of them leads to the other device is found out by `hub-call`.
+//! One socket for each address of this device. Which of them leads to the other side is found out by `hub-line`.
 
 use std::{
     collections::HashMap,
@@ -7,14 +7,11 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering::Relaxed},
-        mpsc,
     },
     time::Duration,
 };
 
 use socket2::{Domain, Protocol, Socket, Type};
-
-use crate::engine::Input;
 
 /// A whole picture arrives at once, and must fit even if this device is busy with something else.
 const BUFFER: usize = 4 * 1024 * 1024;
@@ -47,7 +44,12 @@ fn open(address: IpAddr) -> std::io::Result<(SocketAddr, UdpSocket)> {
 }
 
 impl Sockets {
-    pub fn open(only: Option<&[IpAddr]>, inputs: &mpsc::Sender<Input>) -> Self {
+    /// `arrived` hears of every packet, from where and to which address of this device, until it says `false`. It is
+    /// called on a thread for each address, and must not wait.
+    pub fn open(
+        only: Option<&[IpAddr]>,
+        arrived: impl Fn(SocketAddr, SocketAddr, Box<[u8]>) -> bool + Clone + Send + 'static,
+    ) -> Self {
         let addresses: Vec<IpAddr> = match only {
             Some(only) => only.to_vec(),
             None => {
@@ -61,8 +63,8 @@ impl Sockets {
             let opened = open(address).and_then(|(place, socket)| Ok((place, socket.try_clone()?, socket)));
             match opened {
                 Ok((place, reading, socket)) => {
-                    let (inputs, stop) = (inputs.clone(), stop.clone());
-                    std::thread::spawn(move || read(&reading, place, &inputs, &stop));
+                    let (arrived, stop) = (arrived.clone(), stop.clone());
+                    std::thread::spawn(move || read(&reading, place, &arrived, &stop));
                     all.insert(place, socket);
                 }
                 Err(error) => tracing::debug!("{address} cannot be used for calls: {error}"),
@@ -91,12 +93,17 @@ impl Drop for Sockets {
     }
 }
 
-fn read(socket: &UdpSocket, to: SocketAddr, inputs: &mpsc::Sender<Input>, stop: &AtomicBool) {
+fn read(
+    socket: &UdpSocket,
+    to: SocketAddr,
+    arrived: &impl Fn(SocketAddr, SocketAddr, Box<[u8]>) -> bool,
+    stop: &AtomicBool,
+) {
     let mut buffer = [0; 2048];
     while !stop.load(Relaxed) {
         match socket.recv_from(&mut buffer) {
             Ok((size, from)) => {
-                if inputs.send(Input::Arrived { from, to, data: buffer[..size].into() }).is_err() {
+                if !arrived(from, to, buffer[..size].into()) {
                     return;
                 }
             }

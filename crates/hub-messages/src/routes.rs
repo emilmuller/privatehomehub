@@ -31,6 +31,8 @@ where
         .route("/chats/{id}/positions/{share}", put(put_position).delete(end_position))
         .route("/chats/signals", get(signals))
         .route("/chats/{id}/signals", post(signal))
+        .route("/chats/calls", get(going_calls))
+        .route("/chats/{id}/call", post(join_call).delete(leave_call))
         .route("/old-chats", get(old_chats))
         .route("/old-chats/{id}", post(begin_old_chat).put(cover_old_chat).delete(delete_old_chat))
         .route("/old-chats/{id}/pages/{page}", get(old_page).put(put_old_page))
@@ -156,6 +158,23 @@ async fn signal(
 ) -> Result<StatusCode> {
     messages.signal(sender(&me), chat, &new).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn going_calls(State(messages): State<Messages>, me: SignedIn) -> Result<Json<Vec<GoingCall>>> {
+    Ok(Json(messages.going_calls(sender(&me)).await?))
+}
+
+async fn join_call(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path(chat): Path<Uuid>,
+    Body(join): Body<JoinCall>,
+) -> Result<Json<JoinedCall>> {
+    Ok(Json(messages.join_call(sender(&me), chat, join).await?))
+}
+
+async fn leave_call(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<Json<LeftCall>> {
+    Ok(Json(messages.leave_call(sender(&me), chat).await?))
 }
 
 async fn archive(

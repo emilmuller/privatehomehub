@@ -15,17 +15,10 @@ use hub_call::{keys::Kind, talk::Picture};
 use hub_video::Coding;
 use uuid::Uuid;
 
-use crate::{Place, Trouble, Views, engine::Input};
+use crate::{Trouble, Views, engine::Input};
 
 /// So many made-up pictures there are in a second.
 const PACE: u32 = 60;
-
-#[derive(Default)]
-pub struct Showing;
-
-impl Showing {
-    pub fn set(&self, _: Place, _: u32, _: u32) {}
-}
 
 pub fn screens() -> Vec<hub_video::Choice> {
     Vec::new()
@@ -38,7 +31,8 @@ pub fn cameras() -> Vec<hub_video::Choice> {
 pub fn warm_up() {}
 
 pub fn opens() -> Vec<Coding> {
-    Vec::new()
+    // Nothing is shown, so anything will do.
+    Coding::ALL.into()
 }
 
 #[expect(dead_code, reason = "used where there are cameras")]
@@ -48,7 +42,8 @@ pub enum Source {
     Pretend,
 }
 
-pub struct Sending(Arc<AtomicU32>);
+/// How many bits a second the large and the small picture may use.
+pub struct Sending(Arc<[AtomicU32; 2]>);
 
 impl Sending {
     pub fn start(
@@ -60,7 +55,7 @@ impl Sending {
         inputs: &mpsc::Sender<Input>,
         _: &Views,
     ) -> Self {
-        let bits = Arc::new(AtomicU32::new(0));
+        let bits = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
         let trouble = match source {
             Source::Screen(_) => Some(Trouble::NoScreen),
             Source::Camera(_) => Some(Trouble::NoCamera),
@@ -75,12 +70,14 @@ impl Sending {
                     thread::sleep(Duration::from_millis(300));
                     _ = inputs.send(Input::Wants(call, kind, 12_000_000));
                     // Ends with the call, or when nobody films any more.
-                    while let Some(bits) = bits.upgrade().map(|bits| bits.load(Relaxed)) {
+                    while let Some(bits) = bits.upgrade().map(|bits| [bits[0].load(Relaxed), bits[1].load(Relaxed)]) {
                         thread::sleep(Duration::from_secs(1) / PACE);
-                        let picture =
-                            Picture { at: joined.elapsed(), back: 0, data: vec![7; (bits / 8 / PACE) as usize] };
-                        if bits > 0 && inputs.send(Input::Shown(call, kind, picture)).is_err() {
-                            return;
+                        for (kind, bits) in [(kind, bits[0]), (Kind::Small, bits[1])] {
+                            let data = vec![7; (bits / 8 / PACE) as usize];
+                            let picture = Picture { at: joined.elapsed(), back: 0, data };
+                            if bits > 0 && inputs.send(Input::Shown(call, kind, picture)).is_err() {
+                                return;
+                            }
                         }
                     }
                 });
@@ -89,17 +86,17 @@ impl Sending {
         Self(bits)
     }
 
-    pub fn tune(&self, bits: u32, _: bool) {
-        self.0.store(bits, Relaxed);
+    pub fn tune(&self, kind: Kind, bits: u32, _: bool, _: Option<u32>) {
+        self.0[usize::from(kind == Kind::Small)].store(bits, Relaxed);
     }
 
-    pub fn want_whole(&self) {}
+    pub fn want_whole(&self, _: Kind) {}
 }
 
 pub struct Opening;
 
 impl Opening {
-    pub fn start(_: Uuid, _: &mpsc::Sender<Input>, _: &Views) -> Self {
+    pub fn start(_: Uuid, _: u16, _: &mpsc::Sender<Input>, _: &Views) -> Self {
         Self
     }
 

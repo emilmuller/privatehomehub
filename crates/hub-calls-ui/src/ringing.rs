@@ -87,7 +87,11 @@ impl Render for Ringing {
         let style = cx.style();
         let c = &style.colors;
         let other = self.other.clone();
-        let words = if self.call.video { "Video call" } else { "Voice call" };
+        let kind = if self.call.video { "Video call" } else { "Voice call" };
+        let words = match &other.group {
+            Some(group) => format!("{kind} · {group}"),
+            None => kind.to_owned(),
+        };
         let id = self.call.id;
         let answer = |video: bool| {
             cx.listener(move |this, _: &gpui_kit::ClickEvent, _, cx| {
@@ -124,11 +128,12 @@ impl Render for Ringing {
                                     .truncate()
                                     .text_body(&style)
                                     .text_size(px(16.))
+                                    .line_height(px(24.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(c.text)
                                     .child(other.name),
                             )
-                            .child(div().text_caption(&style).text_color(c.text_secondary).child(words)),
+                            .child(div().truncate().text_caption(&style).text_color(c.text_secondary).child(words)),
                     )
                     .child(round("no", Icon::Named("hang-up"), "Decline", RED, px(42.)).on_click(decline))
                     .when(self.call.video, |this| {

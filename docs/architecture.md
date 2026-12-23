@@ -28,6 +28,8 @@ flowchart LR
     call[hub-call] --> sound[hub-sound]
     calls-ui[hub-calls-ui] --> calls[hub-calls]
     calls --> call
+    call --> line[hub-line]
+    relay[hub-relay] --> line
     calls --> audio[hub-audio]
     calls --> video[hub-video]
     server[hub-server] --> web[hub-web]
@@ -107,6 +109,9 @@ flowchart LR
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
 | `hub-sound` | Clean sound: takes out echo and noise, and makes everybody equally loud |
+| `hub-line` | The way of a call from one device to the next, and what the hub passes on to whom in a group. No I/O. |
+| `hub-sockets` | The sockets of calls, and threads that wake up on time |
+| `hub-relay` | The calls of groups on the hub: gives `hub-line` a thread and sockets for as long as somebody talks |
 | `hub-call` | Calls: carries voices and pictures over good and bad networks, sealed from end to end. No I/O. |
 | `hub-audio` | Microphones and speakers |
 | `hub-video` | Cameras and screens, and pictures compressed and opened by the graphics card |
@@ -460,6 +465,10 @@ Two people talk directly from device to device, so what they say never makes a d
 
 **Keys.** DTLS around a call is not safe from quantum computers yet. That does not matter, because sound and pictures are sealed before they get there, with AES-256 and a key from the group of the chat (the MLS exporter, label and id of the call as context). Every device has a key of its own for each stream, made from a random number for each time it joins, so counting is enough for unique nonces. When somebody comes or goes, everything is sealed with the next key at once, and the last one opens what was on the way for three more seconds. Every member of a chat knows the key of a call: one of them who also controls the network could speak in the name of another. SFrame and Signal accept the same.
 
+**Groups** go through the hub. Each device has one line to it, and sends its camera twice: large, and small enough for a slow line or a small place in a window. The hub cannot open any of it, but it knows how much fits to each device and how large everybody is drawn there, so it chooses for each whether to pass on the large picture, every second one of them, the small one or nothing. Voices always come first. One person on a slow line gets small pictures, and nobody else notices. What nobody looks at is not sent at all: devices tell the hub what they draw, and it tells them how large anybody needs them. All of that is `hub-line::relay`, which does not know sockets, so a group of four on bad lines is tried in a second (`hub-call/tests/group.rs`).
+
+Whoever begins a call goes to the hub first and then rings. The hub has one call for each chat, so people who begin at the same time meet. It knows devices only by a seat and a random number. Who that is, the devices tell each other in signed signals. Everybody in the chat hears that a call goes on and can come in later. The last one to leave writes into the chat that there was a call.
+
 **What was wrong with the first plan**, and what became of it:
 
 - *Compressing with the graphics card only.* Not everybody has one that can. The order is graphics card, then the processor with fewer pictures.
@@ -476,7 +485,7 @@ Two people talk directly from device to device, so what they say never makes a d
 
 `HOMEHUB_PRETEND_CALLS=1` makes calls with made-up sound and pictures. No microphone and no camera is opened then. `cargo run --release -p hub-calls --example call_check` does the same without the app, in numbers.
 
-**Not built yet**: groups through the hub, then other homes. A connection between homes goes the same way as at home once both hubs can tell each other the addresses of the devices.
+**Not built yet**: other homes. A connection between homes goes the same way as at home once both hubs can tell each other the addresses of the devices.
 
 ## Backups
 

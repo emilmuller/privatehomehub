@@ -15,6 +15,12 @@ pub type Chats = Messenger<HubPost>;
 /// Sends and fetches letters over the network.
 pub struct HubPost(Session);
 
+impl HubPost {
+    pub fn session(&self) -> &Session {
+        &self.0
+    }
+}
+
 impl Session {
     /// Opens the chats this device remembers. `folder` is where it keeps them, the same one every time.
     ///
@@ -41,6 +47,20 @@ impl Session {
             }
         };
         tokio::join!(chats.run(), listen);
+    }
+
+    /// Goes into the call of a group, or begins one.
+    pub async fn join_call(&self, chat: Uuid, join: &JoinCall) -> Result<JoinedCall, Error> {
+        self.post(&format!("/chats/{chat}/call"), join).await
+    }
+
+    pub async fn leave_call(&self, chat: Uuid) -> Result<LeftCall, Error> {
+        crate::hub::read(self.send(Method::DELETE, &format!("/chats/{chat}/call"), |request| request).await?).await
+    }
+
+    /// The calls that go on in the groups of this person.
+    pub async fn going_calls(&self) -> Result<Vec<GoingCall>, Error> {
+        self.get("/chats/calls").await
     }
 
     async fn tell(&self, method: Method, path: &str, body: &(impl Serialize + Sync)) -> Result<(), PostError> {

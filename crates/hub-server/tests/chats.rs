@@ -18,7 +18,7 @@ use hub_client::{
     protocol::{
         Bytes, HubLink, ProblemCode,
         ai::*,
-        chats::{Chat, Contact, NewPosition, NewSignal, SealedPosition, SealedSignal},
+        chats::{Chat, Contact, JoinCall, NewPosition, NewSignal, SealedPosition, SealedSignal},
     },
 };
 use uuid::Uuid;
@@ -776,5 +776,51 @@ async fn sharing_where_somebody_is() {
     };
     tokio::time::timeout(Duration::from_secs(30), is_back).await.expect("nobody knows where Emil is any more");
     drop((emil, anna, leo, tablet));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_calls() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let emil = Person::open(&emil, folder.path()).await;
+    let anna = Person::open(&anna, folder.path()).await;
+    emil.knows(2).await;
+    let join = |video| {
+        let places = ["127.0.0.1:40000".parse().unwrap()];
+        let mut line = hub_line::line::Line::new(std::time::Instant::now(), &places, true);
+        let terms = serde_json::to_value(line.terms()).unwrap();
+        JoinCall { call: Uuid::new_v4(), video, part: Bytes(vec![video.into(); 16]), terms }
+    };
+
+    // Who is not in a chat neither gets in nor hears of it.
+    let alone = emil.chats.start(ChatKind::Group, "Presents", "", &[], false).unwrap();
+    emil.chats.say(alone, "A bike").unwrap();
+    let is_there = |message: &hub_client::messenger::Message| message.number.is_some();
+    emil.sees("that the hub has it", |view| view.chat(alone)?.messages.iter().any(is_there).then_some(())).await;
+    let first = join(true);
+    let joined = emil.session.join_call(alone, &first).await.unwrap();
+    assert_eq!((joined.call, joined.others.len()), (first.call, 0));
+    assert_eq!(anna.session.going_calls().await.unwrap(), []);
+    assert!(anna.session.join_call(alone, &join(false)).await.is_err());
+    let left = emil.session.leave_call(alone).await.unwrap();
+    assert_eq!((left.was_last, left.seconds), (true, None));
+
+    // Two who begin at the same time are in the same call.
+    let chat = emil.chats.start(ChatKind::Group, "Family", "", &[anna.account], false).unwrap();
+    emil.chats.say(chat, "Hello").unwrap();
+    anna.reads(chat, "Hello").await;
+    let (first, second) = (join(true), join(false));
+    let one = emil.session.join_call(chat, &first).await.unwrap();
+    let two = anna.session.join_call(chat, &second).await.unwrap();
+    assert_eq!((two.call, two.others), (one.call, vec![emil.account]));
+    let going = anna.session.going_calls().await.unwrap();
+    assert_eq!((going.len(), going[0].call, going[0].video, going[0].accounts.len()), (1, one.call, true, 2));
+    assert!(!emil.session.leave_call(chat).await.unwrap().was_last);
+    let left = anna.session.leave_call(chat).await.unwrap();
+    assert!(left.was_last && left.seconds.is_some());
+    assert_eq!(anna.session.going_calls().await.unwrap(), []);
+    drop((emil, anna));
     hub.running.stop().await.unwrap();
 }

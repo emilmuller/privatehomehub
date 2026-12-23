@@ -209,6 +209,49 @@ pub struct SealedSignal {
 /// What an app hears of when another device has sent a signal.
 pub const SIGNALS: &str = "signals";
 
+/// A device wants to be in the call of a group. The hub passes on what everybody says, without being able to open it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JoinCall {
+    /// The number of the call if there is none yet, and this device begins it.
+    pub call: Uuid,
+    pub video: bool,
+    /// The part of the device in the call, 16 random bytes.
+    pub part: Bytes,
+    /// How to reach the device. Only `hub-line` understands it.
+    pub terms: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JoinedCall {
+    pub call: Uuid,
+    pub seat: u16,
+    /// How to reach the hub.
+    pub terms: serde_json::Value,
+    /// The accounts that are in it already. Empty if this device begins the call.
+    pub others: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftCall {
+    /// Whoever leaves last writes into the chat that there was a call.
+    pub was_last: bool,
+    /// How long people talked. `None` if nobody else came.
+    pub seconds: Option<u32>,
+}
+
+/// A call that is going on in a group, for everybody who may come in later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GoingCall {
+    pub chat: Uuid,
+    pub call: Uuid,
+    pub video: bool,
+    pub accounts: Vec<Uuid>,
+    pub seconds: u32,
+}
+
+/// What an app hears of when somebody comes into the call of a group or leaves it.
+pub const CALLS: &str = "calls";
+
 /// What an app hears of in [`crate::Changed`] when there is a new chat or letter, or somebody has read one.
 pub const CHATS: &str = "chats";
 /// The same for new people to chat with, and for people with new keys.

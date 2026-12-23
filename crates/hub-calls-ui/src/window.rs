@@ -5,11 +5,11 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla,
-    MouseMoveEvent, Pixels, Point, SharedString, Size, SpringAnimation, Subscription, WeakEntity, Window, WindowBounds,
-    canvas, div, fill, hsla, linear_color_stop, linear_gradient, px, size,
+    MouseMoveEvent, PathBuilder, Pixels, Point, SharedString, Size, SpringAnimation, Subscription, WeakEntity, Window,
+    WindowBounds, canvas, div, fill, hsla, linear_color_stop, linear_gradient, point, px, size,
 };
 use hub_app::{APP_ID, frame};
-use hub_calls::{CallView, Caller, Ending, Place, Stage, Trouble, cameras, microphones, screens, speakers};
+use hub_calls::{CallView, Caller, Ending, Person, Place, Stage, Trouble, cameras, microphones, screens, speakers};
 use hub_ui::{
     ActiveStyle, Avatar, CAN_STAY_ON_TOP, Icon, Picked, Sign, Style, StyledText, TitleBar, app_window_options,
     by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, set_corner, smooth,
@@ -17,8 +17,9 @@ use hub_ui::{
 
 use crate::{
     Calls, Other,
+    grid::grid,
     picture::{Fit, Moving},
-    ringing::{RED, round},
+    ringing::{GREEN, RED, round},
     time,
 };
 
@@ -29,6 +30,9 @@ const GOODBYE: Duration = Duration::from_millis(1500);
 /// The window when it is small and stays on top of everything else.
 const SMALL: Size<Pixels> = size(px(340.), px(230.));
 const LEAST: Size<Pixels> = size(px(280.), px(200.));
+
+/// What is behind everything.
+const BEHIND: Hsla = Hsla { h: 0., s: 0., l: 0.04, a: 1. };
 
 /// Opens the window for the call that is going on.
 pub fn open(calls: WeakEntity<Calls>, video: bool, cx: &mut App) {
@@ -72,6 +76,9 @@ struct CallWindow {
     seen: Option<Seen>,
     call: Option<CallView>,
     other: Other,
+    /// Who else is in the call, and in a group everybody who may come.
+    people: Vec<(Person, Other)>,
+    invited: Vec<Other>,
     /// What it says once the call is over.
     goodbye: Option<&'static str>,
     is_small: bool,
@@ -86,8 +93,23 @@ struct CallWindow {
 struct Seen {
     caller: Caller,
     mine: Entity<Moving>,
+    /// Everybody else who is connected.
+    others: Vec<Sitting>,
+}
+
+#[derive(Clone)]
+struct Sitting {
+    seat: u16,
     camera: Entity<Moving>,
     screen: Entity<Moving>,
+}
+
+/// Follows what comes from one place.
+fn moving(caller: &Caller, place: Place, window: &Window, cx: &mut Context<CallWindow>) -> Entity<Moving> {
+    let moving = Moving::new(caller, place, window, cx);
+    // When a picture comes or goes, everything finds another place.
+    cx.observe(&moving, |_, _, cx| cx.notify()).detach();
+    moving
 }
 
 impl CallWindow {
@@ -95,16 +117,8 @@ impl CallWindow {
         let seen = calls.upgrade().map(|calls| {
             cx.observe_in(&calls, window, |this, calls, window, cx| this.look(&calls, window, cx)).detach();
             let caller = calls.read(cx).caller.clone();
-            let moving = |place, window: &Window, cx: &mut Context<Self>| {
-                let moving = Moving::new(&caller, place, window, cx);
-                // When a picture comes or goes, everything finds another place.
-                cx.observe(&moving, |_, _, cx| cx.notify()).detach();
-                moving
-            };
-            let mine = moving(Place::Mine, window, cx);
-            let camera = moving(Place::Camera, window, cx);
-            let screen = moving(Place::Screen, window, cx);
-            Seen { caller, mine, camera, screen }
+            let mine = moving(&caller, Place::Mine, window, cx);
+            Seen { caller, mine, others: Vec::new() }
         });
         cx.spawn(async move |this, cx| {
             // The time goes on, and the buttons go away.
@@ -126,6 +140,8 @@ impl CallWindow {
             seen,
             call: None,
             other: Other::default(),
+            people: Vec::new(),
+            invited: Vec::new(),
             goodbye: None,
             is_small: false,
             before: None,
@@ -143,17 +159,24 @@ impl CallWindow {
     /// Takes over what is going on now.
     fn look(&mut self, calls: &Entity<Calls>, window: &mut Window, cx: &mut Context<Self>) {
         let calls = calls.read(cx);
-        if let Some(call) = calls.active().filter(|_| self.goodbye.is_none()) {
-            let (call, other) = (call.clone(), calls.other(call));
+        let ending = calls.ending;
+        let active = calls.active().filter(|_| self.goodbye.is_none()).map(|call| {
+            let people = call.others.iter().map(|person| (person.clone(), calls.member(call, person.account)));
+            let invited = if call.group { calls.invited(call) } else { Vec::new() };
+            (call.clone(), calls.other(call), people.collect(), invited)
+        });
+        if let Some((call, other, people, invited)) = active {
             if other != self.other {
-                window.set_window_title(&other.name);
-                set_corner(Sign::Face { name: other.name.clone().into(), person: other.person }, window, cx);
+                let person = other.person.filter(|_| other.group.is_none());
+                window.set_window_title(other.title());
+                set_corner(Sign::Face { name: other.title().to_owned().into(), person }, window, cx);
                 self.other = other;
             }
+            (self.people, self.invited) = (people, invited);
+            self.meet(&call.others, window, cx);
             self.call = Some(call);
             return cx.notify();
         }
-        let ending = calls.ending;
         let is_mine = self.call.as_ref().is_some_and(|call| call.is_mine);
         let words = match ending.filter(|_| is_mine) {
             Some(Ending::Missed) => "No answer",
@@ -169,6 +192,27 @@ impl CallWindow {
             .detach();
         }
         cx.notify();
+    }
+
+    /// Gets ready for the pictures of whoever came, and forgets those who left.
+    fn meet(&mut self, people: &[Person], window: &mut Window, cx: &mut Context<Self>) {
+        let Some(seen) = &mut self.seen else { return };
+        seen.others.retain(|sitting| people.iter().any(|person| person.seat == Some(sitting.seat)));
+        for person in people {
+            let Some(seat) = person.seat else { continue };
+            if let Some(sitting) = seen.others.iter().find(|sitting| sitting.seat == seat) {
+                if !person.giving.camera {
+                    sitting.camera.update(cx, Moving::stop_now);
+                }
+                if !person.giving.screen {
+                    sitting.screen.update(cx, Moving::stop_now);
+                }
+                continue;
+            }
+            let camera = moving(&seen.caller, Place::Camera(seat), window, cx);
+            let screen = moving(&seen.caller, Place::Screen(seat), window, cx);
+            seen.others.push(Sitting { seat, camera, screen });
+        }
     }
 
     fn hang_up(&mut self) {
@@ -272,6 +316,9 @@ impl CallWindow {
         match self.call.as_ref() {
             None => "".into(),
             Some(call) if call.interrupted => "Looking for a better connection".into(),
+            Some(call) if call.group && call.others.is_empty() && call.stage != Stage::Calling => {
+                "Nobody else is here".into()
+            }
             Some(call) => match call.stage {
                 Stage::Calling | Stage::Ringing => "Calling".into(),
                 Stage::Connecting => "Connecting".into(),
@@ -312,7 +359,7 @@ impl CallWindow {
         let share = round("screen", Icon::Named("screen-share"), share_name, share_color, width).on_click(
             cx.listener(|this, event: &ClickEvent, window, cx| this.share_screen(event.position(), window, cx)),
         );
-        let devices = round("devices", Icon::Named("properties"), "Microphone, speakers and camera", glass, width)
+        let devices = round("devices", Icon::Named("adjust"), "Microphone, speakers and camera", glass, width)
             .on_click(
                 cx.listener(|this, event: &ClickEvent, window, cx| this.choose_devices(event.position(), window, cx)),
             );
@@ -349,6 +396,124 @@ impl CallWindow {
             .size(wide)
             .when(calling, |this| this.child(waves("calling", wide, gpui_kit::white(), Duration::from_millis(3200))))
             .child(div().relative().child(Avatar::new(self.other.name.clone()).of(self.other.person).size(wide)))
+    }
+
+    /// Everybody in a group who may come, as long as nobody is there.
+    fn faces(&self, wide: Pixels) -> Div {
+        const MOST: usize = 5;
+        let each = wide * if self.invited.len() > 2 { 0.6 } else { 0.8 };
+        let faces = self.invited.iter().take(MOST).enumerate().map(|(turn, other)| {
+            div()
+                .flex_none()
+                .when(turn > 0, |this| this.ml(each * -0.22))
+                .p(px(3.))
+                .rounded_full()
+                .bg(hsla(0., 0., 0.09, 1.))
+                .child(Avatar::new(other.name.clone()).of(other.person).size(each))
+        });
+        div().flex().items_center().justify_center().children(faces)
+    }
+
+    /// Somebody in a group: their picture, or their face in front of their colors, and always their name.
+    fn tile(&self, turn: usize, space: Size<Pixels>, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (person, other) = self.people.get(turn)?;
+        let sitting = person.seat.and_then(|seat| self.seen.as_ref()?.others.iter().find(|it| it.seat == seat));
+        let picture = sitting.filter(|_| person.giving.camera).and_then(|sitting| {
+            let camera = sitting.camera.read(cx);
+            camera.expect(Some(space), window);
+            camera.view(Fit::Fill)
+        });
+        let has_picture = picture.is_some();
+        let is_tiny = space.height < px(110.);
+        let face = (space.height * 0.46).clamp(px(30.), px(132.));
+        let round_by = px(if is_tiny { 9. } else { 14. });
+        let quiet = Icon::Named("mic-off").size(px(14.)).plain().text_color(gpui_kit::white());
+        let name = div()
+            .absolute()
+            .left(px(if is_tiny { 5. } else { 10. }))
+            .bottom(px(if is_tiny { 5. } else { 10. }))
+            .max_w(space.width - px(16.))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px(px(8.))
+            .py(px(2.))
+            .rounded_full()
+            .bg(hsla(0., 0., 0., 0.5))
+            .text_size(px(if is_tiny { 11. } else { 13. }))
+            .line_height(px(if is_tiny { 16. } else { 20. }))
+            .text_color(gpui_kit::white())
+            .when(!person.giving.voice && person.seat.is_some(), |this| this.child(quiet))
+            .child(div().min_w_0().truncate().child(other.name.clone()));
+        let ring = GREEN.opacity(if person.speaks { 1. } else { 0. });
+        Some(
+            div()
+                .id(("person", turn))
+                .relative()
+                .size_full()
+                .overflow_hidden()
+                .rounded(round_by)
+                .when(!has_picture, |this| {
+                    this.child(backdrop(&other.name)).child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Avatar::new(other.name.clone()).of(other.person).size(face)),
+                    )
+                })
+                .children(picture.map(|picture| div().absolute().inset_0().child(picture).child(corners(round_by))))
+                .child(name)
+                .child(div().absolute().inset_0().rounded(round_by).border_3().border_color(if person.speaks {
+                    ring
+                } else {
+                    hsla(0., 0., 1., 0.05)
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// Everybody in a group, side by side or next to a screen that somebody shares.
+    fn everybody(
+        &self,
+        beside_screen: bool,
+        view: Size<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let count = self.people.len();
+        let (edge, gap) = if self.is_small { (px(8.), px(5.)) } else { (px(16.), px(10.)) };
+        let top = px(if self.is_small { 38. } else { 50. });
+        let places: Vec<Bounds<Pixels>> = if beside_screen {
+            // As many as fit below each other. The others can still be heard.
+            let wide = (view.width * 0.17).clamp(px(120.), px(240.));
+            let each = size(wide, wide * (9. / 16.));
+            let left = view.width - wide - edge;
+            let room = ((view.height - top - px(100.)) / (each.height + gap)).floor().max(0.) as usize;
+            let down = |turn: usize| top + (each.height + gap) * turn as f32;
+            (0..count.min(room)).map(|turn| Bounds { origin: point(left, down(turn)), size: each }).collect()
+        } else {
+            let below = px(if self.is_small { 54. } else { 98. });
+            let space = size(view.width - edge * 2., (view.height - top - below).max(px(1.)));
+            let mut places = grid(count, space, gap);
+            places.iter_mut().for_each(|place| place.origin += point(edge, top));
+            places
+        };
+        for sitting in self.seen.iter().flat_map(|seen| &seen.others) {
+            let turn = self.people.iter().position(|(person, _)| person.seat == Some(sitting.seat));
+            if turn.is_none_or(|turn| turn >= places.len()) {
+                sitting.camera.read(cx).expect(None, window);
+            }
+        }
+        let tiles = places.into_iter().enumerate().filter_map(|(turn, place)| {
+            let tile = self.tile(turn, place.size, window, cx)?;
+            let at = place.origin;
+            let tile = div().absolute().left(at.x).top(at.y).w(place.size.width).h(place.size.height).child(tile);
+            Some(tile.into_any_element())
+        });
+        tiles.collect()
     }
 }
 
@@ -421,6 +586,34 @@ pub fn waves(id: &'static str, wide: Pixels, color: Hsla, each: Duration) -> imp
     })
 }
 
+/// Makes the corners of a moving picture round. The graphics card can only cut it straight, so this covers them.
+fn corners(radius: Pixels) -> impl IntoElement + use<> {
+    canvas(
+        |_, _, _| {},
+        move |bounds: Bounds<Pixels>, (), window, _| {
+            let all = [
+                (bounds.origin, 1., 1.),
+                (bounds.top_right(), -1., 1.),
+                (bounds.bottom_right(), -1., -1.),
+                (bounds.bottom_left(), 1., -1.),
+            ];
+            for (corner, across, down) in all {
+                let at = |x: f32, y: f32| corner + point(radius * (x * across), radius * (y * down));
+                let mut path = PathBuilder::fill();
+                path.move_to(at(0., 0.));
+                path.line_to(at(1., 0.));
+                path.cubic_bezier_to(at(0., 1.), at(0.448, 0.), at(0., 0.448));
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, BEHIND);
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// Colors that suit a face, as if a light behind it had them.
 fn backdrop(name: &str) -> impl IntoElement + use<> {
     let (light, deep) = colors_of(name);
@@ -440,10 +633,21 @@ fn backdrop(name: &str) -> impl IntoElement + use<> {
 impl Render for CallWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = window.viewport_size();
+        let is_group = self.call.as_ref().is_some_and(|call| call.group);
         let (screen, camera, mine) = match self.seen.as_ref().filter(|_| self.goodbye.is_none()) {
             Some(seen) => {
-                let screen = seen.screen.read(cx).view(Fit::Whole).map(IntoElement::into_any_element);
-                let camera = seen.camera.read(cx).view(Fit::Fill).map(IntoElement::into_any_element);
+                // The first screen that somebody shares is the one to look at.
+                let shares = |sitting: &&Sitting| sitting.screen.read(cx).is_there();
+                let first = seen.others.iter().find(shares).map(|sitting| sitting.seat);
+                for sitting in &seen.others {
+                    let is_seen = first.is_none_or(|first| first == sitting.seat);
+                    sitting.screen.read(cx).expect(is_seen.then_some(view), window);
+                }
+                let sitting = seen.others.iter().find(|sitting| first.is_none_or(|first| first == sitting.seat));
+                let screen = sitting.and_then(|it| it.screen.read(cx).view(Fit::Whole));
+                let screen = screen.map(IntoElement::into_any_element);
+                let camera = sitting.filter(|_| !is_group).and_then(|it| it.camera.read(cx).view(Fit::Fill));
+                let camera = camera.map(IntoElement::into_any_element);
                 let mine = seen.mine.read(cx).view(Fit::Fill).map(IntoElement::into_any_element);
                 (screen, camera, mine)
             }
@@ -451,6 +655,13 @@ impl Render for CallWindow {
         };
         let (main, beside): (Option<AnyElement>, _) = if screen.is_some() { (screen, camera) } else { (camera, None) };
         let has_picture = main.is_some();
+        let everybody = if is_group && self.goodbye.is_none() && !(has_picture && self.is_small) {
+            self.everybody(has_picture, view, window, cx)
+        } else {
+            Vec::new()
+        };
+        // Instead of a face in the middle.
+        let has_people = has_picture || !everybody.is_empty();
         let shows = !has_picture
             || self.is_over_bar
             || self.moved.0.elapsed() < REST
@@ -468,7 +679,7 @@ impl Render for CallWindow {
         by_night(cx, |cx| {
             let style = cx.style();
             let c = &style.colors;
-            let name = SharedString::from(self.other.name.clone());
+            let name = SharedString::from(self.other.title().to_owned());
             let change = if is_small { "Back to the large window" } else { "Small, on top of everything else" };
             let tools = div().relative().occlude().flex().flex_none().pr(px(6.)).when(CAN_STAY_ON_TOP, |this| {
                 let icon = Icon::Named(if is_small { "screen-large" } else { "screen-small" }).size(px(16.)).plain();
@@ -493,12 +704,12 @@ impl Render for CallWindow {
                 .items_center()
                 .gap(px(9.))
                 .pl(px(14.))
-                .child(div().flex().flex_1().min_w_0().items_baseline().gap(px(9.)).when(has_picture, |this| {
+                .child(div().flex().flex_1().min_w_0().items_baseline().gap(px(9.)).when(has_people, |this| {
                     this.child(div().truncate().text_strong(&style).text_color(c.text).child(name.clone()))
                         .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(words.clone()))
                 }))
                 .child(tools);
-            let middle = (!has_picture).then(|| {
+            let middle = (!has_people).then(|| {
                 let wide = (view.width.min(view.height) * 0.34).clamp(px(56.), px(168.));
                 div()
                     .absolute()
@@ -508,7 +719,7 @@ impl Render for CallWindow {
                     .items_center()
                     .justify_center()
                     .pb(px(if is_small { 34. } else { 60. }))
-                    .child(self.face(wide))
+                    .child(if is_group { self.faces(wide) } else { self.face(wide) })
                     .child(
                         div()
                             .mt(px(if is_small { 8. } else { 26. }))
@@ -587,7 +798,7 @@ impl Render for CallWindow {
                 .relative()
                 .size_full()
                 .overflow_hidden()
-                .bg(hsla(0., 0., 0.04, 1.))
+                .bg(BEHIND)
                 .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                     // Windows also says so when something under a pointer that rests has changed.
                     if event.position != this.moved.1 {
@@ -603,8 +814,9 @@ impl Render for CallWindow {
                         if this.is_small { this.change_size(window, cx) } else { window.toggle_fullscreen() }
                     }
                 }))
-                .when(!has_picture, |this| this.child(backdrop(&self.other.name)))
+                .when(!has_people, |this| this.child(backdrop(self.other.title())))
                 .children(main)
+                .children(everybody)
                 .children(middle)
                 .children(beside.filter(|_| !is_small).map(|picture| {
                     let space = tile(0.2);

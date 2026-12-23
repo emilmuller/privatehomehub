@@ -1,0 +1,273 @@
+//! The calls of groups, on the hub.
+//!
+//! `hub-line` decides what to pass on to whom. This gives it a thread and sockets, for as long as there is a call.
+//! Nothing here can be opened: sound and pictures are sealed with a key that only the members of the chat have.
+
+use std::{
+    collections::HashMap,
+    net::{IpAddr, SocketAddr},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+use hub_line::{
+    Part,
+    line::Terms,
+    relay::{Relay, Task},
+};
+use hub_sockets::{Punctual, Sockets};
+use tokio::sync::{mpsc::UnboundedSender, oneshot};
+use uuid::Uuid;
+
+#[derive(Debug, thiserror::Error)]
+pub enum RelayError {
+    #[error("there are too many devices in this call")]
+    Full,
+    #[error("this makes no sense: {0}")]
+    Terms(String),
+    #[error("calls do not work on this hub at the moment")]
+    Closed,
+}
+
+/// A device that is in a call now.
+#[derive(Debug, Clone)]
+pub struct Joined {
+    /// The call of the chat, which may be an older one than the device wanted to begin.
+    pub call: Uuid,
+    pub seat: u16,
+    /// How to reach the hub, as `hub_line::line::Terms`.
+    pub terms: serde_json::Value,
+    /// Everybody who is in it already.
+    pub others: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Left {
+    /// Whether nobody is there any more.
+    pub was_last: bool,
+    /// How long at least two people were in the call. `None` if nobody else ever came.
+    pub lasted: Option<Duration>,
+}
+
+/// A call that is going on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Going {
+    pub chat: Uuid,
+    pub call: Uuid,
+    pub video: bool,
+    pub accounts: Vec<Uuid>,
+    pub lasted: Duration,
+}
+
+/// Who wants to come in, and with what.
+#[derive(Debug, Clone)]
+pub struct Joining {
+    pub chat: Uuid,
+    /// The number of the call, if this device begins it.
+    pub call: Uuid,
+    pub video: bool,
+    pub account: Uuid,
+    pub device: Uuid,
+    pub part: Part,
+    pub terms: serde_json::Value,
+}
+
+type Answer<T> = oneshot::Sender<T>;
+
+enum Input {
+    Arrived { from: SocketAddr, to: SocketAddr, data: Box<[u8]> },
+    Join(Box<Joining>, Answer<Result<Joined, RelayError>>),
+    Leave { chat: Uuid, device: Uuid, answer: Answer<Option<Left>> },
+    Going(Answer<Vec<Going>>),
+}
+
+/// The calls of this hub. Cheap to clone. The thread ends with the last one.
+#[derive(Clone)]
+pub struct Calls(mpsc::Sender<Input>);
+
+impl Calls {
+    /// `changed` hears of every chat in whose call somebody came or went. `places` limits the addresses, for tests.
+    pub fn start(changed: UnboundedSender<Uuid>, places: Option<Vec<IpAddr>>) -> std::io::Result<Self> {
+        let (sender, inputs) = mpsc::channel();
+        // Only the ones who use the hub keep the thread going, and sockets are only open during calls.
+        let own = sender.clone();
+        let work = Work { calls: HashMap::new(), sockets: None, own, places, changed, punctual: None };
+        std::thread::Builder::new().name("group calls".into()).spawn(move || work.run(&inputs))?;
+        Ok(Self(sender))
+    }
+
+    async fn ask<T>(&self, input: impl FnOnce(Answer<T>) -> Input) -> Option<T> {
+        let (answer, answered) = oneshot::channel();
+        self.0.send(input(answer)).ok()?;
+        answered.await.ok()
+    }
+
+    /// Lets a device into the call of a chat, and begins one if there is none. Whether it may is decided before.
+    pub async fn join(&self, joining: Joining) -> Result<Joined, RelayError> {
+        self.ask(|answer| Input::Join(Box::new(joining), answer)).await.unwrap_or(Err(RelayError::Closed))
+    }
+
+    pub async fn leave(&self, chat: Uuid, device: Uuid) -> Option<Left> {
+        self.ask(|answer| Input::Leave { chat, device, answer }).await?
+    }
+
+    pub async fn going(&self) -> Vec<Going> {
+        self.ask(Input::Going).await.unwrap_or_default()
+    }
+}
+
+struct Sitting {
+    account: Uuid,
+    device: Uuid,
+}
+
+struct Call {
+    id: Uuid,
+    video: bool,
+    relay: Relay,
+    seats: HashMap<u16, Sitting>,
+    /// Since when there are at least two.
+    together: Option<Instant>,
+    until: Instant,
+}
+
+struct Work {
+    /// By chat.
+    calls: HashMap<Uuid, Call>,
+    sockets: Option<Sockets>,
+    own: mpsc::Sender<Input>,
+    places: Option<Vec<IpAddr>>,
+    changed: UnboundedSender<Uuid>,
+    punctual: Option<Punctual>,
+}
+
+impl Work {
+    fn run(mut self, inputs: &mpsc::Receiver<Input>) {
+        loop {
+            let until = self.calls.values().map(|call| call.until).min();
+            let wait = until.map_or(Duration::from_secs(5), |until| until.saturating_duration_since(Instant::now()));
+            match inputs.recv_timeout(wait) {
+                Ok(input) => self.take(input),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+            // Whatever else is there already, before anything is sent.
+            for input in inputs.try_iter().take(64) {
+                self.take(input);
+            }
+            self.work(Instant::now());
+            if self.calls.is_empty() {
+                (self.sockets, self.punctual) = (None, None);
+                if self.changed.is_closed() {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn take(&mut self, input: Input) {
+        let now = Instant::now();
+        match input {
+            Input::Arrived { from, to, data } => {
+                let call =
+                    self.calls.values_mut().find_map(|call| call.relay.arrived(now, from, to, &data).then_some(call));
+                if let Some(call) = call {
+                    call.until = now;
+                }
+            }
+            Input::Join(joining, answer) => {
+                let chat = joining.chat;
+                let joined = self.join(now, *joining);
+                let is_in = joined.is_ok();
+                _ = answer.send(joined);
+                if is_in {
+                    _ = self.changed.send(chat);
+                }
+            }
+            Input::Leave { chat, device, answer } => _ = answer.send(self.leave(now, chat, device)),
+            Input::Going(answer) => {
+                let going = self.calls.iter().map(|(chat, call)| Going {
+                    chat: *chat,
+                    call: call.id,
+                    video: call.video,
+                    accounts: call.seats.values().map(|sits| sits.account).collect(),
+                    lasted: now - call.together.unwrap_or(now),
+                });
+                _ = answer.send(going.collect());
+            }
+        }
+    }
+
+    fn join(&mut self, now: Instant, joining: Joining) -> Result<Joined, RelayError> {
+        let Joining { chat, call, video, account, device, part, terms } = joining;
+        let terms: Terms = serde_json::from_value(terms).map_err(|error| RelayError::Terms(error.to_string()))?;
+        let sockets = self.sockets.get_or_insert_with(|| {
+            let own = self.own.clone();
+            Sockets::open(self.places.as_deref(), move |from, to, data| {
+                own.send(Input::Arrived { from, to, data }).is_ok()
+            })
+        });
+        self.punctual.get_or_insert_with(Punctual::new);
+        let new =
+            || Call { id: call, video, relay: Relay::new(now), seats: HashMap::new(), together: None, until: now };
+        let call = self.calls.entry(chat).or_insert_with(new);
+        // A device that lost its way and comes back does not sit there twice.
+        call.stand_up(now, device);
+        let joined = call.relay.join(now, part, &terms, &sockets.places());
+        let (seat, terms) = joined.map_err(|error| RelayError::Terms(error.to_string()))?.ok_or(RelayError::Full)?;
+        let others = call.seats.values().map(|sits| sits.account).collect();
+        call.seats.insert(seat, Sitting { account, device });
+        if call.seats.len() > 1 {
+            call.together.get_or_insert(now);
+        }
+        call.until = now;
+        let terms = serde_json::to_value(terms).expect("plain data");
+        Ok(Joined { call: call.id, seat, terms, others })
+    }
+
+    fn leave(&mut self, now: Instant, chat: Uuid, device: Uuid) -> Option<Left> {
+        let call = self.calls.get_mut(&chat)?;
+        call.stand_up(now, device)?;
+        let left = Left { was_last: call.seats.is_empty(), lasted: call.together.map(|since| now - since) };
+        call.until = now;
+        if left.was_last {
+            self.calls.remove(&chat);
+        }
+        _ = self.changed.send(chat);
+        Some(left)
+    }
+
+    fn work(&mut self, now: Instant) {
+        let mut empty = Vec::new();
+        for (&chat, call) in self.calls.iter_mut().filter(|(_, call)| call.until <= now) {
+            loop {
+                match call.relay.step(now) {
+                    Task::Wait(until) => break call.until = until,
+                    Task::Transmit { from, to, data } => {
+                        if let Some(sockets) = &self.sockets {
+                            sockets.send(from, to, &data);
+                        }
+                    }
+                    Task::Gone { seat } => {
+                        call.relay.leave(now, seat);
+                        call.seats.remove(&seat);
+                        _ = self.changed.send(chat);
+                    }
+                }
+            }
+            if call.seats.is_empty() {
+                empty.push(chat);
+            }
+        }
+        empty.iter().for_each(|chat| drop(self.calls.remove(chat)));
+    }
+}
+
+impl Call {
+    fn stand_up(&mut self, now: Instant, device: Uuid) -> Option<()> {
+        let seat = self.seats.iter().find(|(_, sits)| sits.device == device).map(|(seat, _)| *seat)?;
+        self.seats.remove(&seat);
+        self.relay.leave(now, seat);
+        Some(())
+    }
+}

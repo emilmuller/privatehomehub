@@ -75,6 +75,7 @@ data-encoding.workspace = true
 hub-browser.workspace = true
 hub-client.workspace = true
 hub-import.workspace = true
+hub-line.workspace = true
 hub-local.workspace = true
 hub-sync = { workspace = true, features = ["pretend"] }
 image.workspace = true

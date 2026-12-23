@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 aws-lc-rs.workspace = true
 fastrand = "2.3"
+hub-line.workspace = true
 hub-sound.workspace = true
 hub-video.workspace = true
 # WebRTC's buffer for sound that arrives unevenly, rewritten in safe Rust and checked against the original.
@@ -16,15 +17,13 @@ neteq = { version = "1.0.4", default-features = false }
 # Opus with everything it has against loss: DRED sends the last second again in very few bits, OSCE repairs what is left.
 opusic-sys = { version = "0.7.9", features = ["dred", "osce"] }
 serde.workspace = true
-# Finds a way between two devices, resends what got lost, and measures how much fits through.
-str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
+serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 hound.workspace = true
 
 [lints]

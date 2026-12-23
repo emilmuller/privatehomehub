@@ -6,6 +6,7 @@
 //! left out.
 
 mod ai_rooms;
+mod calls;
 mod error;
 mod files;
 mod old_chats;
@@ -15,7 +16,7 @@ mod signals;
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -25,6 +26,7 @@ use hub_protocol::chats::*;
 use hub_vault::Vault;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{PgConnection, PgPool};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use uuid::Uuid;
 
 pub use ai_rooms::AiRoom;
@@ -51,6 +53,9 @@ struct Inner {
     files: Files,
     positions: positions::Positions,
     signals: signals::Signals,
+    calls: hub_relay::Calls,
+    /// Taken by [`Messages::work`].
+    changed_calls: Mutex<Option<UnboundedReceiver<Uuid>>>,
 }
 
 /// The device that asks.
@@ -63,6 +68,8 @@ pub struct Sender {
 impl Messages {
     pub async fn open(pool: PgPool, vault: Vault, home: Home, live: Live, files: Files) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
+        let (changed, changed_calls) = unbounded_channel();
+        let calls = hub_relay::Calls::start(changed, None)?;
         Ok(Self(Arc::new(Inner {
             pool,
             vault,
@@ -71,11 +78,20 @@ impl Messages {
             files,
             positions: Default::default(),
             signals: Default::default(),
+            calls,
+            changed_calls: Mutex::new(Some(changed_calls)),
         })))
     }
 
-    /// Throws away what everybody has, for as long as the hub runs.
+    /// Throws away what everybody has, and tells people about calls, for as long as the hub runs.
     pub async fn work(self) {
+        let changed = self.0.changed_calls.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(changed) = changed {
+            tokio::join!(self.clone().follow_calls(changed), self.throw_away());
+        }
+    }
+
+    async fn throw_away(self) {
         let mut hours = tokio::time::interval(Duration::from_secs(60 * 60));
         loop {
             hours.tick().await;

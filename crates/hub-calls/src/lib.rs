@@ -5,12 +5,11 @@
 //! pictures that come out.
 //!
 //! - `engine` is the one thread that decides. Everything else sends it something.
-//! - `net` is about sockets, `sound` about what is heard, `pictures` about what is seen, each on threads of their own.
+//! - `sound` is about what is heard and `pictures` about what is seen, each on threads of their own.
 //!
 //! The microphone and the camera are only on while the person is in a call and wants them to be.
 
 mod engine;
-mod net;
 #[cfg(windows)]
 mod pictures;
 #[cfg(not(windows))]
@@ -20,14 +19,17 @@ mod sound;
 mod tones;
 
 use std::{
+    collections::HashMap,
     net::IpAddr,
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, PoisonError, mpsc},
     time::Duration,
 };
 
+use hub_call::relay::Wish;
+
 pub use hub_audio::{Choice, microphones, speakers};
 pub use hub_call::{
-    keys::Kind,
+    keys::{Kind, Part},
     ring::{Ending, From, Giving, Stage},
 };
 pub use hub_video::Image;
@@ -36,7 +38,6 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use engine::{Engine, Input};
-use pictures::Showing;
 
 /// What calls need from the chat they happen in. Nothing here may wait.
 pub trait Chats: Send + 'static {
@@ -46,6 +47,41 @@ pub trait Chats: Send + 'static {
     fn key(&self, chat: Uuid, call: Uuid) -> Option<(u64, Zeroizing<[u8; 32]>)>;
     /// A call that this person began is over.
     fn over(&self, chat: Uuid, video: bool, ending: Ending);
+
+    /// Whether there may be more than one other person in the chat. Their calls go through the hub.
+    fn is_group(&self, _chat: Uuid) -> bool {
+        false
+    }
+
+    /// Asks the hub to let this device into the call of a group. `answer` gets `None` if that does not work.
+    fn enter(&self, _: Entering, answer: Box<dyn FnOnce(Option<Entered>) + Send>) {
+        answer(None);
+    }
+
+    /// This device is not in the call of a group any more. If it was the last one, the chat should know of the call.
+    fn leave(&self, _chat: Uuid, _video: bool) {}
+}
+
+/// What the hub needs to know to let a device into a call.
+#[derive(Debug, Clone)]
+pub struct Entering {
+    pub chat: Uuid,
+    /// The number of the call, if there is none yet.
+    pub call: Uuid,
+    pub video: bool,
+    pub part: Part,
+    pub terms: serde_json::Value,
+}
+
+/// The hub let this device in.
+#[derive(Debug, Clone)]
+pub struct Entered {
+    pub chat: Uuid,
+    /// The number of the call, which may be another one than asked for.
+    pub call: Uuid,
+    /// Nobody else is there yet.
+    pub is_first: bool,
+    pub terms: serde_json::Value,
 }
 
 /// Which microphone, speakers and camera to use. `None` is the usual one.
@@ -104,11 +140,27 @@ pub struct CallView {
     pub stage: Stage,
     /// The line is broken, and the devices look for another way.
     pub interrupted: bool,
-    /// What the others get from here, and what comes from them.
+    /// What this device should give. A camera may still need a moment.
     pub giving: Giving,
-    pub getting: Giving,
+    /// More than one other person may take part.
+    pub group: bool,
+    /// Who else is in it. While it rings, that is whoever called.
+    pub others: Vec<Person>,
     pub trouble: Vec<Trouble>,
     pub quality: Quality,
+}
+
+/// Somebody else in a call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    pub account: Uuid,
+    /// Somebody can be there with two devices.
+    pub device: Uuid,
+    /// For [`Place`]. `None` as long as nothing comes from there.
+    pub seat: Option<u16>,
+    pub giving: Giving,
+    /// Says something at the moment.
+    pub speaks: bool,
 }
 
 /// Where a picture is from.
@@ -116,8 +168,9 @@ pub struct CallView {
 pub enum Place {
     /// What the person themselves sends, as in a mirror.
     Mine,
-    Camera,
-    Screen,
+    /// The camera or the screen of somebody, by [`Person::seat`].
+    Camera(u16),
+    Screen(u16),
 }
 
 /// The newest picture of each place. `None` when there is none.
@@ -127,19 +180,52 @@ type Seen = watch::Sender<Option<Arc<Image>>>;
 #[derive(Clone, Default)]
 struct Views {
     calls: watch::Sender<Vec<CallView>>,
-    mine: Seen,
-    camera: Seen,
-    screen: Seen,
-    showing: Arc<Showing>,
+    seen: Arc<Mutex<HashMap<Place, Seen>>>,
+    /// How large each place is drawn, in pixels.
+    drawn: Arc<Mutex<HashMap<Place, (u32, u32)>>>,
 }
 
 impl Views {
-    fn seen(&self, place: Place) -> &Seen {
-        match place {
-            Place::Mine => &self.mine,
-            Place::Camera => &self.camera,
-            Place::Screen => &self.screen,
+    fn seen(&self, place: Place) -> Seen {
+        self.seen.lock().unwrap_or_else(PoisonError::into_inner).entry(place).or_default().clone()
+    }
+
+    #[cfg_attr(not(windows), expect(dead_code, reason = "pictures only come where there are cameras"))]
+    fn show(&self, place: Place, picture: Option<Image>) {
+        self.seen(place).send_replace(picture.map(Arc::new));
+    }
+
+    /// The size of a place, or `None` if nobody said it yet.
+    fn drawn(&self, place: Place) -> Option<(u32, u32)> {
+        self.drawn.lock().unwrap_or_else(PoisonError::into_inner).get(&place).copied()
+    }
+
+    /// The size for a picture of this shape: no larger than it is drawn.
+    #[cfg_attr(not(windows), expect(dead_code, reason = "pictures only come where there are cameras"))]
+    fn fitting(&self, place: Place, width: u32, height: u32) -> (u32, u32) {
+        let (most_wide, most_high) = match self.drawn(place) {
+            None | Some((0, _) | (_, 0)) => (1280, 720),
+            Some(size) => size,
+        };
+        let share = f64::min(f64::from(most_wide) / f64::from(width), f64::from(most_high) / f64::from(height)).min(1.);
+        ((f64::from(width) * share).round() as u32, (f64::from(height) * share).round() as u32)
+    }
+
+    /// What the hub should pass on to this device.
+    fn wish(&self, seats: impl Iterator<Item = u16>) -> Wish {
+        let mut wish = Wish::default();
+        for seat in seats {
+            match self.drawn(Place::Camera(seat)) {
+                // Before the window has drawn anybody, it is better to have too much.
+                None => wish.cameras.push((seat, 720)),
+                Some((_, 0)) => {}
+                Some((_, height)) => wish.cameras.push((seat, height)),
+            }
+            if self.drawn(Place::Screen(seat)) != Some((0, 0)) {
+                wish.screens.push(seat);
+            }
         }
+        wish
     }
 }
 
@@ -229,9 +315,10 @@ impl Caller {
         self.views.seen(place).subscribe()
     }
 
-    /// How large a place is drawn, in pixels. Pictures come no larger than that, scaled by the graphics card.
+    /// How large a place is drawn, in pixels. Pictures come no larger than that, scaled by the graphics card. In a group,
+    /// those that are drawn small need less of the line, and those that are not drawn at all (zero) nothing.
     pub fn drawn_at(&self, place: Place, width: u32, height: u32) {
-        self.views.showing.set(place, width, height);
+        self.views.drawn.lock().unwrap_or_else(PoisonError::into_inner).insert(place, (width, height));
     }
 }
 

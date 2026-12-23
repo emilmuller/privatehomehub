@@ -33,9 +33,26 @@ pub fn cut(number: u32, back: u8, sealed: &[u8]) -> impl Iterator<Item = Vec<u8>
     })
 }
 
-/// Whether a piece belongs to a picture that somebody can begin with.
-pub fn is_whole(piece: &[u8]) -> bool {
-    piece.first() == Some(&0)
+/// What a piece says about itself in the open, for whoever passes it on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Piece {
+    /// How many pictures back the one is that this picture builds on. Zero for one that somebody can begin with.
+    pub back: u8,
+    pub picture: u16,
+    pub index: u16,
+    pub count: u16,
+}
+
+impl Piece {
+    pub fn read(data: &[u8]) -> Option<Self> {
+        let &[back, n1, n2, i1, i2, c1, c2] = data.first_chunk::<HEAD>()?;
+        let [picture, index, count] = [[n1, n2], [i1, i2], [c1, c2]].map(u16::from_be_bytes);
+        (index < count).then_some(Self { back, picture, index, count })
+    }
+
+    pub fn is_last(self) -> bool {
+        self.index + 1 == self.count
+    }
 }
 
 /// A picture that is complete, still sealed.
@@ -49,7 +66,7 @@ pub struct Sealed {
 }
 
 /// A piece that did not arrive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Missing {
     picture: u16,
     /// None when nothing of the picture arrived, so nobody knows how many pieces it has.
@@ -65,6 +82,10 @@ impl Missing {
 
     pub fn write(all: &[Self]) -> Vec<u8> {
         all.iter().flat_map(|one| [one.picture, one.piece.unwrap_or(ALL)]).flat_map(u16::to_be_bytes).collect()
+    }
+
+    pub fn is_it(self, picture: u16, piece: u16) -> bool {
+        self.picture == picture && self.piece.is_none_or(|missing| missing == piece)
     }
 
     pub fn read(data: &[u8]) -> impl Iterator<Item = Self> {
@@ -104,7 +125,7 @@ struct Unfinished {
     back: u8,
     time: u32,
     /// Empty as long as nothing of the picture arrived.
-    pieces: Vec<Piece>,
+    pieces: Vec<Part>,
     missing: usize,
     since: Instant,
     /// When something of it arrived last.
@@ -114,7 +135,7 @@ struct Unfinished {
 }
 
 #[derive(Clone, Default)]
-struct Piece {
+struct Part {
     data: Option<Vec<u8>>,
     asked: Option<Instant>,
 }
@@ -163,7 +184,7 @@ impl Gathering {
         let picture = self.pictures.entry(number).or_insert_with(|| Unfinished::unknown(now));
         if picture.pieces.is_empty() {
             (picture.back, picture.time, picture.missing) = (back, time, count);
-            picture.pieces = vec![Piece::default(); count];
+            picture.pieces = vec![Part::default(); count];
         }
         if (picture.back, picture.time, picture.pieces.len()) != (back, time, count) {
             return;

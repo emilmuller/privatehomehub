@@ -518,6 +518,8 @@ impl Conversation {
             }
             Body::Text { text, edited, answers, files, .. } => (text, *edited, answers, files),
             Body::Call { .. } => {
+                let (video, words) = call_in_words(message).unwrap_or_default();
+                let icon = Icon::Named(if video { "video-call" } else { "call" }).size(px(20.)).plain();
                 return frame
                     .relative()
                     .child(bubble::background(side, corners, lit, cx))
@@ -525,7 +527,15 @@ impl Conversation {
                     .py(px(8.))
                     .text_body(&style)
                     .text_color(ink)
-                    .child(div().relative().child(call_in_words(message).unwrap_or_default()))
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap(px(9.))
+                            .child(icon.text_color(ink))
+                            .child(div().min_w_0().child(words)),
+                    )
                     .into_any_element();
             }
             body => {

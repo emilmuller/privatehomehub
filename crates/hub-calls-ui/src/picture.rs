@@ -77,6 +77,27 @@ impl Moving {
         }
     }
 
+    /// Nothing comes any more. The last picture should not stay, as if somebody had frozen.
+    pub fn stop_now(&mut self, cx: &mut Context<Self>) {
+        if self.is_there() {
+            self.forget();
+            cx.notify();
+        }
+    }
+
+    /// Says how much space there is before the first picture comes. `None` if there is none, so that nothing has to be
+    /// sent for it.
+    pub fn expect(&self, space: Option<Size<Pixels>>, window: &Window) {
+        let pixels = |length: Pixels| (length.as_f32() * window.scale_factor()).ceil() as u32;
+        match space {
+            None => self.caller.drawn_at(self.place, 0, 0),
+            Some(space) if !self.is_there() => {
+                self.caller.drawn_at(self.place, pixels(space.width), pixels(space.height));
+            }
+            Some(_) => {}
+        }
+    }
+
     pub fn is_there(&self) -> bool {
         self.texture.is_some()
     }

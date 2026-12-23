@@ -479,7 +479,33 @@ impl Messages {
         if let Some(ai) = ai {
             toolbar = toolbar.right(div().pr(px(6.)).child(ai));
         }
-        if hub_calls_ui::can_call(chat) {
+        if let Some(going) = hub_calls_ui::going(id, cx) {
+            let people = if going.people == 1 { "1 person".to_owned() } else { format!("{} people", going.people) };
+            let words =
+                if going.is_here { "You are in the call".to_owned() } else { format!("Join the call · {people}") };
+            let green = hub_calls_ui::GREEN;
+            toolbar = toolbar.right(
+                div()
+                    .id("join")
+                    .role(Role::Button)
+                    .aria_label(words.clone())
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .h(px(26.))
+                    .pl(px(9.))
+                    .pr(px(11.))
+                    .rounded_full()
+                    .bg(green.opacity(0.14))
+                    .border_1()
+                    .border_color(green.opacity(0.4))
+                    .cursor_pointer()
+                    .hover(|this| this.border_color(green))
+                    .on_click(move |_, _, cx| hub_calls_ui::call(id, false, cx))
+                    .child(Icon::Named("call").size(px(16.)).plain().text_color(green))
+                    .child(div().text_caption(&style).text_color(c.text).child(words)),
+            );
+        } else if hub_calls_ui::can_call(chat) {
             toolbar = toolbar
                 .right(
                     Button::icon_only("call", Icon::Named("call"), "Call")

@@ -1,0 +1,18 @@
+[package]
+name = "hub-sockets"
+description = "Sockets for calls, on devices and on the hub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+if-addrs.workspace = true
+socket2 = "0.6"
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Media"] }
+
+[lints]
+workspace = true

@@ -22,7 +22,7 @@ use str0m::{
     rtp::{RtpWrite, SeqNo, Ssrc},
 };
 
-use crate::{CallError, Result, keys::Kind, pieces::Missing};
+use crate::{Kind, LineError, Result, pieces::Missing};
 
 /// What two devices tell each other before they can connect. It travels as a signal in the chat: sealed for its members
 /// and signed, so nobody else can answer in the name of a device.
@@ -110,7 +110,7 @@ const PICTURE: (u8, u8) = (98, 99);
 pub const FIRST_GUESS: u32 = 600_000;
 
 /// The same between two devices in one network.
-const FIRST_GUESS_NEAR: u32 = 5_000_000;
+const FIRST_GUESS_NEAR: u32 = 12_000_000;
 
 /// Whether two addresses look like the same network. A wrong answer only makes the beginning of a call a little worse.
 fn is_near(one: SocketAddr, other: SocketAddr) -> bool {
@@ -127,6 +127,7 @@ pub struct Line {
     rtc: Rtc,
     /// The one that called. Settles who begins each step, which both sides have to agree on.
     starts: bool,
+    is_near: bool,
     sending: BTreeSet<Lane>,
     receiving: BTreeSet<Lane>,
     numbers: BTreeMap<Lane, SeqNo>,
@@ -166,12 +167,28 @@ impl Line {
         Self {
             rtc,
             starts,
+            is_near: false,
             sending: BTreeSet::new(),
             receiving: BTreeSet::new(),
             numbers: BTreeMap::new(),
             places: places.to_vec(),
             steps: VecDeque::new(),
         }
+    }
+
+    /// Everything that a stream of a device needs, on both ends.
+    pub fn lanes(whose: u16, kind: Kind) -> impl Iterator<Item = Lane> {
+        [false, true].into_iter().filter(move |again| !again || kind.is_picture()).map(move |again| Lane {
+            whose,
+            kind,
+            again,
+        })
+    }
+
+    /// What the hub sends to one device of another one.
+    pub fn lanes_of(whose: u16) -> impl Iterator<Item = Lane> {
+        let kinds = [Kind::Voice, Kind::Camera, Kind::Screen, Kind::ScreenSound, Kind::Small];
+        kinds.into_iter().flat_map(move |kind| Self::lanes(whose, kind))
     }
 
     pub fn terms(&mut self) -> Terms {
@@ -182,15 +199,22 @@ impl Line {
         Terms { name, password, fingerprint, places: places.map(|place| place.to_sdp_string()).collect() }
     }
 
+    /// Whether both ends seem to be in the same network. Known once they agreed.
+    pub fn is_near(&self) -> bool {
+        self.is_near
+    }
+
     /// Begins to connect. Only once for each line.
     pub fn agree(&mut self, theirs: &Terms) -> Result<()> {
         let fingerprint: Fingerprint =
-            theirs.fingerprint.parse().map_err(|_| CallError::Terms("its fingerprint makes no sense"))?;
+            theirs.fingerprint.parse().map_err(|_| LineError::Terms("its fingerprint makes no sense"))?;
         for place in theirs.places.iter().take(32) {
             self.reach(place);
         }
         let theirs_are = theirs.places.iter().filter_map(|place| Candidate::from_sdp_string(place).ok());
-        if theirs_are.map(|place| place.addr()).any(|place| self.places.iter().any(|mine| is_near(*mine, place))) {
+        let mut theirs_are = theirs_are.map(|place| place.addr());
+        self.is_near = theirs_are.any(|place| self.places.iter().any(|mine| is_near(*mine, place)));
+        if self.is_near {
             self.rtc.bwe().reset(Bitrate::from(u64::from(FIRST_GUESS_NEAR)));
         }
         let mut direct = self.rtc.direct_api();
@@ -216,7 +240,7 @@ impl Line {
             let stream = direct.expect_stream_rx(lane.ssrc(), Some(lane.second()), lane.mid(), None);
             // WebRTC only remembers the last hundred packets, which is a twentieth of a second for good pictures. So
             // `pieces` finds out what is missing by itself, and knows better what is still worth asking for.
-            stream.suppress_nack(!lane.kind.is_sound());
+            stream.suppress_nack(lane.kind.is_picture());
         }
     }
 
@@ -225,7 +249,7 @@ impl Line {
             self.declare(lane);
             let mut direct = self.rtc.direct_api();
             let stream = direct.declare_stream_tx(lane.ssrc(), Some(lane.second()), lane.mid(), None);
-            let kept = if lane.kind.is_sound() { 100 } else { 4000 };
+            let kept = if lane.kind.is_picture() { 4000 } else { 100 };
             // A line that loses a lot needs a lot sent again. The estimate of what fits through counts that in.
             stream.set_rtx_cache(kept, Duration::from_secs(1), Some(0.5));
         }
@@ -233,7 +257,7 @@ impl Line {
 
     fn declare(&mut self, lane: Lane) {
         if self.rtc.media(lane.mid()).is_none() {
-            let kind = if lane.kind.is_sound() { MediaKind::Audio } else { MediaKind::Video };
+            let kind = if lane.kind.is_picture() { MediaKind::Video } else { MediaKind::Audio };
             self.rtc.direct_api().declare_media(lane.mid(), kind);
         }
     }
@@ -241,7 +265,7 @@ impl Line {
     /// Sends a packet. `time` is when it was recorded: in samples for sound, in 90,000ths of a second for pictures.
     pub fn send(&mut self, now: Instant, lane: Lane, time: u32, last: bool, data: Vec<u8>) {
         let number = self.numbers.entry(lane).or_insert_with(|| SeqNo::from(0));
-        let kind = if lane.kind.is_sound() { SOUND.0 } else { PICTURE.0 };
+        let kind = if lane.kind.is_picture() { PICTURE.0 } else { SOUND.0 };
         let packet = RtpWrite::new(kind.into(), number.inc(), time, now, data).marker(last).nackable(true);
         match self.rtc.direct_api().stream_tx(&lane.ssrc()) {
             Some(stream) => stream.write_rtp(packet),
@@ -277,6 +301,11 @@ impl Line {
         if let Some(stream) = self.rtc.direct_api().stream_rx(&lane.ssrc()) {
             stream.request_keyframe(KeyframeRequestKind::Pli);
         }
+    }
+
+    /// Whether a packet belongs to this line and not to another one that shares its socket.
+    pub fn is_for(&self, now: Instant, from: SocketAddr, to: SocketAddr, data: &[u8]) -> bool {
+        Receive::new(Protocol::Udp, from, to, data).is_ok_and(|packet| self.rtc.accepts(&Input::Receive(now, packet)))
     }
 
     /// Something arrived from the network. What makes no sense is ignored, because anybody can send anything.

@@ -9,11 +9,11 @@ publish.workspace = true
 [dependencies]
 hub-audio.workspace = true
 hub-call.workspace = true
+hub-line.workspace = true
+hub-sockets.workspace = true
 hub-sound.workspace = true
 hub-video.workspace = true
-if-addrs.workspace = true
 serde_json.workspace = true
-socket2 = "0.6"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
@@ -21,6 +21,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+hub-relay.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]

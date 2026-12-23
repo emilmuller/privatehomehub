@@ -6,7 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_calls::{CallView, Caller, Chats, Ending, From, Setup, Stage};
+use hub_calls::{CallView, Caller, Chats, Ending, Entered, Entering, From, Setup, Stage};
+use hub_relay::{Joining, Left};
+use tokio::{runtime::Runtime, sync::mpsc::unbounded_channel};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -16,6 +18,18 @@ struct Room {
     devices: Mutex<Vec<(Uuid, Uuid, Caller)>>,
     over: Mutex<Vec<(Uuid, Ending)>>,
     epoch: Mutex<u64>,
+    /// The hub, in a group.
+    hub: Option<(hub_relay::Calls, Runtime)>,
+}
+
+impl Room {
+    fn group() -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+        // Nobody has to hear who comes and goes.
+        let places = vec![IpAddr::V4(Ipv4Addr::LOCALHOST)];
+        let calls = hub_relay::Calls::start(unbounded_channel().0, Some(places)).unwrap();
+        Self { hub: Some((calls, runtime)), ..Self::default() }
+    }
 }
 
 struct Chat {
@@ -40,6 +54,32 @@ impl Chats for Chat {
 
     fn over(&self, _: Uuid, _: bool, ending: Ending) {
         self.room.over.lock().unwrap().push((self.account, ending));
+    }
+
+    fn is_group(&self, _: Uuid) -> bool {
+        self.room.hub.is_some()
+    }
+
+    fn enter(&self, entering: Entering, answer: Box<dyn FnOnce(Option<Entered>) + Send>) {
+        let (calls, runtime) = self.room.hub.as_ref().unwrap();
+        let (calls, account, device) = (calls.clone(), self.account, self.device);
+        runtime.spawn(async move {
+            let Entering { chat, call, video, part, terms } = entering;
+            let joined = calls.join(Joining { chat, call, video, account, device, part, terms }).await.unwrap();
+            let is_first = joined.others.is_empty();
+            answer(Some(Entered { chat, call: joined.call, is_first, terms: joined.terms }));
+        });
+    }
+
+    fn leave(&self, chat: Uuid, _: bool) {
+        let (calls, runtime) = self.room.hub.as_ref().unwrap();
+        let (calls, account, device, room) = (calls.clone(), self.account, self.device, self.room.clone());
+        runtime.spawn(async move {
+            if let Some(Left { was_last: true, lasted }) = calls.leave(chat, device).await {
+                let ending = lasted.map_or(Ending::Missed, |lasted| Ending::Done { lasted });
+                room.over.lock().unwrap().push((account, ending));
+            }
+        });
     }
 }
 
@@ -104,9 +144,10 @@ fn somebody_calls_and_somebody_answers() {
         println!("{quality:?}");
         assert!(quality.made_up < 0.05 && quality.waits > Duration::ZERO, "{quality:?}");
     }
-    sees(&at_anna, "that Bob speaks", |calls| calls[0].getting.voice);
+    let speaks = |calls: &[CallView]| calls[0].others[0].seat == Some(0) && calls[0].others[0].speaks;
+    sees(&at_anna, "that Bob speaks", |calls| calls[0].others[0].giving.voice && speaks(calls));
     at_bob.speak(false);
-    sees(&at_anna, "that Bob is quiet", |calls| !calls[0].getting.voice);
+    sees(&at_anna, "that Bob is quiet", |calls| !calls[0].others[0].giving.voice && !speaks(calls));
 
     at_bob.hang_up(call.id);
     sees(&at_anna, "the end", <[_]>::is_empty);
@@ -138,4 +179,64 @@ fn says_no() {
     two[1].hang_up(call.id);
     sees(&two[0], "the end", <[_]>::is_empty);
     assert_eq!(room.over.lock().unwrap()[0].1, Ending::Declined);
+}
+
+#[test]
+fn a_group_talks_through_the_hub() {
+    let room = Arc::new(Room::group());
+    let chat = Uuid::new_v4();
+    let accounts = [(); 4].map(|()| Uuid::new_v4());
+    let [anna, bob, carla, dan] = accounts.map(|account| device(&room, account));
+
+    let hears = |count: usize| {
+        move |calls: &[CallView]| {
+            let seated = |call: &CallView| call.others.iter().filter(|other| other.seat.is_some()).count();
+            is_talking(calls) && seated(&calls[0]) == count && calls[0].others.iter().all(|other| other.giving.voice)
+        }
+    };
+    let ringing = |calls: &[CallView]| calls.len() == 1 && calls[0].stage == Stage::Ringing;
+    anna.call(chat, true);
+    let call = [&bob, &carla, &dan].map(|caller| sees(caller, "that it rings", ringing)[0].clone());
+    assert!(call.iter().all(|call| call.group && call.by == accounts[0] && call.others.len() == 1), "{call:?}");
+    let start = Instant::now();
+    bob.answer(call[0].id, true);
+    carla.answer(call[0].id, false);
+    for (name, caller) in [("Anna", &anna), ("Bob", &bob), ("Carla", &carla)] {
+        let call = sees(caller, "two others", hears(2))[0].clone();
+        println!("{name} hears two others {:?} after they answered", start.elapsed());
+        assert!(call.others.iter().all(|other| accounts.contains(&other.account)));
+    }
+    sees(&anna, "Bob's camera", |calls| {
+        calls[0].others.iter().any(|other| other.account == accounts[1] && other.giving.camera)
+    });
+
+    // New keys while three talk, and one more who comes later.
+    *room.epoch.lock().unwrap() += 1;
+    [&anna, &bob, &carla, &dan].into_iter().for_each(Caller::look_at_keys);
+    dan.call(chat, false);
+    for caller in [&anna, &bob, &carla, &dan] {
+        sees(caller, "three others", hears(3));
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    for caller in [&anna, &bob, &carla, &dan] {
+        let quality = caller.calls().borrow()[0].quality;
+        println!("{quality:?}");
+        assert!(quality.made_up < 0.05 && quality.waits > Duration::ZERO, "{quality:?}");
+    }
+
+    anna.hang_up(anna.calls().borrow()[0].id);
+    sees(&anna, "the end", <[_]>::is_empty);
+    sees(&bob, "that Anna is gone", hears(2));
+    for caller in [&bob, &carla] {
+        caller.hang_up(caller.calls().borrow()[0].id);
+        sees(caller, "the end", <[_]>::is_empty);
+    }
+    let start = Instant::now();
+    while !dan.calls().borrow().is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(12), "nobody else is there: {:?}", dan.calls().borrow());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    let over = room.over.lock().unwrap().clone();
+    assert!(matches!(over[..], [(who, Ending::Done { .. })] if who == accounts[3]), "{over:?}");
 }

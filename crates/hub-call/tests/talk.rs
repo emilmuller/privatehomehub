@@ -66,10 +66,10 @@ impl Pair {
                 Event::Transmit { from, to, data } => self.networks[n].send(self.now, Packet { from, to, data }),
                 Event::Connected => self.connected[n] = true,
                 Event::Interrupted => self.connected[n] = false,
-                Event::Picture(_, picture) => self.pictures.push(picture),
+                Event::Picture(_, _, picture) => self.pictures.push(picture),
                 Event::WholeWanted(_) => self.whole = true,
                 Event::Split(split) if n == 0 => self.split = Some(split),
-                Event::Split(_) => {}
+                Event::Split(_) | Event::Seats => {}
             }
         }
     }

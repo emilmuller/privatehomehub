@@ -5,7 +5,6 @@
 
 mod microphone;
 mod pieces;
-mod punctual;
 mod speakers;
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -16,7 +15,6 @@ use cpal::{
 };
 
 pub use microphone::Microphone;
-pub use punctual::Punctual;
 pub use speakers::{Player, Speakers};
 
 #[derive(Debug, thiserror::Error)]

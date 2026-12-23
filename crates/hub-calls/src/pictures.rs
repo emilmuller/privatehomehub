@@ -3,14 +3,14 @@
 use std::{
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
         mpsc,
     },
-    thread::{self, Thread},
+    thread,
     time::{Duration, Instant},
 };
 
-use hub_call::{budget::pace, keys::Kind, talk::Picture};
+use hub_call::{budget::pace, keys::Kind, relay::SMALL, talk::Picture};
 use hub_video::{Camera, Coding, Compressed, Compressor, Gpu, Opener, Screen, Shape, Texture, VideoError, pretend};
 use uuid::Uuid;
 
@@ -26,27 +26,6 @@ const SCREEN: Shape = Shape { width: 3840, height: 2160, pace: 60 };
 const SETTLED: Duration = Duration::from_secs(3);
 /// So often in a row a camera or a screen may fail before somebody is told.
 const MOST_FAILURES: u32 = 4;
-
-/// How large each place is drawn.
-#[derive(Default)]
-pub struct Showing([AtomicU64; 3]);
-
-impl Showing {
-    pub fn set(&self, place: Place, width: u32, height: u32) {
-        self.0[place as usize].store(u64::from(width) << 32 | u64::from(height), Relaxed);
-    }
-
-    /// The size for a picture of this shape, or `None` if nobody looks.
-    fn size(&self, place: Place, width: u32, height: u32) -> (u32, u32) {
-        let packed = self.0[place as usize].load(Relaxed);
-        let (most_wide, most_high) = match ((packed >> 32) as u32, packed as u32) {
-            (0, _) | (_, 0) => (1280, 720),
-            size => size,
-        };
-        let share = f64::min(f64::from(most_wide) / f64::from(width), f64::from(most_high) / f64::from(height)).min(1.);
-        ((f64::from(width) * share).round() as u32, (f64::from(height) * share).round() as u32)
-    }
-}
 
 struct Abilities {
     gpu: Gpu,
@@ -94,13 +73,35 @@ pub enum Source {
     Pretend,
 }
 
-/// What the engine and the thread that compresses tell each other.
-struct Wishes {
+/// What one stream of compressed pictures should be like.
+struct Wish {
     bits: AtomicU32,
     /// Whether one more picture would leave at once.
     room: AtomicBool,
     whole: AtomicBool,
+}
+
+impl Default for Wish {
+    fn default() -> Self {
+        Self { bits: AtomicU32::new(0), room: AtomicBool::new(false), whole: AtomicBool::new(true) }
+    }
+}
+
+/// What the engine and the thread that compresses tell each other.
+#[derive(Default)]
+struct Wishes {
+    large: Wish,
+    /// The camera once more, for those in a group who have no room for more or draw it small.
+    small: Wish,
+    /// How high the large one is drawn at most. Zero if nobody knows.
+    height: AtomicU32,
     stop: AtomicBool,
+}
+
+impl Wishes {
+    fn of(&self, kind: Kind) -> &Wish {
+        if kind == Kind::Small { &self.small } else { &self.large }
+    }
 }
 
 /// A camera or a screen that others see, for as long as it exists.
@@ -119,12 +120,7 @@ impl Sending {
         inputs: &mpsc::Sender<Input>,
         views: &Views,
     ) -> Self {
-        let wishes = Arc::new(Wishes {
-            bits: AtomicU32::new(0),
-            room: AtomicBool::new(false),
-            whole: AtomicBool::new(true),
-            stop: AtomicBool::new(false),
-        });
+        let wishes = Arc::new(Wishes::default());
         let mut film = Film {
             call,
             kind,
@@ -133,9 +129,8 @@ impl Sending {
             wishes: wishes.clone(),
             inputs: inputs.clone(),
             views: views.clone(),
-            compressor: None,
-            changed: Instant::now(),
-            next: Duration::ZERO,
+            large: Making::new(kind),
+            small: Making::new(Kind::Small),
         };
         thread::spawn(move || {
             if let Err(error) = film.run_on(&source) {
@@ -148,19 +143,22 @@ impl Sending {
                 _ = film.inputs.send(Input::NoPictures(film.call, film.kind, trouble));
             }
             if film.kind == Kind::Camera {
-                film.views.mine.send_replace(None);
+                film.views.show(Place::Mine, None);
             }
         });
         Self { wishes }
     }
 
-    pub fn tune(&self, bits: u32, room: bool) {
-        self.wishes.bits.store(bits, Relaxed);
-        self.wishes.room.store(room, Relaxed);
+    /// `height` is how high others draw it, if that is known.
+    pub fn tune(&self, kind: Kind, bits: u32, room: bool, height: Option<u32>) {
+        let wish = self.wishes.of(kind);
+        wish.bits.store(bits, Relaxed);
+        wish.room.store(room, Relaxed);
+        self.wishes.height.store(height.unwrap_or(0), Relaxed);
     }
 
-    pub fn want_whole(&self) {
-        self.wishes.whole.store(true, Relaxed);
+    pub fn want_whole(&self, kind: Kind) {
+        self.wishes.of(kind).whole.store(true, Relaxed);
     }
 }
 
@@ -225,11 +223,24 @@ struct Film {
     wishes: Arc<Wishes>,
     inputs: mpsc::Sender<Input>,
     views: Views,
+    large: Making,
+    small: Making,
+}
+
+/// One stream of compressed pictures.
+struct Making {
+    kind: Kind,
     compressor: Option<Compressor>,
     /// When the size of the pictures last changed.
     changed: Instant,
     /// Pictures before this are left out, because there is no room for so many.
     next: Duration,
+}
+
+impl Making {
+    fn new(kind: Kind) -> Self {
+        Self { kind, compressor: None, changed: Instant::now(), next: Duration::ZERO }
+    }
 }
 
 impl Film {
@@ -245,8 +256,10 @@ impl Film {
                 return Err(error);
             }
             tracing::warn!("{:?} begins again: {error}", self.kind);
-            self.compressor = None;
-            self.wishes.whole.store(true, Relaxed);
+            for making in [&mut self.large, &mut self.small] {
+                making.compressor = None;
+                self.wishes.of(making.kind).whole.store(true, Relaxed);
+            }
             thread::sleep(Duration::from_millis(150) * failures);
         }
     }
@@ -265,22 +278,30 @@ impl Film {
             if let Some(picture) = &picture
                 && self.kind == Kind::Camera
             {
-                let (width, height) = self.views.showing.size(Place::Mine, picture.width, picture.height);
+                let (width, height) = self.views.fitting(Place::Mine, picture.width, picture.height);
                 let mine = gpu.show(picture, width, height)?;
-                self.views.mine.send_replace(Some(Arc::new(mine)));
+                self.views.show(Place::Mine, Some(mine));
             }
             let is_screen = self.kind == Kind::Screen;
-            let wants_again = is_screen && self.wishes.whole.load(Relaxed);
+            let wants_again = is_screen && self.wishes.large.whole.load(Relaxed);
             let Some(picture) = picture.or_else(|| still.clone().filter(|_| wants_again)) else { continue };
             if is_screen {
                 // A copy, because the screen needs its own back.
                 still = Some(gpu.copy(&picture)?);
             }
-            self.send(gpu, coding, &picture, at, most.pace)?;
+            for making in [&mut self.large, &mut self.small] {
+                let kind = making.kind;
+                making.send(gpu, coding, &picture, at, most.pace, &self.wishes, |picture| {
+                    _ = self.inputs.send(Input::Shown(self.call, kind, picture));
+                })?;
+            }
         }
         Ok(())
     }
+}
 
+impl Making {
+    #[expect(clippy::too_many_arguments, reason = "all of it is about this one picture")]
     fn send(
         &mut self,
         gpu: &Gpu,
@@ -288,14 +309,27 @@ impl Film {
         picture: &Texture,
         at: Duration,
         most: u32,
+        wishes: &Wishes,
+        out: impl FnOnce(Picture),
     ) -> Result<(), VideoError> {
-        let bits = self.wishes.bits.load(Relaxed);
-        if bits == 0 || !self.wishes.room.load(Relaxed) || at < self.next {
+        let wish = wishes.of(self.kind);
+        let bits = wish.bits.load(Relaxed);
+        if bits == 0 || !wish.room.load(Relaxed) || at < self.next {
             return Ok(());
         }
-        let pace = if self.kind == Kind::Screen { pace(bits).clamp(5, 30) } else { pace(bits) }.min(most);
-        let shape = Shape { width: picture.width, height: picture.height, pace };
-        let shape = shape.within(SCREEN.height).fitting(coding, bits);
+        let pace = match self.kind {
+            Kind::Screen => pace(bits).clamp(5, 30),
+            Kind::Small => 20,
+            _ => pace(bits),
+        };
+        let highest = match (self.kind, wishes.height.load(Relaxed)) {
+            (Kind::Small, _) => SMALL * 2,
+            // What nobody sees does not have to be sent.
+            (Kind::Camera, height @ 1..) => height.next_multiple_of(90).max(360),
+            _ => SCREEN.height,
+        };
+        let shape = Shape { width: picture.width, height: picture.height, pace: pace.min(most) };
+        let shape = shape.within(highest).fitting(coding, bits);
         let is_right = self.compressor.as_ref().is_some_and(|now| {
             let is_smaller = shape.height < now.shape.height || shape.pace < now.shape.pace;
             let same_side = shape.width.abs_diff(now.shape.width * shape.height / now.shape.height) <= 4;
@@ -309,7 +343,7 @@ impl Film {
         compressor.set_bits(bits);
         // A little early is fine, or every second picture of a camera with the same pace would be left out.
         self.next = at + Duration::from_secs(1) / compressor.shape.pace * 3 / 4;
-        let whole = self.wishes.whole.swap(false, Relaxed);
+        let whole = wish.whole.swap(false, Relaxed);
         let compressed = match compressor.compress(picture, at, whole) {
             Ok(Some(compressed)) => compressed,
             Ok(None) => return Ok(()),
@@ -322,49 +356,56 @@ impl Film {
         };
         let Compressed { at, back, mut data } = compressed;
         data.push(code(coding));
-        _ = self.inputs.send(Input::Shown(self.call, self.kind, Picture { at, back, data }));
+        out(Picture { at, back, data });
         Ok(())
     }
 }
 
-/// Opens what arrives and shows it.
+/// A picture that has arrived, and when it should be seen.
+type Arrived = (Kind, Picture, Instant);
+
+/// Opens what arrives from one device and shows it. The camera and the screen do not wait for each other.
 pub struct Opening {
-    pictures: mpsc::Sender<(Kind, Picture, Instant)>,
-    thread: Thread,
-    views: Views,
+    camera: mpsc::Sender<Arrived>,
+    screen: mpsc::Sender<Arrived>,
 }
 
 impl Opening {
-    pub fn start(call: Uuid, inputs: &mpsc::Sender<Input>, views: &Views) -> Self {
-        let (pictures, arrived) = mpsc::channel();
-        let (inputs, shown) = (inputs.clone(), views.clone());
-        let thread = thread::spawn(move || open(call, &arrived, &inputs, &shown));
-        Self { pictures, thread: thread.thread().clone(), views: views.clone() }
+    pub fn start(call: Uuid, seat: u16, inputs: &mpsc::Sender<Input>, views: &Views) -> Self {
+        let start = |place| {
+            let (pictures, arrived) = mpsc::channel();
+            let (inputs, views) = (inputs.clone(), views.clone());
+            thread::spawn(move || {
+                open(call, seat, place, &arrived, &inputs, &views);
+                // Whoever hung up should not see the last picture forever.
+                views.show(place, None);
+            });
+            pictures
+        };
+        Self { camera: start(Place::Camera(seat)), screen: start(Place::Screen(seat)) }
     }
 
     /// `later` is how much later than now it should be seen, to fit what is heard.
     pub fn open(&self, kind: Kind, picture: Picture, later: Duration) {
-        _ = self.pictures.send((kind, picture, Instant::now() + later));
+        let pictures = if kind == Kind::Screen { &self.screen } else { &self.camera };
+        _ = pictures.send((kind, picture, Instant::now() + later));
     }
 }
 
-impl Drop for Opening {
-    fn drop(&mut self) {
-        self.thread.unpark();
-        self.views.camera.send_replace(None);
-        self.views.screen.send_replace(None);
-    }
-}
-
-fn open(call: Uuid, arrived: &mpsc::Receiver<(Kind, Picture, Instant)>, inputs: &mpsc::Sender<Input>, views: &Views) {
+fn open(
+    call: Uuid,
+    seat: u16,
+    place: Place,
+    arrived: &mpsc::Receiver<Arrived>,
+    inputs: &mpsc::Sender<Input>,
+    views: &Views,
+) {
     let Some(Abilities { gpu, .. }) = abilities() else { return };
+    // The large and the small picture of a camera are streams of their own, and each only builds on itself.
     let mut openers: [Option<Opener>; 2] = [None, None];
+    let mut newest = Duration::ZERO;
     while let Ok((kind, Picture { at, back, mut data }, due)) = arrived.recv() {
-        let (place, opener) = match kind {
-            Kind::Camera => (Place::Camera, &mut openers[0]),
-            Kind::Screen => (Place::Screen, &mut openers[1]),
-            _ => continue,
-        };
+        let opener = &mut openers[usize::from(kind == Kind::Small)];
         thread::sleep(due.saturating_duration_since(Instant::now()));
         let Some(coding) = data.pop().and_then(coding) else { continue };
         let show = || {
@@ -374,17 +415,18 @@ fn open(call: Uuid, arrived: &mpsc::Receiver<(Kind, Picture, Instant)>, inputs: 
             // Without a beginning there is nothing to do but wait for one.
             let Some(opener) = opener.as_mut() else { return Err(VideoError::None) };
             let Some(picture) = opener.open(&Compressed { at, back, data })? else { return Ok(()) };
-            let (width, height) = views.showing.size(place, picture.width, picture.height);
-            views.seen(place).send_replace(Some(Arc::new(gpu.show(&picture, width, height)?)));
+            // Where one size takes over from the other, time does not go back.
+            if at >= newest {
+                newest = at;
+                let (width, height) = views.fitting(place, picture.width, picture.height);
+                views.show(place, Some(gpu.show(&picture, width, height)?));
+            }
             Ok(())
         };
         if let Err(error) = show() {
             tracing::debug!("A picture does not open: {error}");
             *opener = None;
-            _ = inputs.send(Input::Broken(call, kind));
+            _ = inputs.send(Input::Broken(call, seat, kind));
         }
     }
-    // Whoever hung up should not see the last picture forever.
-    views.camera.send_replace(None);
-    views.screen.send_replace(None);
 }

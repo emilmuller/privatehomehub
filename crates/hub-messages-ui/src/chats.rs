@@ -47,6 +47,8 @@ pub struct Chats {
     client: Option<Client>,
     /// Keeps calls going, and lets this device ring.
     _calls: Option<Entity<Calls>>,
+    /// Where people talk at the moment, and how many.
+    talking: Vec<(Uuid, usize)>,
     view: View,
     writing: HashMap<Writing, Instant>,
     /// Where everybody is who shares it, by the id of the share.
@@ -100,6 +102,16 @@ impl Chats {
             let mut news = cx.update(|cx| follow(cx, keep_up(session, client.clone())));
             this.update(cx, |this, cx| {
                 this._calls = Calls::listen(client.clone(), cx);
+                if let Some(calls) = &this._calls {
+                    cx.observe(calls, |this: &mut Self, calls, cx| {
+                        let talking = calls.read(cx).everywhere();
+                        if this.talking != talking {
+                            this.talking = talking;
+                            cx.notify();
+                        }
+                    })
+                    .detach();
+                }
                 this.client = Some(client);
             })?;
             while let Some(news) = news.recv().await {
@@ -111,6 +123,7 @@ impl Chats {
         Self {
             client: None,
             _calls: None,
+            talking: Vec::new(),
             view: View::default(),
             writing: HashMap::new(),
             positions: HashMap::new(),

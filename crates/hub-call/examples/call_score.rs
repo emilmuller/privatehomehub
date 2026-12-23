@@ -43,9 +43,9 @@ impl Side {
                 Event::Wait(until) => break self.until = until,
                 Event::Transmit { from, to, data } => self.network.send(now, Packet { from, to, data }),
                 Event::Connected => self.connected = Some(now - start),
-                Event::Picture(_, picture) => self.pictures.push((picture.at, now - start)),
+                Event::Picture(_, _, picture) => self.pictures.push((picture.at, now - start)),
                 Event::WholeWanted(_) => self.whole = true,
-                Event::Split(_) | Event::Interrupted => {}
+                Event::Split(_) | Event::Seats | Event::Interrupted => {}
             }
         }
     }
@@ -159,7 +159,7 @@ fn call(name: &str, weather: Weather, near: bool, want: u32) -> String {
     let part = |share: f64| late.get((late.len() as f64 * share) as usize).copied().unwrap_or(f64::NAN);
     let gaps = other.pictures.windows(2).map(|two| two[1].1 - two[0].1).filter(|gap| gap.as_millis() > 150);
     let frozen: Duration = gaps.clone().sum();
-    let hearing = other.talk.hearing();
+    let hearing = other.talk.hearing(0);
     let mut at_full = BTreeMap::new();
     for second in [2, 5, 10, 29] {
         let rooms = &sides[0].rooms[(second - 1) * PICTURES..second * PICTURES];

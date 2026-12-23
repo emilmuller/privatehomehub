@@ -1,4 +1,5 @@
-//! A call between two devices: everything between the microphone, the camera and the network, and back.
+//! What one device does in a call: everything between the microphone, the camera and the network, and back. It talks to
+//! one other device directly, or to a whole group through the hub.
 //!
 //! The sound that goes in is clean already (`hub-sound`), and pictures are already compressed. Both have one clock: it
 //! starts at zero when the device joins.
@@ -13,10 +14,11 @@ use hub_sound::{Frame, SILENCE};
 
 use crate::{
     Result,
-    budget::{Budget, Showing, Split},
+    budget::{Budget, Most, Showing, Split},
     keys::{CallKey, Kind, Label, Opener, Part, Sealer, Stream},
     line::{FIRST_GUESS, Lane, Line, Step, Terms},
     pieces::{self, Gathering, Missing, Sent},
+    relay::{MOST, Notice, Wish},
     voice::{Hearing, Listener, Packet, Speaker},
 };
 
@@ -42,7 +44,10 @@ pub enum Event {
     },
     Connected,
     Interrupted,
-    Picture(Kind, Picture),
+    /// From whom, by their seat.
+    Picture(u16, Kind, Picture),
+    /// Somebody came into the group or left it.
+    Seats,
     /// How much pictures may use from now on.
     Split(Split),
     /// The next picture has to be a whole one.
@@ -62,11 +67,41 @@ struct Watching {
     gathering: Gathering,
 }
 
-/// The other side of the call.
+/// Somebody else in the call.
 struct Other {
+    part: Part,
     voice: Opener,
     listener: Listener,
+    /// For how many more pieces of sound they count as speaking.
+    speaks: u32,
     watching: BTreeMap<Kind, Watching>,
+}
+
+impl Other {
+    fn new(part: Part, keys: &[&CallKey]) -> Self {
+        let opener = |kind| {
+            let mut opener = Opener::new(Stream { part, kind }, keys[0]);
+            keys[1..].iter().for_each(|key| opener.renew(key));
+            opener
+        };
+        let watch = |kind| (kind, Watching { opener: opener(kind), gathering: Gathering::default() });
+        Self {
+            part,
+            voice: opener(Kind::Voice),
+            listener: Listener::new(),
+            speaks: 0,
+            watching: Kind::PICTURES.map(watch).into(),
+        }
+    }
+}
+
+/// What a device in a group and the hub told each other.
+struct WithHub {
+    wish: Wish,
+    /// When it was said last.
+    said: Option<Instant>,
+    count: u32,
+    height: u32,
 }
 
 pub struct Talk {
@@ -78,7 +113,9 @@ pub struct Talk {
     speaker: Speaker,
     voice: Sealer,
     showing: BTreeMap<Kind, Showed>,
-    other: Option<Other>,
+    /// By their seat. Between two devices, the other one has seat zero.
+    others: BTreeMap<u16, Other>,
+    hub: Option<WithHub>,
     budget: Budget,
     split: Split,
     /// The next key, and when to begin sealing with it.
@@ -95,6 +132,21 @@ const CHANGING: Duration = Duration::from_secs(8);
 /// When asking for a lost piece of the voice takes longer than this, the packets after it bring it sooner.
 const SOON: Duration = Duration::from_millis(30);
 
+/// How often the hub hears what this device draws.
+const OFTEN: Duration = Duration::from_millis(500);
+
+/// Louder than this is speech, because noise is taken out before it is sent.
+const SPEAKS: f32 = 0.01;
+/// As many pieces of 10 ms may pass between two words.
+const PAUSE: u32 = 60;
+
+/// Bends loud sound instead of cutting it off, because several voices together can be louder than speakers go.
+fn soften(x: f32) -> f32 {
+    const BENDS: f32 = 0.7;
+    let over = (x.abs() - BENDS).max(0.) / (1. - BENDS);
+    x.clamp(-BENDS, BENDS) + x.signum() * (1. - BENDS) * over.tanh()
+}
+
 const fn lane(kind: Kind) -> Lane {
     Lane { whose: 0, kind, again: false }
 }
@@ -107,7 +159,7 @@ impl Talk {
         let mut line = Line::new(now, places, calls);
         for kind in Kind::ALL {
             for lane in [false, true].map(|again| Lane { again, ..lane(kind) }) {
-                if !(lane.again && kind.is_sound()) {
+                if !(lane.again && !kind.is_picture()) {
                     line.open(lane);
                     line.expect(lane);
                 }
@@ -123,7 +175,8 @@ impl Talk {
             voice: Sealer::new(Stream { part: me, kind: Kind::Voice }, &key),
             key,
             showing: BTreeMap::new(),
-            other: None,
+            others: BTreeMap::new(),
+            hub: None,
             budget,
             split,
             next_key: None,
@@ -135,21 +188,79 @@ impl Talk {
         self.line.terms()
     }
 
+    /// Connects to one other device.
     pub fn agree(&mut self, theirs: &Terms, part: Part) -> Result<()> {
         self.line.agree(theirs)?;
-        let opener = |kind| Opener::new(Stream { part, kind }, &self.key);
-        let watch = |kind| (kind, Watching { opener: opener(kind), gathering: Gathering::default() });
-        self.other = Some(Other {
-            voice: opener(Kind::Voice),
-            listener: Listener::new(),
-            watching: [Kind::Camera, Kind::Screen].map(watch).into(),
-        });
+        self.others.insert(0, Other::new(part, &[&self.key]));
         Ok(())
+    }
+
+    /// Connects to the hub, which passes on what everybody in a group says and shows.
+    pub fn agree_with_hub(&mut self, theirs: &Terms) -> Result<()> {
+        self.line.agree(theirs)?;
+        self.hub = Some(WithHub { wish: Wish::default(), said: None, count: 0, height: 0 });
+        self.budget.most = Some(Most { camera: 0, screen: 0, loss: 0. });
+        Ok(())
+    }
+
+    /// Tells the hub what this device draws, and how large. What nobody looks at does not have to travel.
+    pub fn wish(&mut self, wish: Wish) {
+        if let Some(hub) = self.hub.as_mut().filter(|hub| hub.wish != wish) {
+            (hub.wish, hub.said) = (wish, None);
+        }
+    }
+
+    /// Says to the hub what has to be said, and again after a while, because it may have got lost.
+    fn say_wish(&mut self, now: Instant) {
+        let Some(hub) = self.hub.as_mut().filter(|_| self.connected) else { return };
+        if hub.said.is_none_or(|said| now >= said + OFTEN) {
+            hub.said = Some(now);
+            hub.count += 1;
+            let words = serde_json::to_vec(&hub.wish).expect("plain data");
+            self.line.send(now, lane(Kind::Word), hub.count, true, words);
+        }
+    }
+
+    /// The hub says who is there and what they can take. Returns whether somebody came or went.
+    fn notice(&mut self, notice: &Notice) -> bool {
+        self.budget.most = Some(Most { camera: notice.camera, screen: notice.screen, loss: notice.loss * 100. });
+        if let Some(hub) = &mut self.hub {
+            hub.height = notice.height;
+        }
+        let is_there = |seat: &u16, part: &Part| notice.seats.iter().any(|(other, its)| (other, its) == (seat, part));
+        let before = self.others.len();
+        self.others.retain(|seat, other| is_there(seat, &other.part));
+        let mut changed = self.others.len() != before;
+        for &(seat, part) in notice.seats.iter().filter(|(_, part)| *part != self.me).take(MOST) {
+            if !self.others.contains_key(&seat) {
+                Line::lanes_of(seat).for_each(|lane| self.line.expect(lane));
+                let next = self.next_key.as_ref().map(|(_, key)| key);
+                let keys: Vec<&CallKey> = [&self.key].into_iter().chain(next).collect();
+                self.others.insert(seat, Other::new(part, &keys));
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Whether somebody says something at the moment. Short pauses between words count as well.
+    pub fn speaks(&self, seat: u16) -> bool {
+        self.others.get(&seat).is_some_and(|other| other.speaks > 0)
+    }
+
+    /// How high the camera of this device is drawn where it is the largest, if the hub knows.
+    pub fn looked_at(&self) -> Option<u32> {
+        self.hub.as_ref().map(|hub| hub.height)
+    }
+
+    /// Who else is there, by their seats.
+    pub fn others(&self) -> impl Iterator<Item = (u16, Part)> {
+        self.others.iter().map(|(seat, other)| (*seat, other.part))
     }
 
     /// Somebody came to the chat or left it.
     pub fn renew(&mut self, now: Instant, key: CallKey) {
-        if let Some(other) = &mut self.other {
+        for other in self.others.values_mut() {
             other.voice.renew(&key);
             other.watching.values_mut().for_each(|watching| watching.opener.renew(&key));
         }
@@ -178,9 +289,19 @@ impl Talk {
         Ok(())
     }
 
-    /// The next 10 ms to play.
+    /// The next 10 ms to play: everybody at once.
     pub fn hear(&mut self) -> Frame {
-        self.other.as_mut().map_or(SILENCE, |other| other.listener.hear())
+        let mut all = SILENCE;
+        for other in self.others.values_mut() {
+            let heard = other.listener.hear();
+            let power = heard.iter().map(|x| x * x).sum::<f32>() / heard.len() as f32;
+            other.speaks = if power > SPEAKS * SPEAKS { PAUSE } else { other.speaks.saturating_sub(1) };
+            all.iter_mut().zip(heard).for_each(|(sum, one)| *sum += one);
+        }
+        if self.others.len() > 1 {
+            all.iter_mut().for_each(|sum| *sum = soften(*sum));
+        }
+        all
     }
 
     /// What the camera and the screen would use if everything fitted, in bits per second. Zero for what is off.
@@ -224,26 +345,27 @@ impl Talk {
     }
 
     /// A picture that arrived does not open, so nothing that builds on it will.
-    pub fn broken(&mut self, kind: Kind) {
-        if let Some(watching) = self.other.as_mut().and_then(|other| other.watching.get_mut(&kind)) {
+    pub fn broken(&mut self, seat: u16, kind: Kind) {
+        if let Some(watching) = self.others.get_mut(&seat).and_then(|other| other.watching.get_mut(&kind)) {
             watching.gathering.broken();
         }
     }
 
     pub fn arrived(&mut self, now: Instant, from: SocketAddr, to: SocketAddr, data: &[u8]) -> Result<()> {
-        self.line.arrived(now, from, to, data)
+        Ok(self.line.arrived(now, from, to, data)?)
     }
 
     pub fn tick(&mut self, now: Instant) -> Result<()> {
         self.switch(now);
-        if self.forget_at.is_some_and(|at| now >= at)
-            && let Some(other) = &mut self.other
-        {
-            other.voice.forget_old();
-            other.watching.values_mut().for_each(|watching| watching.opener.forget_old());
+        if self.forget_at.is_some_and(|at| now >= at) {
+            for other in self.others.values_mut() {
+                other.voice.forget_old();
+                other.watching.values_mut().for_each(|watching| watching.opener.forget_old());
+            }
             self.forget_at = None;
         }
-        self.line.tick(now)
+        self.say_wish(now);
+        Ok(self.line.tick(now)?)
     }
 
     pub fn joined(&self) -> Instant {
@@ -258,8 +380,9 @@ impl Talk {
         self.budget.round_trip()
     }
 
-    pub fn hearing(&self) -> Hearing {
-        self.other.as_ref().map(|other| other.listener.hearing()).unwrap_or_default()
+    /// How well this device hears somebody.
+    pub fn hearing(&self, seat: u16) -> Hearing {
+        self.others.get(&seat).map(|other| other.listener.hearing()).unwrap_or_default()
     }
 
     /// What to do next. Has to be asked again until it says [`Event::Wait`].
@@ -273,9 +396,11 @@ impl Talk {
                 Step::Wait(until) if until <= now => self.line.tick(now)?,
                 Step::Wait(until) => {
                     let patience = self.patience();
-                    let watching = self.other.iter().flat_map(|other| other.watching.values());
+                    let watching = self.others.values().flat_map(|other| other.watching.values());
                     let pictures = watching.filter_map(|watching| watching.gathering.wake(now, patience));
-                    return Ok(Event::Wait(pictures.chain([until]).min().unwrap_or(until)));
+                    let say =
+                        self.hub.as_ref().filter(|_| self.connected).map(|hub| hub.said.map_or(now, |at| at + OFTEN));
+                    return Ok(Event::Wait(pictures.chain([until]).chain(say).min().unwrap_or(until)));
                 }
                 Step::Transmit { from, to, data } => return Ok(Event::Transmit { from, to, data }),
                 Step::Connected if !self.connected => {
@@ -287,12 +412,24 @@ impl Talk {
                     self.connected = false;
                     return Ok(Event::Interrupted);
                 }
-                Step::Arrived { lane, time, data } => self.unpack(now, lane.kind, time, &data),
+                Step::Arrived { lane, data, .. } if lane.kind == Kind::Word => {
+                    // Only the hub says something here, never another device.
+                    if self.hub.is_some()
+                        && let Ok(notice) = serde_json::from_slice(&data)
+                        && self.notice(&notice)
+                    {
+                        return Ok(Event::Seats);
+                    }
+                }
+                Step::Arrived { lane, time, data } => self.unpack(now, lane, time, &data),
                 Step::Wanted(lane, missing) => self.send_again(now, lane, missing),
                 Step::Room(bits) => self.budget.room(bits),
                 Step::Health(health) => {
                     self.budget.health(health);
-                    self.line.ask_again(lane(Kind::Voice), self.budget.round_trip() < SOON);
+                    let soon = self.budget.round_trip() < SOON;
+                    for &whose in self.others.keys() {
+                        self.line.ask_again(Lane { whose, ..lane(Kind::Voice) }, soon);
+                    }
                 }
                 Step::WholeWanted(lane) => return Ok(Event::WholeWanted(lane.kind)),
             }
@@ -307,8 +444,8 @@ impl Talk {
         }
     }
 
-    fn unpack(&mut self, now: Instant, kind: Kind, time: u32, data: &[u8]) {
-        let Some(other) = &mut self.other else { return };
+    fn unpack(&mut self, now: Instant, Lane { whose, kind, .. }: Lane, time: u32, data: &[u8]) {
+        let Some(other) = self.others.get_mut(&whose) else { return };
         if let Some(watching) = other.watching.get_mut(&kind) {
             watching.gathering.arrived(now, time, data);
         } else if kind == Kind::Voice {
@@ -331,23 +468,25 @@ impl Talk {
     fn pictures(&mut self, now: Instant) -> Option<Event> {
         let patience = self.patience();
         let again = (self.budget.round_trip() * 2).max(Duration::from_millis(200));
-        for (&kind, watching) in &mut self.other.as_mut()?.watching {
+        let watching = self.others.iter_mut().flat_map(|(seat, other)| other.watching.iter_mut().map(|it| (*seat, it)));
+        for (whose, (&kind, watching)) in watching {
+            let lane = Lane { whose, ..lane(kind) };
             while let Some(sealed) = watching.gathering.next(now, patience) {
                 let label = Label { time: sealed.time, back: sealed.back };
                 match watching.opener.open(&sealed.data, label) {
                     Ok((number, data)) if number as u16 == sealed.number => {
                         let at = Duration::from_micros(u64::from(sealed.time) * 1_000_000 / PICTURES);
-                        return Some(Event::Picture(kind, Picture { at, back: sealed.back, data }));
+                        return Some(Event::Picture(whose, kind, Picture { at, back: sealed.back, data }));
                     }
                     _ => watching.gathering.broken(),
                 }
             }
             let missing = watching.gathering.missing(now, self.budget.round_trip());
             if !missing.is_empty() {
-                self.line.ask_for(lane(kind), &missing);
+                self.line.ask_for(lane, &missing);
             }
             if watching.gathering.should_ask(now, again) {
-                self.line.ask_for_whole(lane(kind));
+                self.line.ask_for_whole(lane);
             }
         }
         None

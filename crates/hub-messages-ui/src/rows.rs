@@ -185,15 +185,18 @@ pub fn in_short(message: &Message) -> String {
         },
         Body::Text { text, .. } => text.split_whitespace().collect::<Vec<_>>().join(" "),
         Body::Location { .. } => "📍 Live location".into(),
-        Body::Call { .. } => call_in_words(message).unwrap_or_default(),
+        Body::Call { .. } => call_in_words(message)
+            .map(|(video, words)| format!("{} {words}", if video { "📹" } else { "📞" }))
+            .unwrap_or_default(),
         Body::TakenBack => "Took a message back".into(),
         Body::Unreadable => "A message this app cannot read".into(),
         Body::Event(_) => String::new(),
     }
 }
 
-/// What a call that is over was like, for whoever looks. `None` for something else than a call.
-pub fn call_in_words(message: &Message) -> Option<String> {
+/// Whether a call that is over was one with video, and what it was like for whoever looks. `None` for something else
+/// than a call.
+pub fn call_in_words(message: &Message) -> Option<(bool, String)> {
     let Body::Call { video, end } = message.body else { return None };
     let kind = if video { "video call" } else { "call" };
     let words = match (end, message.is_mine) {
@@ -201,10 +204,11 @@ pub fn call_in_words(message: &Message) -> Option<String> {
             let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
             let lasted = match (hours, minutes) {
                 (0, 0) => format!("{seconds} s"),
+                (0, _) if seconds > 0 && minutes < 10 => format!("{minutes} min {seconds} s"),
                 (0, _) => format!("{minutes} min"),
                 _ => format!("{hours} h {minutes} min"),
             };
-            return Some(format!("{} · {lasted}", if video { "📹 Video call" } else { "📞 Call" }));
+            format!("{} · {lasted}", if video { "Video call" } else { "Call" })
         }
         (CallEnd::Missed, false) => format!("Missed {kind}"),
         (CallEnd::Missed, true) => "No answer".into(),
@@ -212,7 +216,7 @@ pub fn call_in_words(message: &Message) -> Option<String> {
         (CallEnd::Declined, true) => format!("Your {kind} was declined"),
         (CallEnd::Failed, _) => format!("The {kind} did not get through"),
     };
-    Some(format!("📞 {words}"))
+    Some((video, words))
 }
 
 /// For answering without words.

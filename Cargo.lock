@@ -6003,7 +6003,6 @@ dependencies = [
  "rubato",
  "thiserror 2.0.21",
  "tracing",
- "windows 0.62.2",
 ]
 
 [[package]]
@@ -6130,13 +6129,13 @@ dependencies = [
  "aws-lc-rs",
  "fastrand",
  "hound",
+ "hub-line",
  "hub-sound",
  "hub-video",
  "neteq",
  "opusic-sys",
  "serde",
  "serde_json",
- "str0m",
  "thiserror 2.0.21",
  "tracing",
  "uuid",
@@ -6149,11 +6148,12 @@ version = "0.1.0"
 dependencies = [
  "hub-audio",
  "hub-call",
+ "hub-line",
+ "hub-relay",
+ "hub-sockets",
  "hub-sound",
  "hub-video",
- "if-addrs 0.16.0",
  "serde_json",
- "socket2",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -6527,6 +6527,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-line"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "serde",
+ "serde_json",
+ "str0m",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "hub-live"
 version = "0.1.0"
 dependencies = [
@@ -6606,6 +6618,7 @@ dependencies = [
  "hub-home",
  "hub-live",
  "hub-protocol",
+ "hub-relay",
  "hub-vault",
  "hub-web",
  "jiff 1.1.1",
@@ -6763,6 +6776,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-relay"
+version = "0.1.0"
+dependencies = [
+ "hub-line",
+ "hub-sockets",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "hub-safe"
 version = "0.1.0"
 dependencies = [
@@ -6846,6 +6872,7 @@ dependencies = [
  "hub-home",
  "hub-import",
  "hub-internet",
+ "hub-line",
  "hub-live",
  "hub-local",
  "hub-media",
@@ -6879,6 +6906,16 @@ dependencies = [
  "url",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "hub-sockets"
+version = "0.1.0"
+dependencies = [
+ "if-addrs 0.16.0",
+ "socket2",
+ "tracing",
+ "windows 0.62.2",
 ]
 
 [[package]]

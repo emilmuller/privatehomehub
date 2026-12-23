@@ -19,6 +19,8 @@ pub struct Split {
     /// Bits per second for pictures. Zero means that there is no room for any.
     pub camera: u32,
     pub screen: u32,
+    /// The camera once more, for those in a group who have no room for the large picture.
+    pub small: u32,
 }
 
 /// How many pictures a second make sense for so many bits. Few clear ones are better than many blurred ones.
@@ -33,6 +35,17 @@ pub const fn pace(bits: u32) -> u32 {
 
 /// Less than this makes a picture nobody wants to look at.
 const LEAST: u32 = 60_000;
+/// What the small picture of a camera gets. More would hardly look better.
+const SMALL: u32 = 180_000;
+
+/// What others in a group can take.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Most {
+    pub camera: u32,
+    pub screen: u32,
+    /// What gets lost between the hub and the one with the worst line, in percent.
+    pub loss: f32,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Budget {
@@ -41,11 +54,13 @@ pub struct Budget {
     loss: f32,
     round_trip: Duration,
     pub showing: Showing,
+    /// Only in a group.
+    pub most: Option<Most>,
 }
 
 impl Budget {
     pub fn new(room: u32) -> Self {
-        Self { room, loss: 0., round_trip: Duration::ZERO, showing: Showing::default() }
+        Self { room, loss: 0., round_trip: Duration::ZERO, showing: Showing::default(), most: None }
     }
 
     pub fn room(&mut self, room: u32) {
@@ -79,18 +94,25 @@ impl Budget {
         };
         // What gets lost is sent again, which is in time when the way is short. Repeating the past costs bits that would
         // make the voice clearer, so it only happens when there is a reason.
-        let past = match (self.loss, self.round_trip.as_millis()) {
+        let loss = self.most.map_or(self.loss, |most| self.loss.max(most.loss));
+        let past = match (loss, self.round_trip.as_millis()) {
             (..0.5, _) => 0,
             (..5., ..30) => 10,
             (..5., _) => 20,
             (..15., _) => 40,
             _ => 80,
         };
-        let voice = Way { bits, loss: self.loss.min(60.) as u8, past, pieces };
+        let voice = Way { bits, loss: loss.min(60.) as u8, past, pieces };
         // Addresses and seals need about 80 bytes a packet. The rest is kept free, or everything would be late.
         let for_voice = bits + 100 / pieces as u32 * 80 * 8;
         let left = (self.room / 10 * 9).saturating_sub(for_voice);
-        let Showing { camera, screen } = self.showing;
+        let Showing { mut camera, mut screen } = self.showing;
+        let mut small = 0;
+        if let Some(most) = self.most {
+            small = SMALL.min(camera).min(left);
+            (camera, screen) = (camera.min(most.camera), screen.min(most.screen));
+        }
+        let left = left - small;
         let (camera, screen) = if screen == 0 {
             (camera.min(left), 0)
         } else {
@@ -99,7 +121,7 @@ impl Budget {
             (for_camera, screen.min(left - for_camera))
         };
         let enough = |bits| if bits < LEAST { 0 } else { bits };
-        Split { voice, camera: enough(camera), screen: enough(screen) }
+        Split { voice, camera: enough(camera), screen: enough(screen), small: enough(small) }
     }
 }
 
