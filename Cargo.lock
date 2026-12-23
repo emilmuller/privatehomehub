@@ -6930,6 +6930,7 @@ dependencies = [
  "serde",
  "sys-locale",
  "tracing",
+ "unicode-normalization",
  "uuid",
  "windows 0.62.2",
 ]

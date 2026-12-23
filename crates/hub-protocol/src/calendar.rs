@@ -69,6 +69,9 @@ pub enum CalendarContent {
         country: Option<String>,
         #[serde(default)]
         region: Option<String>,
+        /// One of [`Country::more`] instead of the public holidays, such as `flag-days`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
     },
     /// A live view on other things the hub knows, such as birthdays. Named after the database view behind it, which
     /// the AI can create.
@@ -722,8 +725,31 @@ pub struct Country {
     /// Such as `DK`.
     pub code: String,
     pub name: String,
-    /// Codes and names of regions with holidays of their own.
-    pub regions: Vec<(String, String)>,
+    /// The ones with holidays of their own.
+    pub regions: Vec<Region>,
+    /// What else there is for this country, such as its flag days.
+    #[serde(default)]
+    pub more: Vec<ReadyMade>,
+}
+
+/// A part of a country, such as `RJ` for Rajasthan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Region {
+    pub code: String,
+    pub name: String,
+    /// What there is only here.
+    #[serde(default)]
+    pub more: Vec<ReadyMade>,
+}
+
+/// A calendar that somebody only has to switch on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadyMade {
+    /// For [`CalendarContent::Holidays`], such as `flag-days`.
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    pub icon: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
