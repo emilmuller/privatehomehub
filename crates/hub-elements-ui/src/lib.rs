@@ -6,18 +6,22 @@
 //! - [`Live`] is one program that runs on the hub: what it shows, what it remembers, and what happens when somebody
 //!   presses something.
 //! - `draw`, `items`, `chart`, `form` and `drawing` draw the parts.
+//! - [`with_figures`] lets any text show diagrams and formulas, which `larger` opens in a window of their own.
 //! - Events, photos and other things of the home are drawn by the crates they belong to, see [`draws`].
 
 mod chart;
 mod draw;
 mod drawing;
+mod figures;
 mod form;
 mod items;
+mod larger;
 mod live;
 mod own;
 mod paint;
 mod sure;
 
+pub use figures::{ready, with_figures};
 pub use live::{Live, Program, Room};
 pub use own::draws;
 pub use sure::make_sure;
