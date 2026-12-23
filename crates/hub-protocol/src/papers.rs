@@ -83,6 +83,9 @@ pub struct Proposal {
     pub id: Uuid,
     /// What would be added, ready to be changed first.
     pub what: Suggested,
+    /// How it repeats, in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeats: Option<String>,
     /// The words in the paper that it comes from.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub quote: String,

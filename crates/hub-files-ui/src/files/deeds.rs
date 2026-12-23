@@ -137,8 +137,8 @@ impl Undo {
 struct Done {
     error: Option<Error>,
     undo: Option<Undo>,
-    /// What is said about it, if something was done.
-    said: String,
+    /// What is said about it. Everything else can be seen.
+    said: Option<String>,
     /// What should be chosen now.
     made: Vec<Uuid>,
     /// A new thing that gets its name now.
@@ -262,14 +262,10 @@ impl Explorer {
 
     fn keep_out(&mut self, folder: &File, keep_out: bool, cx: &mut Context<Self>) {
         let (id, session) = (folder.id, Account::session(cx));
-        let said = match keep_out {
-            true => format!("What is in “{}” stays out of Photos", folder.name),
-            false => format!("Photos shows what is in “{}”", folder.name),
-        };
         self.run(cx, async move {
             let change = ChangeFile { keep_out_of_photos: Some(keep_out), ..Default::default() };
             match session.change_file(id, &change).await {
-                Ok(_) => Done { said, undo: Some(Undo::KeepOut(id, !keep_out)), ..Default::default() },
+                Ok(_) => Done { undo: Some(Undo::KeepOut(id, !keep_out)), ..Default::default() },
                 Err(error) => Done { error: Some(error), ..Default::default() },
             }
         });
@@ -282,11 +278,15 @@ impl Explorer {
             let done = done.await;
             this.update(cx, |this, cx| {
                 this.trouble = done.error.map(|error| failure(&error, cx));
-                match done.undo {
-                    // What went to the trash may be wanted back. Everything else can be seen.
-                    Some(undo @ Undo::BringBack(_)) => gone(done.said, |session| undo.run(session), cx),
-                    Some(undo) => can_undo(|session| undo.run(session), cx),
-                    None => {}
+                if this.trouble.is_some() {
+                    this.said = None;
+                }
+                match (done.undo, done.said) {
+                    // What went to the trash may be wanted back.
+                    (Some(undo), Some(said)) => gone(said, |session| undo.run(session), cx),
+                    (Some(undo), None) => can_undo(|session| undo.run(session), cx),
+                    (None, Some(said)) => this.say(said, cx),
+                    (None, None) => {}
                 }
                 if !done.made.is_empty() {
                     this.expected = done.made;
@@ -315,7 +315,6 @@ impl Explorer {
 
     /// Moves or copies files to a folder.
     pub fn put(&mut self, files: &[File], to: Target, copy: bool, cx: &mut Context<Self>) {
-        let folders = self.folders.read(cx);
         let there = |file: &File| !copy && (file.space, file.parent) == (to.space, to.folder);
         // A folder that is dropped on itself was only dragged by accident.
         let itself = |file: &File| Some(file.id) == to.folder;
@@ -323,9 +322,7 @@ impl Explorer {
         if files.is_empty() {
             return;
         }
-        let place = to.folder.map_or(Where::Top(to.space), Where::Folder);
-        let name = folders.name(&place);
-        let is_here = place == self.here;
+        let is_here = to.folder.map_or(Where::Top(to.space), Where::Folder) == self.here;
         let session = Account::session(cx);
         self.run(cx, async move {
             let to = destination(to);
@@ -345,14 +342,13 @@ impl Explorer {
             if old.is_empty() {
                 return Done { error, ..Default::default() };
             }
-            let said = format!("{} {} to {name}", if copy { "Copied" } else { "Moved" }, named(&old));
             let undo = if copy {
                 Undo::Remove(made.clone())
             } else {
                 let from = |file: &File| Destination { space: file.space, parent: file.parent };
                 Undo::Move(old.iter().map(|file| (file.id, from(file))).collect())
             };
-            Done { error, undo: Some(undo), said, made: if is_here { made } else { Vec::new() }, ..Default::default() }
+            Done { error, undo: Some(undo), made: if is_here { made } else { Vec::new() }, ..Default::default() }
         });
     }
 
@@ -414,7 +410,7 @@ impl Explorer {
             if done.is_empty() {
                 return Done { error, ..Default::default() };
             }
-            let said = format!("Moved {} to the trash", named(&done));
+            let said = Some(format!("Moved {} to the trash", named(&done)));
             let undo = Some(Undo::BringBack(done.iter().map(|file| file.id).collect()));
             Done { error, undo, said, ..Default::default() }
         });
@@ -437,14 +433,12 @@ impl Explorer {
         let (session, files) = (Account::session(cx), files.to_vec());
         self.chosen.clear();
         self.run(cx, async move {
-            let (done, error) = every(&files, |id| {
+            let (_, error) = every(&files, |id| {
                 let session = session.clone();
                 async move { session.bring_back(id).await }
             })
             .await;
-            let back: Vec<File> = done.into_iter().map(|(file, _)| file).collect();
-            let said = if back.is_empty() { String::new() } else { format!("Put {} back", named(&back)) };
-            Done { error, said, ..Default::default() }
+            Done { error, ..Default::default() }
         });
     }
 
@@ -492,15 +486,16 @@ impl Explorer {
             };
             let Some(path) = path else { return };
             let _ = this.update(cx, |this, cx| {
-                this.say(format!("Saving {}…", named(&files)), cx);
+                // Stays there until it is done.
+                (this.said, this.saying) = (Some(format!("Saving {}…", named(&files)).into()), None);
                 this.run(cx, async move {
                     let saved = match one {
                         Some(file) => session.download(file.id, &path).await,
                         None => save_all(&session, files.clone(), path).await,
                     };
-                    let error = saved.err();
-                    let said = if error.is_none() { format!("Saved {}", named(&files)) } else { String::new() };
-                    Done { error, said, ..Default::default() }
+                    // Nothing in the app shows that it is there now.
+                    let said = saved.is_ok().then(|| format!("Saved {}", named(&files)));
+                    Done { error: saved.err(), said, ..Default::default() }
                 });
                 cx.notify();
             });
@@ -516,9 +511,6 @@ impl Explorer {
         let names = files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join("\n");
         cx.write_to_clipboard(ClipboardItem::new_string(names.clone()));
         cx.set_global(Held { files: files.into(), names, cut });
-        let what = named(files);
-        let words = if cut { format!("Cut {what}. Paste it where it should go.") } else { format!("Copied {what}") };
-        self.say(words, cx);
         cx.notify();
     }
 
@@ -591,12 +583,7 @@ impl Explorer {
             let kept = kept.await;
             let _ = tokio::fs::remove_dir_all(&folder).await;
             match kept {
-                Ok(file) => Done {
-                    said: format!("Kept the picture as “{}”", file.name),
-                    undo: Some(Undo::Remove(vec![file.id])),
-                    made: vec![file.id],
-                    ..Default::default()
-                },
+                Ok(file) => Done { undo: Some(Undo::Remove(vec![file.id])), made: vec![file.id], ..Default::default() },
                 Err(error) => Done { error: Some(error), ..Default::default() },
             }
         });
@@ -613,7 +600,6 @@ impl Explorer {
             let folder = NewFolder { space: target.space, parent: target.folder, name, keep_out_of_photos: false };
             match session.create_folder(&folder).await {
                 Ok(new) => Done {
-                    said: "Made a folder".into(),
                     undo: Some(Undo::Remove(vec![new.id])),
                     made: vec![new.id],
                     unnamed: Some(new.id),
@@ -668,10 +654,9 @@ impl Explorer {
         }
         let (id, old, session) = (file.id, file.name.clone(), Account::session(cx));
         self.run(cx, async move {
-            let said = format!("“{old}” is now “{name}”");
             let change = ChangeFile { name: Some(name), ..Default::default() };
             match session.change_file(id, &change).await {
-                Ok(_) => Done { said, undo: Some(Undo::Rename(id, old)), made: vec![id], ..Default::default() },
+                Ok(_) => Done { undo: Some(Undo::Rename(id, old)), made: vec![id], ..Default::default() },
                 Err(error) => Done { error: Some(error), ..Default::default() },
             }
         });

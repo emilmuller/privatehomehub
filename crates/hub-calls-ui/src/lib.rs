@@ -4,6 +4,7 @@
 //! for the call itself. The work is done by `hub-calls`, on threads of its own, so a call goes on undisturbed whatever
 //! the app is busy with.
 
+mod chosen;
 mod grid;
 mod picture;
 mod quiet;
@@ -73,16 +74,13 @@ struct Bridge {
     session: Session,
     online: Handle,
     endings: UnboundedSender<Ending>,
+    /// What to tell the others, one after the other.
+    signals: UnboundedSender<(Uuid, Vec<u8>)>,
 }
 
 impl Chats for Bridge {
     fn signal(&self, chat: Uuid, data: Vec<u8>) {
-        let client = self.client.clone();
-        self.online.spawn(async move {
-            if let Err(error) = client.signal(chat, &data).await {
-                tracing::warn!(%error, "the others could not be told something about a call");
-            }
-        });
+        _ = self.signals.send((chat, data));
     }
 
     fn key(&self, chat: Uuid, call: Uuid) -> Option<(u64, Zeroizing<[u8; 32]>)> {
@@ -181,11 +179,26 @@ impl Calls {
             account: client.me().account,
             device: client.device(),
             pretend: std::env::var_os(PRETEND).is_some(),
+            devices: chosen::load(),
             ..Setup::default()
         };
         let (endings, ended) = unbounded_channel();
-        let bridge =
-            Bridge { client: client.clone(), session: Account::session(cx), online: Online::handle(cx), endings };
+        let (signals, mut open) = unbounded_channel::<(Uuid, Vec<u8>)>();
+        let telling = client.clone();
+        Online::handle(cx).spawn(async move {
+            while let Some((chat, data)) = open.recv().await {
+                if let Err(error) = telling.signal(chat, &data).await {
+                    tracing::warn!(%error, "the others could not be told something about a call");
+                }
+            }
+        });
+        let bridge = Bridge {
+            client: client.clone(),
+            session: Account::session(cx),
+            online: Online::handle(cx),
+            endings,
+            signals,
+        };
         let caller = Caller::start(setup, bridge);
         let caller = caller.inspect_err(|error| tracing::error!(%error, "there can be no calls")).ok()?;
         let calls = cx.new(|cx| Self::new(client, caller, ended, cx));
@@ -226,7 +239,7 @@ impl Calls {
             seen: Vec::new(),
             window: None,
             is_opening: false,
-            devices: Devices::default(),
+            devices: chosen::load(),
             ending: None,
             going: Loaded::Loading,
         }
@@ -297,6 +310,7 @@ impl Calls {
 
     fn use_devices(&mut self, change: impl FnOnce(&mut Devices)) {
         change(&mut self.devices);
+        chosen::save(&self.devices);
         self.caller.use_devices(self.devices.clone());
     }
 

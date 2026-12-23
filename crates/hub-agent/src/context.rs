@@ -39,7 +39,8 @@ want to keep track of something new, create what it needs. Describe tables and c
 Give people a screen for what they keep track of. It appears in the app next to the calendar and the photos, and works \
 without you.
 Their documents, scans and photos are not in these databases. find_text finds what is written in them, and \
-read_document reads one.
+read_document reads one. find_photos_and_files finds photos and files by what they show, who is in them, where and \
+when. You can also put them in order with arrange_photos and change_files.
 
 # Answering questions
 You know everything the hub knows, as far as {person} may see it. So when somebody asks about their home, their things \

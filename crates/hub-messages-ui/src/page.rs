@@ -20,7 +20,7 @@ use hub_client::{
     protocol::ai::ConversationState,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Kind, Light, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge,
+    ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge,
     motion::Rise, open_menu, page_width, progress_ring, screen, side, side_title, side_width,
 };
 use jiff::{Timestamp, ZonedDateTime};
@@ -439,7 +439,7 @@ impl Messages {
                     this.shows_details = !this.shows_details;
                     cx.notify();
                 }))
-                .child(Light::new("header-light", px(11.)))
+                .child(HomeAssistant::face("header-light", px(16.), cx))
                 .child(
                     div()
                         .text_caption(&style)

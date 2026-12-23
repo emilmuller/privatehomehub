@@ -24,6 +24,7 @@ use axum_server::{Handle, tls_rustls::RustlsConfig};
 use hands::Inside;
 use hub_accounts::Accounts;
 use hub_agent::{Agents, AskError};
+use hub_ai::Effort;
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
@@ -336,12 +337,13 @@ impl Hub {
     }
 }
 
-/// The model that reads letters is the one of the AI chat, but it gets none of its tools.
+/// The model that reads letters is the one of the AI chat, but it gets none of its tools. It hardly has to think: the score of
+/// `hub-papers` was perfect with little effort, and more only costs more.
 fn letter_reader(agents: Agents) -> Box<hub_papers::Ask> {
     Box::new(move |system, tools, messages| {
         let agents = agents.clone();
         Box::pin(async move {
-            match agents.ask(system, tools, messages).await {
+            match agents.ask(Effort::Low, system, tools, messages).await {
                 Err(AskError::Ai(error)) => Err(error.into()),
                 other => Ok(other?),
             }

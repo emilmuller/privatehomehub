@@ -69,6 +69,8 @@ pub struct Things {
     /// Photos that were in the trash there. They stay behind.
     pub in_trash: usize,
     pub unreadable: Vec<Unreadable>,
+    /// The names of files that no reader knows what to do with.
+    pub left_out: Vec<String>,
 }
 
 impl Things {
@@ -151,6 +153,14 @@ impl Chat {
     }
 }
 
+/// Notes that programs write for each other. Nobody misses them.
+fn is_note(entry: &Entry) -> bool {
+    let ending = entry.ending();
+    // Services put pages and tables about an export into it. Next to somebody's own files they are something of theirs.
+    let is_about_export = entry.on_disk().is_none() && ["html", "csv"].contains(&ending.as_str());
+    is_about_export || ["json", "xmp", "aae"].contains(&ending.as_str())
+}
+
 /// When the clock of a phone here showed this.
 fn moment(at: DateTime, zone: &TimeZone) -> Timestamp {
     zone.to_timestamp(at).unwrap_or_default()
@@ -174,6 +184,8 @@ pub fn look(paths: Vec<PathBuf>, hints: &Hints) -> Found {
     for reader in READERS {
         reader.read(&bundle, hints, &mut taken, &mut things);
     }
+    let left_out = bundle.entries.iter().enumerate().filter(|(id, entry)| !taken.has(*id) && !is_note(entry));
+    things.left_out = left_out.map(|(_, entry)| entry.name().to_owned()).collect();
     // Whoever is in all of several groups is the one who exported them.
     find_me(&mut things.chats);
     let missing_parts = bundle.missing_parts();

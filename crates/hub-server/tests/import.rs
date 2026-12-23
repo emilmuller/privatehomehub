@@ -112,6 +112,7 @@ async fn google_photos() {
 
     let found = look(vec![second.clone()], &hints());
     assert_eq!((found.missing_parts, found.things.in_trash), (vec![1], 1));
+    assert!(found.things.left_out.is_empty());
 
     // One part alone already works, although it does not know much.
     let outcome = bring(&emil, &memory, &[&first], Choices::default()).await;
@@ -451,6 +452,8 @@ async fn a_whole_folder() {
     }
     std::fs::write(folder.join("Thumbs.db"), "x").unwrap();
     std::fs::write(folder.join("notes.docx"), "x").unwrap();
+    std::fs::write(folder.join("IMG_1.aae"), "x").unwrap();
+    assert_eq!(look(vec![folder.clone()], &hints()).things.left_out, ["notes.docx"]);
     let choices = Choices { folders_as_albums: true, ..Default::default() };
     let memory = device.path().join("import");
     for round in ["the first time", "again", "with nothing remembered"] {

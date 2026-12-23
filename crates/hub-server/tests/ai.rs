@@ -1386,7 +1386,8 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
     };
 
     // Everything that only looks works without knowing more.
-    for deed in hub_agent::DEEDS.iter().filter(|deed| deed.effect == hub_agent::Effect::Looks) {
+    let looks = |deed: &&hub_agent::Deed| deed.effect == hub_agent::Effect::Looks && !deed.path.contains('{');
+    for deed in hub_agent::DEEDS.iter().filter(looks) {
         let (said, failed) = does(&emil, deed.name, json!({})).await;
         assert!(!failed, "{}: {said}", deed.name);
     }
@@ -1622,4 +1623,104 @@ async fn it_finds_what_is_written_in_files() {
     assert!(read[1].contains("next service in January 2028"), "{}", read[1]);
     let nothing = ask(&emil, "zeppelin").await;
     assert!(nothing[0].contains("None of these words"), "{}", nothing[0]);
+}
+
+#[tokio::test]
+async fn it_puts_photos_and_files_in_order() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let folder = tempfile::tempdir().unwrap();
+    let rome = include_bytes!("../../hub-eval/photos/rome.jpg");
+    let oslo = include_bytes!("../../hub-eval/photos/oslo.jpg");
+    let mut ids = Vec::new();
+    // Rome twice, Oslo, and one of Rome that only Emil can see.
+    for (name, photo, space) in [
+        ("IMG_20260601_120000.jpg", &rome[..], Space::Household),
+        ("IMG_20260602_120000.jpg", &rome[..], Space::Household),
+        ("IMG_20260701_120000.jpg", &oslo[..], Space::Household),
+        ("IMG_20260603_120000.jpg", &rome[..], Space::Private),
+    ] {
+        let path = folder.path().join(name);
+        // Two files with the same content would be one photo, with one date.
+        std::fs::write(&path, [photo, name.as_bytes()].concat()).unwrap();
+        ids.push(emil.upload(&path, space, None, |_| {}).await.unwrap().id);
+    }
+    for _ in 0..100 {
+        if emil.file(ids[3]).await.unwrap().location.contains("Italy") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // The apps find them that way too.
+    assert_eq!(emil.search(None, "italy").await.unwrap().files.len(), 3);
+    assert_eq!(anna.search(None, "Italy").await.unwrap().files.len(), 2);
+
+    // The model calls what it is told to call.
+    model(&emil, 100_000, |seen| {
+        let last = seen.last();
+        let told = last.find(" {").filter(|_| !seen.last_is_result() && !seen.is_title());
+        let Some((before, input)) = told.map(|at| last.split_at(at)) else { return say("Done.") };
+        let name = before.split_whitespace().last().unwrap().to_owned().leak();
+        call(name, serde_json::from_str(&input[..=input.rfind('}').unwrap()]).unwrap())
+    })
+    .await;
+    let ask = async |session: &Session, chat: Uuid, name: &str, input: Value| -> (String, bool) {
+        let ai = session.ai();
+        ai.say(chat, &format!("{name} {input}")).await.unwrap();
+        results(&until_idle(&ai, chat).await).pop().unwrap()
+    };
+    let has = |text: &str, wanted: &[usize]| {
+        (0..ids.len()).all(|n| text.contains(&ids[n].to_string()) == wanted.contains(&n))
+    };
+
+    let annas = new_chat(&anna.ai()).await;
+    let find = "find_photos_and_files";
+    let (found, _) = ask(&anna, annas, find, json!({ "text": "Italy" })).await;
+    assert!(has(&found, &[0, 1]) && found.contains("taken in"), "{found}");
+    let (found, _) =
+        ask(&anna, annas, find, json!({ "from": "2026-06-02", "to": "2026-07-01", "kind": "photos" })).await;
+    assert!(has(&found, &[1, 2]), "{found}");
+    let (found, _) = ask(&anna, annas, find, json!({ "text": "Italy", "to": "2026-06-01" })).await;
+    assert!(has(&found, &[0]), "{found}");
+
+    // One of them is not hers, which does not stop the others.
+    let input =
+        json!({ "change": "create_album", "name": "Rome", "place": "home", "photos": [ids[0], ids[1], ids[3]] });
+    let (made, failed) = ask(&anna, annas, "arrange_photos", input).await;
+    assert!(!failed && made.contains("2 photos") && made.contains(&format!("Not {}", ids[3])), "{made}");
+    let album = emil.albums().await.unwrap().remove(0);
+    assert_eq!((album.name.as_str(), album.count), ("Rome", 2));
+    let (albums, _) = ask(&anna, annas, "browse_files", json!({ "show": "albums" })).await;
+    assert!(albums.contains(&album.id.to_string()), "{albums}");
+
+    let input = json!({ "change": "create_folder", "name": "Trips", "place": "home" });
+    ask(&anna, annas, "change_files", input).await;
+    let trips = anna.folders().await.unwrap().remove(0);
+    let input = json!({ "change": "move", "ids": [ids[2]], "folder": trips.id });
+    let (moved, _) = ask(&anna, annas, "change_files", input).await;
+    assert!(moved.contains("was at the top of home"), "{moved}");
+    assert_eq!(anna.file(ids[2]).await.unwrap().parent, Some(trips.id));
+    ask(&anna, annas, "change_files", json!({ "change": "trash", "ids": [ids[2]] })).await;
+    assert!(anna.file(ids[2]).await.unwrap().trashed_at.is_some());
+    let (trash, _) = ask(&anna, annas, "browse_files", json!({ "show": "trash" })).await;
+    assert!(has(&trash, &[2]), "{trash}");
+    ask(&anna, annas, "change_files", json!({ "change": "bring_back", "ids": [ids[2]] })).await;
+    assert!(anna.file(ids[2]).await.unwrap().trashed_at.is_none());
+
+    // The family only sees something of Emil's when he says so.
+    let ai = emil.ai();
+    let emils = new_chat(&ai).await;
+    let input = json!({ "change": "move", "ids": [ids[3]], "place": "home" });
+    ai.say(emils, &format!("change_files {input}")).await.unwrap();
+    let waiting =
+        until(&ai, emils, "a question", |details| details.conversation.state == ConversationState::Waiting).await;
+    let call = &waiting.calls[0];
+    assert!(
+        matches!(&call.waits_for, Some(WaitsFor::Approval { details, .. }) if details.contains("IMG_20260603")),
+        "{call:?}"
+    );
+    assert!(anna.file(ids[3]).await.is_err());
+    ai.answer(call.id, &Answer::AllowOnce).await.unwrap();
+    until_idle(&ai, emils).await;
+    assert_eq!(anna.file(ids[3]).await.unwrap().space, Space::Household);
 }

@@ -20,6 +20,7 @@ use crate::{
     person::set_birthday,
     provided::{Choices, Chosen},
     special,
+    ticks::Ticks,
     tint::{COLORS, Tint, color_dots},
 };
 
@@ -218,7 +219,15 @@ impl CalendarEditor {
                 None => session.add_calendar(&NewCalendar { audience, details }).await,
             }
         };
-        self.run(call, |_, _, window, cx| close_dialog(window, cx), window, cx);
+        let is_new = self.existing.is_none();
+        let done = move |_: &mut Self, saved: Calendar, window: &mut Window, cx: &mut Context<Self>| {
+            if is_new {
+                // Whoever adds one wants to see it, also one that begins switched off.
+                Ticks::of(cx).update(cx, |ticks, cx| ticks.set(saved.id, true, cx));
+            }
+            close_dialog(window, cx);
+        };
+        self.run(call, done, window, cx);
     }
 
     fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {

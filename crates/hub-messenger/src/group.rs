@@ -10,6 +10,7 @@
 //!   epochs can be deleted at once.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use hub_crypto::account::AccountKey;
 use hub_protocol::chats::{Change, PublicIdentity};
@@ -56,14 +57,17 @@ pub struct Device {
     signer: DeviceSigner,
     public_key: Vec<u8>,
     groups: HashMap<Uuid, MlsGroup>,
-    /// The keys to signals from before the last change of each group, which may still be on their way.
-    before: HashMap<Uuid, (u64, Secret)>,
+    /// The keys to signals from before the last changes of each group, which may still be on their way, and when each
+    /// change was.
+    before: HashMap<Uuid, Vec<(Instant, u64, Secret)>>,
 }
 
 /// Something only the devices of one epoch know.
 pub type Secret = Zeroizing<[u8; 32]>;
 
 const SIGNALS: &str = "private home hub signals v1";
+/// The hub forgets signals after this long.
+const ON_THE_WAY: Duration = Duration::from_secs(60);
 const CALLS: &str = "private home hub calls v1";
 
 struct DeviceSigner(Vec<u8>);
@@ -171,15 +175,22 @@ impl Device {
         if now == epoch {
             return Ok(secret);
         }
-        let before = self.before.get(&chat).filter(|(before, _)| *before == epoch);
-        before.map(|(_, secret)| secret.clone()).ok_or(Error::Forged("something from another time"))
+        let before = self.before.get(&chat).and_then(|all| all.iter().find(|(_, before, _)| *before == epoch));
+        before.map(|(.., secret)| secret.clone()).ok_or(Error::Forged("something from another time"))
     }
 
     /// Right before the group changes.
     fn remember_signal_key(&mut self, chat: Uuid) {
         if let Ok(secret) = self.signal_key(chat) {
-            self.before.insert(chat, secret);
+            self.keep_signal_key(chat, secret);
         }
+    }
+
+    fn keep_signal_key(&mut self, chat: Uuid, (epoch, secret): (u64, Secret)) {
+        let all = self.before.entry(chat).or_default();
+        // Right after a chat begins, it changes a few times in a second.
+        all.retain(|(ended, ..)| ended.elapsed() < ON_THE_WAY);
+        all.push((Instant::now(), epoch, secret));
     }
 
     /// Whose device this is, and its public key.
@@ -451,7 +462,7 @@ impl Device {
             check_device(&after, leaf.credential.serialized_content(), &leaf.signature_key)?;
         }
         group.merge_staged_commit(&*provider, *staged).map_err(broken)?;
-        self.before.insert(chat, signal_key);
+        self.keep_signal_key(chat, signal_key);
         Ok(Opened::Changed { by: author.address, before: before.into() })
     }
 

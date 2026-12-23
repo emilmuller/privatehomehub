@@ -1118,6 +1118,7 @@ impl Viewer {
                     },
                 ),
                 ("Length", file.seconds.map(words::length).unwrap_or_default()),
+                ("Where", file.location.clone()),
                 ("Who sees it", if private { "Only you".into() } else { "Everyone at home".to_owned() }),
             ];
             div()
