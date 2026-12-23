@@ -104,6 +104,11 @@ pub fn window_menu_button(window: &Window, cx: &App) -> Option<AnyElement> {
     Some(button.into_any_element())
 }
 
+/// Whether the button in the corner shows what is in the window, and not the app.
+fn has_sign(window: &Window, cx: &App) -> bool {
+    cx.try_global::<Corners>().is_some_and(|corners| corners.0.contains_key(&window.window_handle().window_id()))
+}
+
 /// Whether the page is right under the edge of the window, and so has its buttons.
 pub(crate) fn is_at_top(window: &Window, cx: &App) -> bool {
     around(window, cx).strip <= px(0.)
@@ -129,6 +134,7 @@ const LIST: f32 = 280.;
 /// The top of a page. It moves the window, and has the tools of the page and the buttons of the window in it.
 #[derive(IntoElement, Default)]
 pub struct Toolbar {
+    sign: Option<AnyElement>,
     lead: Option<AnyElement>,
     title: SharedString,
     detail: Option<SharedString>,
@@ -143,7 +149,14 @@ impl Toolbar {
         Self { title: title.into(), ..Self::default() }
     }
 
-    /// Before the title, such as the face of somebody.
+    /// What the page is about, such as the face of somebody, before the title. It is left out where the corner of the
+    /// window shows the same.
+    pub fn sign(mut self, sign: impl IntoElement) -> Self {
+        self.sign = Some(sign.into_any_element());
+        self
+    }
+
+    /// Before the title, such as a button that leads back.
     pub fn lead(mut self, lead: impl IntoElement) -> Self {
         self.lead = Some(lead.into_any_element());
         self
@@ -191,6 +204,7 @@ impl RenderOnce for Toolbar {
         let is_stacked = self.detail.is_some() && room < px(ROOM_FOR_ONE_LINE);
         let menu =
             window_menu_button(window, cx).filter(|_| at_top && !self.inner && around(window, cx).rail <= px(0.));
+        let sign = self.sign.filter(|_| menu.is_none() || !has_sign(window, cx));
         // Tools are not for moving the window. Without this Windows would take every click on them for that.
         let tools = |tools: Vec<AnyElement>| tools.into_iter().map(|tool| div().flex_none().occlude().child(tool));
         div()
@@ -213,6 +227,7 @@ impl RenderOnce for Toolbar {
                     .pl(edge)
                     .pr(px(8.))
                     .children(menu)
+                    .children(sign)
                     .children(self.lead)
                     .child(
                         div()

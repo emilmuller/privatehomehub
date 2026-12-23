@@ -20,8 +20,8 @@ use gpui_kit::{
 };
 use hub_ui::{
     ActiveStyle, Button, Faces, Icon, Light, Picked, Sign, Style, StyledText, app_window_options, drag_area, face_icon,
-    forget_window, has_material, keep_on_top, menu_layer, motion::Rise, open_menu, set_corner, set_rail, set_strip,
-    set_window_face, set_window_icon, show_window_menu, window_buttons, window_menu_button,
+    forget_window, has_material, keep_on_top, menu_layer, motion::Rise, open_menu, page_bounds, set_corner, set_rail,
+    set_strip, set_window_face, set_window_icon, show_window_menu, window_buttons, window_menu_button,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -1423,6 +1423,7 @@ fn window_under(at: Point<Pixels>, window: &Window, cx: &mut App) -> Option<(Any
 pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
     let style = cx.style();
     let c = &style.colors;
+    let top = page_bounds(window, cx).top() + style.metrics.title_bar_height + px(8.);
     // It floats, so that no page has to move when the hub goes away or comes back.
     let looking = (*cx.global::<HubIs>() == HubIs::Away && Account::is_in(cx)).then(|| {
         let words = div()
@@ -1441,21 +1442,26 @@ pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::
             .child(Light::new("looking", px(10.)).working(true))
             .child("Your hub does not answer. Looking for it.")
             .rise("looking-for-hub", 0);
-        // Right under the line about what just happened.
-        let place = div().absolute().left_0().right_0().bottom(px(8.)).flex().justify_center().child(words);
+        // Under the title bar, because people write and press buttons at the bottom.
+        let place = div().absolute().left_0().right_0().top(top).flex().justify_center().child(words);
         deferred(place).with_priority(2)
     });
+    plain_frame(content, window, cx).children(looking)
+}
+
+/// The same for a window that says itself how the connection is.
+pub fn plain_frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
+    let style = cx.style();
     div()
         .relative()
         .flex()
         .flex_col()
         .size_full()
         // The material of the system is behind it, where there is one.
-        .when(!has_material(cx), |this| this.bg(c.window))
+        .when(!has_material(cx), |this| this.bg(style.colors.window))
         .font_family(style.text_font.clone())
         .text_body(&style)
         .child(div().flex_1().min_h_0().w_full().child(content))
-        .children(looking)
         .children(undo::line(window, cx))
         .children(menu_layer(window, cx))
         .child(drags_go_on())

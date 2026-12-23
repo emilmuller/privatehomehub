@@ -762,7 +762,7 @@ impl Assistant {
                         .occlude()
                         .child(back("All chats").on_click(move |_, window, cx| leave(window, cx))),
                 ),
-                _ => toolbar.lead(div().pr(px(4.)).child(HomeAssistant::face("assistant-face", px(28.), cx))),
+                _ => toolbar.sign(div().pr(px(4.)).child(HomeAssistant::face("assistant-face", px(28.), cx))),
             };
         }
         // The name of the model is the first to go when there is little room. It is in Settings, too.
