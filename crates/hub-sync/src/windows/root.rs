@@ -1,6 +1,12 @@
 //! The folder as a place of its own at the side of Explorer.
 
-use std::{fs, io, path::Path, sync::Arc};
+use std::{
+    fs, io,
+    path::Path,
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
+};
 
 use cloud_filter::{
     ext::ProviderStatus,
@@ -12,8 +18,9 @@ use cloud_filter::{
 use hub_client::Session;
 use tokio::{runtime::Handle, sync::mpsc::UnboundedSender};
 use uuid::Uuid;
+use windows::Win32::Foundation::ERROR_NOT_FOUND;
 
-use super::{WindowsDisk, answers::Answers, plain};
+use super::{WindowsDisk, answers::Answers, lock, plain};
 use crate::{
     disk::clear,
     drive::{Going, Now, Place, Show, Shown},
@@ -42,6 +49,32 @@ fn id(person: Uuid) -> io::Result<SyncRootId> {
     Ok(id.build())
 }
 
+/// Windows gets confused when several folders come at the same moment, also from other programs. Then it leaves half of
+/// one behind, and the next try works.
+fn register(id: &SyncRootId, info: &SyncRootInfo) -> io::Result<()> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = lock(&ONE_AT_A_TIME);
+    let mut tries = 0;
+    loop {
+        let Err(error) = id.register(info.clone()) else { return Ok(()) };
+        tries += 1;
+        tracing::debug!(%error, tries, "Windows did not take the folder");
+        forget(id)?;
+        if tries == 5 {
+            return Err(plain(error));
+        }
+        thread::sleep(Duration::from_millis(100 * tries));
+    }
+}
+
+/// Fine if Windows does not know it, or only half of it.
+fn forget(id: &SyncRootId) -> io::Result<()> {
+    match id.unregister().map_err(plain) {
+        Err(error) if error.raw_os_error() != Some(ERROR_NOT_FOUND.0 as i32) => Err(error),
+        _ => Ok(()),
+    }
+}
+
 impl Show for Explorer {
     type Shown = Mounted;
 
@@ -57,7 +90,7 @@ impl Show for Explorer {
         // Windows goes through the whole folder again when it hears of it once more.
         if !is_same {
             if old.is_some_and(|old| old.path() != *path) {
-                id.unregister().map_err(plain)?;
+                forget(&id)?;
             }
             let info = SyncRootInfo::default()
                 .with_display_name(name)
@@ -71,7 +104,7 @@ impl Show for Explorer {
                 .with_hydration_policy(HydrationPolicy::AutoDehydrationAllowed)
                 .with_path(path)
                 .map_err(plain)?;
-            id.register(info).map_err(plain)?;
+            register(&id, &info)?;
         }
         let disk = Arc::new(WindowsDisk::new(path)?);
         let answers = Answers {
@@ -85,10 +118,16 @@ impl Show for Explorer {
         Ok(Mounted { connection, disk })
     }
 
-    fn take_away(&self, place: &Place, mounted: Mounted) -> io::Result<bool> {
-        let is_empty = clear(&*mounted.disk, "")?;
+    fn take_away(&self, place: &Place, mounted: Option<Mounted>) -> io::Result<bool> {
+        if !place.path.exists() {
+            return Ok(true);
+        }
+        let is_empty = match &mounted {
+            Some(mounted) => clear(&*mounted.disk, "")?,
+            None => clear(&WindowsDisk::new(&place.path)?, "")?,
+        };
         drop(mounted);
-        id(place.person)?.unregister().map_err(plain)?;
+        forget(&id(place.person)?)?;
         Ok(is_empty && gone(&place.path))
     }
 }

@@ -22,13 +22,14 @@ use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
 use hub_client::protocol::ai::{
     AiEvent, Answer, Call, Computer, Conversation, ConversationKind, ConversationState, WaitsFor,
 };
-use hub_client::protocol::ai::{Content, NewConversation, NewMessage};
+use hub_client::protocol::ai::{Content, NewConversation, NewMessage, Queued};
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, paper};
 use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
+    bubble::{self, Side},
     look,
     motion::{FOLDING, appear, quick},
     talk::{Built, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk},
@@ -71,6 +72,15 @@ pub struct Transcript {
 enum Fold {
     Work(usize),
     Step(usize, usize),
+}
+
+/// Where a row stands among what was said by the same one.
+#[derive(Debug, Clone, Copy)]
+pub struct Shape {
+    pub opens: bool,
+    pub closes: bool,
+    /// Nothing of the same one follows, also no picture or list, so the time stands under it.
+    pub ends: bool,
 }
 
 /// What the list that shows a conversation has to know about its rows.
@@ -269,6 +279,14 @@ impl Transcript {
         .detach();
     }
 
+    /// The hub put words here that were said to the assistant as a whole.
+    pub fn placed(&mut self, queued: Option<Queued>, cx: &mut Context<Self>) {
+        if let Loaded::Ready(talk) = &mut self.talk {
+            talk.sent(queued);
+            self.arrange(true, cx);
+        }
+    }
+
     fn show_sending(&mut self, content: &[Content], cx: &mut Context<Self>) {
         if let Loaded::Ready(talk) = &mut self.talk {
             talk.sending(content);
@@ -399,27 +417,24 @@ impl Transcript {
         self.trouble.clone()
     }
 
-    pub fn row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn row(&mut self, index: usize, shape: Shape, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.rows.get(index).cloned() else { return div().into_any_element() };
-        let is_last = index + 1 == self.rows.len();
+        let time = self.dates.get(index).filter(|at| **at < Timestamp::MAX).map(|at| clock(*at));
         let content = match row {
-            Row::Person(said) => self.person(index, said, cx),
-            Row::Answer { number, text, is_writing } => {
-                let is_end = is_last || matches!(self.rows.get(index + 1), Some(Row::Person(_) | Row::Built(_)));
-                self.answer_text(number, text, is_writing, is_end, cx)
-            }
+            Row::Person(said) => self.person(index, said, shape, time, cx),
+            Row::Answer { number, text, is_writing } => self.answer_text(number, text, is_writing, shape, time, cx),
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),
             Row::Piece(shown) => match self.piece(&shown, cx) {
-                Some(piece) => div().w_full().py(px(4.)).child(piece).into_any_element(),
+                Some(piece) => div().w_full().max_w(px(WIDTH)).py(px(4.)).child(piece).into_any_element(),
                 None => div().into_any_element(),
             },
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
-            Row::Wait(call) => self.wait(call, cx),
+            Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(call, cx)).into_any_element(),
             Row::Beginning => status("Thinking", cx).into_any_element(),
             Row::Notice(text) => aside(Icon::Clock, text, cx).into_any_element(),
             Row::Interrupted => aside(Icon::Info, "Stopped here".into(), cx).into_any_element(),
             Row::Shortened => shortened(cx).into_any_element(),
-            Row::Problem(problem) => self.problem(problem, cx),
+            Row::Problem(problem) => div().max_w(px(WIDTH)).child(self.problem(problem, cx)).into_any_element(),
         };
         let born = self.born.get(&index).copied();
         let lit = match self.shining {
@@ -429,7 +444,7 @@ impl Transcript {
             }
             _ => 0.,
         };
-        let block = div().relative().w_full().max_w(px(WIDTH));
+        let block = div().relative().w_full();
         let block = block
             .when(lit > 0., |this| {
                 let glow = cx.style().colors.selected.opacity(lit);
@@ -473,53 +488,33 @@ impl Transcript {
         Some(piece)
     }
 
-    fn person(&mut self, index: usize, said: Said, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
+    fn person(
+        &mut self,
+        index: usize,
+        said: Said,
+        shape: Shape,
+        time: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let waits = said.queued.filter(|_| self.is_working());
-        let pictures = match said.images {
-            0 => None,
-            1 => Some("1 picture".to_owned()),
-            count => Some(format!("{count} pictures")),
+        let is_faint = waits.is_some() || said.is_sending;
+        let note = match waits {
+            Some(queued) => {
+                let take_back = cx.listener(move |this, _, _, cx| this.take_back(queued, cx));
+                let back = Button::icon_only(("take-back", index), Icon::Undo, "Take back").on_click(take_back);
+                let words = div().flex().items_center().gap(px(4.)).child("Not read yet").child(back);
+                Some(words.into_any_element())
+            }
+            None => time.filter(|_| shape.ends).map(IntoElement::into_any_element),
         };
-        let bubble = div()
-            .max_w(px(WIDTH * 0.8))
-            .px(px(16.))
-            .py(px(10.))
-            .rounded(px(20.))
-            .rounded_br(px(6.))
-            .bg(c.selected)
-            .border_1()
-            .border_color(c.selected_border)
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style))
-            .text_color(c.text)
-            .when(waits.is_some() || said.is_sending, |this| this.opacity(0.62))
-            .children(pictures.map(|words| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_caption(&style)
-                    .child(Icon::Attach.size(px(14.)))
-                    .child(words)
-            }))
-            .when(!said.text.is_empty(), |this| {
-                this.child(gpui_kit::base::SelectableText::new(("said", index), said.text.clone()))
-            });
+        let bubble = said_bubble(("said", index as u64), &said, shape, is_faint, cx);
         div()
             .w_full()
             .flex()
             .flex_col()
             .items_end()
-            .gap(px(4.))
             .child(bubble)
-            .children(waits.map(|queued| {
-                div().flex().items_center().gap(px(4.)).text_caption(&style).child("Not read yet").child(
-                    Button::icon_only(("take-back", index), Icon::Undo, "Take back")
-                        .on_click(cx.listener(move |this, _, _, cx| this.take_back(queued, cx))),
-                )
-            }))
+            .children(note.map(|note| under(note, cx)))
             .into_any_element()
     }
 
@@ -528,7 +523,8 @@ impl Transcript {
         number: usize,
         text: SharedString,
         is_writing: bool,
-        is_end: bool,
+        shape: Shape,
+        time: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let style = cx.style();
@@ -557,25 +553,39 @@ impl Transcript {
             })
             .detach();
         }));
-        let group = SharedString::from(format!("answer-{number}"));
+        let group = SharedString::from(format!("answer-{}-{number}", cx.entity_id()));
+        let corners = bubble::corners(Side::Ai, shape.opens, shape.closes);
         div()
             .group(group.clone())
             .w_full()
             .flex()
             .flex_col()
-            .child(words)
-            .when(is_end && !is_writing, |this| {
-                this.child(
-                    div()
-                        .flex()
-                        .h(px(32.))
-                        .mt(px(4.))
-                        .ml(px(-8.))
-                        .text_color(style.colors.text_secondary)
-                        .when(!copied, |this| this.opacity(0.).group_hover(group, |this| this.opacity(1.)))
-                        .child(copy),
-                )
-            })
+            .items_start()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .relative()
+                            .min_w_0()
+                            .max_w(px(WIDTH))
+                            .child(bubble::background(Side::Ai, corners, 0., cx))
+                            .child(div().relative().px(px(16.)).py(px(11.)).child(words)),
+                    )
+                    .when(!is_writing, |this| {
+                        this.child(
+                            div()
+                                .flex_none()
+                                .text_color(style.colors.text_secondary)
+                                .when(!copied, |this| this.opacity(0.).group_hover(group, |this| this.opacity(1.)))
+                                .child(copy),
+                        )
+                    }),
+            )
+            .children(time.filter(|_| shape.ends && !is_writing).map(|time| under(time, cx)))
             .into_any_element()
     }
 
@@ -845,7 +855,69 @@ impl Transcript {
     }
 }
 
-fn message(content: Vec<Content>) -> NewMessage {
+/// What somebody wrote, the way it looks in every chat.
+pub fn said_bubble(
+    id: (&'static str, u64),
+    said: &Said,
+    shape: Shape,
+    is_faint: bool,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let style = cx.style();
+    let ink = style.colors.on_said;
+    let pictures = match said.images {
+        0 => None,
+        1 => Some("1 picture".to_owned()),
+        count => Some(format!("{count} pictures")),
+    };
+    div()
+        .relative()
+        .min_w_0()
+        .max_w(px(bubble::WIDEST))
+        .when(is_faint, |this| this.opacity(0.7))
+        .child(bubble::background(Side::Mine, bubble::corners(Side::Mine, shape.opens, shape.closes), 0., cx))
+        .child(
+            div()
+                .relative()
+                .px(px(15.))
+                .py(px(9.))
+                .text_size(look::text_size(&style))
+                .line_height(px(22.))
+                .text_color(ink)
+                .children(pictures.map(|words| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_caption(&style)
+                        .text_color(ink.opacity(0.75))
+                        .child(Icon::Attach.size(px(14.)))
+                        .child(words)
+                }))
+                .when(!said.text.is_empty(), |this| {
+                    this.child(gpui_kit::base::SelectableText::new(id, said.text.clone()))
+                }),
+        )
+}
+
+/// The small words under a message.
+pub fn under(words: impl IntoElement, cx: &App) -> AnyElement {
+    let style = cx.style();
+    div()
+        .px(px(8.))
+        .pt(px(5.))
+        .text_caption(&style)
+        .text_size(px(11.5))
+        .text_color(style.colors.text_tertiary)
+        .child(words)
+        .into_any_element()
+}
+
+pub fn clock(at: Timestamp) -> SharedString {
+    hub_ui::region().time(at.to_zoned_datetime(jiff::tz::TimeZone::system()).time()).into()
+}
+
+pub fn message(content: Vec<Content>) -> NewMessage {
     let time_zone = jiff::tz::TimeZone::system().iana_name().map(str::to_owned);
     NewMessage { content, time_zone, ..Default::default() }
 }

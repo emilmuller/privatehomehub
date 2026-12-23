@@ -37,7 +37,11 @@ impl From<PrivateHome> for Space {
 /// Who the AI works for. A chat between people is like an account of its own: it has its own books and its own private
 /// database, and what belongs to one of the people in it is out of reach.
 pub enum WorksFor {
-    Person(Uuid),
+    Person {
+        /// The account, which decides what is within reach.
+        user: Uuid,
+        person: Uuid,
+    },
     Chat(Arc<Chat>),
 }
 
@@ -104,7 +108,7 @@ impl Account {
     pub fn chat(&self) -> Option<&Arc<Chat>> {
         match &self.works_for {
             WorksFor::Chat(chat) => Some(chat),
-            WorksFor::Person(_) => None,
+            WorksFor::Person { .. } => None,
         }
     }
 
@@ -209,7 +213,24 @@ impl Account {
         Ok(queued(self.books.letters(conversation).await?))
     }
 
+    /// Tells the person something that they find nowhere else.
     pub async fn notify(&self, conversation: Option<Uuid>, title: &str, text: &str, urgent: bool) -> sqlx::Result<()> {
+        self.tell(conversation, title, text, urgent, false).await
+    }
+
+    /// Tells the person that there is something new in a conversation, such as an answer.
+    pub async fn point_to(&self, conversation: Uuid, title: &str, text: &str, urgent: bool) -> sqlx::Result<()> {
+        self.tell(Some(conversation), title, text, urgent, true).await
+    }
+
+    async fn tell(
+        &self,
+        conversation: Option<Uuid>,
+        title: &str,
+        text: &str,
+        urgent: bool,
+        repeats: bool,
+    ) -> sqlx::Result<()> {
         if let Some(chat) = self.chat() {
             chat.say(format!("**{title}**\n{text}"));
             return Ok(());
@@ -222,7 +243,7 @@ impl Account {
             }),
             None => None,
         };
-        let notification = self.books.notify(conversation, title, text, urgent).await?;
+        let notification = self.books.notify(conversation, title, text, urgent, repeats).await?;
         self.emit(AiEvent::Notification { notification });
         Ok(())
     }

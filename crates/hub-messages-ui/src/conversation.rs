@@ -18,11 +18,17 @@ use gpui_kit::{
     Window, anchored, deferred, div, point, px,
 };
 use hub_app::{Account, DraggedFiles, failure, online, open, words::length};
-use hub_chat_ui::{look, motion::appear};
+use hub_chat_ui::{
+    bubble::{self, Side, WIDTH},
+    days::between,
+    look,
+    motion::appear,
+};
 use hub_client::{
     Source,
     messenger::{Attachment, Body, ChatKind, ChatView, Content, Delivery, Message, Quote},
 };
+use hub_elements_ui::{ready, with_figures};
 use hub_ui::{
     ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, colors_of, glass, motion::Rise,
     progress_ring, progress_ring_on,
@@ -31,7 +37,6 @@ use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    bubble::{self, Side},
     chats::Chats,
     composer::{About, Composer, Sent},
     faces::{ai_face, face, others},
@@ -40,8 +45,6 @@ use crate::{
     rows::{self, QUICK, Row, Said, Writer, first_name, in_short, is_only_emoji, links, rows},
 };
 
-/// As wide as a conversation gets, however wide the window is.
-const WIDTH: f32 = 880.;
 const FACE: Pixels = px(32.);
 /// How long a message shines after somebody was led to it.
 const SHINING: Duration = Duration::from_millis(1600);
@@ -547,7 +550,8 @@ impl Conversation {
                 }
             })
         };
-        let frame = div().id(("bubble", id)).max_w(px(WIDTH * 0.7)).min_w_0().on_mouse_down(MouseButton::Right, open);
+        let frame =
+            div().id(("bubble", id)).max_w(px(bubble::WIDEST)).min_w_0().on_mouse_down(MouseButton::Right, open);
         let (text, edited, answers, files) = match &message.body {
             Body::Text { text, edited, answers, files, .. } => (text, *edited, answers, files),
             body => {
@@ -621,8 +625,9 @@ impl Conversation {
         let style = cx.style();
         let (size, height) = (look::text_size(&style), px(22.));
         if message.is_ai {
-            let state = self.texts.entry(message.id).or_insert_with(|| cx.new(|cx| TextViewState::markdown(text, cx)));
-            return TextView::new(state)
+            let state =
+                self.texts.entry(message.id).or_insert_with(|| cx.new(|cx| TextViewState::markdown(&ready(text), cx)));
+            return with_figures(TextView::new(state))
                 .selectable(true)
                 .style(look::markdown(&style, cx))
                 .text_size(size)
@@ -1199,26 +1204,6 @@ fn free_path(folder: &std::path::Path, name: &str) -> std::path::PathBuf {
     let names = (1..).map(|count| if count == 1 { name.clone() } else { format!("{stem} ({count}){ending}") });
     let mut paths = names.map(|name| folder.join(name));
     paths.find(|path| !path.exists()).unwrap_or_else(|| folder.join(name))
-}
-
-fn between(words: SharedString, cx: &App) -> AnyElement {
-    let style = cx.style();
-    let c = &style.colors;
-    div()
-        .w_full()
-        .flex()
-        .justify_center()
-        .child(
-            div()
-                .px(px(12.))
-                .py(px(4.))
-                .rounded_full()
-                .bg(c.subtle_hover)
-                .text_caption(&style)
-                .font_weight(FontWeight::MEDIUM)
-                .child(words),
-        )
-        .into_any_element()
 }
 
 fn aside(words: SharedString, cx: &App) -> AnyElement {

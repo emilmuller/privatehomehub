@@ -29,11 +29,15 @@ pub enum Again {
 
 /// `last` is the hub that this computer used last.
 pub async fn find_out(last: Option<KnownHub>) -> Start {
+    if let Some(last) = last {
+        return match try_again(Again::Hub(last)).await {
+            // Such as when somebody started over with a new hub on this computer.
+            gone @ Start::Unreachable(..) => new_here().await.unwrap_or(gone),
+            found => found,
+        };
+    }
     if let Some(new) = new_here().await {
         return new;
-    }
-    if let Some(last) = last {
-        return try_again(Again::Hub(last)).await;
     }
     // Perhaps the hub runs on this very computer.
     match tokio::time::timeout(Duration::from_millis(1500), Hub::find("localhost")).await {

@@ -5,6 +5,7 @@ mod chosen;
 mod cover;
 mod element;
 mod files;
+mod library;
 mod motion;
 mod on_home;
 mod photos;

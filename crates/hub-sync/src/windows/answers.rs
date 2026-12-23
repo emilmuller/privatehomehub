@@ -28,13 +28,16 @@ const PIECE: usize = 1 << 20;
 /// Programs often read a little at a time. Asking the hub each time would take long.
 const AHEAD: u64 = 16 << 20;
 
+/// What is being fetched, by file.
+type Fetching = HashMap<i64, Vec<(Range<u64>, AbortHandle)>>;
+
 pub struct Answers {
     pub session: Session,
     pub runtime: Handle,
     pub root: PathBuf,
     /// Folders in which something happened. `None` if everything has to be looked at.
     pub news: UnboundedSender<Option<String>>,
-    pub fetching: Arc<Mutex<HashMap<i64, Vec<(Range<u64>, AbortHandle)>>>>,
+    pub fetching: Arc<Mutex<Fetching>>,
 }
 
 impl Answers {

@@ -24,12 +24,13 @@ use hub_ui::{
     begin_lasso, give_up_lasso, lasso, on_scrolled, open_menu, page_width, progress_ring, screen, side, side_item,
     side_title, side_width, switch,
 };
-use jiff::{Timestamp, civil::Date, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
     chosen::{Chosen, bar, each},
     cover::{follow, photo, portrait as portrait_of, shade},
+    library::Library,
     motion::{Rise, mix},
     on_home::show_on_home,
     pick,
@@ -68,6 +69,7 @@ enum Showing {
 }
 
 /// A picture with a title on it, which opens something.
+#[derive(Clone)]
 struct Card {
     title: SharedString,
     text: SharedString,
@@ -96,6 +98,7 @@ pub struct Photos {
     layout: Rc<Wall>,
     /// What the layout was made for.
     laid_out: Option<(f32, f32)>,
+    memories: Vec<Card>,
     arrived: Rise,
     row: usize,
     scroll: ScrollHandle,
@@ -138,6 +141,7 @@ impl Photos {
             unseen: 0,
             layout: Rc::default(),
             laid_out: None,
+            memories: Vec::new(),
             arrived: Rise::now(260),
             row: 3,
             scroll: ScrollHandle::new(),
@@ -153,13 +157,15 @@ impl Photos {
             trouble: None,
             focus,
         };
+        let library = Library::of(cx);
+        cx.observe(&library, Self::photos_changed).detach();
+        this.photos_changed(library, cx);
         this.load(cx);
         on_change(cx, &["files", "albums", "tags", "entities", "people"], |this, cx| this.load(cx));
         this
     }
 
-    /// Fetches everything again. While somebody adds a thousand photos this is asked for all the time, so it takes one
-    /// round after the other, with a pause in between.
+    /// Albums and people. The photos themselves come from the library.
     fn load(&mut self, cx: &mut Context<Self>) {
         const PAUSE: Duration = Duration::from_millis(400);
         self.outdated = true;
@@ -169,28 +175,28 @@ impl Photos {
         self.loading = true;
         cx.spawn(async move |this, cx| {
             while this.update(cx, |this, _| std::mem::take(&mut this.outdated)).unwrap_or(false) {
-                let Ok((wall, albums, people)) =
-                    this.update(cx, |_, cx| (fetch(cx, wall), fetch(cx, albums), fetch(cx, everybody)))
-                else {
+                let Ok((albums, people)) = this.update(cx, |_, cx| (fetch(cx, albums), fetch(cx, everybody))) else {
                     return;
                 };
-                let wall = wall.await;
-                let _ = this.update(cx, |this, cx| {
-                    let unchanged = matches!((&this.wall, &wall), (Loaded::Ready(old), Ok(new)) if old == new);
-                    put(&mut this.wall, wall, &mut this.trouble, cx);
-                    if !unchanged || !matches!(this.showing, Showing::Timeline) {
-                        this.refill(cx);
-                    }
-                    cx.notify();
-                });
                 let albums = albums.await;
                 let _ = this.update(cx, |this, cx| {
+                    let same = matches!((&this.albums, &albums), (Loaded::Ready(old), Ok(new)) if old == new);
                     put(&mut this.albums, albums, &mut this.trouble, cx);
+                    if !same {
+                        this.memories = this.look_back();
+                        // Photos may have come to the one that is open, or left it.
+                        if matches!(this.showing, Showing::Album(_)) {
+                            this.refill(cx);
+                        }
+                    }
                     cx.notify();
                 });
                 let people = people.await;
                 let _ = this.update(cx, |this, cx| {
                     put(&mut this.people, people, &mut this.trouble, cx);
+                    if matches!(this.showing, Showing::Person(_)) {
+                        this.refill(cx);
+                    }
                     cx.notify();
                 });
                 cx.background_executor().timer(PAUSE).await;
@@ -198,6 +204,13 @@ impl Photos {
             let _ = this.update(cx, |this, _| this.loading = false);
         })
         .detach();
+    }
+
+    fn photos_changed(&mut self, library: Entity<Library>, cx: &mut Context<Self>) {
+        self.wall = library.read(cx).photos.clone();
+        self.memories = self.look_back();
+        self.refill(cx);
+        cx.notify();
     }
 
     fn go(&mut self, to: Showing, window: &mut Window, cx: &mut Context<Self>) {
@@ -226,8 +239,7 @@ impl Photos {
             Showing::Timeline | Showing::Albums | Showing::People => self.shown = Some(wall),
             Showing::Memory(year) => {
                 let today = jiff::ZonedDateTime::now().date();
-                let photos = wall.iter().filter(|photo| is_memory(day(photo.taken_at), today, year));
-                self.shown = Some(Arc::new(photos.cloned().collect()));
+                self.shown = Some(Arc::new(around(&wall, today, year).to_vec()));
             }
             Showing::Album(album) => self.fetch(cx, async move |session: Session| {
                 let mut ids = Vec::new();
@@ -310,13 +322,13 @@ impl Photos {
     }
 
     /// Photos of earlier years around today, and then the newest albums.
-    fn memories(&self) -> Vec<Card> {
+    fn look_back(&self) -> Vec<Card> {
         let (Some(wall), Some(albums)) = (self.wall.ready(), self.albums.ready()) else { return Vec::new() };
         let today = jiff::ZonedDateTime::now().date();
         let mut cards: Vec<Card> = (1..=30)
             .filter_map(|ago| {
                 let year = today.year() - ago;
-                let photos: Vec<_> = wall.iter().filter(|photo| is_memory(day(photo.taken_at), today, year)).collect();
+                let photos = around(wall, today, year);
                 let title = years_ago(ago);
                 let cover = photos.get(photos.len() / 2)?.id;
                 Some(Card { title, text: "Around this day".into(), cover, opens: Showing::Memory(year) })
@@ -389,7 +401,7 @@ impl Photos {
 
     /// What is above the wall and scrolls with it.
     fn lead(&self) -> f32 {
-        if self.showing == Showing::Timeline && !self.memories().is_empty() { MEMORIES } else { 0. }
+        if self.showing == Showing::Timeline && !self.memories.is_empty() { MEMORIES } else { 0. }
     }
 
     fn resize_rows(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -697,8 +709,8 @@ impl Photos {
     /// The days the shown photos are from.
     fn span(&self) -> Option<SharedString> {
         let shown = self.shown.as_ref()?;
-        let days = || shown.iter().map(|photo| day(photo.taken_at));
-        let (first, last) = (days().min()?, days().max()?);
+        let moments = || shown.iter().map(|photo| photo.taken_at);
+        let (first, last) = (day(moments().min()?), day(moments().max()?));
         let days = match (first == last, first.year() == last.year()) {
             (true, _) => last.strftime("%-d %B %Y").to_string(),
             (_, true) => format!("{} to {}", first.strftime("%-d %B"), last.strftime("%-d %B %Y")),
@@ -1041,7 +1053,7 @@ impl Photos {
             self.layout = Rc::new(Wall::new(&shown, inner, row, timeline, &TimeZone::system()));
             self.laid_out = Some((inner, row));
         }
-        let memories = if timeline { self.memories() } else { Vec::new() };
+        let memories = if timeline { self.memories.clone() } else { Vec::new() };
         let lead = (!memories.is_empty()).then(|| {
             let cards: Vec<AnyElement> = memories
                 .into_iter()
@@ -1271,10 +1283,6 @@ where
     online(cx, call(Account::session(cx)))
 }
 
-async fn wall(session: Session) -> Result<Arc<Vec<WallPhoto>>, Error> {
-    session.wall().await.map(Arc::new)
-}
-
 async fn albums(session: Session) -> Result<Vec<Album>, Error> {
     session.albums().await
 }
@@ -1311,11 +1319,16 @@ fn day(moment: Timestamp) -> Date {
     moment.to_zoned_datetime(TimeZone::system()).date()
 }
 
-/// Whether a day of `year` is within three days of today's anniversary.
-fn is_memory(day: Date, today: Date, year: i16) -> bool {
-    let anniversary = today.with().year(year).build().or_else(|_| Date::new(year, 2, 28));
-    anniversary
-        .is_ok_and(|anniversary| (day - anniversary).get_days().abs() <= 3 && (day - anniversary).get_months() == 0)
+/// The photos of `year` from within three days of today's anniversary. `wall` begins with the newest.
+fn around(wall: &[WallPhoto], today: Date, year: i16) -> &[WallPhoto] {
+    let moment = |days: i64| {
+        let day = today.with().year(year).build().or_else(|_| Date::new(year, 2, 28))?.checked_add(days.days())?;
+        TimeZone::system().to_timestamp(day.at(0, 0, 0, 0))
+    };
+    let (Ok(from), Ok(to)) = (moment(-3), moment(4)) else { return &[] };
+    let first = wall.partition_point(|photo| photo.taken_at >= to);
+    let last = wall.partition_point(|photo| photo.taken_at >= from);
+    &wall[first..last]
 }
 
 fn album_card(album: &Album) -> Option<Card> {

@@ -287,3 +287,66 @@ async fn people_choose_their_own_picture() {
     assert_eq!(refusal(anna.picture(me).await.unwrap_err()), ProblemCode::NotFound);
     hub.running.stop().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_child_is_looked_after_until_it_has_an_account() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (me, her) = (emil.me().await.unwrap().person.id, anna.me().await.unwrap().person.id);
+    let picture = || {
+        let mut png = Vec::new();
+        let picture = image::RgbImage::from_pixel(9, 9, image::Rgb([200, 30, 90]));
+        picture.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        png
+    };
+    let not_allowed = |answer: Result<(), Error>| assert_eq!(refusal(answer.unwrap_err()), ProblemCode::NotAllowed);
+    let summary = async |id| anna.people().await.unwrap().into_iter().find(|it| it.person.id == id);
+
+    // Whoever adds somebody looks after them, and can share that.
+    let leo = emil.add_person("Leo").await.unwrap().id;
+    assert_eq!(summary(leo).await.unwrap().carers, [me]);
+    not_allowed(anna.rename_person(leo, "Leon").await);
+    not_allowed(anna.look_after(leo, vec![her]).await);
+    assert_eq!(refusal(emil.look_after(leo, vec![me, leo]).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(summary(leo).await.unwrap().carers, [me]);
+    emil.look_after(leo, vec![her, me]).await.unwrap();
+    assert_eq!(summary(leo).await.unwrap().carers, [me, her]);
+    anna.rename_person(leo, "Leo Müller").await.unwrap();
+    anna.choose_picture(leo, picture()).await.unwrap();
+    anna.set_birthday(leo, Some("2025-05-03".parse().unwrap())).await.unwrap();
+    not_allowed(anna.invite(leo).await.map(drop));
+
+    // Years later it is the same person who signs in, with everything there is about them.
+    let link: HubLink = emil.invite(leo).await.unwrap().link.parse().unwrap();
+    let found = FoundHub::from_link(&link).await.unwrap();
+    let leos = found.sign_up(&link, form("leo", "Leo Müller", "blue tractor!")).await.unwrap();
+    let who = leos.me().await.unwrap();
+    assert_eq!((who.person.id, who.person.name.as_str(), who.role), (leo, "Leo Müller", Role::Member));
+    assert_eq!(leos.pictures().await.unwrap().iter().map(|picture| picture.person).collect::<Vec<_>>(), [leo]);
+    let born: String = sqlx::query_scalar("select birthday::text from people where id = $1")
+        .bind(leo)
+        .fetch_one(&mut hub.home().await)
+        .await
+        .unwrap();
+    assert_eq!((born.as_str(), leos.people().await.unwrap().len()), ("2025-05-03", 3));
+
+    // From then on nobody else decides for them, not even the owner.
+    assert!(summary(leo).await.unwrap().carers.is_empty());
+    for parent in [&emil, &anna] {
+        not_allowed(parent.rename_person(leo, "Baby").await);
+        not_allowed(parent.remove_picture(leo).await);
+        not_allowed(parent.look_after(leo, vec![me]).await);
+        not_allowed(parent.remove_person(leo).await);
+    }
+    leos.rename_person(leo, "Leo M.").await.unwrap();
+    assert_eq!(emil.people().await.unwrap().iter().filter(|it| it.person.name == "Leo M.").count(), 1);
+
+    // Somebody who was added by mistake goes again, and so does the way in.
+    let twice = anna.add_person("Leo").await.unwrap().id;
+    let link: HubLink = emil.invite(twice).await.unwrap().link.parse().unwrap();
+    not_allowed(leos.remove_person(twice).await);
+    anna.remove_person(twice).await.unwrap();
+    assert!(summary(twice).await.is_none());
+    assert_eq!(refusal(found.inspect(&link).await.unwrap_err()), ProblemCode::LinkNotValid);
+    hub.running.stop().await.unwrap();
+}

@@ -4,7 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use hub_dates::{Happening, catalogue, day_start, expand, holidays, rule_days, time_zone};
 use hub_protocol::calendar::{
-    Agenda, AgendaRequest, Calendar, CalendarContent, CalendarProblem, EventStatus, Look, Occurrence, When,
+    Agenda, AgendaRequest, Calendar, CalendarContent, CalendarProblem, EventStatus, Look, Occurrence, Participant,
+    Reply, When,
 };
 use jiff::{
     Timestamp, ToSpan,
@@ -14,7 +15,7 @@ use jiff::{
 use uuid::Uuid;
 
 use crate::{
-    CalendarError, Result, Stores, invalid,
+    CalendarError, Result, Stores, Viewer, invalid,
     provide::{Asked, Provided},
     store::{LiveDay, Row, Store},
 };
@@ -55,6 +56,8 @@ impl Window {
             color: None,
             icon: None,
             look: Look::Event,
+            check: None,
+            to_move: None,
             busy: false,
             status: EventStatus::Confirmed,
             people: vec![],
@@ -63,7 +66,7 @@ impl Window {
     }
 }
 
-pub(crate) async fn agenda(stores: &Stores, user: Option<Uuid>, request: &AgendaRequest) -> Result<Agenda> {
+pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &AgendaRequest) -> Result<Agenda> {
     let window = Window { from: request.from, to: request.to, zone: time_zone(&request.time_zone)? };
     let days = (request.to - request.from).get_days();
     if !(1..=MOST_DAYS).contains(&days) {
@@ -78,10 +81,12 @@ pub(crate) async fn agenda(stores: &Stores, user: Option<Uuid>, request: &Agenda
         let id = calendar.id;
         match &calendar.details.content {
             CalendarContent::Combined { .. } => {}
-            CalendarContent::Events | CalendarContent::Followed { .. } => match calendar.audience {
-                hub_protocol::calendar::Audience::Family => family.push(id),
-                hub_protocol::calendar::Audience::OnlyMe => private.push(id),
-            },
+            CalendarContent::Events | CalendarContent::Followed { .. } | CalendarContent::Connected { .. } => {
+                match calendar.audience {
+                    hub_protocol::calendar::Audience::Family => family.push(id),
+                    hub_protocol::calendar::Audience::OnlyMe => private.push(id),
+                }
+            }
             CalendarContent::SpecialDays { days } => agenda.occurrences.extend(special_days(id, days, &window)),
             CalendarContent::Holidays { country, region } => {
                 let country = match country {
@@ -96,13 +101,14 @@ pub(crate) async fn agenda(stores: &Stores, user: Option<Uuid>, request: &Agenda
             }
             CalendarContent::Provided { by, options } => {
                 let asked = Asked {
-                    user,
+                    viewer,
+                    by: by.clone(),
                     options: options.as_object().cloned().unwrap_or_default(),
                     from: window.from,
                     to: window.to,
                     zone: window.zone.clone(),
                 };
-                match stores.providers.days(by, &asked).await {
+                match stores.providers.days(&asked).await {
                     Ok(found) => {
                         agenda.occurrences.extend(found.into_iter().filter_map(|found| provided(id, found, &window)));
                     }
@@ -157,6 +163,20 @@ async fn events(store: &Store, calendars: &[Uuid], window: &Window, agenda: &mut
     let (from, to) = (window.from.saturating_sub(1.day()), window.to.saturating_add(1.day()));
     let rows = store.events_between(calendars, from, to).await?;
     let replaced: HashSet<(Uuid, DateTime)> = store.replaced(calendars).await?.into_iter().collect();
+    put_on(rows, &replaced, window, agenda)
+}
+
+/// What happens in the time an agenda is for, of events that are not stored anywhere.
+pub(crate) fn of_rows(rows: Vec<Row>, request: &AgendaRequest) -> Result<Vec<Occurrence>> {
+    let window = Window { from: request.from, to: request.to, zone: time_zone(&request.time_zone)? };
+    let replaced = rows.iter().filter_map(|row| row.series_id.zip(row.original)).collect();
+    let mut agenda = Agenda::default();
+    put_on(rows, &replaced, &window, &mut agenda)?;
+    agenda.occurrences.sort_by_key(|occurrence| occurrence.starts_at);
+    Ok(agenda.occurrences)
+}
+
+fn put_on(rows: Vec<Row>, replaced: &HashSet<(Uuid, DateTime)>, window: &Window, agenda: &mut Agenda) -> Result<()> {
     for row in rows {
         match expand(&row.when(), row.repeat.as_ref(), window.start(), window.end(), &window.zone) {
             Ok(found) => {
@@ -192,6 +212,8 @@ fn occurrence(row: &Row, happening: Happening) -> Occurrence {
         color: row.color.clone(),
         icon: row.icon.clone(),
         look: Look::Event,
+        check: None,
+        to_move: None,
         busy: row.busy,
         status: row.status,
         people: row.people.clone(),
@@ -214,9 +236,11 @@ fn provided(calendar: Uuid, found: Provided, window: &Window) -> Option<Occurren
         color: None,
         icon: found.icon,
         look: found.look,
+        check: found.check,
+        to_move: found.to_move,
         busy: false,
         status: EventStatus::Confirmed,
-        people: vec![],
+        people: found.people.into_iter().map(|person| Participant { person, reply: Reply::Yes }).collect(),
         reminders: vec![],
     })
 }

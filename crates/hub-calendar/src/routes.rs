@@ -3,10 +3,14 @@ use axum::{
     extract::{DefaultBodyLimit, FromRef, Path, Query, State},
     http::{StatusCode, header::CONTENT_TYPE},
     response::IntoResponse,
-    routing::{any, get, post, put},
+    routing::{any, delete, get, post, put},
 };
 use hub_dates::{holidays, time_zone};
-use hub_protocol::{ProblemCode, calendar::*};
+use hub_protocol::{
+    ProblemCode,
+    accounts::{NewAccount, Service},
+    calendar::*,
+};
 use hub_web::{ApiError, Area, Body, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Deserialize;
@@ -26,6 +30,8 @@ where
     Router::new()
         .route("/calendars", get(calendars).post(add_calendar))
         .route("/calendars/{id}", put(change_calendar).delete(delete_calendar))
+        .route("/calendars/{id}/share", post(share))
+        .route("/calendars/{id}/touch", post(touch))
         .route("/calendars/{id}/export", get(export))
         .route("/calendars/{id}/import", post(import).layer(DefaultBodyLimit::max(LARGEST_FILE)))
         .route("/calendar/bring", post(bring).layer(DefaultBodyLimit::max(LARGEST_FILE)))
@@ -39,6 +45,11 @@ where
         .route("/calendar/preview", post(show_preview))
         .route("/calendar/special-days", get(list_special_days))
         .route("/calendar/providers", get(providers))
+        .route("/calendar/find", post(find))
+        .route("/calendar/services", get(services))
+        .route("/calendar/accounts", get(accounts).post(add_account))
+        .route("/calendar/accounts/{id}", delete(remove_account))
+        .route("/calendar/accounts/{id}/calendars", post(connect))
         .route("/calendar/countries", get(countries))
         .route("/people/{id}/birthday", put(set_birthday))
 }
@@ -79,6 +90,8 @@ impl From<CalendarError> for ApiError {
             CalendarError::Invalid(reason) => Self::bad_request(reason),
             CalendarError::Date(error) => Self::bad_request(error.to_string()),
             CalendarError::LiveView(_) => Self::internal(error),
+            CalendarError::Account(hub_accounts::Error::NotFound) => Self::not_found(),
+            CalendarError::Account(error) => Self::internal(error),
             CalendarError::Home(error) => error.into(),
             CalendarError::Database(error) => error.into(),
         }
@@ -111,6 +124,16 @@ async fn providers(State(calendars): State<Calendars>, me: SignedIn) -> Json<Vec
     Json(calendars.providers(viewer(&me)).await)
 }
 
+async fn touch(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(touch): Body<TouchProvided>,
+) -> Result<StatusCode> {
+    calendars.touch(viewer(&me), id, touch).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn add_calendar(
     State(calendars): State<Calendars>,
     me: SignedIn,
@@ -131,6 +154,54 @@ async fn change_calendar(
 async fn delete_calendar(State(calendars): State<Calendars>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode> {
     calendars.delete_calendar(viewer(&me), id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn share(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(share): Body<ShareCalendar>,
+) -> Result<Json<Calendar>> {
+    Ok(Json(calendars.share(viewer(&me), id, share.audience).await?))
+}
+
+async fn find(
+    State(calendars): State<Calendars>,
+    _: SignedIn,
+    Query(place): Query<Place>,
+    Body(find): Body<FindCalendar>,
+) -> Result<Json<FoundCalendar>> {
+    Ok(Json(calendars.find(&find.text, &place.zone()?).await?))
+}
+
+async fn services(State(calendars): State<Calendars>, _: SignedIn) -> Json<Vec<Service>> {
+    Json(calendars.services())
+}
+
+async fn accounts(State(calendars): State<Calendars>, me: SignedIn) -> Result<Json<Vec<AccountCalendars>>> {
+    Ok(Json(calendars.accounts(viewer(&me)).await?))
+}
+
+async fn add_account(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Body(new): Body<NewAccount>,
+) -> Result<(StatusCode, Json<AccountCalendars>)> {
+    Ok((StatusCode::CREATED, Json(calendars.add_account(viewer(&me), new).await?)))
+}
+
+async fn remove_account(State(calendars): State<Calendars>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode> {
+    calendars.remove_account(viewer(&me), id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn connect(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(wanted): Body<ConnectCalendars>,
+) -> Result<Json<Vec<Calendar>>> {
+    Ok(Json(calendars.connect(viewer(&me), id, wanted).await?))
 }
 
 async fn export(

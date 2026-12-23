@@ -1,8 +1,8 @@
 //! Looking at the calendar the way people see it. Changing it is work for `change_data`, but the database only knows the
 //! rules of what repeats, not the days that come out of them.
 
-use hub_calendar::{Overview, Own, overview, special_days};
-use hub_protocol::calendar::{AgendaRequest, Audience, CalendarContent, EventStatus, Occurrence, When};
+use hub_calendar::{Overview, Own, Viewer, overview, special_days};
+use hub_protocol::calendar::{AgendaRequest, Audience, EventStatus, Occurrence, When};
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -65,12 +65,12 @@ impl Job for LookAtAgenda {
         };
         let with_own = input.database == Place::Private;
         // The private space of a chat belongs to everybody in it, and not to one account.
-        let user = match account.works_for {
-            WorksFor::Person(user) => Some(user),
+        let viewer = match account.works_for {
+            WorksFor::Person { user, person } => Some(Viewer { user, person }),
             WorksFor::Chat(_) => None,
         };
         let providers = account.hub.calendar_providers.clone();
-        let own = Own { home: account.private.home.clone(), is_shown: with_own, user };
+        let own = Own { home: account.private.home.clone(), is_shown: with_own, viewer };
         let found = overview(account.home.home.clone(), own, providers, request).await?;
         let wanted = input.text.as_ref().map(|text| text.to_lowercase());
         let shown = |occurrence: &&Occurrence| {
@@ -106,10 +106,7 @@ impl Job for LookAtAgenda {
         // The names of the person's own ones are only told together with what is in them.
         for calendar in found.calendars.iter().filter(|calendar| private || calendar.audience == Audience::Family) {
             let whose = if calendar.audience == Audience::Family { "home" } else { "private" };
-            let kind = match calendar.details.content {
-                CalendarContent::Events => "takes events",
-                _ => "fills itself",
-            };
+            let kind = if calendar.details.content.can_change() { "takes events" } else { "fills itself" };
             text.push_str(&format!("- {} “{}” in {whose}, {kind}\n", calendar.id, calendar.details.name));
         }
         if input.special_days {

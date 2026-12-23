@@ -1,0 +1,434 @@
+//! The files of a real hub as a folder of a computer. On Windows it is a real folder in Explorer, and elsewhere a disk
+//! in memory.
+
+mod common;
+
+use std::{
+    io,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use common::{TestHub, family};
+use hub_client::{
+    Session,
+    protocol::{Destination, NewFolder, Space},
+};
+use hub_sync::drive::{Drive, Place};
+use tempfile::TempDir;
+use tokio::runtime::Handle;
+
+/// Longer than it ever takes.
+const SOON: Duration = Duration::from_secs(30);
+
+/// Both ways to work with a folder, with paths like `For everyone/Taxes/2025.pdf`.
+#[cfg(not(windows))]
+mod folder {
+    use std::sync::{Arc, Mutex};
+
+    use hub_sync::{
+        place::Print,
+        pretend::{Pretend, PretendDisk},
+    };
+    use tokio::sync::mpsc::UnboundedSender;
+
+    use super::*;
+
+    type News = Arc<Mutex<Option<UnboundedSender<Option<String>>>>>;
+
+    pub struct Folder {
+        disk: Arc<PretendDisk>,
+        news: News,
+    }
+
+    impl Folder {
+        pub fn new() -> (Self, PathBuf) {
+            let source = |_, print: Print| {
+                let known = super::CONTENTS.iter().find(|known| blake3::hash(known).as_bytes() == &print.0)?;
+                Some(known.to_vec())
+            };
+            (Self { disk: Arc::new(PretendDisk::new(source)), news: News::default() }, PathBuf::new())
+        }
+
+        pub fn start(&self, session: &Session, place: Place) -> Drive {
+            let show = Pretend { disk: self.disk.clone(), news: self.news.clone() };
+            Drive::start_with(show, session.clone(), place, &Handle::current())
+        }
+
+        fn heard<T>(&self, result: io::Result<T>) -> io::Result<T> {
+            if let Some(news) = &*self.news.lock().unwrap() {
+                let _ = news.send(None);
+            }
+            result
+        }
+
+        pub fn write(&self, path: &str, content: &[u8]) -> io::Result<()> {
+            self.heard(self.disk.write(path, content))
+        }
+
+        pub fn read(&self, path: &str) -> io::Result<Vec<u8>> {
+            self.disk.read(path)
+        }
+
+        pub fn make_dir(&self, path: &str) -> io::Result<()> {
+            self.heard(self.disk.make_dir(path))
+        }
+
+        pub fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+            self.heard(self.disk.put(from, to))
+        }
+
+        pub fn delete(&self, path: &str) -> io::Result<()> {
+            self.heard(self.disk.delete(path))
+        }
+
+        pub fn all(&self) -> Vec<String> {
+            self.disk.everything().into_iter().map(|(path, ..)| path).filter(|path| !path.is_empty()).collect()
+        }
+    }
+}
+
+#[cfg(windows)]
+mod folder {
+    use std::{fs, path::Path};
+
+    use super::*;
+
+    pub struct Folder(PathBuf);
+
+    impl Folder {
+        /// Windows does not show such a folder below the one for temporary files.
+        pub fn new() -> (Self, PathBuf) {
+            let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+            let path = home.join(format!("Home Hub test {}", uuid::Uuid::new_v4().simple()));
+            (Self(path.clone()), path)
+        }
+
+        pub fn start(&self, session: &Session, place: Place) -> Drive {
+            Drive::start(session.clone(), place, &Handle::current())
+        }
+
+        fn at(&self, path: &str) -> PathBuf {
+            path.split('/').fold(self.0.clone(), |all, name| all.join(name))
+        }
+
+        pub fn write(&self, path: &str, content: &[u8]) -> io::Result<()> {
+            fs::write(self.at(path), content)
+        }
+
+        pub fn read(&self, path: &str) -> io::Result<Vec<u8>> {
+            fs::read(self.at(path))
+        }
+
+        pub fn make_dir(&self, path: &str) -> io::Result<()> {
+            fs::create_dir(self.at(path))
+        }
+
+        pub fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+            fs::rename(self.at(from), self.at(to))
+        }
+
+        pub fn delete(&self, path: &str) -> io::Result<()> {
+            let path = self.at(path);
+            if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) }
+        }
+
+        pub fn all(&self) -> Vec<String> {
+            fn look(root: &Path, folder: &Path, all: &mut Vec<String>) {
+                for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    all.push(path.strip_prefix(root).unwrap().to_str().unwrap().replace('\\', "/"));
+                    if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                        look(root, &path, all);
+                    }
+                }
+            }
+            let mut all = Vec::new();
+            look(&self.0, &self.0, &mut all);
+            all.sort();
+            all
+        }
+    }
+}
+
+use folder::Folder;
+
+const CONTENTS: [&[u8]; 5] = [b"what the hub has", b"what the hub has now", b"", b"one", b"two"];
+
+struct Computer {
+    folder: Folder,
+    place: Place,
+    drive: Option<Drive>,
+    session: Session,
+    _books: TempDir,
+}
+
+impl Computer {
+    fn new(session: Session, who: &str) -> Self {
+        let books = tempfile::tempdir().unwrap();
+        let (folder, path) = Folder::new();
+        let place = Place {
+            person: uuid::Uuid::new_v4(),
+            path,
+            name: format!("Home Hub test {who}"),
+            icon: r"C:\Windows\System32\imageres.dll,3".into(),
+            books: books.path().join("books"),
+            who: who.into(),
+        };
+        let mut computer = Self { folder, place, drive: None, session, _books: books };
+        computer.start();
+        computer
+    }
+
+    fn start(&mut self) {
+        self.drive = Some(self.folder.start(&self.session, self.place.clone()));
+    }
+
+    #[track_caller]
+    fn soon(&self, what: &str, is_so: impl Fn(&Folder) -> bool) -> impl Future<Output = ()> {
+        let caller = std::panic::Location::caller();
+        async move {
+            let start = Instant::now();
+            while !is_so(&self.folder) {
+                let now = self.drive.as_ref().map(|drive| drive.now().borrow().clone());
+                assert!(start.elapsed() < SOON, "{caller}: {what}\n{:#?}\n{now:#?}", self.folder.all());
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
+
+    async fn has(&self, path: &str) {
+        self.soon(path, |folder| folder.all().iter().any(|it| it == path)).await;
+    }
+
+    async fn lacks(&self, path: &str) {
+        self.soon(path, |folder| !folder.all().iter().any(|it| it == path)).await;
+    }
+
+    async fn reads(&self, path: &str, content: &[u8]) {
+        self.soon(path, |folder| folder.read(path).is_ok_and(|it| it == content)).await;
+    }
+
+    async fn settled(&self) {
+        let mut now = self.drive.as_ref().unwrap().now();
+        let wait = now.wait_for(|now| now.is_settled);
+        tokio::time::timeout(SOON, wait).await.expect("does not come to rest").unwrap();
+    }
+
+    async fn leave(mut self) -> (bool, Vec<String>) {
+        let left = self.drive.take().unwrap().leave().await;
+        (left, self.folder.all())
+    }
+}
+
+/// Explorer should not go on showing the folder of a test that failed.
+impl Drop for Computer {
+    fn drop(&mut self) {
+        if let Some(drive) = self.drive.take() {
+            tokio::task::block_in_place(|| Handle::current().block_on(drive.leave()));
+        }
+    }
+}
+
+/// The names of what is on the hub, for this person.
+async fn on_hub(session: &Session) -> Vec<String> {
+    let mut names: Vec<_> = session.tree(None).await.unwrap().items.into_iter().map(|item| item.name).collect();
+    names.sort();
+    names
+}
+
+async fn upload(session: &Session, to: Destination, name: &str, content: &[u8]) -> uuid::Uuid {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(name);
+    std::fs::write(&path, content).unwrap();
+    session.upload(&path, to.space, to.parent, |_| {}).await.unwrap().id
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_computers_and_a_hub() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let taxes = NewFolder { space: Space::Household, parent: None, name: "Taxes".into(), keep_out_of_photos: false };
+    let taxes = emil.create_folder(&taxes).await.unwrap();
+    let there = Destination { space: Space::Household, parent: Some(taxes.id) };
+    upload(&emil, there, "letter.txt", CONTENTS[0]).await;
+    upload(&emil, there, "empty.txt", b"").await;
+    upload(&emil, Destination { space: Space::Private, parent: None }, "secret.txt", CONTENTS[0]).await;
+
+    let mut one = Computer::new(emil.clone(), "Emil");
+    let two = Computer::new(anna.clone(), "Anna");
+    one.has("For everyone/Taxes/letter.txt").await;
+    two.has("For everyone/Taxes/letter.txt").await;
+    one.has("Only me/secret.txt").await;
+    assert!(!two.folder.all().iter().any(|path| path.contains("secret")), "that is Emil's");
+
+    // What is here comes when it is opened, and what is written goes to the others.
+    one.reads("For everyone/Taxes/letter.txt", CONTENTS[0]).await;
+    one.reads("For everyone/Taxes/empty.txt", b"").await;
+    one.folder.make_dir("For everyone/Trips").unwrap();
+    one.folder.write("For everyone/Trips/plan.txt", CONTENTS[0]).unwrap();
+    two.reads("For everyone/Trips/plan.txt", CONTENTS[0]).await;
+    two.folder.write("For everyone/Trips/plan.txt", CONTENTS[1]).unwrap();
+    one.reads("For everyone/Trips/plan.txt", CONTENTS[1]).await;
+
+    // Something moves, and a file that nobody opened moves without being fetched.
+    two.folder.rename("For everyone/Taxes/letter.txt", "For everyone/Trips/moved.txt").unwrap();
+    one.has("For everyone/Trips/moved.txt").await;
+    one.lacks("For everyone/Taxes/letter.txt").await;
+    two.folder.rename("For everyone/Trips", "For everyone/Holidays").unwrap();
+    one.has("For everyone/Holidays/moved.txt").await;
+    one.lacks("For everyone/Trips").await;
+
+    // It is gone for everybody, and in the trash.
+    one.folder.delete("For everyone/Holidays/moved.txt").unwrap();
+    two.lacks("For everyone/Holidays/moved.txt").await;
+    assert!(emil.trash().await.unwrap().iter().any(|file| file.name == "moved.txt"));
+
+    // Two people change the same file while one computer is off: both stay.
+    one.settled().await;
+    drop(one.drive.take());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let _ = one.folder.write("For everyone/Holidays/plan.txt", b"one");
+    two.folder.write("For everyone/Holidays/plan.txt", b"two").unwrap();
+    two.settled().await;
+    one.start();
+    let both = |folder: &Folder| {
+        let plans = folder.all().into_iter().filter(|path| path.contains("plan"));
+        let mut plans: Vec<_> = plans.filter_map(|path| folder.read(&path).ok()).collect();
+        plans.sort();
+        plans == [b"one".to_vec(), b"two".to_vec()]
+    };
+    one.soon("both plans", both).await;
+    two.soon("both plans", |folder| folder.all().iter().filter(|path| path.contains("plan")).count() == 2).await;
+
+    // Goodbye, with something that was not sent yet.
+    one.folder.write("Only me/last.txt", b"last words").unwrap();
+    let (is_all, left) = one.leave().await;
+    assert!(is_all && left.iter().all(|path| !path.contains('.')), "{left:?}");
+    assert!(on_hub(&emil).await.contains(&"last.txt".into()));
+    assert!(two.leave().await.0);
+    assert_eq!(on_hub(&anna).await.iter().filter(|name| name.contains("plan")).count(), 2);
+}
+
+/// What only Windows does with such a folder.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn like_any_other_folder_in_windows() {
+    use std::{
+        fs,
+        io::{Read, Seek, SeekFrom},
+        os::windows::fs::MetadataExt,
+        path::Path,
+        process::Command,
+    };
+
+    /// Set for as long as the content is not here.
+    const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    let is_here = |path: &Path| fs::metadata(path).is_ok_and(|it| it.file_attributes() & RECALL_ON_DATA_ACCESS == 0);
+    let run = |program: &str, arguments: &[&str]| {
+        let done = Command::new(program).args(arguments).output().unwrap();
+        assert!(done.status.success(), "{program} {arguments:?}: {}", String::from_utf8_lossy(&done.stderr));
+    };
+
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let there = Destination { space: Space::Private, parent: None };
+    let film: Vec<u8> = (0..40_000_000u32).map(|at| (at / 1000 % 251) as u8).collect();
+    for name in ["film.bin", "keep.bin", "out.bin", "bin.bin", "never.bin"] {
+        let mut content = film.clone();
+        content.extend(name.as_bytes());
+        upload(&emil, there, name, &content).await;
+    }
+    let of = |name: &str| [&film[..], name.as_bytes()].concat();
+
+    let mut one = Computer::new(emil.clone(), "Emil");
+    let root = one.place.path.join("Only me");
+    for name in ["film.bin", "keep.bin", "out.bin", "bin.bin", "never.bin"] {
+        one.has(&format!("Only me/{name}")).await;
+        assert!(!is_here(&root.join(name)), "{name} was fetched although nobody wanted it");
+        assert_eq!(fs::metadata(root.join(name)).unwrap().len(), of(name).len() as u64);
+    }
+
+    // The end of a film comes without the rest.
+    let begin = Instant::now();
+    let mut file = fs::File::open(root.join("film.bin")).unwrap();
+    file.seek(SeekFrom::End(-1000)).unwrap();
+    let mut end = Vec::new();
+    file.read_to_end(&mut end).unwrap();
+    drop(file);
+    eprintln!("the end came after {:?}, all here: {}", begin.elapsed(), is_here(&root.join("film.bin")));
+    assert_eq!(end, of("film.bin")[of("film.bin").len() - 1000..]);
+    assert_eq!(fs::read(root.join("film.bin")).unwrap(), of("film.bin"));
+
+    // A new name is no reason to fetch or send anything.
+    fs::rename(root.join("never.bin"), root.join("other name.bin")).unwrap();
+    one.settled().await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    one.settled().await;
+    assert!(on_hub(&emil).await.contains(&"other name.bin".into()));
+    assert!(!is_here(&root.join("other name.bin")));
+
+    // "Always keep on this device", and "Free up space".
+    let keep = root.join("keep.bin");
+    run("attrib", &["+P", "-U", keep.to_str().unwrap()]);
+    one.soon("kept", |_| is_here(&keep)).await;
+    run("attrib", &["-P", "+U", keep.to_str().unwrap()]);
+    one.soon("freed", |_| !is_here(&keep)).await;
+    assert_eq!(fs::read(&keep).unwrap(), of("keep.bin"));
+
+    // Something that is not here goes to another folder, whole, and leaves the hub.
+    let outside = tempfile::tempdir_in(std::env::var_os("USERPROFILE").unwrap()).unwrap();
+    fs::rename(root.join("out.bin"), outside.path().join("out.bin")).unwrap();
+    assert_eq!(fs::read(outside.path().join("out.bin")).unwrap(), of("out.bin"));
+    let bin = root.join("bin.bin");
+    let delete = format!(
+        "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{}', \
+         'OnlyErrorDialogs', 'SendToRecycleBin')",
+        bin.display()
+    );
+    run("powershell", &["-NoProfile", "-Command", &delete]);
+    let start = Instant::now();
+    while on_hub(&emil).await.iter().any(|name| name == "out.bin" || name == "bin.bin") {
+        assert!(start.elapsed() < SOON, "still on the hub: {:?}", on_hub(&emil).await);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // Programs save into a new file, and put it where the old one was.
+    fs::write(root.join("letter.docx"), b"first").unwrap();
+    one.settled().await;
+    let before = on_hub(&emil).await;
+    fs::write(root.join("~wrl.tmp"), b"second").unwrap();
+    fs::rename(root.join("letter.docx"), root.join("~old.tmp")).unwrap();
+    fs::rename(root.join("~wrl.tmp"), root.join("letter.docx")).unwrap();
+    fs::remove_file(root.join("~old.tmp")).unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    one.settled().await;
+    assert_eq!(on_hub(&emil).await, before);
+
+    // Paths may be longer than Windows used to allow.
+    let long = "a long name ".repeat(12);
+    let deep = format!("Only me/{long}1/{long}2/{long}3");
+    let mut parent = None;
+    for number in 1..=3 {
+        let name = format!("{long}{number}");
+        let new = NewFolder { space: Space::Private, parent, name, keep_out_of_photos: false };
+        parent = Some(emil.create_folder(&new).await.unwrap().id);
+    }
+    upload(&emil, Destination { space: Space::Private, parent }, "deep.txt", b"deep").await;
+    let path = PathBuf::from(format!(r"\\?\{}\{}", one.place.path.display(), deep.replace('/', "\\")));
+    one.soon("deep", |_| fs::read(path.join("deep.txt")).is_ok_and(|it| it == b"deep")).await;
+
+    // Without the app what is here still opens, and the rest says that it can't instead of waiting forever.
+    one.settled().await;
+    drop(one.drive.take());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let begin = Instant::now();
+    assert_eq!(fs::read(&keep).unwrap(), of("keep.bin"));
+    let away = fs::read(root.join("other name.bin"));
+    eprintln!("without the app: {away:?} after {:?}", begin.elapsed());
+    assert!(away.is_err() && begin.elapsed() < Duration::from_secs(90));
+    one.start();
+    one.reads("Only me/other name.bin", &of("never.bin")).await;
+    let (is_all, left) = one.leave().await;
+    assert!(is_all, "{left:?}");
+}

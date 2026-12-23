@@ -451,6 +451,9 @@ pub struct Notification {
     /// Worth interrupting somebody for.
     pub urgent: bool,
     pub conversation: Option<Uuid>,
+    /// It only says that there is something in the conversation, such as an answer. Whoever sees that needs nothing else.
+    #[serde(default)]
+    pub repeats: bool,
     pub created_at: Timestamp,
     pub read: bool,
 }

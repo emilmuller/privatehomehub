@@ -23,7 +23,7 @@ impl Provider for WeatherService {
         "weather"
     }
 
-    fn about(&self, _: Uuid) -> Answer<'_, ProviderAbout> {
+    fn about(&self, _: Uuid) -> Answer<'_, Vec<ProviderAbout>> {
         let option = |id: &str, name: &str, about: &str, kind| ProviderOption {
             id: id.into(),
             name: name.into(),
@@ -47,8 +47,9 @@ impl Provider for WeatherService {
             about: "The forecast from Yr, nine days ahead".into(),
             icon: "🌤".into(),
             options,
+            offer: None,
         };
-        Box::pin(async move { Ok(about) })
+        Box::pin(async move { Ok(vec![about]) })
     }
 
     fn days<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Provided>> {
@@ -106,15 +107,8 @@ fn place(options: &Map<String, Value>) -> Option<Location> {
 }
 
 fn mark(day: Date, icon: &str, title: String, words: String) -> Provided {
-    Provided {
-        title,
-        when: When::Days { first: day, last: day },
-        icon: Some(icon.into()),
-        location: words,
-        look: Look::Mark,
-        moment: None,
-        opens: None,
-    }
+    let when = When::Days { first: day, last: day };
+    Provided { icon: Some(icon.into()), location: words, look: Look::Mark, ..Provided::new(title, when) }
 }
 
 /// The warmest first, because that is what most people want to know.

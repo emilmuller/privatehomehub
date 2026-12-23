@@ -457,7 +457,7 @@ fn made_at(id: Uuid) -> Option<Timestamp> {
     Timestamp::new(seconds.try_into().ok()?, nanoseconds.try_into().ok()?).ok()
 }
 
-fn said(content: &[Content], queued: Option<Uuid>) -> Said {
+pub fn said(content: &[Content], queued: Option<Uuid>) -> Said {
     let texts: Vec<&str> = content
         .iter()
         .filter_map(|c| if let Content::Text { text } = c { Some(text.as_str()) } else { None })

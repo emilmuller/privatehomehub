@@ -14,10 +14,11 @@ use crate::{
     drag::{self, Dragged, grab_in_days},
     layout::{self, Block},
     marks::marks,
-    month::event,
+    month::{ROOM_FOR_FACES, event},
     page::{CalendarPage, Tints, View},
     pull::{self, Pull},
     sky::Daylight,
+    tasks::{circle, done, faces},
     words,
 };
 
@@ -49,7 +50,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
             (index, first, last)
         })
         .collect();
-    long.sort_by_key(|(_, first, last)| (*first, std::cmp::Reverse(*last)));
+    long.sort_by_key(|(index, first, last)| (done(&visible[*index]), *first, std::cmp::Reverse(*last)));
     let bars = layout::bars(long, from, count);
     let lanes = bars.iter().map(|bar| bar.lane + 1).max().unwrap_or(0).min(6);
 
@@ -74,7 +75,23 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
                 .w(relative((bar.to - bar.from + 1) as f32 / count as f32))
                 .pl(px(if bar.continues_before { 0. } else { 3. }))
                 .pr(px(if bar.continues_after { 0. } else { 3. }))
-                .child(
+                .child(if let Some(done) = done(occurrence) {
+                    let tint = if done { tint.faded(&style) } else { tint };
+                    let title = div().flex_1().min_w_0().truncate().when(done, |this| this.line_through());
+                    event(("whole", bar.index), page, occurrence, tint, grab, cx)
+                        .flex()
+                        .items_center()
+                        .size_full()
+                        .px(px(6.))
+                        .gap(px(6.))
+                        .rounded(radius)
+                        .hover(|this| this.bg(c.subtle_hover))
+                        .text_caption(&style)
+                        .text_color(if done { c.text_tertiary } else { c.text })
+                        .children(circle(occurrence, 14., tint, cx))
+                        .child(title.child(occurrence.title.clone()))
+                        .when(width > ROOM_FOR_FACES, |this| this.children(faces(page, occurrence, 17.)))
+                } else {
                     event(("whole", bar.index), page, occurrence, tint, grab, cx)
                         .flex()
                         .items_center()
@@ -89,8 +106,8 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .gap(px(5.))
                         .children(page.icon(occurrence, 14.))
-                        .child(crate::tint::name(&occurrence.title, tint.solid, tint.solid)),
-                ),
+                        .child(crate::tint::name(&occurrence.title, tint.solid, tint.solid))
+                }),
         );
     }
 
@@ -225,7 +242,7 @@ fn whole_day(day: Date, cx: &mut Context<CalendarPage>) -> AnyElement {
         .into_any_element()
 }
 
-/// The hours, on the sky of that day.
+/// The hours, with the light of that day next to them.
 fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let now = f32::from(page.now.hour()) + f32::from(page.now.minute()) / 60.;
@@ -235,7 +252,11 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
         .flex_none()
         .w(px(LABELS))
         .h_full()
-        .child(light.painted())
+        .child(div().absolute().top_0().bottom_0().right(px(4.)).child(light.ribbon(
+            0,
+            style.dark,
+            crate::tint::page(style.dark),
+        )))
         .children(
             (1..24)
                 .map(|hour| {
@@ -244,15 +265,9 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
                     div()
                         .absolute()
                         .top(px(hour as f32 * HOUR - 8.))
-                        .right(px(9.))
+                        .right(px(16.))
                         .text_caption(&style)
                         .text_size(px(11.))
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .text_color(if light.darkness(hour as usize) > 0.25 {
-                            gpui_kit::white().opacity(0.86)
-                        } else {
-                            gpui_kit::black().opacity(0.62)
-                        })
                         .when(hidden, |this| this.invisible())
                         .child(region().time(Time::constant(hour, 0, 0, 0)))
                 })
@@ -263,7 +278,7 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
                 div()
                     .absolute()
                     .top(px(now * HOUR - 9.))
-                    .right(px(4.))
+                    .right(px(11.))
                     .px(px(5.))
                     .py(px(1.))
                     .rounded_full()
@@ -289,7 +304,7 @@ fn column(
     let c = &style.colors;
     let weekend = matches!(day.weekday(), jiff::civil::Weekday::Saturday | jiff::civil::Weekday::Sunday);
     let night = gpui_kit::rgb(if style.dark { 0x05070f } else { 0x2b3a86 });
-    let night = gpui_kit::Hsla::from(night).opacity(if style.dark { 0.34 } else { 0.07 });
+    let night = gpui_kit::Hsla::from(night).opacity(if style.dark { 0.22 } else { 0.05 });
     let slots = (0..48).map(|half: i8| {
         let time = day.at(half / 2, half % 2 * 30, 0, 0);
         div()
@@ -369,6 +384,10 @@ fn draw_block(
     let whole_width = page.room.get().0 / days * block.width;
     let icon = page.icon(occurrence, 14.).map(|icon| icon.when(over, |this| this.opacity(0.6)));
     // Where there is hardly any room, the icon says more than the first letters of the name.
+    let icon = match done(occurrence) {
+        Some(_) => circle(occurrence, 14., tint, cx),
+        None => icon.map(|icon| icon.mt(px(1.)).into_any_element()),
+    };
     let only_icon = icon.is_some() && whole_width < 64.;
     let width = whole_width - if icon.is_some() && !only_icon { 19. } else { 0. };
     let wide = width > ROOM_FOR_ENDS;
@@ -440,13 +459,13 @@ fn draw_block(
                 .when(height > 40., |this| this.flex_col().pt(px(5.)))
                 .when(height <= 40., |this| this.items_center().gap(px(6.)))
                 .child(match icon {
-                    Some(icon) if only_icon => icon.into_any_element(),
+                    Some(icon) if only_icon => icon,
                     Some(icon) => div()
                         .flex()
                         .min_w_0()
                         .gap(px(5.))
                         // In the middle of the first line.
-                        .child(icon.mt(px(1.)))
+                        .child(icon)
                         .child(title.flex_1())
                         .into_any_element(),
                     None => title.into_any_element(),

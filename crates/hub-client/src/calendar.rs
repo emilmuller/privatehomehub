@@ -1,4 +1,7 @@
-use hub_protocol::calendar::*;
+use hub_protocol::{
+    accounts::{NewAccount, Service},
+    calendar::*,
+};
 use jiff::{civil::Date, tz::TimeZone};
 use reqwest::Method;
 use uuid::Uuid;
@@ -23,6 +26,40 @@ impl Session {
     /// Fails with [`ProblemCode::Conflict`](hub_protocol::ProblemCode::Conflict) if somebody else was faster.
     pub async fn change_calendar(&self, id: Uuid, edit: &EditCalendar) -> Result<Calendar, Error> {
         self.put(&format!("/calendars/{id}"), edit).await
+    }
+
+    /// Shows a calendar to the family, or keeps it to this person again.
+    pub async fn share_calendar(&self, id: Uuid, audience: Audience) -> Result<Calendar, Error> {
+        self.post(&format!("/calendars/{id}/share"), &ShareCalendar { audience }).await
+    }
+
+    /// Finds out what somebody typed or pasted to add a calendar that is elsewhere.
+    pub async fn find_calendar(&self, text: &str) -> Result<FoundCalendar, Error> {
+        self.post(&here("/calendar/find"), &FindCalendar { text: text.into() }).await
+    }
+
+    /// The services whose calendars the hub can connect, the best known first.
+    pub async fn calendar_services(&self) -> Result<Vec<Service>, Error> {
+        self.get("/calendar/services").await
+    }
+
+    /// The accounts of this person at other services. The hub asks each of them what is in it.
+    pub async fn calendar_accounts(&self) -> Result<Vec<AccountCalendars>, Error> {
+        self.get("/calendar/accounts").await
+    }
+
+    pub async fn add_calendar_account(&self, account: &NewAccount) -> Result<AccountCalendars, Error> {
+        self.post("/calendar/accounts", account).await
+    }
+
+    /// Connects some calendars of an account. Their events arrive a moment later.
+    pub async fn connect_calendars(&self, account: Uuid, wanted: &ConnectCalendars) -> Result<Vec<Calendar>, Error> {
+        self.post(&format!("/calendar/accounts/{account}/calendars"), wanted).await
+    }
+
+    /// Lets go of an account. Its calendars disappear here and stay as they are there.
+    pub async fn remove_calendar_account(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/calendar/accounts/{id}"), |request| request).await.map(drop)
     }
 
     /// Deletes a calendar with everything in it.
@@ -78,6 +115,12 @@ impl Session {
     /// The parts of the hub that can fill a calendar, such as the weather.
     pub async fn calendar_providers(&self) -> Result<Vec<ProviderAbout>, Error> {
         self.get(&here("/calendar/providers")).await
+    }
+
+    /// Ticks off or moves something that another part of the hub put into this calendar.
+    pub async fn touch_provided(&self, calendar: Uuid, touch: &TouchProvided) -> Result<(), Error> {
+        let path = format!("/calendars/{calendar}/touch");
+        self.send(Method::POST, &path, |request| request.json(touch)).await.map(drop)
     }
 
     /// The countries whose public holidays the hub knows.

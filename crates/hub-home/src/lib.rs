@@ -195,6 +195,27 @@ impl Home {
         Ok(Person { id, name })
     }
 
+    /// Does nothing if they are not in this database.
+    pub async fn rename_person(&self, id: Uuid, name: &str) -> Result<()> {
+        sqlx::query(
+            "update entities set name = $2, updated_at = now() where id = $1 and exists (select from people where id = $1)",
+        )
+        .bind(id)
+        .bind(name)
+        .execute(&mut *self.connection().await?)
+        .await?;
+        Ok(())
+    }
+
+    /// Takes their connections to everything else along, but nothing that they were connected to.
+    pub async fn remove_person(&self, id: Uuid) -> Result<()> {
+        sqlx::query("delete from entities where id = $1 and exists (select from people where id = $1)")
+            .bind(id)
+            .execute(&mut *self.connection().await?)
+            .await?;
+        Ok(())
+    }
+
     pub async fn person(&self, id: Uuid) -> Result<Option<Person>> {
         let row: Option<(Uuid, String)> =
             sqlx::query_as("select e.id, e.name from people p join entities e on e.id = p.id where p.id = $1")

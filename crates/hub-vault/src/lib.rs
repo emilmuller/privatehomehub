@@ -4,6 +4,7 @@
 //! older versions of it can be brought back, and neither may ever affect who can sign in.
 
 mod apps;
+mod carers;
 mod pictures;
 
 pub use apps::{AppOfUser, NewConnection, Tokens};
@@ -247,6 +248,8 @@ impl Vault {
                 Some("users_person_id_key") => VaultError::LinkNotValid,
                 _ => error.into(),
             })?;
+            // From now on they decide for themselves.
+            sqlx::query("delete from carers where person_id = $1").bind(link.person_id).execute(&mut *tx).await?;
         }
         if link.purpose == LinkPurpose::Claim {
             let claimed =

@@ -1,0 +1,393 @@
+//! Keeps a calendar here and the one at the service in line. What somebody changes here is there a moment later, and
+//! what changes there is fetched whenever somebody looks at the calendar, and every few minutes.
+
+use std::collections::{HashMap, HashSet};
+
+use hub_accounts::Account;
+use hub_protocol::calendar::CalendarContent;
+use jiff::tz::TimeZone;
+use uuid::Uuid;
+
+use super::{
+    book::{Group, Known, grouped, mark},
+    caldav::{Client, Entry, Trouble, Written, new_address},
+    merge::merge,
+};
+use crate::{
+    CalendarError, Calendars, ics,
+    store::{Change, Row, Store},
+};
+
+/// Nobody deletes this many events on purpose at once and wants them gone everywhere.
+const TOO_MANY: usize = 50;
+
+/// How many events are saved at once, so that the first ones show up soon.
+const TOGETHER: usize = 100;
+
+/// How often both sides can surprise each other while one event is saved.
+const TRIES: usize = 4;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Failed {
+    #[error(transparent)]
+    There(#[from] Trouble),
+    #[error(transparent)]
+    Here(#[from] CalendarError),
+}
+
+type Result<T> = std::result::Result<T, Failed>;
+
+/// One calendar on both sides.
+struct Pair<'a> {
+    client: Client<'a>,
+    store: Store,
+    calendar: Uuid,
+    /// Where it is at the service.
+    address: &'a str,
+    can_write: bool,
+    zone: TimeZone,
+    zone_name: String,
+    known: HashMap<String, Known>,
+    /// Whether everything has to be compared the next time.
+    again: bool,
+    /// Whether an event came that was not here before.
+    has_new: bool,
+}
+
+impl Calendars {
+    /// Brings changes from here to the service, and the other way around too with `look`.
+    pub(super) async fn bring_together(
+        &self,
+        account: &Account,
+        store: Store,
+        calendar: Uuid,
+        address: &str,
+        look: bool,
+    ) -> Result<()> {
+        let Some(found) = store.calendar(calendar).await? else { return Ok(()) };
+        let CalendarContent::Connected { can_write, .. } = found.details.content else { return Ok(()) };
+        let zone = TimeZone::system();
+        let zone_name = zone.iana_name().unwrap_or("UTC").to_owned();
+        let known = store.known(calendar).await?.into_iter().map(|known| (known.address.clone(), known)).collect();
+        let client = Client { internet: &self.internet, key: account.key() };
+        let mut pair =
+            Pair { client, store, calendar, address, can_write, zone, zone_name, known, again: false, has_new: false };
+        let went = pair.run(look).await;
+        match &went {
+            Ok(token) if look => pair.store.went(calendar, token.as_deref(), None).await?,
+            Err(Failed::There(trouble)) => pair.store.went(calendar, None, Some(trouble)).await?,
+            // Without a look, nobody knows whether the other side is there.
+            Ok(_) | Err(Failed::Here(_)) => {}
+        }
+        if pair.has_new {
+            self.drop_copies(account.user, &pair.store, calendar).await?;
+        }
+        went.map(drop)
+    }
+}
+
+impl Pair<'_> {
+    async fn run(&mut self, look: bool) -> Result<Option<String>> {
+        if self.can_write {
+            self.tell().await?;
+        }
+        if look { self.hear().await } else { Ok(None) }
+    }
+
+    async fn groups(&self) -> Result<HashMap<Uuid, Group>> {
+        Ok(grouped(self.store.events_of(self.calendar).await?))
+    }
+
+    /// Tells the service what changed here.
+    async fn tell(&mut self) -> Result<()> {
+        let mut groups = self.groups().await?;
+        let is_gone =
+            |known: &&Known| !known.events.is_empty() && !known.events.iter().any(|event| groups.contains_key(event));
+        let gone: Vec<Known> = self.known.values().filter(is_gone).cloned().collect();
+        if gone.len() > TOO_MANY && gone.len() * 2 > self.known.len() {
+            tracing::warn!("Most events of a connected calendar are gone here. They come back from the service");
+            let addresses: Vec<String> = gone.into_iter().map(|known| known.address).collect();
+            self.store.forget(self.calendar, &addresses).await?;
+            self.known.retain(|address, _| !addresses.contains(address));
+            self.again = true;
+        } else {
+            for known in gone {
+                self.delete(known).await?;
+            }
+        }
+        let changed: Vec<Known> = self
+            .known
+            .values()
+            .filter(|known| !known.events.is_empty() && mark(rows_of(known, &groups)) != known.mark)
+            .cloned()
+            .collect();
+        for known in changed {
+            let rows: Vec<Row> = rows_of(&known, &groups).cloned().collect();
+            if let Err(error) = self.change(known, rows).await {
+                self.bear(error)?;
+            }
+        }
+        // Some may have been in a list with others until now.
+        let known: HashSet<Uuid> = self.known.values().flat_map(|known| known.events.iter().copied()).collect();
+        groups = self.groups().await?;
+        for (id, group) in groups {
+            if !known.contains(&id) {
+                if let Err(error) = self.add(group).await {
+                    self.bear(error)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Somebody changed the same event in this very moment. The next round is about to begin anyway.
+    fn bear(&self, error: Failed) -> Result<()> {
+        match error {
+            Failed::Here(CalendarError::Conflict) => Ok(()),
+            other => Err(other),
+        }
+    }
+
+    async fn delete(&mut self, known: Known) -> Result<()> {
+        // It may never have got there.
+        if !known.file.is_empty() {
+            match self.client.delete(&known.address, known.tag.as_deref()).await {
+                Ok(Written::Done(_)) => {}
+                Ok(Written::TooLate) => {
+                    // What is new there counts more than that it is gone here, see `merge`.
+                    let entries = self.client.fetch(self.address, std::slice::from_ref(&known.address)).await?;
+                    let Some(entry) = entries.first() else { return self.forget(&known.address).await };
+                    let news = merge(
+                        self.calendar,
+                        Some(&known),
+                        &[],
+                        (&entry.address, entry.tag.as_deref(), &entry.text),
+                        &self.zone_name,
+                        true,
+                    )?;
+                    if news.changes.is_empty() {
+                        self.client.delete(&known.address, entry.tag.as_deref()).await?;
+                    } else {
+                        return self.save(news.changes, vec![news.known]).await;
+                    }
+                }
+                Err(Trouble::Refused(why)) => {
+                    tracing::warn!("An event cannot be deleted at the service, so it comes back: {why}");
+                    let entries = self.client.fetch(self.address, std::slice::from_ref(&known.address)).await?;
+                    self.forget(&known.address).await?;
+                    return self.take_in(entries).await;
+                }
+                Err(trouble) => return Err(trouble.into()),
+            }
+        }
+        self.forget(&known.address).await
+    }
+
+    /// Changes an event at the service. If somebody else was faster, both changes come together first.
+    async fn change(&mut self, mut known: Known, mut rows: Vec<Row>) -> Result<()> {
+        for _ in 0..TRIES {
+            if known.file.is_empty() {
+                // The service did not want it the way it was. Perhaps it does now.
+                self.forget(&known.address).await?;
+                let Some(group) = grouped(rows).into_values().next() else { return Ok(()) };
+                return self.add(group).await;
+            }
+            let revised = ics::revise(&known.file, &known.events, &rows, &self.zone_name, &self.zone)?;
+            let is_left = |row: &&Row| revised.events.contains(&row.series_id.unwrap_or(row.id));
+            let next = Known {
+                events: revised.events.clone(),
+                mark: mark(rows.iter().filter(is_left)),
+                problem: None,
+                ..known.clone()
+            };
+            let Some(text) = revised.text else { return self.save(vec![], vec![next]).await };
+            match self.client.put(&known.address, known.tag.as_deref(), &text).await {
+                Ok(Written::Done(tag)) => {
+                    // The others get files of their own, and cannot share the name of this one.
+                    let alone = rows.iter().filter(|row| revised.alone.contains(&row.id));
+                    let alone = alone.map(|row| Change::Update(Row { uid: None, ..row.clone() })).collect();
+                    self.save(alone, vec![Known { tag, file: text, ..next }]).await?;
+                    return self.see(&known.address).await;
+                }
+                Ok(Written::TooLate) => {}
+                Err(Trouble::Gone) => {
+                    // Somebody deleted it there while it was changed here. The change shows that it is still wanted.
+                    self.forget(&known.address).await?;
+                    known.file.clear();
+                    continue;
+                }
+                Err(Trouble::Refused(why)) => {
+                    let next = Known { mark: mark(&rows), problem: Some(why), ..known };
+                    return self.save(vec![], vec![next]).await;
+                }
+                Err(trouble) => return Err(trouble.into()),
+            }
+            let entries = self.client.fetch(self.address, std::slice::from_ref(&known.address)).await?;
+            let Some(entry) = entries.into_iter().next() else {
+                self.forget(&known.address).await?;
+                known.file.clear();
+                continue;
+            };
+            let place = (entry.address.as_str(), entry.tag.as_deref(), entry.text.as_str());
+            let merged = merge(self.calendar, Some(&known), &rows, place, &self.zone_name, true)?;
+            known = merged.known.clone();
+            self.save(merged.changes, vec![merged.known]).await?;
+            let groups = self.groups().await?;
+            rows = rows_of(&known, &groups).cloned().collect();
+            if rows.is_empty() || mark(&rows) == known.mark {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// Puts a new event into the calendar at the service.
+    async fn add(&mut self, group: Group) -> Result<()> {
+        let id = group.event.id;
+        let name = ics::uid(&group.event);
+        let is_plain = name.len() < 100 && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.@".contains(c));
+        let address = new_address(self.address, if is_plain { name } else { id.to_string() }.as_str());
+        let rows: Vec<Row> = group.rows().cloned().collect();
+        let text = ics::write("", &rows, &self.zone)?;
+        let mut known = Known { address, tag: None, file: text, events: vec![id], mark: mark(&rows), problem: None };
+        match self.client.put(&known.address, None, &known.file).await {
+            Ok(Written::Done(tag)) => {
+                known.tag = tag;
+                let address = known.address.clone();
+                self.save(vec![], vec![known]).await?;
+                self.see(&address).await
+            }
+            // It got there before, but the hub never heard that it did.
+            Ok(Written::TooLate) => {
+                let entries = self.client.fetch(self.address, std::slice::from_ref(&known.address)).await?;
+                let Some(entry) = entries.into_iter().next() else { return Ok(()) };
+                known = Known { tag: entry.tag, file: entry.text, mark: String::new(), ..known };
+                self.save(vec![], vec![known]).await
+            }
+            Err(Trouble::Refused(why)) => {
+                known.file.clear();
+                known.problem = Some(why);
+                self.save(vec![], vec![known]).await
+            }
+            Err(trouble) => Err(trouble.into()),
+        }
+    }
+
+    /// Looks at an event that was just saved, if the service did something of its own to it.
+    async fn see(&mut self, address: &str) -> Result<()> {
+        if self.known.get(address).is_none_or(|known| known.tag.is_some()) {
+            return Ok(());
+        }
+        let entries = self.client.fetch(self.address, &[address.to_owned()]).await?;
+        self.take_in(entries).await
+    }
+
+    /// Fetches what is new at the service. Returns what it wants to be asked next time.
+    async fn hear(&mut self) -> Result<Option<String>> {
+        let token = self.store.token(self.calendar).await?;
+        let token = token.filter(|_| !std::mem::take(&mut self.again));
+        let seen = self.known.values().filter(|known| !known.file.is_empty());
+        let seen = seen.map(|known| (known.address.clone(), known.tag.clone())).collect();
+        let news = self.client.news(self.address, token.as_deref(), &seen).await?;
+        for some in chunks(news.found) {
+            self.take_in(some).await?;
+        }
+        if !news.gone.is_empty() {
+            let groups = self.groups().await?;
+            for address in news.gone {
+                let Some(known) = self.known.get(&address) else { continue };
+                // If it was changed here meanwhile, it stays and goes back there.
+                let rows: Vec<&Row> = rows_of(known, &groups).collect();
+                let is_same = !self.can_write || mark(rows.iter().copied()) == known.mark;
+                let gone = known.events.iter().filter(|id| is_same && groups.contains_key(id));
+                let gone = gone.map(|id| Change::Delete(*id)).collect();
+                self.save(gone, vec![]).await?;
+                self.forget(&address).await?;
+            }
+        }
+        // What had to wait shows up again as long as the last time is the one from before.
+        Ok(news.token.filter(|_| !self.again))
+    }
+
+    async fn take_in(&mut self, entries: Vec<Entry>) -> Result<()> {
+        let groups = self.groups().await?;
+        // Some services move new events to an address of their own.
+        let mut names: HashMap<String, String> = HashMap::new();
+        for known in self.known.values() {
+            for group in known.events.iter().filter_map(|id| groups.get(id)) {
+                names.insert(ics::uid(&group.event), known.address.clone());
+            }
+        }
+        let (mut changes, mut all, mut moved) = (vec![], vec![], vec![]);
+        for entry in entries {
+            let mut known = self.known.get(&entry.address).cloned();
+            if known.is_none() {
+                let name = Some(&entry.text).filter(|_| !names.is_empty()).and_then(|text| ics::name_in(text));
+                known = name.and_then(|name| self.known.get(names.get(&name)?)).cloned();
+                moved.extend(known.iter().map(|known| known.address.clone()));
+            }
+            self.has_new |= known.is_none();
+            let rows: Vec<Row> = known.iter().flat_map(|known| rows_of(known, &groups)).cloned().collect();
+            let place = (entry.address.as_str(), entry.tag.as_deref(), entry.text.as_str());
+            match merge(self.calendar, known.as_ref(), &rows, place, &self.zone_name, self.can_write) {
+                Ok(merged) => {
+                    changes.push(merged.changes);
+                    all.push(merged.known);
+                }
+                // One that nobody can read must not keep the others away. It is left alone until it changes.
+                Err(error) => {
+                    tracing::warn!("An event of a connected calendar cannot be read: {error}");
+                    all.push(Known {
+                        address: entry.address,
+                        tag: entry.tag,
+                        file: entry.text,
+                        events: known.map(|known| known.events).unwrap_or_default(),
+                        mark: mark(&rows),
+                        problem: None,
+                    });
+                    changes.push(vec![]);
+                }
+            }
+        }
+        for address in moved {
+            self.forget(&address).await?;
+        }
+        match self.save(changes.concat(), all.clone()).await {
+            Err(Failed::Here(_)) => {}
+            other => return other,
+        }
+        // Something in between changed or does not fit. The others still do.
+        for (changes, known) in changes.into_iter().zip(all) {
+            if let Err(error) = self.save(changes, vec![known]).await {
+                tracing::debug!("An event of a connected calendar has to wait for the next time: {error}");
+                self.again = true;
+            }
+        }
+        Ok(())
+    }
+
+    async fn save(&mut self, changes: Vec<Change>, known: Vec<Known>) -> Result<()> {
+        self.store.bring_in_line(self.calendar, &changes, &known.iter().collect::<Vec<_>>()).await?;
+        self.known.extend(known.into_iter().map(|known| (known.address.clone(), known)));
+        Ok(())
+    }
+
+    async fn forget(&mut self, address: &str) -> Result<()> {
+        self.known.remove(address);
+        Ok(self.store.forget(self.calendar, &[address.to_owned()]).await?)
+    }
+}
+
+fn rows_of<'a>(known: &Known, groups: &'a HashMap<Uuid, Group>) -> impl Iterator<Item = &'a Row> {
+    let events: Vec<&Group> = known.events.iter().filter_map(|id| groups.get(id)).collect();
+    events.into_iter().flat_map(Group::rows)
+}
+
+fn chunks(mut entries: Vec<Entry>) -> Vec<Vec<Entry>> {
+    let mut all = vec![];
+    while !entries.is_empty() {
+        let rest = entries.split_off(entries.len().min(TOGETHER));
+        all.push(std::mem::replace(&mut entries, rest));
+    }
+    all
+}

@@ -3,7 +3,7 @@
 //! A newer version of a file updates what it brought before. But whatever somebody changed, moved or deleted here since
 //! then stays that way, because this is where the calendar lives now.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use hub_protocol::calendar::{Audience, CalendarContent, CalendarDetails, Imported};
 use uuid::Uuid;
@@ -25,13 +25,41 @@ impl Calendars {
         let stores = self.stores(viewer).await?;
         let calendar = stores.writable(calendar).await?;
         let file = ics::read(file, calendar.id, viewer.person, zone)?;
-        take_in(stores.of(calendar.audience), calendar.id, file).await
+        let elsewhere = stores.names_from_elsewhere().await?;
+        take_in(stores.of(calendar.audience), calendar.id, file, &elsewhere).await
+    }
+
+    /// Takes out what somebody imported before they connected the calendar it is in, so that it is not there twice.
+    /// Only where everybody who sees the copy sees the calendar too, and not if somebody changed the copy.
+    pub(crate) async fn drop_copies(&self, viewer: Uuid, connected: &Store, calendar: Uuid) -> Result<()> {
+        let rows = connected.events_of(calendar).await?;
+        let names: HashSet<String> = rows.iter().filter(|row| row.series_id.is_none()).map(ics::uid).collect();
+        let mut stores = vec![Store::open(self.private.open(viewer).await?.home, Audience::OnlyMe).await?];
+        if connected.audience == Audience::Family {
+            stores.push(connected.clone());
+        }
+        for store in stores {
+            for calendar in store.with_imports().await? {
+                let marks = store.marks(calendar).await?;
+                let copies = grouped(store.events_of(calendar).await?).into_iter().filter(|(name, rows)| {
+                    names.contains(name) && marks.get(name).is_some_and(|said| *said == mark(rows))
+                });
+                let alone = copies.flat_map(|(_, rows)| rows).filter(|row| row.series_id.is_none());
+                let changes: Vec<Change> = alone.map(|row| Change::Delete(row.id)).collect();
+                if !changes.is_empty() {
+                    store.apply(changes).await?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Gives a file a calendar of its own that only this person can see, or finds the one it got before.
     pub async fn bring(&self, viewer: Viewer, name: &str, file: &str, zone: &str) -> Result<Imported> {
         let mut file = ics::read(file, Uuid::nil(), viewer.person, zone)?;
-        let store = self.stores(viewer).await?.private;
+        let stores = self.stores(viewer).await?;
+        let elsewhere = stores.names_from_elsewhere().await?;
+        let store = stores.private;
         if file.rows.is_empty() {
             return Ok(Imported { calendar: None, events: 0, new: 0, skipped: file.skipped });
         }
@@ -55,7 +83,7 @@ impl Calendars {
         for row in &mut file.rows {
             row.calendar_id = calendar;
         }
-        take_in(&store, calendar, file).await
+        take_in(&store, calendar, file, &elsewhere).await
     }
 }
 
@@ -118,7 +146,8 @@ fn plan(calendar: Uuid, stored: Vec<Row>, read: Vec<Row>, marks: &HashMap<String
     plan
 }
 
-async fn take_in(store: &Store, calendar: Uuid, file: ics::File) -> Result<Imported> {
+/// `elsewhere` are events that get here on their own already, so that a copy would show them twice.
+async fn take_in(store: &Store, calendar: Uuid, file: ics::File, elsewhere: &HashSet<String>) -> Result<Imported> {
     let ics::File { rows, mut skipped, .. } = file;
     let mut read = vec![];
     for row in rows {
@@ -129,6 +158,8 @@ async fn take_in(store: &Store, calendar: Uuid, file: ics::File) -> Result<Impor
         }
     }
     let events = read.len();
+    let read =
+        grouped(read).into_iter().filter(|(name, _)| !elsewhere.contains(name)).flat_map(|(_, rows)| rows).collect();
     let plan = plan(calendar, store.events_of(calendar).await?, read, &store.marks(calendar).await?);
     store.take_in(calendar, plan.changes, &plan.marks).await?;
     Ok(Imported { calendar: Some(calendar), events, new: plan.new, skipped })

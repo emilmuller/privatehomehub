@@ -153,7 +153,7 @@ const IMAGE_TOKENS: usize = 1600;
 /// The instructions and tools for this conversation.
 pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
     let (person, start) = match &account.works_for {
-        WorksFor::Person(id) => {
+        WorksFor::Person { person: id, .. } => {
             let person = match account.home.home.person(*id).await? {
                 Some(person) if !person.name.trim().is_empty() => person.name,
                 _ => "the person".into(),

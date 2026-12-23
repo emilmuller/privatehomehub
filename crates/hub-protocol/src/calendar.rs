@@ -3,7 +3,10 @@ use jiff::{
     civil::{Date, DateTime, Weekday},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
+
+use crate::accounts::{Account, Service};
 
 /// Who can see a calendar and everything in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -49,6 +52,9 @@ pub enum CalendarContent {
     Events,
     /// Somebody else keeps them, in a calendar file on the internet such as `https://example.com/school.ics`.
     Followed { address: String },
+    /// It is in an account that somebody has at another service, such as `iCloud`. Changes go both ways, unless the
+    /// service only lets the hub look.
+    Connected { service: String, can_write: bool },
     /// A virtual calendar: everything in some other calendars, which can be virtual themselves.
     Combined { calendars: Vec<Uuid> },
     /// Moon phases, feasts and other days of the catalogue, by their ids.
@@ -69,14 +75,19 @@ pub enum CalendarContent {
     Provided {
         by: String,
         #[serde(default)]
-        options: serde_json::Value,
+        options: Value,
     },
 }
 
 impl CalendarContent {
     /// Whether its events are stored, and not worked out when somebody looks.
     pub fn has_events(&self) -> bool {
-        matches!(self, Self::Events | Self::Followed { .. })
+        matches!(self, Self::Events | Self::Followed { .. } | Self::Connected { .. })
+    }
+
+    /// Whether people can put events into it and change the ones in there.
+    pub fn can_change(&self) -> bool {
+        matches!(self, Self::Events | Self::Connected { can_write: true, .. })
     }
 }
 
@@ -94,6 +105,63 @@ pub struct EditCalendar {
     pub version: i64,
     #[serde(flatten)]
     pub details: CalendarDetails,
+}
+
+/// Shows a calendar to the family, or keeps it to oneself again.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct ShareCalendar {
+    pub audience: Audience,
+}
+
+/// Something a person typed or pasted to add a calendar that is elsewhere.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FindCalendar {
+    pub text: String,
+}
+
+/// What [`FindCalendar`] leads to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FoundCalendar {
+    /// A calendar somebody publishes. Follow it with [`CalendarContent::Followed`].
+    Link {
+        address: String,
+        name: String,
+        events: usize,
+        /// A few of the events that come next, to see that it is the right one.
+        next: Vec<Occurrence>,
+    },
+    /// An account to sign in to.
+    Account { service: Service, username: String },
+}
+
+/// The calendars in an account at another service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountCalendars {
+    pub account: Account,
+    pub calendars: Vec<OutsideCalendar>,
+    /// Why nobody can say what is in there right now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutsideCalendar {
+    pub address: String,
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
+    pub can_write: bool,
+    /// Which one it is here, once it is connected.
+    #[serde(default)]
+    pub calendar: Option<Uuid>,
+}
+
+/// Connects some calendars of an account.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectCalendars {
+    pub audience: Audience,
+    pub addresses: Vec<String>,
 }
 
 /// When something is.
@@ -416,12 +484,31 @@ pub struct Occurrence {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Look::is_event")]
     pub look: Look,
+    /// What ticking it off does, or taking the tick away. Send it back with [`TouchProvided`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<Value>,
+    /// What moving it to another day does. Send it back with [`TouchProvided`] and the new day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_move: Option<Value>,
     pub busy: bool,
     pub status: EventStatus,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<Participant>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reminders: Vec<i32>,
+}
+
+/// Ticks off or moves something that another part of the hub put into a calendar. That part does it, so it is one and the
+/// same thing wherever people see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TouchProvided {
+    /// [`Occurrence::check`] or [`Occurrence::to_move`].
+    pub with: Value,
+    /// Where it was moved to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<When>,
+    /// Where whoever does it is.
+    pub time_zone: String,
 }
 
 /// How to draw something on the calendar.
@@ -432,6 +519,8 @@ pub enum Look {
     Mark,
     /// Photos, the best one first. `count` is how many there are in all.
     Photos { photos: Vec<Uuid>, count: u32 },
+    /// Something to do, with a box to tick, such as a chore. It is smaller than an event, so that it does not crowd them.
+    Task { done: bool },
     /// With its name and time, like everything people add. Also for what an app does not know yet.
     #[default]
     #[serde(other)]
@@ -457,6 +546,10 @@ pub struct ProviderAbout {
     pub icon: String,
     #[serde(default)]
     pub options: Vec<ProviderOption>,
+    /// Set if a calendar with it appears by itself, for the family or for one person. Nobody has to add it, and it stays
+    /// away once somebody deletes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<Audience>,
 }
 
 /// Something people can choose. Apps draw it by its kind, so that nobody has to write a form.

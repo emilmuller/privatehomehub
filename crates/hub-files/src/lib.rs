@@ -13,6 +13,7 @@ mod history;
 mod home_photos;
 mod homes;
 mod items;
+mod meanings;
 mod news;
 mod previews;
 mod routes;
@@ -22,6 +23,7 @@ mod talk;
 mod tree;
 mod upkeep;
 mod uploads;
+mod wall;
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 

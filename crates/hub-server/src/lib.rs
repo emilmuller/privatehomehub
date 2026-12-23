@@ -19,6 +19,7 @@ use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
+use hub_accounts::Accounts;
 use hub_agent::{Agents, AskError};
 use hub_apps::{Apps, Door};
 use hub_backup::Backups;
@@ -68,6 +69,7 @@ pub struct Hub {
     schedule: JoinHandle<()>,
     calendars: Calendars,
     calendar_work: JoinHandle<()>,
+    outside_calendar_work: JoinHandle<()>,
     weather_work: JoinHandle<()>,
     file_work: JoinHandle<()>,
     agents: Agents,
@@ -134,7 +136,9 @@ impl Hub {
             databases.vault.clone(),
             live.clone(),
         )?;
-        let calendar_providers = hub_calendar::Providers::new(vec![Arc::new(weather.clone())]);
+        let screens = Screens::new(databases.home.clone(), databases.private_homes.clone());
+        let calendar_providers =
+            hub_calendar::Providers::new(vec![Arc::new(screens.clone()), Arc::new(weather.clone())]);
         // Only one, because each writes all of it.
         let safe = secrets.safe()?;
         let agents = Agents::new(hub_agent::Setup {
@@ -178,8 +182,14 @@ impl Hub {
         )?;
 
         let internet = Internet::new(!config.allow_local_web)?;
-        let calendars =
-            Calendars::new(databases.home.clone(), databases.private_homes.clone(), internet, calendar_providers);
+        let calendars = Calendars::new(
+            databases.home.clone(),
+            databases.private_homes.clone(),
+            internet,
+            calendar_providers,
+            Accounts::new(safe.clone()),
+            live.clone(),
+        );
 
         let papers = Papers::new(
             databases.home.clone(),
@@ -198,11 +208,12 @@ impl Hub {
             gate: Gate::new(databases.vault.clone()),
             vault: databases.vault.clone(),
             home: databases.home.clone(),
+            private_homes: databases.private_homes.clone(),
             restore_points: databases.restore_points.clone(),
             files: files.clone(),
             backups: backups.clone(),
             calendars: calendars.clone(),
-            screens: Screens::new(databases.home.clone(), databases.private_homes.clone()),
+            screens: screens.clone(),
             agents: agents.clone(),
             messages: messages.clone(),
             papers: papers.clone(),
@@ -245,6 +256,7 @@ impl Hub {
                 databases.private_homes.clone(),
             )),
             calendar_work: tokio::spawn(calendars.clone().keep_up()),
+            outside_calendar_work: tokio::spawn(calendars.clone().keep_in_line()),
             weather_work: tokio::spawn(weather.keep_up()),
             calendars,
             file_work: tokio::spawn(files.work()),
@@ -274,6 +286,7 @@ impl Hub {
     pub async fn stop(self) -> anyhow::Result<()> {
         self.schedule.abort();
         self.calendar_work.abort();
+        self.outside_calendar_work.abort();
         self.weather_work.abort();
         self.file_work.abort();
         self.ai_work.abort();
