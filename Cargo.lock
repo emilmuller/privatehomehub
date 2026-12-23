@@ -5661,6 +5661,7 @@ dependencies = [
  "hub-messages-ui",
  "hub-screens-ui",
  "hub-ui",
+ "hub-weather-ui",
  "interprocess",
  "jiff 1.1.1",
  "serde",
@@ -6150,6 +6151,20 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "hub-weather-ui"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-dates",
+ "hub-ui",
+ "jiff 1.1.1",
+ "serde_json",
 ]
 
 [[package]]
