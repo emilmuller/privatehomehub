@@ -1,0 +1,71 @@
+{
+  "IN": {
+    "RJ": {
+      "public": {
+        "2027": {
+          "source": "Notification No. P.6(1)GAD/6/2026-5646, General Administration Department, Government of Rajasthan, 4 December 2026",
+          "days": [
+            ["01-15", "Guru Gobind Singh Jayanti"],
+            ["01-26", "Republic Day"],
+            ["02-13", "Devnarayan Jayanti"],
+            ["03-06", "Maha Shivratri"],
+            ["03-10", "Eid-ul-Fitr"],
+            ["03-22", "Holika Dahan"],
+            ["03-23", "Dhulandi (Holi)"],
+            ["03-26", "Good Friday"],
+            ["04-07", "Cheti Chand"],
+            ["04-11", "Mahatma Jyotiba Phule Jayanti"],
+            ["04-14", "Dr. B. R. Ambedkar Jayanti"],
+            ["04-15", "Ram Navami"],
+            ["04-19", "Mahavir Jayanti"],
+            ["05-08", "Parshuram Jayanti"],
+            ["05-17", "Eid-ul-Zuha"],
+            ["06-07", "Maharana Pratap Jayanti"],
+            ["06-16", "Muharram (Tazia)"],
+            ["08-09", "World Tribal Day"],
+            ["08-15", "Independence Day; Barawafat (Prophet's Birthday)"],
+            ["08-17", "Raksha Bandhan"],
+            ["08-25", "Shri Krishna Janmashtami"],
+            ["09-04", "Ganesh Chaturthi"],
+            ["09-10", "Ramdev Jayanti; Teja Dashami; Khejarli Shaheed Diwas"],
+            ["09-30", "Navratra Sthapana; Maharaja Agrasen Jayanti"],
+            ["10-02", "Mahatma Gandhi Jayanti"],
+            ["10-07", "Durgashtami"],
+            ["10-09", "Vijayadashami (Dussehra)"],
+            ["10-29", "Diwali"],
+            ["10-30", "Govardhan Puja"],
+            ["10-31", "Bhai Dooj"],
+            ["11-14", "Guru Nanak Jayanti"],
+            ["12-25", "Christmas Day"]
+          ]
+        }
+      },
+      "optional": {
+        "2027": {
+          "source": "Notification No. P.6(1)GAD/6/2026-5646, General Administration Department, Government of Rajasthan, 4 December 2026",
+          "days": [
+            ["01-01", "New Year's Day"],
+            ["01-02", "Parshwanath Jayanti"],
+            ["01-13", "Lohri"],
+            ["01-23", "Shab-e-Bara'at"],
+            ["02-19", "Vishwakarma Jayanti"],
+            ["02-20", "Swami Ramcharan Jayanti; Guru Ravidas Jayanti"],
+            ["02-23", "Gadge Maharaj Jayanti"],
+            ["03-02", "Maharshi Dayanand Saraswati Jayanti"],
+            ["03-05", "Jumu'atul-Wida"],
+            ["04-14", "Baisakhi"],
+            ["05-03", "Sain Jayanti"],
+            ["05-20", "Buddha Purnima"],
+            ["07-18", "Guru Purnima"],
+            ["08-24", "Thadri"],
+            ["09-05", "Samvatsari"],
+            ["09-14", "Anant Chaturdashi"],
+            ["10-08", "Mahanavami"],
+            ["10-18", "Karva Chauth"],
+            ["12-22", "Parshwanath Jayanti"]
+          ]
+        }
+      }
+    }
+  }
+}

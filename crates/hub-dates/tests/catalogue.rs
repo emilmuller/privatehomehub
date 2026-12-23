@@ -38,9 +38,9 @@ fn special_days_match_published_holidays() {
         for year in 2024..=2036 {
             let (from, to) = (date(year, 1, 1), date(year + 1, 1, 1));
             // Two holidays on one day are written with a semicolon, and several days of one feast repeat its name.
-            let published = holidays::between(country, None, from, to)
+            let published = holidays::between(country, None, None, from, to)
                 .into_iter()
-                .find(|holiday| holiday.english_name.split("; ").any(|part| part.replace(" (estimated)", "") == *name));
+                .find(|holiday| holiday.english_name.split("; ").any(|part| part == *name));
             let Some(published) = published else { continue };
             compared += 1;
             let ours: Vec<_> = rule_days(rule, from, to, &zone).iter().map(|found| found.day).collect();
@@ -59,7 +59,7 @@ fn special_days_match_published_holidays() {
 #[test]
 fn islamic_days_are_at_most_a_day_off() {
     for (id, name) in [("eid-al-fitr", "Eid al-Fitr"), ("eid-al-adha", "Eid al-Adha")] {
-        for holiday in holidays::between("TR", None, date(2024, 1, 1), date(2031, 1, 1)) {
+        for holiday in holidays::between("TR", None, None, date(2024, 1, 1), date(2031, 1, 1)) {
             if !holiday.english_name.starts_with(name) {
                 continue;
             }

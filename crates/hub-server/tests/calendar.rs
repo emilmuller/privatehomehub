@@ -233,13 +233,25 @@ async fn calendars_that_fill_themselves() {
     let place = serde_json::json!({ "address": "Copenhagen", "latitude": 55.7, "longitude": 12.6, "country": "DK" });
     emil.set_location(&serde_json::from_value(place).unwrap()).await.unwrap();
     assert_eq!(easter().await, 4);
-    let content = CalendarContent::Holidays { country: Some("DK".into()), region: None };
+    let content = CalendarContent::Holidays { country: Some("DK".into()), region: None, kind: None };
     let holidays = emil.add_calendar(&calendar("Holidays", Audience::Family, content)).await.unwrap().id;
     let shown = agenda(&emil, date(2027, 3, 1), date(2027, 4, 1), &[holidays]).await;
     assert_eq!(
         shown.iter().map(|o| o.when.start().date()).collect::<Vec<_>>(),
         [25, 26, 28, 29].map(|d| date(2027, 3, d))
     );
+    // Those of another country have names that people here can read, and say when they are not certain.
+    let content = |kind: Option<&str>| CalendarContent::Holidays {
+        country: Some("AE".into()),
+        region: None,
+        kind: kind.map(Into::into),
+    };
+    let emirates = emil.add_calendar(&calendar("Dubai", Audience::Family, content(None))).await.unwrap().id;
+    let shown = agenda(&emil, date(2031, 1, 1), date(2032, 1, 1), &[emirates]).await;
+    let eid = shown.iter().find(|o| o.title == "Eid al-Fitr").unwrap();
+    assert!(eid.location.contains("عيد الفطر · Can be a day off"), "{}", eid.location);
+    assert!(emil.add_calendar(&calendar("Flags", Audience::Family, content(Some("flag-days")))).await.is_err());
+
     let content = CalendarContent::SpecialDays { days: vec!["full-moon".into(), "easter-sunday".into()] };
     let sky = emil.add_calendar(&calendar("Sky", Audience::OnlyMe, content)).await.unwrap().id;
     let shown = agenda(&emil, date(2027, 3, 1), date(2027, 4, 1), &[sky]).await;
