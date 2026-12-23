@@ -1514,13 +1514,13 @@ async fn what_people_say_finds_its_topic() {
     let emil = owner(&hub).await;
     let model = model(&emil, 100_000, |seen| {
         let last = seen.last();
-        // The hub asks where something goes, with the newest topic first.
+        // The hub asks where something goes, and gives every topic a number.
         if let Some((topics, message)) = last.split_once("<message>") {
             return match message {
                 _ if message.contains("lost") => Say { error: Some((400, "no idea")), ..Say::default() },
                 _ if message.contains("eggs") => {
-                    let place = topics.split("<topic ").skip(1).position(|topic| topic.contains("milk")).unwrap();
-                    say(&(place + 1).to_string())
+                    let topic = topics.split("<topic number=\"").find(|topic| topic.contains("milk")).unwrap();
+                    say(topic.split('"').next().unwrap())
                 }
                 _ if message.contains("Nora") => {
                     assert!(topics.contains("waits for an answer to: Who comes?"), "{topics}");
