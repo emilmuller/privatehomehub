@@ -34,7 +34,7 @@ use std::{
     },
 };
 
-use hub_ai::{Model, Piece, Reply, Request};
+use hub_ai::{Message, Model, Piece, Reply, Request, ToolDefinition};
 use hub_browser::Browsers;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_live::Live;
@@ -96,6 +96,15 @@ impl Shared {
     }
 }
 
+/// Why [`Agents::ask`] has no answer.
+#[derive(Debug, thiserror::Error)]
+pub enum AskError {
+    #[error("the owner of the hub has not chosen an AI yet")]
+    NoModel,
+    #[error(transparent)]
+    Ai(#[from] hub_ai::Error),
+}
+
 /// The AI of the hub, for everybody. Cheap to clone.
 #[derive(Clone)]
 pub struct Agents(Arc<Inner>);
@@ -149,6 +158,16 @@ impl Agents {
                 tracing::error!("The AI cannot go on with the work for an account: {error:#}");
             }
         }
+    }
+
+    /// Asks the model of the hub once, for a part of the hub that needs something understood. The model sees nothing but
+    /// this request, and what comes back does nothing by itself. It counts towards the limit of the owner.
+    pub async fn ask(&self, system: &str, tools: &[ToolDefinition], messages: &[Message]) -> Result<Reply, AskError> {
+        let model = self.0.shared.settings.model(None).ok_or(AskError::NoModel)?;
+        // Searching the web would tell others what is in the request.
+        let model = Model { web_search: false, ..model };
+        let request = Request { system, tools, messages, conversation: None, max_output: None };
+        Ok(self.0.shared.reply(&model, &request, |_| {}).await?)
     }
 
     async fn account(&self, user: Uuid, person: Uuid) -> anyhow::Result<Arc<Account>> {

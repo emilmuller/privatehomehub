@@ -47,6 +47,7 @@ hub-screens-ui = { path = "crates/hub-screens-ui" }
 hub-server = { path = "crates/hub-server" }
 hub-client = { path = "crates/hub-client" }
 hub-ui = { path = "crates/hub-ui" }
+hub-papers = { path = "crates/hub-papers" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
 hub-files-ui = { path = "crates/hub-files-ui" }
@@ -78,6 +79,7 @@ gethostname = "1.1.0"
 # Brings the matching gpui with it. Never add gpui on its own: two copies do not mix.
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "x11"] }
 http = "1.4"
+hayro = "0.10.0"
 htmd = "0.8.1"
 raw-window-handle = "0.6.2"
 roxmltree = "0.21.3"
@@ -91,6 +93,7 @@ interprocess = { version = "2.4.11", features = ["tokio"] }
 tray-icon = "0.29.0"
 jiff = { version = "1.1.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
+mail-parser = "1.0.6"
 mdns-sd = "0.23.1"
 liblzma = { version = "0.4.9", features = ["static"] }
 nom-exif = "3.8.0"

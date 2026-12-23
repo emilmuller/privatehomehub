@@ -1,0 +1,56 @@
+use hub_protocol::{
+    Destination, File,
+    papers::{Accept, NewPaper, Paper},
+};
+use reqwest::Method;
+use uuid::Uuid;
+
+use crate::{Error, Session};
+
+impl Session {
+    /// What was handed in by whoever is signed in, newest first.
+    pub async fn papers(&self) -> Result<Vec<Paper>, Error> {
+        self.get("/papers").await
+    }
+
+    pub async fn paper(&self, id: Uuid) -> Result<Paper, Error> {
+        self.get(&format!("/papers/{id}")).await
+    }
+
+    /// Where to upload the originals to before [`hand_in`](Self::hand_in).
+    pub async fn papers_place(&self) -> Result<Destination, Error> {
+        self.post("/papers/place", &()).await
+    }
+
+    /// Has the hub read files that belong together, such as photos of the pages of one letter.
+    pub async fn hand_in(&self, files: &[File]) -> Result<Paper, Error> {
+        self.post("/papers", &NewPaper { files: files.iter().map(|file| file.id).collect() }).await
+    }
+
+    pub async fn read_paper_again(&self, id: Uuid) -> Result<Paper, Error> {
+        self.post(&format!("/papers/{id}/again"), &()).await
+    }
+
+    /// Lets everybody at home open the originals.
+    pub async fn share_paper(&self, id: Uuid) -> Result<Paper, Error> {
+        self.post(&format!("/papers/{id}/share"), &()).await
+    }
+
+    pub async fn accept_proposals(&self, paper: Uuid, accepted: &[Accept]) -> Result<Paper, Error> {
+        self.post(&format!("/papers/{paper}/accept"), &accepted).await
+    }
+
+    pub async fn dismiss_proposal(&self, paper: Uuid, proposal: Uuid) -> Result<Paper, Error> {
+        self.post(&format!("/papers/{paper}/{proposal}/dismiss"), &()).await
+    }
+
+    /// Removes what was added, or brings back what was dismissed.
+    pub async fn take_back_proposal(&self, paper: Uuid, proposal: Uuid) -> Result<Paper, Error> {
+        self.post(&format!("/papers/{paper}/{proposal}/take-back"), &()).await
+    }
+
+    /// Forgets a paper. What was added because of it stays.
+    pub async fn remove_paper(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/papers/{id}"), |request| request).await.map(drop)
+    }
+}
