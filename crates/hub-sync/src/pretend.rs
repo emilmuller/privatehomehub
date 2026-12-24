@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use crate::{
     disk::{Disk, Entry, Facts, Rel, Version, clear, join},
-    drive::{self, Left, Place},
+    drive::{self, Left, News, Place},
     engine::Remote,
     place::{Node, Print, Tag, is_litter},
 };
@@ -706,7 +706,7 @@ impl Remote for PretendHub {
 pub struct Pretend {
     pub disk: Arc<PretendDisk>,
     /// Where to say that somebody did something with the disk.
-    pub news: Arc<Mutex<Option<UnboundedSender<Option<String>>>>>,
+    pub news: Arc<Mutex<Option<UnboundedSender<News>>>>,
 }
 
 pub struct Shown(Arc<PretendDisk>);
@@ -714,7 +714,7 @@ pub struct Shown(Arc<PretendDisk>);
 impl drive::Show for Pretend {
     type Shown = Shown;
 
-    fn show(&self, _: &Place, _: &Session, news: UnboundedSender<Option<String>>) -> io::Result<Shown> {
+    fn show(&self, _: &Place, _: &Session, news: UnboundedSender<News>) -> io::Result<Shown> {
         *lock(&self.news) = Some(news);
         self.disk.make_all();
         Ok(Shown(self.disk.clone()))
@@ -730,7 +730,7 @@ impl drive::Show for Pretend {
             scope.spawn(|| {
                 while !is_done.load(Ordering::SeqCst) {
                     if let Some(news) = &*lock(&self.news) {
-                        let _ = news.send(None);
+                        let _ = news.send(News::Somewhere);
                     }
                     std::thread::park_timeout(Duration::from_secs(1));
                 }

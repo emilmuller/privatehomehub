@@ -28,7 +28,7 @@ use windows::Win32::{
 use super::{WindowsDisk, answers::Answers, lock, plain};
 use crate::{
     disk::clear,
-    drive::{Going, Left, Now, Place, Show, Shown},
+    drive::{Going, Left, News, Now, Place, Show, Shown},
     place::is_litter,
 };
 
@@ -106,7 +106,7 @@ fn forget_ghost(id: &SyncRootId) {
 impl Show for Explorer {
     type Shown = Mounted;
 
-    fn show(&self, place: &Place, session: &Session, news: UnboundedSender<Option<String>>) -> io::Result<Mounted> {
+    fn show(&self, place: &Place, session: &Session, news: UnboundedSender<News>) -> io::Result<Mounted> {
         let Place { person, path, name, icon, .. } = place;
         let id = id(*person)?;
         let old = id.info().ok();

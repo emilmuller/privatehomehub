@@ -224,13 +224,23 @@ impl Drive {
     }
 }
 
+/// What a system says about a folder that it shows.
+#[derive(Debug)]
+pub enum News {
+    /// Something happened in this folder in it.
+    In(String),
+    /// Something happened, and it can be anywhere.
+    Somewhere,
+    /// The system will not say any more what happens, so it has to be asked anew.
+    Silence,
+}
+
 /// How a system shows a folder whose files come from somewhere else.
 pub trait Show: Send + 'static {
     type Shown: Shown;
 
-    /// Everything that happens in the folder is told to `news` with the folder it happened in, or without one if it can
-    /// be anywhere.
-    fn show(&self, place: &Place, session: &Session, news: UnboundedSender<Option<String>>) -> io::Result<Self::Shown>;
+    /// Everything that happens in the folder is told to `news`.
+    fn show(&self, place: &Place, session: &Session, news: UnboundedSender<News>) -> io::Result<Self::Shown>;
 
     /// Takes the folder away, with everything in it that the hub has as well. Something else that is still in it stays
     /// there. If that is not possible without losing something, this fails, and the folder stays. Without `shown` it is
@@ -336,11 +346,18 @@ impl<S: Shown> Runner<'_, S> {
         self.is_away = is_away;
     }
 
-    fn heard(&mut self, folder: Option<String>) {
+    fn heard(&mut self, news: News) -> Result<(), Halt> {
+        let folder = match news {
+            News::In(folder) => Some(folder),
+            News::Somewhere => None,
+            // Without this, nobody would notice what people do from here on. So the folder is shown anew.
+            News::Silence => return Err(Halt::Disk(io::Error::other("the system does not say what happens in it"))),
+        };
         let now = Instant::now();
         let first = self.since.map_or(now, |(first, _)| first);
         self.since = Some((first, now));
         self.folders.insert(folder);
+        Ok(())
     }
 
     fn time_to_look(&self) -> Option<Instant> {
@@ -396,7 +413,7 @@ impl<S: Shown> Runner<'_, S> {
     async fn run(
         &mut self,
         session: &Session,
-        news: &mut UnboundedReceiver<Option<String>>,
+        news: &mut UnboundedReceiver<News>,
         orders: &mut UnboundedReceiver<Order>,
     ) -> Result<End, Halt> {
         let mut changes = pin!(session.changes_and_silences());
@@ -417,10 +434,10 @@ impl<S: Shown> Runner<'_, S> {
                     Some(Err(_)) => self.away(true),
                     None => return Ok(End::SignedOut),
                 },
-                Some(folder) = news.recv() => {
-                    self.heard(folder);
-                    while let Ok(folder) = news.try_recv() {
-                        self.heard(folder);
+                Some(first) = news.recv() => {
+                    self.heard(first)?;
+                    while let Ok(next) = news.try_recv() {
+                        self.heard(next)?;
                     }
                 }
                 true = self.engine.next_done() => {}

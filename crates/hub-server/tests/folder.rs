@@ -27,6 +27,7 @@ mod folder {
     use std::sync::{Arc, Mutex, atomic::Ordering};
 
     use hub_sync::{
+        drive::News,
         place::Print,
         pretend::{Pretend, PretendDisk},
     };
@@ -34,11 +35,11 @@ mod folder {
 
     use super::*;
 
-    type News = Arc<Mutex<Option<UnboundedSender<Option<String>>>>>;
+    type Listener = Arc<Mutex<Option<UnboundedSender<News>>>>;
 
     pub struct Folder {
         disk: Arc<PretendDisk>,
-        news: News,
+        news: Listener,
     }
 
     impl Folder {
@@ -47,7 +48,7 @@ mod folder {
                 let known = super::CONTENTS.iter().find(|known| blake3::hash(known).as_bytes() == &print.0)?;
                 Some(known.to_vec())
             };
-            (Self { disk: Arc::new(PretendDisk::new(source)), news: News::default() }, PathBuf::new())
+            (Self { disk: Arc::new(PretendDisk::new(source)), news: Listener::default() }, PathBuf::new())
         }
 
         pub fn start(&self, session: &Session, place: Place) -> Drive {
@@ -64,7 +65,7 @@ mod folder {
 
         fn heard<T>(&self, result: io::Result<T>) -> io::Result<T> {
             if let Some(news) = &*self.news.lock().unwrap() {
-                let _ = news.send(None);
+                let _ = news.send(News::Somewhere);
             }
             result
         }
@@ -87,6 +88,13 @@ mod folder {
 
         pub fn delete(&self, path: &str) -> io::Result<()> {
             self.heard(self.disk.delete(path))
+        }
+
+        /// The system does not say any more what happens.
+        pub fn go_silent(&self) {
+            if let Some(news) = self.news.lock().unwrap().take() {
+                let _ = news.send(News::Silence);
+            }
         }
 
         /// Every file takes as long to remove as in a folder with many thousands.
@@ -129,6 +137,9 @@ mod folder {
         pub fn put_away(&self, place: Place) -> impl Future<Output = Left> + use<> {
             Drive::put_away(place, &Handle::current())
         }
+
+        /// Windows only does it when it wants to.
+        pub fn go_silent(&self) {}
 
         /// A real disk takes the time it takes.
         pub fn slow_down(&self) {}
@@ -391,6 +402,15 @@ async fn leaving_and_coming_right_back() {
     one.folder.delete_all().unwrap();
     one.soon("it goes", |folder| !is_all_there(folder)).await;
     check(&one, "deleted with the app").await;
+
+    // What happens is still noticed after the system stopped to say so.
+    one.folder.go_silent();
+    one.folder.write("Only me/90.txt", CONTENTS[1]).unwrap();
+    let start = Instant::now();
+    while !on_hub(&emil).await.contains(&"90.txt".into()) {
+        assert!(start.elapsed() < SOON, "nobody noticed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!(one.leave().await.0, Left::Nothing);
 }
 
@@ -546,31 +566,31 @@ async fn like_any_other_folder_in_windows() {
     one.start();
     one.reads("Only me/other name.bin", &of("newer")).await;
 
-    // A camera may protect its photos, and they are sent, get another name and go like all the others.
-    let photo = root.join("photo.jpg");
+    // What is protected from being written to is sent, gets another name and goes like everything else.
+    let scan = root.join("scan.pdf");
     let protect = |path: &Path, is_protected| {
         let mut rights = fs::metadata(path).unwrap().permissions();
         rights.set_readonly(is_protected);
         fs::set_permissions(path, rights)
     };
-    let from = outside.path().join("photo.jpg");
-    fs::write(&from, b"smile").unwrap();
+    let from = outside.path().join("scan.pdf");
+    fs::write(&from, b"a scan").unwrap();
     protect(&from, true).unwrap();
-    fs::rename(&from, &photo).unwrap();
+    fs::rename(&from, &scan).unwrap();
     let start = Instant::now();
-    while !on_hub(&emil).await.contains(&"photo.jpg".into()) {
+    while !on_hub(&emil).await.contains(&"scan.pdf".into()) {
         assert!(start.elapsed() < SOON, "it is not sent");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     one.settled().await;
-    fs::rename(&photo, root.join("smile.jpg")).unwrap();
+    fs::rename(&scan, root.join("receipt.pdf")).unwrap();
     let start = Instant::now();
-    while !on_hub(&emil).await.contains(&"smile.jpg".into()) {
+    while !on_hub(&emil).await.contains(&"receipt.pdf".into()) {
         assert!(start.elapsed() < SOON, "its name is not sent");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     one.settled().await;
-    assert!(fs::metadata(root.join("smile.jpg")).unwrap().permissions().readonly());
+    assert!(fs::metadata(root.join("receipt.pdf")).unwrap().permissions().readonly());
 
     // Another icon, such as after an update of the app, changes nothing else.
     let before = (on_hub(&emil).await, one.folder.all());
