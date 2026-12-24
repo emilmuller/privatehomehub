@@ -342,7 +342,7 @@ impl Render for CallSettings {
             .child(clean)
             .child(self.part(Part::Speakers, &devices, false, cx))
             .child(screen);
-        let look = self.calls.as_ref().map_or_else(chosen::look, |calls| calls.read(cx).look.clone());
+        let look = self.calls.as_ref().map_or_else(|| chosen::look(cx), |calls| calls.read(cx).look.clone());
         let choose = Button::new("effects", "Choose")
             .disabled(self.calls.is_none())
             .on_click(|_, window, cx| open_effects(window, cx));

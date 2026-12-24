@@ -99,7 +99,7 @@ impl Calls {
     }
 
     fn new(client: Client, phone: Phone, ended: UnboundedReceiver<Ending>, cx: &mut Context<Self>) -> Self {
-        let look = chosen::look();
+        let look = chosen::look(cx);
         phone.caller.use_look(look.clone());
         let mut news = follow(cx, news(&phone.caller, ended));
         cx.spawn(async move |this, cx| {
@@ -230,7 +230,7 @@ impl Calls {
     /// Others see it with the next picture.
     fn change_look(&mut self, change: impl FnOnce(&mut Look), cx: &mut Context<Self>) {
         change(&mut self.look);
-        chosen::save_look(&self.look);
+        chosen::save_look(&self.look, cx);
         self.caller.use_look(self.look.clone());
         cx.notify();
     }
