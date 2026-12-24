@@ -1,6 +1,6 @@
 //! What the AI did to files on this computer: which lines are new and which are gone, and the way back.
 
-use std::{collections::HashSet, time::Instant};
+use std::{collections::HashSet, path::Path, time::Instant};
 
 use gpui_kit::component::diff::{Diff, DiffFile, DiffHunkSeparator, DiffState};
 use gpui_kit::prelude::*;
@@ -99,6 +99,15 @@ pub fn path(path: &str, cx: &App) -> Div {
                 .text_color(style.colors.text_tertiary)
                 .child(SharedString::from(folder.to_owned())),
         )
+}
+
+/// Something to look at, which people want to open, unlike the code of a program.
+fn is_result(path: &str) -> bool {
+    const RESULTS: [&str; 16] = [
+        "html", "htm", "pdf", "docx", "xlsx", "pptx", "odt", "ods", "png", "jpg", "jpeg", "gif", "webp", "svg", "mp3",
+        "mp4",
+    ];
+    path.rsplit_once('.').is_some_and(|(_, ending)| RESULTS.iter().any(|result| ending.eq_ignore_ascii_case(result)))
 }
 
 /// Everything that is different after the AI has done something, at the end of its answer.
@@ -257,8 +266,15 @@ impl Card {
             ChangeKind::Deleted => Some(("Deleted", c.critical)),
             ChangeKind::Changed => None,
         };
+        let group = SharedString::from(format!("file-{place}"));
+        let is_result = is_result(&file.path);
+        let open = self.open_button(place, is_result, cx).map(|button| {
+            let quiet = |this: Div| this.opacity(0.).group_hover(group.clone(), |this| this.opacity(1.));
+            div().flex_none().my(px(-2.)).when(!is_result, quiet).child(button)
+        });
         let line = div()
             .id(("file", place))
+            .group(group)
             .flex()
             .items_center()
             .gap(px(10.))
@@ -271,6 +287,7 @@ impl Card {
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(place, cx)))
             .child(FileIcon::of(&file.path))
             .child(path(&file.path, cx).flex_1())
+            .children(open)
             .children(kind.map(|(name, color)| div().flex_none().text_caption(&style).text_color(color).child(name)))
             .children(counts(file.added, file.removed, cx))
             .child(
@@ -290,6 +307,24 @@ impl Card {
             div().flex().flex_col().gap(px(6.)).px(px(8.)).pt(px(2.)).pb(px(8.)).children(lines).children(nothing)
         });
         div().flex().flex_col().child(line).child(smooth(("lines", place)).children(more)).into_any_element()
+    }
+
+    /// Opens it in the app that this computer has for it. A program is only shown where it is, so that no click runs it.
+    fn open_button(&self, place: usize, is_result: bool, cx: &App) -> Option<Button> {
+        let file = &self.changed.files[place];
+        let computer = self.computer.as_ref().filter(|computer| hands::is_here(computer, cx))?;
+        let there = Path::new(&computer.folder).join(&*file.path);
+        let is_program = hub_app::open::is_program(&file.path);
+        let (icon, name) = if is_program { (Icon::Folder, "Show in folder") } else { (Icon::Window, "Open") };
+        let button = match is_result {
+            true => Button::new(("open", place), name).kind(Kind::Subtle),
+            false => Button::icon_only(("open", place), icon, name),
+        };
+        let button = button.on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            if is_program { cx.reveal_path(&there) } else { cx.open_with_system(&there) }
+        });
+        (file.kind != ChangeKind::Deleted).then_some(button)
     }
 
     fn warning(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -371,12 +406,18 @@ impl Render for Card {
 
 #[cfg(test)]
 mod tests {
-    use super::measure;
+    use super::{is_result, measure};
 
     #[test]
     fn a_diff_is_measured_before_it_is_drawn() {
         assert_eq!(measure("@@ -1,2 +1,3 @@\n one\n+two\n three\n"), (3, 0));
         assert_eq!(measure("@@ -5 +5 @@\n-a\n+b\n@@ -9,2 +9 @@\n-c\n d\n\\ No newline at end of file\n"), (4, 2));
         assert_eq!(measure(""), (0, 0));
+    }
+
+    #[test]
+    fn code_is_not_a_result() {
+        assert!(is_result("site/Index.HTML") && is_result("invite.pdf"));
+        assert!(!is_result("src/main.rs") && !is_result("html"));
     }
 }
