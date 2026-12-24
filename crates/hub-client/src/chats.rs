@@ -25,17 +25,32 @@ impl HubPost {
     }
 }
 
+const LETTERS: &str = "letters";
+
+/// Whoever signs out and in again comes with a new device. Nobody can go on with the letters of the one before.
+fn remove_others(file: &Path) {
+    for other in file.parent().and_then(|folder| folder.read_dir().ok()).into_iter().flatten().flatten() {
+        let path = other.path();
+        if path != file && path.extension().is_some_and(|ending| ending == LETTERS) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 impl Session {
-    /// Opens the chats this device remembers. `folder` is where it keeps them, the same one every time.
+    /// Opens the chats this device remembers. `folder` is where it keeps those of this user, the same one every time.
     ///
     /// They only move while [`Session::keep_up`] runs.
     pub async fn chats(&self, folder: &Path) -> Result<Chats, Error> {
         let me = self.me().await?;
         let address = Address { home: self.hub().key(), account: me.user_id };
-        let file = folder.join(me.user_id.to_string()).join(format!("{}.letters", me.device_id));
+        let file = folder.join(format!("{}.{LETTERS}", me.device_id));
         let (session, key) = (self.clone(), self.account_key().clone());
-        let opened =
-            tokio::task::spawn_blocking(move || Messenger::open(HubPost(session), &file, address, me.device_id, &key));
+        let opened = tokio::task::spawn_blocking(move || {
+            let chats = Messenger::open(HubPost(session), &file, address, me.device_id, &key)?;
+            remove_others(&file);
+            Ok::<_, hub_messenger::Error>(chats)
+        });
         opened.await.map_err(|_| Error::Protocol)?.map_err(|error| {
             tracing::error!("The chats on this device cannot be opened: {error}");
             Error::Protocol

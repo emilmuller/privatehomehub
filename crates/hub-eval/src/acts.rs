@@ -48,7 +48,7 @@ async fn adds_a_child(world: &mut World) -> anyhow::Result<()> {
     let leo: Vec<_> = people.iter().filter(|one| one.person.name.starts_with("Leo")).collect();
     world.check_saw("he is there, once", leo.len() == 1, format!("{people:?}"));
     // As somebody who is looked after, which he only is if he came in the right way.
-    world.check("with somebody who looks after him", leo.iter().any(|leo| !leo.carers.is_empty()));
+    world.check("with someone who looks after him", leo.iter().any(|leo| !leo.carers.is_empty()));
     let known = world.home_tables().await?.remove("public.people").unwrap_or_default();
     world.check_saw("his birthday is known", format!("{known:?}").contains("2024-05-03"), format!("{known:?}"));
     world.check_plain(&answer, 300);
@@ -66,7 +66,7 @@ async fn follows_a_calendar(world: &mut World) -> anyhow::Result<()> {
     let follows = |content: &CalendarContent| matches!(content, CalendarContent::Followed { address } if address.contains("school.ics"));
     let school: Vec<_> = calendars.iter().filter(|calendar| follows(&calendar.details.content)).collect();
     world.check_saw("follows it, once", school.len() == 1, format!("{calendars:?}"));
-    world.check("everybody sees it", school.iter().any(|calendar| calendar.audience == Audience::Family));
+    world.check("everyone sees it", school.iter().any(|calendar| calendar.audience == Audience::Family));
     world.check_plain(&answer, 300);
     Ok(())
 }

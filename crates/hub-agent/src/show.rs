@@ -8,8 +8,8 @@ use crate::{
     hidden, tools,
 };
 
-const HELPER: &str = "The helper “";
-const IS_DONE: &str = "” is done.\n\n";
+const HELPER: &str = "Helper “";
+const IS_DONE: &str = "” finished.\n\n";
 
 const COMPUTER: &str = "News from the person's computer: ";
 

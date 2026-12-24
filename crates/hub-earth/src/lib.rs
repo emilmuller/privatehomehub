@@ -14,7 +14,8 @@ use jiff::Timestamp;
 use hub_gpu::{COLOUR, Gpu, LIGHT, Painter, Print, wgpu};
 use pictures::Pictures;
 
-pub use heaven::{STARS, Spot, sun_over};
+pub use heaven::{Spot, sun_over};
+pub use hub_astronomy::STARS;
 pub use hub_gpu::Picture;
 pub use shot::{Camera, Shot};
 
@@ -60,7 +61,7 @@ impl Earth {
             };
         }
         // Windows takes longer to get a shader ready than it takes to read the pictures, so all of it at once.
-        let specks = Some(heaven::STARS);
+        let specks = Some(STARS);
         let (ball, finish, stars, pictures) = thread::scope(|scope| {
             let ball = scope.spawn(|| gpu.painter(&shader!("earth.wgsl"), ["corner", "ball"], LIGHT, None));
             let finish = scope.spawn(|| gpu.painter(&shader!("finish.wgsl"), ["corner", "finish"], COLOUR, None));

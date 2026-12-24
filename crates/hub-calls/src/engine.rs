@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use hub_audio::{Pair, Plays};
 use hub_call::{
     budget::Showing,
     guests::{Guest, Hosting},
@@ -15,14 +16,14 @@ use hub_call::{
     talk::{Event, Picture, Talk},
 };
 use hub_sockets::{Punctual, Sockets};
-use hub_sound::{Frame, SILENCE};
+use hub_sound::{Frame, SILENCE, Stereo, Wanted};
 use hub_video::Coding;
 use uuid::Uuid;
 
 use crate::{
     CallView, Chats, Devices, Entered, Entering, Person, Present, Quality, Setup, ToGuest, Trouble, Views,
     pictures::{self, Opening, Sending, Source},
-    sound::{Opened, Playing, Saying},
+    sound::{Along, Looking, Opened, Playing, Saying},
     tones::{KNOCK_LASTS, Tone},
 };
 
@@ -79,7 +80,11 @@ pub enum Input {
         data: Box<[u8]>,
     },
     Opened(Opened),
+    /// The microphone and the speakers that should be in use.
+    Connected(Pair),
     Said(Uuid, Box<Frame>),
+    /// What this computer plays, for the others.
+    Plays(Uuid, Box<Stereo>),
     Shown(Uuid, Kind, Picture),
     /// How many bits a second a camera or screen would use if it could.
     Wants(Uuid, Kind, u32),
@@ -128,6 +133,8 @@ struct Going {
     theirs: Vec<Coding>,
     camera: Option<Sending>,
     screen: Option<Sending>,
+    /// What the computer plays while the screen is shared.
+    along: Option<Along>,
     wants_camera: bool,
     wants_screen: Option<String>,
     showing: Showing,
@@ -159,6 +166,14 @@ struct Group {
 }
 
 impl Going {
+    /// Whether the others hear only voices or everything.
+    fn want(&mut self, wanted: Wanted) {
+        self.saying.want(wanted);
+        if let Err(error) = self.talk.want(wanted) {
+            tracing::warn!("Sound goes on as it was: {error}");
+        }
+    }
+
     fn giving(&self) -> Giving {
         Giving { voice: self.speaks, camera: self.camera.is_some(), screen: self.screen.is_some() }
     }
@@ -200,6 +215,7 @@ pub struct Engine {
     next_tell: Instant,
     /// Asks the system to wake this thread in time, while there is a call.
     punctual: Option<Punctual>,
+    looking: Option<Looking>,
 }
 
 impl Engine {
@@ -219,6 +235,7 @@ impl Engine {
             no_speakers: false,
             next_tell,
             punctual: None,
+            looking: None,
         }
     }
 
@@ -300,6 +317,7 @@ impl Engine {
                     self.show(now);
                 }
             }
+            Input::Connected(pair) => self.follow_devices(&pair),
             Input::Close => {}
             input => {
                 if let Some(going) = &mut self.going
@@ -339,10 +357,13 @@ impl Engine {
             }
         };
         // The line looks for room as soon as it is there, while the camera still gets ready.
-        let showing = Showing { camera: if video { EXPECTED } else { 0 }, screen: 0 };
+        let showing = Showing { camera: if video { EXPECTED } else { 0 }, ..Showing::default() };
         talk.show(showing);
         let joining = Joining { part, terms: talk.terms(), opens: pictures::opens() };
-        let mut saying = Saying::new(now, call, self.setup.pretend);
+        if let Err(error) = talk.want(self.setup.devices.wanted()) {
+            tracing::warn!("Only voices will be heard well: {error}");
+        }
+        let mut saying = Saying::new(now, call, self.setup.devices.wanted(), self.setup.pretend);
         saying.open(&self.setup.devices, &self.inputs);
         let going = Going {
             token: call,
@@ -360,6 +381,7 @@ impl Engine {
             theirs: Vec::new(),
             camera: None,
             screen: None,
+            along: None,
             wants_camera: video,
             wants_screen: None,
             showing,
@@ -728,8 +750,10 @@ impl Engine {
         let now = &self.setup.devices;
         if before.speakers != now.speakers {
             self.playing.close();
+            self.no_speakers = false;
         }
         if let Some(going) = &mut self.going {
+            going.want(now.wanted());
             if (&before.microphone, &before.speakers) != (&now.microphone, &now.speakers) {
                 going.saying.open(now, &self.inputs);
             }
@@ -738,6 +762,26 @@ impl Engine {
             }
         }
         self.start_pictures();
+        self.look_at_devices();
+    }
+
+    fn look_at_devices(&mut self) {
+        let looks = self.going.is_some() && !self.setup.pretend;
+        self.looking = looks.then(|| Looking::start(&self.setup.devices, &self.inputs));
+    }
+
+    /// Moves the sound to where it should be, if it is somewhere else.
+    fn follow_devices(&mut self, pair: &Pair) {
+        let Some(going) = &mut self.going else { return };
+        if self.playing.is_elsewhere(pair.speakers.as_ref()) {
+            tracing::info!("The call moves to other speakers");
+            self.playing.close();
+            self.no_speakers = false;
+        }
+        if going.saying.is_elsewhere(pair) {
+            tracing::info!("The call moves to another microphone");
+            going.saying.open(&self.setup.devices, &self.inputs);
+        }
     }
 
     /// Turns on what the person wants the other side to see.
@@ -756,6 +800,13 @@ impl Engine {
         {
             going.note(&[Trouble::NoScreen], None);
             going.screen = Some(start(Kind::Screen, source(Source::Screen(screen))));
+        }
+        let plays = going.screen.is_some() && !self.setup.devices.mute_screen;
+        if plays != going.showing.sound {
+            going.showing.sound = plays;
+            going.talk.show(going.showing);
+            going.note(&[Trouble::NoScreenSound], None);
+            going.along = plays.then(|| Along::start(call, Plays::AllOthers, self.setup.pretend, &self.inputs));
         }
         for sending in going.camera.iter().chain(&going.screen) {
             sending.show_to(&going.theirs);
@@ -783,6 +834,7 @@ impl Engine {
         let is_active = self.going.is_some();
         if is_active != self.punctual.is_some() {
             self.punctual = is_active.then(Punctual::new);
+            self.look_at_devices();
         }
         if now >= self.next_tell && !self.rings.calls().is_empty() {
             self.next_tell = now + TELL;
@@ -821,7 +873,7 @@ impl Engine {
             }
         }
         if going.connected {
-            self.playing.play(now, || going.talk.hear());
+            self.playing.play(now, &mut going.talk);
             let speaking = going.talk.others().filter(|(seat, _)| going.talk.speaks(*seat)).map(|(seat, _)| seat);
             let speaking: Vec<u16> = speaking.collect();
             if speaking != going.speaking {
@@ -874,7 +926,11 @@ impl Engine {
                 }
                 Event::Seats => (seats, changed) = (true, true),
                 Event::Picture(seat, kind, picture) => {
-                    let waits = Duration::from_millis(going.talk.hearing(seat).waits.into());
+                    let hearing = match kind {
+                        Kind::Screen => going.talk.hearing_along(seat),
+                        _ => going.talk.hearing(seat),
+                    };
+                    let waits = Duration::from_millis(hearing.waits.into());
                     if let Some(opening) = going.openings.get(&seat) {
                         opening.open(kind, picture, waits.saturating_sub(TOGETHER).min(PATIENCE / 100));
                     }
@@ -1000,6 +1056,7 @@ fn take_part(going: &mut Going, now: Instant, input: Input) -> hub_call::Result<
             going.saying.heard(now);
             going.talk.say(now, if going.speaks { &sound } else { &SILENCE })?;
         }
+        Input::Plays(call, sound) if call == going.token => going.talk.play_along(now, &sound)?,
         Input::Shown(call, kind, picture) if call == going.token => going.talk.picture(now, kind, &picture)?,
         Input::Wants(call, kind, bits) if call == going.token => {
             match kind {
@@ -1012,6 +1069,8 @@ fn take_part(going: &mut Going, now: Instant, input: Input) -> hub_call::Result<
         Input::NoPictures(call, kind, trouble) if call == going.token => {
             match kind {
                 Kind::Screen => (going.screen, going.wants_screen, going.showing.screen) = (None, None, 0),
+                // The screen itself goes on.
+                Kind::ScreenSound => {}
                 _ => (going.camera, going.wants_camera, going.showing.camera) = (None, false, 0),
             }
             going.talk.show(going.showing);

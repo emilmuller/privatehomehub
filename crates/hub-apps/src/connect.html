@@ -54,16 +54,16 @@
 </style>
 <main>
   <h1>Connect {{name}} to {{hub}}</h1>
-  <p class="quiet">{{website}} is asking.</p>
+  <p class="quiet">{{website}} wants to connect to your hub.</p>
   <output aria-label="{{code}}"></output>
   <ol>
     <li><p>Open <b>Private Home Hub</b>.</p></li>
-    <li><p>Go to <b>Settings</b>, then <b>Connected apps</b>, and type this code.</p></li>
-    <li><p>Choose what {{name}} may do.</p></li>
+    <li><p>Go to <b>Settings</b>, then <b>Connected apps</b>, and enter this code.</p></li>
+    <li><p>Choose what {{name}} can access.</p></li>
   </ol>
-  <footer class="quiet"><i></i><span role="status">Waiting for you. This page continues by itself.</span></footer>
+  <footer class="quiet"><i></i><span role="status">Waiting for approval…</span></footer>
 </main>
-<noscript><p>Your code is {{code}}. This page needs JavaScript to continue by itself.</p></noscript>
+<noscript><p>Your code is {{code}}. Turn on JavaScript to continue automatically.</p></noscript>
 <script nonce="{{nonce}}">
   const code = document.querySelector('output');
   for (const letter of code.getAttribute('aria-label')) {
@@ -76,7 +76,7 @@
   async function look() {
     try {
       const reply = await fetch('/oauth/waiting/{{page}}');
-      if (reply.status === 410) return stop('This code has run out. Start again in the app you came from.');
+      if (reply.status === 410) return stop('This code has expired. Start again in the app you came from.');
       const { goes_on } = await reply.json();
       if (goes_on) {
         stop('Done. You can close this page.');

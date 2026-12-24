@@ -61,7 +61,7 @@ impl From<MessagesError> for ApiError {
         match error {
             MessagesError::NotFound => Self::not_found(),
             MessagesError::Conflict => Self::new(ProblemCode::Conflict, "The chat has changed in the meantime"),
-            MessagesError::Away => Self::new(ProblemCode::Away, "The hub of the other home does not answer"),
+            MessagesError::Away => Self::new(ProblemCode::Away, "The hub of the other home isn't responding"),
             MessagesError::BadRequest(why) => Self::bad_request(why),
             other => Self::internal(other),
         }

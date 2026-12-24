@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::{
     Location,
     accounts::{Account, Service},
+    sky::SkyScene,
 };
 
 /// Who can see a calendar and everything in it.
@@ -490,6 +491,12 @@ pub struct Occurrence {
     pub moment: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub location: String,
+    /// More about something that nobody can open. Events have their notes in [`Event`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+    /// Where to look, for something in the sky.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky: Option<Box<SkyScene>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     /// One emoji, instead of the icon of the calendar.

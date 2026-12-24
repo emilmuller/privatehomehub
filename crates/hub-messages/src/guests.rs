@@ -129,7 +129,7 @@ impl Messages {
             GuestWish::Revoke(link) => self.revoke_link(chat, link).await?,
             GuestWish::Decide { guest, decision } => self.0.guests.decide(chat, guest, decision),
             GuestWish::Tell { room, .. } if room.0.len() > LARGEST_ROOM => {
-                return Err(MessagesError::bad("That is too large"));
+                return Err(MessagesError::bad("This is too large"));
             }
             GuestWish::Tell { guest, room } => self.0.guests.tell(chat, guest, room),
         };
@@ -139,7 +139,7 @@ impl Messages {
     async fn keep_link(&self, chat: Uuid, link: &NewGuestLink) -> Result<()> {
         let NewGuestLink { id, key, card, relay, until } = link;
         if key.0.len() != 32 || card.0.len() > LARGEST_CARD || !self.0.guests.uses(relay) {
-            return Err(MessagesError::bad("That is not a meeting link"));
+            return Err(MessagesError::bad("This isn't a meeting link"));
         }
         let others: i64 = sqlx::query_scalar(
             "select count(*) from guest_links where chat = $1 and id <> $2 and coalesce(until > now(), true)",

@@ -150,7 +150,7 @@ fn checked(text: &str) -> Result<&str> {
     if (1..=LONGEST_COMMENT).contains(&text.chars().count()) {
         return Ok(text);
     }
-    Err(TalkError::BadRequest(format!("A comment has between 1 and {LONGEST_COMMENT} characters")))
+    Err(TalkError::BadRequest(format!("A comment can have up to {LONGEST_COMMENT} characters")))
 }
 
 /// Other homes that see something now.

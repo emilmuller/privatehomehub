@@ -71,7 +71,7 @@ impl Phone {
             matches!(call.stage, Stage::Talking { .. })
                 && call.others.iter().filter(|other| other.seat.is_some() && other.speaks).count() == others
         };
-        self.sees("that everybody speaks", hears).await.remove(0)
+        self.sees("that everyone speaks", hears).await.remove(0)
     }
 }
 
@@ -83,7 +83,7 @@ async fn all_in(people: &[&Person], chat: Uuid) {
         if keys[0].is_some() && keys.iter().all(|key| *key == keys[0]) {
             return;
         }
-        assert!(start.elapsed() < Duration::from_secs(20), "not everybody came in");
+        assert!(start.elapsed() < Duration::from_secs(20), "not everyone came in");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
@@ -112,7 +112,7 @@ async fn who_know_each_other(sessions: [&Session; 3], folder: &Path) -> (Person,
     let [emil, anna, kari] = sessions.map(|session| Person::open(session, folder));
     let (emil, anna, kari) = tokio::join!(emil, anna, kari);
     for (one, two) in [(&emil, &kari), (&kari, &emil), (&emil, &anna)] {
-        one.sees("somebody to write to", |view| {
+        one.sees("someone to write to", |view| {
             view.contacts.iter().find(|it| it.address == two.address && it.identity.is_some()).map(drop)
         })
         .await;

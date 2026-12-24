@@ -14,16 +14,19 @@ use cpal::{
     BufferSize, SampleFormat, Stream, StreamConfig,
     traits::{DeviceTrait, StreamTrait},
 };
-use hub_sound::{FRAME, Frame, RATE};
+use hub_sound::{FRAME, Frame, RATE, Stereo};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::{Result, device};
+
+/// What goes to the left and to the right.
+type Both = [f32; 2];
 
 /// The most that can wait in one player. Whoever has more to say, such as an assistant, keeps it until there is room.
 const MOST: usize = RATE / 2;
 
 struct Voice {
-    sound: Consumer<f32>,
+    sound: Consumer<Both>,
     shared: Arc<Shared>,
     /// How loud it is at this moment, on its way to how loud it should be.
     loudness: f32,
@@ -39,13 +42,17 @@ struct Shared {
 
 /// One thing that plays, such as a person in a call. Falls silent when it is dropped.
 pub struct Player {
-    sound: Producer<f32>,
+    sound: Producer<Both>,
     shared: Arc<Shared>,
 }
 
 impl Player {
     /// Adds sound behind what is waiting already. Returns false if there is no room for it.
     pub fn play(&mut self, sound: &Frame) -> bool {
+        self.play_stereo(&sound.map(|x| [x, x]))
+    }
+
+    pub fn play_stereo(&mut self, sound: &Stereo) -> bool {
         self.sound.push_entire_slice(sound).is_ok()
     }
 
@@ -85,12 +92,15 @@ pub struct Speakers {
     voices: mpsc::Sender<Voice>,
     broken: Arc<AtomicBool>,
     waker: Arc<Mutex<Option<Thread>>>,
+    /// Which ones they are.
+    pub id: Option<String>,
 }
 
 impl Speakers {
     /// Opens the speakers with this id, or those the person uses for everything else.
     pub fn open(id: Option<&str>) -> Result<Self> {
         let speakers = device(id, false)?;
+        let id = speakers.id().ok().map(|id| id.to_string());
         let channels = speakers.default_output_config()?.channels();
         let config = StreamConfig { channels, sample_rate: RATE as u32, buffer_size: BufferSize::Default };
         let (voices, new) = mpsc::channel::<Voice>();
@@ -114,7 +124,7 @@ impl Speakers {
         debug_assert_eq!(SampleFormat::F32.sample_size(), size_of::<f32>());
         let stream = speakers.build_output_stream(config, play, failed, None)?;
         stream.play()?;
-        Ok(Self { _stream: stream, voices, broken, waker })
+        Ok(Self { _stream: stream, voices, broken, waker, id })
     }
 
     pub fn player(&self) -> Player {
@@ -155,7 +165,16 @@ impl Mixer {
             for all in out.chunks_exact_mut(channels) {
                 let Ok(sound) = voice.sound.pop() else { break };
                 voice.loudness += (wanted - voice.loudness).clamp(-step, step);
-                all.iter_mut().for_each(|x| *x += sound * voice.loudness);
+                let [left, right] = sound.map(|x| x * voice.loudness);
+                for (n, x) in all.iter_mut().enumerate() {
+                    *x += match n {
+                        // In the middle, or for everything there is.
+                        _ if channels == 1 => f32::midpoint(left, right),
+                        2 | 3 if channels > 4 => f32::midpoint(left, right),
+                        _ if n % 2 == 0 => left,
+                        _ => right,
+                    };
+                }
                 played += 1;
             }
             if !is_stopped {
@@ -208,6 +227,18 @@ mod tests {
         (0..2).for_each(|_| mixer.mix(&mut out, 2));
         mixer.mix(&mut out, 2);
         assert!(out.iter().all(|x| (x - 0.1).abs() < 1e-6) && mixer.voices.len() == 1);
+    }
+
+    #[test]
+    fn a_film_stays_on_its_sides() {
+        for (channels, expected) in [(1, &[0.2][..]), (2, &[0.3, 0.1]), (6, &[0.3, 0.1, 0.2, 0.2, 0.3, 0.1])] {
+            let (mut mixer, player) = mixer();
+            let mut film = player();
+            assert!(film.play_stereo(&[[0.3, 0.1]; FRAME]));
+            let mut out = vec![0.; channels * FRAME];
+            mixer.mix(&mut out, channels);
+            assert!(out.chunks(channels).all(|all| all.iter().zip(expected).all(|(x, y)| (x - y).abs() < 1e-6)));
+        }
     }
 
     #[test]

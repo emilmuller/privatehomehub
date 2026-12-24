@@ -23,6 +23,7 @@ use hub_protocol::{
         AccountCalendars, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, ConnectCalendars,
         FoundCalendar, Occurrence, OutsideCalendar,
     },
+    colors,
 };
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use serde::{Deserialize, Serialize};
@@ -38,12 +39,6 @@ use caldav::{Client, Found, Trouble};
 
 /// The part of the hub this is, for [`Account::used_for`].
 const PART: &str = "calendar";
-
-/// Colors for calendars whose service has none.
-const COLORS: [&str; 12] = [
-    "#3F7AE0", "#00A3BF", "#12A383", "#4CAF50", "#A0B52B", "#E8B021", "#F0803C", "#E5534B", "#E0559A", "#A45BD6",
-    "#6D66E3", "#7A8794",
-];
 
 /// Which calendars here belong to an account, by their ids.
 type Uses = BTreeMap<Uuid, Use>;
@@ -69,7 +64,7 @@ impl Calendars {
             return Ok(FoundCalendar::Account { service, username: text.into() });
         }
         if !is_link(text) {
-            return invalid("Paste a link to a calendar, or type the email address of an account that has one");
+            return invalid("Paste a link to a calendar, or enter the email address of an account that has one");
         }
         let address = follow::tidy(text);
         let Some(found) = self.look(&address, &Default::default()).await? else {
@@ -89,7 +84,7 @@ impl Calendars {
     pub fn register(&self, service: &str, registration: Option<&Registration>) -> Result<()> {
         let is_empty = |text: &str| text.trim().is_empty() || text.contains(char::is_whitespace);
         if registration.is_some_and(|new| is_empty(&new.id) || new.secret.as_deref().is_some_and(is_empty)) {
-            return invalid("These are not the codes from the service. They have no spaces in them");
+            return invalid("These aren't valid. A client ID and secret have no spaces");
         }
         Ok(self.accounts.register(service, registration)?)
     }
@@ -109,19 +104,19 @@ impl Calendars {
     pub async fn add_account(&self, viewer: Viewer, new: NewAccount) -> Result<AccountCalendars> {
         let username = new.username.trim();
         if username.is_empty() || new.password.is_empty() {
-            return invalid("It needs a name and a password");
+            return invalid("Enter a username and a password");
         }
         match self.accounts.service(&new.service, Part::Calendars).map(|service| service.sign_in) {
             Some(SignIn::Password { .. }) => {}
-            Some(_) => return invalid("This service does not let the hub in with a password"),
-            None => return invalid("The hub does not know this service"),
+            Some(_) => return invalid("This provider doesn't allow signing in with a password"),
+            None => return invalid("The hub doesn't support this provider"),
         }
         // Apple shows its passwords in groups, and people copy the spaces around them.
         let password = new.password.trim();
         let account = Account::new(viewer.user, &new.service, username, password);
         let places = hub_accounts::places_for_calendars(&new.service, new.address.as_deref(), username);
         if places.is_empty() {
-            return invalid("Where is it? Enter the address of its calendars, which its help pages call CalDAV");
+            return invalid("Enter the CalDAV address of the calendar. You can find it on the provider's help pages");
         }
         self.keep_account(viewer, account, places).await
     }
@@ -196,15 +191,18 @@ impl Calendars {
             Err(trouble) => (vec![], Some(trouble.to_string())),
         };
         // One without a color gets one that this person sees nowhere else yet.
-        let mut taken: Vec<String> = there.iter().map(|calendar| calendar.details.color.to_uppercase()).collect();
+        let mut taken: Vec<String> = there.iter().map(|calendar| calendar.details.color.clone()).collect();
         taken.extend(found.iter().filter_map(|found| found.color.clone()));
-        let mut free =
-            COLORS.iter().filter(|color| !taken.iter().any(|taken| taken == *color)).chain(COLORS.iter().cycle());
+        let mut free = || {
+            let color = colors::free(taken.iter().map(String::as_str)).to_owned();
+            taken.push(color.clone());
+            color
+        };
         let calendars = found.into_iter().map(|found| OutsideCalendar {
             calendar: here(&found.address),
             address: found.address,
             name: found.name,
-            color: found.color.or_else(|| free.next().map(|color| (*color).to_owned())).unwrap_or_default(),
+            color: found.color.unwrap_or_else(&mut free),
             can_write: found.can_write,
         });
         Ok(AccountCalendars {
@@ -302,7 +300,9 @@ impl Calendars {
                 .map(|account| account.id)
                 .next();
             if owner.is_none() {
-                return invalid(format!("Only whoever connected this calendar of {service} can decide who sees it"));
+                return invalid(format!(
+                    "Only the person who connected this calendar from {service} can choose who sees it"
+                ));
             }
         }
         let rows = from.events_of(id).await?;

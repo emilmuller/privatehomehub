@@ -125,7 +125,7 @@ impl Account {
 pub const FOR_THE_HOME: For = For { whose: Audience::Home, private: false };
 
 fn home_shelf(wiki: Wiki) -> Shelf {
-    Shelf { wiki, sight: Sight::All, is_private: false, is_of_the_home: true, whose: "for everybody at home" }
+    Shelf { wiki, sight: Sight::All, is_private: false, is_of_the_home: true, whose: "for everyone at home" }
 }
 
 impl Shelf {

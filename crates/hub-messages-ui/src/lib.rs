@@ -13,6 +13,7 @@
 mod chats;
 mod composer;
 mod conversation;
+mod deeds;
 mod details;
 mod faces;
 mod glance;
@@ -25,6 +26,7 @@ mod pictures;
 mod places;
 pub mod rows;
 mod sent;
+mod share_where;
 mod start;
 mod whereabouts;
 
@@ -41,6 +43,7 @@ use hub_ui::Icon;
 pub const MESSAGES: Section =
     Section::new("messages", "Messages", Icon::Named("messages"), |window, cx| page::Messages::of(window, cx).into())
         .size(980., 720.)
+        .comes_back()
         .things(page::thing)
         .finds(page::find_everywhere)
         .creates("New chat", |window, cx| {

@@ -1,8 +1,13 @@
+use std::rc::Rc;
+
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FontWeight, SharedString, Window, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, Context, FontWeight, SharedString, Window, div, px, transparent_black};
 use hub_client::protocol::calendar::{Audience, Calendar, CalendarContent};
-use hub_ui::{ActiveStyle, Button, Edge, Icon, Picture, StyledText, region, side, side_title};
+use hub_ui::{
+    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, StyledText, open_menu, region, side, side_item,
+    side_title,
+};
 use jiff::{ToSpan, civil::Date};
 
 use crate::{
@@ -53,13 +58,13 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
                 .into_any_element(),
         );
     }
-    let add = Button::icon_only("add-calendar", Icon::Add, "Add calendar")
+    let add = side_item("add-calendar", Icon::Add, "Add calendar", None, false, cx)
         .on_click(cx.listener(|this, _, window, cx| CalendarEditor::open(None, this.known(), window, cx)));
     let content = div()
         .size_full()
         .flex()
         .flex_col()
-        .child(side_title("Calendar", add, window, cx))
+        .child(side_title("Calendar", div(), window, cx))
         .child(div().flex_none().px(px(10.)).pb(px(10.)).child(page.quick.clone()))
         .child(
             div()
@@ -74,7 +79,8 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
                 .flex_col()
                 .gap(px(16.))
                 .child(small_month(page, cx))
-                .children(groups),
+                .children(groups)
+                .child(add),
         );
     side(NAME, Edge::Left, WIDTH, content, cx).into_any_element()
 }
@@ -163,7 +169,6 @@ fn small_day(page: &CalendarPage, day: Date, inside: bool, cx: &mut Context<Cale
                 .border_color(if picked && !is_today { c.accent } else { transparent_black() })
                 .when(is_today, |this| this.bg(c.accent).font_weight(FontWeight::SEMIBOLD))
                 .when(!is_today, |this| this.hover(|this| this.bg(c.subtle_hover)))
-                .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.go(day, cx)))
                 .child(day.day().to_string()),
         )
@@ -189,7 +194,23 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
         .border_color(tint.solid)
         .bg(if on { tint.solid } else { transparent_black() })
         .when(on, |this| this.child(Icon::Check.size(px(12.)).text_color(tint.on_solid)));
-    let edited = calendar.clone();
+    let (this, edited) = (cx.weak_entity(), calendar.clone());
+    let deeds = Rc::new(move |index: usize, window: &mut Window, cx: &mut App| {
+        let _ = this.update(cx, |this, cx| match index {
+            0 => {
+                this.only = if this.only == Some(id) { None } else { Some(id) };
+                this.keep(cx);
+                cx.notify();
+            }
+            _ => CalendarEditor::open(Some(edited.clone()), this.known(), window, cx),
+        });
+    });
+    let is_only = page.only == Some(id);
+    let options = move || {
+        let only = if is_only { "Show all calendars" } else { "Show only this calendar" };
+        vec![Picked::from(only).icon(Icon::Eye), Picked::from("Edit calendar").icon(Icon::Edit)]
+    };
+    let from_button = deeds.clone();
     div()
         .id(SharedString::from(format!("row-{id}")))
         .group(group.clone())
@@ -210,6 +231,10 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
             this.keep(cx);
             cx.notify();
         }))
+        .right_click_menu(move |_, _| {
+            let deeds = deeds.clone();
+            (options(), move |index, window: &mut Window, cx: &mut App| deeds(index, window, cx))
+        })
         .child(mark)
         .child(
             div()
@@ -235,11 +260,13 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
                 .map(|icon| Picture::new(icon).size(px(16.)).when(!on, |this| this.opacity(0.45))),
         )
         .child(div().invisible().group_hover(group, |this| this.visible()).child(
-            Button::icon_only(SharedString::from(format!("edit-{id}")), Icon::More, "Edit calendar").on_click(
-                cx.listener(move |this, _, window, cx| {
+            Button::icon_only(SharedString::from(format!("edit-{id}")), Icon::More, "More").on_click(
+                move |event, window, cx| {
                     cx.stop_propagation();
-                    CalendarEditor::open(Some(edited.clone()), this.known(), window, cx);
-                }),
+                    let deeds = from_button.clone();
+                    let run = move |index, window: &mut Window, cx: &mut App| deeds(index, window, cx);
+                    open_menu(event.position(), options(), run, window, cx);
+                },
             ),
         ))
         .into_any_element()

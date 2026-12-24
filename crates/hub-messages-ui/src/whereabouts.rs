@@ -4,20 +4,21 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString, Subscription, Task, Window, div, px};
-use hub_app::{Hit, HomeLocation, go_to, go_to_and, keep_in, words};
+use hub_app::{Hit, HomeLocation, go_to_and, keep_in, words};
 use hub_client::messenger::{Address, Message, Position, Sharing};
 use hub_map_ui::{Looks, MapEvent, MapView, Marker, Pieces, SURE, Spot};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, Toolbar, glass, page_width, screen, smooth};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, Toolbar, glass, page_width, screen, side_heading, smooth};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
-    MAP, MESSAGES,
+    MAP,
     chats::Chats,
     how_long::end,
     page::show_chat,
     places::{Places, Steady},
     rows::first_name,
+    share_where::ShareWhere,
 };
 
 /// Somebody who has not been heard of for so long may be somewhere else by now.
@@ -182,6 +183,7 @@ pub struct Whereabouts {
     chats: Entity<Chats>,
     map: Entity<MapView>,
     people: Vec<Somebody>,
+    share: Entity<ShareWhere>,
     _changes: [Subscription; 5],
 }
 
@@ -207,7 +209,7 @@ impl Whereabouts {
                 }
             }),
         ];
-        let mut this = Self { chats, map, people: Vec::new(), _changes: changes };
+        let mut this = Self { chats, map, people: Vec::new(), share: cx.new(ShareWhere::new), _changes: changes };
         this.arrange(cx);
         this
     }
@@ -256,7 +258,6 @@ impl Whereabouts {
             .rounded(style.metrics.control_radius)
             .when(is_led, |this| this.bg(c.selected))
             .when(!is_led, |this| this.hover(|this| this.bg(c.subtle_hover)))
-            .cursor_pointer()
             .when(can_find, |this| {
                 this.on_click(cx.listener(move |this, _, _, cx| {
                     this.map.update(cx, |map, cx| map.lead_to(mark, cx));
@@ -299,9 +300,8 @@ impl Whereabouts {
                 div()
                     .text_body(&style)
                     .text_color(style.colors.text_secondary)
-                    .child("To share yours, open a chat and select the location button next to the message field."),
+                    .child("Anyone who shares their live location with you in a chat is on this map."),
             )
-            .child(div().flex().child(Button::new("chats", "Open chats").on_click(|_, _, cx| go_to(MESSAGES.id, cx))))
             .into_any_element()
     }
 }
@@ -311,8 +311,9 @@ impl Render for Whereabouts {
         let now = ZonedDateTime::now();
         let people = self.people.clone();
         let mut lines: Vec<AnyElement> = people.iter().map(|somebody| self.person(somebody, &now, cx)).collect();
-        if lines.is_empty() {
-            lines.push(self.nobody(cx));
+        match lines.is_empty() {
+            true => lines.push(self.nobody(cx)),
+            false => lines.insert(0, side_heading("Sharing their location", cx).into_any_element()),
         }
         let radius = cx.style().metrics.card_radius;
         let width = (page_width(window, cx) - px(28.)).min(px(316.));
@@ -336,7 +337,7 @@ impl Render for Whereabouts {
                     .child(smooth("lines").children(lines)),
             );
         let body = div().relative().size_full().overflow_hidden().child(self.map.clone()).child(list);
-        screen(Toolbar::new(MAP.name), body, cx)
+        screen(Toolbar::new(MAP.name).right(self.share.clone()), body, cx)
     }
 }
 
@@ -360,7 +361,7 @@ impl SharingPill {
 }
 
 impl Render for SharingPill {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (shared, ends) = self.shared.get(cx).clone();
         if shared.is_empty() {
             return div();
@@ -368,6 +369,12 @@ impl Render for SharingPill {
         let style = cx.style();
         let c = &style.colors;
         let me = shared[0].from;
+        // It stands in a title bar, where a narrow window has little room between the title and its buttons.
+        let words = match window.viewport_size().width {
+            width if width < px(480.) => None,
+            width if width < px(800.) => Some("Sharing".to_owned()),
+            _ => Some(format!("Sharing your location · {ends}")),
+        };
         let words = div()
             .id("see-sharing")
             .role(Role::Button)
@@ -375,10 +382,9 @@ impl Render for SharingPill {
             .flex()
             .items_center()
             .gap(px(6.))
-            .cursor_pointer()
             .on_click(move |_, _, cx| show_on_map(Some(me), cx))
             .child(Icon::Named("place").size(px(13.)))
-            .child(format!("Sharing your location · {ends}"));
+            .children(words);
         let stop = div()
             .id("stop-sharing-everywhere")
             .role(Role::Button)
@@ -391,7 +397,6 @@ impl Render for SharingPill {
             .bg(c.waiting)
             .text_color(c.on_waiting)
             .hover(|this| this.opacity(0.88))
-            .cursor_pointer()
             .on_click(move |_, _, cx| {
                 let chats = Chats::of(cx);
                 shared.iter().for_each(|sharing| chats.read(cx).stop_sharing_location(sharing));

@@ -65,12 +65,12 @@ pub(crate) async fn guard(State(door): State<Door>, mut request: Request, next: 
     });
     // A web page could make its own name lead to this computer and then talk to the hub as if it were its own server.
     let Some(reached) = host.and_then(|host| door.reached(&host).cloned()) else {
-        let text = "The hub does not know this address. Start it with --apps-address and the address you used.";
+        let text = "The hub doesn't recognize this address. Start it with --apps-address and the address you used.";
         return (StatusCode::MISDIRECTED_REQUEST, text).into_response();
     };
     // Apps do not send this, only web pages do. Other people's pages have no business here.
     if request.headers().get(ORIGIN).is_some_and(|origin| origin.as_bytes() != reached.as_bytes()) {
-        return (StatusCode::FORBIDDEN, "Web pages of others cannot use the hub.").into_response();
+        return (StatusCode::FORBIDDEN, "Other websites can't access the hub.").into_response();
     }
     let path = request.uri().path().trim_end_matches('/').to_owned();
     request.extensions_mut().insert(Reached(reached.clone()));

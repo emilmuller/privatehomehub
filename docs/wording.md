@@ -1,6 +1,6 @@
 # How Private Home Hub words things
 
-For every text somebody reads: labels, buttons, messages, errors, notifications, setup pages, release notes, the README, and what the assistant writes. `cargo test -p hub-wording` finds the most common slips.
+For every text someone reads: labels, buttons, messages, errors, notifications, setup pages, release notes, the README, and what the assistant writes. `cargo test -p hub-wording` finds the most common slips, in Rust and in JavaScript. If it finds a text that is right as it is, add it to `RIGHT` in `crates/hub-wording/tests/all_texts.rs`.
 
 The aim is that nobody can tell that an AI wrote it. There are two ways to give that away.
 
@@ -38,7 +38,7 @@ One thing has one name, everywhere.
 | Restore, Restore this version | Bring back, Go back to this |
 | Delete for everyone; "This message was deleted" | Take back (a message) |
 | Reply, Reply all, Forward, Cc, Bcc | Answer, Answer everybody, Pass on, Copy, Hidden |
-| Edit; edited | Change (what somebody wrote); changed later |
+| Edit; edited | Change (what someone wrote); changed later |
 | automatically | by itself, on its own |
 | Turn on, Turn off | Switch on, Switch off |
 | Sign in, Sign out | Get in, let in |
@@ -68,10 +68,18 @@ One thing has one name, everywhere.
 | Details, Info | More about, What to do with |
 | Owner | Whoever runs the hub |
 | Managed by | Looked after by |
+| Visible to; Private; Everyone at home | Who sees it; Only you can see this; Everybody |
+| Members, Contact info | Who is in it, About this person |
+| Share location | Where you are |
+| Auto-organize | What it does by itself with photos |
+| Name of a list with nothing in it: "No events", "No results" | Nothing here yet, Nothing found |
+| Reset, Clear, Dismiss, Skip, Discard | As it was, Choose nothing, Take it off my list, Leave it out, Throw away |
 | someone, everyone, anyone | somebody, everybody, anybody |
 | Something went wrong | That did not work |
 | Couldn't load / save / send ... | could not be loaded, did not make it |
 | Loading, Sending, Uploading ... | On its way |
+
+Pages and settings are called: Home, Assistant, Workshop, Calendar, Messages, Mail, Photos, Files, Paperwork, Posts, People, Map, Weather, Smart home and Other homes; under Settings the groups You, This computer, AI and Your hub, with Appearance, Startup and lock, Files in Explorer, Remote access, Backups, Restore points and Updates.
 
 ## The assistant
 

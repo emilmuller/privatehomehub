@@ -406,7 +406,7 @@ async fn follows_a_calendar_of_somebody_else() {
         }
     };
     assert!(refused("/page").await.contains("no calendar at this address"));
-    assert!(refused("/nothing").await.contains("nothing at this address"));
+    assert!(refused("/nothing").await.contains("no calendar at this address"));
 
     // Without a name it gets its own.
     let added = emil.add_calendar(&calendar("", Audience::Family, followed("/moved"))).await.unwrap();

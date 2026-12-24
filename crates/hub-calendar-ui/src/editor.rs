@@ -516,20 +516,14 @@ impl Editor {
             this.look_ahead(cx);
             cx.notify();
         });
-        div()
+        // Both of them need half of the width, or the time at their end is cut off.
+        let days = div()
             .flex()
-            .items_end()
             .gap(px(12.))
             .child(DateField::new(&states[0], "Starts"))
-            .child(DateField::new(&states[1], if self.whole_days { "End date" } else { "Ends" }))
-            .child(div().flex().flex_none().items_center().h(px(36.)).child(switch(
-                "whole-day",
-                "All day",
-                self.whole_days,
-                cx,
-                move |on, window, cx| change(&on, window, cx),
-            )))
-            .into_any_element()
+            .child(DateField::new(&states[1], "Ends"));
+        let whole = switch("whole-day", "All day", self.whole_days, cx, move |on, window, cx| change(&on, window, cx));
+        div().flex().flex_col().gap(px(12.)).child(days).child(div().flex().child(whole)).into_any_element()
     }
 
     fn repeat_fields(&self, cx: &mut Context<Self>) -> AnyElement {

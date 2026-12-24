@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::{App, Context, Entity, Global, SharedString, WeakEntity};
-use hub_app::{About, Account, Nudge, nudge_all, nudges, on_change, online, take_back};
+use hub_app::{About, Account, Nudge, nudge_all, nudges, on_change, online, own_folder, take_back};
 use hub_client::{
     Topic, Topics,
     protocol::{Said, SaidSince, TALK},
@@ -55,8 +55,7 @@ impl Listener {
 
     /// Where this computer remembers how far somebody is, so that they also hear what was said while it was off.
     fn file(&self, cx: &App) -> Option<PathBuf> {
-        let me = cx.global::<Account>().me.person.id;
-        Some(hub_app::folder()?.join("heard").join(format!("{}-{me}", self.section)))
+        Some(own_folder(cx)?.join("heard").join(self.section))
     }
 
     fn ask(&mut self, cx: &mut Context<Self>) {

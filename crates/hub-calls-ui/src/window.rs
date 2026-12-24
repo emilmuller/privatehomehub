@@ -8,20 +8,22 @@ use gpui_kit::{
     MouseMoveEvent, Pixels, Point, SharedString, Size, SpringAnimation, Subscription, WeakEntity, Window, WindowBounds,
     canvas, div, fill, hsla, linear_color_stop, linear_gradient, point, px, size,
 };
-use hub_app::{app_id, plain_frame};
+use hub_app::{app_id, go_to, plain_frame};
 use hub_call_in::Waiting;
-use hub_calls::{CallView, Caller, Ending, Person, Place, Stage, Trouble, cameras, microphones, screens, speakers};
+use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble, screens};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Icon, Picked, Sign, Style, StyledText, TitleBar, app_window_options,
-    by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, set_corner, smooth,
+    ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Icon, Link, Picked, Sign, Style, StyledText, TitleBar,
+    app_window_options, by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, set_corner, smooth,
 };
 
 use crate::{
     Calls, Other,
+    devices::{Connected, Part, system_settings, trouble_in_words},
     grid::{beside_screen, grid},
     guests::{copy_link, has_link, turn_off_link, who_wants_to_join},
     picture::{Fit, Moving},
     ringing::{GREEN, RED, round},
+    settings::CALL_SETTINGS,
     time,
 };
 
@@ -262,7 +264,6 @@ impl CallWindow {
             .h(px(26.))
             .px(px(14.))
             .rounded_full()
-            .cursor_pointer()
             .bg(gpui_kit::white())
             .hover(|this| this.bg(hsla(0., 0., 0.88, 1.)))
             .text_color(hsla(0.62, 0.3, 0.16, 1.))
@@ -342,44 +343,34 @@ impl CallWindow {
 
     /// Lets somebody choose the microphone, the speakers and the camera.
     fn choose_devices(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        // Only their names are asked for, which turns nothing on. It can take a moment.
-        let all = cx.background_executor().spawn(async {
-            let sound = |choice: hub_calls::Choice| (choice.id, choice.name, choice.is_usual);
-            let microphones: Vec<_> = microphones().into_iter().map(sound).collect();
-            let speakers: Vec<_> = speakers().into_iter().map(sound).collect();
-            let cameras: Vec<_> = cameras().into_iter().map(|camera| (camera.id, camera.name, false)).collect();
-            [(Part::Microphone, microphones), (Part::Speakers, speakers), (Part::Camera, cameras)]
-        });
+        let connected = cx.background_executor().spawn(async { Connected::now() });
         let calls = self.calls.clone();
         cx.spawn_in(window, async move |_, cx| {
-            let all = all.await;
+            let connected = connected.await;
             let _ = cx.update(|window, cx| {
                 let Ok(used) = calls.read_with(cx, |calls, _| calls.devices.clone()) else { return };
                 let mut options = Vec::new();
                 let mut choices = Vec::new();
-                for (part, devices) in all {
-                    let used = match part {
-                        Part::Microphone => &used.microphone,
-                        Part::Speakers => &used.speakers,
-                        Part::Camera => &used.camera,
-                    };
-                    for (turn, (id, name, is_usual)) in devices.into_iter().enumerate() {
-                        let is_first = turn == 0 && part == Part::Camera;
-                        let chosen = used.as_ref().map_or(is_usual || is_first, |used| *used == id);
-                        let option = Picked::from(name).icon(part.icon()).chosen(chosen);
+                for part in Part::ALL {
+                    let offer = connected.offer(part, &used);
+                    for (turn, (option, id)) in offer.options.into_iter().zip(offer.ids).enumerate() {
+                        let option = option.icon(part.icon()).chosen(offer.chosen == Some(turn));
                         options.push(if turn == 0 { option.heading(part.name()) } else { option });
                         choices.push((part, id));
                     }
                 }
+                let sound = Picked::from("Share computer sound").icon(Icon::Named("screen-share"));
+                options.push(sound.chosen(!used.mute_screen).heading("Screen sharing"));
+                options.push(Picked::from("Call settings").icon(Icon::Settings).divided());
                 let pick = move |index: usize, _: &mut Window, cx: &mut App| {
-                    let Some((part, id)) = choices.get(index).cloned() else { return };
-                    let _ = calls.update(cx, |calls, _| {
-                        calls.use_devices(|devices| match part {
-                            Part::Microphone => devices.microphone = Some(id),
-                            Part::Speakers => devices.speakers = Some(id),
-                            Part::Camera => devices.camera = Some(id),
-                        });
-                    });
+                    if index > choices.len() {
+                        return go_to(CALL_SETTINGS.id, cx);
+                    }
+                    let change = |devices: &mut Devices| match choices.get(index).cloned() {
+                        Some((part, id)) => part.choose(id, devices),
+                        None => devices.mute_screen = !devices.mute_screen,
+                    };
+                    let _ = calls.update(cx, |calls, cx| calls.use_devices(change, cx));
                 };
                 open_menu(at, options, pick, window, cx);
             });
@@ -686,31 +677,6 @@ impl CallWindow {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Part {
-    Microphone,
-    Speakers,
-    Camera,
-}
-
-impl Part {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Microphone => "Microphone",
-            Self::Speakers => "Speakers",
-            Self::Camera => "Camera",
-        }
-    }
-
-    fn icon(self) -> Icon {
-        Icon::Named(match self {
-            Self::Microphone => "mic-on",
-            Self::Speakers => "volume",
-            Self::Camera => "video-call",
-        })
-    }
-}
-
 fn round_with(
     id: &'static str,
     inside: impl IntoElement,
@@ -728,21 +694,9 @@ fn round_with(
         .justify_center()
         .size(width)
         .rounded_full()
-        .cursor_pointer()
         .bg(color)
         .hover(|this| this.bg(gpui_kit::white()))
         .child(inside)
-}
-
-fn trouble_in_words(trouble: Trouble) -> &'static str {
-    match trouble {
-        Trouble::NoMicrophone => "No microphone found",
-        Trouble::MicrophoneNotAllowed => "Windows is blocking the microphone. Allow access in Windows settings",
-        Trouble::NoSpeakers => "No speakers found",
-        Trouble::NoCamera => "Can't use the camera. Another app may be using it",
-        Trouble::CameraNotAllowed => "Windows is blocking the camera. Allow access in Windows settings",
-        Trouble::NoScreen => "This screen can't be shared",
-    }
 }
 
 /// How somebody in a call is at the moment.
@@ -1030,8 +984,13 @@ impl Render for CallWindow {
                     div().absolute().inset_0().rounded(MIRROR_RADIUS).border_1().border_color(hsla(0., 0., 1., 0.28)),
                 )
             };
-            let notes = trouble.into_iter().map(|trouble| trouble_in_words(trouble).into()).chain(said);
-            let notes = notes.map(|words: SharedString| {
+            let trouble = trouble.into_iter().map(|trouble| {
+                let link = system_settings(trouble).map(|url| {
+                    Link::new(("allow", trouble as usize), "Open Windows settings", move |_, _, cx| cx.open_url(url))
+                });
+                (SharedString::from(trouble_in_words(trouble)), link)
+            });
+            let notes = trouble.chain(said.map(|words| (words, None))).map(|(words, link)| {
                 div()
                     .pb(px(10.))
                     .flex()
@@ -1044,7 +1003,11 @@ impl Render for CallWindow {
                             .bg(c.flyout)
                             .text_body(&style)
                             .text_color(c.text)
-                            .child(words),
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(words)
+                            .children(link),
                     )
                     .into_any_element()
             });

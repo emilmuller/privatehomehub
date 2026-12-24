@@ -29,11 +29,11 @@ const MOST_UNPACKED: u64 = 50 << 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LetterError {
-    #[error("{0} is not something the hub can read. Photos, PDFs, Word documents, saved emails and text work")]
+    #[error("The hub can't read {0}. Photos, PDFs, Word documents, saved emails and text files are supported")]
     Unknown(String),
-    #[error("{0} is damaged or locked with a password")]
+    #[error("{0} is damaged or password-protected")]
     Damaged(String),
-    #[error("There is nothing in it to read")]
+    #[error("There is no text in it")]
     Empty,
 }
 

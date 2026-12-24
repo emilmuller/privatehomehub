@@ -77,7 +77,6 @@ pub fn circle(task: &Occurrence, size: f32, tint: Tint, cx: &mut Context<Calenda
             .p(px(3.))
             .m(px(-3.))
             .rounded_full()
-            .cursor_pointer()
             .hover(|this| this.bg(color.opacity(0.25)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();

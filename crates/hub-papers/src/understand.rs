@@ -81,8 +81,8 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
     let mut last = String::new();
     for _ in 0..TRIES {
         let reply = ask(INSTRUCTIONS, &[tool()], &messages).await?;
-        anyhow::ensure!(reply.stop != Stop::Refused, "The AI did not want to read this");
-        anyhow::ensure!(reply.stop != Stop::Length, "This is too long for the AI to write down");
+        anyhow::ensure!(reply.stop != Stop::Refused, "The AI declined to read this");
+        anyhow::ensure!(reply.stop != Stop::Length, "This is too long for the AI");
         let call = reply.calls().find(|call| call.name == TOOL).cloned();
         let wrong = match &call {
             Some(call) => match serde_json::from_value::<Form>(call.input.clone()) {
@@ -114,7 +114,7 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
             None => Message::user(wrong),
         });
     }
-    let form = form.ok_or_else(|| anyhow::anyhow!(last).context("The AI could not make sense of this"))?;
+    let form = form.ok_or_else(|| anyhow::anyhow!(last).context("The AI couldn't process this"))?;
 
     let written = written(&form, known);
     let mut summary = form.summary.trim().to_owned();
@@ -136,13 +136,13 @@ fn about_home(known: &Known) -> String {
     let mut text = format!("Today is {}.\nPeople at home: {}.\nCalendars:", known.today, people.join(", "));
     for calendar in &known.calendars {
         let who = match calendar.audience {
-            Audience::Family => "everybody at home sees it",
+            Audience::Family => "everyone at home sees it",
             Audience::OnlyMe => "only the person who handed in the letter sees it",
         };
         text += &format!("\n- {}: {who}. {}", calendar.details.name, calendar.details.description);
     }
-    text += "\nWhat is about somebody's health, money or work goes into a calendar that only they see, unless it is about \
-        a child or everybody.";
+    text += "\nWhat is about someone's health, money or work goes into a calendar that only they see, unless it is about \
+        a child or everyone.";
     if !known.has_chores {
         text += "\nThere is no list of chores here, so write down none.";
     }
@@ -159,7 +159,7 @@ fn found(thing: &Thing, written: Option<Date>, known: &Known) -> Option<Found> {
     let mut doubt = settled.as_ref().and_then(|settled| settled.doubt.clone());
     // Counted from today, although it was probably written earlier.
     if written.is_none() && thing.day.as_ref().is_some_and(|day| day.days_after_letter.is_some()) {
-        doubt = Some("Please check the day, because the letter seems to have no date to count from".into());
+        doubt = Some("Check the date. The document doesn't seem to have a date to count from".into());
     }
     let people = people(&thing.people, known);
     let quote = line(&thing.quote, 400);
@@ -172,7 +172,7 @@ fn found(thing: &Thing, written: Option<Date>, known: &Known) -> Option<Found> {
         Some(settled) => settled,
         // Something to do is worth remembering without a day too. Something that takes place some day is not.
         None if thing.kind == Kind::Reminder => {
-            doubt = Some("It does not say until when".into());
+            doubt = Some("It doesn't say until when".into());
             Settled { date: known.today.saturating_add(7.days()), doubt: None, week_until: None }
         }
         None => return None,
@@ -226,7 +226,7 @@ fn found(thing: &Thing, written: Option<Date>, known: &Known) -> Option<Found> {
         }
     };
     if last < known.today && !matches!(&what, Suggested::Event(details) if details.repeat.is_some()) {
-        doubt = doubt.or_else(|| Some("This day is over already".into()));
+        doubt = doubt.or_else(|| Some("This date is in the past".into()));
     }
     Some(Found { what, quote, doubt })
 }

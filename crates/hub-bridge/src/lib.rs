@@ -61,17 +61,17 @@ const KNOCKING: usize = 16;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BridgeError {
-    #[error("the other home cannot be reached at the moment")]
+    #[error("the other home can't be reached right now")]
     Away,
-    #[error("the connection to the other home broke: {0}")]
+    #[error("the connection to the other home was lost: {0}")]
     Lost(String),
     #[error("{0}")]
     Hello(&'static str),
-    #[error("the other home does not know this one")]
+    #[error("the other home doesn't recognize this one")]
     TurnedAway,
-    #[error("this is not a place on the internet")]
+    #[error("this is not an internet address")]
     Place,
-    #[error("other homes cannot be reached from here: {0}")]
+    #[error("other homes can't be reached from here: {0}")]
     Setup(String),
 }
 
@@ -314,7 +314,7 @@ impl Bridge {
                     _ = self.0.news.send(News::TurnedAway(hub));
                     return;
                 }
-                Err(error) => tracing::debug!(%error, "another home does not answer"),
+                Err(error) => tracing::debug!(%error, "another home isn't responding"),
             }
             let arrives = async { while !matches!(news.recv().await, Ok(News::Came(who)) if who == hub) {} };
             tokio::select! {

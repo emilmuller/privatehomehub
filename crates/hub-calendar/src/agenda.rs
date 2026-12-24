@@ -57,6 +57,8 @@ impl Window {
             ends_at: day_start(after, &self.zone),
             moment: None,
             location: String::new(),
+            notes: String::new(),
+            sky: None,
             color: None,
             icon: None,
             look: Look::Event,
@@ -75,7 +77,7 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
     let window = Window { from: request.from, to: request.to, zone: time_zone(&request.time_zone)? };
     let days = (request.to - request.from).get_days();
     if !(1..=MOST_DAYS).contains(&days) {
-        return invalid("Ask for one day up to two years");
+        return invalid("Select a range of one day to two years");
     }
     let all: HashMap<Uuid, Calendar> = stores.calendars().await?.into_iter().map(|c| (c.id, c)).collect();
     let wanted = if request.calendars.is_empty() { all.keys().copied().collect() } else { request.calendars.clone() };
@@ -145,7 +147,7 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
 
 fn in_words(error: &CalendarError) -> String {
     match error {
-        CalendarError::Database(_) => "What this calendar shows is not there any more".into(),
+        CalendarError::Database(_) => "The source of this calendar no longer exists".into(),
         other => other.to_string(),
     }
 }
@@ -194,11 +196,11 @@ fn put_on(rows: Vec<Row>, replaced: &HashSet<(Uuid, DateTime)>, window: &Window,
             }
             Err(error) => agenda.problems.push(CalendarProblem {
                 calendar: row.calendar_id,
-                reason: format!("\"{}\" cannot be shown: {error}", row.title),
+                reason: format!("\"{}\" can't be shown: {error}", row.title),
             }),
         }
         if agenda.occurrences.len() > MOST_OCCURRENCES {
-            return invalid("There is too much going on to show at once. Ask for fewer days");
+            return invalid("There are too many events to show at once. Select fewer days");
         }
     }
     Ok(())
@@ -215,6 +217,8 @@ fn occurrence(row: &Row, happening: Happening) -> Occurrence {
         ends_at: happening.ends_at,
         moment: happening.moment,
         location: row.location.clone(),
+        notes: String::new(),
+        sky: None,
         color: row.color.clone(),
         icon: row.icon.clone(),
         look: Look::Event,
@@ -239,7 +243,7 @@ fn holiday(calendar: Uuid, found: Holiday, is_home: bool, is_mark: bool, window:
     } else {
         (found.english_name, Some(found.local_name))
     };
-    let open = open.then(|| "Can be a day off, because it depends on when the new moon is seen".to_owned());
+    let open = open.then(|| "May be a day off, depending on when the new moon is seen".to_owned());
     let more: Vec<String> = other.into_iter().chain(found.note).chain(open).collect();
     let shown = window.whole_days(calendar, title, day, 1)?;
     Some(Occurrence { location: more.join(" · "), look: if is_mark { Look::Mark } else { Look::Event }, ..shown })
@@ -257,6 +261,8 @@ fn provided(calendar: Uuid, found: Provided, window: &Window) -> Option<Occurren
         ends_at: happening.ends_at,
         moment: found.moment,
         location: found.location,
+        notes: found.notes,
+        sky: found.sky,
         color: None,
         icon: found.icon,
         look: found.look,

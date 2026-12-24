@@ -88,11 +88,11 @@ impl Calendars {
         let response = self.internet.get(address, headers).await.map_err(told)?;
         match response.status() {
             StatusCode::NOT_MODIFIED => return Ok(None),
-            StatusCode::NOT_FOUND | StatusCode::GONE => return invalid("There is nothing at this address"),
+            StatusCode::NOT_FOUND | StatusCode::GONE => return invalid("There is no calendar at this address"),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                return invalid("This address is not open to everyone. Look for a secret or public address instead");
+                return invalid("This address isn't public. Look for a secret or public address instead");
             }
-            status if !status.is_success() => return invalid(format!("The other side answered: {status}")),
+            status if !status.is_success() => return invalid(format!("The server responded with {status}")),
             _ => {}
         }
         let header = |name| response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
@@ -101,12 +101,12 @@ impl Calendars {
         let text = String::from_utf8_lossy(&body).into_owned();
         // A web page about a calendar is the most common mistake.
         if !text.trim_start_matches(['\u{feff}', ' ', '\r', '\n']).to_uppercase().starts_with("BEGIN:VCALENDAR") {
-            return invalid("There is no calendar at this address. It usually ends in .ics");
+            return invalid("There is no calendar at this address. Calendar addresses usually end in .ics");
         }
         let zone = TimeZone::system();
         let zone = zone.iana_name().unwrap_or("UTC").to_owned();
         let read = tokio::task::spawn_blocking(move || ics::read(&text, Uuid::nil(), Uuid::nil(), &zone));
-        let file = read.await.map_err(|_| CalendarError::Invalid("This calendar cannot be read".into()))??;
+        let file = read.await.map_err(|_| CalendarError::Invalid("This calendar can't be read".into()))??;
         Ok(Some(Found { file, seen }))
     }
 }
@@ -139,10 +139,12 @@ pub(crate) fn may_become(before: &CalendarContent, after: &CalendarContent) -> R
     match (before, after) {
         (CalendarContent::Followed { .. } | CalendarContent::Connected { .. }, CalendarContent::Events) => Ok(()),
         // What it is connected to is not for the app to say.
-        (CalendarContent::Connected { .. }, _) if before != after => invalid("A connected calendar stays what it is"),
+        (CalendarContent::Connected { .. }, _) if before != after => {
+            invalid("The type of a connected calendar can't be changed")
+        }
         _ if !before.has_events() && !after.has_events() => Ok(()),
         _ if std::mem::discriminant(before) == std::mem::discriminant(after) => Ok(()),
-        _ => invalid("A calendar with events cannot become one that fills itself, or the other way around"),
+        _ => invalid("A calendar with events can't be turned into an automatic one, or the other way around"),
     }
 }
 

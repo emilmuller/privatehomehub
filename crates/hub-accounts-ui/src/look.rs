@@ -67,7 +67,6 @@ pub fn service_tiles(
             .rounded(style.metrics.card_radius)
             .hover(|this| this.bg(style.colors.subtle_hover))
             .active(|this| this.opacity(0.8))
-            .cursor_pointer()
             .child(service_tile(&service, px(40.), cx))
             .child(div().text_caption(&style).child(name))
             .on_click(move |_, window, cx| on_pick(&service, window, cx))

@@ -57,7 +57,7 @@ use hub_screens::Screens;
 use hub_sources::Sources;
 use hub_updates::Updates;
 use hub_vault::{Vault, VaultError};
-use hub_weather::WeatherService;
+use hub_weather::{NightSky, WeatherService};
 use hub_web::Gate;
 use hub_wiki::Wikis;
 use jiff::SignedDuration;
@@ -228,6 +228,7 @@ impl Hub {
         let calendar_providers = hub_calendar::Providers::new(vec![
             Arc::new(screens.clone()),
             Arc::new(weather.clone()),
+            Arc::new(NightSky::new(weather.clone())),
             Arc::new(files.clone()),
         ]);
         let atlas = Atlas::new(data.join("map"), config.map.clone())?;
@@ -685,11 +686,11 @@ async fn tell_about_models(agents: Agents, vault: Vault) {
         let Some(trouble) = troubles.borrow_and_update().clone() else { continue };
         let provider = trouble.provider.unwrap_or(trouble.model);
         let title = match trouble.why {
-            Absence::NoCredit => format!("The account with {provider} has no credit left"),
-            _ => format!("{provider} does not accept the hub's key any more"),
+            Absence::NoCredit => format!("{provider} is out of credit"),
+            _ => format!("{provider} rejected the API key"),
         };
-        let text = "Other models step in if you allow it in the settings under “AI models”. There you can also enter \
-                    a new key, or let the hub try again.";
+        let text = "To keep the assistant working, allow fallback models in the settings under “AI models”. You can \
+                    also enter a new key there or try again.";
         for (user, person) in vault.in_charge().await.unwrap_or_default() {
             if let Err(error) = agents.tell(user, person, &title, text).await {
                 tracing::error!("Nobody could be told that a model needs something: {error:#}");
@@ -716,7 +717,7 @@ async fn automatic_restore_points(shared: RestorePoints, private: PrivateHomes) 
 
 /// Fills an empty data folder from a backup. Returns when the backup was made.
 pub async fn bring_back(config: &Config, place: PlaceConfig, recovery_key: &str) -> anyhow::Result<String> {
-    let key = recovery_key.trim().parse().context("the recovery key is not right")?;
+    let key = recovery_key.trim().parse().context("the recovery key is incorrect")?;
     hub_backup::recover(&config.data()?, place, key).await
 }
 
@@ -743,7 +744,7 @@ impl Maintenance {
     pub async fn recover(&self, username: &str) -> anyhow::Result<HubLink> {
         let username = normalize_username(username).map_err(|error| anyhow::anyhow!("the username {error}"))?;
         let (secret, _) = self.databases.vault.recover_link(&username).await.map_err(|error| match error {
-            VaultError::NotFound => anyhow::anyhow!("there is no account called {username}"),
+            VaultError::NotFound => anyhow::anyhow!("there's no account with the username {username}"),
             other => other.into(),
         })?;
         Ok(self.about.link(secret))

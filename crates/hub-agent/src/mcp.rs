@@ -43,7 +43,7 @@ pub const PATH: &str = "/mcp";
 pub const AREA: Area = Area {
     id: "ai",
     name: "AI and data",
-    about: "Look up and change what your home keeps, and ask your hub's AI to do things",
+    about: "View and change the data in your home, and give tasks to your hub's AI",
     can_write: true,
     path: Some(PATH),
 };
@@ -71,10 +71,10 @@ const ASK: &str = "ask_hub_ai";
 const PATIENCE: Duration = Duration::from_secs(4 * 60);
 
 const ABOUT: &str = "\
-This is a private home hub: a computer in somebody's home that keeps the family's calendar, people, photos, files, \
+This is a private home hub: a computer in someone's home that keeps the family's calendar, people, photos, files, \
 lists and whatever else matters to them, in PostgreSQL.
 
-The database “home” is shared: everybody in the household sees what is in it. Every thing is a row in the table \
+The database “home” is shared: everyone in the household sees what is in it. Every thing is a row in the table \
 entities, whatever its kind, and links connects any two of them. Kinds with details of their own have a table whose id \
 refers to entities. Call describe_data once before you write SQL, so that you know the tables. When you create a table, \
 describe it with COMMENT ON.";
@@ -168,7 +168,7 @@ impl Server {
         let tool = tools::find(name).ok_or_else(|| Failure(format!("There is no tool called {name}")))?;
         let work = self.work();
         if name == USE_DEVICES && tool.permission(&work, &input).await?.is_some() {
-            return Err(Failure("A person has to confirm this, which only works in the hub's own app".into()));
+            return Err(Failure("This needs the person's approval, which only works in the hub's own app".into()));
         }
         let output = tool.run(&work, &input).await?;
         if output.private && !self.user.private {

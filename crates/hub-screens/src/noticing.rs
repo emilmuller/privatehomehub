@@ -113,8 +113,7 @@ impl Lookout for Screens {
     /// Like touching the screen, so nobody can do more this way than they could there.
     fn take_back<'a>(&'a self, asked: &'a Asked, with: &'a Value) -> Answer<'a, ()> {
         Box::pin(async {
-            let deed: Deed =
-                serde_json::from_value(with.clone()).map_err(|_| "This cannot be taken back".to_owned())?;
+            let deed: Deed = serde_json::from_value(with.clone()).map_err(|_| "This can't be undone".to_owned())?;
             let zone = asked.zone.iana_name();
             let done = self.act((asked.user, asked.person), deed.screen, deed.doing, zone).await;
             done.map(drop).map_err(|error| error.to_string())

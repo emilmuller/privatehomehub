@@ -67,7 +67,7 @@ fn service_name(service: Service) -> String {
 
 pub(crate) fn service(name: &str) -> Result<Service> {
     // Only one that a newer version of the hub knew.
-    serde_json::from_value(name.into()).map_err(|_| SourcesError::Refused(format!("This hub does not know {name}")))
+    serde_json::from_value(name.into()).map_err(|_| SourcesError::Refused(format!("This hub doesn't support {name}")))
 }
 
 impl Store {

@@ -59,7 +59,7 @@ pub async fn furnish(home: Home) -> Result<()> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum PapersError {
-    #[error("there is no such paper")]
+    #[error("there is no such document")]
     NotFound,
     #[error("{0}")]
     Invalid(String),
@@ -151,7 +151,7 @@ impl Papers {
 
     pub async fn hand_in(&self, reader: Reader, files: &[Uuid]) -> Result<Paper> {
         if files.is_empty() || files.len() > MOST_FILES {
-            return Err(PapersError::Invalid(format!("One letter can have up to {MOST_FILES} files")));
+            return Err(PapersError::Invalid(format!("A document can have up to {MOST_FILES} files")));
         }
         let me = self.0.files.viewer(reader.user, reader.person, false).await?;
         let mut size = 0;
@@ -159,7 +159,7 @@ impl Papers {
         for id in files {
             let file = self.0.files.file(&me, *id).await?;
             if matches!(file.kind, FileKind::Folder | FileKind::Video) {
-                return Err(PapersError::Invalid(format!("{} is nothing that can be read", file.name)));
+                return Err(PapersError::Invalid(format!("{} can't be read", file.name)));
             }
             size += file.size;
             if title.is_empty() {
@@ -167,7 +167,7 @@ impl Papers {
             }
         }
         if size > LARGEST {
-            return Err(PapersError::Invalid("These files are too large to be read".into()));
+            return Err(PapersError::Invalid("These files are too large to read".into()));
         }
         // What is in a letter is what somebody else says.
         self.0.files.come_from_outside(&me, files).await?;
@@ -564,14 +564,14 @@ fn in_words(error: &anyhow::Error) -> String {
     }
     match error.downcast_ref::<hub_ai::Error>() {
         Some(hub_ai::Error::Unavailable { .. } | hub_ai::Error::Unreachable(_)) => {
-            "The AI is not available right now".into()
+            "The AI isn't available right now".into()
         }
-        Some(hub_ai::Error::NoCredit(_)) => "The account with the AI's provider has no credit left".into(),
+        Some(hub_ai::Error::NoCredit(_)) => "The account with the AI provider is out of credit".into(),
         Some(hub_ai::Error::TooLong) => "This is too long for the AI".into(),
-        Some(hub_ai::Error::NotAllowed(_)) => "The AI does not accept the key of this hub any more".into(),
-        Some(hub_ai::Error::LimitReached) => "This month's limit for the AI is used up".into(),
-        Some(hub_ai::Error::Rejected(_)) => "The AI could not read this. It may be one that cannot see pictures".into(),
-        None if error.is::<FilesError>() => "The file is not there any more".into(),
+        Some(hub_ai::Error::NotAllowed(_)) => "The AI provider rejected the hub's API key".into(),
+        Some(hub_ai::Error::LimitReached) => "This month's AI budget is used up".into(),
+        Some(hub_ai::Error::Rejected(_)) => "The AI couldn't read this. Its model may not support images".into(),
+        None if error.is::<FilesError>() => "The file no longer exists".into(),
         None if error.is::<CalendarError>() || error.is::<sqlx::Error>() || error.is::<HomeError>() => {
             "Something went wrong in the hub".into()
         }

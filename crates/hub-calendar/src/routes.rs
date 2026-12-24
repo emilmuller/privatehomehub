@@ -63,7 +63,7 @@ where
 pub const AREA: Area = Area {
     id: "calendar",
     name: "Calendars",
-    about: "What is on, when and where",
+    about: "Events with their time and place",
     can_write: true,
     path: Some(dav::FRONT),
 };
@@ -90,7 +90,7 @@ impl From<CalendarError> for ApiError {
         match error {
             CalendarError::NotFound => Self::not_found(),
             CalendarError::Conflict => {
-                Self::new(ProblemCode::Conflict, "Somebody else changed this in the meantime. Please look at it again")
+                Self::new(ProblemCode::Conflict, "Someone else changed this in the meantime. Please check it again")
             }
             CalendarError::Invalid(reason) => Self::bad_request(reason),
             CalendarError::Date(error) => Self::bad_request(error.to_string()),

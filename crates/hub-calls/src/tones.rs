@@ -47,19 +47,32 @@ fn bell(time: f32, pitch: f32) -> f32 {
 }
 
 impl Tone {
+    fn lasts(self) -> f32 {
+        match self {
+            Self::Ringing => RINGING_LASTS,
+            Self::Calling => CALLING_LASTS,
+            Self::Knock => KNOCK_LASTS,
+        }
+    }
+
+    /// How many pieces of 10 ms there are before it starts over.
+    pub fn pieces(self) -> usize {
+        (self.lasts() * (RATE / FRAME) as f32) as usize
+    }
+
     /// The `n`th 10 ms of it.
     pub fn piece(self, n: usize) -> Frame {
-        let (notes, lasts, loud) = match self {
-            Self::Ringing => (RINGING, RINGING_LASTS, 0.35),
-            Self::Calling => (CALLING, CALLING_LASTS, 0.22),
-            Self::Knock => (KNOCK, KNOCK_LASTS, 0.2),
+        let (notes, loud) = match self {
+            Self::Ringing => (RINGING, 0.35),
+            Self::Calling => (CALLING, 0.22),
+            Self::Knock => (KNOCK, 0.2),
         };
         let mut sound = SILENCE;
         if self == Self::Knock && (n * FRAME) as f32 >= KNOCK_LASTS * RATE as f32 {
             return sound;
         }
         for (at, x) in sound.iter_mut().enumerate() {
-            let samples = (n * FRAME + at) % (lasts * RATE as f32) as usize;
+            let samples = (n * FRAME + at) % (self.lasts() * RATE as f32) as usize;
             let time = samples as f32 / RATE as f32;
             *x = notes.iter().map(|(begins, pitch, louder)| bell(time - begins, *pitch) * louder).sum::<f32>() * loud;
         }

@@ -13,7 +13,7 @@ struct View {
     eye: f32,
     // 0 by day, 1 when it is as dark as it gets.
     night: f32,
-    // Where it is in the picture, how high it really stands in radians, and how much of its light gets here.
+    // Where it is in the picture, and how high it really stands in radians. Then how far the moon leans to the right.
     sun: vec4f,
     // Where it is in the picture, how much of it is lit, and from where, in radians from its right side upwards.
     moon: vec4f,

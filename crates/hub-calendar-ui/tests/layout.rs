@@ -24,6 +24,8 @@ fn occurrence(when: When) -> Occurrence {
         ends_at,
         moment: None,
         location: String::new(),
+        notes: String::new(),
+        sky: None,
         color: None,
         icon: None,
         look: Look::Event,

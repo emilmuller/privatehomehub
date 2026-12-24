@@ -11,11 +11,15 @@ pub struct Showing {
     /// The most that the camera would use, in bits per second. Zero when it is off.
     pub camera: u32,
     pub screen: u32,
+    /// Whether others hear what the computer plays.
+    pub sound: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Split {
     pub voice: Way,
+    /// For what the computer plays, if there is room for it.
+    pub sound: Option<Way>,
     /// Bits per second for pictures. Zero means that there is no room for any.
     pub camera: u32,
     pub screen: u32,
@@ -47,6 +51,17 @@ const VOICES: [(u32, u32, usize); 7] = [
     (1_500_000, 64_000, 2),
     // Half as long in a packet means 10 ms less delay, for 16 kbit/s more.
     (u32::MAX, 96_000, 1),
+];
+/// The same for what a computer plays, with what is left after the voice. That is music and films, in stereo, and with less
+/// than the first there is none.
+const SOUNDS: [(u32, u32, usize); 6] = [
+    (50_000, 0, 4),
+    (150_000, 24_000, 4),
+    (400_000, 48_000, 2),
+    (1_500_000, 64_000, 2),
+    (6_000_000, 96_000, 2),
+    // Nobody hears a difference from here on.
+    (u32::MAX, 160_000, 2),
 ];
 /// Addresses and seals, in bytes a packet.
 const AROUND: u32 = 80;
@@ -107,7 +122,8 @@ impl Budget {
 
     /// What would be used if everything fitted.
     pub fn wanted(&self) -> u32 {
-        400_000 + (self.showing.camera + self.showing.screen) / 9 * 10
+        let sound = if self.showing.sound { 250_000 } else { 0 };
+        400_000 + sound + (self.showing.camera + self.showing.screen) / 9 * 10
     }
 
     pub fn split(&self) -> Split {
@@ -129,7 +145,11 @@ impl Budget {
         let voice = Way { bits, loss: loss.min(60.) as u8, past, pieces };
         // A tenth is kept free, or everything would be late.
         let left = (self.room / 10 * 9).saturating_sub(voice.needs() + REPORTS);
-        let Showing { mut camera, mut screen } = self.showing;
+        let Showing { mut camera, mut screen, sound } = self.showing;
+        let for_sound = self.most.map_or(left, |most| left.min(most.screen));
+        let (_, bits, pieces) = SOUNDS[SOUNDS.partition_point(|(up_to, ..)| *up_to <= for_sound).min(SOUNDS.len() - 1)];
+        let sound = (sound && bits > 0).then_some(Way { bits, loss: voice.loss, past: 0, pieces });
+        let left = left.saturating_sub(sound.map_or(0, Way::needs));
         let mut small = 0;
         if let Some(most) = self.most {
             let wanted = SMALL.min(camera).min(left);
@@ -147,7 +167,7 @@ impl Budget {
             (for_camera, screen.min(left - for_camera))
         };
         let enough = |bits| if bits < LEAST { 0 } else { bits };
-        Split { voice, camera: enough(camera), screen: enough(screen), small: enough(small) }
+        Split { voice, sound, camera: enough(camera), screen: enough(screen), small: enough(small) }
     }
 }
 
@@ -158,7 +178,7 @@ mod tests {
     #[test]
     fn the_voice_always_fits_and_pictures_get_the_rest() {
         let mut budget = Budget::new(0);
-        budget.showing = Showing { camera: 20_000_000, screen: 0 };
+        budget.showing = Showing { camera: 20_000_000, ..Showing::default() };
         for room in [40_000, 100_000, 300_000, 1_000_000, 5_000_000, 100_000_000] {
             budget.room(room);
             let split = budget.split();
@@ -171,9 +191,15 @@ mod tests {
     #[test]
     fn a_screen_gets_more_than_a_face() {
         let mut budget = Budget::new(4_000_000);
-        budget.showing = Showing { camera: 10_000_000, screen: 20_000_000 };
+        budget.showing = Showing { camera: 10_000_000, screen: 20_000_000, sound: true };
         let split = budget.split();
         assert!(split.screen > split.camera * 4 && split.camera > 0, "{split:?}");
+        assert_eq!(split.sound.map(|way| way.bits), Some(96_000));
+        budget.room(250_000);
+        let split = budget.split();
+        assert!(split.voice.needs() + split.sound.unwrap().needs() < 200_000 && split.screen < 100_000, "{split:?}");
+        budget.room(60_000);
+        assert_eq!(budget.split().sound, None);
     }
 
     #[test]

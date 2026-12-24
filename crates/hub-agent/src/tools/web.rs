@@ -212,7 +212,8 @@ pub async fn permission_to_open(work: &Work, address: &str) -> Result<Option<Req
         keys: vec![format!("web:{host}")],
         question: format!("Open a page on {host}?"),
         details: format!(
-            "{address}\n\nThis conversation contains private things, and a web address can tell the website something."
+            "{address}\n\nThis conversation contains private information, and a web address can pass some of it on to \
+             the website."
         ),
         can_always: true,
         always: None,

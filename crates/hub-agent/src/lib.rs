@@ -32,6 +32,7 @@ mod tools;
 mod topics;
 mod whereabouts;
 mod work;
+mod writing;
 
 pub use chat::{Member, Room, Said, Spoken, TouchError, calls};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};

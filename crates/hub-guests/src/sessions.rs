@@ -571,7 +571,7 @@ mod tests {
         door.hear(acts);
         assert_eq!((door.knows.stage, door.knows.opens), (Stage::Early, Some(1100)));
         assert_eq!(door.sessions.of(door.chat), []);
-        let mut wait = |door: &mut Door, seconds| {
+        let wait = |door: &mut Door, seconds| {
             for _ in 0..seconds / 10 {
                 door.repeat();
                 let acts = door.wait(Duration::from_secs(10));

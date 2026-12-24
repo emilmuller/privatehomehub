@@ -8,9 +8,9 @@ use std::{
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton,
-    MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Task, Window, div, point, px, size,
-    white,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton,
+    MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Stateful, Task, Window, div, point,
+    px, size, white,
 };
 use hub_app::{
     Account, BRING, DraggedFiles, Loaded, Section, can_undo, failure, go_to, go_to_and, gone, keep, keep_in, on_change,
@@ -761,8 +761,11 @@ impl Photos {
             ),
         ];
         let mut home = None;
+        // After our own albums, and before those that other homes share.
+        let mut add = Some(self.new_album(cx).pl(px(24.)));
         for album in self.albums_by_home() {
             if album.home != home {
+                items.extend(add.take());
                 home = album.home.clone();
                 items.extend(home.as_ref().map(|home| {
                     let words = div().text_caption(&cx.style()).truncate().child(format!("From {}", home.name));
@@ -783,6 +786,7 @@ impl Photos {
             };
             items.push(at(is_exactly(&to), to, item, cx));
         }
+        items.extend(add);
         let [screens, papers] = self.apart.ready().copied().unwrap_or_default();
         for (to, id, icon, name, count) in [
             (Showing::Apart(PhotoSort::Screenshot), "screenshots", Icon::Phone, "Screenshots", screens),
@@ -794,7 +798,7 @@ impl Photos {
             }
         }
         let to = Showing::Order;
-        let item = side_item("order", Icon::Sparkle, "Organize", None, is_exactly(&to), cx);
+        let item = side_item("order", Icon::Sparkle, "Auto-organize", None, is_exactly(&to), cx);
         items.push(at(is_exactly(&to), to, item, cx));
         let content = div().size_full().flex().flex_col().child(side_title("Photos", div(), window, cx)).child(
             div()
@@ -812,6 +816,17 @@ impl Photos {
         side("photo-places-list", Edge::Left, 208., content, cx)
     }
 
+    fn new_album(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let this = cx.weak_entity();
+        side_item("new-album", Icon::Add, "New album", None, false, cx).on_click(move |event, window, cx| {
+            let this = this.clone();
+            let made = move |album, window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.go(Showing::Album(album), window, cx));
+            };
+            pick::ask_for_album(event.position(), made, window, cx);
+        })
+    }
+
     fn toolbar(&self, room: Pixels, window: &Window, cx: &mut Context<Self>) -> Toolbar {
         let (title, detail) = self.heading();
         // In a narrow window the search is a button, and takes the place of the title while somebody uses it.
@@ -821,7 +836,8 @@ impl Photos {
             true => Toolbar::new("").inner(),
             false => Toolbar::new(title).detail(detail).inner(),
         };
-        if self.showing != Showing::Timeline {
+        // The list says where the others are, and how to get anywhere else.
+        if matches!(self.showing, Showing::Album(_) | Showing::Person(_) | Showing::Memory(_) | Showing::Found(_)) {
             let back = self.back();
             let back = Button::icon_only("back", Icon::Back, "Back")
                 .on_click(cx.listener(move |this, _, window, cx| this.go(back.clone(), window, cx)));
@@ -847,7 +863,10 @@ impl Photos {
                 Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.resize_rows(by, cx)))
             };
             // Always there, because the photos come later than the buttons.
-            let slides = Button::icon_only("slides", Icon::Named("play"), "Slideshow")
+            let slides = Button::new("slides", "Slideshow")
+                .icon(Icon::Named("play"))
+                .kind(Kind::Subtle)
+                .folds()
                 .disabled(self.shown.as_ref().is_some_and(|shown| !can_show(shown)))
                 .on_click(cx.listener(|this, _, window, cx| this.show_slides(window, cx)));
             toolbar = toolbar.right(slides);
@@ -860,7 +879,7 @@ impl Photos {
                 ));
             }
         }
-        let width = if is_narrow { room - px(270.) } else { (room - px(560.)).clamp(px(180.), px(260.)) };
+        let width = if is_narrow { room - px(270.) } else { (room - px(650.)).clamp(px(150.), px(260.)) };
         let search = if searches {
             let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
             div().w(width).px(px(4.)).child(search)
@@ -899,7 +918,7 @@ impl Photos {
             Showing::People => ("People".into(), "".into()),
             Showing::Apart(PhotoSort::Screenshot) => ("Screenshots".into(), count),
             Showing::Apart(PhotoSort::Paper) => ("Documents".into(), count),
-            Showing::Order => ("Organize".into(), "".into()),
+            Showing::Order => ("Auto-organize".into(), "".into()),
             Showing::Album(id) => {
                 let album = self.album(*id);
                 let name = album.map(|album| album.name.clone()).unwrap_or_default();
@@ -986,7 +1005,6 @@ impl Photos {
             .h(height)
             .rounded(radius)
             .bg(style.colors.control_disabled)
-            .cursor_pointer()
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |hovered, cx| {
                     *hovered = *over;
@@ -1378,7 +1396,6 @@ impl Photos {
                     .gap(px(12.))
                     .p(px(12.))
                     .rounded(style.metrics.card_radius)
-                    .cursor_pointer()
                     .hover(|this| this.bg(style.colors.subtle_hover))
                     .active(|this| this.bg(style.colors.subtle_pressed))
                     .on_click(cx.listener(move |this, _, window, cx| this.go(Showing::Person(id), window, cx)))
@@ -1443,7 +1460,6 @@ impl Photos {
                     .justify_center()
                     .h(px(36.))
                     .rounded_full()
-                    .cursor_pointer()
                     .child(icon.size(px(16.)))
             };
             let face = portrait_of(of, guess.face, px(15.), &self.pictures, window, cx);
@@ -1591,10 +1607,8 @@ fn put<T>(place: &mut Loaded<T>, answer: Result<T, Error>, trouble: &mut Option<
 }
 
 fn years_ago(years: i16) -> SharedString {
-    const WORDS: [&str; 9] = ["Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
     match years {
         1 => "1 year ago".into(),
-        2..=10 => format!("{} years ago", WORDS[years as usize - 2]).into(),
         _ => format!("{years} years ago").into(),
     }
 }

@@ -3,7 +3,7 @@
 use std::{collections::HashMap, fs, path::PathBuf};
 
 use gpui_kit::{App, Context, Entity};
-use hub_app::{Account, keep};
+use hub_app::{keep, own_folder};
 use hub_client::protocol::calendar::{Calendar, CalendarContent};
 use uuid::Uuid;
 
@@ -33,12 +33,12 @@ impl Ticks {
     }
 }
 
-/// Photos change how the whole calendar looks, so they wait until somebody wants them.
+/// Photos change how the whole calendar looks, and not everybody looks at the stars, so these wait until somebody wants
+/// them.
 fn usually_on(calendar: &Calendar) -> bool {
-    !matches!(&calendar.details.content, CalendarContent::Provided { by, .. } if by == "photos")
+    !matches!(&calendar.details.content, CalendarContent::Provided { by, .. } if by == "photos" || by == "sky")
 }
 
 fn file(cx: &App) -> Option<PathBuf> {
-    let user = cx.global::<Account>().me.user_id;
-    Some(hub_app::folder()?.join(format!("calendars-{user}.json")))
+    Some(own_folder(cx)?.join("calendars.json"))
 }

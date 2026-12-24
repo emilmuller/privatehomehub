@@ -5,7 +5,7 @@ use std::{
 };
 
 use crate::{
-    ActiveStyle, Avatar, Icon, Style, StyledText,
+    ActiveStyle, Avatar, Button, Icon, Style, StyledText,
     focus::KeyboardFocus,
     motion::{GLIDE, Opens, blend},
     on_photo::off_photo,
@@ -18,8 +18,8 @@ use gpui_kit::component::{Selectable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnimationExt, AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, EntityId, Font, FontWeight,
-    Global, Hsla, Pixels, Point, Role, SharedString, SpringAnimation, TextRun, Toggled, Window, WindowId, anchored,
-    canvas, deferred, div, point, px, transparent_black,
+    Global, Hsla, MouseButton, Pixels, Point, Role, SharedString, SpringAnimation, TextRun, Toggled, Window, WindowId,
+    anchored, canvas, deferred, div, point, px, transparent_black,
 };
 use uuid::Uuid;
 
@@ -44,7 +44,7 @@ pub fn flyout<E: IntoElement>(
 }
 
 /// What everything small that floats is drawn on.
-fn floats(cx: &App) -> Div {
+pub(crate) fn floats(cx: &App) -> Div {
     let c = &cx.style().colors;
     div().rounded(MENU_RADIUS).bg(c.flyout).border_1().border_color(c.flyout_border).shadow_lg()
 }
@@ -106,6 +106,12 @@ impl Picked {
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
+    }
+
+    /// The same as a button, for where there are only a few of them and room for all.
+    pub fn button(self, id: impl Into<ElementId>) -> Button {
+        let button = Button::new(id, self.text);
+        if let Some(icon) = self.icon { button.icon(icon) } else { button }
     }
 
     /// With the picture of the person whose name it is.
@@ -445,6 +451,24 @@ pub fn open_menu(
     put_up(OpenMenu { place, options, on_pick: Rc::new(on_pick), at: None, selected: None, from: None }, window, cx);
 }
 
+/// For rows and cards. What a click with the right button offers is the same as under the three dots, so both ask one
+/// function.
+pub trait RightClickMenu: InteractiveElement + Sized {
+    fn right_click_menu<Run>(self, make: impl Fn(&mut Window, &mut App) -> (Vec<Picked>, Run) + 'static) -> Self
+    where
+        Run: Fn(usize, &mut Window, &mut App) + 'static,
+    {
+        self.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            // Not for what is around it as well.
+            cx.stop_propagation();
+            let (options, run) = make(window, cx);
+            open_menu(event.position, options, run, window, cx);
+        })
+    }
+}
+
+impl<E: InteractiveElement> RightClickMenu for E {}
+
 fn put_up(menu: OpenMenu, window: &mut Window, cx: &mut App) {
     if !menu.options.is_empty() {
         cx.default_global::<OpenMenus>().open.insert(window.window_handle().window_id(), menu);
@@ -484,6 +508,11 @@ pub(crate) fn init(cx: &mut App) {
         cx.stop_propagation();
     })
     .detach();
+}
+
+pub(crate) fn is_menu_open(window: &Window, cx: &App) -> bool {
+    let id = window.window_handle().window_id();
+    cx.try_global::<OpenMenus>().is_some_and(|menus| menus.open.contains_key(&id))
 }
 
 /// The menu that is open in this window. Every window of the app has this on top.
@@ -771,7 +800,6 @@ impl RenderOnce for Switch {
             .max_w_full()
             .items_center()
             .gap(px(12.))
-            .cursor_pointer()
             .text_body(&style)
             .track_focus(&focus.handle)
             .on_click(move |_, window, cx| on_change(!on, window, cx))

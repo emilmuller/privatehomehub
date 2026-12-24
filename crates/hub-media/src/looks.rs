@@ -2,12 +2,12 @@
 
 use image::{DynamicImage, GrayImage, imageops::FilterType};
 
-/// Measured to find photos that go well behind words.
+/// Measured to find photos that go well with words and buttons on them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Looks {
     /// The strongest edges, from 0 for a blur to 1. A sharp face in front of a blurred garden is sharp.
     pub sharp: f32,
-    /// How much goes on in the upper left, where the words are. A calm sky is close to 0, a tree in winter over 0.3.
+    /// How much goes on in the upper left, where a sky is if there is one. A calm sky is close to 0, a tree in winter over 0.3.
     pub unrest: f32,
     /// How light it is there, from 0 to 1.
     pub light: f32,

@@ -406,13 +406,13 @@ impl MapView {
                 .rounded_full()
                 .child(marker::draw(marker, px(radius), cx))
                 .when(!is_still && marker.looks != Looks::Home, |this| {
-                    this.cursor_pointer().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(
-                        cx.listener(move |this, _, _, cx| {
+                    this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(
+                        move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.lead_to(id, cx);
                             cx.emit(MapEvent::Picked(id));
-                        }),
-                    )
+                        },
+                    ))
                 });
             drawn.push(face.into_any_element());
             if let Looks::Person { words, .. } = &marker.looks
@@ -456,7 +456,6 @@ impl MapView {
                 .items_center()
                 .justify_center()
                 .size(px(34.))
-                .cursor_pointer()
                 .hover(|this| this.bg(c.subtle_hover))
                 .active(|this| this.bg(c.subtle_pressed))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -534,7 +533,6 @@ impl MapView {
             .text_size(px(10.5))
             .line_height(px(14.))
             .text_color(style.colors.text_secondary)
-            .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| {
                 cx.stop_propagation();
@@ -693,7 +691,7 @@ impl Render for MapView {
             .children(markers)
             .child(self.thanks(cx))
             .map(|this| match self.is_still {
-                true => this.cursor_pointer().on_click(cx.listener(|_, _, _, cx| cx.emit(MapEvent::Opened))),
+                true => this.on_click(cx.listener(|_, _, _, cx| cx.emit(MapEvent::Opened))),
                 false => this
                     .cursor(if is_grabbed { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
                     .on_scroll(cx.listener(move |this, event, window, cx| {

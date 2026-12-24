@@ -56,6 +56,11 @@ impl Code {
         Self::new(Some(if CMDLET.is_match(text) { "powershell" } else { "bash" }), text.to_owned())
     }
 
+    /// All of a file, in the language that its name ends with.
+    pub fn file(name: &str, text: impl Into<SharedString>) -> Self {
+        Self::new(Some(name.rsplit('.').next().unwrap_or(name)), text)
+    }
+
     /// What somebody is asked to allow, before a tool does it.
     pub fn asked(tool: &str, details: &str) -> Self {
         match tool {

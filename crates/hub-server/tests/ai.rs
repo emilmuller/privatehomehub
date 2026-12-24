@@ -392,7 +392,7 @@ async fn another_model_steps_in_when_one_has_no_credit() {
         (1, Some("Outside"), Absence::NoCredit)
     );
     let told = async {
-        while ai.notifications().await.unwrap().iter().all(|told| !told.title.contains("Outside has no credit left")) {
+        while ai.notifications().await.unwrap().iter().all(|told| !told.title.contains("Outside is out of credit")) {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
@@ -830,7 +830,7 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     assert!(details.entries.iter().any(|entry| {
         matches!(&entry.body, EntryBody::Notice { text, .. } if text.contains("New (event): Class trip") && text.contains("Tell them the day."))
     }));
-    assert!(!is_private(&mut books, id).await, "everybody could see it");
+    assert!(!is_private(&mut books, id).await, "everyone could see it");
     assert!(ai.schedules().await.unwrap()[0].is_over());
     assert_eq!(asked(&model, "surprise"), 0);
 
@@ -1594,7 +1594,7 @@ async fn other_ai_apps_use_the_hub_as_far_as_their_person_allows() {
     let small = OtherApp::new(&hub, &emil, Access::Read, false).await;
     assert_eq!(small.tools().await, ["search", "describe_data", "query", "agenda"]);
     let (found, failed) = small.call("search", json!({ "query": "short answers" })).await;
-    assert!(!failed && found == "Nothing found.", "{found}");
+    assert!(!failed && found == "No results.", "{found}");
     let look = |database: &str, table: &str| json!({ "database": database, "sql": format!("select * from {table}") });
     assert!(small.call("query", look("home", "shopping")).await.0.contains("milk"));
     for (name, input) in [
@@ -1658,7 +1658,7 @@ async fn it_goes_through_what_it_found_page_by_page() {
     }
     assert_eq!(seen.len(), 21);
     let (text, _) = app.call("search", json!({ "query": "swimming", "after": 21 })).await;
-    assert_eq!(text, "That was all.");
+    assert_eq!(text, "No more results.");
     let (text, _) = app.call("search", json!({ "query": "", "kinds": ["note"] })).await;
     assert!(text.contains("“Swimming trunks” (note, private, id"), "{text}");
 }
@@ -1754,7 +1754,7 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
     assert_eq!(anna.glances().await.unwrap()[&id].big, "1 to buy");
     assert_eq!(refusal(anna.screen(id, &doing("nothing", json!({}))).await.unwrap_err()), ProblemCode::BadRequest);
     let no = anna.screen(id, &doing("add", json!({ "name": "Bread" }))).await.unwrap_err();
-    assert!(matches!(&no, Error::Refused(problem) if problem.title == "That is on the list already"), "{no:?}");
+    assert!(matches!(&no, Error::Refused(problem) if problem.title == "This is already on the list"), "{no:?}");
 
     // A private one can look at what the family shares, and nobody else has it.
     let chat = new_chat(&emil.ai()).await;
@@ -1954,7 +1954,7 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
             let command = "echo hello; sleep 3; echo bye; exit 3";
             call("run_command", json!({ "command": command, "purpose": "To try it.", "background": true }))
         }
-        last if last.contains("It ended with code 3") => say("That went wrong."),
+        last if last.contains("Exit code 3") => say("That went wrong."),
         last if last.contains("in the background") => say("All tidy."),
         last => say(last),
     })
@@ -1975,7 +1975,7 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
             && details.conversation.state == ConversationState::Waiting
     })
     .await;
-    assert!(details.conversation.problem.unwrap().contains("until your computer is on"));
+    assert!(details.conversation.problem.unwrap().contains("Waiting for your computer"));
     let app = tokio::spawn(shop.hands.clone().work());
 
     // Looking needs no yes, but it would come too early while the change before it still waits for one.
@@ -2004,7 +2004,7 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
         _ => None,
     });
     let (headline, report) = news.unwrap();
-    assert!(headline.contains("It ended with code 3") && report.unwrap().contains("bye"), "{headline}");
+    assert!(headline.contains("Exit code 3") && report.unwrap().contains("bye"), "{headline}");
     let state = details.commands.iter().map(|command| command.state).collect::<Vec<_>>();
     assert_eq!(state, [CommandState::Ended { code: Some(3) }]);
 
@@ -2083,7 +2083,7 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     ai.say(id, "Write two").await.unwrap();
     let details = until_idle(&ai, id).await;
     let (output, failed) = results(&details).pop().unwrap();
-    assert!(failed && output.contains("change nothing yet") && made() == "one", "{output}");
+    assert!(failed && output.contains("This folder is read-only") && made() == "one", "{output}");
     let_it(Freedom::Ask).await;
     ai.say(id, "Write two").await.unwrap();
     until(&ai, id, "a question", asks).await;
@@ -2107,7 +2107,7 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     ai.say(id, "How is it going").await.unwrap();
     let details = until_idle(&ai, id).await;
     assert_eq!(answers(&details).last().unwrap(), "Still waiting.");
-    assert!(results(&details).last().unwrap().0.contains("goes on in the background"), "{details:?}");
+    assert!(results(&details).last().unwrap().0.contains("Still running in the background"), "{details:?}");
     shop.hands.stop_command(id, details.commands[0].number);
     until(&ai, id, "the end of the command", |details| details.commands[0].state == CommandState::Stopped).await;
     // That is no reason to begin to work again.
@@ -2341,9 +2341,9 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
     // The rules are the same as well: only Anna decides what she is called, and only the owner sees the backups.
     let id = emil.people().await.unwrap().into_iter().find(|one| one.person.name == "Anna").unwrap().person.id;
     let (said, failed) = does(&emil, "people.rename", json!({ "id": id, "name": "Mum" })).await;
-    assert!(failed && said.contains("Only Anna can decide this"), "{said}");
+    assert!(failed && said.contains("Only Anna can change this"), "{said}");
     let (said, failed) = does(&anna, "backups.list", json!({})).await;
-    assert!(failed && said.contains("Only the owner"), "{said}");
+    assert!(failed && said.contains("Only the hub's owner"), "{said}");
 
     // What cannot be taken back needs a yes, and what somebody reads there comes from the hub.
     let (ai, id) = start(&emil, "calendars.delete", json!({ "id": football })).await;
@@ -2389,7 +2389,7 @@ async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
         ai.say(id, words).await.unwrap();
         (id, results(&until_idle(&ai, id).await).remove(0).0)
     };
-    assert_eq!(ask(&emil, "Where is Anna?").await.1, "Nobody shares where they are at the moment.");
+    assert_eq!(ask(&emil, "Where is Anna?").await.1, "Nobody is sharing their location right now.");
 
     let (emils, annas) = (open_chats(&emil, folder.path()).await, open_chats(&anna, folder.path()).await);
     let mut known = annas.view();
@@ -2418,7 +2418,7 @@ async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
     assert!(said.starts_with("Anna") && said.contains("9.6 km from home") && said.contains("36 km/h"), "{said}");
     assert!(!said.contains("60."), "no coordinates stay in a conversation: {said}");
     // Leo lives in the same home, but Anna does not share it with him.
-    assert_eq!(ask(&leo, "Where is Anna?").await.1, "Nobody shares where they are at the moment.");
+    assert_eq!(ask(&leo, "Where is Anna?").await.1, "Nobody is sharing their location right now.");
     let (_, said) = ask(&leo, "Tell me when Anna is nearly home").await;
     assert!(said.contains("not exactly one person"), "{said}");
 
@@ -2433,12 +2433,12 @@ async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
 
     // She leaves the AI out, and it is as if nobody shared anything. Emil still sees her.
     annas.share_location_with_ai(chat, share, false).unwrap();
-    answer(&emil, "Nobody shares").await;
+    answer(&emil, "Nobody is sharing").await;
     assert!(emils.positions().borrow().contains_key(&share));
     annas.share_location_with_ai(chat, share, true).unwrap();
     answer(&emil, "from home").await;
     annas.stop_sharing_location(chat, share).unwrap();
-    answer(&emil, "Nobody shares").await;
+    answer(&emil, "Nobody is sharing").await;
     hub.running.stop().await.unwrap();
 }
 
@@ -2537,7 +2537,7 @@ async fn it_finds_what_is_written_in_files() {
     model(&emil, 100_000, move |seen| match seen.last() {
         last if last.contains("INV-0917") && last.contains("Page 1") => say("In January 2028."),
         last if last.contains("INV-0917") => call("read_document", json!({ "id": boiler })),
-        last if last.contains("## ") || last.contains("None of these") => say("That is all."),
+        last if last.contains("## ") || last.contains("No file contains any") => say("That is all."),
         last => call("find_text", json!({ "what": "it", "words": last })),
     })
     .await;
@@ -2556,7 +2556,7 @@ async fn it_finds_what_is_written_in_files() {
     let read = ask(&emil, "boiler valve").await;
     assert!(read[1].contains("next service in January 2028"), "{}", read[1]);
     let nothing = ask(&emil, "zeppelin").await;
-    assert!(nothing[0].contains("None of these words"), "{}", nothing[0]);
+    assert!(nothing[0].contains("No file contains any of these words"), "{}", nothing[0]);
 }
 
 #[tokio::test]
@@ -2915,7 +2915,7 @@ async fn it_uses_the_house_and_connects_it_with_something_new() {
     let (guide, failed) = does(&emil, "look_at_plugins", json!({})).await;
     assert!(!failed && guide.contains("Home Assistant") && guide.contains("function keep_up"), "{guide}");
     let (no, failed) = does(&anna, "look_at_plugins", json!({})).await;
-    assert!(failed && no.contains("Only the owner"), "{no}");
+    assert!(failed && no.contains("Only the hub's owner"), "{no}");
     let (no, failed) = does(&emil, "save_plugin", json!({ "code": "const plugin = {", "why": "New" })).await;
     assert!(failed && no.contains("plugin:1"), "nobody is asked about something broken: {no}");
 

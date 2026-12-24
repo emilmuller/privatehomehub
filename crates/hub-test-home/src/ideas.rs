@@ -29,7 +29,7 @@ pub fn look_into(task: &str, turn: usize) -> Say {
             let sql =
                 format!("select name, starts, ends from events join entities using (id) where name ilike '{words}'");
             Say {
-                thinking: "First I check that it is true, and that nobody has taken care of it.",
+                thinking: "Checking first whether this is true and still open.",
                 calls: vec![("query", json!({ "database": "home", "sql": sql }))],
                 ..Say::default()
             }
@@ -39,14 +39,15 @@ pub fn look_into(task: &str, turn: usize) -> Say {
                 "suggest",
                 json!({
                     "title": "Try on the ski boots this Sunday?",
-                    "text": "You leave for the mountains in four weeks. Emma and Leo have grown since last winter, and \
-                             changing boots takes the shop about a week. Everybody is at home on Sunday from 10 to 11.",
-                    "button": "Put it into the calendar"
+                    "text": "You leave for the mountains in four weeks. Emma and Leo have grown since last winter, \
+                             and the shop needs about a week to exchange boots. Everyone is at home on Sunday from 10 \
+                             to 11.",
+                    "button": "Add to calendar"
                 }),
             )],
             ..Say::default()
         },
-        _ => Say { text: "The bill came by mail on Friday and is paid, so there is nothing to do.", ..Say::default() },
+        _ => Say { text: "The bill came by email on Friday and is paid.", ..Say::default() },
     }
 }
 
@@ -62,13 +63,13 @@ pub fn wanted(turn: usize) -> Say {
         0 => Say {
             calls: vec![(
                 "change_data",
-                json!({ "database": "home", "summary": "Put the ski boots into the calendar", "statements": [add] }),
+                json!({ "database": "home", "summary": "Adding the ski boots to the calendar", "statements": [add] }),
             )],
             ..Say::default()
         },
         _ => Say {
-            text: "It's in the family's calendar: **Sunday from 10 to 11**. If something is too small, I'll look up \
-                   which shop has the right size.",
+            text: "It's in the family calendar: Sunday from 10 to 11. If a boot is too small, I'll check which shop \
+                   has the right size.",
             ..Say::default()
         },
     }
