@@ -224,6 +224,12 @@ impl Visitor {
     pub fn open(room: &Key, guest: Uuid, sealed: &Bytes) -> Result<Self> {
         open(room, &[b"visitor", guest.as_bytes()], sealed.as_ref())
     }
+
+    /// Stands for this guest with this key. Whoever lets them in means the key as well, so nobody can exchange it
+    /// afterwards.
+    pub fn mark(&self, guest: Uuid) -> Uuid {
+        Uuid::from_bytes(crate::link::derive(&[guest.as_bytes(), self.key.as_ref()], &[b"mark"]))
+    }
 }
 
 impl Room {
@@ -280,5 +286,7 @@ mod tests {
         let sealed = visitor.seal(&keys.room, guest);
         assert_eq!(Visitor::open(&keys.room, guest, &sealed), Ok(visitor));
         assert_eq!(Visitor::open(&keys.room, Uuid::nil(), &sealed), Err(MeetError::Sealed));
+        let visitor = Visitor::open(&keys.room, guest, &sealed).unwrap();
+        assert_ne!(visitor.mark(guest), Visitor { key: vec![1, 3].into(), ..visitor.clone() }.mark(guest));
     }
 }

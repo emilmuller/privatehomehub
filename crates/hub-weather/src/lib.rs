@@ -291,6 +291,7 @@ mod tests {
             gusts: None,
             wind_from: None,
             clouds: 0.0,
+            layers: None,
             humidity: None,
             uv: None,
             range: None,

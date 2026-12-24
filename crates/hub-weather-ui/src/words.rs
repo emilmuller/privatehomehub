@@ -1,7 +1,8 @@
 //! How the weather is said and which pictures and colours go with it.
 
 use gpui_kit::{Hsla, rgb};
-use hub_client::protocol::weather::{Conditions, Forecast, Sky, WeatherHour};
+use hub_client::protocol::weather::{CloudLayers, Conditions, Forecast, Sky, WeatherHour};
+use hub_sky::Weather;
 use hub_ui::{Icon, Style, region};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 
@@ -19,6 +20,37 @@ pub fn icon(sky: Conditions, night: bool) -> Icon {
         Sky::Sleet => "sleet",
         Sky::Snow => "snowfall",
     })
+}
+
+/// The same for the sky that is drawn behind it.
+pub fn weather(hour: &WeatherHour) -> Weather {
+    // Without the layers, most of the clouds are taken for low ones.
+    let layers =
+        hour.layers.unwrap_or(CloudLayers { low: hour.clouds * 0.9, middle: 0., high: hour.clouds * 0.5, fog: 0. });
+    // A symbol with rain is right even where less than a tenth of a millimetre is expected.
+    let falls = if hour.sky.is_wet() { (hour.precipitation / f64::from(hour.hours)).max(0.15) } else { 0. };
+    let (rain, snow) = match hour.sky.kind {
+        Sky::Snow => (0., falls),
+        Sky::Sleet => (falls / 2., falls / 2.),
+        _ => (falls, 0.),
+    };
+    // Nothing falls out of a sky without clouds, whatever the numbers say. Showers let the sun through.
+    let least = match (hour.sky.is_wet(), hour.sky.showers) {
+        (true, true) => 0.62,
+        (true, false) => 1.,
+        (false, _) => 0.,
+    };
+    Weather {
+        low: layers.low.max(least) as f32,
+        middle: layers.middle as f32,
+        high: layers.high as f32,
+        rain: rain as f32,
+        snow: snow as f32,
+        fog: if hour.sky.kind == Sky::Fog { 0.9 } else { (layers.fog * 0.6) as f32 },
+        thunder: if hour.sky.thunder { 1. } else { 0. },
+        wind: hour.wind as f32,
+        wind_from: hour.wind_from.unwrap_or(270.) as f32,
+    }
 }
 
 /// Above freezing or below, as in every forecast that people in the north grew up with.
@@ -104,6 +136,7 @@ mod tests {
             gusts: None,
             wind_from: None,
             clouds: 1.,
+            layers: None,
             humidity: None,
             uv: None,
             range: None,

@@ -597,6 +597,7 @@ mod tests {
             title: "Family".into(),
             emoji: String::new(),
             members: vec![alice.member(MemberRole::Admin), bob.member(MemberRole::Member)],
+            link: None,
         };
         let mut alice_pc = alice.device();
         let door = alice_pc.create(chat, &state).unwrap().door;
@@ -653,7 +654,8 @@ mod tests {
         let bob = Person::new();
         let chat = Uuid::new_v4();
         let members = vec![alice.member(MemberRole::Member), bob.member(MemberRole::Member)];
-        let state = ChatState { kind: ChatKind::Direct, title: String::new(), emoji: String::new(), members };
+        let state =
+            ChatState { kind: ChatKind::Direct, title: String::new(), emoji: String::new(), members, link: None };
         let mut alice_pc = alice.device();
         let door = alice_pc.create(chat, &state).unwrap().door;
         let id = Uuid::new_v4();

@@ -1,9 +1,9 @@
 use std::time::Duration;
 
-use hub_calls::{Caller, Chats, Ending, Entered, Entering, From, Setup};
+use hub_calls::{Caller, Chats, Ending, Entered, Entering, From, Setup, ToGuest};
 use hub_client::{
     Chats as Client, Session,
-    messenger::{CallEnd, ChatView, Content, MemberRole, MemberView},
+    messenger::{CallEnd, ChatView, Content, MemberRole, MemberView, Wish},
     protocol::chats::{JoinCall, JoinedCall, LeftCall},
 };
 use tokio::{
@@ -17,6 +17,8 @@ use tokio::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::{Guests, link_of};
+
 /// Everybody in a chat whom a call could reach.
 pub fn others(chat: &ChatView) -> impl Iterator<Item = &MemberView> + Clone {
     chat.members.iter().filter(|member| !member.is_me && member.role != MemberRole::Ai)
@@ -25,6 +27,7 @@ pub fn others(chat: &ChatView) -> impl Iterator<Item = &MemberView> + Clone {
 /// The calls of somebody who is signed in, in all of their chats. They end when this is dropped.
 pub struct Phone {
     pub caller: Caller,
+    pub guests: Guests,
     /// Brings to the calls what happens in the chats and on the network.
     _work: JoinSet<()>,
 }
@@ -42,9 +45,19 @@ impl Phone {
         let (endings, ended) = unbounded_channel();
         let (signals, mut open) = unbounded_channel::<(Uuid, Vec<u8>)>();
         let (mut heard, mut view, mut turned) = (client.signals(), client.view(), session.hub().turned());
-        let bridge = Bridge { client: client.clone(), session, online: online.clone(), endings, signals };
+        let (guests, to_say) = Guests::new(session.clone(), client.clone());
+        let bridge = Bridge {
+            client: client.clone(),
+            session,
+            online: online.clone(),
+            endings,
+            signals,
+            guests: guests.clone(),
+        };
         let caller = Caller::start(setup, bridge)?;
         let mut work = JoinSet::new();
+        work.spawn_on(guests.clone().talk(to_say), online);
+        work.spawn_on(guests.clone().follow(caller.clone()), online);
         work.spawn_on(
             async move {
                 while let Some((chat, data)) = open.recv().await {
@@ -89,7 +102,7 @@ impl Phone {
             },
             online,
         );
-        Ok((Self { caller, _work: work }, ended))
+        Ok((Self { caller, guests, _work: work }, ended))
     }
 }
 
@@ -102,6 +115,7 @@ struct Bridge {
     endings: UnboundedSender<Ending>,
     /// What to tell the others, one after the other.
     signals: UnboundedSender<(Uuid, Vec<u8>)>,
+    guests: Guests,
 }
 
 impl Chats for Bridge {
@@ -156,14 +170,34 @@ impl Chats for Bridge {
         });
     }
 
-    fn leave(&self, chat: Uuid, video: bool) {
+    fn is_open(&self, chat: Uuid) -> bool {
+        self.client.view().borrow().chat(chat).is_some_and(|chat| link_of(chat).is_some())
+    }
+
+    fn decide(&self, _: Uuid, guest: Uuid, is_in: bool) {
+        let guests = self.guests.clone();
+        self.online.spawn(async move { guests.decide(guest, is_in).await });
+    }
+
+    fn tell_guest(&self, what: ToGuest, answer: Box<dyn FnOnce(bool) + Send>) {
+        self.guests.tell(what, answer);
+    }
+
+    fn new_key(&self, chat: Uuid, epoch: u64) {
+        if let Err(error) = self.client.change(chat, Wish::NewKey(epoch)) {
+            tracing::warn!(%error, "a call does not get another key");
+        }
+    }
+
+    fn leave(&self, chat: Uuid, video: bool, is_meeting: bool) {
         let this = self.clone();
         self.online.spawn(async move {
             match this.session.leave_call(chat).await {
                 Ok(LeftCall { was_last: true, seconds }) => {
                     let talked = |seconds| Ending::Done { lasted: Duration::from_secs(u64::from(seconds)) };
                     // Between two people, whoever called says it.
-                    if !this.is_group(chat) {
+                    // Nobody missed a meeting to which nobody came.
+                    if !this.is_group(chat) || is_meeting && seconds.is_none() {
                         return;
                     }
                     this.write(chat, video, seconds.map_or(Ending::Missed, talked));

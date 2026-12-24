@@ -1,16 +1,18 @@
 //! Takes a device into the calls of its hub, wherever the device is.
 //!
 //! [`Phone`] puts together what an app needs: its chats, its connection to the hub, and the engine for calls. It draws
-//! nothing.
+//! nothing. [`Guests`] is about people who join with a link.
 //!
 //! At home it talks to the hub directly. Anywhere else only the way of `hub-away` leads there, which looks like nothing
 //! that a call knows. So this does on the device what a hub does for a call in another home: it stands in for the hub,
 //! and passes packets on as they are.
 
+mod guests;
 mod phone;
 
 use std::{sync::Arc, time::Duration};
 
+pub use guests::{Guests, Waiting, link_of};
 use hub_client::{
     Error, Flow, Session,
     protocol::chats::{JoinCall, JoinedCall},
