@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::Colour;
+use crate::Color;
 
 /// What stands behind the sign-in, and behind Home as long as there is no photo.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -23,13 +23,20 @@ pub enum Scene {
     Land(Box<Land>),
 }
 
+impl Scene {
+    /// Whether something falls, flies or bursts in it, so that a slow picture would show.
+    pub fn is_lively(&self) -> bool {
+        matches!(self, Self::Land(land) if land.falls.is_some() || land.fireworks > 0. || land.lanterns)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Powder {
     /// From the one in front to the one furthest away.
-    pub colours: [Colour; 4],
+    pub colors: [Color; 4],
     /// Rather dark, because words lie on it.
-    pub behind: Colour,
+    pub behind: Color,
 }
 
 /// A piece of land under a sky: ridges behind each other in the mist, with what grows, stands, falls and glows there.
@@ -40,7 +47,7 @@ pub struct Powder {
 #[serde(default, deny_unknown_fields)]
 pub struct Land {
     /// The sky from above, in the middle, and at the horizon.
-    pub sky: [Colour; 3],
+    pub sky: [Color; 3],
     pub stars: f32,
     pub northern_lights: f32,
     pub clouds: f32,
@@ -51,11 +58,11 @@ pub struct Land {
     pub ridges: u8,
     /// From 0 for gentle hills to 1 for steep mountains.
     pub steep: f32,
-    /// The colours of the ridges furthest away and closest.
-    pub far: Colour,
-    pub near: Colour,
+    /// The colors of the ridges furthest away and closest.
+    pub far: Color,
+    pub near: Color,
     /// What is right in front: grass, sand or snow.
-    pub ground: Colour,
+    pub ground: Color,
     pub trees: Option<Trees>,
     pub mist: f32,
     /// How much snow lies on mountains, trees and roofs.
@@ -63,10 +70,10 @@ pub struct Land {
     /// How high the water stands in the picture, if there is any. It lies in front and shows everything upside down.
     pub water: Option<f32>,
     pub falls: Option<Falls>,
-    /// The colour of windows, candles and lanterns.
-    pub lamps: Colour,
-    /// Two colours for northern lights, fireworks and flowers.
-    pub bright: [Colour; 2],
+    /// The color of windows, candles and lanterns.
+    pub lamps: Color,
+    /// Two colors for northern lights, fireworks and flowers.
+    pub bright: [Color; 2],
     pub stands: Option<Stands>,
     pub fireworks: f32,
     /// Lamps of clay on the water.
@@ -86,7 +93,7 @@ pub struct Light {
     pub size: f32,
     /// How far its light reaches.
     pub glow: f32,
-    pub colour: Colour,
+    pub color: Color,
     /// How much of a moon is lit. 1 for a sun.
     pub lit: f32,
 }
@@ -96,7 +103,7 @@ pub struct Light {
 pub struct Trees {
     pub kind: Tree,
     /// Every tree has something between these two.
-    pub colours: [Colour; 2],
+    pub colors: [Color; 2],
     /// How large they are. 1 is usual.
     pub size: f32,
 }
@@ -113,7 +120,7 @@ pub enum Tree {
 #[serde(deny_unknown_fields)]
 pub struct Falls {
     pub kind: Falling,
-    pub colours: [Colour; 2],
+    pub colors: [Color; 2],
     pub amount: f32,
 }
 
@@ -141,7 +148,7 @@ pub enum Stands {
 impl Default for Land {
     fn default() -> Self {
         Self {
-            sky: [Colour(0x0d1b33), Colour(0x2f4a72), Colour(0x8fa6bf)],
+            sky: [Color(0x0d1b33), Color(0x2f4a72), Color(0x8fa6bf)],
             stars: 0.,
             northern_lights: 0.,
             clouds: 0.3,
@@ -149,16 +156,16 @@ impl Default for Land {
             horizon: -0.05,
             ridges: 6,
             steep: 0.4,
-            far: Colour(0x7088a3),
-            near: Colour(0x16263a),
-            ground: Colour(0x1a2a33),
+            far: Color(0x7088a3),
+            near: Color(0x16263a),
+            ground: Color(0x1a2a33),
             trees: None,
             mist: 0.5,
             snow: 0.,
             water: None,
             falls: None,
-            lamps: Colour(0xffb765),
-            bright: [Colour(0x4dffa6), Colour(0xa56bff)],
+            lamps: Color(0xffb765),
+            bright: [Color(0x4dffa6), Color(0xa56bff)],
             stands: None,
             fireworks: 0.,
             floating_lamps: false,
@@ -170,6 +177,6 @@ impl Default for Land {
 
 impl Default for Light {
     fn default() -> Self {
-        Self { x: 0.5, y: 0.3, size: 0., glow: 0.4, colour: Colour(0xffe2b8), lit: 1. }
+        Self { x: 0.5, y: 0.3, size: 0., glow: 0.4, color: Color(0xffe2b8), lit: 1. }
     }
 }

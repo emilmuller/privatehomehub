@@ -2,11 +2,11 @@ use std::{fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize, de::Error};
 
-/// A colour as people write it, such as `#4c97f5`.
+/// A color as people write it, such as `#4c97f5`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Colour(pub u32);
+pub struct Color(pub u32);
 
-impl Colour {
+impl Color {
     /// Red, green and blue from 0 to 1, as a screen gets them.
     pub fn parts(self) -> [f32; 3] {
         [16, 8, 0].map(|shift| (self.0 >> shift & 0xff) as f32 / 255.)
@@ -18,46 +18,46 @@ impl Colour {
     }
 }
 
-impl fmt::Display for Colour {
+impl fmt::Display for Color {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "#{:06x}", self.0)
     }
 }
 
-impl fmt::Debug for Colour {
+impl fmt::Debug for Color {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, f)
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct NoColour;
+pub struct NoColor;
 
-impl fmt::Display for NoColour {
+impl fmt::Display for NoColor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a colour looks like #4c97f5")
+        f.write_str("a color looks like #4c97f5")
     }
 }
 
-impl std::error::Error for NoColour {}
+impl std::error::Error for NoColor {}
 
-impl FromStr for Colour {
-    type Err = NoColour;
+impl FromStr for Color {
+    type Err = NoColor;
 
-    fn from_str(text: &str) -> Result<Self, NoColour> {
+    fn from_str(text: &str) -> Result<Self, NoColor> {
         let digits = text.trim().trim_start_matches('#');
         let value = (digits.len() == 6).then(|| u32::from_str_radix(digits, 16).ok()).flatten();
-        value.map(Self).ok_or(NoColour)
+        value.map(Self).ok_or(NoColor)
     }
 }
 
-impl Serialize for Colour {
+impl Serialize for Color {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
 }
 
-impl<'de> Deserialize<'de> for Colour {
+impl<'de> Deserialize<'de> for Color {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         std::borrow::Cow::<str>::deserialize(deserializer)?.parse().map_err(D::Error::custom)
     }

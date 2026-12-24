@@ -1,6 +1,6 @@
 // The moon and Mars: rock with mountains and craters, and around Mars a thin sky full of dust.
 @group(0) @binding(1) var around: sampler;
-@group(0) @binding(2) var colour_map: texture_2d<f32>;
+@group(0) @binding(2) var color_map: texture_2d<f32>;
 @group(0) @binding(3) var slopes_east: texture_2d<f32>;
 @group(0) @binding(4) var slopes_north: texture_2d<f32>;
 
@@ -25,7 +25,7 @@ fn ball(in: Corner) -> @location(0) vec4f {
     let cover = covers(eye, ray);
 
     // The map of the moon is only grey.
-    let map = textureSampleGrad(colour_map, around, land.uv, land.dx, land.dy).rgb;
+    let map = textureSampleGrad(color_map, around, land.uv, land.dx, land.dy).rgb;
     let base = mix(pow(map.rrr, vec3f(1.55)) * 1.35, pow(map, vec3f(2.2)), is_mars);
     let tilt = vec2f(
         slope(textureSampleGrad(slopes_east, around, land.uv, land.dx, land.dy).r),

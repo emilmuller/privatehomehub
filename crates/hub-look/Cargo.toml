@@ -1,0 +1,26 @@
+[package]
+name = "hub-look"
+description = "How the apps look for each person: the theme they chose, those made at home, and when holidays bring theirs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+hub-dates.workspace = true
+hub-home.workspace = true
+hub-protocol.workspace = true
+hub-themes.workspace = true
+hub-web.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

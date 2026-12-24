@@ -33,6 +33,7 @@ mod session;
 mod sign_in;
 mod sources;
 mod talk;
+mod themes;
 mod updates;
 mod wiki;
 
@@ -52,6 +53,7 @@ pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
 pub use session::{SavedSession, Session};
 pub use sign_in::{PageSignIn, SignInFor};
 pub use talk::{Topic, Topics};
+pub use themes::LOOK;
 pub use updates::NewApp;
 
 use hub_protocol::HubLink;

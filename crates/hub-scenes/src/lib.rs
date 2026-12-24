@@ -4,6 +4,7 @@ mod ball;
 mod earth;
 mod heaven;
 mod land;
+mod small;
 
 use anyhow::{Result, bail};
 use hub_earth::Earth;
@@ -15,6 +16,7 @@ use ball::{Ball, Kind};
 
 pub use hub_earth::Spot;
 pub use hub_gpu::Picture;
+pub use small::small;
 
 /// One picture of a scene. Every scene arrives when a window opens, moves a little with the pointer, and comes closer
 /// when somebody signs in.

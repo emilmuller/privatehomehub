@@ -276,7 +276,7 @@ pub fn legible(color: Hsla, with: Hsla, least: f32) -> Hsla {
 
 #[cfg(test)]
 mod tests {
-    use hub_themes::{Colour, builtin};
+    use hub_themes::{Color, builtin};
 
     use super::*;
 
@@ -318,7 +318,7 @@ mod tests {
         let accent = Accent::from_one(rgb(0x0078d4));
         let odd = [[0xffffff, 0x000000, 0xffff00], [0x804020, 0x804020, 0x804020], [0xff0000, 0x00ff00, 0x0000ff]];
         let odd = odd.map(|[night, day, accent]| {
-            ("odd".to_owned(), Tones { night: Colour(night), day: Colour(day), accent: Colour(accent) })
+            ("odd".to_owned(), Tones { night: Color(night), day: Color(day), accent: Color(accent) })
         });
         let own = builtin().into_iter().filter_map(|theme| Some((theme.id, theme.tones?)));
         for (id, tones) in own.chain(odd) {

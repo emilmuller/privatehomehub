@@ -38,7 +38,7 @@ fn tone(x: vec3f) -> vec3f {
     return pow(clamp(y, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
 }
 
-// Makes colours for the eye. Half a step of noise hides the steps between dark ones.
+// Makes colors for the eye. Half a step of noise hides the steps between dark ones.
 fn developed(light: vec3f, at: vec2f, cover: f32) -> vec4f {
     let grain = (hash(vec3f(at, fract(view.life) * 61.0)) - 0.5) / 255.0;
     return vec4f(tone(light) + grain * cover, cover);

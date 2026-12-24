@@ -64,8 +64,8 @@ pub struct Beat {
 pub enum Good {
     /// Until the screen can show the next one, for as long as something flies or falls.
     Never,
-    /// A moment, for what only drifts.
-    AMoment,
+    /// This long while the scene moves at its full pace, and longer the slower it moves.
+    Moving(Duration),
     /// Until this much has passed, for what stands still.
     For(Duration),
 }
@@ -108,8 +108,10 @@ pub struct NewStill;
 
 impl<S: Scene> EventEmitter<NewStill> for Live<S> {}
 
-/// While it only drifts, so little changes that more would be a waste.
-const DRIFTING: Duration = Duration::from_millis(50);
+/// For [`Good::Moving`], when a scene only drifts. So little changes that more would be a waste.
+pub const DRIFTING: Duration = Duration::from_millis(50);
+/// The same for one in which something falls or flies.
+pub const FALLING: Duration = Duration::from_millis(16);
 const FLYING: Duration = Duration::from_millis(16);
 /// While it stands still, for the time of day.
 const STILL: Duration = Duration::from_secs(60);
@@ -325,10 +327,9 @@ impl<S: Scene> Live<S> {
         match good {
             _ if !is_seen => UNSEEN,
             Good::Never => FLYING,
-            Good::AMoment if follows => FLYING,
-            // The slower it moves, the longer a picture is good for.
-            Good::AMoment if self.pace > 0.02 => DRIFTING.div_f32(self.pace.clamp(CALMLY, 1.)),
-            Good::AMoment => STILL,
+            Good::Moving(_) if follows => FLYING,
+            Good::Moving(time) if self.pace > 0.02 => time.div_f32(self.pace.clamp(CALMLY, 1.)),
+            Good::Moving(_) => STILL,
             Good::For(time) => time,
         }
     }
@@ -397,7 +398,7 @@ impl<S: Scene> Drop for Live<S> {
     }
 }
 
-fn picture_of(Picture { size: (width, height), bytes, stride }: Picture) -> Option<Arc<RenderImage>> {
+pub(crate) fn picture_of(Picture { size: (width, height), bytes, stride }: Picture) -> Option<Arc<RenderImage>> {
     let row = width as usize * 4;
     let tight = if stride as usize == row {
         bytes

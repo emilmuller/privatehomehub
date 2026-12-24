@@ -12,6 +12,7 @@
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
+//! - [`HomeThemes`] are the themes to choose from, and what somebody chose.
 //! - [`HomePeople`] finds somebody by their name, and `hub_ui::Avatar` shows their picture.
 //! - [`Section`] is a place to go in the app. Every feature exports one, and [`set_badge`] says that something new is
 //!   there.
@@ -38,6 +39,7 @@ pub mod open;
 mod place_search;
 mod section;
 mod taskbar;
+mod themes;
 mod undo;
 mod windows;
 pub mod words;
@@ -61,6 +63,7 @@ pub use section::{
     set_badge, when_badges,
 };
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
+pub use themes::HomeThemes;
 pub use undo::{can_undo, gone, is_anything_done, undo};
 pub use windows::{
     Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,

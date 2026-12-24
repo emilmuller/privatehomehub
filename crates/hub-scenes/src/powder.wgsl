@@ -1,6 +1,6 @@
-// Clouds of coloured powder that somebody has thrown into the air, as on Holi.
+// Clouds of colored powder that somebody has thrown into the air, as on Holi.
 struct Powder {
-    // The colours of the powder, and of what is behind it.
+    // The colors of the powder, and of what is behind it.
     first: vec4f,
     second: vec4f,
     third: vec4f,

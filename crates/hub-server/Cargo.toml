@@ -39,6 +39,7 @@ hub-updates.workspace = true
 hub-index.workspace = true
 hub-internet.workspace = true
 hub-live.workspace = true
+hub-look.workspace = true
 hub-mail.workspace = true
 hub-media.workspace = true
 hub-chat-ai.workspace = true

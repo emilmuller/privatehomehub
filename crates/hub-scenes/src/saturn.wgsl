@@ -45,12 +45,12 @@ fn bands(n: vec3f) -> vec3f {
     let narrow = noise(vec3f(y * 37.0, 7.0, 1.0));
     let fine = noise(vec3f(y * 120.0, 9.0, 1.0));
     let mixed = wide * 0.55 + narrow * 0.30 + fine * 0.15;
-    var colour = mix(vec3f(0.60, 0.40, 0.21), vec3f(0.92, 0.76, 0.51), smoothstep(0.25, 0.72, mixed));
-    colour = mix(colour, vec3f(0.98, 0.87, 0.66), exp(-pow(y / 0.13, 2.0)) * 0.55);
+    var color = mix(vec3f(0.60, 0.40, 0.21), vec3f(0.92, 0.76, 0.51), smoothstep(0.25, 0.72, mixed));
+    color = mix(color, vec3f(0.98, 0.87, 0.66), exp(-pow(y / 0.13, 2.0)) * 0.55);
     // Towards the poles there is less haze, and it is blue there in the winter.
-    colour = mix(colour, vec3f(0.50, 0.52, 0.47), smoothstep(0.75, 1.25, abs(y)) * 0.6);
+    color = mix(color, vec3f(0.50, 0.52, 0.47), smoothstep(0.75, 1.25, abs(y)) * 0.6);
     let clouds = noise(vec3f(round_.xy * 34.0, y * 150.0)) * smoothstep(0.35, 0.7, narrow);
-    return colour * (0.94 + 0.10 * clouds);
+    return color * (0.94 + 0.10 * clouds);
 }
 
 @fragment
@@ -75,10 +75,10 @@ fn ball(in: Corner) -> @location(0) vec4f {
         }
         let out = max(dot(n, -ray), 0.0);
         let into = smoothstep(-0.05, 1.0, up) * max(up + 0.05, 0.0);
-        let colour = bands(normalize(p * vec3f(1.0, 1.0, 1.0 / FLAT)));
-        light = colour * into * mix(0.55, 1.0, pow(out, 0.35)) * shade * vec3f(1.12, 1.0, 0.84) * 0.98;
+        let color = bands(normalize(p * vec3f(1.0, 1.0, 1.0 / FLAT)));
+        light = color * into * mix(0.55, 1.0, pow(out, 0.35)) * shade * vec3f(1.12, 1.0, 0.84) * 0.98;
         // The rings are bright, and shine back onto the dark side.
-        light += colour * vec3f(0.95, 0.9, 0.8) * 0.030 * (1.0 - abs(n.z)) * smoothstep(0.3, -0.4, up);
+        light += color * vec3f(0.95, 0.9, 0.8) * 0.030 * (1.0 - abs(n.z)) * smoothstep(0.3, -0.4, up);
         // A haze above the clouds.
         light += vec3f(0.95, 0.80, 0.55) * pow(1.0 - out, 5.0) * smoothstep(-0.05, 0.4, up) * 0.10;
         let q = (eye + ray * (-dot(eye, ray))) * vec3f(1.0, 1.0, 1.0 / FLAT);

@@ -6961,6 +6961,7 @@ dependencies = [
  "hub-messenger",
  "hub-protocol",
  "hub-release",
+ "hub-themes",
  "hub-tls",
  "image",
  "jiff 1.1.1",
@@ -7486,6 +7487,26 @@ dependencies = [
  "uuid",
  "which",
  "zstd",
+]
+
+[[package]]
+name = "hub-look"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hub-dates",
+ "hub-home",
+ "hub-protocol",
+ "hub-themes",
+ "hub-web",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -8157,6 +8178,7 @@ dependencies = [
  "hub-line",
  "hub-live",
  "hub-local",
+ "hub-look",
  "hub-mail",
  "hub-media",
  "hub-messages",
@@ -8383,6 +8405,7 @@ dependencies = [
 name = "hub-themes"
 version = "0.1.0"
 dependencies = [
+ "jiff 1.1.1",
  "serde",
  "serde_json",
 ]

@@ -1,6 +1,6 @@
 //! What `land.wgsl` needs to know.
 
-use hub_themes::{Colour, Falling, Land, Powder, Stands, Tree};
+use hub_themes::{Color, Falling, Land, Powder, Stands, Tree};
 
 use crate::Shot;
 
@@ -15,11 +15,11 @@ pub(crate) struct Numbers([[f32; 4]; 20]);
 pub(crate) struct Thrown([[f32; 4]; 7]);
 
 pub(crate) fn thrown(powder: &Powder, shot: &Shot) -> Thrown {
-    let light = |colour: Colour| {
-        let [r, g, b] = colour.light();
+    let light = |color: Color| {
+        let [r, g, b] = color.light();
         [r, g, b, 1.]
     };
-    let [first, second, third, fourth] = powder.colours.map(light);
+    let [first, second, third, fourth] = powder.colors.map(light);
     let [frame, way] = frame(shot);
     Thrown([first, second, third, fourth, light(powder.behind), frame, way])
 }
@@ -33,8 +33,8 @@ fn frame(shot: &Shot) -> [[f32; 4]; 2] {
 }
 
 pub(crate) fn numbers(land: &Land, shot: &Shot) -> Numbers {
-    let with = |colour: Colour, more: f32| {
-        let [r, g, b] = colour.light();
+    let with = |color: Color, more: f32| {
+        let [r, g, b] = color.light();
         [r, g, b, more]
     };
     // From 0 to 1, whatever somebody wrote.
@@ -48,9 +48,9 @@ pub(crate) fn numbers(land: &Land, shot: &Shot) -> Numbers {
 
     let light = land.light;
     let trees = land.trees;
-    let [first, second] = trees.map_or([land.near; 2], |trees| trees.colours);
+    let [first, second] = trees.map_or([land.near; 2], |trees| trees.colors);
     let falls = land.falls;
-    let [falling, too] = falls.map_or([land.near; 2], |falls| falls.colours);
+    let [falling, too] = falls.map_or([land.near; 2], |falls| falls.colors);
     let kind = falls.map_or(0., |falls| match falls.kind {
         Falling::Snow => 0.,
         Falling::Petals => 1.,
@@ -63,7 +63,7 @@ pub(crate) fn numbers(land: &Land, shot: &Shot) -> Numbers {
         with(land.sky[1], part(land.northern_lights)),
         with(land.sky[2], part(land.clouds)),
         [across(light.x), place(light.y), part(light.size), part(light.glow)],
-        with(light.colour, part(light.lit)),
+        with(light.color, part(light.lit)),
         with(land.far, f32::from(land.ridges.clamp(2, 9))),
         with(land.near, part(land.steep)),
         with(land.ground, place(land.horizon).clamp(-0.7, 0.5)),

@@ -67,6 +67,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-homes", &["/homes"]),
     ("hub-mail", &["/mail/mailboxes", "/mail/counts", "/mail/drafts"]),
     ("hub-messages", &["/chats", "/chats/archive", "/chats/contacts", "/chats/calls", "/old-chats"]),
+    ("hub-look", &["/themes?time_zone=UTC"]),
     ("hub-notice", &["/notices?time_zone=UTC"]),
     ("hub-papers", &["/papers"]),
     ("hub-plugins", &["/house", "/plugins"]),

@@ -19,6 +19,7 @@ use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_live::Live;
+use hub_look::Looks;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
@@ -61,6 +62,7 @@ pub struct App {
     pub mail: Mail,
     pub posts: Posts,
     pub notices: Notices,
+    pub looks: Looks,
     pub days: Days,
     pub sources: Sources,
     pub plugins: Plugins,
@@ -142,6 +144,7 @@ pub fn router(app: App) -> Router {
         .merge(live::router())
         .merge(hub_papers::router())
         .merge(hub_notice::router())
+        .merge(hub_look::router())
         .merge(hub_day::router())
         .merge(hub_sources::router())
         .merge(hub_homes::router())

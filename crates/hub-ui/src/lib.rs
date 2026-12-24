@@ -45,6 +45,7 @@ mod parts;
 mod passing;
 mod people;
 mod region;
+mod scene;
 mod search;
 mod sign;
 mod slider;
@@ -52,6 +53,7 @@ mod smooth;
 mod style;
 mod system;
 mod taskbar;
+mod theme_preview;
 mod tick;
 mod window;
 mod window_icon;
@@ -91,6 +93,7 @@ pub use parts::{
 pub use passing::passing;
 pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
 pub use region::{Region, region};
+pub use scene::expect_scene;
 pub use search::search_key;
 pub use sign::Sign;
 pub use slider::Slider;
@@ -104,6 +107,7 @@ pub use taskbar::{
     Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,
     set_taskbar_marks, set_taskbar_tasks,
 };
+pub use theme_preview::ThemePreview;
 pub use tick::Tick;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, remove_system_shadow,

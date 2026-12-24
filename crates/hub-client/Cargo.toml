@@ -21,6 +21,7 @@ hub-media.workspace = true
 hub-messenger.workspace = true
 hub-protocol.workspace = true
 hub-release.workspace = true
+hub-themes.workspace = true
 hub-tls.workspace = true
 image.workspace = true
 reqwest = { workspace = true, features = ["query", "rustls-no-provider", "stream"] }

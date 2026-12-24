@@ -79,6 +79,22 @@ impl Deed {
 
 use Effect::{Final, Looks, Mine, Shared};
 
+/// What a theme is made of, see `hub-themes`.
+const THEME: &str = "\
+{ id?, name: string, about: string (a few words on what there is to see),
+  tones: { night: \"#rrggbb\" (very dark, the frame of windows in dark mode), day: \"#rrggbb\" (very light, the same in \
+light mode), accent: \"#rrggbb\" (buttons, selection, icons) } | null (colors of the system),
+  scene: \"none\" | \"earth\" | \"moon\" | \"mars\" | \"saturn\"
+    | { powder: { colors: [color, color, color, color], behind: color (dark) } }
+    | { land: { sky?: [top, middle, horizon], stars?, northern_lights?, clouds?, mist?, snow?, steep?, fireworks?, flowers? \
+(each 0 to 1), light?: { x, y (-1 to 1), size, glow (0 to 1), color, lit (0 to 1, less is a moon) }, horizon? (-1 to 1), \
+ridges? (2 to 9), far?: color, near?: color, ground?: color, trees?: { kind: \"fir\" | \"round\", colors: [color, color], size }, \
+water?: height (-1 to 0.5) | null, falls?: { kind: \"snow\" | \"petals\" | \"leaves\" | \"fireflies\", colors: [color, color], \
+amount } | null, lamps?: color, bright?: [color, color] (northern lights, fireworks and flowers), \
+stands?: \"town\" | \"palace\" | \"decorated_tree\" | null, floating_lamps?: boolean, lanterns?: boolean } }
+    (behind the sign-in and Home. Words lie on the left, so keep the light on the right and the sky rather dark),
+  when?: { holiday: { day: id of a special day such as \"diwali\", or \"MM-DD\", before: days, after: days } } | null }";
+
 pub static DEEDS: &[Deed] = &[
     // People
     deed("people.list", "GET", "/people", Looks, "", "Everybody at home, and who has an account.").open(),
@@ -216,6 +232,30 @@ pub static DEEDS: &[Deed] = &[
         "{ kind: string, wanted: boolean }",
         "Whether the person wants to hear of a sort of notice at all. Only when they say so.",
     ),
+    // How the apps look
+    deed(
+        "themes.list",
+        "GET",
+        "/themes?time_zone",
+        Looks,
+        "",
+        "All themes for the apps, the one that the person chose, and when the themes of holidays take its place. Read it \
+         before you make one: those that come with the app show what a good one is like.",
+    ),
+    deed(
+        "themes.choose",
+        "PUT",
+        "/themes/choice",
+        Mine,
+        "{ theme: id, seasons: boolean, holidays: boolean, without: id[] }",
+        "What the person's apps look like on all their devices. `seasons` and `holidays` let the themes of the season and of \
+         holidays take the place of `theme`, except those in `without`. Keep what they did not ask to change.",
+    ),
+    deed("themes.make", "POST", "/themes", Shared, THEME, "Adds a theme that everyone at home can choose. It does not \
+        choose it. Answers with its id.").open(),
+    deed("themes.change", "PUT", "/themes/{id}", Shared, THEME, "Replaces a theme made at home, so give all of it. The \
+        apps show the change at once.").open(),
+    deed("themes.delete", "DELETE", "/themes/{id}", Final, "{ id }", "Only one that was made at home.").open(),
     // Letters
     deed(
         "letters.list",
