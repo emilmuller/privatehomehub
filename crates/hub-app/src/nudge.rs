@@ -16,7 +16,7 @@ use gpui_kit::{App, Global, SharedString, SystemNotification, SystemNotification
 use hub_ui::icon_png;
 use serde::{Deserialize, Serialize};
 
-use crate::windows::APP_ID;
+use crate::windows::app_id;
 
 type Then = Rc<dyn Fn(&mut App)>;
 
@@ -71,7 +71,7 @@ impl Global for Nudges {}
 pub(crate) fn init(cx: &mut App) {
     let read = || serde_json::from_slice(&fs::read(file()?).ok()?).ok();
     cx.set_global(Nudges { off: read().unwrap_or_default(), ..Default::default() });
-    cx.set_app_identity(APP_ID, "Private Home Hub");
+    cx.set_app_identity(app_id(), "Private Home Hub");
     if cfg!(windows)
         && let Err(error) = show_our_icon(cx)
     {
@@ -102,7 +102,7 @@ fn show_our_icon(cx: &App) -> io::Result<()> {
     fs::write(&path, picture)?;
     #[cfg(windows)]
     windows_registry::CURRENT_USER
-        .create(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))
+        .create(format!(r"Software\Classes\AppUserModelId\{}", app_id()))
         .and_then(|key| key.set_string("IconUri", path.to_string_lossy().as_ref()))
         .map_err(io::Error::other)?;
     Ok(())
