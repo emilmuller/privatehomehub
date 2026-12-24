@@ -31,6 +31,9 @@ struct Device {
     whole: BTreeMap<Kind, bool>,
     count: BTreeMap<Kind, u32>,
     whole_is: u32,
+    /// When its camera starts, and how many pictures come at once because the computer is busy.
+    films_from: Duration,
+    burst: u32,
     /// When which picture of whom was there, and how late.
     seen: Vec<(u16, Kind, Duration, Duration)>,
     heard: Vec<f32>,
@@ -98,6 +101,8 @@ impl Group {
             whole: BTreeMap::new(),
             count: BTreeMap::new(),
             whole_is: 3,
+            films_from: Duration::ZERO,
+            burst: 1,
             seen: Vec::new(),
             heard: Vec::new(),
         });
@@ -149,7 +154,9 @@ impl Group {
         }
         if now >= next_picture {
             for device in &mut self.devices {
-                device.film(now, now - start, self.shown);
+                if now - start >= device.films_from && self.shown.is_multiple_of(device.burst) {
+                    (0..device.burst).for_each(|n| device.film(now, now - start, self.shown + n));
+                }
             }
             self.shown += 1;
         }
@@ -298,6 +305,32 @@ fn a_screen_moves_from_the_first_moment() {
             assert!(first < Duration::from_millis(soon) && pause < Duration::from_millis(longest));
             assert!(times.len() > least);
         }
+    }
+}
+
+#[test]
+fn a_camera_that_starts_later_is_sharp_and_stays_sharp() {
+    let far = Weather {
+        room: 20_000_000,
+        delay: Duration::from_millis(20),
+        jitter: Duration::from_millis(3),
+        ..Weather::HOME
+    };
+    for (line, burst, whole) in [(Weather::HOME, 1, 8), (Weather::HOME, 6, 8), (far, 1, 8), (far, 4, 4)] {
+        let mut group = Group::new(720);
+        group.join(line, line);
+        let late = group.join(line, line);
+        let device = &mut group.devices[1];
+        (device.films_from, device.whole_is, device.burst) = (seconds(8), whole, burst);
+        group.run(seconds(20));
+        let seen: Vec<_> = group.devices[0].seen.iter().filter(|it| it.0 == late).collect();
+        let first = seen.iter().find(|it| it.1 == Kind::Camera).map(|it| it.2 - seconds(8));
+        let small = seen.iter().filter(|it| it.1 == Kind::Small).count();
+        let large: Vec<Duration> = seen.iter().filter(|it| it.1 == Kind::Camera).map(|it| it.2).collect();
+        let pause = large.windows(2).map(|two| two[1] - two[0]).max();
+        println!("{:?}, {burst} at once: first {first:?}, {small} small ones, pause {pause:?}", line.delay);
+        assert!(first.is_some_and(|first| first < Duration::from_millis(400)), "{first:?}");
+        assert!(small < 10 && pause < Some(Duration::from_millis(400)), "{small} {pause:?}");
     }
 }
 

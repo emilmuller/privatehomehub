@@ -288,9 +288,9 @@ impl Caller {
         self.tell(Input::Ring { call });
     }
 
-    /// Stops ringing for a moment, until [`Caller::ring`]. The call goes on, and the others hear nothing of it.
-    pub fn hush(&self, call: Uuid) {
-        self.tell(Input::Hush { call });
+    /// The hub does not answer. What rings here stops, and rings again if somebody still calls once the hub is back.
+    pub fn out_of_touch(&self) {
+        self.tell(Input::OutOfTouch);
     }
 
     pub fn answer(&self, call: Uuid, video: bool) {

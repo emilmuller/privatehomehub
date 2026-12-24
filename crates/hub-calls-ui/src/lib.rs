@@ -101,16 +101,9 @@ impl Calls {
             |session| async move { session.going_calls().await },
         );
         cx.observe_global::<HubIs>(|this: &mut Self, cx| {
-            // Without the hub, nobody can answer, or hear that the other one gave up. If it still rings once the hub is
-            // back, the window comes back too.
             if *cx.global::<HubIs>() == HubIs::Away {
-                for (call, window) in std::mem::take(&mut this.ringing) {
-                    this.caller.hush(call);
-                    this.seen.retain(|seen| *seen != call);
-                    cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.remove_window())));
-                }
+                this.caller.out_of_touch();
             }
-            this.open_and_close(cx);
             cx.notify();
         })
         .detach();
@@ -166,8 +159,7 @@ impl Calls {
             cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.remove_window())));
         }
 
-        let is_there = *cx.global::<HubIs>() == HubIs::There;
-        for call in self.calls.iter().filter(|call| call.stage == Stage::Ringing && is_there) {
+        for call in self.calls.iter().filter(|call| call.stage == Stage::Ringing) {
             if self.seen.contains(&call.id) {
                 continue;
             }
