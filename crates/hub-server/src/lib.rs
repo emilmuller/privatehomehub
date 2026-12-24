@@ -57,7 +57,7 @@ use hub_screens::Screens;
 use hub_sources::Sources;
 use hub_updates::Updates;
 use hub_vault::{Vault, VaultError};
-use hub_weather::WeatherService;
+use hub_weather::{NightSky, WeatherService};
 use hub_web::Gate;
 use hub_wiki::Wikis;
 use jiff::SignedDuration;
@@ -227,6 +227,7 @@ impl Hub {
         let calendar_providers = hub_calendar::Providers::new(vec![
             Arc::new(screens.clone()),
             Arc::new(weather.clone()),
+            Arc::new(NightSky::new(weather.clone())),
             Arc::new(files.clone()),
         ]);
         let atlas = Atlas::new(data.join("map"), config.map.clone())?;

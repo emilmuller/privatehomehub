@@ -95,6 +95,8 @@ hub-screens-ui = { path = "crates/hub-screens-ui" }
 hub-scenes = { path = "crates/hub-scenes" }
 hub-sky = { path = "crates/hub-sky" }
 hub-search = { path = "crates/hub-search" }
+hub-astronomy = { path = "crates/hub-astronomy" }
+hub-astronomy-ui = { path = "crates/hub-astronomy-ui" }
 hub-sync = { path = "crates/hub-sync" }
 hub-sound = { path = "crates/hub-sound" }
 hub-sources = { path = "crates/hub-sources" }

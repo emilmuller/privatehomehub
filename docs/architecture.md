@@ -108,6 +108,8 @@ flowchart LR
     sources --> files
     weather --> calendar
     calendar --> dates[hub-dates]
+    weather --> astronomy[hub-astronomy]
+    astronomy --> dates
     calendar --> web
     calendar --> internet
     calendar --> accounts[hub-accounts]
@@ -175,7 +177,8 @@ flowchart LR
 | `hub-player` | Plays videos of any length, reading only what it needs of them. |
 | `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading events as people type them. No I/O. |
 | `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
-| `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it |
+| `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it and the night sky |
+| `hub-astronomy` | Where the sun, the moon, the planets and the stars stand, and what there is to see in the sky. No I/O. |
 | `hub-map` | Reads the map, says in words where something is, and draws it. No I/O. |
 | `hub-atlas` | Gets the parts of the map that somebody looks at, and keeps them for the home |
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
@@ -242,6 +245,7 @@ flowchart LR
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-weather-ui` | The window with the weather: the sky, the days and hours in front of it, and the table |
+| `hub-astronomy-ui` | A picture of the night sky that shows where to look |
 | `hub-day-ui` | The day on Home: a sentence, what needs somebody, and everybody's day hour by hour |
 | `hub-house-ui` | The page with the house, devices anywhere else, and the page where the owner adds plugins |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
@@ -580,6 +584,10 @@ The page for all of it is in Settings (`hub-import-ui`). What it does goes on wh
 
 **Photos in the calendar** (`hub-files/src/on_calendar.rs`) are the best of each day: loved ones, sharp ones and those with people the family knows, without receipts and screenshots. Whoever looks sees the photos they may see anyway, also in a calendar for the whole family. For many days a few of each are enough, and somebody who asks for a single day gets all of them. The calendar is in everybody's list, but switched off until they tick it. A photo only fills a day of the month that has nothing else on; otherwise it is a small square beside the date. What somebody has ticked stays on their computer (`ticks.rs`).
 
+**The night sky** (`hub-astronomy`) is worked out at home, without asking anybody: where the sun, the moon and the planets stand, and from that the eclipses, the best night of each meteor shower, planets that come close to each other, and the days on which the sun turns around, stays up or stays away. All of it is for one place, because an eclipse in Oslo is none in Sydney. Something counts only if people can see it there: it is dark enough, it is over the horizon, and for meteors the moon does not outshine them. `NightSky` in `hub-weather` makes a calendar of it and adds what the forecast says about the clouds. Rare things are events with a time, and the others are marks beside the date. The tests compare it with another program (astronomy-engine), and the meteor showers come from the International Meteor Organization, whose list needs a look every few years.
+
+An occurrence can carry a `sky`, which says from where to look, when and at what. `SkyPicture` in `hub-astronomy-ui` draws it: the horizon with its directions, the real stars and planets, and a slider through the night. What is too small to see in the whole sky, such as the shadow on the moon, is in a circle beside it, as through binoculars.
+
 **Connected calendars** (`hub-calendar/src/outside`). The accounts of a person are in the safe (`hub-accounts`), and so is which calendar here belongs to which address there. It is in no database, because the AI and the rest of the family could otherwise point somebody's account at another calendar.
 
 - For each event the hub remembers the file as it was when both sides last agreed (`connected_events`). So it knows who changed what, and merges the title, the place, the time and so on one by one. If both sides changed the same, the hub's version wins.
@@ -806,6 +814,12 @@ Two people talk directly from device to device, so what they say never makes a d
 
 **The voice** is Opus with up to 96 kbit/s, in packets of 10 or 20 ms. NetEQ from WebRTC holds back as little as the network allows. When packets get lost, the ones after them bring the last second again in very few bits (DRED), so at 20 % loss only 2 % has to be made up instead of 17 %.
 
+**Music.** Somebody who turns noise cancellation off wants everything to be heard, such as an instrument. Then the voice uses the encoder of Opus for music, because the one for voices cuts deep notes.
+
+**The sound of a shared screen** goes along with its pictures, in stereo and with up to 160 kbit/s (`hub-audio/src/playback.rs`). Windows records what all programs play except this app, so nobody hears their own voice again. It has a lane of its own and comes after the voices: the hub only passes it on to devices that have room for it, and silence is not sent. The pictures of the screen wait for their sound, so that lips fit.
+
+**Devices.** People choose them in Settings, under *Calls*, or in the menu of a call. Whoever chose none gets what Windows uses, and a call moves along when a headset is connected or removed: `hub-calls` looks every three seconds, on a thread of its own. The settings page records a few seconds and plays them back through the same echo and noise filters as in a call (`hub-calls/src/testing.rs`), so people hear what others would hear. Nothing opens a microphone or a camera before somebody selects *Test*.
+
 **The way** is WebRTC without a browser and without SDP (`str0m`): it tries all addresses, resends what got lost, and measures how much fits through. `budget` splits that. The voice comes first and always gets what it needs.
 
 **The size of pictures** (`hub-calls/src/sizing.rs`) follows the room for them, and changes rarely, because each change is seen. In the beginning it may grow every quarter of a second. After it once had to shrink, it waits three seconds before it grows again. Size and pace are chosen together, so that more room never gives a smaller picture: 60 pictures a second only come once there is room for them at the same size. Another size takes a new compressor, which begins with a whole picture that is a little less sharp, but another pace does not (`hub-video/src/pacing.rs`). A new line, such as after the hub was started again, is a new beginning.
@@ -837,7 +851,7 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 
 **The windows** (`hub-calls-ui`) only draw what `hub-calls` says. A picture stays on the graphics card's own path: opened there, made as large as it is drawn, and shown as a texture, so a call costs the rest of the app nothing. A call that comes in while a game, a film or a presentation fills the screen does not ring. The chat says afterwards that somebody called.
 
-`HOMEHUB_PRETEND_CALLS=1` makes calls with made-up sound and pictures. No microphone and no camera is opened then. `cargo run --release -p hub-calls --example call_check` does the same without the app, in numbers.
+`HOMEHUB_PRETEND_CALLS=1` makes calls with made-up sound and pictures. No microphone and no camera is opened then. It also works on Linux without a screen: the app runs under `Xvfb` with `mesa-vulkan-drivers`. `cargo run --release -p hub-calls --example call_check` does the same without the app, in numbers.
 
 **Other homes.** The call of a chat is always on the hub that keeps the chat. A device of another home cannot reach that hub and does not try: its own hub opens a port for it and passes the packets on, as they are, over the connection that the two homes have anyway (`hub_relay::Passing`, `Homes::flow`). Both ends of the line are the device and the keeper, so what the device measures is the whole way, and the hub in the middle learns nothing. The addresses inside a home never leave it. Two people of different homes also talk like this, although it looks like any call between two to them: it is over when one of them says no or hangs up. A hub only speaks for its own people, devices are told apart together with their home, and the keeper tells the hubs of the members when somebody comes or goes, so *Join* appears in every home. `hub-server/tests/far_calls.rs` tries all of it with two complete hubs.
 

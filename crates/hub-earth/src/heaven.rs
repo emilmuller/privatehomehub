@@ -3,10 +3,6 @@
 use glam::Vec3;
 use jiff::Timestamp;
 
-/// All stars that people can see without help, from the catalogue of d3-celestial (© 2015 Olaf Frohn, BSD-3-Clause).
-/// Each has 8 bytes: right ascension, declination, magnitude and colour index.
-pub const STARS: &[u8] = include_bytes!("stars.bin");
-
 /// A spot on earth, in degrees north and east.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spot {

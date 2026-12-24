@@ -9,6 +9,7 @@ use std::{fs, path::Path};
 use anyhow::bail;
 use hub_agent::{Hands, HubRequest};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{databases::Databases, hands::Inside};
@@ -37,8 +38,8 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
             "/ai/status",
             "/ai/conversations",
             "/ai/schedules",
-            "/ai/memories",
-            "/ai/pages",
+            "/ai/ideas",
+            "/ai/skills",
             "/ai/permissions",
             "/ai/notifications",
         ],
@@ -96,6 +97,11 @@ pub async fn troubles(inside: &Inside, databases: &Databases) -> anyhow::Result<
             let what = match inside.ask(user, request).await {
                 // Some things are only for the owner, who is asked as well.
                 Ok((200 | 403, _)) => continue,
+                // The hub has no such address, so this list is wrong and not the home. Nobody misses an update for that.
+                Ok((404 | 405, Value::Null)) => {
+                    tracing::warn!("The self-check asks for {question}, which doesn't exist");
+                    continue;
+                }
                 Ok((status, _)) => format!("Couldn't load {question}: error {status}"),
                 Err(error) => format!("Couldn't load {question}: {error:#}"),
             };
@@ -135,6 +141,36 @@ mod tests {
             let name = part.file_name().into_string().unwrap();
             let is_asked = FIRST_QUESTIONS.iter().any(|(part, _)| *part == name);
             assert!(is_asked, "{name} has tables of its own. Which question shows that they still work?");
+        }
+    }
+
+    #[test]
+    fn every_question_has_an_answer() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut sources = Vec::new();
+        let mut folders: Vec<_> = fs::read_dir(crates).unwrap().flatten().map(|part| part.path().join("src")).collect();
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+                match entry.path() {
+                    path if path.is_dir() => folders.push(path),
+                    path => sources.push(fs::read_to_string(path).unwrap_or_default()),
+                }
+            }
+        }
+        // `.route("/status", get(status))`, and in the same file `.nest("/ai", routes)`.
+        let named = |source: &str, call: &str| -> Vec<String> {
+            let paths =
+                source.split(call).skip(1).filter_map(|rest| rest.trim_start().strip_prefix('"')?.split_once('"'));
+            paths.map(|(path, _)| path.to_owned()).collect()
+        };
+        let mut answered = std::collections::HashSet::new();
+        for source in &sources {
+            let within = named(source, ".nest(").pop().unwrap_or_default();
+            answered.extend(named(source, ".route(").into_iter().map(|path| format!("{within}{path}")));
+        }
+        for question in FIRST_QUESTIONS.iter().flat_map(|(_, questions)| *questions) {
+            let path = question.split('?').next().unwrap();
+            assert!(answered.contains(path), "the hub has no {path}. What shows now that this part works?");
         }
     }
 

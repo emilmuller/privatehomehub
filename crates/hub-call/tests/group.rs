@@ -37,6 +37,8 @@ struct Device {
     /// When which picture of whom was there, and how late.
     seen: Vec<(u16, Kind, Duration, Duration)>,
     heard: Vec<f32>,
+    /// Whether there was something to hear from a screen, each 10 ms.
+    along: Vec<bool>,
 }
 
 struct Group {
@@ -88,7 +90,7 @@ impl Group {
         let place: SocketAddr = (if is_home { [10, 0, 0, 2 + n] } else { [10, 0, 1 + n, 2] }, 4000).into();
         let part = new_part();
         let mut talk = Talk::new(now, part, CallKey::new(1, [7; 32]), &[place], true).unwrap();
-        talk.show(Showing { camera: 6_000_000, screen: 0 });
+        talk.show(Showing { camera: 6_000_000, ..Showing::default() });
         let (seat, terms) = self.relay.join(now, part, &talk.terms(), &[self.hub]).unwrap().unwrap();
         talk.agree_with_hub(&terms).unwrap();
         talk.tick(now).unwrap();
@@ -106,6 +108,7 @@ impl Group {
             burst: 1,
             seen: Vec::new(),
             heard: Vec::new(),
+            along: Vec::new(),
         });
         seat
     }
@@ -150,6 +153,12 @@ impl Group {
             for (n, device) in self.devices.iter_mut().enumerate() {
                 device.talk.say(now, &sound(n, self.pieces)).unwrap();
                 device.heard.extend(device.talk.hear());
+                if self.shares == Some(device.seat) {
+                    let tone = |at: usize| (at as f32 * 440. / RATE as f32 * TAU).sin() * 0.2;
+                    let sound = std::array::from_fn(|at| [tone(self.pieces as usize * FRAME + at); 2]);
+                    device.talk.play_along(now, &sound).unwrap();
+                }
+                device.along.push(device.talk.hear_along().is_some());
             }
             self.pieces += 1;
         }
@@ -173,7 +182,7 @@ impl Group {
     fn share(&mut self, whose: u16) {
         self.shares = Some(whose);
         let device = self.devices.iter_mut().find(|device| device.seat == whose).unwrap();
-        device.talk.show(Showing { camera: 6_000_000, screen: 20_000_000 });
+        device.talk.show(Showing { camera: 6_000_000, screen: 20_000_000, sound: true });
     }
 
     /// Pictures of a camera that a device saw since then, and how late the slow ones were.
@@ -260,6 +269,13 @@ impl Device {
         let all: Vec<f32> = (last.saturating_sub(4)..last).filter_map(late).collect();
         (all.len() >= 3).then(|| all.iter().sum::<f32>() / all.len() as f32)
     }
+
+    /// How many clicks there were in the last seconds, from whomever.
+    fn clicks(&self, last: usize) -> usize {
+        let sound = &self.heard[self.heard.len() - last * RATE..];
+        let loud: Vec<bool> = sound.chunks(RATE / 20).map(|part| part.iter().any(|x| x.abs() > 0.2)).collect();
+        loud.windows(2).filter(|two| !two[0] && two[1]).count()
+    }
 }
 
 const fn seconds(seconds: u64) -> Duration {
@@ -305,8 +321,27 @@ fn a_screen_moves_from_the_first_moment() {
             let (soon, longest, least) = if last > 8 { (150, 300, 130) } else { (700, 1500, 30) };
             assert!(first < Duration::from_millis(soon) && pause < Duration::from_millis(longest));
             assert!(times.len() > least);
+            let along = &group.devices[by].along;
+            let heard = along.iter().rev().take(400).filter(|is_there| **is_there).count();
+            assert!(heard > 390, "what the screen plays was there for {heard} of 400 pieces");
         }
     }
+}
+
+#[test]
+fn voices_come_before_what_a_screen_plays() {
+    let slow = Weather { room: 300_000, delay: Duration::from_millis(20), ..Weather::HOME };
+    let mut group = Group::new(180);
+    let shares = group.join(Weather::HOME, Weather::HOME);
+    group.join(Weather::HOME, Weather::HOME);
+    group.join(slow, slow);
+    group.run(seconds(6));
+    group.share(shares);
+    group.run(seconds(8));
+    let heard = |n: usize| group.devices[n].along.iter().rev().take(400).filter(|is_there| **is_there).count();
+    let clicks = group.devices[2].clicks(5);
+    println!("{} and {} of 400 pieces were there, and {clicks} of 10 clicks", heard(1), heard(2));
+    assert!(heard(1) > 390 && (9..=10).contains(&clicks));
 }
 
 #[test]

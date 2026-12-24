@@ -26,6 +26,7 @@ pub use heaven::{Moon, Stand, moon_stands, sun_stands};
 pub use repeat::{
     Happening, check_repeat, check_when, expand, happens_at, move_rule, next, rule_for_files, stop_before, tidy_rule,
 };
+pub use sky::{moon_phases, sun_turn};
 pub use sun::{sun_height, sun_on};
 
 use jiff::{

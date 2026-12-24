@@ -15,6 +15,7 @@ use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, paper, smoot
 use uuid::Uuid;
 
 use crate::{
+    exactly,
     hands::{self, Hands},
     talk::{Changed, ChangedFile},
 };
@@ -309,20 +310,21 @@ impl Card {
         div().flex().flex_col().child(line).child(smooth(("lines", place)).children(more)).into_any_element()
     }
 
-    /// Opens it in the app that this computer has for it. A program is only shown where it is, so that no click runs it.
+    /// Opens what is made to be looked at in the app that this computer has for it, and shows the text of the rest here.
     fn open_button(&self, place: usize, is_result: bool, cx: &App) -> Option<Button> {
         let file = &self.changed.files[place];
         let computer = self.computer.as_ref().filter(|computer| hands::is_here(computer, cx))?;
         let there = Path::new(&computer.folder).join(&*file.path);
-        let is_program = hub_app::open::is_program(&file.path);
-        let (icon, name) = if is_program { (Icon::Folder, "Show in folder") } else { (Icon::Window, "Open") };
         let button = match is_result {
-            true => Button::new(("open", place), name).kind(Kind::Subtle),
-            false => Button::icon_only(("open", place), icon, name),
+            true => Button::new(("open", place), "Open").kind(Kind::Subtle),
+            false => Button::icon_only(("open", place), Icon::Window, "Open"),
         };
-        let button = button.on_click(move |_, _, cx| {
+        let button = button.on_click(move |_, window, cx| {
             cx.stop_propagation();
-            if is_program { cx.reveal_path(&there) } else { cx.open_with_system(&there) }
+            match is_result {
+                true => cx.open_with_system(&there),
+                false => exactly::open_file(there.clone(), None, window, cx),
+            }
         });
         (file.kind != ChangeKind::Deleted).then_some(button)
     }

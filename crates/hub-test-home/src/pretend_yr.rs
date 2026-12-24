@@ -10,6 +10,7 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
+use hub_dates::sun_height;
 use jiff::{SignedDuration, Timestamp, Unit, fmt::rfc2822::DateTimePrinter};
 use serde_json::{Value, json};
 
@@ -54,7 +55,8 @@ fn entry(time: Timestamp, hours: i64, ahead: f64, latitude: f64, longitude: f64)
     let wetness = wave(67.0, longitude / 11.0) + 0.45 * wave(13.0, 0.2);
     let clouds = (55.0 + 60.0 * wetness).clamp(0.0, 100.0);
     let falls = (wetness - 0.55).max(0.0) * 2.6;
-    let light = if (7.0..19.0).contains(&sun) { "day" } else { "night" };
+    let height = sun_height(time, latitude, longitude);
+    let light = if height > -0.8 { "day" } else { "night" };
     let kind = if temperature < 0.0 {
         "snow"
     } else if temperature < 1.5 {
@@ -91,7 +93,7 @@ fn entry(time: Timestamp, hours: i64, ahead: f64, latitude: f64, longitude: f64)
             "cloud_area_fraction_high": tenths((45.0 + 50.0 * wave(23.0, 0.3)).max(0.0)),
             "fog_area_fraction": if falls == 0.0 && (5.0..8.0).contains(&sun) { 35.0 } else { 0.0 },
             "relative_humidity": 78.0,
-            "ultraviolet_index_clear_sky": tenths((day * 5.0).max(0.0)),
+            "ultraviolet_index_clear_sky": tenths(height.to_radians().sin().max(0.0) * 8.0),
             "wind_from_direction": (200.0 + 90.0 * wave(120.0, 0.0)).rem_euclid(360.0),
             "wind_speed": tenths(wind),
             "wind_speed_of_gust": tenths(wind * 1.9),

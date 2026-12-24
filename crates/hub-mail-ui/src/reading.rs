@@ -12,7 +12,7 @@ use gpui_kit::{
     Subscription, Window, div, px,
 };
 use hub_app::{Account, HomePeople, Loaded, failure, on_change, online, open, words::ago, words::size};
-use hub_chat_ui::{days::short_time, look};
+use hub_chat_ui::{days::short_time, links::safe_links, look};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -379,7 +379,7 @@ impl Reading {
         let state =
             self.texts.entry((mail, is_quote)).or_insert_with(|| cx.new(|cx| TextViewState::markdown(text, cx)));
         let ink = if is_quote { style.colors.text_secondary } else { style.colors.text };
-        TextView::new(state)
+        safe_links(TextView::new(state))
             .selectable(true)
             .style(look::markdown(&style, cx))
             .text_size(look::text_size(&style))
