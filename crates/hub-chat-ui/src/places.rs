@@ -2,6 +2,7 @@
 
 use std::{
     borrow::Cow,
+    ops::RangeInclusive,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -19,16 +20,18 @@ const FILE: &str = "project-file:";
 #[derive(Debug, PartialEq)]
 struct Place<'a> {
     path: Cow<'a, str>,
-    line: Option<usize>,
+    lines: Option<RangeInclusive<usize>>,
 }
 
 impl<'a> Place<'a> {
     /// Reads `src/main.rs`, `src/main.rs:42`, `src/main.rs:42-50` and `src/main.rs#L42`. Nothing leads out of the folder.
     fn read(name: &'a str) -> Option<Self> {
-        let (path, line) = match name.split_once("#L").or_else(|| name.split_once(':')) {
-            Some((path, line)) => {
-                let digits = line.split(|c: char| !c.is_ascii_digit()).next()?;
-                (path, Some(digits.parse().ok()?))
+        let (path, lines) = match name.split_once("#L").or_else(|| name.split_once(':')) {
+            Some((path, lines)) => {
+                let mut numbers = lines.split(|c: char| !c.is_ascii_digit()).map(str::parse::<usize>);
+                let first = numbers.next()?.ok()?;
+                let last = numbers.find_map(Result::ok).filter(|last| *last > first && lines.contains('-'));
+                (path, Some(first..=last.unwrap_or(first)))
             }
             None => (name, None),
         };
@@ -37,7 +40,7 @@ impl<'a> Place<'a> {
             (1..=12).contains(&ending.len()) && ending.chars().all(|c| c.is_ascii_alphanumeric())
         });
         let path: Cow<str> = if path.contains('\\') { path.replace('\\', "/").into() } else { path.into() };
-        (is_inside && has_ending && !path.contains(['<', '>', ':', '`'])).then_some(Self { path, line })
+        (is_inside && has_ending && !path.contains(['<', '>', ':', '`'])).then_some(Self { path, lines })
     }
 }
 
@@ -91,7 +94,7 @@ pub fn with_places(text: TextView, folder: Arc<PathBuf>) -> TextView {
     };
     text.link(link).on_link_click(move |address, event, window, cx| {
         match address.strip_prefix(FILE).and_then(Place::read) {
-            Some(Place { path, line }) => exactly::open_file(folder.join(&*path), line, window, cx),
+            Some(Place { path, lines }) => exactly::open_file(folder.join(&*path), lines, window, cx),
             None => open_link(address, event, cx),
         }
     })
@@ -103,11 +106,12 @@ mod tests {
 
     #[test]
     fn a_place_is_a_file_in_the_folder() {
-        let place = |path: &'static str, line| Some(Place { path: path.into(), line });
+        let place = |path: &'static str, lines| Some(Place { path: path.into(), lines });
         assert_eq!(Place::read("src/main.rs"), place("src/main.rs", None));
-        assert_eq!(Place::read("src/main.rs:42"), place("src/main.rs", Some(42)));
-        assert_eq!(Place::read(r"src\main.rs:42-50"), place("src/main.rs", Some(42)));
-        assert_eq!(Place::read("main.rs#L7"), place("main.rs", Some(7)));
+        assert_eq!(Place::read("src/main.rs:42"), place("src/main.rs", Some(42..=42)));
+        assert_eq!(Place::read("src/main.rs:42:7"), place("src/main.rs", Some(42..=42)));
+        assert_eq!(Place::read(r"src\main.rs:42-50"), place("src/main.rs", Some(42..=50)));
+        assert_eq!(Place::read("main.rs#L7-L9"), place("main.rs", Some(7..=9)));
         for name in
             ["../a.rs", "/etc/a.conf", r"\\far\share\a.exe", r"C:\a.exe", "cargo test", "a.b()", "file://a.rs", ""]
         {
