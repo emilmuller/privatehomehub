@@ -15,7 +15,6 @@ use hub_client::{
     },
 };
 use hub_home::PrivateHome;
-use hub_index::{Key, OUTSIDE, Reader};
 use jiff::civil::date;
 use sqlx::Executor;
 use uuid::Uuid;
@@ -335,39 +334,5 @@ async fn photos_are_found_by_what_people_say_about_them() {
     soon_all(&anna, "vega", &["Photo", "Vega"]).await;
     emil.delete_album(ours.id).await.unwrap();
     assert_eq!(find(&anna, "vega").await, Finds::default());
-    hub.running.stop().await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn what_others_wrote_says_so() {
-    let hub = TestHub::start().await;
-    let (_, anna) = family(&hub).await;
-    let device = tempfile::tempdir().unwrap();
-    let user = anna.me().await.unwrap().user_id;
-    let is_from_outside = async |id: Uuid| {
-        let key = Key::new("files", id);
-        let things = hub.running.index().things(&Reader::who_lives_here(user), &[key]).await.unwrap();
-        things[0].1.labels.iter().any(|label| label == OUTSIDE)
-    };
-    let picture = BASE64.encode(&jpeg(3));
-    let page = format!("<h1>School</h1><img src='data:image/jpeg;base64,{picture}'><p>Figure 1: The way</p>");
-    let letter = upload(&anna, device.path(), "Letter.html", page.as_bytes(), None).await;
-    soon_all(&anna, "way", &["Figure 1: The way", "Letter.html"]).await;
-    let way = anna.details(letter.id).await.unwrap().inside[0].id;
-    let own = upload(&anna, device.path(), "The way.jpg", &jpeg(4), None).await;
-    for id in [letter.id, way, own.id] {
-        assert!(!is_from_outside(id).await);
-    }
-
-    // It becomes a letter from somebody, with all that is in it, and so do copies.
-    anna.hand_in(&[letter.id]).await.unwrap();
-    assert!(is_from_outside(letter.id).await && is_from_outside(way).await && !is_from_outside(own.id).await);
-    let to = Destination { space: Space::Household, parent: None };
-    let copy = anna.copy_file(letter.id, to).await.unwrap();
-    assert!(is_from_outside(copy.id).await);
-    // Mails always are.
-    let mail = b"From: school@example.com\r\nTo: anna@example.com\r\nSubject: Trip\r\n\r\nWe go by bus.\r\n";
-    let mail = upload(&anna, device.path(), "Trip.eml", mail, None).await;
-    assert!(is_from_outside(mail.id).await);
     hub.running.stop().await.unwrap();
 }

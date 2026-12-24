@@ -354,6 +354,9 @@ fn apply(system: WindowAppearance, cx: &mut App) {
         theme.colors.overlay = Hsla { a: if style.dark { 0.55 } else { 0.3 }, ..gpui_kit::black() };
         theme.colors.primary = colors.accent;
         theme.colors.primary_foreground = colors.on_accent;
+        // The colors of changed lines.
+        theme.colors.success = colors.added_line;
+        theme.colors.danger = colors.removed_line;
         theme.colors.scrollbar = gpui_kit::transparent_black();
         theme.colors.scrollbar_thumb = colors.text_disabled;
         theme.colors.scrollbar_thumb_hover = colors.text_tertiary;

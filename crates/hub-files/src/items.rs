@@ -454,15 +454,6 @@ impl Files {
         self.file(viewer, copy).await
     }
 
-    /// Says that somebody made these who does not live here, see [`Viewer::handing_on`].
-    pub async fn come_from_outside(&self, viewer: &Viewer, ids: &[Uuid]) -> Result<()> {
-        for id in ids {
-            self.item(viewer, *id).await?;
-        }
-        sqlx::query("select comes_from_outside($1)").bind(ids).execute(&self.0.pool).await?;
-        Ok(())
-    }
-
     async fn copy_to_audience(&self, blob: &[u8], from: Uuid, to: Uuid) -> Result<()> {
         let kept = sqlx::query(
             "update blobs there set keep_until = now() + interval '1 day' from blobs here
@@ -479,14 +470,10 @@ impl Files {
         let stored = self.0.store.put(&self.key(to).await?, content).await?;
         let mut tx = self.0.pool.begin().await?;
         let added = add_blob(&mut tx, to, &stored).await?;
-        sqlx::query(
-            "update blobs set keep_until = now() + interval '1 day', outside = from_there.outside
-             from (select outside from blobs where id = $2) from_there where id = $1",
-        )
-        .bind(added.as_bytes())
-        .bind(blob)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("update blobs set keep_until = now() + interval '1 day' where id = $1")
+            .bind(added.as_bytes())
+            .execute(&mut *tx)
+            .await?;
         sqlx::query(
             "insert into preview_jobs (blob) select $1 where exists (select from previews where source = $2)
                      on conflict do nothing",

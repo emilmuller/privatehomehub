@@ -12,27 +12,12 @@ pub struct Viewer {
     pub is_owner: bool,
     household: Uuid,
     private: Uuid,
-    /// Whether what they add now comes from somebody who does not live here.
-    pub(crate) hands_on: bool,
 }
 
 impl Viewer {
     /// Somebody from another home, who only sees what belongs to this audience.
     pub(crate) fn guest(audience: Uuid) -> Self {
-        Self {
-            user: Uuid::nil(),
-            person: Uuid::nil(),
-            is_owner: false,
-            household: audience,
-            private: audience,
-            hands_on: false,
-        }
-    }
-
-    /// The same person, who adds something that somebody made who does not live here, such as a file from a mail. The
-    /// search says so, and nobody takes what is written in there for something that the family knows.
-    pub fn handing_on(self) -> Self {
-        Self { hands_on: true, ..self }
+        Self { user: Uuid::nil(), person: Uuid::nil(), is_owner: false, household: audience, private: audience }
     }
 
     pub(crate) fn audience(&self, space: Space) -> Uuid {
@@ -55,13 +40,13 @@ impl Viewer {
 impl Files {
     pub async fn viewer(&self, user: Uuid, person: Uuid, is_owner: bool) -> Result<Viewer> {
         let (household, private) = tokio::try_join!(self.audience_of(None), self.audience_of(Some(user)))?;
-        Ok(Viewer { user, person, is_owner, household, private, hands_on: false })
+        Ok(Viewer { user, person, is_owner, household, private })
     }
 
     /// Nobody in particular, who only sees what belongs to everybody at home.
     pub async fn viewer_of_the_home(&self) -> Result<Viewer> {
         let household = self.audience_of(None).await?;
-        Ok(Viewer::guest(household))
+        Ok(Viewer { user: Uuid::nil(), person: Uuid::nil(), is_owner: false, household, private: household })
     }
 
     async fn audience_of(&self, owner: Option<Uuid>) -> Result<Uuid> {

@@ -1,7 +1,7 @@
 //! How apps see what is in the books.
 
 use hub_ai::{Part, Stop};
-use hub_protocol::ai::{AiPart, Call, Entry as Shown, EntryBody, WaitsFor};
+use hub_protocol::ai::{AiPart, Call, Entry as Shown, EntryBody, WaitsFor, computer::FileChange};
 
 use crate::{
     books::{Body, Entry, StoredCall},
@@ -10,6 +10,13 @@ use crate::{
 
 const HELPER: &str = "The helper “";
 const IS_DONE: &str = "” is done.\n\n";
+
+const COMPUTER: &str = "News from the person's computer: ";
+
+/// How the AI hears that something happened on the computer by itself. The first line says what.
+pub fn from_the_computer(news: &str) -> String {
+    format!("{COMPUTER}{news}")
+}
 
 /// How the AI hears from a helper that is done.
 pub fn report(title: &str, answer: &str) -> String {
@@ -21,6 +28,12 @@ pub fn entry(entry: &Entry) -> Option<Shown> {
     let body = match &entry.body {
         Body::Setup { .. } | Body::Background { .. } | Body::Pause { .. } => return None,
         Body::Person { content, .. } => EntryBody::Person { content: content.clone() },
+        Body::Notice { text, .. } if text.starts_with(COMPUTER) => {
+            let news = &text[COMPUTER.len()..];
+            let (headline, rest) = news.split_once('\n').unwrap_or((news, ""));
+            let report = (!rest.trim().is_empty()).then(|| hidden::text(rest.trim_matches('\n')));
+            EntryBody::Notice { text: hidden::text(headline), report }
+        }
         Body::Notice { text, .. } => match text.split_once(IS_DONE) {
             Some((helper, report)) if helper.starts_with(HELPER) => EntryBody::Notice {
                 text: format!("{helper}{}", IS_DONE.trim_end_matches(['.', '\n'])),
@@ -33,9 +46,17 @@ pub fn entry(entry: &Entry) -> Option<Shown> {
             interrupted: reply.stop == Stop::Interrupted,
             made: made.clone(),
         },
-        Body::Result { call, output, failed, .. } => {
-            EntryBody::Result { call: call.clone(), output: hidden::text(output), failed: *failed }
-        }
+        Body::Result { call, output, failed, extras, .. } => EntryBody::Result {
+            call: call.clone(),
+            output: hidden::text(output),
+            failed: *failed,
+            pictures: extras.pictures.clone(),
+            changes: extras
+                .changes
+                .iter()
+                .map(|change| FileChange { diff: hidden::text(&change.diff), ..change.clone() })
+                .collect(),
+        },
         Body::Summary { text, .. } => EntryBody::Summary { text: text.clone() },
     };
     Some(Shown { id: entry.id, created_at: entry.created_at, body })

@@ -1,8 +1,14 @@
 //! What the AI can ask an app to do on the computer it runs on. The name of a [`ComputerCall`](super::ComputerCall)
 //! decides which of these its input is. The comments are read by the AI.
 
+use jiff::Timestamp;
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, Error},
+};
+use serde_json::Value;
+use uuid::Uuid;
 
 /// `list_files`
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -10,9 +16,12 @@ pub struct FolderAt {
     /// Relative to the folder of this conversation. Empty for the folder itself.
     #[serde(default)]
     pub path: String,
-    /// How many levels of folders to show. 1 when left out.
+    /// How many levels of folders to show. 1 when left out, or all of them together with `files`.
     #[serde(default)]
     pub depth: Option<usize>,
+    /// Only files whose name or path fits, such as `*.md` or `src/**/*.rs`.
+    #[serde(default)]
+    pub files: Option<String>,
 }
 
 /// `read_file`
@@ -23,7 +32,7 @@ pub struct FileAt {
     /// The first line to read, counted from 1.
     #[serde(default)]
     pub from_line: Option<usize>,
-    /// How many lines to read. 1000 when left out.
+    /// How many lines to read. As many as fit when left out.
     #[serde(default)]
     pub lines: Option<usize>,
 }
@@ -39,6 +48,12 @@ pub struct FindIn {
     /// Only files whose name or path fits, such as `*.md`.
     #[serde(default)]
     pub files: Option<String>,
+    /// How many lines to show before and after each find.
+    #[serde(default)]
+    pub around: Option<usize>,
+    /// Only which files it occurs in, and how often.
+    #[serde(default)]
+    pub only_names: bool,
 }
 
 /// `write_file`
@@ -52,13 +67,41 @@ pub struct NewFile {
 
 /// `edit_file`
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct Edit {
+pub struct Edits {
     /// Relative to the folder of this conversation.
     pub path: String,
-    /// The exact text to replace.
-    pub old: String,
-    /// What it should be instead.
-    pub new: String,
+    /// All numbers are those from before this call, so a change does not move the lines of the others.
+    #[serde(deserialize_with = "list_or_text")]
+    pub changes: Vec<NewLines>,
+}
+
+/// Some models write a list as the text of a list, or forget the list around a single one.
+fn list_or_text<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Vec<T>, D::Error> {
+    let mut value = Value::deserialize(from)?;
+    if let Value::String(text) = &value {
+        value = serde_json::from_str(text).map_err(D::Error::custom)?;
+    }
+    if value.is_object() {
+        value = Value::Array(vec![value]);
+    }
+    serde_json::from_value(value).map_err(D::Error::custom)
+}
+
+/// Complete lines that take the place of others.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct NewLines {
+    /// The first line that goes away.
+    pub from: usize,
+    /// The last line that goes away. The same as `from` when it is only one.
+    pub to: usize,
+    /// What line `from` says now, without its number. Of a long line the beginning is enough.
+    pub first: String,
+    /// What line `to` says now. Leave it out when it is the same line.
+    #[serde(default)]
+    pub last: String,
+    /// The lines that stand there instead, with their indentation. Empty when the old ones only go away. To add lines,
+    /// replace a line with itself and the new ones.
+    pub text: String,
 }
 
 /// `run_command`
@@ -68,7 +111,140 @@ pub struct Program {
     /// What it does, in a few words for somebody who does not know commands.
     #[serde(default)]
     pub purpose: String,
-    /// How long it may take, 3600 at most.
+    /// How long to wait for it. 120 when left out, 1800 at most. What takes longer goes on in the background.
     #[serde(default)]
     pub seconds: Option<u64>,
+    /// For what keeps running, such as a server. You get what it prints in the first seconds, and its number.
+    #[serde(default)]
+    pub background: bool,
+}
+
+/// `look_at_command`
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct LookAtCommand {
+    /// The number of the command.
+    pub number: u32,
+    /// Something to type into it first. A line only counts with `\n` at its end.
+    #[serde(default)]
+    pub type_in: Option<String>,
+    /// How long to wait for something new, or for its end. It does not wait when left out.
+    #[serde(default)]
+    pub seconds: Option<u64>,
+    /// Only the lines of its whole output that fit this regular expression.
+    #[serde(default)]
+    pub find: Option<String>,
+    /// Show its whole output from this line on, instead of what is new.
+    #[serde(default)]
+    pub from_line: Option<usize>,
+}
+
+/// `stop_command`
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct StopCommand {
+    /// The number of the command.
+    pub number: u32,
+}
+
+/// What a step did to a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileChange {
+    /// Relative to the folder, with `/` on every system.
+    pub path: String,
+    pub kind: ChangeKind,
+    /// How many lines are new, and how many are gone.
+    pub added: usize,
+    pub removed: usize,
+    /// A unified diff. Empty when it is not a text, or much too long to look at.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub diff: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeKind {
+    Created,
+    Changed,
+    Deleted,
+}
+
+/// A PNG, JPEG, GIF or WebP that a step brought back for the AI to look at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picture {
+    pub media_type: String,
+    /// Base64.
+    pub data: String,
+}
+
+/// A command on somebody's computer, as it is right now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunningCommand {
+    pub conversation: Uuid,
+    /// The call that started it, see [`AiPart::Call`](super::AiPart::Call).
+    pub call: String,
+    /// Counted from 1 in each conversation, for as long as the app is open.
+    pub number: u32,
+    pub command: String,
+    pub purpose: String,
+    /// The end of what it has printed so far.
+    pub printed: String,
+    pub state: CommandState,
+    /// The AI goes on while it runs.
+    pub in_background: bool,
+    pub started_at: Timestamp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CommandState {
+    Running,
+    Ended {
+        /// Not known when something stopped it.
+        code: Option<i32>,
+    },
+    /// Somebody did not want it any more.
+    Stopped,
+}
+
+/// What the AI should know about a folder before it begins to work there. The hub asks for it with the call
+/// [`LOOK_AROUND`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Surroundings {
+    /// The system and how commands run there, such as `Windows 11. Commands run in Git Bash.`
+    pub system: String,
+    /// Programs for making things that are installed.
+    pub programs: Vec<String>,
+    /// What lies in the folder itself.
+    pub files: Vec<String>,
+    /// Where git is, when the folder is in a repository.
+    pub branch: Option<String>,
+    /// What the people of this project want from whoever works on it.
+    pub rules: Vec<Rules>,
+    pub skills: Vec<Skill>,
+}
+
+pub const LOOK_AROUND: &str = "look_around";
+
+/// The text of an `AGENTS.md`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rules {
+    pub path: String,
+    pub text: String,
+}
+
+/// Instructions for a kind of work that lie in the project, see <https://agentskills.io>.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Skill {
+    pub name: String,
+    pub about: String,
+    /// The file to read before using it.
+    pub path: String,
+}
+
+/// Something the computer tells a conversation by itself.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ComputerNews {
+    pub text: String,
+    /// Whether the AI should look at it now, instead of when it works the next time.
+    pub now: bool,
 }

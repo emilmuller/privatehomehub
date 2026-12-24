@@ -211,10 +211,11 @@ impl Job for SavePlugin {
         let reaches = if reaches.is_empty() { "nothing".into() } else { reaches.join(", ") };
         let (about, why) = (&about.about, &input.why);
         Ok(Some(Request {
-            key: "plugin:build".into(),
+            keys: vec!["plugin:build".into()],
             question,
             details: format!("{about}\nIt connects with: {reaches}\n{why}\n\n{code}"),
             can_always: false,
+            always: None,
         }))
     }
 
@@ -283,7 +284,7 @@ impl Job for UsePlugin {
         let careful = ability.actions[&input.action].careful;
         // What it is given leaves the home.
         Ok((careful || work.is_private()).then(|| Request {
-            key: format!("plugin:{}:{}", ability.plugin, input.action),
+            keys: vec![format!("plugin:{}:{}", ability.plugin, input.action)],
             question: format!("{}?", input.what.trim_end_matches(['.', '?', '!'])),
             details: format!(
                 "{}: {} ({})\n{}",
@@ -293,6 +294,7 @@ impl Job for UsePlugin {
                 serde_json::to_string_pretty(&input.input).unwrap_or_default()
             ),
             can_always: !careful,
+            always: None,
         }))
     }
 

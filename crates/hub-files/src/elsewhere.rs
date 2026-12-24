@@ -589,7 +589,6 @@ impl Files {
 
     /// Puts a photo of another home among those of this one, where it stays even if they stop sharing it.
     pub(crate) async fn copy_from_elsewhere(&self, viewer: &Viewer, id: Uuid, to: Destination) -> Result<File> {
-        let viewer = &viewer.handing_on();
         let about = self.away(id).await?.about.0;
         let answer = self.fetch(id, Want::Content, &HeaderMap::new()).await?;
         let upload = NewUpload {

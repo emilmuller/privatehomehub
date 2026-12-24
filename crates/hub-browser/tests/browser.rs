@@ -1,7 +1,7 @@
 //! Uses real pages in a real browser. Skipped where there is none.
 
 use axum::{Router, extract::RawQuery, response::Html, routing::get};
-use hub_browser::{BrowserError, Browsers, Step};
+use hub_browser::{BrowserError, Browsers, Internet, Reach, Sight, Size, Step};
 use uuid::Uuid;
 
 const SHOP: &str = r#"<!doctype html><title>Shop</title><h1>Tea   shop</h1><p>All <b>good</b> teas and <a href="/about">about us</a>.</p>
@@ -15,6 +15,8 @@ const SHOP: &str = r#"<!doctype html><title>Shop</title><h1>Tea   shop</h1><p>Al
 <a href="/about" target="_blank">New window</a>
 <iframe src="FRAME" width="300" height="200"></iframe>
 <script>host.attachShadow({mode:'open'}).innerHTML = '<button>In the shadow</button>'; navigator.webdriver</script>"#;
+
+const HERE: Reach = Reach { this_computer: true, internet: Internet::Only(Vec::new()) };
 
 async fn site() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -42,7 +44,7 @@ async fn it_reads_and_uses_pages() {
         return;
     }
     let folder = tempfile::tempdir().unwrap();
-    let browsers = Browsers::new(folder.path().join("browser"), false);
+    let browsers = Browsers::new(folder.path().join("browser"), HERE);
     let (site, me) = (site().await, Uuid::now_v7());
     let tab = browsers.tab(me).await.unwrap();
     let mut tab = tab.lock().await;
@@ -66,9 +68,6 @@ async fn it_reads_and_uses_pages() {
     let seen = tab.look().await.unwrap();
     assert!(seen.text.contains("Thanks") && seen.text.contains("Loaded more"), "{}", seen.text);
     assert_eq!(seen.notes, ["A message popped up: “Really?”, and it was answered with OK"]);
-    let secret = Step::Type { into: number(text, "Password"), text: "x".into(), enter: false };
-    let refused = tab.act(&[secret]).await.unwrap_err();
-    assert!(refused.to_string().contains("only for the person"), "{refused}");
 
     // A new page, and back.
     tab.act(&[Step::Click(number(text, "New window"))]).await.unwrap();
@@ -79,6 +78,8 @@ async fn it_reads_and_uses_pages() {
     // A whole form.
     tab.act(&[
         Step::Type { into: number(text, "Your name"), text: "Åsa & Bo".into(), enter: false },
+        // Whoever makes a page has to try all of it.
+        Step::Type { into: number(text, "Password"), text: "x".into(), enter: false },
         Step::Choose { from: number(text, "Kind"), option: "green".into() },
         Step::Click(number(text, "Wrap it")),
         Step::Click(number(text, "Order]")),
@@ -86,7 +87,7 @@ async fn it_reads_and_uses_pages() {
     .await
     .unwrap();
     let done = tab.look().await.unwrap();
-    assert_eq!(done.text, "Got who=%C3%85sa+%26+Bo&kind=Green&gift=on&secret=");
+    assert_eq!(done.text, "Got who=%C3%85sa+%26+Bo&kind=Green&gift=on&secret=x");
     assert!(matches!(tab.act(&[Step::Click(999)]).await, Err(BrowserError::Page(_))));
     drop(tab);
     browsers.stop().await;
@@ -98,7 +99,7 @@ async fn devices_at_home_are_out_of_reach() {
         return;
     }
     let folder = tempfile::tempdir().unwrap();
-    let browsers = Browsers::new(folder.path().join("browser"), true);
+    let browsers = Browsers::new(folder.path().join("browser"), Reach::PUBLIC);
     let site = site().await;
     let tab = browsers.tab(Uuid::now_v7()).await.unwrap();
     let mut tab = tab.lock().await;
@@ -110,4 +111,117 @@ async fn devices_at_home_are_out_of_reach() {
     assert!(tab.go_to("file:///etc/passwd").await.is_err() && tab.go_to("chrome://version").await.is_err());
     drop(tab);
     browsers.stop().await;
+}
+
+#[tokio::test]
+async fn people_see_what_happens_and_the_ai_hears_what_goes_wrong() {
+    if !Browsers::is_there() {
+        return;
+    }
+    const PAGE: &str = r#"<!doctype html><title>Clock</title><style>body { margin: 0; background: #c00 }</style>
+        <button style="position: absolute; left: 100px; top: 50px; width: 80px; height: 40px"
+            onclick="document.title = 'Pressed'; document.body.style.background = '#00c'; history.pushState({}, '', '#blue')">Go</button>
+        <label>Alarm <input type="time" oninput="said.textContent = 'Rings at ' + this.value"></label><p id="said"></p>
+        <script>
+            console.log('Hello', { a: 1 }, 3); console.log('tick'); console.log('tick');
+            fetch('https://example.com/time').catch(() => console.warn('No time'));
+            fetch('/nothing');
+            missing.thing;
+        </script>"#;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let site = format!("http://clock.localhost:{}/", listener.local_addr().unwrap().port());
+    let app = Router::new().route("/", get(async || Html(PAGE)));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let folder = tempfile::tempdir().unwrap();
+    let browsers = Browsers::new(folder.path().join("browser"), HERE).sharp(2.);
+    let tab = browsers.tab(Uuid::now_v7()).await.unwrap();
+    let mut tab = tab.lock().await;
+    tab.go_to(&site).await.unwrap();
+    let seen = tab.look().await.unwrap();
+    let console = seen.console.join("\n");
+    println!("{console}\n{:?}", seen.notes);
+    assert!(
+        console.contains("log: Hello Object 3 (") && console.contains("log: tick (") && console.contains("(2 times)")
+    );
+    assert!(
+        console.contains("missing is not defined") && console.contains("404") && console.contains("warning: No time")
+    );
+    assert_eq!(seen.notes, ["The page wanted something from example.com, which nobody has allowed."]);
+
+    let come_and_go = async || {
+        let mut sights = tab.view().sights();
+        let view = tab.view();
+        let film = tokio::spawn(async move { view.film().await });
+        let frame = async { while !matches!(sights.recv().await.unwrap(), Sight::Frame(_)) {} };
+        tokio::time::timeout(std::time::Duration::from_secs(5), frame).await.unwrap();
+        film.abort();
+    };
+    come_and_go().await;
+    come_and_go().await;
+    let view = tab.view();
+    let mut sights = view.sights();
+    let film = tokio::spawn(async move { view.film().await });
+    let view = tab.view();
+    come_and_go().await;
+    view.set_size(Size { width: 400, height: 300, is_phone: false });
+    let color = |sight: &Sight| match sight {
+        Sight::Frame(picture) => {
+            let picture = image::load_from_memory(picture).unwrap().to_rgb8();
+            let [red, _, blue] = picture.get_pixel(5, 5).0;
+            Some((picture.dimensions(), red > 150, blue > 150))
+        }
+        _ => None,
+    };
+    let next = async |sights: &mut tokio::sync::broadcast::Receiver<Sight>, right: &dyn Fn(&Sight) -> bool| {
+        let wait = async {
+            loop {
+                let sight = sights.recv().await.unwrap();
+                if right(&sight) {
+                    return sight;
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), wait).await.unwrap()
+    };
+    next(&mut sights, &|sight| color(sight) == Some(((800, 600), true, false))).await;
+    // Pressed by a person.
+    view.press(hub_browser::Press::Down, (140., 70.), 1);
+    view.press(hub_browser::Press::Up, (140., 70.), 1);
+    next(&mut sights, &|sight| color(sight) == Some(((800, 600), false, true))).await;
+    // And by the AI, which shows where.
+    let seen = tab.look().await.unwrap();
+    tab.act(&[Step::Click(number(&seen.text, "Go]"))]).await.unwrap();
+    let at = next(&mut sights, &|sight| matches!(sight, Sight::Pointer(_))).await;
+    assert!(matches!(at, Sight::Pointer((140., 70.))), "{at:?}");
+    let page = next(&mut sights, &|sight| matches!(sight, Sight::Page { .. })).await;
+    assert!(
+        matches!(&page, Sight::Page { address, title } if address.ends_with("#blue") && title == "Pressed"),
+        "{page:?}"
+    );
+    let picture = image::load_from_memory(&tab.picture().await.unwrap()).unwrap();
+    assert_eq!((picture.width(), picture.height()), (800, 600));
+
+    // While pictures are taken, nobody's size is forgotten.
+    let seen = tab.look().await.unwrap();
+    let alarm = |text: &str| Step::Type { into: number(&seen.text, "Alarm"), text: text.into(), enter: false };
+    tab.act(&[alarm("07:15")]).await.unwrap();
+    assert!(tab.look().await.unwrap().text.contains("Rings at 07:15"));
+    // The numbers stay when the same page comes again.
+    tab.reload().await.unwrap();
+    tab.act(&[alarm("08:00")]).await.unwrap();
+    assert!(tab.look().await.unwrap().text.contains("Rings at 08:00"));
+    let problem = tab.act(&[alarm("quarter past seven")]).await.unwrap_err().to_string();
+    assert!(problem.contains("Write it like 18:30"), "{problem}");
+    for width in [500, 600, 450, 700] {
+        let view = tab.view();
+        let (picture, ()) = tokio::join!(tab.picture(), async { view.set_size(Size { width, ..view.size() }) });
+        picture.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let picture = image::load_from_memory(&tab.picture().await.unwrap()).unwrap();
+        assert_eq!(picture.width(), width * 2);
+    }
+    drop(tab);
+    browsers.stop().await;
+    assert!(film.await.unwrap().is_err());
 }

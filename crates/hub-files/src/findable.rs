@@ -6,7 +6,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use futures::future::BoxFuture;
-use hub_index::{Audience, Key, OUTSIDE, Part, Source, Thing};
+use hub_index::{Audience, Key, Part, Source, Thing};
 use jiff_sqlx::Timestamp;
 use sqlx::{postgres::PgListener, types::Json};
 use uuid::Uuid;
@@ -82,19 +82,19 @@ macro_rules! findable {
                               where ai.item = i.id and a.audience = i.audience order by a.name) as albums,
                         (select jsonb_agg(jsonb_build_array(c.id, c.name, c.text) order by c.id)
                          from comments c where c.item = i.id) as said,
-                        coalesce(b.outside, false) as outside, null::uuid as home
-                 from items i left join items up on up.id = i.parent left join blobs b on b.id = i.blob
+                        null::uuid as home
+                 from items i left join items up on up.id = i.parent
                  left join enclosed e on e.item = i.id
                  left join texts t on t.source = i.blob
                  where i.trashed_at is null and i.kind <> 'part' and (i.stack is null or i.stack = i.id)
                    and not exists (select from items m where m.motion = i.id and m.trashed_at is null)
                  union all
                  select a.id, a.audience, 'album', a.name, '', a.created_at, null, null, null, null, null, null, null, null,
-                        null, '{}', '{}', null, false, null
+                        null, '{}', '{}', null, null
                  from albums a
                  union all
                  select a.id, (select id from audiences where owner is null), 'album', a.name, '', null, null, null, null,
-                        null, null, null, null, null, null, '{}', '{}', null, true, a.home
+                        null, null, null, null, null, null, '{}', '{}', null, a.home
                  from albums_elsewhere a where a.area = 'photos'
              ) f ",
             $rest
@@ -119,8 +119,6 @@ struct Row {
     people: Vec<String>,
     albums: Vec<String>,
     said: Option<Json<Vec<(Uuid, String, String)>>>,
-    /// Somebody made it who does not live here.
-    outside: bool,
     /// The home that shares it.
     home: Option<Uuid>,
     version: i64,
@@ -257,7 +255,7 @@ fn thing(row: Row, home: Option<String>, pages: Vec<Part>) -> Thing {
         within: within.join(", "),
         parts,
         at: row.at.map(|at| at.to_jiff()),
-        labels: row.outside.then(|| OUTSIDE.into()).into_iter().collect(),
+        labels: Vec::new(),
     }
 }
 

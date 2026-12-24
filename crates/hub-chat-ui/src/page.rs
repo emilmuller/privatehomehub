@@ -1,7 +1,11 @@
 //! The chat with the assistant. People see one long chat, whatever topics the hub sorts it into, and can look at one of
 //! the topics on its own. Messages shows it among the chats with people.
 
-use std::{collections::HashMap, path::PathBuf, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    rc::Rc,
+};
 
 use gpui_kit::base::motion::transition;
 use gpui_kit::component::Selectable;
@@ -13,9 +17,12 @@ use gpui_kit::{
 use hub_app::{Account, HomeAssistant, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, show};
 use hub_client::protocol::ai::{
     AiEvent, AiStatus, Answer, Computer, Content, Conversation, ConversationChange, ConversationKind,
-    ConversationState, Notification, Placed,
+    ConversationState, Freedom, Notification, Placed,
 };
-use hub_ui::{ActiveStyle, Beside, Button, Icon, StyledText, Toolbar, page_width};
+use hub_ui::{
+    ActiveStyle, AfterClick, Beside, Button, Icon, StyledText, Toolbar, list_folds, page_width, smooth as smooth_box,
+    with_list,
+};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -29,17 +36,19 @@ use crate::{
     model::ModelInUse,
     motion::{quick, smooth},
     news::beginning,
+    preview::Preview,
     setup::Setup,
     timeline::{Timeline, Wish},
     topics::{ABOUT_WIDTH, Finder},
     transcript::{Transcript, message},
+    workshop,
 };
 
 /// How many topics are loaded at a time.
 const DEPTH: usize = 12;
 
 /// What a chat needs before the topics stand beside it.
-const LEAST: f32 = 528.;
+pub(crate) const LEAST: f32 = 528.;
 /// About what the list of chats takes.
 const LIST: f32 = 292.;
 
@@ -47,8 +56,7 @@ pub struct Assistant {
     /// Whether this is the one that hears from the hub and tells everybody else: the pages in the windows, the list of
     /// chats, and whoever is busy with something else.
     pub(crate) listens: bool,
-    /// The topic this window is for. It shows nothing else then.
-    only: Option<Uuid>,
+    place: Place,
     status: Loaded<AiStatus>,
     pub(crate) conversations: Loaded<Vec<Conversation>>,
     /// The whole chat, once somebody looked at it here.
@@ -73,7 +81,17 @@ pub struct Assistant {
     setup: Option<Entity<Setup>>,
     model: Option<Entity<ModelInUse>>,
     /// The folder the next words are about.
-    computer: Option<Computer>,
+    pub(crate) computer: Option<Computer>,
+    /// The command in the background whose output is in view.
+    pub(crate) watched: Option<SharedString>,
+    /// The projects whose conversations are not listed, by their folders.
+    pub(crate) folded: HashSet<String>,
+    /// The page that the AI makes in the open conversation.
+    pub(crate) preview: Option<Entity<Preview>>,
+    /// The conversations whose pages the person wants to see, and an address to open there.
+    pub(crate) previewed: HashMap<Uuid, Option<String>>,
+    /// Those where they have closed it, so that it does not come back by itself.
+    pub(crate) unwatched: HashSet<Uuid>,
     shows_about: bool,
     /// Whether they are over the chat, and so in the way once one was chosen.
     is_about_over: bool,
@@ -87,6 +105,17 @@ pub struct Assistant {
     /// The pages in the windows, for the one that listens.
     pages: Vec<(WindowId, WeakEntity<Self>)>,
     subscriptions: Vec<Subscription>,
+}
+
+/// What a page is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// The one long chat, with all topics in it.
+    Chat,
+    /// Only this topic, in a window of its own.
+    Topic(Uuid),
+    /// Work in folders on the computers of the person, see [`workshop`](crate::workshop).
+    Workshop,
 }
 
 pub type Back = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -115,44 +144,42 @@ impl Assistant {
                 }
             })
             .detach();
-            Self::new(true, None, cx)
+            Self::new(true, Place::Chat, cx)
         })
     }
 
     /// The page in this window.
     pub fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
-        Self::shown(None, window, cx)
+        keep_in(window, cx, |window, cx| Self::shown(Place::Chat, window, cx))
     }
 
-    fn shown(only: Option<Uuid>, window: &mut Window, cx: &mut App) -> Entity<Self> {
+    pub(crate) fn shown(place: Place, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let listening = Self::listening(cx);
-        keep_in(window, cx, |window, cx| {
-            let mut this = Self::new(false, only, cx);
-            let hears = cx.subscribe(&listening, |this, _, event: &AiEvent, cx| this.apply(event.clone(), cx));
-            this.subscriptions.push(hears);
-            let page = (window.window_handle().window_id(), cx.weak_entity());
-            listening.update(cx, |listening, _| {
-                listening.pages.retain(|(_, page)| page.upgrade().is_some());
-                listening.pages.push(page);
-            });
-            if let Some(only) = only {
-                this.show(only, cx);
-                // The AI names a topic once it knows what it is about.
-                cx.observe_in(&listening, window, move |_, listening, window, cx| {
-                    if let Some(title) = listening.read(cx).title_of(only) {
-                        now_showing(window_of(only), title, ASSISTANT.icon, window, cx);
-                    }
-                })
-                .detach();
-            }
-            this
-        })
+        let mut this = Self::new(false, place, cx);
+        let hears = cx.subscribe(&listening, |this, _, event: &AiEvent, cx| this.apply(event.clone(), cx));
+        this.subscriptions.push(hears);
+        let page = (window.window_handle().window_id(), cx.weak_entity());
+        listening.update(cx, |listening, _| {
+            listening.pages.retain(|(_, page)| page.upgrade().is_some());
+            listening.pages.push(page);
+        });
+        if let Place::Topic(only) = place {
+            this.show(only, cx);
+            // The AI names a topic once it knows what it is about.
+            cx.observe_in(&listening, window, move |_, listening, window, cx| {
+                if let Some(title) = listening.read(cx).title_of(only) {
+                    now_showing(window_of(only), title, ASSISTANT.icon, window, cx);
+                }
+            })
+            .detach();
+        }
+        this
     }
 
-    fn new(listens: bool, only: Option<Uuid>, cx: &mut Context<Self>) -> Self {
+    fn new(listens: bool, place: Place, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             listens,
-            only,
+            place,
             status: Loaded::Loading,
             conversations: Loaded::Loading,
             chat: None,
@@ -168,10 +195,15 @@ impl Assistant {
             setup: None,
             model: None,
             computer: None,
+            watched: None,
+            folded: HashSet::new(),
+            preview: None,
+            previewed: HashMap::new(),
+            unwatched: HashSet::new(),
             shows_about: false,
             is_about_over: false,
             finder: Finder::default(),
-            is_in_front: only.is_some(),
+            is_in_front: place != Place::Chat,
             is_inner: false,
             back: None,
             pages: Vec::new(),
@@ -210,17 +242,26 @@ impl Assistant {
         .detach();
     }
 
-    /// What people can find again, newest first.
+    /// What people can find again, newest first. Work in a folder is in the Workshop.
     pub(crate) fn topics(&self) -> impl Iterator<Item = &Conversation> {
+        self.all().filter(|one| one.computer.is_none())
+    }
+
+    pub(crate) fn all(&self) -> impl Iterator<Item = &Conversation> {
         let all = self.conversations.ready().map(Vec::as_slice).unwrap_or_default();
         all.iter().filter(|one| one.kind == ConversationKind::Chat && !one.archived)
+    }
+
+    /// Whether the topics are only one part of what is here.
+    fn is_chat(&self) -> bool {
+        self.place == Place::Chat
     }
 
     /// Puts into the chat what belongs there: the newest topics, and what the AI said by itself.
     pub(crate) fn fill(&mut self, cx: &mut Context<Self>) {
         let Some(chat) = self.chat.clone() else {
             // Nobody looks yet, but the list of chats shows what was said last.
-            let newest = self.topics().next().map(|topic| topic.id).filter(|_| self.only.is_none());
+            let newest = self.topics().next().map(|topic| topic.id).filter(|_| self.is_chat());
             newest.map(|id| self.transcript(id, cx));
             return;
         };
@@ -252,7 +293,7 @@ impl Assistant {
 
     /// Whether the whole chat is in view.
     fn shows_chat(&self) -> bool {
-        self.is_in_front && self.only.is_none() && self.open.is_none() && !self.shows_jobs && self.setup.is_none()
+        self.is_in_front && self.is_chat() && self.open.is_none() && !self.shows_jobs && self.setup.is_none()
     }
 
     fn apply(&mut self, event: AiEvent, cx: &mut Context<Self>) {
@@ -308,6 +349,7 @@ impl Assistant {
             | AiEvent::DraftDropped { conversation }
             | AiEvent::CallDone { conversation, .. } => *conversation,
             AiEvent::Call { call } => call.conversation,
+            AiEvent::Command { command } => command.conversation,
             _ => return,
         };
         self.know(cx);
@@ -351,13 +393,24 @@ impl Assistant {
     /// Shows one topic on its own.
     pub fn show(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.know(cx);
+        if self.is_chat() && self.all().any(|one| one.id == id && one.computer.is_some()) {
+            return workshop::show(id, cx);
+        }
         self.shows_jobs = false;
         self.shows_about &= !self.is_about_over;
         self.read_about(id, cx);
         let transcript = self.transcript(id, cx);
         self.timeline = Some(cx.new(|cx| Timeline::of(transcript.clone(), cx)));
         self.open = Some(transcript);
+        self.watched = None;
         self.come_forward(cx);
+    }
+
+    /// Makes room for something new in the folder that is open.
+    pub(crate) fn start_new(&mut self, computer: Option<Computer>, cx: &mut Context<Self>) {
+        self.computer = computer.or_else(|| self.computer(cx).cloned());
+        self.leave_topic();
+        cx.notify();
     }
 
     /// A conversation to look at beside this one. It stays up to date like all the others.
@@ -374,7 +427,7 @@ impl Assistant {
     }
 
     fn leave_topic(&mut self) {
-        if self.only.is_none() {
+        if !matches!(self.place, Place::Topic(_)) {
             (self.open, self.timeline, self.shows_jobs) = (None, None, false);
         }
     }
@@ -450,10 +503,9 @@ impl Assistant {
         }
     }
 
-    fn say(&mut self, content: Vec<Content>, cx: &mut Context<Self>) {
+    pub(crate) fn say(&mut self, content: Vec<Content>, cx: &mut Context<Self>) {
         let Some(open) = &self.open else {
-            return match self.computer.take() {
-                // Work in a folder is something of its own, whatever was said before.
+            return match self.computer.clone() {
                 Some(computer) => self.begin(content, computer, cx),
                 None => self.say_anywhere(content, cx),
             };
@@ -469,8 +521,9 @@ impl Assistant {
     fn begin(&mut self, content: Vec<Content>, computer: Computer, cx: &mut Context<Self>) {
         let transcript = cx.new(|cx| Transcript::begin(content, Some(computer), cx));
         self.watch(&transcript, cx);
+        self.timeline = Some(cx.new(|cx| Timeline::of(transcript.clone(), cx)));
+        self.open = Some(transcript.clone());
         self.fresh.push(transcript);
-        self.fill(cx);
         cx.notify();
     }
 
@@ -511,6 +564,9 @@ impl Assistant {
         if let Some(open) = &self.open {
             return Some(open.clone()).filter(|open| open.read(cx).is_working());
         }
+        if !self.is_chat() {
+            return None;
+        }
         let known = self.topics().filter_map(|topic| self.known.get(&topic.id));
         self.fresh.iter().chain(known).find(|one| one.read(cx).is_working()).cloned()
     }
@@ -542,24 +598,51 @@ impl Assistant {
     }
 
     /// Where the open conversation works, or the next one.
-    fn computer<'a>(&'a self, cx: &'a Context<Self>) -> Option<&'a Computer> {
+    pub(crate) fn computer<'a>(&'a self, cx: &'a App) -> Option<&'a Computer> {
         match &self.open {
             Some(open) => open.read(cx).conversation().and_then(|conversation| conversation.computer.as_ref()),
             None => self.computer.as_ref(),
         }
     }
 
-    /// Lets the AI work in a folder on this computer, or no longer.
+    /// Lets the AI work in a folder on this computer, or no longer. That is what the Workshop is for, so a topic moves
+    /// there, and out of the whole chat something new begins.
     fn work_in(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
-        let chosen = folder.map(|folder| hands::choose(&folder, cx));
-        let Some(open) = self.open.clone() else {
-            self.computer = chosen;
-            cx.notify();
-            return;
-        };
-        let (id, now) = (open.read(cx).id, self.computer(cx).cloned());
-        let nowhere = now.map(|computer| Computer { folder: String::new(), ..computer });
-        let (Some(id), Some(computer)) = (id, chosen.or(nowhere)) else { return };
+        let chosen = folder.and_then(|folder| hands::choose(&folder, cx));
+        let open = self.open.as_ref().and_then(|open| open.read(cx).id);
+        match (open, chosen) {
+            (Some(id), Some(computer)) => {
+                self.set_computer(id, computer, cx);
+                if self.is_chat() {
+                    self.show_all(cx);
+                    workshop::show(id, cx);
+                }
+            }
+            (Some(id), None) => {
+                let Some(now) = self.computer(cx).cloned() else { return };
+                self.set_computer(id, Computer { folder: String::new(), ..now }, cx);
+            }
+            (None, Some(computer)) if self.is_chat() => workshop::begin_in(computer, cx),
+            (None, chosen) => {
+                self.computer = chosen;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Lets the AI do more or less there without a question.
+    fn set_freedom(&mut self, freedom: Freedom, cx: &mut Context<Self>) {
+        let Some(folder) = self.computer(cx).map(|computer| PathBuf::from(&computer.folder)) else { return };
+        let Some(computer) = hands::set_freedom(&folder, freedom, cx) else { return };
+        match self.open.as_ref().map(|open| open.read(cx).id) {
+            None => self.computer = Some(computer),
+            Some(Some(id)) => self.set_computer(id, computer, cx),
+            Some(None) => {}
+        }
+        cx.notify();
+    }
+
+    fn set_computer(&self, id: Uuid, computer: Computer, cx: &mut Context<Self>) {
         self.change(id, ConversationChange { computer: Some(computer), ..Default::default() }, cx);
     }
 
@@ -700,10 +783,12 @@ impl Assistant {
         let composer = match &self.composer {
             Some(composer) => composer.clone(),
             None => {
-                let composer = cx.new(|cx| Composer::new(window, cx));
+                let is_workshop = self.place == Place::Workshop;
+                let composer = cx.new(|cx| Composer::new(is_workshop, window, cx));
                 self.subscriptions.push(cx.subscribe(&composer, |this, _, said, cx| match said {
                     Said::Send(content) => this.say(content.clone(), cx),
                     Said::WorkIn(folder) => this.work_in(folder.clone(), cx),
+                    Said::Freely(freedom) => this.set_freedom(*freedom, cx),
                     Said::Stop => {
                         if let Some(busy) = this.at_work(cx) {
                             busy.update(cx, Transcript::stop);
@@ -733,6 +818,9 @@ impl Assistant {
 
     /// Whether nobody has said anything yet.
     fn is_new(&self, cx: &Context<Self>) -> bool {
+        if self.place == Place::Workshop {
+            return self.open.is_none();
+        }
         let is_known = self.conversations.ready().is_some();
         let is_empty = self.chat.as_ref().is_some_and(|chat| chat.read(cx).is_empty());
         self.open.is_none() && is_known && is_empty && self.topics().next().is_none() && self.fresh.is_empty()
@@ -740,7 +828,12 @@ impl Assistant {
 
     /// About how wide this is.
     fn room(&self, window: &Window, cx: &App) -> Pixels {
-        page_width(window, cx) - px(if self.is_inner { LIST } else { 0. })
+        let list = match self.place {
+            Place::Workshop => workshop::list_room(window, cx),
+            _ if self.is_inner => LIST,
+            _ => 0.,
+        };
+        page_width(window, cx) - px(list)
     }
 
     fn toolbar(&mut self, window: &Window, cx: &mut Context<Self>) -> Toolbar {
@@ -751,19 +844,24 @@ impl Assistant {
             (_, Some(topic)) if !topic.title.is_empty() => SharedString::from(topic.title.clone()),
             (_, Some(_)) => "New topic".into(),
             _ if self.open.is_some() => SharedString::default(),
+            _ if self.place == Place::Workshop => self.project_name(cx),
             _ => HomeAssistant::name(cx),
         };
         let mut toolbar = Toolbar::new(title);
         // The chats with people say here who can read them.
         toolbar = match (self.shows_jobs, &self.open) {
             (true, _) => toolbar,
+            _ if self.place == Place::Workshop => match self.computer(cx) {
+                Some(computer) => toolbar.detail(computer.folder.clone()),
+                None => toolbar,
+            },
             (_, Some(_)) => toolbar.detail(format!("Topic with {}", HomeAssistant::called(cx))),
             _ => toolbar.detail("Read by the hub and its AI, by nobody else at home"),
         };
-        if self.is_inner {
+        if self.is_inner || (self.place == Place::Workshop && !list_folds(window, cx)) {
             toolbar = toolbar.inner();
         }
-        if self.only.is_none() {
+        if self.is_chat() {
             let back = |name| Button::icon_only("back", Icon::Back, name);
             toolbar = match (self.shows_jobs || self.open.is_some(), self.back.clone()) {
                 (true, _) => toolbar.lead(div().ml(px(-6.)).occlude().child(back("Back to the whole chat").on_click(
@@ -785,7 +883,11 @@ impl Assistant {
         if !self.shows_jobs && self.room(window, cx) >= px(480.) {
             toolbar = toolbar.right(model);
         }
-        if self.only.is_some() || self.shows_jobs {
+        if self.place == Place::Workshop {
+            let buttons = [self.preview_button(cx), self.folder_button(cx)].into_iter().flatten();
+            return buttons.fold(toolbar, Toolbar::right);
+        }
+        if !self.is_chat() || self.shows_jobs {
             return toolbar;
         }
         if let Some(id) = topic.map(|topic| topic.id) {
@@ -820,7 +922,7 @@ impl Render for Assistant {
             return pane.child(self.toolbar(window, cx)).child(setup);
         }
         let composer = self.composer(window, cx);
-        let chat = (self.only.is_none()).then(|| self.chat(cx));
+        let chat = self.is_chat().then(|| self.chat(cx));
         if let Some(chat) = &chat {
             let is_resting = !self.shows_chat();
             chat.update(cx, |chat, _| chat.is_resting = is_resting);
@@ -837,20 +939,30 @@ impl Render for Assistant {
         let calm = transition("calm", if is_new { 1.0_f32 } else { 0. }, quick(), window, cx);
         let middle = match (is_new, self.timeline.clone().or(chat)) {
             (false, Some(timeline)) => timeline.into_any_element(),
+            _ if self.place == Place::Workshop => self.begin_here(cx),
             _ => self.greeting(cx).into_any_element(),
         };
+        let ideas = (calm > 0.).then(|| match self.place {
+            Place::Workshop => self.things_to_make(cx),
+            _ => self.ideas(cx).into_any_element(),
+        });
+        let background = self.background(cx);
         let talk = div()
             .size_full()
             .flex()
             .flex_col()
             .child(div().flex_1().min_h_0().child(middle))
             .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .justify_center()
-                    .px(px(24.))
-                    .child(div().w_full().max_w(px(WIDTH)).flex().justify_center().child(composer)),
+                div().flex().flex_none().justify_center().px(px(24.)).child(
+                    div()
+                        .w_full()
+                        .max_w(px(WIDTH))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .child(smooth_box("background").children(background))
+                        .child(composer),
+                ),
             )
             .child(
                 div()
@@ -859,14 +971,19 @@ impl Render for Assistant {
                     .pt(px(20.))
                     .px(px(24.))
                     .overflow_hidden()
-                    .when(calm > 0., |this| this.child(div().opacity(calm).child(self.ideas(cx)))),
+                    .children(ideas.map(|ideas| div().opacity(calm).child(ideas))),
             );
         let main = match self.shows_jobs {
             true => self.jobs(cx).into_any_element(),
             false => talk.into_any_element(),
         };
-        let shows_about = self.shows_about && self.only.is_none() && !self.shows_jobs;
         let room = self.room(window, cx);
+        if self.place == Place::Workshop {
+            let main = self.with_preview(main, room, window, cx);
+            let pane = pane.child(self.toolbar(window, cx)).child(div().flex_1().min_h_0().w_full().child(main));
+            return with_list(self.projects(window, cx), pane, AfterClick::Goes, window, cx);
+        }
+        let shows_about = self.shows_about && self.is_chat() && !self.shows_jobs;
         let beside = Beside::new("about", shows_about, ABOUT_WIDTH, LEAST, room, window, cx);
         self.is_about_over = beside.is_over();
         let this = cx.weak_entity();
@@ -897,6 +1014,6 @@ pub fn thing(topic: &str, cx: &mut App) -> Option<Thing> {
 pub(crate) fn thing_of(topic: Uuid, title: SharedString) -> Thing {
     let title = if title.is_empty() { ASSISTANT.name.into() } else { title };
     Thing::new(window_of(topic), title, ASSISTANT.icon, (760., 820.), move |window, cx| {
-        Assistant::shown(Some(topic), window, cx)
+        keep_in(window, cx, |window, cx| Assistant::shown(Place::Topic(topic), window, cx))
     })
 }

@@ -253,7 +253,7 @@ impl Assistant {
             .child(words)
     }
 
-    fn line(&self, conversation: &Conversation, selected: Option<Uuid>, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn line(&self, conversation: &Conversation, selected: Option<Uuid>, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let id = conversation.id;

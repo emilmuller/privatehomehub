@@ -116,7 +116,6 @@ pub struct Hub {
     updates: Updates,
     update_work: JoinHandle<()>,
     plugins: Plugins,
-    index: Index,
     index_work: JoinHandle<()>,
     wikis: Wikis,
     wiki_work: JoinHandle<()>,
@@ -488,8 +487,7 @@ impl Hub {
             update_work: tokio::spawn(updates.clone().work()),
             updates,
             home_work: tokio::spawn(homes.clone().work()),
-            index_work: tokio::spawn(index.clone().work(audiences, live.clone())),
-            index,
+            index_work: tokio::spawn(index.work(audiences, live.clone())),
             wiki_work: tokio::spawn(wikis.clone().work()),
             wikis,
             homes,
@@ -515,11 +513,6 @@ impl Hub {
 
     pub fn calendars(&self) -> &Calendars {
         &self.calendars
-    }
-
-    /// Everything that can be found.
-    pub fn index(&self) -> &Index {
-        &self.index
     }
 
     /// Lets running requests finish, then closes the databases.
