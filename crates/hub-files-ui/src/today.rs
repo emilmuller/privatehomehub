@@ -38,11 +38,13 @@ enum Deed {
     Never,
     Keep,
     Mix,
+    Theme,
     Album,
     Change(HomeChanges),
 }
 
 const MIX: &str = "Best photos";
+const THEME: &str = "Theme background";
 const CHANGES: [(HomeChanges, &str); 3] = [
     (HomeChanges::Daily, "New photo every day"),
     (HomeChanges::Hourly, "New photo every hour"),
@@ -236,26 +238,27 @@ impl PhotoOfTheDay {
     /// Everything there is to do with the photo.
     fn deeds(&self) -> Vec<(Picked, Deed)> {
         let choice = self.choice();
-        let kept = matches!(choice.shows, HomeShows::Photo(_));
+        let stays = matches!(choice.shows, HomeShows::Photo(_) | HomeShows::Theme);
         let mut deeds = Vec::new();
         if self.chosen.is_some() {
             deeds.push((Picked::from("Open photo").icon(Icon::Photos), Deed::Open));
             if self.has_others() {
                 deeds.push((Picked::from("Next photo").icon(Icon::Refresh), Deed::Another));
             }
-            if !kept {
+            if !stays {
                 deeds.push((Picked::from("Always show this photo").icon(Icon::Named("pin")), Deed::Keep));
                 deeds.push((Picked::from("Don't show this photo again").icon(Icon::Close), Deed::Never));
             }
         }
         deeds.push((Picked::from(MIX).chosen(choice.shows == HomeShows::Mix).divided(), Deed::Mix));
+        deeds.push((Picked::from(THEME).chosen(choice.shows == HomeShows::Theme), Deed::Theme));
         let albums = self.albums();
         if !albums.is_empty() {
             let from = albums.iter().find(|album| choice.shows == HomeShows::Album(album.id));
             let words = from.map_or("Choose album…".to_owned(), |album| format!("From “{}”", album.name));
             deeds.push((Picked::from(words).chosen(from.is_some()), Deed::Album));
         }
-        if !kept {
+        if !stays {
             for (index, (changes, words)) in CHANGES.into_iter().enumerate() {
                 let option = Picked::from(words).chosen(choice.changes == changes);
                 deeds.push((if index == 0 { option.divided() } else { option }, Deed::Change(changes)));
@@ -277,6 +280,7 @@ impl PhotoOfTheDay {
                 (Deed::Never, _) => photo.never(cx),
                 (Deed::Keep, Some(id)) => photo.set(HomeChoice { shows: HomeShows::Photo(id), ..now }, cx),
                 (Deed::Mix, _) => photo.set(HomeChoice { shows: HomeShows::Mix, ..now }, cx),
+                (Deed::Theme, _) => photo.set(HomeChoice { shows: HomeShows::Theme, ..now }, cx),
                 (Deed::Change(changes), _) => photo.set(HomeChoice { changes, ..now }, cx),
                 (Deed::Keep, None) | (Deed::Album, _) => {}
             }
@@ -330,7 +334,7 @@ impl PhotoOfTheDay {
     pub fn choices(this: &Entity<Self>, cx: &App) -> Vec<gpui_kit::AnyElement> {
         let known = this.read(cx);
         let choice = known.choice();
-        let mut shows = vec![(HomeShows::Mix, Picked::from(MIX))];
+        let mut shows = vec![(HomeShows::Mix, Picked::from(MIX)), (HomeShows::Theme, Picked::from(THEME))];
         shows.extend(known.albums().into_iter().enumerate().map(|(index, album)| {
             let option = Picked::from(album.name).icon(Icon::Album);
             (HomeShows::Album(album.id), if index == 0 { option.divided() } else { option })
@@ -350,7 +354,7 @@ impl PhotoOfTheDay {
                 })
                 .into_any_element(),
         ];
-        if !matches!(choice.shows, HomeShows::Photo(_)) {
+        if !matches!(choice.shows, HomeShows::Photo(_) | HomeShows::Theme) {
             let options = CHANGES.iter().map(|(_, words)| Picked::from(*words)).collect();
             let selected = CHANGES.iter().position(|(changes, _)| *changes == choice.changes);
             let photo = this.clone();
