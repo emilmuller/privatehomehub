@@ -1,4 +1,4 @@
-use std::{mem::ManuallyDrop, sync::Once};
+use std::{mem::ManuallyDrop, sync::OnceLock};
 
 use windows::{
     Graphics::Capture::Direct3D11CaptureFrame,
@@ -10,9 +10,12 @@ use windows::{
             Dxgi::{Common::*, IDXGIDevice},
         },
         Media::MediaFoundation::*,
-        System::Com::{COINIT_MULTITHREADED, CoInitializeEx},
+        System::{
+            Com::{COINIT_MULTITHREADED, CoInitializeEx},
+            LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+        },
     },
-    core::Interface,
+    core::{Interface, PCWSTR, w},
 };
 
 use crate::{Image, Result, VideoError};
@@ -27,18 +30,23 @@ impl From<windows::core::Error> for VideoError {
     }
 }
 
-/// Every thread that uses Media Foundation calls this first.
-pub fn begin() {
-    static START: Once = Once::new();
-    // SAFETY: neither needs anything. Starting COM twice on a thread is allowed and only counts up.
-    unsafe {
+/// What Media Foundation is made of. The app only loads it here, because some editions of Windows do not have it.
+const PARTS: [PCWSTR; 3] = [w!("mfplat.dll"), w!("mf.dll"), w!("mfreadwrite.dll")];
+
+/// Every thread that uses Media Foundation calls this first. Nothing else of it may be used if this fails.
+pub fn begin() -> Result<()> {
+    static START: OnceLock<bool> = OnceLock::new();
+    // SAFETY: neither needs anything but the names, which are constants. Starting COM twice on a thread is allowed and
+    // only counts up. What was loaded stays for as long as the program runs.
+    let works = unsafe {
         _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        START.call_once(|| {
-            if let Err(error) = MFStartup(MF_VERSION, MFSTARTUP_FULL) {
-                tracing::error!("Windows cannot work with video: {error}");
-            }
-        });
-    }
+        *START.get_or_init(|| {
+            let load = |part: PCWSTR| LoadLibraryExW(part, None, LOAD_LIBRARY_SEARCH_SYSTEM32).map(drop);
+            let start = || PARTS.into_iter().try_for_each(load).and_then(|()| MFStartup(MF_VERSION, MFSTARTUP_FULL));
+            start().inspect_err(|error| tracing::error!("Windows cannot work with video: {error}")).is_ok()
+        })
+    };
+    if works { Ok(()) } else { Err(VideoError::NoMedia) }
 }
 
 /// A picture on the graphics card.
@@ -89,7 +97,7 @@ unsafe impl Send for Texture {}
 
 impl Gpu {
     pub fn open() -> Result<Self> {
-        begin();
+        begin()?;
         Self::of_type(D3D_DRIVER_TYPE_HARDWARE).or_else(|error| {
             tracing::warn!("The graphics card cannot work with video, the processor has to: {error}");
             Self::of_type(D3D_DRIVER_TYPE_WARP)

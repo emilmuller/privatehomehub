@@ -1,5 +1,5 @@
 //! Starts the hub without a window whenever its user signs in to the computer. The owner can switch that on and off, in
-//! the app as well as with `homehub-server start-by-itself`.
+//! the app as well as with `homehub-server autostart`.
 
 #[cfg_attr(target_os = "linux", path = "start_by_itself/systemd.rs")]
 #[cfg_attr(not(target_os = "linux"), path = "start_by_itself/sign_in.rs")]
@@ -78,6 +78,6 @@ impl StartByItself {
             return Ok(());
         }
         hub_keeper::start_alone(&self.program, &self.arguments)
-            .with_context(|| format!("{} could not be started", self.program.display()))
+            .with_context(|| format!("Couldn't start {}", self.program.display()))
     }
 }

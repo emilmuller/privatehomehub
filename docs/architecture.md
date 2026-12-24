@@ -417,7 +417,7 @@ On Windows the app asks Windows for the hubs it knows of instead of listening it
 
 ## Keeping the hub running
 
-`homehub-background` is a small program without a window, the keeper. It starts `homehub-server` next to it with the settings it got itself, starts it again when it ends by itself, and takes care of updates. The hub notices when its keeper is gone, and stops then. `homehub-server start-by-itself on` makes the system start the keeper: on Windows and on a Mac when the user signs in, on Linux as a service of systemd that belongs to the user and also runs when nobody is signed in. The owner has a switch for that in the app. `homehub-server stop` asks both to stop properly, over a pipe that only the same user can open.
+`homehub-background` is a small program without a window, the keeper. It starts `homehub-server` next to it with the settings it got itself, starts it again when it ends by itself, and takes care of updates. The hub notices when its keeper is gone, and stops then. `homehub-server autostart on` makes the system start the keeper: on Windows and on a Mac when the user signs in, on Linux as a service of systemd that belongs to the user and also runs when nobody is signed in. The owner has a switch for that in the app. `homehub-server stop` asks both to stop properly, over a pipe that only the same user can open.
 
 `homehub-test-home` listens on ports of its own (7444, and 7481 for other apps), so it can run next to a real hub. An app started with `HOMEHUB_SIGN_IN` goes there and keeps its files in a folder of its own.
 
@@ -497,6 +497,7 @@ With **Settings**, then **Files on this computer**, everything from Files is a f
 - **The folder as a whole** is nobody's way to delete things. The books are about one folder, by the number that the disk gave it: if somebody deletes the folder itself, it is made again with everything in it. Before a folder is taken away the books go first, so a power cut halfway leaves nothing that looks deleted. Only one `Drive` at a time looks after a folder, and the next one waits until it is done, such as when somebody signs out and right back in (`Turn`). If a file is only partly here and somebody wrote to it, the folder stays until the rest could be fetched, because Windows would delete that file.
 - What a thing is stands in the file system next to it (`Tag`), so it stays known however it is renamed or moved.
 - `drive.rs` listens to the hub and the disk. A system takes part with three traits: `Show` puts the folder where people look for it, `Shown` is a folder that is there, and `Disk` reads and changes it. Windows is in `windows/`. macOS (File Provider) and Linux (FUSE) would be two more.
+- **Pictures of photos and videos** in Explorer come from the app, which gets the small ones that the hub has anyway (`windows/previews.rs`). So nobody fetches a thousand photos only to look for one. If the app is closed, Explorer shows the usual sign for photos.
 - `cargo test -p hub-sync --features pretend` lets several computers with a disk in memory go through storms of edits, lost connections and power cuts, and looks for anything that was lost. `STORM=<seed>` runs a single one again, and `STORMS=<count>` says how many. `cargo test -p hub-server --test folder` uses a real hub, and on Windows a real folder.
 - `hub-desktop/src/drives.rs` has one folder for each person who wants it. Whoever uses the computer can look into them, so they are only for people who get in without their password there. The folder needs the app, so the app then starts with the computer, without a window. Signing out sends what is left and takes the folder away. What could not be sent stays on the disk, and the app says so.
 
@@ -790,6 +791,8 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 - *Measuring what a camera needs, and only passing it on where that fits.* The first picture is many times as large as the others, and a busy computer sends in bursts. Both looked like a camera that needs too much, so people were soft for seconds after they turned it on. Now the hub goes by what it told the camera to send, and by whether pictures really wait.
 - *Beginning with a lot, because homes have fast networks.* On a phone it filled the line, and the voice was late for half a minute. Now only devices in the same network begin fast.
 - *Resending lost pieces of the voice.* Over a long way they arrive when it is too late and make NetEQ wait for the next ones too: 142 ms instead of 84. It now depends on how long the way is.
+- *Resending with WebRTC's own lane (RTX).* As soon as a stream has one, `str0m` fills every quiet line with 50 kbit/s of packets that say nothing, to be able to measure. On a line with 60 kbit/s that left no room for a voice. So `again` and `pieces` do it by themselves.
+- *Believing WebRTC whenever it says that less fits.* It says so whenever packets come a little later than before, also when only a voice was sent, and then there was no room for pictures for many seconds. Now the other end says every half second whether anything waits, and that counts.
 - *Two noise filters in a row.* Windows and headsets have their own. Sound is asked for raw where the system allows it.
 
 **Ringing** goes through the chat. A signal is something that only matters for this moment: sealed with a key from the group, signed by the device, always equally large, and forgotten by the hub after a minute. Whoever calls while the other one does the same gets connected without either having to answer.
@@ -809,6 +812,15 @@ A connection carries files and calls, and they need opposite things. QUIC holds 
 **Connecting** takes one and a half round trips and a little arithmetic. Two things make sure of it: a first packet of the encryption that comes before this end is sure of the way is kept instead of dropped, because it would only come again a second later, and the way through another hub is known before the device hears of it.
 
 **How much fits through** decides how good a picture is, and WebRTC finds that out slowly: it looks once when a line is new, for as much as is sent at that moment, which is nothing, because the camera is not on yet. So a line looks for a very good picture right away, and looks again every 0.6 s, later every 4 s, as long as less fits than is wanted (`hub_line::line`). At home a camera gets its 10 Mbit/s from the first moment instead of 1 to 4, and far away about twice as much as before in the first seconds. The voice stays the same. `hub-call/tests` measures it for lines from 0.5 to 50 Mbit/s.
+
+**When a line is bad**, pictures give way first and the voice last. Four things in `hub-line` do that, on every line by itself, so also separately for each person in a group:
+
+- *Too narrow* (`jam`). When a line suddenly gets slow, everything that was sent piles up in front of the narrow place. The end where things arrive sees within a tenth of a second that all of it is late together, and what still arrives is exactly what fits. It tells the other end, which sends nearly nothing until the pile is gone and then a little less than fits. WebRTC alone took six seconds for that. Afterwards a line only peeks whether there is more room: three small packets at once, once a second, which arrive further apart the slower the line is. So a line that is good again carries full quality after one to three seconds, and one that stays slow is not filled again and again by looking.
+- *Losing things* (`spare`, `again`). Pictures get spare packets (Reed-Solomon), as many as it takes for most pictures to be whole at once. On a short way a lost piece of the voice is asked for, on a long one all of it is sent twice if it is only a small part of what fits, and each packet of Opus also tells what was in the ones before (DRED). If more gets lost than usual, the line sends less for a second, and only keeps to that if it helped.
+- *What a voice gets* (`budget`): 96 kbit/s in packets of 10 ms where there is room, down to 12 kbit/s in packets of 60 ms at 60 kbit/s, where the addresses around packets would otherwise need more than the voice. All packets of a voice are equally large, so nobody can guess from their sizes what is said.
+- *How long sound is held back* (`voice`). NetEQ remembers for half a minute how late things were. After a jam that would keep everybody half a second behind, so what a jam did is forgotten as soon as it is over.
+
+`cargo test -p hub-call --test group a_bad_line -- --nocapture` measures ten kinds of bad lines and shows the numbers. With 250 kbit/s the voice is 0.2 seconds late, with 120 kbit/s as well, and with 60 kbit/s 0.4. A line that loses every fifth packet still shows 40 to 55 pictures a second.
 
 **Not built yet**: several people of one home in a call that another home keeps get everything several times through the line between the homes. Their hub could get it once and share it out. Two devices of different homes could also look for a direct way.
 
@@ -902,7 +914,7 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 
 ## Backups
 
-`hub-backup` copies everything to each place the owner adds. One place and the recovery key are enough to bring back the whole hub on a new computer (`homehub-server bring-back`), including accounts, permissions and private data. Apps stay signed in, because the hub keeps its identity.
+`hub-backup` copies everything to each place the owner adds. One place and the recovery key are enough to bring back the whole hub on a new computer (`homehub-server restore`), including accounts, permissions and private data. Apps stay signed in, because the hub keeps its identity.
 
 - Places that are quick to read (a disk, S3, WebDAV) get whole files. Frozen ones (Amazon Deep Archive) get bundles, because every object and every early deletion costs money there.
 - A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, and within the hour when files were added or deleted. The last thing a run stores is the snapshot, so whatever it mentions is there.

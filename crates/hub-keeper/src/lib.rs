@@ -100,6 +100,21 @@ fn keep_output() {
     }
 }
 
+/// From now on, a program that this one starts and that Windows cannot load ends with an error. Otherwise Windows shows a
+/// message about it, such as about a missing library, and the program that is broken waits there until somebody comes.
+pub fn no_messages_from_windows() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetErrorMode};
+
+        // SAFETY: only sets a flag of this program, which the ones it starts get as well.
+        #[allow(unsafe_code)]
+        unsafe {
+            SetErrorMode(SEM_FAILCRITICALERRORS)
+        };
+    }
+}
+
 /// The name of the file of a program.
 pub fn file_name(program: &str) -> String {
     format!("{program}{}", std::env::consts::EXE_SUFFIX)

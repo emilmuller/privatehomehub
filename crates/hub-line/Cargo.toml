@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 fastrand = "2.3"
+# Works out packets that got lost from spare ones.
+reed-solomon-simd = "3.1.0"
 serde.workspace = true
 serde_json.workspace = true
 # Finds a way between two devices, resends what got lost, and measures how much fits through.
