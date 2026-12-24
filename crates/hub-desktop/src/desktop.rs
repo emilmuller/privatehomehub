@@ -57,7 +57,7 @@ impl Desktop {
             // Whoever stays signed in is inside before they would see any of it.
             cx.observe_in(&welcome, window, |this, welcome, window, cx| {
                 if !welcome.read(cx).may_walk_in() && matches!(this.stage, Stage::Welcome(_)) {
-                    this.backdrop.update(cx, |backdrop, cx| backdrop.show_earth(window, cx));
+                    this.backdrop.update(cx, |backdrop, cx| backdrop.show_scene(window, cx));
                 }
             })
             .detach();
@@ -82,7 +82,7 @@ impl Desktop {
                 account.clone().enter(cx);
                 drives::settle(&account.session, cx);
                 desk::come_in(cx);
-                self.backdrop.update(cx, |backdrop, _| backdrop.come_down());
+                self.backdrop.update(cx, |backdrop, cx| backdrop.come_down(cx));
                 set_night(false, cx);
                 let home = Self::home(&self.backdrop, window, cx);
                 if let Stage::Welcome(welcome) = std::mem::replace(&mut self.stage, Stage::Inside(home)) {
@@ -165,7 +165,7 @@ impl Render for Desktop {
         let content = div()
             .relative()
             .size_full()
-            .child(self.backdrop.clone())
+            .children(hub_ui::has_scene(cx).then(|| self.backdrop.clone()))
             .child(div().absolute().inset_0().map(|this| match &self.stage {
                 Stage::Welcome(welcome) => this.child(welcome.clone()),
                 Stage::Inside(home) => {

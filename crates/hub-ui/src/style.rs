@@ -11,7 +11,7 @@ use gpui_kit::{
     WindowAppearance, linear_color_stop, linear_gradient, px,
 };
 use hub_icons::Lead;
-use hub_themes::{Theme as Look, Tones};
+use hub_themes::{Scene, Theme as Look, Tones};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -59,7 +59,7 @@ pub enum Appearance {
 impl Global for Appearance {}
 
 /// The theme that the app wears.
-struct Worn(&'static Look);
+pub(crate) struct Worn(&'static Look);
 
 impl Global for Worn {}
 
@@ -91,13 +91,30 @@ impl Outside {
     }
 }
 
-/// Something nice to know about the sky over the home, when there is anything to say.
-pub fn outlook(cx: &App) -> Option<String> {
+/// What there is to know about the sky over the home, as far as the app knows where that is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Outlook {
+    /// How it is outside, such as `−3°, snow`.
+    pub weather: Option<String>,
+    /// Something in the sky worth a look tonight.
+    pub notable: Option<&'static str>,
+    /// When the sun sets or rises next.
+    pub sun: Option<String>,
+}
+
+pub fn outlook(cx: &App) -> Outlook {
     let Outside { place, weather } = Outside::get(cx);
-    let weather = weather.map(Weather::words);
-    let sun = Sky::outlook(&jiff::ZonedDateTime::now(), place);
-    let words: Vec<String> = weather.into_iter().chain(sun).collect();
-    (!words.is_empty()).then(|| words.join(" "))
+    let now = jiff::ZonedDateTime::now();
+    Outlook {
+        weather: weather.map(Weather::words),
+        notable: Sky::at(&now, place).has_full_moon().then_some("Full moon tonight"),
+        sun: place.map(|place| Sky::sun(&now, place)),
+    }
+}
+
+/// Whether there is something to see behind the sign-in and behind Home. Otherwise they are pages like all others.
+pub fn has_scene(cx: &App) -> bool {
+    worn(cx).scene != Scene::None
 }
 
 /// Where the home is, if the app knows.
@@ -344,13 +361,14 @@ impl Style {
     }
 }
 
-/// Whether the app is dark right now because of what it shows.
+/// Whether the app shows the scene of the theme right now, which is dark.
 #[derive(Default)]
 struct Night(bool);
 
 impl Global for Night {}
 
-/// Makes the whole app dark for as long as it shows the night sky, whatever people chose.
+/// Makes the whole app dark for as long as it shows the scene of the theme, whatever people chose. Without a scene
+/// nothing changes.
 pub fn set_night(is_night: bool, cx: &mut App) {
     if cx.global::<Night>().0 != is_night {
         cx.set_global(Night(is_night));
@@ -367,7 +385,7 @@ fn apply(system: WindowAppearance, cx: &mut App) {
     };
     let is_dark = matches!(system, WindowAppearance::Dark | WindowAppearance::VibrantDark);
     let dark = match wanted {
-        _ if cx.global::<Night>().0 => true,
+        _ if cx.global::<Night>().0 && has_scene(cx) => true,
         Appearance::Dark => true,
         Appearance::Light => false,
         Appearance::System => is_dark,

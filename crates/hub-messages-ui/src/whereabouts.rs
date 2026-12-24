@@ -360,7 +360,7 @@ impl SharingPill {
 }
 
 impl Render for SharingPill {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (shared, ends) = self.shared.get(cx).clone();
         if shared.is_empty() {
             return div();
@@ -368,6 +368,12 @@ impl Render for SharingPill {
         let style = cx.style();
         let c = &style.colors;
         let me = shared[0].from;
+        // It stands in a title bar, where a narrow window has little room between the title and its buttons.
+        let words = match window.viewport_size().width {
+            width if width < px(480.) => None,
+            width if width < px(800.) => Some("Sharing".to_owned()),
+            _ => Some(format!("Sharing your location · {ends}")),
+        };
         let words = div()
             .id("see-sharing")
             .role(Role::Button)
@@ -378,7 +384,7 @@ impl Render for SharingPill {
             .cursor_pointer()
             .on_click(move |_, _, cx| show_on_map(Some(me), cx))
             .child(Icon::Named("place").size(px(13.)))
-            .child(format!("Sharing your location · {ends}"));
+            .children(words);
         let stop = div()
             .id("stop-sharing-everywhere")
             .role(Role::Button)
