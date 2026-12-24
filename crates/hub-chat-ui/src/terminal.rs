@@ -5,7 +5,7 @@ use gpui_kit::{App, Div, FontWeight, Pixels, SharedString, div, px};
 use hub_client::protocol::ai::computer::RunningCommand;
 use hub_ui::ActiveStyle;
 
-use crate::look;
+use crate::{code::Code, look};
 
 const LINE: f32 = 18.;
 /// What is in view while it runs. Always as many, so that nothing moves with each line.
@@ -26,7 +26,16 @@ fn typed(command: &str, cx: &App) -> Div {
         .flex()
         .gap(px(8.))
         .child(div().flex_none().text_color(c.accent_text).font_weight(FontWeight::BOLD).child("$"))
-        .child(div().flex_1().min_w_0().line_clamp(4).text_color(c.text).child(SharedString::from(command.to_owned())))
+        .child(
+            // Only the beginning of a long one.
+            div()
+                .flex_1()
+                .min_w_0()
+                .max_h(px(4. * LINE))
+                .overflow_hidden()
+                .text_color(c.text)
+                .child(Code::command(command).draw("typed", cx)),
+        )
 }
 
 /// The last lines of what it printed so far.
@@ -45,11 +54,16 @@ pub fn done(command: &str, printed: &str, cx: &App) -> Div {
     let lines: Vec<&str> = printed.trim_end().lines().collect();
     let hidden = lines.len().saturating_sub(DONE);
     let above = (hidden > 1).then(|| line(&format!("… {hidden} lines above")).text_color(c.text_tertiary));
-    let lines = lines[if hidden > 1 { hidden } else { 0 }..].iter().map(|text| line(text));
+    let end = &lines[if hidden > 1 { hidden } else { 0 }..];
+    let code = Code::of(&end.join("\n"));
+    let printed = match code.language {
+        Some(_) => div().child(code.draw("printed", cx)),
+        None => div().children(end.iter().map(|text| line(text))),
+    };
     look::exact(&cx.style())
         .flex()
         .flex_col()
         .gap(px(4.))
         .child(typed(command, cx))
-        .child(div().flex().flex_col().children(above).children(lines))
+        .child(div().flex().flex_col().children(above).child(printed))
 }

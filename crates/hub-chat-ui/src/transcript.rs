@@ -43,6 +43,7 @@ use uuid::Uuid;
 use crate::{
     bubble::{self, Side},
     changes::{self, Card, Lines, Resizes},
+    code::{Code, Given},
     exactly, look,
     motion::{FOLDING, appear, quick},
     news::beginning,
@@ -74,6 +75,14 @@ enum Behind {
     OutOfReach,
 }
 
+/// The input and output of a step, in the colors of their languages.
+struct Written {
+    given: Given,
+    output: Option<Code>,
+    /// What the output was made of.
+    came: SharedString,
+}
+
 pub struct Transcript {
     within: Option<InChat>,
     /// The steps that somebody looked into, by their calls. Only [`InChat`], where answers come without them.
@@ -98,6 +107,8 @@ pub struct Transcript {
     changes: HashMap<usize, (Arc<Changed>, Entity<Card>)>,
     /// The same for the steps that somebody looked into, and what the AI looked at there.
     lines: HashMap<SharedString, Rc<[(SharedString, Option<Lines>)]>>,
+    /// What went into the steps that were opened, and what came out.
+    written: HashMap<SharedString, Rc<Written>>,
     pictures: HashMap<SharedString, Rc<[Arc<Image>]>>,
     opened: HashSet<Fold>,
     /// The row that is opening or closing, and since when.
@@ -290,6 +301,7 @@ impl Transcript {
             pieces: HashMap::new(),
             changes: HashMap::new(),
             lines: HashMap::new(),
+            written: HashMap::new(),
             pictures: HashMap::new(),
             opened: HashSet::new(),
             folding: None,
@@ -1092,21 +1104,14 @@ impl Transcript {
         if step.input.is_empty() && step.output.is_empty() {
             return None;
         }
-        let exact = |name: &'static str, text: &SharedString| {
-            (!text.is_empty()).then(|| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(div().text_caption(&style).text_color(c.text_tertiary).child(name))
-                    .child(
-                        look::exact(&style)
-                            .id((name, place))
-                            .max_h(px(220.))
-                            .overflow_y_scroll()
-                            .child(shortened_text(text)),
-                    )
-            })
+        let exact = |name: &'static str, inside: Vec<AnyElement>| {
+            let title = div().text_caption(&style).text_color(c.text_tertiary).child(name);
+            let inside = look::exact(&style)
+                .id((name, place))
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .child(div().flex().flex_col().gap(px(8.)).children(inside));
+            div().flex().flex_col().gap(px(4.)).child(title).child(inside)
         };
         let exactly = {
             let step = step.clone();
@@ -1128,8 +1133,21 @@ impl Transcript {
             // The lines say all there is to say.
             None if !step.changes.is_empty() => {}
             None => {
-                let shown = [exact(step.kind.input_name(), &step.input), exact(step.kind.output_name(), &step.output)];
-                parts.extend(shown.into_iter().flatten().map(Div::into_any_element));
+                let Written { given, output, .. } = &*self.written(step);
+                if !given.is_empty() {
+                    let values = given.draw_values(cx).map(Div::into_any_element);
+                    let codes =
+                        given.codes.iter().enumerate().map(|(at, (_, code))| {
+                            code.draw(SharedString::from(format!("given-{}-{at}", step.call)), cx)
+                        });
+                    parts.push(
+                        exact(step.kind.input_name(), values.into_iter().chain(codes).collect()).into_any_element(),
+                    );
+                }
+                if let Some(code) = output {
+                    let code = code.draw(SharedString::from(format!("output-{}", step.call)), cx);
+                    parts.push(exact(step.kind.output_name(), vec![code]).into_any_element());
+                }
             }
         }
         parts.extend(self.pictures_of(step).iter().map(|picture| {
@@ -1143,6 +1161,20 @@ impl Transcript {
         }
         let links = div().flex().ml(px(-8.)).child(exactly).children(helper);
         Some(div().flex().flex_col().gap(px(6.)).children(parts).child(links))
+    }
+
+    /// Its input and output, ready to be drawn.
+    fn written(&mut self, step: &Step) -> Rc<Written> {
+        if let Some(known) = self.written.get(&step.call).filter(|known| known.came == step.output) {
+            return known.clone();
+        }
+        let mut given = Given::of(&step.given);
+        given.codes = given.codes.into_iter().map(|(name, code)| (name, code.shortened())).collect();
+        let is_there = !step.output.trim().is_empty();
+        let output = is_there.then(|| Code::output(&step.given, &step.output).shortened());
+        let written = Rc::new(Written { given, output, came: step.output.clone() });
+        self.written.insert(step.call.clone(), written.clone());
+        written
     }
 
     fn lines_of(&mut self, step: &Step, cx: &mut Context<Self>) -> Rc<[(SharedString, Option<Lines>)]> {
@@ -1283,7 +1315,7 @@ impl Transcript {
                                 .id("details")
                                 .max_h(px(180.))
                                 .overflow_y_scroll()
-                                .child(SharedString::from(details)),
+                                .child(Code::asked(&call.name, &details).draw(("details", id.as_u128() as u64), cx)),
                         )
                     })
                     .child(
@@ -1548,15 +1580,6 @@ fn shortened(cx: &App) -> impl IntoElement + use<> {
         .child(line())
         .child("Earlier messages were summarized")
         .child(line())
-}
-
-/// Long results are for the AI. People who open one want to see what kind of thing it is.
-fn shortened_text(text: &SharedString) -> SharedString {
-    const MOST: usize = 4000;
-    match text.char_indices().nth(MOST) {
-        Some((end, _)) => format!("{}\n…", &text[..end]).into(),
-        None => text.clone(),
-    }
 }
 
 /// Which model it was, how long it took and what it cost, in a few words.
