@@ -179,6 +179,7 @@ impl Hub {
             config.how_far(address.port()),
         )
         .await?;
+        let index = Index::new(data.join("index"));
         let files = Files::open(
             databases.files.clone(),
             databases.vault.clone(),
@@ -193,6 +194,7 @@ impl Hub {
                 search: !config.no_photo_search,
                 read: !config.no_photo_reading,
             },
+            index.clone(),
             live.clone(),
         )
         .await?;
@@ -222,12 +224,9 @@ impl Hub {
             Arc::new(files.clone()),
         ]);
         let atlas = Atlas::new(data.join("map"), config.map.clone())?;
-        // Only one, because each writes all of it.
-        let safe = secrets.safe()?;
         let internet = Internet::new(!config.allow_local_web)?;
         // Only one, because somebody may be signing in to one of them.
         let outside_accounts = Accounts::new(safe.clone(), internet.clone(), config.sign_in_service.clone());
-        let index = Index::new(data.join("index"));
         let wikis = Wikis::open(databases.wiki.clone(), &databases.accounts, index.clone(), live.clone()).await?;
         hub_wiki::add_to(&index, &wikis);
         // The parts that notice something are added below, once they are there.
@@ -329,6 +328,7 @@ impl Hub {
             live.clone(),
         )
         .await?;
+        index.add(Arc::new(files.clone()));
         index.add(Arc::new(posts.clone()));
         let calls = messages.clone();
         let updates = Updates::open(hub_updates::Setup {

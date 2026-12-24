@@ -13,6 +13,7 @@ mod enclosed;
 mod error;
 mod faces;
 mod facts;
+mod findable;
 mod history;
 mod home_photos;
 mod homes;
@@ -40,6 +41,7 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 use hub_blobs::{Key, Store};
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
+use hub_index::Index;
 use hub_live::Live;
 use hub_talk::Books;
 use hub_vault::Vault;
@@ -63,6 +65,8 @@ pub struct Files(Arc<Inner>);
 struct Inner {
     pool: PgPool,
     live: Live,
+    /// Where files are found together with everything else.
+    index: Index,
     vault: Vault,
     store: Store,
     /// Seals the keys of all audiences. It lies with the hub's other secrets, not in the database.
@@ -111,6 +115,7 @@ impl Files {
         private_homes: PrivateHomes,
         restore_points: RestorePoints,
         models: Models,
+        index: Index,
         live: Live,
     ) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
@@ -118,6 +123,7 @@ impl Files {
         Ok(Self(Arc::new(Inner {
             pool,
             live,
+            index,
             vault,
             store,
             key,
@@ -153,6 +159,7 @@ impl Files {
                     on_calendar::pass_on(changes, &self.0.live),
                 );
             },
+            self.keep_findable(),
             self.tell_homes(),
             self.hear_from_homes(),
             hub_talk::work(self.clone()),

@@ -478,7 +478,7 @@ impl Files {
         Ok(())
     }
 
-    fn home_of(&self, home: Uuid) -> Option<HomeOf> {
+    pub(crate) fn home_of(&self, home: Uuid) -> Option<HomeOf> {
         let homes = self.0.homes.connected();
         homes.into_iter().find(|known| known.id == home).map(|known| HomeOf { id: known.id, name: known.name })
     }

@@ -79,6 +79,10 @@ pub trait Source: Send + Sync {
     fn look_for<'a>(&'a self, _audience: Audience, _text: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<(Uuid, f32)>>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+
+    /// Somebody is typing, so [`look_for`](Self::look_for) comes next. A good moment to load what it needs. It must not take
+    /// any time itself.
+    fn get_ready(&self) {}
 }
 
 /// A number for the version of a thing whose source has none. It is the same for as long as nothing about it changes.
