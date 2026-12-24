@@ -60,8 +60,8 @@ pub use online::{Online, follow, online, runtime};
 pub use own::{forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use section::{
-    BRING, Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
-    set_badge, when_badges,
+    BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, go_to, go_to_and, go_to_screen,
+    go_to_screen_called, set_badge, when_badges,
 };
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
 pub use undo::{can_undo, gone, is_anything_done, undo};

@@ -1,22 +1,21 @@
+//! Earlier versions of everything the AI may change, as a part of the page about storage and backup.
+
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Window, div, px};
 use hub_app::{
-    Account, Loaded, Section, failure, online,
+    Account, Loaded, failure, online,
     words::{ago, capital, size},
 };
 use hub_client::{
     Error, Session,
     protocol::{RestorePoint, RestorePointReason},
 };
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, page, row};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, StyledText, Tone, row, smooth};
 use uuid::Uuid;
 
-pub const RESTORE_POINTS: Section = Section::new("restore-points", "Restore points", Icon::Clock, |window, cx| {
-    cx.new(|cx| RestorePoints::new(window, cx)).into()
-})
-.for_owners()
-.setting();
+/// So many are listed before somebody asks for the rest.
+const LATEST: usize = 4;
 
 /// Copies of everything the AI may change, to go back to when it made a mistake.
 pub struct RestorePoints {
@@ -25,6 +24,7 @@ pub struct RestorePoints {
     busy: bool,
     /// The point somebody wants to go back to, until they are sure.
     asking: Option<Uuid>,
+    shows_all: bool,
     outcome: Option<(Tone, SharedString)>,
 }
 
@@ -43,7 +43,7 @@ impl RestorePoints {
             }
         })
         .detach();
-        Self { points: Loaded::Loading, label, busy: false, asking: None, outcome: None }
+        Self { points: Loaded::Loading, label, busy: false, asking: None, shows_all: false, outcome: None }
     }
 
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -85,7 +85,7 @@ impl RestorePoints {
         cx.notify();
     }
 
-    fn point(&self, point: &RestorePoint, first: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn point(&self, point: &RestorePoint, first: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let id = point.id;
         let (icon, title) = match point.reason {
@@ -125,54 +125,65 @@ impl RestorePoints {
 
 impl Render for RestorePoints {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
         let list = match &self.points {
-            Loaded::Ready(points) if points.is_empty() => Card::new()
-                .child(
-                    div()
-                        .text_body(&cx.style())
-                        .child("No restore points yet. One is created automatically every day."),
-                )
+            Loaded::Ready(points) if points.is_empty() => div()
+                .px(px(20.))
+                .pb(px(18.))
+                .text_body(&style)
+                .text_color(style.colors.text_secondary)
+                .child("No restore points yet. One is created automatically every day.")
                 .into_any_element(),
             Loaded::Ready(points) => {
-                let mut card = Card::new().flush();
-                for (i, point) in points.iter().enumerate() {
-                    card = card.child(self.point(point, i == 0, cx));
-                }
-                card.into_any_element()
+                let count = if self.shows_all { points.len() } else { points.len().min(LATEST) };
+                let rest = points.len() - count;
+                let rows: Vec<_> = points[..count].iter().map(|point| self.point(point, false, cx).into_any_element()).collect();
+                let more = (rest > 0).then(|| {
+                    let more = Button::new("all-points", format!("Show {rest} more")).kind(Kind::Subtle);
+                    let more = more.icon(Icon::ChevronDown).on_click(cx.listener(|this, _, _, cx| {
+                        this.shows_all = true;
+                        cx.notify();
+                    }));
+                    div().flex().px(px(10.)).py(px(6.)).child(more)
+                });
+                div().flex().flex_col().children(rows).children(more).into_any_element()
             }
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
-        let text = "Take calendars, lists, and people back to an earlier version. Messages, photos, files, and mail \
+        let text = "Take calendars, lists and people back to an earlier version. Messages, photos, files and mail \
                     aren't affected.";
-        page(
-            "restore-points",
-            "Restore points",
-            text,
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .children(self.outcome.clone().map(|(tone, words)| Notice::new(tone, words)))
-                .child(
-                    Card::new().child(
-                        div()
-                            .flex()
-                            .items_end()
-                            .gap(px(12.))
-                            .child(div().flex_1().max_w(px(360.)).child(
-                                Field::new(&self.label, "New restore point").icon(Icon::History).disabled(self.busy),
-                            ))
-                            .child(
-                                Button::new("create", "Create")
-                                    .icon(Icon::Add)
-                                    .large()
-                                    .busy(self.busy)
-                                    .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
-                            ),
-                    ),
-                )
-                .child(list),
-            cx,
-        )
+        let new = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .child(div().w(px(190.)).child(Field::new(&self.label, "Name").bare().disabled(self.busy)))
+            .child(
+                Button::new("create", "Create")
+                    .icon(Icon::Add)
+                    .busy(self.busy)
+                    .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
+            );
+        let head = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(16.))
+            .px(px(20.))
+            .py(px(16.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(260.))
+                    .child(div().text_subtitle(&style).child("Restore points"))
+                    .child(div().pt(px(4.)).text_body(&style).text_color(style.colors.text_secondary).child(text)),
+            )
+            .child(new);
+        let outcome = self.outcome.clone().map(|(tone, words)| Notice::new(tone, words));
+        div()
+            .flex()
+            .flex_col()
+            .child(smooth("outcome").in_gap(px(0.)).children(outcome.map(|outcome| div().pb(px(12.)).child(outcome))))
+            .child(Card::new().flush().child(head).child(list))
     }
 }

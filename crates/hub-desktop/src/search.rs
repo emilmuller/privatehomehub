@@ -333,6 +333,16 @@ fn known(cx: &mut App) -> Vec<Hit> {
             known.push(hit(Icon::Add, create.name.into(), section.name.into(), Rc::new(make)));
         }
     }
+    for section in mine() {
+        for part in section.parts {
+            let id = section.id;
+            let go = move |_: &mut Window, cx: &mut App| match part.enter {
+                Some(enter) => go_to_and(id, enter, cx),
+                None => hub_app::go_to(id, cx),
+            };
+            known.push(hit(part.icon, part.name.into(), section.name.into(), Rc::new(go)));
+        }
+    }
     let settings: Vec<_> = mine().filter(|section| section.setting).copied().collect();
     let screens = Screens::all(cx).read(cx).list().to_vec();
     for screen in screens {

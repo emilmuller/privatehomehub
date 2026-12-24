@@ -7,7 +7,7 @@ use gpui_kit::{
     linear_gradient, px,
 };
 use gpui_kit::{App, Focusable};
-use hub_app::{Account, Loaded, Section, failure, on_change, online, words};
+use hub_app::{Account, Loaded, Part, Section, failure, on_change, online, words};
 use hub_client::{
     Error, Session,
     protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig},
@@ -18,10 +18,17 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::services::{SERVICES, Service};
+use crate::{
+    restore_points::RestorePoints,
+    services::{SERVICES, Service},
+};
 
-pub const BACKUPS: Section =
-    Section::new("backups", "Storage", Icon::Server, |_, cx| cx.new(BackupsPage::new).into()).setting().for_owners();
+pub const BACKUPS: Section = Section::new("backups", "Storage and backup", Icon::Server, |window, cx| {
+    cx.new(|cx| BackupsPage::new(window, cx)).into()
+})
+.parts(&[Part::of("Restore points", Icon::History), Part::of("Recovery key", Icon::Key)])
+.setting()
+.for_owners();
 
 struct BackupsPage {
     overview: Loaded<BackupOverview>,
@@ -32,10 +39,11 @@ struct BackupsPage {
     /// The one somebody wants to stop using, until they are sure.
     leaving: Option<Uuid>,
     trouble: Option<SharedString>,
+    restore_points: Entity<RestorePoints>,
 }
 
 impl BackupsPage {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(
             cx,
             &["backups"],
@@ -62,6 +70,7 @@ impl BackupsPage {
             copied: false,
             leaving: None,
             trouble: None,
+            restore_points: cx.new(|cx| RestorePoints::new(window, cx)),
         }
     }
 
@@ -527,7 +536,7 @@ impl Render for BackupsPage {
         let style = cx.style();
         let purpose = "Where your files and backups are stored. Everything is encrypted.";
         let Some(overview) = self.overview.ready().cloned() else {
-            return page("backups", "Storage", purpose, self.overview.show(cx, |_| div().into_any_element()), cx);
+            return page("backups", BACKUPS.name, purpose, self.overview.show(cx, |_| div().into_any_element()), cx);
         };
         let (icon, good, title, text) = self.verdict(&overview);
         let color = if good { style.colors.text_secondary } else { style.colors.waiting_text };
@@ -566,7 +575,7 @@ impl Render for BackupsPage {
         });
         page(
             "backups",
-            "Storage",
+            BACKUPS.name,
             purpose,
             div()
                 .flex()
@@ -579,7 +588,8 @@ impl Render for BackupsPage {
                 .children(frozen)
                 .child(self.stations(&overview, cx))
                 .children(self.places(&overview, cx))
-                .child(self.recovery_key(cx)),
+                .child(self.recovery_key(cx))
+                .child(self.restore_points.clone()),
             cx,
         )
     }
