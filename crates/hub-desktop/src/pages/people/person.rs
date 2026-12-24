@@ -110,7 +110,9 @@ impl Person {
 
     fn copy(&mut self, cx: &mut Context<Self>) {
         let Some(link) = &self.invite else { return };
-        cx.write_to_clipboard(ClipboardItem::new_string(link.link.clone()));
+        let home = &cx.global::<Account>().me.hub.name;
+        let invitation = invitation(home, &link.link, hub_release::app_for_others().as_deref());
+        cx.write_to_clipboard(ClipboardItem::new_string(invitation));
         self.copied = true;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(3)).await;
@@ -223,14 +225,17 @@ impl Person {
                 let words = match (invite, trouble) {
                     (Some(link), _) => {
                         let until = until(link.expires_at);
-                        format!("Send this link to {name} and nobody else. It works once, until {until}.")
+                        format!("Send this invitation to {name} and nobody else. It works once, until {until}.")
                     }
                     (None, Some(trouble)) => trouble.to_string(),
-                    (None, None) => format!("Making a link for {name}…"),
+                    (None, None) => format!("Writing an invitation for {name}…"),
                 };
-                let link = invite.as_ref().map(|link| link.link.clone()).unwrap_or_default();
+                let how = match hub_release::app_for_others() {
+                    Some(_) => format!("It tells {name} where to get the app."),
+                    None => format!("{name} pastes it into the app."),
+                };
                 let copy = this.clone();
-                let copy = Button::new("copy", if *copied { "Copied" } else { "Copy link" })
+                let copy = Button::new("copy", if *copied { "Copied" } else { "Copy invitation" })
                     .primary()
                     .disabled(invite.is_none())
                     .icon(if *copied { Icon::Check } else { Icon::Copy })
@@ -252,15 +257,7 @@ impl Person {
                             .flex()
                             .items_center()
                             .gap(px(12.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_caption(&style)
-                                    .font_family(style.mono_font.clone())
-                                    .child(link),
-                            )
+                            .child(div().flex_1().min_w_0().text_caption(&style).child(how))
                             .child(copy),
                     )
             }
@@ -274,6 +271,14 @@ impl Person {
             });
         })
     }
+}
+
+/// What somebody gets who has never heard of all this. The app finds the link in it.
+fn invitation(home: &str, link: &str, app: Option<&str>) -> String {
+    let get = app.map(|app| format!("1. Get the app for Windows and open it: {app}\n2. ")).unwrap_or_default();
+    format!(
+        "Come on in to {home}, on Private Home Hub!\n\n{get}Copy this whole message and paste it into the app.\n\n{link}"
+    )
 }
 
 impl Render for Person {
@@ -311,5 +316,26 @@ impl Render for Person {
                 .pb(px(32.))
                 .child(div().max_w(px(760.)).mx_auto().child(body)),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_client::protocol::{HubKey, HubLink};
+
+    use super::*;
+
+    #[test]
+    fn the_app_understands_the_whole_invitation() {
+        let link = HubLink {
+            addresses: vec!["192.168.1.20:7443".into()],
+            hub_key: HubKey([7; 32]),
+            secret: "s3cret".into(),
+            place: None,
+        };
+        let app = "https://example.com/PrivateHomeHubSetup.exe";
+        for app in [None, Some(app)] {
+            assert_eq!(invitation("Our home", &link.to_string(), app).parse(), Ok(link.clone()));
+        }
     }
 }

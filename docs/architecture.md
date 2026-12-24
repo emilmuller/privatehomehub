@@ -431,6 +431,7 @@ Everything that is installed belongs to the user who installs it, so nothing ask
 
 - **The app.** `PrivateHomeHubSetup.exe` is the app itself under another name. When somebody opens it, it puts itself in place, adds itself to the Start menu and to the list of apps in the settings of Windows, and opens from there. It asks nothing, because everything there is to choose comes in the app. `--uninstall` takes the programs away again, which is what the settings of Windows call.
 - **The hub.** `homehub-server install` is the only thing that puts a hub in place: it gets the programs, stops the hub that may be there, starts the new one, and waits until it runs. Everything else only brings that program to where the hub is to live. `hub-setup` does that for the app, on the same computer or on a small one that it reaches with SSH, such as a Raspberry Pi. `scripts/install.sh` does it for whoever prefers a terminal. With `--for-app` it says how it goes in lines of JSON (`hub_protocol::setup`), and at the end the link with which the owner makes the hub theirs. That link is a secret until then, so it is only ever handed to the app that asked.
+- **The rest of the family** gets an invitation, which the owner copies under People. It says where to get the app and has the link in it that works once. People paste all of it into the app, which finds the link in there. A build that trusts no release key leaves out where to get the app, because there is nothing to get.
 - **PostgreSQL** needs three libraries of Microsoft that a fresh Windows does not have. They are in the package of the hub, and the hub shows PostgreSQL where they are. Our own programs are built so that they need none.
 
 ## Updates
@@ -448,7 +449,7 @@ A new version must never cost a family anything: not their data, not their eveni
 
 Once a version has let people in, nothing brings old data back by itself, because that would take away what they did since. If a version ends again and again later on and has left the databases as they were, the old programs come back alone.
 
-The keeper is the one that watches, so it is never the one that is new. It is replaced after the new hub works, by starting the new keeper in its own place.
+The keeper is the one that watches, so it is never the one that is new. Its file is replaced once the new hub works, and the new keeper takes over the next time that somebody starts the hub.
 
 **The app** gets new versions from its hub, not from the internet, so it never needs anything the hub does not have yet. It checks the signature itself all the same. It gets them quietly and uses them the next time it starts, or right away when it has no window open. The version before starts the new one, waits until it has shown something, and otherwise puts itself back.
 

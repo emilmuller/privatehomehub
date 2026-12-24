@@ -22,6 +22,7 @@ mod update;
 use std::{
     io,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
 };
 
 pub use aside::Aside;
@@ -68,6 +69,34 @@ pub fn programs_folder() -> io::Result<PathBuf> {
         dirs::home_dir().map(|folder| folder.join(".local").join("lib").join("private-home-hub"))
     };
     folder.ok_or_else(|| io::Error::other("this user has no folder for programs"))
+}
+
+/// Starts a program that goes on by itself when this one ends, and holds on to nothing of this one.
+pub fn start_alone(program: &Path, arguments: &[String]) -> io::Result<()> {
+    let mut command = Command::new(program);
+    command.args(arguments).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    keep_output();
+    command.spawn().map(drop)
+}
+
+/// Windows hands everything that is open to a new program. It would keep the output of this one open, and whoever reads
+/// that would wait for as long as the new program runs.
+// `CommandExt::inherit_handles` does this without `unsafe`, from Rust 1.101 on.
+#[cfg(windows)]
+fn keep_output() {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation};
+
+    for ours in [io::stdin().as_raw_handle(), io::stdout().as_raw_handle(), io::stderr().as_raw_handle()] {
+        // SAFETY: only changes a flag of a handle that is open for as long as this program runs. Without an output there
+        // is none, and Windows says so.
+        #[allow(unsafe_code)]
+        let _ = unsafe { SetHandleInformation(HANDLE(ours), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) };
+    }
 }
 
 /// The name of the file of a program.

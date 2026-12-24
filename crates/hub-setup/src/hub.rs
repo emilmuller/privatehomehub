@@ -59,11 +59,7 @@ pub fn sleeps() -> bool {
 
 /// Starts the hub that is installed on this computer.
 pub fn wake() -> std::io::Result<()> {
-    let mut hub = std::process::Command::new(programs_folder()?.join(file_name(KEEPER)));
-    hub.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut hub, 0);
-    hub.spawn().map(drop)
+    hub_keeper::start_alone(&programs_folder()?.join(file_name(KEEPER)), &[])
 }
 
 /// Puts a hub in its place and starts it. `packages` is a folder that may have the programs, such as the memory stick
