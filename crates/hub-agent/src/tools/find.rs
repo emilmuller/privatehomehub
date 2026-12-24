@@ -65,7 +65,7 @@ impl Job for Search {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
-        let zone = clock::zone(&account.books.time_zone().await?);
+        let zone = clock::zone(&account.time_zone().await?);
         let is_tidying = work.talk.shown.kind == ConversationKind::Tidying;
         let kinds = if is_tidying { LEARNED.map(str::to_owned).to_vec() } else { input.kinds };
         let midnight = |day: Date| Ok::<_, Failure>(zone.to_zoned_datetime(day.at(0, 0, 0, 0))?.timestamp());
@@ -136,7 +136,7 @@ fn line(found: &Found, zone: &TimeZone) -> String {
         about.push(first_words(&found.within, 120));
     }
     if let Some(at) = found.at {
-        about.push(clock::written(at, zone));
+        about.push(clock::written_briefly(at, zone));
     }
     if let Some(part) = &found.part {
         about.push(format!("“{}”", first_words(part, 60)));

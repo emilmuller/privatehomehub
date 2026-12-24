@@ -5,9 +5,9 @@
 //! are in groups, and one line about each group is enough to know when to open it.
 
 use hub_ai::ToolDefinition;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::{Failure, Job, Output, Tool, Work, browser, find, hub, is_offered, library, mail, offered, plugin, screen};
+use super::{Failure, Job, Output, Tool, Work, browser, find, hub, is_offered, library, offered, plugin, screen};
 use crate::{account::Account, books::Talk};
 
 struct Group {

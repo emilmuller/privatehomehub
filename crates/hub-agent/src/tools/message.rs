@@ -110,7 +110,7 @@ impl Job for ReadChat {
             let chat = chat_called(chats, name)?;
             chats = vec![chat.ok_or_else(|| Failure(format!("You are in no such chat. These are there:\n{known}")))?];
         }
-        let zone = clock::zone(&work.account.books.time_zone().await?);
+        let zone = clock::zone(&work.account.time_zone().await?);
         let before = input.before.map(|before| anyhow::Ok(zone.to_timestamp(before.parse()?)?)).transpose()?;
         let words: Vec<_> = input.words.iter().map(|word| word.to_lowercase()).collect();
         let is_meant = |text: &str| {
@@ -281,7 +281,7 @@ fn written(at: jiff::Timestamp, time_zone: &str) -> String {
 
 /// Has to be there before the question, because somebody may answer at once.
 async fn wait_for_answer(work: &Work, way: &Way, question: &str, answer: &AnswerWanted) -> Result<Schedule, Failure> {
-    let zone = clock::zone(&work.account.books.time_zone().await?);
+    let zone = clock::zone(&work.account.time_zone().await?);
     let (from, chat) = match way {
         Way::Chat(chat) => (&chat.title, Some(chat.id)),
         Way::Assistant(neighbour) => (&neighbour.name, None),

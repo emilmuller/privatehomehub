@@ -63,7 +63,7 @@ impl Job for WhereAreThey {
             return Ok("Nobody shares where they are at the moment.".into());
         }
         let from = place_or_home(work, input.from).await?;
-        let zone = clock::zone(&account.books.time_zone().await?);
+        let zone = clock::zone(&account.time_zone().await?);
         let now = Timestamp::now();
         let lines = futures::future::join_all(all.iter().map(async |shared| {
             let Located { name, spot, accuracy, speed, at, until, .. } = shared;

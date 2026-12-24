@@ -44,7 +44,7 @@ impl Job for ReadConversation {
         let Some(talk) = books.talk(input.conversation).await? else {
             return Err(Failure("There is no such conversation".into()));
         };
-        let zone = clock::zone(&books.time_zone().await?);
+        let zone = clock::zone(&work.account.time_zone().await?);
         let memories: HashSet<Uuid> =
             sqlx::query_scalar("select id from memories").fetch_all(&books.pool).await?.into_iter().collect();
         let mut pages = vec![String::new()];

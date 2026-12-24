@@ -32,7 +32,7 @@ impl Job for ReadPage {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
-        let zone = clock::zone(&account.books.time_zone().await?);
+        let zone = clock::zone(&account.time_zone().await?);
         if input.history {
             let mut text = String::new();
             for (shared, private) in [(false, false), (false, true), (true, false)] {

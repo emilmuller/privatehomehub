@@ -70,7 +70,7 @@ impl Job for SearchWeb {
         if line.is_empty() {
             return Err(Failure("No model here can search the web".into()));
         }
-        let zone = clock::zone(&work.account.books.time_zone().await?);
+        let zone = clock::zone(&work.account.time_zone().await?);
         let today = Timestamp::now().to_zoned_datetime(zone).date();
         let mut messages = vec![Message::user(format!("Today is {today}.\n\n{}", input.question))];
         let mut found = Vec::new();

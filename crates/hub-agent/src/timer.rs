@@ -106,7 +106,7 @@ pub async fn create(
     model: Option<&str>,
 ) -> anyhow::Result<Schedule> {
     let pool = &account.books.pool;
-    let time_zone = account.books.time_zone().await?;
+    let time_zone = account.time_zone().await?;
     let next = first(&new.when, new.watches.is_some(), &time_zone)?;
     let count: i64 = sqlx::query_scalar("select count(*) from schedules where enabled").fetch_one(pool).await?;
     ensure!(count < MOST_SCHEDULES, "There are {count} schedules already. Remove some first");

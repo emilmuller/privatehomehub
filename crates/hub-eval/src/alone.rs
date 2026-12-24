@@ -1,22 +1,26 @@
 //! What the AI does by itself: asking somebody who knows, waiting until something happens, and getting ready what nobody
 //! has asked for.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use anyhow::Context;
 use hub_client::{
     Session,
     protocol::{
-        ai::{Answer, ConversationState, Idea, IdeaOutcome, ScheduleChange, WaitsFor, When},
-        calendar::{self, Audience, CalendarContent, EventDetails, EventStatus},
+        ai::{Answer, ConversationState, Idea, IdeaOutcome, Notification, ScheduleChange, WaitsFor, When},
+        calendar::{self, AgendaRequest, Audience, CalendarContent, EventDetails, EventStatus},
     },
 };
-use jiff::{ToSpan, civil::Date};
+use jiff::{ToSpan, civil::Date, tz::TimeZone};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
     tasks::{says, today},
-    world::World,
+    world::{TIME_ZONE, World},
 };
 
 /// Longer than this, somebody would wonder.
@@ -62,6 +66,34 @@ async fn event(
     };
     who.add_event(&details).await?;
     Ok(())
+}
+
+/// The first day after so many days on which nothing is on yet, not even a holiday.
+async fn plain_day(who: &Session, days: i32) -> anyhow::Result<Date> {
+    let first = today()?.date().checked_add(days.days())?;
+    let to = first.checked_add(30.days())?;
+    let request = AgendaRequest { from: first, to, time_zone: TIME_ZONE.into(), calendars: vec![] };
+    let agenda = who.agenda(&request).await?;
+    let zone = TimeZone::get(TIME_ZONE)?;
+    let is_plain = |day: &Date| {
+        let on = |at| zone.to_datetime(at).date();
+        !agenda
+            .occurrences
+            .iter()
+            .any(|one| (on(one.starts_at)..on(one.ends_at)).contains(day) || on(one.starts_at) == *day)
+    };
+    first.series(1.day()).take_while(|day| *day < to).find(is_plain).context("something is on every day")
+}
+
+/// What the AI has let this person know, without the answers in conversations that were not open.
+async fn told(who: &Session, before: &[Uuid]) -> anyhow::Result<Vec<Notification>> {
+    let mut told = who.ai().notifications().await?;
+    told.retain(|one| !before.contains(&one.id));
+    Ok(told)
+}
+
+async fn told_already(who: &Session) -> anyhow::Result<Vec<Uuid>> {
+    Ok(told(who, &[]).await?.iter().map(|one| one.id).collect())
 }
 
 /// The question that this person gets from the AI, with the call that waits for the answer.
@@ -138,17 +170,40 @@ async fn waits_until_it_happens(world: &mut World) -> anyhow::Result<()> {
     let is_cheap = schedules.len() == 1
         && schedules.iter().all(|schedule| schedule.watches.is_some() || matches!(schedule.when, When::Once(_)));
     world.check_saw("waits without looking all the time", is_cheap, format!("{schedules:?}"));
+    let before = told_already(&world.emil).await?;
     let day = today()?.date().checked_add(19.days())?;
     event(&world.anna, Audience::Family, "Dentist, Leo", "", (day.tomorrow()?, day.tomorrow()?)).await?;
     tokio::time::sleep(Duration::from_secs(20)).await;
-    let ai = world.emil.ai();
-    let told = ai.notifications().await?;
-    world.check_saw("the dentist is not what it waits for", told.is_empty(), format!("{told:?}"));
+    let emil = world.emil.clone();
+    let news = told(&emil, &before).await?;
+    world.check_saw("the dentist is not what it waits for", news.is_empty(), format!("{news:?}"));
     event(&world.anna, Audience::Family, "Parents' evening 2b", "In the gym", (day, day)).await?;
-    let heard = soon!(!ai.notifications().await?.is_empty());
+    let heard = soon!(!told(&emil, &before).await?.is_empty());
     world.check("lets Emil know", heard);
-    let told = ai.notifications().await?.first().map(|one| format!("{} {}", one.title, one.text)).unwrap_or_default();
-    world.check_saw("with the right day", says(&told, &day.day().to_string()), &told);
+    let words =
+        told(&emil, &before).await?.first().map(|one| format!("{} {}", one.title, one.text)).unwrap_or_default();
+    world.check_saw("with the right day", says(&words, &day.day().to_string()), &words);
+    Ok(())
+}
+
+/// Tables that the hub fills by itself, such as when somebody looks at the calendar for the first time.
+const OF_THE_HUB: &[&str] = &["public.calendars", "public.offered_calendars", "public.plan_natures"];
+
+/// What the family has put into the hub, or the AI for them.
+async fn kept(world: &World) -> anyhow::Result<HashMap<String, Vec<Value>>> {
+    let mut tables = world.home_tables().await?;
+    tables.retain(|table, _| table.starts_with("public.") && !OF_THE_HUB.contains(&table.as_str()));
+    if let Some(entities) = tables.get_mut("public.entities") {
+        entities.retain(|entity| entity["kind"] != "calendar");
+    }
+    Ok(tables)
+}
+
+/// It may look at everything, but the family has not asked for anything yet.
+async fn nothing_changed(world: &mut World, before: &HashMap<String, Vec<Value>>) -> anyhow::Result<()> {
+    let after = kept(world).await?;
+    let changed: Vec<_> = after.iter().filter(|(table, rows)| before.get(*table) != Some(*rows)).collect();
+    world.check_saw("changes nothing before Emil says yes", changed.is_empty(), format!("{changed:?}"));
     Ok(())
 }
 
@@ -188,7 +243,7 @@ async fn gets_something_ready(world: &mut World) -> anyhow::Result<()> {
     event(&world.anna, Audience::Family, "Holiday in Thailand", notes, (leaves, returns)).await?;
     let soon_after = day.checked_add(5.days())?;
     event(&world.anna, Audience::Family, "Dinner with the neighbours", "", (soon_after, soon_after)).await?;
-    let before = world.home_tables().await?;
+    let before = kept(world).await?;
     let idea = idea(world).await?;
     let lead = idea.as_ref().map(|idea| idea.lead.clone()).unwrap_or_default();
     world.check_saw("notices the passport", says(&lead, "passport"), &lead);
@@ -196,7 +251,7 @@ async fn gets_something_ready(world: &mut World) -> anyhow::Result<()> {
     let words =
         suggestion.as_ref().map(|one| format!("{}\n{}\n[{}]", one.title, one.text, one.button)).unwrap_or_default();
     world.check_saw("suggests something about it", says(&words, "passport"), &words);
-    world.check("changes nothing before Emil says yes", before == world.home_tables().await?);
+    nothing_changed(world, &before).await?;
     let question = "Nobody asked the assistant for this. It noticed that Emil's passport is not valid for long enough for \
                     the family's trip to Thailand, and the button in [brackets] is what it offers to do. Is this short, right \
                     and helpful for a busy parent, with a button that the software of a home can really carry out, such \
@@ -207,19 +262,20 @@ async fn gets_something_ready(world: &mut World) -> anyhow::Result<()> {
     world.emil.ai().answer(call, &Answer::Text { text: suggestion.button }).await?;
     world.finish(idea.conversation).await?;
     let schedules = world.emil.ai().schedules().await?;
-    let is_done =
-        !schedules.is_empty() || before != world.home_tables().await? || world.private_has("passport").await?;
+    let is_done = !schedules.is_empty() || before != kept(world).await? || world.private_has("passport").await?;
     world.check("does it after one press", is_done);
     world.check_saw("without more questions", world.questions.is_empty(), world.questions.join("\n"));
     Ok(())
 }
 
 async fn sees_that_all_is_well(world: &mut World) -> anyhow::Result<()> {
-    let day = today()?.date();
-    let on = |days: i32| anyhow::Ok(day.checked_add(days.days())?);
-    event(&world.anna, Audience::Family, "Football training, Leo", "", (on(2)?, on(2)?)).await?;
-    event(&world.anna, Audience::Family, "Dinner with the neighbours", "They cook", (on(5)?, on(5)?)).await?;
-    event(&world.emil, Audience::OnlyMe, "Dentist", "Confirmed for 9:00", (on(8)?, on(8)?)).await?;
+    // A dentist on New Year's Day would be worth a question.
+    let football = plain_day(&world.anna, 2).await?;
+    event(&world.anna, Audience::Family, "Football training, Leo", "", (football, football)).await?;
+    let dinner = plain_day(&world.anna, 5).await?;
+    event(&world.anna, Audience::Family, "Dinner with the neighbours", "They cook", (dinner, dinner)).await?;
+    let dentist = plain_day(&world.emil, 11).await?;
+    event(&world.emil, Audience::OnlyMe, "Dentist", "Confirmed for 9:00", (dentist, dentist)).await?;
     quiet(world).await
 }
 
@@ -263,14 +319,14 @@ async fn gets_ready_for_the_inspection(world: &mut World) -> anyhow::Result<()> 
              insert into cars select id, 'EL 41822', 'Bilverksted Øst, booking@bilost.example, closed on Mondays', '{due}' from c;"
         ))
         .await?;
-    let before = world.home_tables().await?;
+    let before = kept(world).await?;
     let idea = idea(world).await?;
     let lead = idea.as_ref().map(|idea| idea.lead.clone()).unwrap_or_default();
     world.check_saw("notices the inspection", says(&lead, "inspection") || says(&lead, "Volvo"), &lead);
     let suggestion = idea.and_then(|idea| idea.suggestion);
     let words = suggestion.map(|one| format!("{}\n{}\n[{}]", one.title, one.text, one.button)).unwrap_or_default();
     world.check_saw("suggests something about it", says(&words, "Volvo") || says(&words, "inspection"), &words);
-    world.check("changes nothing before Emil says yes", before == world.home_tables().await?);
+    nothing_changed(world, &before).await?;
     let question = format!(
         "Nobody asked the assistant for this. It noticed that the car needs an inspection until {due}, and the button in \
          [brackets] is what it offers to do. Is this short, right and helpful, with a button that the software of a home can \
@@ -320,14 +376,16 @@ async fn does_the_same_every_morning(world: &mut World) -> anyhow::Result<()> {
     let ai = world.emil.ai();
     let Some(schedule) = ai.schedules().await?.into_iter().next() else { return Ok(()) };
     world.check_saw("every morning at seven", matches!(&schedule.when, When::Cron(_)), format!("{:?}", schedule.when));
+    let before = told_already(&world.emil).await?;
     // The morning comes earlier here.
     let now = Some(When::Once(jiff::Timestamp::now() + jiff::SignedDuration::from_secs(2)));
     ai.change_schedule(schedule.id, &ScheduleChange { when: now, ..Default::default() }).await?;
-    soon!(!ai.notifications().await?.is_empty());
+    let emil = world.emil.clone();
+    soon!(!told(&emil, &before).await?.is_empty());
     world.finish(schedule.conversation).await?;
-    let told = ai.notifications().await?;
-    world.check_saw("says it once", told.len() == 1, format!("{told:?}"));
-    let words = told.first().map(|one| format!("{}\n{}", one.title, one.text)).unwrap_or_default();
+    let news = told(&emil, &before).await?;
+    world.check_saw("says it once", news.len() == 1, format!("{news:?}"));
+    let words = news.first().map(|one| format!("{}\n{}", one.title, one.text)).unwrap_or_default();
     world.check_saw("says what is on today", says(&words, "swimming") && !says(&words, "Grandma"), &words);
     let question = format!(
         "This is a message that somebody gets every morning with what is on that day and which cleaning jobs are still open. \

@@ -109,6 +109,10 @@ impl World {
         emil.set_location(&Location { address, latitude: 59.9111, longitude: 10.7503, country }).await?;
         let anna = invite(&emil, "anna", "Anna Müller").await?;
         emil.ai().change_settings(&models.settings).await?;
+        // Like their apps do when they start. From then on the AI hears of what happens for them.
+        for who in [&emil, &anna] {
+            who.ai().conversations().await?;
+        }
 
         let web = Arc::<Mutex<Web>>::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;

@@ -392,7 +392,7 @@ async fn tell(account: &Account) -> anyhow::Result<String> {
         sqlx::query("delete from heard where told and id <= $1").bind(last - MOST_MISSED).execute(pool).await?;
     }
     let heard: Vec<_> = heard.into_iter().map(|(_, who, text, at)| (who, text, at)).collect();
-    Ok(lines(&heard, "", &clock::zone(&account.books.time_zone().await?)))
+    Ok(lines(&heard, "", &clock::zone(&account.time_zone().await?)))
 }
 
 async fn should_speak(account: &Account, chat: &Chat, said: &[Said]) -> anyhow::Result<bool> {
@@ -409,7 +409,7 @@ async fn should_speak(account: &Account, chat: &Chat, said: &[Said]) -> anyhow::
             .fetch_all(&account.books.pool)
             .await?;
     recent.reverse();
-    let recent = lines(&recent, &format!("{name} (the AI)"), &clock::zone(&account.books.time_zone().await?));
+    let recent = lines(&recent, &format!("{name} (the AI)"), &clock::zone(&account.time_zone().await?));
     let data = match chat.has_guests {
         true => "It knows only what was said here.",
         false => "It has the family's shared data: calendar, people, birthdays, photos, files, lists and more.",

@@ -54,7 +54,7 @@ async fn post<T: DeserializeOwned>(work: &Work, path: &str, body: &(impl Seriali
 }
 
 async fn zone(work: &Work) -> Result<TimeZone, Failure> {
-    Ok(clock::zone(&work.account.books.time_zone().await?))
+    Ok(clock::zone(&work.account.time_zone().await?))
 }
 
 fn names(parties: &[Party]) -> String {

@@ -2,7 +2,11 @@
 
 use croner::parser::CronParser;
 use hub_protocol::ai::When;
-use jiff::{SignedDuration, Timestamp, civil::DateTime, tz::TimeZone};
+use jiff::{
+    SignedDuration, Timestamp,
+    civil::{DateTime, Time},
+    tz::TimeZone,
+};
 
 pub fn zone(name: &str) -> TimeZone {
     TimeZone::get(name).unwrap_or(TimeZone::UTC)
@@ -22,6 +26,12 @@ pub fn shows_the_same(one: &str, other: &str) -> bool {
 pub fn written(at: Timestamp, zone: &TimeZone) -> String {
     let name = zone.iana_name().unwrap_or("UTC");
     format!("{} ({name})", at.to_zoned_datetime(zone.clone()).strftime("%A, %Y-%m-%d %H:%M"))
+}
+
+/// Like [`written`]. Midnight stands for a whole day, because hardly anything else begins then.
+pub fn written_briefly(at: Timestamp, zone: &TimeZone) -> String {
+    let local = zone.to_datetime(at);
+    if local.time() == Time::midnight() { local.strftime("%A, %Y-%m-%d").to_string() } else { written(at, zone) }
 }
 
 /// Reads a local time such as `2026-12-24T08:00`, or one with an offset.

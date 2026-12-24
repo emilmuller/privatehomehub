@@ -735,8 +735,9 @@ impl Books {
 
     // Settings
 
-    pub async fn time_zone(&self) -> Result<String> {
-        sqlx::query_scalar("select time_zone from settings").fetch_one(&self.pool).await
+    /// The time zone that a device of this person has reported, if any has.
+    pub async fn time_zone(&self) -> Result<Option<String>> {
+        sqlx::query_scalar("select nullif(time_zone, 'UTC') from settings").fetch_one(&self.pool).await
     }
 
     /// The model this person has chosen.

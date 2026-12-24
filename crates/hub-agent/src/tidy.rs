@@ -145,7 +145,7 @@ async fn what_was_said(account: &Account) -> anyhow::Result<(Vec<Said>, Option<U
     )
     .fetch_all(&account.books.pool)
     .await?;
-    let zone = clock::zone(&account.books.time_zone().await?);
+    let zone = clock::zone(&account.time_zone().await?);
     let (mut said, mut size, mut last) = (Vec::new(), 0, None);
     let mut talk = None;
     for (entry, conversation, title, private, at, body) in rows {
