@@ -181,8 +181,7 @@ impl Home {
                 .text_body(&style)
                 .text_size(px(16.))
                 .line_height(px(24.))
-                .text_color(gpui_kit::white())
-                .child(in_words(today, cx))
+                .child(in_words(today, gpui_kit::white()))
                 .rise("brief-words", 2)
         });
         div()
