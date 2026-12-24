@@ -95,6 +95,7 @@ pub struct Hub {
     agents: Agents,
     ai_work: JoinHandle<()>,
     ai_care: JoinHandle<()>,
+    ai_ears: JoinHandle<()>,
     backup_work: JoinHandle<()>,
     message_work: JoinHandle<()>,
     paper_work: JoinHandle<()>,
@@ -394,6 +395,7 @@ impl Hub {
             file_work: tokio::spawn(files.work()),
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
             ai_care: tokio::spawn(tell_about_models(agents.clone(), databases.vault.clone())),
+            ai_ears: tokio::spawn(agents.clone().listen_to_what_happens()),
             agents,
             backup_work: tokio::spawn(backups.work()),
             message_work: tokio::spawn(messages.work()),
@@ -436,6 +438,7 @@ impl Hub {
         self.file_work.abort();
         self.ai_work.abort();
         self.ai_care.abort();
+        self.ai_ears.abort();
         self.chat_ai_work.abort();
         let _ = self.chat_ai_work.await;
         self.chat_ai.stop().await;

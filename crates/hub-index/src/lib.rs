@@ -13,6 +13,7 @@
 //! written down anywhere.
 
 mod home;
+mod news;
 mod reader;
 mod routes;
 mod source;
@@ -28,11 +29,12 @@ use std::{
 use hub_home::{Home, PrivateHomes};
 use hub_protocol::search::{Find, Finds, Found};
 use hub_search::{Hit, Model, Question, Shelf, search};
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::{Notify, broadcast, oneshot};
 use uuid::Uuid;
 
 pub use home::HomeSource;
 pub use hub_search::{Key, Part, Thing};
+pub use news::{Change, How, News};
 pub use reader::Reader;
 pub use routes::router;
 pub use source::{Audience, OPEN, Source, version_from, version_of};
@@ -62,6 +64,8 @@ struct Inner {
     marks: Mutex<HashMap<Uuid, oneshot::Sender<()>>>,
     /// The model has something to read.
     unread: Notify,
+    /// What has just changed, for whoever wants to know at once.
+    heard: broadcast::Sender<News>,
 }
 
 /// A shelf, and whose turn it is to put something on it.
@@ -85,6 +89,7 @@ impl Index {
             news: Notify::new(),
             marks: Mutex::default(),
             unread: Notify::new(),
+            heard: broadcast::channel(news::MOST_WAITING).0,
         }))
     }
 
@@ -117,6 +122,12 @@ impl Index {
     /// compared, and only what is different is read again.
     pub fn look_again(&self, source: &'static str, audience: Audience) {
         self.note(audience, |pending| _ = pending.compare.insert(source));
+    }
+
+    /// Hears of everything that somebody changes from now on, wherever in the hub it is kept. What is only taken in because
+    /// the hub was started, or because the index is made again, is no news.
+    pub fn news(&self) -> broadcast::Receiver<News> {
+        self.0.heard.subscribe()
     }
 
     fn note(&self, audience: Audience, note: impl FnOnce(&mut Pending)) {

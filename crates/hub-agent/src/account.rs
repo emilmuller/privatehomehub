@@ -19,7 +19,7 @@ use crate::{
     Shared,
     books::{Books, Letter},
     chat::Chat,
-    clock,
+    clock, happenings,
     standins::Candidate,
     tidy, timer, work,
 };
@@ -55,6 +55,8 @@ pub struct Account {
     pub home: Space,
     pub private: Space,
     pub schedules_changed: Notify,
+    /// Something is written down that a conversation may wait for.
+    pub something_happened: Notify,
     events: broadcast::Sender<Event>,
     workers: Mutex<HashMap<Uuid, Worker>>,
     drafts: Mutex<HashMap<Uuid, Draft>>,
@@ -91,6 +93,7 @@ impl Account {
             books,
             private,
             schedules_changed: Notify::new(),
+            something_happened: Notify::new(),
             events: broadcast::channel(1024).0,
             workers: Mutex::default(),
             drafts: Mutex::default(),
@@ -98,8 +101,11 @@ impl Account {
             background: Mutex::default(),
             placing: tokio::sync::Mutex::default(),
         });
-        lock(&account.background)
-            .extend([tokio::spawn(timer::run(account.clone(), news)), tokio::spawn(tidy::run(account.clone()))]);
+        lock(&account.background).extend([
+            tokio::spawn(timer::run(account.clone(), news)),
+            tokio::spawn(happenings::run(account.clone())),
+            tokio::spawn(tidy::run(account.clone())),
+        ]);
         account
     }
 

@@ -19,9 +19,9 @@ use std::{
 };
 
 use anyhow::Context;
-use hub_agent::{Agents, Located, Member, Room, Said, Spoken, calls};
+use hub_agent::{Agents, Happening, Located, Member, Room, Said, Spoken, calls};
 use hub_crypto::account::AccountKey;
-use hub_live::Live;
+use hub_live::{Live, To};
 use hub_map::Spot;
 use hub_messages::{AiRoom, Messages, PositionForAi, Sender};
 use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, MemberView, Message, Messenger};
@@ -271,6 +271,7 @@ impl ChatAi {
         if said.is_empty() || chat.me().is_none() {
             return Ok(());
         }
+        self.pass_to_people(&chat, &said).await;
         let room = self.room(&chat, &known).await?;
         let is_called = said.iter().any(|said| calls(&said.text, &room.ai_name));
 
@@ -306,6 +307,21 @@ impl ChatAi {
             None => self.0.messenger.drop_reply(id, letter),
         }
         Ok(())
+    }
+
+    /// The AI may wait for this elsewhere, because somebody who is in this chat asked it to.
+    async fn pass_to_people(&self, chat: &ChatView, said: &[Said]) {
+        let home = self.0.messenger.me().home;
+        for member in people(chat).filter(|member| member.address.home == home) {
+            let title = shared::title_for(chat, member.address);
+            let words = said.iter().filter(|said| !said.is_deed).map(|said| Happening {
+                kind: "message".into(),
+                text: format!("{} wrote in the chat “{title}”: {}", said.name, said.text),
+                chat: Some(chat.id),
+                private: true,
+            });
+            self.0.agents.happened(To::User(member.address.account), words.collect()).await;
+        }
     }
 
     /// The chat, unless somebody came in who was not there for everything that an answer may rest on.

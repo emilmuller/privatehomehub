@@ -28,6 +28,7 @@ mod web;
 mod whereabouts;
 mod words;
 
+pub use ask::AnswerFor;
 pub use data::{look, shape};
 pub use house::{USE_DEVICES, known as known_devices};
 pub use page::known_things;
@@ -260,6 +261,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<message::SendMessage>(),
         hidden::<ask::Notify>(),
         hidden::<ask::AskPerson>(),
+        hidden::<ask::AnswerFor>(),
         hidden::<delegate::Delegate>(),
         hidden::<script::RunScript>(),
         hidden::<computer::ListFiles>(),
@@ -284,6 +286,9 @@ const OF_THE_FILES: &[&str] = &[
     <library::ChangeFiles as Job>::NAME,
     <library::ArrangePhotos as Job>::NAME,
 ];
+
+/// The call with which the hub itself asks somebody for another person at home.
+pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;
 
 pub fn find(name: &str) -> Option<&'static dyn Tool> {
     TOOLS.iter().find(|tool| tool.name() == name).map(|tool| &**tool)

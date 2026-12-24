@@ -4,7 +4,8 @@
 //! happens exactly once, also when the hub is switched off in the middle. What was missed while the hub was off
 //! happens once when it is back.
 //!
-//! What is watched in a database is looked at as soon as the database says that something in it has changed.
+//! What is watched in a database is looked at as soon as the database says that something in it has changed. What the
+//! AI waits for in words comes from [`happenings`](crate::happenings).
 
 use std::{sync::Arc, time::Duration};
 
@@ -94,6 +95,12 @@ pub async fn create(
     let next = first(&new.when, new.watches.is_some(), &time_zone)?;
     let count: i64 = sqlx::query_scalar("select count(*) from schedules where enabled").fetch_one(pool).await?;
     ensure!(count < MOST_SCHEDULES, "There are {count} schedules already. Remove some first");
+    // What was for once and is long over.
+    sqlx::query(
+        "delete from schedules where not enabled and rule::jsonb ? 'once' and last_at < now() - interval '30 days'",
+    )
+    .execute(pool)
+    .await?;
     let seen = match &new.watches {
         // What is there now is what later looks are compared with. This also shows right away if it does not work.
         Some(watch) => look(account, watch, None).await?,
@@ -258,6 +265,9 @@ async fn fire_due(account: &Arc<Account>) -> anyhow::Result<Duration> {
 async fn fire(account: &Arc<Account>, row: Row) -> anyhow::Result<()> {
     let due = row.next_at.map(|at| at.to_jiff());
     let now = Timestamp::now();
+    if let Some(waits) = row.watches.as_ref().and_then(|watch| Waits::of(&watch.0)) {
+        return go_on(account, &row, waits).await;
+    }
     let looked = match &row.watches {
         Some(watch) => Some(look(account, &watch.0, row.seen.as_deref()).await),
         None => None,
@@ -330,6 +340,74 @@ async fn fire(account: &Arc<Account>, row: Row) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What the AI waits for until the hub hears of it.
+struct Waits<'a> {
+    /// Such as "the school writes about the trip".
+    what: &'a str,
+    /// Who was asked, if it is an answer.
+    from: Option<&'a str>,
+}
+
+impl<'a> Waits<'a> {
+    fn of(watch: &'a Watch) -> Option<Self> {
+        match watch {
+            Watch::Happens(what) => Some(Self { what, from: None }),
+            Watch::Answer(answer) => Some(Self { what: &answer.question, from: Some(&answer.from) }),
+            Watch::WebPage(_) | Watch::Home(_) | Watch::Private(_) | Watch::Person(_) => None,
+        }
+    }
+}
+
+/// Wakes up a conversation because of what [`happenings`](crate::happenings) has written down for it, or because it has
+/// waited long enough.
+async fn go_on(account: &Arc<Account>, row: &Row, waits: Waits<'_>) -> anyhow::Result<()> {
+    let zone = clock::zone(&row.time_zone);
+    let is_once = matches!(row.rule.0, When::Once(_));
+    let next = if is_once { None } else { clock::next(&row.rule.0, &zone, Timestamp::now()).unwrap_or_default() };
+    let mut tx = account.books.pool.begin().await?;
+    let still_due = sqlx::query(
+        "update schedules set next_at = $2, enabled = $2 is not null, last_at = now(), seen = null,
+             woke_at = case when seen is not null then now() else woke_at end
+         where id = $1 and enabled and next_at is not distinct from $3 and seen is not distinct from $4",
+    )
+    .bind(row.id)
+    .bind(next.map(|next| next.to_sqlx()))
+    .bind(row.next_at)
+    .bind(&row.seen)
+    .execute(&mut *tx)
+    .await?;
+    if still_due.rows_affected() == 0 {
+        account.schedules_changed.notify_one();
+        return Ok(()); // Something else has happened in the meantime.
+    }
+    let Waits { what, from } = waits;
+    let mut text = match (&row.seen, from) {
+        (Some(seen), Some(from)) => format!("You asked {from}: {what}\n\nThis came back:\n{seen}"),
+        (Some(seen), None) => {
+            format!("You are waiting for this (schedule {}): {what}\n\nIt looks as if it has happened:\n{seen}", row.id)
+        }
+        (None, Some(from)) if is_once => format!("You asked {from}: {what}\n\nThere is no answer yet."),
+        (None, None) if is_once => format!("You were waiting for this: {what}\n\nIt has not happened until now."),
+        // Nothing to tell this time.
+        (None, _) => return Ok(tx.commit().await?),
+    };
+    if !row.instructions.trim().is_empty() {
+        text.push_str(&format!("\n\n{}", row.instructions));
+    }
+    if is_once && row.seen.is_some() {
+        text.push_str(&format!(
+            "\n\nThe hub has stopped waiting. If this is not all you need, go on waiting with change_schedule and the id {}.",
+            row.id
+        ));
+    }
+    let letter = NewLetter { schedule: Some(row.id), ..NewLetter::notice(Origin::Schedule, text, row.private) };
+    Books::post(&mut tx, row.conversation_id, &letter).await?;
+    tx.commit().await?;
+    account.emit(AiEvent::SchedulesChanged);
+    account.nudge(row.conversation_id);
+    Ok(())
+}
+
 /// What the watched thing looks like right now. `None` if that cannot be known at the moment.
 async fn look(account: &Account, watch: &Watch, before: Option<&str>) -> anyhow::Result<Option<String>> {
     let seen = match watch {
@@ -337,6 +415,8 @@ async fn look(account: &Account, watch: &Watch, before: Option<&str>) -> anyhow:
         Watch::Home(query) => tools::look(&account.home, query).await,
         Watch::Private(query) => tools::look(&account.private, query).await,
         Watch::Person(watch) => return Ok(account.hub.whereabouts.look(account, watch, before).map(str::to_owned)),
+        // Nothing to look at. The hub hears of it.
+        Watch::Happens(_) | Watch::Answer(_) => return Ok(None),
     };
     let seen = seen.map_err(|failure| anyhow::anyhow!(failure.0))?;
     Ok(Some(seen.replace('\0', "").chars().take(200_000).collect()))

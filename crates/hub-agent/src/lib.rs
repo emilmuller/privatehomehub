@@ -2,7 +2,7 @@
 //!
 //! Every account has an [`Account`](account::Account) with databases of its own. [`work`] is the loop that lets a
 //! model work on a conversation, [`tools`] is what it can do, [`context`] what it gets to see, and [`timer`] wakes it
-//! up. [`books`] is where all of it is written down.
+//! up. [`happenings`] does so when something happens that a conversation waits for. [`books`] is where all of it is written down.
 
 mod account;
 mod answer;
@@ -12,6 +12,7 @@ mod clock;
 mod context;
 mod deeds;
 mod finds;
+mod happenings;
 mod hidden;
 mod mcp;
 mod pages;
@@ -30,6 +31,7 @@ mod work;
 
 pub use chat::{Member, Room, Said, Spoken, TouchError, calls};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
+pub use happenings::Happening;
 pub use mcp::AREA;
 pub use post::{Chats, Line, Neighbour, SharedChat};
 pub use routes::{outside_router, router};

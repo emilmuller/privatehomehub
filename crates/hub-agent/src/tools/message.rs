@@ -1,5 +1,6 @@
 //! Writing to people, and reading what they wrote in chats that the AI is in as well.
 
+use hub_protocol::ai::{AnswerWatch, Schedule, Watch, When};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -8,7 +9,8 @@ use crate::{
     account::WorksFor,
     books::Talk,
     clock,
-    post::{Chats, Neighbour, SharedChat},
+    post::{Chats, Neighbour, Question, SharedChat},
+    timer::{self, NewSchedule},
 };
 
 /// Messages at once.
@@ -143,6 +145,18 @@ pub struct SendMessageInput {
     /// The message in your own words, in the language they speak. Say who it is from: "Emil is stuck in traffic and will
     /// be home around six."
     text: String,
+    /// Set it when you need an answer.
+    #[serde(default)]
+    answer: Option<AnswerWanted>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct AnswerWanted {
+    /// Until when, such as 2026-12-24T18:00. If nobody has answered by then, you are woken up anyway.
+    by: String,
+    /// Answers to choose from, if there are some obvious ones. They can always write something else.
+    #[serde(default)]
+    choices: Vec<String>,
 }
 
 /// Where a message goes.
@@ -180,15 +194,18 @@ pub struct SendMessage;
 impl Job for SendMessage {
     type Input = SendMessageInput;
     const NAME: &'static str = "send_message";
-    const ABOUT: &'static str = "Tells somebody something for the person you work for: \"tell Anna I am late\", \"ask the \
-        family who wants pizza\". It is you who writes, not the person, and everybody sees that. It goes into the \
-        chat you share with them. Somebody at home without such a chat gets it in their own conversation with you, and what \
-        they answer there you do not hear here. A message cannot be taken back, so send only what the person wants to \
-        have said, once, and nothing they told only you.";
+    const ABOUT: &'static str = "Tells somebody something for the person you work for, or asks them: \"tell Anna I am \
+        late\", \"ask the family who wants pizza\". Also when you need to know something for your work that somebody else \
+        knows. It is you who writes, not the person, and everybody sees that. It goes into the chat you share with them, or \
+        to somebody at home in their own conversation with you. With answer, you can finish your turn: you are woken up in \
+        this conversation as soon as they answer, even days later. A message cannot be taken back, so send only what the \
+        person would want to have said, once. Never say or hint at anything that only the person knows. If the question \
+        itself would give it away, ask in another way or not at all.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Telling {}: {}", input.to, first_words(&input.text, 80))
+        let does = if input.answer.is_some() { "Asking" } else { "Telling" };
+        format!("{does} {}: {}", input.to, first_words(&input.text, 80))
     }
 
     fn is_offered(talk: &Talk) -> bool {
@@ -216,16 +233,65 @@ impl Job for SendMessage {
         if text.is_empty() {
             return Err(Failure("There is nothing to send".into()));
         }
-        Ok(match way(work, &input.to)? {
+        let way = way(work, &input.to)?;
+        let waits = match &input.answer {
+            Some(answer) => Some(wait_for_answer(work, &way, text, answer).await?),
+            None => None,
+        };
+        let sent = match &way {
             Way::Chat(chat) => {
-                chats(work)?.say(chat.id, text.into())?;
-                format!("Sent to the chat “{}”.", chat.title).into()
+                chats(work)?.say(chat.id, text.into()).map(|()| format!("Sent to the chat “{}”.", chat.title))
             }
             Way::Assistant(neighbour) => {
                 let from = screen::viewer(&work.account).await?.name;
-                work.account.hub.post.pass_on(&from, &neighbour, text).await?;
-                format!("{} gets it as a notification, and in the conversation with you there.", neighbour.name).into()
+                let question = input.answer.zip(waits.as_ref()).map(|(answer, waits)| Question {
+                    choices: answer.choices,
+                    asked_from: work.talk.shown.id,
+                    schedule: waits.id,
+                });
+                work.account.hub.post.pass_on(&work.account, &from, neighbour, text, question).await.map(|()| {
+                    format!("{} gets it as a notification, and in the conversation with you there.", neighbour.name)
+                })
             }
-        })
+        };
+        match (sent, waits) {
+            (Ok(sent), None) => Ok(sent.into()),
+            (Ok(sent), Some(waits)) => {
+                let until = waits.next_at.map(|at| written(at, &waits.time_zone)).unwrap_or_default();
+                Ok(format!(
+                    "{sent} You are woken up here when there is an answer, or {until} (schedule {}). Go on with what does \
+                     not depend on it, then finish your turn.",
+                    waits.id
+                )
+                .into())
+            }
+            (Err(error), waits) => {
+                if let Some(waits) = waits {
+                    timer::remove(&work.account, waits.id).await?;
+                }
+                Err(error.into())
+            }
+        }
     }
+}
+
+fn written(at: jiff::Timestamp, time_zone: &str) -> String {
+    clock::written(at, &clock::zone(time_zone))
+}
+
+/// Has to be there before the question, because somebody may answer at once.
+async fn wait_for_answer(work: &Work, way: &Way, question: &str, answer: &AnswerWanted) -> Result<Schedule, Failure> {
+    let zone = clock::zone(&work.account.books.time_zone().await?);
+    let (from, chat) = match way {
+        Way::Chat(chat) => (&chat.title, Some(chat.id)),
+        Way::Assistant(neighbour) => (&neighbour.name, None),
+    };
+    let new = NewSchedule {
+        title: format!("Answer from {from}"),
+        instructions: String::new(),
+        when: When::Once(clock::read(&answer.by, &zone)?),
+        watches: Some(Watch::Answer(AnswerWatch { from: from.clone(), question: question.into(), chat })),
+        private: work.is_private(),
+    };
+    Ok(timer::create(&work.account, new, Some(work.talk.shown.id), None).await?)
 }
