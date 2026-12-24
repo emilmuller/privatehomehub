@@ -177,7 +177,9 @@ impl Facts {
                 words.sentence("Nothing more is planned for today.");
             }
             ([], None) => {
-                words.sentence(&format!("Nothing is planned for {day}."));
+                // Somebody else can still have to be somewhere.
+                let whom = if self.theirs.is_empty() { "" } else { "you " };
+                words.sentence(&format!("Nothing is planned for {whom}{day}."));
             }
             ([only], _) if only.is_on => {
                 words.sentence("").link(only).say(&format!(" until {}, and nothing more after that.", only.until));
@@ -199,7 +201,11 @@ impl Facts {
             }
         }
         if let Some((child, fact)) = self.theirs.first() {
-            words.sentence(&format!("{child} has ")).link(fact).say(&at(fact)).say(".");
+            // Many plans already say whose they are.
+            let is_said = fact.title.to_lowercase().contains(&child.to_lowercase());
+            let when = if fact.is_on { format!(" until {}", fact.until) } else { at(fact) };
+            words.sentence(&if is_said { String::new() } else { format!("{child} has ") }).link(fact);
+            words.say(if is_said { " is" } else { "" }).say(&when).say(".");
         } else if let Some((from, what)) = &self.wet {
             words.sentence(&format!("{what} from {from}."));
         }

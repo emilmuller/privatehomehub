@@ -21,11 +21,16 @@ hub-call = { path = "crates/hub-call" }
 hub-calendar = { path = "crates/hub-calendar" }
 hub-calendar-ui = { path = "crates/hub-calendar-ui" }
 hub-day = { path = "crates/hub-day" }
+hub-day-ui = { path = "crates/hub-day-ui" }
 hub-dates = { path = "crates/hub-dates" }
 hub-dav = { path = "crates/hub-dav" }
 hub-earth = { path = "crates/hub-earth" }
 hub-crypto = { path = "crates/hub-crypto" }
 hub-tls = { path = "crates/hub-tls" }
+hub-talk = { path = "crates/hub-talk" }
+hub-talk-ui = { path = "crates/hub-talk-ui" }
+hub-posts = { path = "crates/hub-posts" }
+hub-posts-ui = { path = "crates/hub-posts-ui" }
 hub-places = { path = "crates/hub-places" }
 hub-postgres = { path = "crates/hub-postgres" }
 hub-weather = { path = "crates/hub-weather" }

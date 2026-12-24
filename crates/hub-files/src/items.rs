@@ -20,7 +20,7 @@ pub(crate) struct Motion {
     pub within: Range<u64>,
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(Clone, sqlx::FromRow)]
 pub(crate) struct Item {
     pub id: Uuid,
     pub audience: Uuid,
@@ -345,8 +345,9 @@ impl Files {
                 .bind(i.id)
                 .execute(&mut *tx)
                 .await?;
-            // Albums belong to an audience too.
+            // Albums belong to an audience too, and posts to everybody.
             sqlx::query("delete from album_items where item = $1").bind(i.id).execute(&mut *tx).await?;
+            sqlx::query("delete from set_items where item = $1").bind(i.id).execute(&mut *tx).await?;
         }
         tx.commit().await?;
         self.0.new_pictures.notify_one();

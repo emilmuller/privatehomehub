@@ -33,12 +33,18 @@ const QUIET: Duration = Duration::from_millis(2500);
 const KEPT: Duration = Duration::from_millis(1500);
 /// How often everybody is told how things are. What is said gets lost sometimes, so it is said again.
 const OFTEN: Duration = Duration::from_millis(500);
+/// Not even news comes more often than this.
+const SOON: Duration = Duration::from_millis(50);
 /// Between two requests for a whole picture from the same camera. One helps everybody who needs one.
 const PATIENCE: Duration = Duration::from_millis(250);
 /// Pictures that wait longer than this for their turn to leave are too many.
 const QUEUE: Duration = Duration::from_millis(120);
 /// A screen may be later than a face before it is left out.
-const SCREEN_QUEUE: Duration = Duration::from_millis(300);
+const LONG_QUEUE: Duration = Duration::from_millis(300);
+/// So may a camera for a moment after a whole picture, which is much larger than the others: that passes by itself...
+const PASSES: Duration = Duration::from_millis(500);
+/// ...on a line that had room for everything for so long.
+const TRUSTED: Duration = Duration::from_secs(10);
 /// How long something has to fit before a better picture is tried again.
 const SETTLED: Duration = Duration::from_secs(2);
 /// The same for a screen. There is no smaller picture of it, and nobody wants to look at one that stands still.
@@ -169,6 +175,8 @@ struct Getting {
     camera: Share,
     /// When it last got less than it wanted, because there was no room.
     narrow: Option<Instant>,
+    /// When the last whole picture came.
+    whole: Option<Instant>,
     screen: Share,
     /// The same for the screen.
     screen_narrow: Option<Instant>,
@@ -335,8 +343,18 @@ impl Relay {
                 }
                 Step::Interrupted => sits.connected = false,
                 Step::Room(bits) => {
+                    let is_less = bits < sits.room / 10 * 9;
                     sits.room = bits;
+                    let most = sits.for_pictures();
                     self.share(now);
+                    // Whoever sends more than fits now should not have to wait until they are told.
+                    let is_too_much =
+                        |other: &Seat| is_less && other.told.1.camera > most && now >= other.told.0 + SOON;
+                    for (_, other) in self.seats.iter_mut().filter(|(other, _)| **other != seat) {
+                        if is_too_much(other) {
+                            (other.is_news, other.until) = (true, now);
+                        }
+                    }
                 }
                 Step::Health(health) => {
                     sits.loss = health.loss.max(sits.loss * 0.9);
@@ -375,14 +393,14 @@ impl Relay {
         let Some(piece) = Piece::read(&data) else { return };
         let Some(sits) = self.seats.get_mut(&seat) else { return };
         let stream = sits.streams.entry(kind).or_default();
-        if !stream.keep(now, &piece, time, &data) {
+        if !stream.keep(now, kind, &piece, time, &data) {
             return;
         }
         // The one that was asked for again goes to those who miss it, and to all others who did not get it either.
         let spare = stream.has_layers && piece.back == 1;
         let mut begins = false;
         for (_, other) in self.seats.iter_mut().filter(|(other, _)| **other != seat) {
-            begins |= other.is_behind(now, out) && other.gives_up(now, out);
+            begins |= other.is_behind(now, out, piece.back == 0) && other.gives_up(now, out);
             if other.getting.entry(seat).or_default().wants(kind, &piece, spare) {
                 other.send(now, out, time, piece.is_last(), data.clone());
             }
@@ -447,7 +465,11 @@ impl Relay {
                         _ => LARGE_NEEDS.min(sits.told.1.camera),
                     };
                     let base = if stream.has_layers { stream.base.rate(now, unknown / 2) } else { u32::MAX };
-                    ((*seat, *kind), (stream.flow.rate(now, unknown), base))
+                    let rate = stream.flow.rate(now, unknown);
+                    // Pictures come in bursts when a computer is busy. On average it is never more than the device was told.
+                    // Whoever has too little room for them after all notices that they wait.
+                    let rate = if *kind == Kind::Camera { rate.min(sits.told.1.camera) } else { rate };
+                    ((*seat, *kind), (rate, base))
                 };
                 sits.streams.iter().map(rate)
             })
@@ -543,9 +565,20 @@ impl Seat {
     }
 
     /// Whether pictures wait here because there are more of them than fit through.
-    fn is_behind(&mut self, now: Instant, lane: Lane) -> bool {
-        let most = if lane.kind == Kind::Screen { SCREEN_QUEUE } else { QUEUE };
-        self.gets(lane) && lane.kind != Kind::Small && self.line.waits(now, lane) > most
+    fn is_behind(&mut self, now: Instant, lane: Lane, is_whole: bool) -> bool {
+        if !self.gets(lane) || lane.kind == Kind::Small {
+            return false;
+        }
+        let waits = self.line.waits(now, lane);
+        let Some(getting) = self.getting.get_mut(&lane.whose).filter(|_| lane.kind == Kind::Camera) else {
+            return waits > LONG_QUEUE;
+        };
+        if is_whole {
+            getting.whole = Some(now);
+        }
+        let is_large =
+            getting.whole.is_some_and(|at| now < at + PASSES) && getting.narrow.is_none_or(|at| now >= at + TRUSTED);
+        waits > if is_large { LONG_QUEUE } else { QUEUE }
     }
 
     /// Goes on with something smaller at once. What waits already is late enough. Returns whether that is the small
@@ -553,7 +586,9 @@ impl Seat {
     fn gives_up(&mut self, now: Instant, lane: Lane) -> bool {
         let Some(getting) = self.getting.get_mut(&lane.whose) else { return false };
         match lane.kind {
-            Kind::Camera => (getting.camera, getting.narrow) = (Share::Small, Some(now)),
+            Kind::Camera => {
+                (getting.camera, getting.narrow, getting.whole) = (Share::Small, Some(now), None);
+            }
             _ => (getting.screen, getting.screen_narrow) = (Share::Nothing, Some(now)),
         }
         lane.kind == Kind::Camera
@@ -699,7 +734,7 @@ impl Getting {
 
 impl Stream {
     /// Returns whether the piece is new.
-    fn keep(&mut self, now: Instant, piece: &Piece, time: u32, data: &[u8]) -> bool {
+    fn keep(&mut self, now: Instant, kind: Kind, piece: &Piece, time: u32, data: &[u8]) -> bool {
         while self.kept.front().is_some_and(|(at, ..)| now >= *at + KEPT) {
             self.kept.pop_front();
         }
@@ -713,9 +748,12 @@ impl Stream {
             1 => self.has_layers && self.kept.iter().any(|(.., data)| data.first() == Some(&2)),
             _ => true,
         };
-        self.flow.add(now, data.len());
+        // A whole picture is many times as large as the others and comes rarely. It says nothing about what a camera needs
+        // all the time. On a screen, there may be little else.
+        let counts = if piece.back == 0 && kind != Kind::Screen { 0 } else { data.len() };
+        self.flow.add(now, counts);
         if piece.back != 1 {
-            self.base.add(now, data.len());
+            self.base.add(now, counts);
         }
         true
     }

@@ -7,11 +7,11 @@ use std::{io::Cursor, path::Path, time::Duration};
 use common::{TestHub, family, hears, owner, refusal};
 use futures::StreamExt;
 use hub_client::{
-    Session,
+    Session, Topic,
     protocol::{
         ChangeFile, Changed, Crop, Deed, DeedKind, Destination, Edit, Face, FileKind, HomeChanges, HomeChoice,
         HomeShows, InPhotos, KeepsOrder, NewAlbum, NewFolder, NewTag, Person, PhotoFacts, PhotoSort, PreviewSize,
-        ProblemCode, Space,
+        ProblemCode, Space, Talk, Who,
         calendar::{AgendaRequest, Audience, CalendarContent, CalendarDetails, Look, NewCalendar},
     },
 };
@@ -121,17 +121,24 @@ async fn photos_from_upload_to_trash() {
     let wall = emil.wall().await.unwrap();
     assert_eq!((wall.len(), wall[0].width, wall[0].taken_at), (2, Some(900), beach.taken_at));
     assert!(wall.iter().all(|photo| photo.glimpse.is_some() && !photo.video));
-    let comment = anna.add_comment(beach.id, " What a day! ").await.unwrap();
-    anna.set_heart(beach.id, true).await.unwrap();
-    anna.set_heart(beach.id, true).await.unwrap();
+    let about = Topic::File(beach.id);
+    let anna_says = Who { id: person.id, name: person.name.clone(), home: None };
+    let comment = anna.add_comment(about, " What a day! ").await.unwrap();
+    anna.set_heart(about, true).await.unwrap();
+    anna.set_heart(about, true).await.unwrap();
     let details = emil.details(beach.id).await.unwrap();
-    assert_eq!((details.hearts, details.tags.len(), details.albums), (vec![person.clone()], 2, vec![album.id]));
-    assert_eq!((details.comments[0].text.as_str(), &details.comments[0].author), ("What a day!", &person));
-    assert_eq!(refusal(emil.remove_comment(beach.id, comment.id).await.unwrap_err()), ProblemCode::NotFound);
-    anna.remove_comment(beach.id, comment.id).await.unwrap();
-    anna.set_heart(beach.id, false).await.unwrap();
+    assert_eq!((details.talk.hearts, details.tags.len(), details.albums), (vec![anna_says.clone()], 2, vec![album.id]));
+    assert_eq!((details.talk.comments[0].text.as_str(), &details.talk.comments[0].author), ("What a day!", &anna_says));
+    // It is Emil's photo, so only Emil could remove what somebody else said about it.
+    let answer = emil.add_comment(about, "It was").await.unwrap();
+    assert_eq!(refusal(anna.remove_comment(about, answer.id).await.unwrap_err()), ProblemCode::NotFound);
+    emil.remove_comment(about, answer.id).await.unwrap();
+    let removable = |talk: Talk| talk.comments.iter().map(|comment| comment.removable).collect::<Vec<_>>();
+    assert_eq!(removable(emil.details(beach.id).await.unwrap().talk), [true]);
+    anna.remove_comment(about, comment.id).await.unwrap();
+    anna.set_heart(about, false).await.unwrap();
     let details = emil.details(beach.id).await.unwrap();
-    assert!(details.hearts.is_empty() && details.comments.is_empty());
+    assert!(details.talk.hearts.is_empty() && details.talk.comments.is_empty());
 
     // A trashed folder takes its contents along and brings them back.
     anna.move_to_trash(trips.id).await.unwrap();
@@ -232,8 +239,8 @@ async fn private_files_do_not_exist_for_others() {
     entity(&hub, annas, secret.id, Some("surprise.jpg")).await;
 
     not_found(emil.details(secret.id).await.unwrap_err());
-    not_found(emil.add_comment(secret.id, "Hello").await.unwrap_err());
-    not_found(emil.set_heart(secret.id, true).await.unwrap_err());
+    not_found(emil.add_comment(Topic::File(secret.id), "Hello").await.unwrap_err());
+    not_found(emil.set_heart(Topic::File(secret.id), true).await.unwrap_err());
     assert!(emil.wall().await.unwrap().iter().all(|photo| photo.id != secret.id));
 
     // Nor does searching find it for him, not even by who is in it.
@@ -525,7 +532,7 @@ async fn changes_to_files_are_heard() {
     let shared = emil.create_folder(&folder(Space::Household, &long)).await.unwrap();
     assert!(hears(&mut annas, "files").await);
     assert_eq!(shared.name, long);
-    emil.add_comment(shared.id, "Soup is missing").await.unwrap();
+    emil.add_comment(Topic::File(shared.id), "Soup is missing").await.unwrap();
     assert!(hears(&mut annas, "talk").await);
     emil.create_album(&NewAlbum { space: Space::Household, name: "Summer".into() }).await.unwrap();
     assert!(hears(&mut annas, "albums").await);

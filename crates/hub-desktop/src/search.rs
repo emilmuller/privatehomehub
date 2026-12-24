@@ -315,9 +315,9 @@ fn known(cx: &mut App) -> Vec<Hit> {
     let mut known = Vec::new();
     known.push(hit(Icon::Home, "Home".into(), keys("Ctrl+1").into(), Rc::new(|_, cx| desk::show_home(cx))));
     let mut places = places(cx);
-    // What is part of another one can be gone to as well, but has no number.
+    // What is part of another one, or not on Home, can be gone to as well, but has no number.
     let numbered = places.len();
-    places.extend(mine().filter(|section| section.within.is_some()));
+    places.extend(mine().filter(|section| section.within.is_some() || section.unlisted));
     for (index, section) in places.into_iter().enumerate() {
         let number = index + 2;
         let note = if index < numbered && number <= 9 { keys(&format!("Ctrl+{number}")) } else { String::new() };

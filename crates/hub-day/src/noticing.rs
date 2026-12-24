@@ -90,7 +90,7 @@ fn who_takes_the_child(known: &Known, found: &mut Vec<Notice>) {
             {
                 continue;
             }
-            let (there, back) = (Span::around(plan.span().start, 20, 10), Span::around(plan.span().end, 10, 20));
+            let (there, back) = trips(plan);
             let are_busy = |then: Span| takers.iter().all(|taker| known.keeps(*taker, then, plan).is_some());
             let join = Press {
                 label: "I'll go".into(),
@@ -107,8 +107,8 @@ fn who_takes_the_child(known: &Known, found: &mut Vec<Notice>) {
                 let (way, moment) =
                     if are_busy(there) { ("take", plan.span().start) } else { ("fetch", plan.span().end) };
                 let then = if way == "take" { there } else { back };
-                let title = format!("Nobody is free to {way} {} at {}", child.first_name(), known.asked.clock(moment));
-                let text = format!("{what} {when}. {}.", reasons(known, &takers, then, plan));
+                let title = format!("Nobody can {way} {} at {}", child.first_name(), known.asked.clock(moment));
+                let text = format!("{what} {when}. {}.", reasons(known, &takers, |who| known.keeps(who, then, plan)));
                 let mut made = notice("nobody-free", plan.name(), icon, title, text);
                 made.weight = weight(known, plan.it.starts_at);
                 made.presses = helpers(known, child, &takers, plan, &what);
@@ -117,9 +117,22 @@ fn who_takes_the_child(known: &Known, found: &mut Vec<Notice>) {
             } else if !plan.repeats() && plan.it.starts_at < known.asked.hours_ahead(48) {
                 // What is on every week has found its way, so only something new needs somebody to say it.
                 let title = format!("Who takes {}?", child.first_name());
-                let text = format!("{what} {when} at {}.", known.asked.clock(plan.it.starts_at));
+                let mut text = format!("{what} {when} at {}.", known.asked.clock(plan.it.starts_at));
+                let because = reasons(known, &takers, |who| keeps_from_a_trip(known, who, plan));
+                if !because.is_empty() {
+                    text += &format!(" {because}.");
+                }
                 let mut made = notice("who-goes", plan.name(), icon, title, text);
-                made.presses = vec![Press { label: "I will".into(), ..join }];
+                let can = |who: Uuid| keeps_from_a_trip(known, who, plan).is_none();
+                let other = takers.iter().find(|taker| can(**taker)).and_then(|taker| known.person(*taker));
+                made.presses = match other.filter(|other| known.is_grown_up(other)) {
+                    // Whoever cannot go asks the one who can. Until then nobody else knows.
+                    Some(other) if !can(known.me()) => {
+                        made.weight = Weight::Matters;
+                        vec![ask(known, other, child, plan, &what, "I can't then."), join]
+                    }
+                    _ => vec![Press { label: "I will".into(), ..join }],
+                };
                 made
             } else {
                 continue;
@@ -135,38 +148,46 @@ fn who_takes_the_child(known: &Known, found: &mut Vec<Notice>) {
     }
 }
 
+/// When somebody is on the way with a child: there, and back again.
+fn trips(plan: &Plan) -> (Span, Span) {
+    (Span::around(plan.span().start, 20, 10), Span::around(plan.span().end, 10, 20))
+}
+
+/// What keeps somebody from one of the trips or both.
+fn keeps_from_a_trip<'a>(known: &'a Known, who: Uuid, plan: &Plan) -> Option<&'a Plan> {
+    let (there, back) = trips(plan);
+    known.keeps(who, there, plan).or_else(|| known.keeps(who, back, plan))
+}
+
 /// Who else could take a child, with a message to them that is nearly written.
 fn helpers(known: &Known, child: &Somebody, takers: &[Uuid], plan: &Plan, what: &str) -> Vec<Press> {
-    let is_free = |person: &&Somebody| {
-        let trips = [Span::around(plan.span().start, 20, 10), Span::around(plan.span().end, 10, 20)];
-        trips.iter().all(|trip| known.keeps(person.id, *trip, plan).is_none())
-    };
     let others = known.people.iter().filter(|person| known.is_grown_up(person) && !takers.contains(&person.id));
-    let ask = |person: &Somebody| Press {
-        label: format!("Ask {}", person.first_name()),
-        does: Does::Write {
-            to: person.id,
-            text: format!(
-                "Could you take {} to {} {}, from {} to {}? None of us is free then.",
-                child.first_name(),
-                in_a_sentence(what),
-                known.asked.on(plan.day()),
-                known.asked.clock(plan.span().start),
-                known.asked.clock(plan.span().end),
-            ),
-        },
-    };
+    let is_free = |person: &&Somebody| keeps_from_a_trip(known, person.id, plan).is_none();
     // Somebody nearby is enough. A row of names would be a chore of its own.
+    let ask = |person| ask(known, person, child, plan, what, "None of us is free then.");
     others.filter(is_free).take(1).map(ask).collect()
 }
 
+/// Asks somebody to take a child where it has to go.
+fn ask(known: &Known, person: &Somebody, child: &Somebody, plan: &Plan, what: &str, because: &str) -> Press {
+    let text = format!(
+        "Could you take {} to {} {}, from {} to {}? {because}",
+        child.first_name(),
+        in_a_sentence(what),
+        known.asked.on(plan.day()),
+        known.asked.clock(plan.span().start),
+        known.asked.clock(plan.span().end),
+    );
+    Press { label: format!("Ask {}", person.first_name()), does: Does::Write { to: person.id, text } }
+}
+
 /// Such as `You have Guitar with Sam, and Alice has Quarterly review`.
-fn reasons(known: &Known, takers: &[Uuid], then: Span, but: &Plan) -> String {
+fn reasons<'a>(known: &Known, takers: &[Uuid], keeps: impl Fn(Uuid) -> Option<&'a Plan>) -> String {
     let me = known.me();
     let mut takers = takers.to_vec();
     takers.sort_by_key(|taker| *taker != me);
     let reason = |taker: &Uuid| {
-        let plan = known.keeps(*taker, then, but)?;
+        let plan = keeps(*taker)?;
         let who = if *taker == me { "You have".into() } else { format!("{} has", known.first_name(*taker)) };
         Some(format!("{who} {}", plan.it.title))
     };
@@ -258,7 +279,8 @@ fn nobody_home(known: &Known, found: &mut Vec<Notice>) {
             continue;
         }
         let title = format!("Nobody is home at {}", known.asked.clock(plan.it.starts_at));
-        let text = format!("{} {}. {}.", plan.it.title, known.asked.on(plan.day()), reasons(known, &here, then, plan));
+        let because = reasons(known, &here, |who| known.keeps(who, then, plan));
+        let text = format!("{} {}. {because}.", plan.it.title, known.asked.on(plan.day()));
         let mut made = notice("nobody-home", plan.name(), plan.it.icon.as_deref().unwrap_or("🚪"), title, text);
         made.weight = weight(known, plan.it.starts_at);
         made.at = Some(plan.it.starts_at);
@@ -334,10 +356,10 @@ fn invitations(known: &Known, found: &mut Vec<Notice>) {
         let Some(event) = plan.it.event.filter(|_| is_open) else { continue };
         // An event that repeats is one invitation.
         let Some(by) = known.invited_by.get(&event).filter(|by| **by != me && said.insert(event)) else { continue };
-        let title = format!("Are you coming to {}?", in_a_sentence(&plan.it.title));
+        let title = format!("{}?", plan.it.title);
         let when =
             if plan.is_timed() { known.asked.at(plan.it.starts_at) } else { sentence(&known.asked.on(plan.day())) };
-        let text = format!("{when}. {} asks.", known.first_name(*by));
+        let text = format!("{when}. {} asks if you are coming.", known.first_name(*by));
         let answer = |label: &str, reply: Reply| Press {
             label: label.into(),
             does: touch(&Deed::Answer { event, original: plan.it.original, when: plan.it.when.clone(), reply }),

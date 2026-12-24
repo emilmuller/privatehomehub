@@ -52,7 +52,7 @@ impl Job for ReadPage {
         let known = pages::list(account).await?;
         let seen = pages::seen(&known, work.is_private(), true);
         let Some(page) = seen.iter().find(|page| page.name == input.name) else {
-            return Err(Failure(format!("There is no page called “{}”. recall searches all pages", input.name)));
+            return Err(Failure(format!("There is no page called “{}”. search finds all pages", input.name)));
         };
         let mut text = format!("{}\n\n{}", page.about, page.text);
         let links: Vec<_> = pages::links(&page.text).into_iter().collect();

@@ -8,7 +8,7 @@ use hub_app::{
 };
 use hub_client::{
     Error,
-    protocol::ai::{AiEvent, Passing, PersonWatch, Schedule, ScheduleChange, Watch, When},
+    protocol::ai::{AiEvent, AnswerWatch, Passing, PersonWatch, Schedule, ScheduleChange, Watch, When},
 };
 use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, Style, StyledText, Tone, row, switch};
 use jiff::{Timestamp, tz::TimeZone};
@@ -46,7 +46,11 @@ impl Jobs {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        Loaded::fetch(cx, |this: &mut Self| &mut this.schedules, async move { ai.schedules().await });
+        let schedules = async move {
+            let all = ai.schedules().await?;
+            Ok(all.into_iter().filter(|schedule| !schedule.is_over()).collect())
+        };
+        Loaded::fetch(cx, |this: &mut Self| &mut this.schedules, schedules);
     }
 
     /// How many are not paused.
@@ -243,6 +247,8 @@ pub fn nothing(icon: Icon, title: &'static str, text: &'static str, cx: &App) ->
 fn when(schedule: &Schedule, now: Timestamp) -> String {
     let zone = TimeZone::get(&schedule.time_zone).unwrap_or(TimeZone::system());
     let looks = match (&schedule.watches, &schedule.when) {
+        (Some(Watch::Happens(_)), When::EveryMinutes(_)) => "Each time it happens".into(),
+        (Some(Watch::Happens(_) | Watch::Answer(_)), When::Once(at)) => format!("Until {}", soon(*at, now, &zone)),
         (Some(Watch::Home(_) | Watch::Private(_) | Watch::Person(_)), When::EveryMinutes(_))
         | (Some(_), When::EveryMinutes(..=10)) => "As soon as it changes".into(),
         (_, when) => often(when),
@@ -258,6 +264,8 @@ fn when(schedule: &Schedule, now: Timestamp) -> String {
             Passing::Comes => format!("When {name} comes near {place}"),
             Passing::Leaves => format!("When {name} leaves {place}"),
         },
+        Watch::Happens(what) => format!("Waits until {}", what.trim_end_matches('.')),
+        Watch::Answer(AnswerWatch { from, .. }) => format!("Waits for an answer from {from}"),
     });
     let next = if !schedule.enabled {
         Some("Paused".into())

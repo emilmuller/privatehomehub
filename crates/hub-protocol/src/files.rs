@@ -2,7 +2,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Bytes, Edit, HubKey, Person};
+use crate::{Bytes, Edit, HubKey, Talk};
 
 /// Who may see something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -342,17 +342,14 @@ pub struct FileDetails {
     pub parts: Vec<File>,
     pub tags: Vec<Tag>,
     pub albums: Vec<Uuid>,
-    /// Who loves it.
-    pub hearts: Vec<Person>,
-    /// The oldest first.
-    pub comments: Vec<Comment>,
+    pub talk: Talk,
 }
 
 impl FileDetails {
-    /// For a file that nobody here has said anything about.
-    pub fn only(file: File) -> Self {
-        let (tags, albums, hearts, comments) = Default::default();
-        Self { file, edited: None, parts: Vec::new(), tags, albums, hearts, comments }
+    /// For a file about which only this is known.
+    pub fn only(file: File, talk: Talk) -> Self {
+        let (parts, tags, albums) = Default::default();
+        Self { file, edited: None, parts, tags, albums, talk }
     }
 }
 
@@ -387,19 +384,6 @@ pub struct HomeOf {
 pub struct Edited {
     pub from: Uuid,
     pub edit: Edit,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Comment {
-    pub id: Uuid,
-    pub author: Person,
-    pub text: String,
-    pub at: Timestamp,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NewComment {
-    pub text: String,
 }
 
 /// What a search found.

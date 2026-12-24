@@ -6,6 +6,7 @@ use std::{
 };
 
 use hub_home::{Home, PrivateHome, RestorePoints};
+use hub_index::Audience;
 use hub_live::Listening;
 use hub_protocol::ai::{AiEvent, Conversation, ConversationKind, Draft, Queued};
 use tokio::{
@@ -18,7 +19,7 @@ use crate::{
     Shared,
     books::{Books, Letter},
     chat::Chat,
-    clock, search,
+    clock, happenings,
     standins::Candidate,
     tidy, timer, work,
 };
@@ -54,7 +55,8 @@ pub struct Account {
     pub home: Space,
     pub private: Space,
     pub schedules_changed: Notify,
-    texts_changed: Notify,
+    /// Something is written down that a conversation may wait for.
+    pub something_happened: Notify,
     events: broadcast::Sender<Event>,
     workers: Mutex<HashMap<Uuid, Worker>>,
     drafts: Mutex<HashMap<Uuid, Draft>>,
@@ -91,7 +93,7 @@ impl Account {
             books,
             private,
             schedules_changed: Notify::new(),
-            texts_changed: Notify::new(),
+            something_happened: Notify::new(),
             events: broadcast::channel(1024).0,
             workers: Mutex::default(),
             drafts: Mutex::default(),
@@ -101,8 +103,8 @@ impl Account {
         });
         lock(&account.background).extend([
             tokio::spawn(timer::run(account.clone(), news)),
+            tokio::spawn(happenings::run(account.clone())),
             tokio::spawn(tidy::run(account.clone())),
-            tokio::spawn(index(account.clone())),
         ]);
         account
     }
@@ -181,7 +183,6 @@ impl Account {
             });
         }
         futures::future::join_all(tasks).await;
-        self.books.pool.close().await;
     }
 
     pub fn emit(&self, event: AiEvent) {
@@ -287,9 +288,17 @@ impl Account {
         self.emit(AiEvent::SchedulesChanged);
     }
 
-    /// There are new texts to make searchable.
-    pub fn index_soon(&self) {
-        self.texts_changed.notify_one();
+    /// Whose shelf in the search has what this account keeps.
+    pub fn audience(&self) -> Audience {
+        Audience::Own(match &self.works_for {
+            WorksFor::Person { user, .. } => *user,
+            WorksFor::Chat(chat) => chat.room().memory,
+        })
+    }
+
+    /// Something that can be found is new, different or gone. `source` is one of those in [`crate::finds`].
+    pub fn changed(&self, source: &'static str, id: Uuid) {
+        self.hub.index.changed(source, self.audience(), [id]);
     }
 
     pub fn draft(&self, conversation: Uuid) -> Option<Draft> {
@@ -355,19 +364,6 @@ impl Drop for Connected {
                 computers.remove(&self.device);
             }
         }
-    }
-}
-
-/// Makes new texts searchable by meaning, whenever there is nothing else to wait for.
-async fn index(account: Arc<Account>) {
-    loop {
-        match search::index_some(&account).await {
-            Ok(true) => continue,
-            Ok(false) => {}
-            Err(error) => tracing::warn!("New texts cannot be searched by meaning yet: {error:#}"),
-        }
-        let minutes = std::time::Duration::from_secs(10 * 60);
-        let _ = tokio::time::timeout(minutes, account.texts_changed.notified()).await;
     }
 }
 

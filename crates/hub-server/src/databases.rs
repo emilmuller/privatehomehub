@@ -29,6 +29,8 @@ pub struct Databases {
     pub sources: PgPool,
     /// For `hub-homes`, the same.
     pub homes: PgPool,
+    /// For `hub-posts`, the same.
+    pub posts: PgPool,
     /// For `hub-plugins`, the same.
     pub plugins: PgPool,
 }
@@ -64,12 +66,12 @@ impl Databases {
             }
         };
         match Self::prepare(&admin, secrets, live).await {
-            Ok((vault, home, restore_points, [files, messages, sources, homes, plugins])) => {
+            Ok((vault, home, restore_points, [files, messages, sources, homes, posts, plugins])) => {
                 let secrets = secrets.clone();
                 let accounts = AccountDatabases::new(admin, move |role| {
                     secrets.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
                 });
-                let private_homes = PrivateHomes::new(accounts.clone(), features(&home), live.clone());
+                let private_homes = PrivateHomes::new(&accounts, features(&home), live.clone());
                 Ok(Self {
                     engine,
                     vault,
@@ -81,6 +83,7 @@ impl Databases {
                     messages,
                     sources,
                     homes,
+                    posts,
                     plugins,
                 })
             }
@@ -97,7 +100,7 @@ impl Databases {
         admin: &PgConnectOptions,
         secrets: &Secrets,
         live: &Live,
-    ) -> anyhow::Result<(Vault, Home, RestorePoints, [PgPool; 5])> {
+    ) -> anyhow::Result<(Vault, Home, RestorePoints, [PgPool; 6])> {
         let password = secrets.database_password("vault")?;
         let vault = Database { name: "vault", role: "hub_vault", password: &password, max_connections: 20 };
         let password = secrets.database_password("home")?;
@@ -110,6 +113,8 @@ impl Databases {
         let sources = Database { name: "sources", role: "hub_sources", password: &password, max_connections: 5 };
         let password = secrets.database_password("homes")?;
         let homes = Database { name: "homes", role: "hub_homes", password: &password, max_connections: 5 };
+        let password = secrets.database_password("posts")?;
+        let posts = Database { name: "posts", role: "hub_posts", password: &password, max_connections: 10 };
         let password = secrets.database_password("plugins")?;
         let plugins = Database { name: "plugins", role: "hub_plugins", password: &password, max_connections: 5 };
 
@@ -126,6 +131,7 @@ impl Databases {
         messages.ensure(&administrator).await?;
         sources.ensure(&administrator).await?;
         homes.ensure(&administrator).await?;
+        posts.ensure(&administrator).await?;
         plugins.ensure(&administrator).await?;
         administrator.close().await;
 
@@ -137,7 +143,7 @@ impl Databases {
         hub_calendar::furnish(home.clone(), Audience::Family).await?;
         hub_screens::furnish(&home).await?;
         hub_day::furnish(home.clone(), Audience::Family).await?;
-        let pools = [files, messages, sources, homes, plugins].map(|database| database.pool(admin));
+        let pools = [files, messages, sources, homes, posts, plugins].map(|database| database.pool(admin));
         Ok((vault, home, restore_points, pools))
     }
 

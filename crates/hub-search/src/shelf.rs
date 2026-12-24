@@ -33,7 +33,7 @@ use crate::{
 };
 
 /// Another one when what is written, or how, has changed. Older shelves are made again.
-const FORMAT: &str = "2";
+const FORMAT: &str = "3";
 
 /// What tantivy takes at least while it writes.
 const MEMORY_TO_WRITE: usize = 15_000_000;
@@ -372,6 +372,15 @@ impl Shelf {
         let found: BTreeSet<_> = found.into_iter().map(|at| (at.segment_ord, at.doc_id)).collect();
         let addresses = found.into_iter().map(|(segment, doc)| tantivy::DocAddress::new(segment, doc));
         addresses.map(|address| Ok(self.card(&searcher, address)?.part)).collect()
+    }
+
+    /// The kind and the title of something that stands here.
+    pub fn name_of(&self, key: &Key) -> Result<Option<(String, String)>> {
+        let searcher = self.searcher();
+        let term = Term::from_field_text(self.fields.key, &key.to_text());
+        let found = searcher.search(&TermQuery::new(term, IndexRecordOption::Basic), &DocSetCollector)?;
+        let card = found.into_iter().next().map(|address| self.card(&searcher, address)).transpose()?;
+        Ok(card.map(|card| (card.kind, card.title)))
     }
 
     pub(crate) fn signs(&self) -> Result<Arc<Signs>> {

@@ -4,7 +4,7 @@
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
         mpsc,
     },
     thread,
@@ -42,8 +42,20 @@ pub enum Source {
     Pretend,
 }
 
-/// How many bits a second the large and the small picture may use.
-pub struct Sending(Arc<[AtomicU32; 2]>);
+/// A whole picture is so many times as large as one that builds on others.
+const WHOLE: u32 = 8;
+
+/// One size of the picture.
+#[derive(Default)]
+struct Size {
+    /// How many bits a second it may use.
+    bits: AtomicU32,
+    /// Whether the next one has to build on no other.
+    whole: AtomicBool,
+}
+
+/// The large and the small picture.
+pub struct Sending(Arc<[Size; 2]>);
 
 impl Sending {
     pub fn start(
@@ -54,7 +66,7 @@ impl Sending {
         inputs: &mpsc::Sender<Input>,
         _: &Views,
     ) -> Self {
-        let bits = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
+        let sizes = Arc::<[Size; 2]>::default();
         let trouble = match source {
             Source::Screen(_) => Some(Trouble::NoScreen),
             Source::Camera(_) => Some(Trouble::NoCamera),
@@ -63,17 +75,20 @@ impl Sending {
         match trouble {
             Some(trouble) => _ = inputs.send(Input::NoPictures(call, kind, trouble)),
             None => {
-                let (bits, inputs) = (Arc::downgrade(&bits), inputs.clone());
+                let (sizes, inputs) = (Arc::downgrade(&sizes), inputs.clone());
                 thread::spawn(move || {
                     // As long as a graphics card takes to get ready.
                     thread::sleep(Duration::from_millis(300));
                     _ = inputs.send(Input::Wants(call, kind, 12_000_000));
                     // Ends with the call, or when nobody films any more.
-                    while let Some(bits) = bits.upgrade().map(|bits| [bits[0].load(Relaxed), bits[1].load(Relaxed)]) {
+                    while let Some([large, small]) = sizes.upgrade().as_deref() {
                         thread::sleep(Duration::from_secs(1) / PACE);
-                        for (kind, bits) in [(kind, bits[0]), (Kind::Small, bits[1])] {
-                            let data = vec![7; (bits / 8 / PACE) as usize];
-                            let picture = Picture { at: joined.elapsed(), back: 0, data };
+                        for (kind, size) in [(kind, large), (Kind::Small, small)] {
+                            let bits = size.bits.load(Relaxed);
+                            let is_whole = bits > 0 && size.whole.swap(false, Relaxed);
+                            let times = if is_whole { WHOLE } else { 1 };
+                            let data = vec![7; (bits / 8 / PACE * times) as usize];
+                            let picture = Picture { at: joined.elapsed(), back: u8::from(!is_whole), data };
                             if bits > 0 && inputs.send(Input::Shown(call, kind, picture)).is_err() {
                                 return;
                             }
@@ -82,18 +97,26 @@ impl Sending {
                 });
             }
         }
-        Self(bits)
+        Self(sizes)
     }
 
     pub fn tune(&self, kind: Kind, bits: u32, _: bool, _: Option<u32>) {
-        self.0[usize::from(kind == Kind::Small)].store(bits, Relaxed);
+        self.size(kind).bits.store(bits, Relaxed);
     }
 
     pub fn show_to(&self, _: &[Coding]) {}
 
-    pub fn want_whole(&self, _: Kind) {}
+    fn size(&self, kind: Kind) -> &Size {
+        &self.0[usize::from(kind == Kind::Small)]
+    }
 
-    pub fn begin(&self, _: Kind) {}
+    pub fn want_whole(&self, kind: Kind) {
+        self.size(kind).whole.store(true, Relaxed);
+    }
+
+    pub fn begin(&self, kind: Kind) {
+        self.want_whole(kind);
+    }
 }
 
 pub struct Opening;

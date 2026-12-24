@@ -1,31 +1,24 @@
 //! Photos and files between other things, such as the words of the AI.
 
-use std::sync::Arc;
-
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, AnyView, App, Context, Entity, FontWeight, Role, SharedString, Window, black, div, px, relative, white,
-};
-use hub_app::{Loaded, show, words};
+use gpui_kit::{AnyElement, AnyView, App, Context, Entity, FontWeight, Role, SharedString, Window, div, px, relative};
+use hub_app::{Loaded, words};
 use hub_client::{
     Error, Session,
     protocol::{File, FileKind, ProblemCode, WallPhoto, screens::Part},
 };
 use hub_elements_ui::Live;
-use hub_ui::{ActiveStyle, Icon, Style, StyledText};
+use hub_ui::{ActiveStyle, Style, StyledText};
 use uuid::Uuid;
 
 use crate::{
     cover::{follow, photo},
     files::{as_photo, icon_of, open_from_anywhere},
+    mosaic::{Room, open_photos},
     pictures::Pictures,
-    viewer::Viewer,
 };
 
-/// How many photos are in view. The last one leads to the others.
-const PHOTOS: usize = 9;
 const FILES: usize = 12;
-const GAP: f32 = 4.;
 
 /// Draws the parts that are about photos and files.
 pub fn element(part: &Part, _: &mut Window, cx: &mut Context<Live>) -> Option<AnyView> {
@@ -77,97 +70,7 @@ async fn fetch(session: Session, ids: Vec<Uuid>, search: Option<String>) -> Resu
     Ok(files)
 }
 
-/// How wide a photo is compared to its height. Very long ones are cut.
-fn shape(photo: &WallPhoto) -> f32 {
-    match (photo.width, photo.height) {
-        (Some(width), Some(height)) if height > 0 => (width as f32 / height as f32).clamp(0.6, 2.2),
-        _ => 1.,
-    }
-}
-
-/// Puts photos into rows that are all about as high, without a single one left over in the last row.
-fn rows(photos: &[WallPhoto]) -> Vec<usize> {
-    let count = photos.len();
-    let in_a_row = if count <= 4 { 2 } else { 3 };
-    let rows = if count <= 3 { usize::from(count > 0) } else { count.div_ceil(in_a_row) };
-    (0..rows).map(|row| count / rows + usize::from(row < count % rows)).collect()
-}
-
 impl Shown {
-    fn photos(&self, photos: Vec<WallPhoto>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let photos = Arc::new(photos);
-        let shown = photos.len().min(PHOTOS);
-        let more = photos.len() - shown;
-        let mut index = 0;
-        let mut lines = Vec::new();
-        for count in rows(&photos[..shown]) {
-            let row = &photos[index..index + count];
-            let width: f32 = row.iter().map(shape).sum();
-            // As high as the photos of a row want it, but one alone is not larger than it has to be.
-            let mut cells = Vec::new();
-            for it in row {
-                let (at, all) = (index, photos.clone());
-                let is_last = more > 0 && at + 1 == shown;
-                let words = format!("Photo, {}", words::ago(it.taken_at));
-                let cell = div()
-                    .id(("photo", at))
-                    .role(Role::Button)
-                    .aria_label(words)
-                    .relative()
-                    .h_full()
-                    .flex_basis(px(0.))
-                    .flex_grow(shape(it))
-                    .min_w_0()
-                    .rounded(px(10.))
-                    .overflow_hidden()
-                    .cursor_pointer()
-                    .bg(style.colors.subtle_hover)
-                    .on_click(move |_, _, cx| {
-                        if let Some(thing) = Viewer::apart(all.clone(), at, Vec::new()) {
-                            show(thing, cx);
-                        }
-                    })
-                    .child(photo(it, count < 3, px(10.), 1., &self.pictures, window, cx))
-                    .when(it.video && !is_last, |this| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .left(px(8.))
-                                .bottom(px(8.))
-                                .p(px(5.))
-                                .rounded_full()
-                                .bg(black().opacity(0.5))
-                                .child(Icon::Video.size(px(14.)).text_color(white())),
-                        )
-                    })
-                    .when(is_last, |this| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(10.))
-                                .bg(black().opacity(0.5))
-                                .text_color(white())
-                                .child(div().heading(&style, px(24.)).text_color(white()).child(format!("+{more}"))),
-                        )
-                    });
-                cells.push(cell);
-                index += 1;
-            }
-            let alone = photos.len() == 1;
-            let line = div().flex().gap(px(GAP)).children(cells);
-            lines.push(match alone {
-                true => line.h(px(320.)).w(px(320. * width)).max_w_full(),
-                false => line.w_full().aspect_ratio(width.max(2.4)),
-            });
-        }
-        div().flex().flex_col().gap(px(GAP)).children(lines).into_any_element()
-    }
-
     fn lines(&self, files: &[File], window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
@@ -246,7 +149,7 @@ impl Render for Shown {
             Some(files) => {
                 let photos: Vec<WallPhoto> = files.iter().filter_map(as_photo).collect();
                 match self.is_photos {
-                    true if !photos.is_empty() => self.photos(photos, window, cx),
+                    true if !photos.is_empty() => open_photos(&photos, Room::Little, &self.pictures, window, cx),
                     false if !files.is_empty() => self.lines(&files, window, cx),
                     is_photos => nothing(is_photos, &style),
                 }
@@ -257,31 +160,5 @@ impl Render for Shown {
             div().px(px(inset)).when(!self.is_photos, |this| this.pt(px(12.))).text_strong(&style).child(title)
         });
         div().w_full().min_w(relative(0.)).flex().flex_col().gap(px(8.)).children(title).child(shown)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn no_photo_is_left_alone() {
-        let photo = WallPhoto {
-            id: Uuid::nil(),
-            space: hub_client::protocol::Space::Household,
-            video: false,
-            seconds: None,
-            width: None,
-            height: None,
-            taken_at: Default::default(),
-            glimpse: None,
-            moves: false,
-            alike: 0,
-            away: false,
-        };
-        let of = |count| rows(&vec![photo.clone(); count]);
-        assert!(of(0).is_empty());
-        assert_eq!((of(1), of(3), of(4), of(5)), (vec![1], vec![3], vec![2, 2], vec![3, 2]));
-        assert_eq!((of(7), of(9)), (vec![3, 2, 2], vec![3, 3, 3]));
     }
 }

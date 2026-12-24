@@ -6,7 +6,7 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::prelude::*;
@@ -103,6 +103,11 @@ impl Pictures {
         None
     }
 
+    /// The picture if it is there, for a photo of which the hub has made none yet.
+    pub fn kept(&self, id: Uuid, size: PreviewSize) -> Option<Picture> {
+        self.kept.get(&(id, size)).map(|kept| kept.picture.clone())
+    }
+
     /// The blur that stands in for a picture.
     pub fn glimpse(&mut self, id: Uuid, hash: &[u8]) -> Option<Arc<RenderImage>> {
         if let Some(glimpse) = self.glimpses.get(&id) {
@@ -164,6 +169,16 @@ impl Pictures {
     pub fn exchange(&mut self, id: Uuid, size: PreviewSize, image: Arc<RenderImage>, cx: &mut Context<Self>) {
         self.glimpses.remove(&id);
         self.keep((id, size), image, cx);
+        cx.notify();
+    }
+
+    /// Something that this computer knows already, because the photo came from it.
+    pub fn have(&mut self, id: Uuid, size: PreviewSize, image: Arc<RenderImage>, cx: &mut Context<Self>) {
+        self.keep((id, size), image, cx);
+        // Whoever has it before their eyes does not see it fade in again.
+        if let Some(kept) = self.kept.get_mut(&(id, size)) {
+            kept.picture.since = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or(kept.picture.since);
+        }
         cx.notify();
     }
 

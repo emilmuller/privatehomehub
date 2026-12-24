@@ -79,6 +79,16 @@ pub(crate) trait Opens: Rise {
 
 impl<E: Rise> Opens for E {}
 
+pub trait Fades: IntoElement + Styled + 'static {
+    /// Is there or not, and goes softly from one to the other. It keeps its place either way.
+    fn shown(self, id: impl Into<ElementId>, is_shown: bool) -> SpringAnimationElement<Self> {
+        let target = if is_shown { 1.0_f32 } else { 0.0 };
+        self.with_spring(id, SpringAnimation::new(TOUCH).to(target), |this, t| this.opacity(t.clamp(0., 1.)))
+    }
+}
+
+impl<E: IntoElement + Styled + 'static> Fades for E {}
+
 /// Whether the pointer is over a control.
 pub(crate) fn hovered(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<bool> {
     window.use_keyed_state(ElementId::from((id.clone(), "hovered")), cx, |_, _: &mut Context<bool>| false)

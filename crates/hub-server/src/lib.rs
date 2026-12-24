@@ -43,6 +43,7 @@ use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::{Papers, Reader};
 use hub_plugins::Plugins;
+use hub_posts::Posts;
 use hub_protocol::{
     HubKey, HubLink, RestorePoint, RestorePointReason, ai::Absence, calendar::Audience, normalize_username,
 };
@@ -94,9 +95,11 @@ pub struct Hub {
     agents: Agents,
     ai_work: JoinHandle<()>,
     ai_care: JoinHandle<()>,
+    ai_ears: JoinHandle<()>,
     backup_work: JoinHandle<()>,
     message_work: JoinHandle<()>,
     paper_work: JoinHandle<()>,
+    post_work: JoinHandle<()>,
     day_work: JoinHandle<()>,
     source_work: JoinHandle<()>,
     plugins: Plugins,
@@ -268,6 +271,16 @@ impl Hub {
             calendars.clone(),
             letter_reader(agents.clone()),
         );
+        let posts = Posts::open(
+            databases.posts.clone(),
+            databases.home.clone(),
+            homes.clone(),
+            files.clone(),
+            index.clone(),
+            live.clone(),
+        )
+        .await?;
+        index.add(Arc::new(posts.clone()));
         let days = Days::new(hub_day::Setup {
             home: databases.home.clone(),
             private_homes: databases.private_homes.clone(),
@@ -321,6 +334,7 @@ impl Hub {
             messages: messages.clone(),
             chat_ai: chat_ai.clone(),
             papers: papers.clone(),
+            posts: posts.clone(),
             notices,
             days: days.clone(),
             sources: sources.clone(),
@@ -381,11 +395,13 @@ impl Hub {
             file_work: tokio::spawn(files.work()),
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
             ai_care: tokio::spawn(tell_about_models(agents.clone(), databases.vault.clone())),
+            ai_ears: tokio::spawn(agents.clone().listen_to_what_happens()),
             agents,
             backup_work: tokio::spawn(backups.work()),
             message_work: tokio::spawn(messages.work()),
             day_work: tokio::spawn(days.work(readers.iter().map(|reader| (reader.user, reader.person)).collect())),
             paper_work: tokio::spawn(papers.work(readers)),
+            post_work: tokio::spawn(posts.work()),
             source_work: tokio::spawn(sources.work()),
             home_work: tokio::spawn(homes.clone().work()),
             index_work: tokio::spawn(index.work(audiences, live.clone())),
@@ -422,6 +438,7 @@ impl Hub {
         self.file_work.abort();
         self.ai_work.abort();
         self.ai_care.abort();
+        self.ai_ears.abort();
         self.chat_ai_work.abort();
         let _ = self.chat_ai_work.await;
         self.chat_ai.stop().await;
@@ -431,6 +448,7 @@ impl Hub {
         self.backup_work.abort();
         self.message_work.abort();
         self.paper_work.abort();
+        self.post_work.abort();
         self.day_work.abort();
         self.source_work.abort();
         self.index_work.abort();
@@ -463,7 +481,7 @@ fn letter_reader(agents: Agents) -> Box<hub_papers::Ask> {
 async fn readers(databases: &Databases) -> anyhow::Result<Vec<Reader>> {
     let mut readers = Vec::new();
     for (user, person) in databases.vault.owners().await? {
-        if databases.accounts.exists("private", user).await? {
+        if databases.private_homes.is_there(user).await? {
             readers.push(Reader { user, person });
         }
     }

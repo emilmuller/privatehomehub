@@ -186,7 +186,7 @@ fn somebody_has_to_take_the_child_when_both_parents_are_busy() {
         .with(OWN, "Guitar with Sam", 2, "14:00-16:00", &[]);
     let notices = known.notices();
     let [notice] = notices.as_slice() else { panic!("{notices:#?}") };
-    assert_eq!(notice.title, "Nobody is free to take Leo at 14:15");
+    assert_eq!(notice.title, "Nobody can take Leo at 14:15");
     assert_eq!(notice.text, "Dentist on Wednesday. You have Guitar with Sam, and Alice has Quarterly review.");
     assert_eq!(notice.weight, Weight::Matters);
     let labels: Vec<&str> = notice.presses.iter().map(|press| press.label.as_str()).collect();
@@ -206,7 +206,7 @@ fn it_also_counts_when_nobody_can_fetch_them() {
         &[BOB, ALICE],
     );
     let notices = known.notices();
-    assert_eq!(notices[0].title, "Nobody is free to fetch Leo at 17:00");
+    assert_eq!(notices[0].title, "Nobody can fetch Leo at 17:00");
     assert_eq!(notices[0].weight, Weight::Urgent);
 }
 
@@ -226,6 +226,13 @@ fn something_new_for_a_child_asks_who_goes() {
     let mut known = known(BOB, "08:00").with(FAMILY, "Dentist with Leo", 1, "14:15-15:00", &[LEO]);
     let notices = known.notices();
     assert_eq!((notices[0].title.as_str(), notices[0].text.as_str()), ("Who takes Leo?", "Dentist tomorrow at 14:15."));
+    // Alice cannot, so it asks her to ask Bob.
+    let for_her = self::known(ALICE, "08:00")
+        .with(FAMILY, "Dentist with Leo", 1, "14:15-15:00", &[LEO])
+        .with(WORK, "Quarterly review", 1, "13:00-16:00", &[])
+        .notices();
+    assert_eq!(for_her[0].text, "Dentist tomorrow at 14:15. You have Quarterly review.");
+    assert_eq!(for_her[0].presses.iter().map(|press| press.label.as_str()).collect::<Vec<_>>(), ["Ask Bob", "I'll go"]);
     // What is on every week has found its way.
     known.last("Dentist with Leo").it.original = Some(TODAY.at(14, 15, 0, 0));
     assert!(known.notices().is_empty());
@@ -292,8 +299,8 @@ fn an_invitation_waits_for_an_answer() {
     known.last("Dinner at Oslo Court").it.people[1].reply = Reply::Waiting;
     known.invited_by.insert(event, BOB);
     let notices = known.notices();
-    assert_eq!(notices[0].title, "Are you coming to dinner at Oslo Court?");
-    assert_eq!(notices[0].text, "Friday at 19:00. Bob asks.");
+    assert_eq!(notices[0].title, "Dinner at Oslo Court?");
+    assert_eq!(notices[0].text, "Friday at 19:00. Bob asks if you are coming.");
     known.invited_by.insert(event, ALICE);
     assert!(known.notices().is_empty(), "nobody invites themselves");
 }
@@ -332,7 +339,7 @@ fn a_day_fits_into_a_sentence() {
     let three = two.with(FAMILY, "Movie night", 0, "19:30-22:00", &[]);
     assert_eq!(three.brief(), "Three things today, from Run at 09:00 to Movie night at 19:30.");
     let without = known(BOB, "08:00").with(FAMILY, "Swimming", 0, "15:00-16:00", &[LEO]);
-    assert_eq!(without.brief(), "Nothing is planned for today. Leo has Swimming at 15:00.");
+    assert_eq!(without.brief(), "Nothing is planned for you today. Leo has Swimming at 15:00.");
     let feast = Mark { title: "Saint Nicholas Day".into(), day: TODAY, person: None };
     let known = Known { marks: vec![feast], ..known(BOB, "08:00") };
     assert_eq!(known.brief(), "Saint Nicholas Day. Nothing is planned for today.");

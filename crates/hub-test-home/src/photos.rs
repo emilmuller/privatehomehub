@@ -8,7 +8,7 @@ use std::{collections::HashMap, fs, path::Path, time::UNIX_EPOCH};
 use anyhow::Context;
 use futures::{StreamExt, TryStreamExt};
 use hub_client::{
-    Session,
+    Session, Topic,
     protocol::{File, NewAlbum, NewTag, Person, Space},
 };
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
@@ -131,11 +131,11 @@ async fn talk(family: &Family, files: &[(Photo, File)]) -> anyhow::Result<()> {
     ];
     for (album, n, who, text) in said {
         let (_, file) = with(album, n).context("a comment is about a photo that is not in the album")?;
-        who.add_comment(file.id, text).await?;
+        who.add_comment(Topic::File(file.id), text).await?;
     }
     for (n, (_, file)) in shared.iter().enumerate().filter(|(n, _)| n % 6 == 1) {
         for who in [&family.alice, &family.rose, &family.bob].into_iter().take(1 + n % 3) {
-            who.set_heart(file.id, true).await?;
+            who.set_heart(Topic::File(file.id), true).await?;
         }
     }
     Ok(())

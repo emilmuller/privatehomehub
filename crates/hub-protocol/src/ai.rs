@@ -25,8 +25,6 @@ pub struct AiStatus {
     /// Names of the models that step in when another one does not answer, in this order.
     #[serde(default)]
     pub standins: Vec<String>,
-    /// Whether search also finds things that mean the same in other words.
-    pub finds_by_meaning: bool,
 }
 
 /// A model that somebody can use, without what only the owner should know.
@@ -578,6 +576,13 @@ pub struct Schedule {
     pub problem: Option<String>,
 }
 
+impl Schedule {
+    /// Whether it was only for once and that has been.
+    pub fn is_over(&self) -> bool {
+        !self.enabled && self.last_at.is_some() && matches!(self.when, When::Once(_))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum When {
@@ -597,6 +602,20 @@ pub enum Watch {
     Private(String),
     /// Somebody who shares where they are.
     Person(PersonWatch),
+    /// Anything that the hub hears of, in words, such as "the school writes about the trip".
+    Happens(String),
+    /// Somebody was asked something.
+    Answer(AnswerWatch),
+}
+
+/// A question that the AI waits for an answer to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerWatch {
+    /// Who was asked: a person, or a chat.
+    pub from: String,
+    pub question: String,
+    /// The chat it was asked in. Otherwise the person was asked in their own conversation with the AI.
+    pub chat: Option<Uuid>,
 }
 
 /// Somebody comes near a place, or leaves it.
@@ -714,16 +733,6 @@ pub struct PageGoBack {
     #[serde(flatten)]
     pub page: PageName,
     pub version: Uuid,
-}
-
-/// A place in an earlier conversation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Found {
-    pub conversation: Uuid,
-    pub title: String,
-    pub entry: Uuid,
-    pub text: String,
-    pub created_at: Timestamp,
 }
 
 /// Something the person allowed for good.

@@ -124,7 +124,7 @@ impl Chat {
         Arc::new(Self { room: RwLock::new(room), has_guests, spoken, turn: Default::default() })
     }
 
-    fn room(&self) -> Room {
+    pub fn room(&self) -> Room {
         self.room.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
@@ -135,6 +135,11 @@ impl Chat {
 
     pub fn has_guests(&self) -> bool {
         self.has_guests
+    }
+
+    /// See [`Room::memory`].
+    pub fn memory(&self) -> Uuid {
+        self.room().memory
     }
 
     pub fn is_whole_home(&self) -> bool {
@@ -230,7 +235,7 @@ impl Agents {
     pub async fn resume_rooms(&self, rooms: Vec<Room>) {
         for room in rooms {
             let resumed = async {
-                if self.0.databases.exists("chats", room.memory).await? {
+                if self.0.books.is_there(room.memory).await? {
                     self.chat_account(room).await?;
                 }
                 anyhow::Ok(())
@@ -247,8 +252,8 @@ impl Agents {
         if let Some(account) = account.as_ref().and_then(|cell| cell.get()) {
             account.stop().await;
         }
-        self.0.private_homes.close(memory);
-        self.0.databases.remove(&["chats", "private"], memory).await?;
+        self.0.books.remove(memory).await?;
+        self.0.private_homes.remove(memory).await?;
         self.0.shared.index.forget(Audience::Own(memory)).await
     }
 
@@ -309,7 +314,7 @@ impl Agents {
         let cell = lock(&self.0.accounts).entry(memory).or_default().clone();
         let account = cell
             .get_or_try_init(async || {
-                let books = Books::open(self.0.databases.open("chats", memory).await?).await?;
+                let books = self.0.books.open(memory, Books::open).await?;
                 let private = self.0.private_homes.open(memory).await?;
                 let chat = WorksFor::Chat(Chat::new(room, self.0.spoken.clone()));
                 let account =
@@ -418,7 +423,7 @@ async fn should_speak(account: &Account, chat: &Chat, said: &[Said]) -> anyhow::
     };
     let question =
         format!("<chat>\n{recent}\n</chat>\n\nThe last {} messages are new. Should the AI speak?", said.len());
-    let speaks = match ask_small(account, &instructions, question).await {
+    let speaks = match ask_small(account, "whether to speak", &instructions, question).await {
         Ok(decision) => decision.contains("speak"),
         // The AI itself would hear the same, and nobody called it.
         Err(error) if is_refused(&error) => {
@@ -463,15 +468,20 @@ fn is_refused(error: &anyhow::Error) -> bool {
     matches!(error.downcast_ref(), Some(AskError::Ai(error)) if refused(error))
 }
 
-/// One word from the model for small jobs.
-pub(crate) async fn ask_small(account: &Account, instructions: &str, question: String) -> anyhow::Result<String> {
+/// A few words from the model for small jobs, in lowercase.
+pub(crate) async fn ask_small(
+    account: &Account,
+    job: &'static str,
+    instructions: &str,
+    question: String,
+) -> anyhow::Result<String> {
     let line = account.hub.settings.small_line(account.books.model().await?.as_deref());
     let messages = [Message::user(question)];
     let request = Request {
         system: instructions,
         tools: &[],
         messages: &messages,
-        job: "whether to speak",
+        job,
         conversation: None,
         titles: false,
         // Some models think before they say that one word.
@@ -499,7 +509,7 @@ async fn answer_to(account: &Account, call: &StoredCall, said: &[Said]) -> anyho
     let written = written.join("\n");
     let asked = question(call).unwrap_or_default();
     let ask = format!("<question>\n{asked}\n</question>\n\n<answers>\n{written}\n</answers>\n\nYes, no or other?");
-    let answer = ask_small(account, IS_IT_A_YES, ask).await?;
+    let answer = ask_small(account, "whether it is a yes", IS_IT_A_YES, ask).await?;
     Ok(match answer.trim_matches(|c: char| !c.is_alphabetic()) {
         "yes" => Some(Answer::AllowOnce),
         "no" => Some(Answer::Deny { text: written }),

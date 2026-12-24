@@ -380,6 +380,18 @@ impl Homes {
         Ok(())
     }
 
+    /// Which of the connected homes may see what of one area.
+    pub async fn who_sees(&self, area: &str) -> Result<HashMap<String, Vec<Uuid>>> {
+        let connected: HashSet<Uuid> = self.connected().iter().map(|home| home.id).collect();
+        let mut seen: HashMap<String, Vec<Uuid>> = HashMap::new();
+        for (item, home) in self.0.store.who_sees(area).await? {
+            if connected.contains(&home) {
+                seen.entry(item).or_default().push(home);
+            }
+        }
+        Ok(seen)
+    }
+
     /// Everything of one area that a home may see.
     pub async fn shared(&self, home: Uuid, area: &str) -> Result<Vec<String>> {
         self.0.store.shared(home, area).await
@@ -420,6 +432,22 @@ impl Homes {
                 Some((home, person.person()))
             })
             .collect())
+    }
+
+    /// How other hubs know this one.
+    pub fn my_key(&self) -> HubKey {
+        self.0.identity.key()
+    }
+
+    /// Somebody of a home as that home knows them, and as this one does.
+    pub async fn known_elsewhere(&self) -> Result<HashMap<(HubKey, Uuid), PersonElsewhere>> {
+        let homes = self.connected();
+        let people = self.0.store.people().await?.into_iter();
+        let known = people.filter_map(|person| {
+            let home = homes.iter().find(|home| home.id == person.home)?;
+            Some(((home.key, person.theirs), person.person()))
+        });
+        Ok(known.collect())
     }
 
     /// Everybody here who can be found from that home.

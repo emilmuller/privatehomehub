@@ -17,13 +17,15 @@ use uuid::Uuid;
 
 use crate::{
     chats,
-    family::{PASSWORD, form, invite},
+    family::{form, invite, sign_in},
+    newer, posts,
 };
 
 /// Starts it, and connects it with the home of `first` when somebody moves in.
 pub async fn start(first: &Config, address: SocketAddr, data: &Path) -> anyhow::Result<Hub> {
     let mut config = first.clone();
-    config.data = Some(data.join("friends"));
+    let hub_data = data.join("friends");
+    config.data = Some(hub_data.clone());
     // Next to the first one, wherever that is, so that several pairs of homes can run at the same time.
     config.listen.set_port(address.port() + FRIENDS_HOME_PORT - TEST_HOME_PORT);
     config.apps_listen.set_port(first.apps_listen.port() + 1);
@@ -35,9 +37,12 @@ pub async fn start(first: &Config, address: SocketAddr, data: &Path) -> anyhow::
     let hub = Hub::start(&config).await?;
     if let Some(link) = &hub.setup_link {
         tracing::info!("Friends move in next door");
-        let bob = Known::find(&address.to_string()).await?.sign_in("bob", PASSWORD).await?;
+        let bob = sign_in(address, "bob").await?;
         move_in(link, &bob, data).await?;
         bob.sign_out().await?;
+        newer::has_everything(&hub_data)?;
+    } else if let Err(error) = newer::bring_friends(hub.address, address, &hub_data).await {
+        tracing::warn!("What is new cannot be tried with the friends: {error:#}");
     }
     Ok(hub)
 }
@@ -96,6 +101,7 @@ async fn move_in(link: &HubLink, bob: &Session, data: &Path) -> anyhow::Result<(
     nils.let_find(home.id, nils_is, true).await.context("Nils cannot be found")?;
     chats::with_friends(bob, &kari, &nils, data).await?;
     share_photos(&kari, bob, home.id, &data.join("samples")).await.context("the friends could not share photos")?;
+    posts::between_friends(bob, &kari, &nils).await.context("the friends could not write posts")?;
     kari.sign_out().await?;
     nils.sign_out().await?;
     Ok(())

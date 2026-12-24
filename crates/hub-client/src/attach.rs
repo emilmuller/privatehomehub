@@ -31,6 +31,41 @@ impl Source {
             Self::Memory { name, .. } => name.clone(),
         }
     }
+
+    pub fn size(&self) -> std::io::Result<u64> {
+        match self {
+            Self::File(path) => Ok(std::fs::metadata(path)?.len()),
+            Self::Memory { content, .. } => Ok(content.len() as u64),
+        }
+    }
+
+    /// What kind of file it is, by its name.
+    pub fn media(&self) -> String {
+        media(Path::new(&self.name()))
+    }
+
+    /// What it looks like, turned the way it was taken, and how many seconds it takes if it is a video. `None` for
+    /// anything else. Reads all of a picture, so not for the thread that draws.
+    pub fn picture(&self) -> std::io::Result<Option<(DynamicImage, Option<f64>)>> {
+        /// Nothing that a camera makes is larger.
+        const MOST: u64 = 200_000_000;
+        let media = self.media();
+        Ok(if media.starts_with("image/") {
+            let picture = match self {
+                Self::File(_) if self.size()? > MOST => None,
+                Self::File(path) => open_picture(&std::fs::read(path)?),
+                Self::Memory { content, .. } => open_picture(content),
+            };
+            picture.map(|picture| (picture, None))
+        } else if media.starts_with("video/") {
+            match self {
+                Self::File(path) => still(File::open(path)?),
+                Self::Memory { content, .. } => still(Cursor::new(content)),
+            }
+        } else {
+            None
+        })
+    }
 }
 
 /// What to know about a file before it is sent.
@@ -50,25 +85,8 @@ pub struct Prepared {
 impl Prepared {
     /// Reads a whole picture or finds one in a video, so not for the thread that draws.
     pub fn new(source: &Source) -> std::io::Result<Self> {
-        let name = source.name();
-        let media = media(Path::new(&name));
-        let is_picture = media.starts_with("image/");
-        let (size, content) = match source {
-            Source::File(path) => {
-                let size = std::fs::metadata(path)?.len();
-                // Nothing that a camera makes is larger.
-                let content = (is_picture && size < 200_000_000).then(|| std::fs::read(path).map(Bytes::from));
-                (size, content.transpose()?)
-            }
-            Source::Memory { content, .. } => (content.len() as u64, Some(content.clone())),
-        };
-        let is_video = media.starts_with("video/");
-        let picture = match (source, content) {
-            (_, Some(content)) if is_picture => open_picture(&content).map(|picture| (picture, None)),
-            (Source::File(path), _) if is_video => still(File::open(path)?),
-            (_, Some(content)) if is_video => still(Cursor::new(content)),
-            _ => None,
-        };
+        let (media, size) = (source.media(), source.size()?);
+        let picture = source.picture()?;
         // Not everything that can show a JPEG knows what iPhones make.
         let is_common = ["image/jpeg", "image/png", "image/gif", "image/webp"].contains(&media.as_str());
         let mut prepared =

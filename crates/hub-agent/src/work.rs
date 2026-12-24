@@ -23,9 +23,10 @@ use crate::{
     answer::Composer,
     books::{Body, Books, CallState, Entry, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk, text_of},
     context::{self, Seen},
+    finds::CONVERSATIONS,
     show,
     standins::{self, Candidate, Turn},
-    tools::{self, Failure, Work},
+    tools::{self, AnswerFor, Failure, Work},
 };
 
 /// Longer than any sensible task. A person can let it go on.
@@ -194,7 +195,7 @@ impl Thread {
             }
         }
         self.path.get_or_insert_default().extend(entries);
-        self.account.index_soon();
+        self.account.changed(CONVERSATIONS, talk.shown.id);
         Ok(())
     }
 
@@ -759,9 +760,11 @@ impl Thread {
         if account.chat().is_some() {
             return Ok(()); // The question is what the AI says next, see `chat`.
         }
-        if let Some(question) = question.filter(|_| !account.is_watched() || talk.shown.kind != ConversationKind::Chat)
-        {
-            account.point_to(talk.shown.id, "I need an answer from you", question, true).await?;
+        let for_another = calls.iter().any(|call| call.call.name == tools::ANSWER_FOR);
+        let is_seen = account.is_watched() && talk.shown.kind == ConversationKind::Chat && !for_another;
+        if let Some(question) = question.filter(|_| !is_seen) {
+            let title = if for_another { talk.shown.title.as_str() } else { "I need an answer from you" };
+            account.point_to(talk.shown.id, title, question, true).await?;
         }
         Ok(())
     }
@@ -797,6 +800,12 @@ impl Thread {
                             Some(result) => result,
                             None => return Ok(()),
                         }
+                    }
+                    (WaitsFor::Question { .. }, Some(Answer::Text { text } | Answer::Deny { text }))
+                        if call.call.name == tools::ANSWER_FOR =>
+                    {
+                        let text = if text.trim().is_empty() { "I'd rather not answer" } else { text.trim() };
+                        AnswerFor::take(work, text).await
                     }
                     (_, Some(Answer::Deny { text })) if !text.trim().is_empty() => {
                         Err(Failure(format!("The person said no: {text}")))
@@ -850,7 +859,8 @@ impl Thread {
         is_allowed: bool,
     ) -> Result<Option<std::result::Result<String, Failure>>> {
         let input = &call.call.input;
-        let tool = tools::find(&call.call.name).filter(|tool| tools::is_offered(*tool, &self.account, &work.talk));
+        let tool = tools::find(&call.call.name)
+            .filter(|tool| tool.name() == tools::ANSWER_FOR || tools::is_offered(*tool, &self.account, &work.talk));
         let Some(tool) = tool else {
             return Ok(Some(Err(Failure(format!("There is no tool called {}", call.call.name)))));
         };
@@ -1042,6 +1052,7 @@ async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
     if changed.is_ok()
         && let Ok(Some(talk)) = account.books.talk(id).await
     {
+        account.changed(CONVERSATIONS, id);
         account.show(talk.shown);
     }
 }

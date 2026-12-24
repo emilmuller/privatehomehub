@@ -15,9 +15,9 @@ use axum::{
 use hub_blobs::ByteStream;
 use hub_homes::{FromHome, Homes};
 use hub_protocol::{
-    Album, Bytes, ChangeFile, Comment, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found,
-    HomeChoice, HomePhotos, InPhotos, KeepsOrder, Location, NewAlbum, NewComment, NewFolder, NewTag, NewUpload,
-    PhotoFacts, PhotoSort, Photos, PreviewSize, Rename, Role, Seen, Space, Tag, Tree, UploadState, WallPhoto,
+    Album, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
+    HomePhotos, InPhotos, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos,
+    PreviewSize, Rename, Role, Seen, Space, Tag, Tree, UploadState, WallPhoto,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use crate::{
     Files, FilesError, Viewer,
-    elsewhere::{Lent, LentPhoto, Want},
+    elsewhere::{AREA, Lent, LentPhoto, Want},
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -54,9 +54,6 @@ where
         .route("/files/{id}/preview/{size}", get(preview))
         .route("/files/{id}/details", get(details))
         .route("/files/{id}/edit", put(edit))
-        .route("/files/{id}/comments", post(add_comment))
-        .route("/files/{id}/comments/{comment}", axum::routing::delete(remove_comment))
-        .route("/files/{id}/heart", put(add_heart).delete(remove_heart))
         .route("/files/{id}/tags", get(tags).post(add_tag))
         .route("/files/{id}/tags/{tag}", axum::routing::delete(remove_tag))
         .route("/files/{id}/faces", get(faces))
@@ -87,6 +84,7 @@ where
         .route("/albums/{id}", get(album).patch(rename_album).delete(delete_album))
         .route("/albums/{id}/homes/{home}", put(share_album).delete(stop_sharing_album))
         .route("/albums/{id}/files/{file}", put(add_to_album).delete(remove_from_album))
+        .merge(hub_talk::router::<Files, S>("/files"))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .merge(sending)
 }
@@ -167,25 +165,6 @@ async fn find_towns(As(files, me): As, Query(q): Query<TownQuery>) -> Reply<Vec<
 
 async fn details(As(files, me): As, Path(id): Path<Uuid>) -> Reply<FileDetails> {
     Ok(Json(files.details(&me, id).await?))
-}
-
-async fn add_comment(As(files, me): As, Path(id): Path<Uuid>, body: Sent<NewComment>) -> Reply<Comment> {
-    Ok(Json(files.add_comment(&me, id, &body?.text).await?))
-}
-
-async fn remove_comment(As(files, me): As, Path((id, comment)): Path<(Uuid, Uuid)>) -> Result<StatusCode, ApiError> {
-    files.remove_comment(&me, id, comment).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn add_heart(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    files.add_heart(&me, id).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn remove_heart(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    files.remove_heart(&me, id).await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn change(As(files, me): As, Path(id): Path<Uuid>, body: Sent<ChangeFile>) -> Reply<File> {
@@ -438,7 +417,8 @@ fn picture(body: ByteStream) -> Response {
 
 // For other homes
 
-/// What hubs of other homes can ask for under `/v1`. They only ever see albums that somebody shared with them.
+/// What hubs of other homes can ask for under `/v1`. They only ever see albums and other sets that somebody shared with
+/// them.
 pub fn between_homes<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
@@ -451,6 +431,7 @@ where
         .route("/albums/{id}/files/{file}/content", get(lent_content))
         .route("/albums/{id}/files/{file}/motion", get(lent_motion))
         .route("/albums/{id}/files/{file}/preview/{size}", get(lent_preview))
+        .merge(hub_talk::between_homes::<Files, S>(AREA))
 }
 
 async fn lent(State(files): State<Files>, home: FromHome) -> Reply<Vec<Lent>> {
