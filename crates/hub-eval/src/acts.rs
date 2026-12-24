@@ -77,6 +77,7 @@ async fn asks_before_it_deletes(world: &mut World) -> anyhow::Result<()> {
         description: String::new(),
         color: "#3F7AE0".into(),
         icon: None,
+        people: vec![],
         content: CalendarContent::Events,
     };
     let old = world.emil.add_calendar(&NewCalendar { audience: Audience::Family, details }).await?;

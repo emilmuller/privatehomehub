@@ -35,7 +35,7 @@ use crate::{
     account::Account,
     books::{Books, NewLetter, Origin, Talk},
     chat,
-    tools::{self, Failure, Work},
+    tools::{self, Failure, USE_DEVICES, Work},
 };
 
 pub const PATH: &str = "/mcp";
@@ -49,7 +49,7 @@ pub const AREA: Area = Area {
 };
 
 /// Those that work without one of the hub's own conversations, and whether they need access to private things.
-const OFFERED: [(&str, bool); 12] = [
+const OFFERED: [(&str, bool); 13] = [
     ("search", false),
     ("describe_data", false),
     ("query", false),
@@ -62,6 +62,7 @@ const OFFERED: [(&str, bool); 12] = [
     ("read_page", true),
     ("remember", true),
     ("notify", true),
+    (USE_DEVICES, false),
 ];
 
 const ASK: &str = "ask_hub_ai";
@@ -127,6 +128,9 @@ impl Server {
             // It can reach private things and change what it likes, so an app needs both to use it.
             return self.user.private && self.can_write;
         }
+        if name == USE_DEVICES && self.account.hub.plugins.is_empty() {
+            return false;
+        }
         let Some((_, is_private)) = OFFERED.iter().find(|(offered, _)| *offered == name) else { return false };
         let changes = tools::find(name).is_none_or(|tool| tool.changes()) || name == "remember";
         (self.user.private || !is_private) && (self.can_write || !changes)
@@ -162,7 +166,11 @@ impl Server {
             return Err(Failure("This app has no access to private things. Use the database home.".into()));
         }
         let tool = tools::find(name).ok_or_else(|| Failure(format!("There is no tool called {name}")))?;
-        let output = tool.run(&self.work(), &input).await?;
+        let work = self.work();
+        if name == USE_DEVICES && tool.permission(&work, &input).await?.is_some() {
+            return Err(Failure("A person has to confirm this, which only works in the hub's own app".into()));
+        }
+        let output = tool.run(&work, &input).await?;
         if output.private && !self.user.private {
             return Err(Failure("This app has no access to private things.".into()));
         }

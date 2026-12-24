@@ -10,7 +10,7 @@ use gpui_kit::{
     SharedString, Stateful, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    BRING, Hit, HomeAssistant, HubIs, Sign, Thing, go_to, go_to_and, keep_in, now_showing, own_window, show,
+    BRING, Hit, HomeAssistant, HubIs, Sign, Thing, go_to, go_to_and, keep_in, now_showing, own_window, show, show_and,
 };
 use hub_chat_ui::{
     Assistant, Back, ComeForward,
@@ -758,6 +758,24 @@ pub fn write_to(person: Uuid, cx: &mut App) {
             cx,
         ),
     }
+}
+
+/// Begins a message to somebody, who is at home here or a friend. Whoever writes reads it over and sends it.
+pub fn begin_message(to: Uuid, text: String, cx: &mut App) {
+    let Some(address) = address_of(to, cx) else { return };
+    let chats = Chats::of(cx);
+    let chats = chats.read(cx);
+    let lives_here = chats.me().is_some_and(|me| me.home == address.home);
+    let Some(chat) = direct(chats, address).or_else(|| chats.start(&[address], "", "", lives_here)) else { return };
+    let begin = move |window: &mut Window, cx: &mut App| {
+        Messages::of(window, cx).update(cx, |page, cx| {
+            page.show(chat, window, cx);
+            let Some(open) = &page.open else { return };
+            open.read(cx).composer.clone().update(cx, |composer, cx| composer.begin(&text, window, cx));
+        });
+    };
+    let thing = thing_of(chat, cx);
+    show_and(thing, Some(Box::new(begin)), cx);
 }
 
 /// The chat with nobody but this person.

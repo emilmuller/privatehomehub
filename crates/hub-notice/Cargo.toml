@@ -1,0 +1,27 @@
+[package]
+name = "hub-notice"
+description = "What the parts of the hub noticed for somebody, in one order, and what that person thought of it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+futures.workspace = true
+hub-dates.workspace = true
+hub-home.workspace = true
+hub-live.workspace = true
+hub-protocol.workspace = true
+hub-web.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

@@ -114,6 +114,15 @@ impl Composer {
         self.text.update(cx, |text, cx| text.focus(window, cx));
     }
 
+    /// Puts words there to go on with. What somebody has written already stays.
+    pub fn begin(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget_about(window, cx);
+        let before = self.text.read(cx).value().trim_end().to_owned();
+        let text = if before.is_empty() { words.to_owned() } else { format!("{before}\n{words}") };
+        self.text.update(cx, |field, cx| field.set_value(text, window, cx));
+        self.focus(window, cx);
+    }
+
     fn is_empty(&self, cx: &App) -> bool {
         self.files.is_empty() && self.text.read(cx).value().trim().is_empty()
     }

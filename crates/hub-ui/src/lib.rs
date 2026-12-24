@@ -6,6 +6,7 @@
 //! - What each colour means is written down in [`Colors`]. Pages never make up their own.
 //! - Colours, sizes and fonts come from `cx.style()`. Text gets them with [`StyledText`].
 //! - Things that belong together go in a [`Card`], or on [`glass`] in front of a picture. A [`Tile`] leads somewhere.
+//! - The light of a day, from night to night, is in [`daylight`].
 //! - What appears uses [`motion::Rise`]. Controls bring their own movement.
 //!
 //! To see the app in another light, start it with `HUB_THEME` set to `light` or `dark`. `HUB_STYLE` set to `windows`,
@@ -16,6 +17,7 @@ mod button;
 mod choose;
 mod colors;
 mod copyable;
+pub mod daylight;
 mod dialog;
 mod drawer;
 mod emoji;
@@ -41,6 +43,7 @@ mod people;
 mod region;
 mod search;
 mod sign;
+mod slider;
 mod smooth;
 mod style;
 mod system;
@@ -85,6 +88,7 @@ pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
 pub use region::{Region, region};
 pub use search::search_key;
 pub use sign::Sign;
+pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
 pub use style::{
     ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, font_for_pictures, home_place, outlook, set_night,

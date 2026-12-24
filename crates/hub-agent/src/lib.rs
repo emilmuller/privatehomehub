@@ -50,6 +50,8 @@ use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_index::Index;
 use hub_live::Live;
+use hub_notice::Notices;
+use hub_plugins::Plugins;
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_safe::Safe;
 use tokio::sync::{OnceCell, broadcast};
@@ -85,8 +87,12 @@ pub struct Setup {
     pub files: Files,
     /// Says in words where something is.
     pub atlas: Atlas,
+    /// The devices of the house, and whatever else plugins can do.
+    pub plugins: Plugins,
     /// Everything that can be found.
     pub index: Index,
+    /// What all parts of the hub noticed for somebody.
+    pub notices: Notices,
 }
 
 /// What the work for all accounts has in common.
@@ -99,6 +105,7 @@ pub struct Shared {
     calendar_providers: hub_calendar::Providers,
     files: Files,
     atlas: Atlas,
+    plugins: Plugins,
     index: Index,
     whereabouts: Whereabouts,
     post: Post,
@@ -145,6 +152,7 @@ struct Inner {
     books: PerAccount<Books>,
     private_homes: PrivateHomes,
     live: Live,
+    notices: Notices,
     accounts: Mutex<HashMap<Uuid, Arc<OnceCell<Arc<Account>>>>>,
     /// What the AI says in chats without being asked right then.
     spoken: broadcast::Sender<Spoken>,
@@ -163,6 +171,7 @@ impl Agents {
             calendar_providers: setup.calendar_providers,
             files: setup.files,
             atlas: setup.atlas,
+            plugins: setup.plugins,
             index: setup.index,
             whereabouts: Whereabouts::new(),
             post: Post::default(),
@@ -174,6 +183,7 @@ impl Agents {
             books: setup.databases.each("chats"),
             private_homes: setup.private_homes,
             live: setup.live,
+            notices: setup.notices,
             accounts: Mutex::default(),
             spoken: broadcast::channel(256).0,
             closing: broadcast::channel(1).0,
@@ -207,6 +217,16 @@ impl Agents {
     /// Everybody who shares where they are and lets the AI know, whenever that changes.
     pub fn set_whereabouts(&self, all: Vec<Located>) {
         self.0.shared.whereabouts.set(all);
+    }
+
+    /// Whether the owner has chosen an AI, so that somebody can be asked.
+    pub fn is_ready(&self) -> bool {
+        self.0.shared.settings.model(None).is_some()
+    }
+
+    /// What all parts of the hub noticed for somebody, the AI among them.
+    pub fn notices(&self) -> &Notices {
+        &self.0.notices
     }
 
     /// Asks the model of the hub once, for a part of the hub that needs something understood. The model sees nothing but

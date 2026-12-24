@@ -11,6 +11,7 @@
 mod already;
 mod form;
 mod letter;
+mod noticing;
 mod pay;
 mod routes;
 mod settle;

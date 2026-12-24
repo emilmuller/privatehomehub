@@ -1836,3 +1836,117 @@ async fn it_puts_photos_and_files_in_order() {
     until_idle(&ai, emils).await;
     assert_eq!(anna.file(ids[3]).await.unwrap().space, Space::Household);
 }
+
+/// A lamp and a door that are only made up.
+const HOUSE: &str = r#"
+const plugin = {
+    name: 'Pretend', icon: 'plug', about: 'A lamp and a door.', reaches: ['api.example.com'],
+    actions: { count: { about: 'Counts.', input: '{ to: number }' }, burn: { about: 'Burns it.', careful: true } },
+};
+function keep_up() {
+    if (!rows('devices').length) save('devices', [
+        { key: 'lamp', name: 'Lamp', room: 'Kitchen', kind: 'light', state: 'off', is_on: false, can: ['on', 'off'] },
+        { key: 'door', name: 'Door', kind: 'lock', state: 'locked', is_on: false, can: ['lock', 'unlock'],
+          careful: ['unlock'] },
+    ]);
+    return 600;
+}
+function control({ key }, command) {
+    const is_on = ['on', 'unlock'].includes(command);
+    save('devices', { key, is_on, state: key === 'lamp' ? command : `${command}ed` });
+}
+const actions = { count: ({ to }) => Array.from({ length: to }, (_, at) => at + 1), burn: () => 'ashes' };
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_uses_the_house_and_connects_it_with_something_new() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() => say("Done."),
+        last => match last.split_once("DO ").and_then(|(_, rest)| {
+            let mut read = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+            read.next()?.ok()
+        }) {
+            Some(input) => {
+                let known = ["look_at_plugins", "save_plugin", "use_plugin", "use_devices", "save_screen"];
+                let name = known.into_iter().find(|name| input["tool"] == *name).unwrap();
+                call(name, input["input"].clone())
+            }
+            None => say("All right."),
+        },
+    })
+    .await;
+    let start = async |session: &Session, tool: &str, input: Value| {
+        let ai = session.ai();
+        let id = new_chat(&ai).await;
+        ai.say(id, &format!("DO {}", json!({ "tool": tool, "input": input }))).await.unwrap();
+        (ai, id)
+    };
+    let does = async |session: &Session, tool: &str, input: Value| {
+        let (ai, id) = start(session, tool, input).await;
+        results(&until_idle(&ai, id).await).remove(0)
+    };
+    // What somebody is asked, and what comes out once they said yes.
+    let agrees = async |session: &Session, tool: &str, input: Value| {
+        let (ai, id) = start(session, tool, input).await;
+        let is_waiting = |details: &ConversationDetails| details.conversation.state == ConversationState::Waiting;
+        let waits = until(&ai, id, "that it asks", is_waiting).await;
+        let Some(WaitsFor::Approval { question, details, can_always, .. }) = waits.calls[0].waits_for.clone() else {
+            panic!("{waits:?}")
+        };
+        assert!(!can_always);
+        ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
+        (question, details, results(&until_idle(&ai, id).await).remove(0))
+    };
+
+    let (guide, failed) = does(&emil, "look_at_plugins", json!({})).await;
+    assert!(!failed && guide.contains("Home Assistant") && guide.contains("function keep_up"), "{guide}");
+    let (no, failed) = does(&anna, "look_at_plugins", json!({})).await;
+    assert!(failed && no.contains("Only the owner"), "{no}");
+    let (no, failed) = does(&emil, "save_plugin", json!({ "code": "const plugin = {", "why": "New" })).await;
+    assert!(failed && no.contains("plugin:1"), "nobody is asked about something broken: {no}");
+
+    let (question, details, (said, failed)) =
+        agrees(&emil, "save_plugin", json!({ "code": HOUSE, "why": "For the lamp" })).await;
+    assert_eq!(question, "Add the plugin “Pretend” to the hub?");
+    assert!(details.contains("It connects with: api.example.com\nFor the lamp"), "{details}");
+    assert!(!failed && said.contains("State: works") && said.contains("house_devices: 2 rows"), "{said}");
+
+    // Nobody has to agree to a lamp, and somebody always has to agree to a door.
+    let on = json!({ "what": "Turning on the lamp", "orders": [{ "room": "kitchen", "do": "on" }] });
+    assert_eq!(does(&anna, "use_devices", on).await, ("Lamp: on".to_owned(), false));
+    let unlock = json!({ "what": "Unlocking the door", "orders": [{ "devices": ["door"], "do": "unlock" }] });
+    let (question, details, done) = agrees(&anna, "use_devices", unlock).await;
+    assert_eq!((question.as_str(), details.as_str()), ("Unlocking the door?", "Door: unlock"));
+    assert_eq!(done, ("Door: unlocked".to_owned(), false));
+    let all = model.seen.lock().unwrap().iter().map(ToString::to_string).collect::<String>();
+    assert!(all.contains("Kitchen: Lamp (light)") && all.contains("count({ to: number }): Counts."));
+
+    let count = json!({ "what": "Counting", "plugin": "pretend", "action": "count", "input": { "to": 3 } });
+    assert_eq!(does(&anna, "use_plugin", count).await, ("[1,2,3]".to_owned(), false));
+    let burn = json!({ "what": "Burning it", "plugin": "Pretend", "action": "burn" });
+    assert_eq!(agrees(&anna, "use_plugin", burn).await.2, ("\"ashes\"".to_owned(), false));
+
+    // Screens show devices, and use them when somebody presses something.
+    let screen = |command: &str| {
+        let code = format!(
+            "const lamp = () => sql`select id from house_devices where kind = 'light'`[0].id;
+             const door = () => sql`select id from house_devices where kind = 'lock'`[0].id;
+             const view = () => [devices([lamp()]), devices({{ kind: 'lock' }}), button('Go', 'go')];
+             const actions = {{ go() {{ {command}; return 'Good night' }} }};"
+        );
+        json!({ "name": "Night", "place": "home", "icon": "moon", "about": "Good night", "code": code, "why": "New",
+            "trials": [{ "action": "go" }] })
+    };
+    let (no, failed) = does(&emil, "save_screen", screen("use_device(door(), 'unlock')")).await;
+    assert!(failed && no.contains("has to be confirmed"), "{no}");
+    let (said, failed) = does(&emil, "save_screen", screen("use_device(lamp(), 'off')")).await;
+    assert!(!failed && !said.contains("Please correct"), "{said}");
+    let lamp = async || anna.house().await.unwrap().into_iter().find(|device| device.name == "Lamp").unwrap();
+    assert_eq!(lamp().await.is_on, Some(true), "trying it out switches nothing");
+    let night = anna.screens().await.unwrap().into_iter().find(|screen| screen.name == "Night").unwrap();
+    let look = anna.screen(night.id, &doing("go", json!({}))).await.unwrap();
+    assert_eq!(look.say.as_deref(), Some("Good night"));
+    assert_eq!(lamp().await.is_on, Some(false));
+}

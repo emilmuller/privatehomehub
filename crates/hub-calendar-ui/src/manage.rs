@@ -22,6 +22,7 @@ use crate::{
     special,
     ticks::Ticks,
     tint::{COLORS, Tint, color_dots},
+    who::who,
 };
 
 const KINDS: [(&str, &str, Icon); 5] = [
@@ -42,6 +43,8 @@ pub struct CalendarEditor {
     color: String,
     icon: Entity<IconChoice>,
     audience: Audience,
+    /// Whose time its events take when they do not say so.
+    people: Vec<Uuid>,
     content: CalendarContent,
     /// While it is about holidays: which ones.
     holidays: Option<Entity<HolidayPicker>>,
@@ -132,6 +135,7 @@ impl CalendarEditor {
             audience: existing.as_ref().map_or(Audience::Family, |calendar| calendar.audience),
             color: details.as_ref().map_or(free.unwrap_or(&COLORS[0]).to_string(), |details| details.color.clone()),
             icon,
+            people: details.as_ref().map(|details| details.people.clone()).unwrap_or_default(),
             content: details.map_or(CalendarContent::Events, |details| details.content),
             known,
             existing,
@@ -206,6 +210,7 @@ impl CalendarEditor {
             description,
             color: self.color.clone(),
             icon: self.icon.read(cx).icon(),
+            people: self.people.clone(),
             content: self.content.clone(),
         };
         let session = Account::session(cx);
@@ -726,6 +731,17 @@ impl Render for CalendarEditor {
                     }),
             )
             .child(self.colors(cx))
+            .when(self.content.has_events() && self.audience == Audience::Family, |this| {
+                let pick = cx.listener(|this, id: &Uuid, _, cx| {
+                    match this.people.iter().position(|person| person == id) {
+                        Some(index) => _ = this.people.remove(index),
+                        None => this.people.push(*id),
+                    }
+                    cx.notify();
+                });
+                let label = "Whose time do its events take, unless they say something else?";
+                this.child(who(label, &self.known.people, &self.people, pick, cx))
+            })
             .children(content)
             .when(files, |this| {
                 this.child(

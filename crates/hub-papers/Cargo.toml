@@ -19,6 +19,7 @@ hub-emoji.workspace = true
 hub-files.workspace = true
 hub-home.workspace = true
 hub-media.workspace = true
+hub-notice.workspace = true
 hub-protocol.workspace = true
 hub-web.workspace = true
 image.workspace = true

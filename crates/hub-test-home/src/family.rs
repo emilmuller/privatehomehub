@@ -42,6 +42,9 @@ impl Family {
             set_birthday(&family.bob, &session.me().await?.person, birthday).await?;
         }
         set_birthday(&family.bob, &family.leo, date(2018, 5, 30)).await?;
+        // Somebody has to take him where he has to be. Rose is only asked when they both cannot.
+        let parents = [family.bob.me().await?.person.id, family.alice.me().await?.person.id];
+        family.bob.look_after(family.leo.id, parents.into()).await?;
         Ok(family)
     }
 

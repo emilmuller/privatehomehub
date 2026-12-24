@@ -21,7 +21,7 @@ use hub_client::{
 };
 use serde_json::{Value, json};
 
-use crate::letters;
+use crate::{day, letters};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -37,6 +37,8 @@ pub const NAME: &str = "Pretend";
 struct Say {
     thinking: &'static str,
     text: &'static str,
+    /// Said instead of `text`, if it depends on what was asked.
+    made: String,
     calls: Vec<(&'static str, Value)>,
 }
 
@@ -154,7 +156,10 @@ impl Drop for Answer {
 async fn answer(Json(request): Json<Value>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let under_way = Answer::begin();
     let messages = request["messages"].as_array().map_or(&[][..], Vec::as_slice);
-    let say = decide(messages);
+    let mut say = decide(messages);
+    if say.made.is_empty() {
+        say.made = say.text.into();
+    }
     let read = messages.iter().map(text).map(|text| text.len() / 4).sum::<usize>();
     let stream = async_stream::stream! {
         let _until_the_end = under_way;
@@ -163,7 +168,7 @@ async fn answer(Json(request): Json<Value>) -> Sse<impl Stream<Item = Result<Eve
             yield chunk(json!({ "reasoning_content": words }));
             tokio::time::sleep(Duration::from_millis(60)).await;
         }
-        for words in few_words(say.text) {
+        for words in few_words(&say.made) {
             yield chunk(json!({ "content": words }));
             tokio::time::sleep(Duration::from_millis(70)).await;
         }
@@ -173,7 +178,7 @@ async fn answer(Json(request): Json<Value>) -> Sse<impl Stream<Item = Result<Eve
             let function = json!({ "name": name, "arguments": input.to_string() });
             yield chunk(json!({ "tool_calls": [{ "index": index, "id": id, "function": function }] }));
         }
-        let written = (say.thinking.len() + say.text.len()) / 4 + say.calls.len() * 60;
+        let written = (say.thinking.len() + say.made.len()) / 4 + say.calls.len() * 60;
         let end = json!({
             "choices": [{ "delta": {}, "finish_reason": "stop" }],
             "usage": {
@@ -221,6 +226,12 @@ fn decide(messages: &[Value]) -> Say {
     }
     if is_told("Here you are a member of a chat") {
         return in_a_chat(last, turn);
+    }
+    if is_told("You sort what is on a family's calendar") {
+        return Say { made: day::natures(&question), ..Say::default() };
+    }
+    if is_told("You write the one line that greets somebody") {
+        return Say { made: day::line(&messages.last().map(text).unwrap_or_default()), ..Say::default() };
     }
     if about("call sort_letter now") {
         return Say { calls: vec![("sort_letter", letters::sorted(&question))], ..Say::default() };
@@ -426,7 +437,7 @@ fn packing(question: &str, turn: usize) -> Say {
 /// Shows something in the answer that can be used right there.
 fn piece(thinking: &'static str, text: &'static str, title: &str, code: &str) -> Say {
     let show = json!({ "title": title, "place": "home", "code": code, "last": true });
-    Say { thinking, text, calls: vec![("show", show)] }
+    Say { thinking, text, calls: vec![("show", show)], ..Say::default() }
 }
 
 fn weekend(turn: usize) -> Say {
@@ -486,6 +497,7 @@ fn holiday(turn: usize) -> Say {
             thinking: "Two things to compare that have nothing to do with each other. Two helpers can look at the same time.",
             text: "I'm having two helpers look at both.",
             calls: vec![help("train"), help("ferry")],
+            ..Say::default()
         },
         1 => Say { text: "They are at it. I'll tell you as soon as I know more.", ..Say::default() },
         2 => Say { text: "The first answer is here. One more to go.", ..Say::default() },

@@ -5,15 +5,23 @@ use std::{collections::HashSet, time::Duration};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Task, Window, div, px};
 use hub_app::{Account, Loaded};
-use hub_client::{Error, Session, protocol::calendar::*};
+use hub_client::{
+    Error, Session,
+    protocol::{Person, calendar::*},
+};
 use hub_ui::{ActiveStyle, StyledText};
 use jiff::{
     Timestamp, ToSpan, ZonedDateTime,
     civil::{Date, Time},
+    tz::TimeZone,
 };
 use uuid::Uuid;
 
-use crate::{TOPICS, next, words};
+use crate::{
+    TOPICS,
+    next::{self, Found},
+    words,
+};
 
 /// How far ahead to look, in days, and how much of that is shown.
 const AHEAD: i32 = 60;
@@ -44,12 +52,10 @@ fn with<'a>(
     cx: &App,
 ) -> impl Iterator<Item = &'a Occurrence> + use<'a> {
     let mut seen = HashSet::new();
-    // What only the person here sees is about nobody else, also where it does not say so.
-    let is_me = cx.global::<Account>().me.person.id == person;
-    let mine = known.calendars.iter().filter(|calendar| is_me && calendar.audience == Audience::OnlyMe);
-    let mine: Vec<Uuid> = mine.map(|calendar| calendar.id).collect();
+    let me = cx.global::<Account>().me.person.id;
     let is_ahead = move |it: &&Occurrence| {
-        (it.people.iter().any(|who| who.person == person) || (it.look.is_happening() && mine.contains(&it.calendar)))
+        let calendar = known.calendars.iter().find(|calendar| calendar.id == it.calendar);
+        it.whose(calendar, me).contains(&person)
             && it.status != EventStatus::Cancelled
             && it.look != Look::Task { done: true }
             && it.ends_at > now
@@ -139,6 +145,57 @@ impl Everybody {
                 .child("Nothing planned")
         });
         div().flex().flex_col().h(px(LINE * IN_SHORT as f32)).children(lines).children(nothing)
+    }
+}
+
+/// Something on a day, and whose time it takes.
+pub struct Plan {
+    pub occurrence: Occurrence,
+    /// Its own colour, or else the one of its calendar.
+    pub color: String,
+    pub icon: Option<String>,
+    /// Nobody, if it does not say. Then it is for everybody.
+    pub whose: Vec<Uuid>,
+    /// Something about the day itself, such as a holiday or a birthday, that takes nobody's time.
+    pub is_mark: bool,
+}
+
+impl Everybody {
+    /// All that is on during a day, the first thing first. `None` until the hub has answered.
+    pub fn on(&self, day: Date, cx: &App) -> Option<Vec<Plan>> {
+        let known = self.known.ready()?;
+        let me = cx.global::<Account>().me.person.id;
+        let zone = TimeZone::system();
+        let (from, to) = (hub_dates::day_start(day, &zone), hub_dates::day_start(words::days_after(day, 1), &zone));
+        let plan = |it: &Occurrence| {
+            let calendar = known.calendars.iter().find(|calendar| calendar.id == it.calendar);
+            let is_mark = match calendar.map(|calendar| &calendar.details.content) {
+                // The weather and the photos of a day have places of their own.
+                Some(CalendarContent::Provided { .. }) if !it.look.is_happening() => return None,
+                Some(CalendarContent::Events) => false,
+                Some(
+                    CalendarContent::Holidays { .. }
+                    | CalendarContent::SpecialDays { .. }
+                    | CalendarContent::Live { .. },
+                ) => true,
+                _ => !it.look.is_happening(),
+            };
+            let whose = it.whose(calendar, me);
+            let Found { occurrence, color, icon, .. } = next::details(known, it.clone());
+            Some(Plan { occurrence, color, icon, whose, is_mark })
+        };
+        // Something without a length is on, too.
+        let is_on = |it: &&Occurrence| it.starts_at < to && (it.ends_at > from || it.starts_at >= from);
+        let is_on = |it: &&Occurrence| it.status != EventStatus::Cancelled && is_on(it);
+        Some(known.occurrences.iter().filter(is_on).filter_map(plan).collect())
+    }
+
+    /// Everybody at home, whoever is signed in first.
+    pub fn people(&self, cx: &App) -> Vec<Person> {
+        let me = cx.global::<Account>().me.person.id;
+        let mut people: Vec<Person> = self.known.ready().into_iter().flat_map(|known| &known.people).cloned().collect();
+        people.sort_by_key(|person| person.id != me);
+        people
     }
 }
 

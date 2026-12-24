@@ -209,10 +209,10 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 };
                 self.surface(drawing, path)
             }
-            Part::Event { .. } | Part::Agenda { .. } | Part::Photos { .. } | Part::Files { .. } => {
+            Part::Event { .. } | Part::Agenda { .. } | Part::Photos { .. } | Part::Files { .. } | Part::Devices { .. } => {
                 match self.page.own(path, part, self.window, self.cx) {
-                    // Photos are enough by themselves. Everything else is on paper.
-                    Some(view) if self.on_card || matches!(part, Part::Photos { .. }) => {
+                    // Photos are enough by themselves, and devices bring their own paper. Everything else needs some.
+                    Some(view) if self.on_card || matches!(part, Part::Photos { .. } | Part::Devices { .. }) => {
                         div().w_full().child(view).into_any_element()
                     }
                     Some(view) => Card::new().flush().child(view).into_any_element(),
@@ -401,6 +401,7 @@ fn kind_of(part: &Part) -> &'static str {
         Part::Agenda { .. } => "agenda",
         Part::Photos { .. } => "photos",
         Part::Files { .. } => "files",
+        Part::Devices { .. } => "devices",
         Part::Drawing { .. } => "drawing",
         Part::Unknown => "unknown",
     }
