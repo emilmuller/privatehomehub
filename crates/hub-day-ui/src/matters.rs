@@ -13,10 +13,17 @@ use crate::{Today, open};
 
 /// As high as two [`Tile`]s with two lines each, which is what stands beside it on Home.
 const CARD: f32 = 112.;
+/// As high as a small button.
+const PRESS: f32 = 26.;
 
 /// The one that matters most, in the place of what Home shows otherwise: in full, with what can be done about it. `all`
-/// shows the others.
-pub fn card(today: &Entity<Today>, all: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> Option<AnyElement> {
+/// shows the others. In a narrow one (`is_slim`) what it is about takes two lines, and the rest makes room for that.
+pub fn card(
+    today: &Entity<Today>,
+    is_slim: bool,
+    all: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Option<AnyElement> {
     let style = cx.style();
     let front = today.read(cx).in_front();
     let notice = front.first().filter(|notice| notice.weight > Weight::Note)?;
@@ -58,9 +65,21 @@ pub fn card(today: &Entity<Today>, all: impl Fn(&mut Window, &mut App) + 'static
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(title(notice, cx).truncate())
-                .child(div().text_body(&style).text_color(style.colors.text_secondary).line_clamp(2).child(text))
-                .child(div().pt(px(6.)).child(presses(today, notice, 2))),
+                .child(title(notice, cx).flex_none().map(|this| match is_slim {
+                    true => this.line_clamp(2).text_ellipsis(),
+                    false => this.truncate(),
+                }))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_body(&style)
+                        .text_color(style.colors.text_secondary)
+                        .line_clamp(if is_slim { 1 } else { 2 })
+                        .text_ellipsis()
+                        .child(text),
+                )
+                // The height is given. What does not fit beside the best answer is with all the others.
+                .child(div().flex_none().pt(px(6.)).child(presses(today, notice, 2).h(px(PRESS)).overflow_hidden())),
         )
         .child(off);
     let looks = {
