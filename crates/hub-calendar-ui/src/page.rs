@@ -147,7 +147,6 @@ pub struct CalendarPage {
     /// Where the view came from last, and how many times it moved.
     moved: (f32, usize),
     /// Waits a moment, because news come in groups.
-    reloads: Option<Task<()>>,
     _clock: Task<()>,
 }
 
@@ -275,7 +274,6 @@ impl CalendarPage {
             not_moved: None,
             asked: 0,
             moved: (0., 0),
-            reloads: None,
             _clock: clock,
         };
         page.load_calendars(cx);
@@ -288,12 +286,13 @@ impl CalendarPage {
         });
         // What the AI made can show anything, so nobody knows which news matter to it.
         on_any_change(cx, |this, cx| {
-            if this.shows_what_ai_made() {
-                this.reloads = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(SOON).await;
-                    let _ = this.update(cx, |this, cx| this.load(cx));
-                }));
+            if !this.shows_what_ai_made() {
+                return Task::ready(());
             }
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SOON).await;
+                let _ = this.update(cx, |this, cx| this.load(cx));
+            })
         });
         page
     }

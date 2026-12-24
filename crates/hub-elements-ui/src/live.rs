@@ -5,7 +5,7 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 use futures::future::BoxFuture;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyView, App, Context, Entity, SharedString, Task, Window, div, px};
 use hub_app::{Account, Loaded, failure, go_to_screen_called, on_any_change, online};
 use hub_client::{
     Error, Session,
@@ -101,7 +101,7 @@ impl Live {
             broken: None,
             sayings: 0,
         };
-        this.fetch(None, cx);
+        this.fetch(None, cx).detach();
         this
     }
 
@@ -134,7 +134,7 @@ impl Live {
     }
 
     /// Asks the hub what the screen looks like, after doing something if there is something to do.
-    fn fetch(&mut self, act: Option<Doing>, cx: &mut Context<Self>) {
+    fn fetch(&mut self, act: Option<Doing>, cx: &mut Context<Self>) -> Task<()> {
         self.asked += 1;
         let (asked, acts) = (self.asked, act.is_some());
         let touch = Touch { state: self.state.clone(), act, time_zone: None };
@@ -180,7 +180,6 @@ impl Live {
                 cx.notify();
             });
         })
-        .detach();
     }
 
     fn show(&mut self, look: Look) {
@@ -217,11 +216,11 @@ impl Live {
                     Some(question) => {
                         let this = cx.weak_entity();
                         let then = move |_: &mut Window, cx: &mut App| {
-                            let _ = this.update(cx, |this, cx| this.fetch(Some(doing.clone()), cx));
+                            let _ = this.update(cx, |this, cx| this.fetch(Some(doing.clone()), cx).detach());
                         };
                         make_sure("Are you sure?", question.clone(), "Yes", then, window, cx);
                     }
-                    None => self.fetch(Some(doing), cx),
+                    None => self.fetch(Some(doing), cx).detach(),
                 }
             }
             Act::Set(changes) => self.remember(changes.clone(), cx),
@@ -271,7 +270,7 @@ impl Live {
     /// Changes what the screen remembers and shows it again.
     pub(crate) fn remember(&mut self, changes: Map<String, Value>, cx: &mut Context<Self>) {
         self.state.extend(changes);
-        self.fetch(None, cx);
+        self.fetch(None, cx).detach();
         cx.notify();
     }
 
