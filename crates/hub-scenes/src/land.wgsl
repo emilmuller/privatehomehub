@@ -141,6 +141,7 @@ fn northern_lights(p: vec2f, time: f32) -> vec3f {
 }
 
 fn stars(p: vec2f, time: f32) -> f32 {
+    let size = max(land.way.z * 0.85, 0.0011);
     var light = 0.0;
     for (var layer = 0; layer < 2; layer++) {
         let q = p * mix(13.0, 31.0, f32(layer)) + f32(layer) * 17.0;
@@ -150,9 +151,10 @@ fn stars(p: vec2f, time: f32) -> f32 {
         let away = length(q - cell - 0.2 - 0.6 * luck) / mix(13.0, 31.0, f32(layer));
         let bright = pow(luck.x, 4.0) * mix(1.3, 0.5, f32(layer)) + 0.10;
         let twinkle = 0.82 + 0.18 * sin(time * (0.7 + luck.y * 1.6) + luck.x * 40.0);
-        light += has * bright * twinkle * exp(-pow(away / max(land.way.z * 0.85, 0.0011), 2.0));
+        light += has * bright * twinkle * exp(-pow(away / size, 2.0));
     }
-    return light;
+    // In a small picture a star is larger than it should be, and gives the same light on that room.
+    return light * pow(min(0.0022 / size, 1.0), 1.4);
 }
 
 fn sky(p: vec2f, time: f32) -> vec3f {

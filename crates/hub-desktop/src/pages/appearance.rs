@@ -4,8 +4,8 @@ use hub_app::{HomeLocation, HomeThemes, Section};
 use hub_files_ui::PhotoOfTheDay;
 use hub_themes::{Choice, Season, Theme, When, themes};
 use hub_ui::{
-    ActiveStyle, Appearance, Card, Icon, Notice, PAGE_WIDTH, Place, Segmented, StyledText, ThemePreview, Tick, Tone,
-    home_place, page, page_width, row, smooth, switch, worn,
+    ActiveStyle, Appearance, Button, Card, Icon, Notice, PAGE_WIDTH, Place, Segmented, StyledText, ThemePreview, Tick,
+    Tone, home_place, page, page_width, row, smooth, switch, worn,
 };
 use jiff::ZonedDateTime;
 
@@ -141,12 +141,48 @@ impl AppearancePage {
             Segmented::new("mode", &["System", "Sunset to sunrise", "Light", "Dark"], selected, |index, _, cx| {
                 look::set_appearance(MODES[index], cx);
             });
-        Card::new().flush().child(row(
-            Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
-            "Mode",
+        Card::new()
+            .flush()
+            .child(row(
+                Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
+                "Mode",
+                words,
+                vec![pick.into_any_element()],
+                true,
+                cx,
+            ))
+            .children(self.takes_over(cx))
+    }
+
+    /// Whoever chooses a theme wants to know why they see another one.
+    fn takes_over(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let on = worn(cx);
+        let year = HomeThemes::get(cx);
+        if on.id == year.choice.theme {
+            return None;
+        }
+        let (icon, words) = match on.when? {
+            When::Holiday(_) => {
+                let last = year.days.iter().find(|days| days.theme == on.id)?.to.strftime("%-d %B");
+                (Icon::Calendar, format!("Holiday themes are turned on. It changes back after {last}."))
+            }
+            When::Season(_) => (Icon::Named("weather"), "Seasonal themes are turned on.".to_owned()),
+        };
+        let turn_off = cx.listener(move |this, _, _, cx| {
+            this.choose(
+                |choice| match on.when {
+                    Some(When::Holiday(_)) => choice.holidays = false,
+                    _ => choice.seasons = false,
+                },
+                cx,
+            );
+        });
+        Some(row(
+            icon.size(px(24.)).text_color(cx.style().colors.text_secondary),
+            format!("Current theme: {}", on.name),
             words,
-            vec![pick.into_any_element()],
-            true,
+            vec![Button::new("turn-off", "Turn off").on_click(turn_off).into_any_element()],
+            false,
             cx,
         ))
     }
