@@ -10,6 +10,7 @@ use std::{
 use gpui_kit::component::input::{Editor, EditorState, LineDecoration, LineDecorationProvider, Position};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Entity, SharedString, Window, div, px};
+use hub_local::{CodeEditor, code_editor};
 use hub_ui::{ActiveStyle, Button, Icon, Segmented, open_beside};
 
 use crate::{
@@ -26,8 +27,10 @@ struct Exactly {
     given: Given,
     /// Everything that is long, one of them in view.
     parts: Vec<(SharedString, Code, Entity<EditorState>)>,
-    /// The file that it comes from, if it is one on this computer.
-    file: Option<PathBuf>,
+    /// The file that it comes from, if it is one on this computer, and the line that matters.
+    file: Option<(PathBuf, usize)>,
+    /// Where the person can go on with it.
+    program: Option<&'static CodeEditor>,
     shown: usize,
     is_copied: bool,
 }
@@ -55,12 +58,16 @@ pub fn open(step: &Step, window: &mut Window, cx: &mut App) {
 /// Shows a file, and marks these lines of it. What is not a text is only shown where it is.
 pub fn open_file(file: PathBuf, lines: Option<RangeInclusive<usize>>, window: &mut Window, cx: &mut App) {
     let there = file.clone();
-    let read = cx.background_spawn(async move { text_of(&there) });
+    let read = cx.background_spawn(async move { text_of(&there).map(|text| (text, code_editor())) });
     let window = window.window_handle();
     cx.spawn(async move |cx| {
         let text = read.await;
         let shown = window.update(cx, |_, window, cx| match text {
-            Some(text) => show_file(file, text, lines, window, cx),
+            Some((text, program)) => {
+                let line = lines.as_ref().map_or(1, |lines| *lines.start());
+                let view = Exactly { file: Some((file, line)), program, ..Exactly::default() };
+                show_file(view, text, lines, window, cx);
+            }
             None => cx.reveal_path(&file),
         });
         let _ = shown;
@@ -73,8 +80,9 @@ fn text_of(file: &Path) -> Option<String> {
     std::fs::read_to_string(file).ok().filter(|text| is_short && !text.contains('\0'))
 }
 
-fn show_file(file: PathBuf, text: String, lines: Option<RangeInclusive<usize>>, window: &mut Window, cx: &mut App) {
-    let name = SharedString::from(file.file_name().unwrap_or_default().to_string_lossy().into_owned());
+fn show_file(view: Exactly, text: String, lines: Option<RangeInclusive<usize>>, window: &mut Window, cx: &mut App) {
+    let name = view.file.as_ref().and_then(|(file, _)| file.file_name()).unwrap_or_default();
+    let name = SharedString::from(name.to_string_lossy().into_owned());
     let title = name.clone();
     let make = move |window: &mut Window, cx: &mut App| {
         let code = Code::file(&name, text);
@@ -86,8 +94,7 @@ fn show_file(file: PathBuf, text: String, lines: Option<RangeInclusive<usize>>, 
                 state.create_line_decorations_collection(Rc::new(Marked(lines)), cx);
             });
         }
-        let view = Exactly { parts: vec![(name, code, state)], file: Some(file), ..Exactly::default() };
-        cx.new(|_| view)
+        cx.new(|_| Exactly { parts: vec![(name, code, state)], ..view })
     };
     open_beside(title, px(960.), make, window, cx);
 }
@@ -140,9 +147,18 @@ impl Render for Exactly {
                 this.is_copied = true;
                 cx.notify();
             }));
-        let folder = self.file.clone().map(|file| {
+        let folder = self.file.clone().map(|(file, _)| {
             Button::new("folder", "Show in folder").icon(Icon::Folder).on_click(move |_, _, cx| cx.reveal_path(&file))
         });
+        let program = self.program.zip(self.file.clone()).map(|(program, (file, line))| {
+            Button::new("program", format!("Open in {}", program.name)).icon(Icon::Edit).on_click(move |_, _, cx| {
+                if let Err(error) = program.open(&file, line) {
+                    tracing::warn!("{} couldn't be started: {error}", program.name);
+                    cx.reveal_path(&file);
+                }
+            })
+        });
+        let left = div().flex().gap(px(8.)).children(names).children(program).children(folder);
         let editor = self.parts.get(self.shown).map(|(_, code, state)| {
             // As high as its lines, but never higher than what fits on every screen.
             let lines: usize = code.text.lines().map(|line| 1 + line.chars().count() / 110).sum();
@@ -155,8 +171,12 @@ impl Render for Exactly {
                 .text_size(px(12.5));
             div().rounded(px(10.)).overflow_hidden().bg(c.subtle_hover).px(px(6.)).py(px(6.)).child(editor)
         });
-        div().flex().flex_col().gap(px(12.)).children(self.given.draw_values(cx)).children(editor).child(
-            div().flex().items_center().justify_between().child(div().children(names).children(folder)).child(copy),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .children(self.given.draw_values(cx))
+            .children(editor)
+            .child(div().flex().items_center().justify_between().child(left).child(copy))
     }
 }
