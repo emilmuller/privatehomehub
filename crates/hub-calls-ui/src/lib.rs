@@ -56,7 +56,8 @@ pub struct Calls {
     going: Loaded<Vec<GoingCall>>,
 }
 
-struct Now(WeakEntity<Calls>);
+/// The calls of whoever is signed in. `None` if this computer cannot make any, and not there at all until that is known.
+struct Now(Option<WeakEntity<Calls>>);
 
 impl Global for Now {}
 
@@ -82,10 +83,12 @@ impl Calls {
         let pretend = std::env::var_os(PRETEND).is_some();
         let setup = Setup { pretend, devices: chosen::load(), ..Setup::default() };
         let phone = Phone::start(Account::session(cx), client.clone(), setup, &Online::handle(cx));
-        let (phone, ended) = phone.inspect_err(|error| tracing::error!(%error, "there can be no calls")).ok()?;
-        let calls = cx.new(|cx| Self::new(client, phone, ended, cx));
-        cx.set_global(Now(calls.downgrade()));
-        Some(calls)
+        let calls = phone
+            .inspect_err(|error| tracing::error!(%error, "there can be no calls"))
+            .ok()
+            .map(|(phone, ended)| cx.new(|cx| Self::new(client, phone, ended, cx)));
+        cx.set_global(Now(calls.as_ref().map(Entity::downgrade)));
+        calls
     }
 
     fn new(client: Client, phone: Phone, ended: UnboundedReceiver<Ending>, cx: &mut Context<Self>) -> Self {
@@ -202,9 +205,9 @@ impl Calls {
         self.calls.iter().find(|call| call.id == id)
     }
 
-    /// Those of whoever is signed in. Nothing if this device cannot call.
+    /// Those of whoever is signed in. Nothing if this device cannot call, or not yet.
     fn here(cx: &App) -> Option<Entity<Self>> {
-        cx.try_global::<Now>()?.0.upgrade()
+        cx.try_global::<Now>()?.0.as_ref()?.upgrade()
     }
 
     fn use_devices(&mut self, change: impl FnOnce(&mut Devices), cx: &mut Context<Self>) {
