@@ -78,6 +78,10 @@ flowchart LR
     files --> vision[hub-vision]
     files --> reader[hub-reader]
     files --> search[hub-search]
+    server --> index[hub-index]
+    agent --> index
+    index --> search
+    index --> web
     reader --> vision
     files --> web
     server --> agent[hub-agent]
@@ -128,6 +132,7 @@ flowchart LR
 | `hub-icons` | Our own icons, and draws them for an exact number of pixels |
 | `hub-screens` | Screens that the AI builds: runs their programs and says what is to be seen |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
+| `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
 | `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
@@ -173,6 +178,13 @@ flowchart LR
 ### Adding a feature
 
 Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes its state and returns an axum `Router`. It uses the `SignedIn` and `Owner` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities.
+
+### Making something findable
+
+Everything in the hub can be found by its words and by what it means, by people and by the AI. For tables in `home` and in the private databases nothing has to be done, see [Finding things](#finding-things). Two things are worth a look:
+
+- `Home::leave_out_of_search` keeps out columns that nobody looks for, and those that change all the time, such as the state of a lamp. Call it where the feature brings its tables.
+- A feature with a database of its own implements `hub_index::Source` and hands it to `Index::add` in `hub-server/src/lib.rs`, before `add_homes`. It lists what there is, reads it out, and says what is still there. Whenever something changes, it calls `index.changed(source, audience, ids)`.
 
 ### Opening a feature to other apps
 
@@ -224,6 +236,20 @@ Rules:
 A restore point is a copy of the database inside PostgreSQL, made with `create database ... template`. Its label and date are stored as the comment of the copy, so there is no list that could disagree with it. Going back copies the restore point first and then swaps the names in one transaction. The replaced version becomes a restore point too.
 
 The hub makes one a day if something changed and keeps the last 14. It also makes one before the AI does something that is hard to undo and keeps the last 20 of those. Restore points made by people stay until somebody removes them.
+
+## Finding things
+
+`hub-search` is the engine and `hub-index` connects it to the hub. The app and the AI ask the same index, at `POST /v1/search` and `Index::search`.
+
+**Who may see what.** Each group of people that may see the same things has a shelf of its own, in a folder of its own under `index`: the family, each account, and each chat that the AI is in. A search opens the shelves of whoever asks and never touches the others. So there is no filter that could be forgotten, and not even the order of the hits says anything about what somebody else has. Before a hit is shown, whoever keeps the thing is asked whether it is still there for these people, and without an answer it stays out.
+
+**How it hears of changes.** Triggers on every table of `home` and the private databases say which ids the changed rows mention (`hub_rows` in `hub-home/src/announce.rs`), also for tables that the AI makes. Whatever somebody has just changed is taken in before the next answer, for which it waits up to 400 ms. When the hub starts, every source says what it has and in which version, so nothing is missed that happened meanwhile.
+
+**What a row becomes** (`hub-index/src/home.rs`). An entity is one thing, together with its details in other tables, the names of what it belongs to, and its links as sentences. A row with an id but without an entity is a thing too. If something gets another name, what mentions it is read again.
+
+**How it searches.** Words are found in any form and inside compound words, with one slip of the finger if nobody ever wrote the word like that. A model reads the meaning of every passage. Both give a number that means the same for every question, so that a search for something that is not there finds nothing instead of the least bad. When another model is chosen, the old one answers until the new one has read everything.
+
+The index can be made again at any time. It is in no backup and no restore point, and nobody writes down what people search for.
 
 ## Everything is live
 

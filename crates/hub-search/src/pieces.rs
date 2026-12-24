@@ -64,6 +64,7 @@ mod tests {
             within: String::new(),
             parts,
             at: None,
+            labels: Vec::new(),
         }
     }
 

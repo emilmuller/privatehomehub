@@ -67,6 +67,15 @@ impl PrivateHomes {
         .cloned()
     }
 
+    /// The same for whoever only wants to look: `None` if this account has never used its database.
+    pub async fn open_if_there(&self, user: Uuid) -> Result<Option<PrivateHome>> {
+        let is_open = self.lock().get(&user).is_some_and(|cell| cell.initialized());
+        if !is_open && !self.databases.exists("private", user).await? {
+            return Ok(None);
+        }
+        self.open(user).await.map(Some)
+    }
+
     /// Lets go of one that is about to be deleted.
     pub fn close(&self, user: Uuid) {
         self.lock().remove(&user);
