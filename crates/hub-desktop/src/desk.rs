@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, px, size};
 use hub_app::{
-    APP_ID, Account, Destination, Goal, Section, SignedOut, Things, close_own_windows, keep_in, keep_windows_for_later,
+    Account, Destination, Goal, Section, SignedOut, Things, app_id, close_own_windows, keep_in, keep_windows_for_later,
     online, reopen_windows, show, show_and, show_window, shown_in, usual_place,
 };
 use hub_screens_ui::Screens;
@@ -15,10 +15,12 @@ use hub_ui::close_dialogs;
 use crate::{
     NAME,
     desktop::Desktop,
+    menus,
     remember::{self, Known},
-    sections,
+    search, sections,
     sections::{SECTIONS, section, thing},
     settings::Settings,
+    single::Ask,
     welcome::{Again, Arrival, Start, try_again},
 };
 
@@ -32,8 +34,8 @@ type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 struct Desk {
     home: Option<(AnyWindowHandle, WeakEntity<Desktop>)>,
     is_opening: bool,
-    /// What to open as soon as somebody is in.
-    wanted: Option<String>,
+    /// What to do as soon as somebody is in.
+    wanted: Option<Box<dyn FnOnce(&mut App)>>,
     /// Somebody comes in without a window.
     quiet: Option<Task<()>>,
     /// They are in, and the windows they had open come back when they open the app.
@@ -88,7 +90,7 @@ pub fn show_home(cx: &mut App) {
     desk.quiet = None;
     let was_quiet = std::mem::take(&mut desk.is_quiet);
     let bounds = usual_place(HOME, size(px(1100.), px(780.)), cx);
-    let options = hub_ui::app_window_options(NAME.into(), APP_ID, bounds, size(px(340.), px(460.)));
+    let options = hub_ui::app_window_options(NAME.into(), app_id(), bounds, size(px(340.), px(460.)));
     let opening = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Desktop::new(window, cx)));
     cx.spawn(async move |cx| {
         let opened = opening.await;
@@ -141,14 +143,35 @@ pub fn wait_quietly(cx: &mut App) {
     cx.global_mut::<Desk>().quiet = Some(quiet);
 }
 
-/// Opens the thing with this key, now or as soon as somebody is in.
-pub fn open(key: String, cx: &mut App) {
+/// Does what somebody asked for from outside of the app, such as from the taskbar: now, or as soon as they are in.
+pub fn does(ask: Ask, cx: &mut App) {
+    let act = move |cx: &mut App| match ask {
+        Ask::Home => {}
+        Ask::Thing(key) => open(&key, cx),
+        Ask::New(id) => make_new(&id, cx),
+        Ask::Search => search::open(cx),
+    };
     if !Account::is_in(cx) {
-        cx.global_mut::<Desk>().wanted = Some(key);
+        cx.global_mut::<Desk>().wanted = Some(Box::new(act));
         show_home(cx);
-    } else if let Some(section) = section(&key).filter(|section| section.setting || section.within.is_some()) {
+    } else {
+        act(cx);
+    }
+}
+
+/// Makes something new in the section with this id.
+pub fn make_new(id: &str, cx: &mut App) {
+    if let Some(section) = section(id).filter(|section| section.is_for_me(cx))
+        && let Some(create) = section.create
+    {
+        go(Goal::Section(section.id), Some(Box::new(create.make)), cx);
+    }
+}
+
+fn open(key: &str, cx: &mut App) {
+    if let Some(section) = section(key).filter(|section| section.setting || section.within.is_some()) {
         go(Goal::Section(section.id), None, cx);
-    } else if let Some(thing) = thing(&key, cx) {
+    } else if let Some(thing) = thing(key, cx) {
         show(thing, cx);
     } else {
         show_home(cx);
@@ -211,8 +234,8 @@ pub fn section_in(window: &Window, cx: &App) -> Option<&'static Section> {
 pub fn come_in(cx: &mut App) {
     start_sections(cx);
     reopen_windows(cx);
-    if let Some(key) = cx.global_mut::<Desk>().wanted.take() {
-        open(key, cx);
+    if let Some(act) = cx.global_mut::<Desk>().wanted.take() {
+        act(cx);
     }
 }
 
@@ -224,6 +247,7 @@ fn start_sections(cx: &mut App) {
         }
     }
     Screens::all(cx);
+    menus::fill(cx);
 }
 
 /// Somebody leaves. Nothing of theirs stays on the screen, in any window, and Home goes back to being the door. `ready`

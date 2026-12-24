@@ -20,7 +20,10 @@ pub use routes::router;
 pub use run::{Attempt, Reach, Result as Ran, Task, Viewer, run};
 
 use hub_home::{Home, HomeError, PrivateHomes};
-use hub_protocol::screens::{Dated, Doing, Glances, Look, Screen, Touch};
+use hub_protocol::{
+    calendar::Audience,
+    screens::{Dated, Doing, Glances, Look, Screen, Touch},
+};
 use hub_web::ApiError;
 use jiff::{civil::Date, tz::TimeZone};
 use serde_json::Map;
@@ -60,8 +63,13 @@ pub struct Row {
 
 impl Row {
     fn shown(self, private: bool) -> Screen {
-        Screen { id: self.screen, name: self.name, icon: self.icon, about: self.about, private }
+        Screen { id: self.screen, name: self.name, icon: self.icon, about: self.about, private, mine: None }
     }
+}
+
+/// Whether people take these for the same name.
+fn is_same(one: &str, other: &str) -> bool {
+    one.trim().to_lowercase() == other.trim().to_lowercase()
 }
 
 /// Whether it defines the function that fills the calendar.
@@ -92,25 +100,59 @@ pub async fn furnish(home: &Home) -> Result<(), HomeError> {
     // The AI can delete it like any other table. This brings it back, and does nothing when all is well.
     let mut connection = home.connection().await?;
     sqlx::raw_sql(include_str!("screens.sql")).execute(&mut *connection).await?;
-    home.announce_new_tables(&mut connection).await
-}
-
-/// What every home has from the first day: a plain list of what has to be done. From then on it belongs to the family
-/// and the AI, who may change it or throw it out like any other screen, so it is never put back.
-pub async fn move_in(home: &Home) -> Result<(), ScreenError> {
-    const NAME: &str = "Chores";
-    furnish(home).await?;
-    let mut connection = home.connection().await?;
-    let query = "select exists (select 1 from screens where name = $1)";
-    if sqlx::query_scalar(query).bind(NAME).fetch_one(&mut *connection).await? {
-        return Ok(());
-    }
-    sqlx::raw_sql(include_str!("chores.sql")).execute(&mut *connection).await?;
     home.announce_new_tables(&mut connection).await?;
     drop(connection);
-    let (about, code) = ("What has to be done at home", include_str!("chores.js"));
-    let why = "Every home begins with it";
-    save(home, &Change { screen: Uuid::now_v7(), name: NAME, icon: "chores", about, code, why }).await
+    // The apps list them all, and what is shown on them has tables of its own.
+    home.leave_out_of_search(&[("screens", &["*"])]).await
+}
+
+/// A screen that is there from the first day.
+struct First {
+    name: &'static str,
+    icon: &'static str,
+    about: &'static str,
+    tables: &'static str,
+    code: &'static str,
+}
+
+const CHORES: First = First {
+    name: "Chores",
+    icon: "chores",
+    about: "What has to be done at home",
+    tables: include_str!("chores.sql"),
+    code: include_str!("chores.js"),
+};
+
+const PACKING: First = First {
+    name: "Packing",
+    icon: "suitcase",
+    about: "What to take along on each trip",
+    tables: include_str!("packing.sql"),
+    code: include_str!("packing.js"),
+};
+
+/// What every home has from the first day, and every person for themselves. From then on it belongs to them and the AI,
+/// who may change it or throw it out like any other screen, so it is never put back.
+pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
+    furnish(home).await?;
+    let all: &[First] = match whose {
+        Audience::Family => &[CHORES, PACKING],
+        Audience::OnlyMe => &[PACKING],
+    };
+    for first in all {
+        let mut connection = home.connection().await?;
+        let query = "select exists (select 1 from screens where name = $1)";
+        if sqlx::query_scalar(query).bind(first.name).fetch_one(&mut *connection).await? {
+            continue;
+        }
+        sqlx::raw_sql(first.tables).execute(&mut *connection).await?;
+        home.announce_new_tables(&mut connection).await?;
+        drop(connection);
+        let First { name, icon, about, code, .. } = *first;
+        let why = "It is there from the beginning";
+        save(home, &Change { screen: Uuid::now_v7(), name, icon, about, code, why }).await?;
+    }
+    Ok(())
 }
 
 /// The screens in one database, the oldest first, so that they keep their places.
@@ -183,8 +225,14 @@ impl Screens {
     async fn list(&self, asking: Asking) -> Result<Vec<Screen>, ScreenError> {
         let own = self.private.open(asking.user).await?.home;
         let (shared, private) = tokio::try_join!(list(&self.family), list(&own))?;
-        let shown = |private: bool| move |row: Row| row.shown(private);
-        Ok(shared.into_iter().map(shown(false)).chain(private.into_iter().map(shown(true))).collect())
+        let mut all: Vec<Screen> = shared.into_iter().map(|row| row.shown(false)).collect();
+        for row in private {
+            match all.iter_mut().find(|screen| !screen.private && is_same(&screen.name, &row.name)) {
+                Some(screen) if screen.mine.is_none() => screen.mine = Some(row.screen),
+                _ => all.push(row.shown(true)),
+            }
+        }
+        Ok(all)
     }
 
     async fn touch(&self, asking: Asking, id: Uuid, touch: Touch) -> Result<Look, ScreenError> {
@@ -246,6 +294,12 @@ impl Screens {
                     Ok(_) => {}
                     Err(error) => tracing::debug!("The screen {} has no glance: {error}", row.name),
                 }
+            }
+        }
+        // The two halves of one place have one line together, and what is for everybody comes first.
+        for Screen { id, mine, .. } in self.list(asking).await? {
+            if let Some(glance) = mine.and_then(|mine| glances.remove(&mine)) {
+                glances.entry(id).or_insert(glance);
             }
         }
         Ok(glances)

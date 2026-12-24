@@ -7,9 +7,12 @@
 //! - Other homes keep a copy of the words and the list of photos, and compare it with ours whenever something changes
 //!   ([`between`]).
 //! - Each post of this home has a row in `entities`, so that everything can link to it.
+//! - All of them can be found, also by what people say about them ([`find`]).
 
 mod between;
 mod entities;
+mod find;
+mod news;
 mod routes;
 mod talk;
 
@@ -21,6 +24,7 @@ use std::{
 use hub_files::Files;
 use hub_home::Home;
 use hub_homes::{Homes, Share};
+use hub_index::Index;
 use hub_live::{Live, To};
 use hub_protocol::{ChangePost, LONGEST_POST, MOST_IN_A_POST, NewPost, POSTS, Post, Posts as Page, ProblemCode, Who};
 use hub_talk::{Books, Faces, Me, Speaker, Thing, talks};
@@ -83,6 +87,7 @@ struct Inner {
     homes: Homes,
     files: Files,
     said: Books,
+    index: Index,
     /// Posts came, went or got other words, and `entities` has to follow.
     entities_behind: Notify,
 }
@@ -116,6 +121,8 @@ macro_rules! posts {
     };
 }
 
+pub(crate) use posts;
+
 /// What a post is called where there is only room for a line.
 pub(crate) fn title(text: &str) -> String {
     const LONGEST: usize = 60;
@@ -137,21 +144,28 @@ fn checked(text: &str) -> Result<String> {
 }
 
 impl Posts {
-    pub async fn open(pool: PgPool, home: Home, homes: Homes, files: Files, live: Live) -> anyhow::Result<Self> {
+    pub async fn open(
+        pool: PgPool,
+        home: Home,
+        homes: Homes,
+        files: Files,
+        index: Index,
+        live: Live,
+    ) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
         let said = Books::open(pool.clone(), homes.clone(), live.clone(), POSTS).await?;
-        Ok(Self(Arc::new(Inner { pool, live, home, homes, files, said, entities_behind: Notify::new() })))
+        Ok(Self(Arc::new(Inner { pool, live, home, homes, files, said, index, entities_behind: Notify::new() })))
     }
 
     /// Everything that happens in the background, for as long as the hub runs.
     pub async fn work(self) {
-        let Inner { pool, live, .. } = &*self.0;
         tokio::join!(
-            hub_home::announce::pass_on(pool.clone(), "posts", live.clone(), To::Everyone),
+            self.pass_on(),
             hub_talk::work(self.clone()),
             self.tell_homes(),
             self.hear_from_homes(),
             self.keep_entities(),
+            self.keep_findable(),
         );
     }
 

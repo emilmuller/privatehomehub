@@ -58,6 +58,10 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
 })
 .size(1180., 780.)
 .starts(|cx| drop(keep(cx, Talk::new)))
+.creates("Add photos", |window, cx| {
+    let uploads = keep_in(window, cx, Photos::new).read(cx).uploads.clone();
+    pick::ask_for_photos(uploads, window, cx);
+})
 .things(viewer::thing);
 
 /// Hears what people say about photos.

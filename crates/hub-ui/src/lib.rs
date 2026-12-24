@@ -91,7 +91,9 @@ pub use style::{
     set_place, set_weather,
 };
 pub use system::has_material;
-pub use taskbar::{TaskbarGroup, set_taskbar_group};
+pub use taskbar::{
+    Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, set_taskbar_group, set_taskbar_marks, set_taskbar_tasks,
+};
 pub use tick::Tick;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, remove_system_shadow,

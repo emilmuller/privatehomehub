@@ -38,7 +38,8 @@ mod windows {
     use std::{rc::Rc, sync::Arc};
 
     use gpui_kit::{App, Global};
-    use hub_app::{About, Account, Nudge, nudge, take_back};
+    use hub_app::{About, Account, Badges, Nudge, nudge, take_back, when_badges};
+    use hub_ui::clock_icon;
     use tokio::sync::mpsc;
     use tray_icon::{
         MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
@@ -49,7 +50,9 @@ mod windows {
 
     /// The icon goes away with this.
     struct Tray {
-        _icon: TrayIcon,
+        icon: TrayIcon,
+        /// How many new things it speaks of.
+        new: usize,
     }
 
     impl Global for Tray {}
@@ -77,7 +80,9 @@ mod windows {
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()?;
-        cx.set_global(Tray { _icon: icon });
+        cx.set_global(Tray { icon, new: 0 });
+        when_badges(say_what_is_new, cx);
+        say_what_is_new(cx);
 
         // Both come in the middle of what Windows is doing with the app, so they have to wait for their turn.
         let (say, mut said) = mpsc::unbounded_channel();
@@ -134,5 +139,26 @@ mod windows {
         })
         .detach();
         Ok(())
+    }
+
+    /// A dot, for when no window is open that says it, and how much there is for whoever points at it.
+    fn say_what_is_new(cx: &mut App) {
+        let new = cx.try_global::<Badges>().map_or(0, |badges| badges.all().map(|(_, count)| count).sum());
+        let before = cx.global::<Tray>().new;
+        if new == before {
+            return;
+        }
+        let picture = ((new > 0) != (before > 0)).then(|| clock_icon(new > 0, cx)).flatten();
+        let tray = cx.global_mut::<Tray>();
+        tray.new = new;
+        let picture = picture.map(|(picture, side)| tray_icon::Icon::from_rgba(picture, side, side));
+        let icon = picture.map_or(Ok(()), |icon| match icon {
+            Ok(icon) => tray.icon.set_icon(Some(icon)).map_err(|error| error.to_string()),
+            Err(error) => Err(error.to_string()),
+        });
+        let words = if new > 0 { format!("{NAME}, {new} new") } else { NAME.into() };
+        if let Err(error) = icon.and_then(|()| tray.icon.set_tooltip(Some(words)).map_err(|error| error.to_string())) {
+            tracing::warn!(error, "the icon by the clock does not say what is new");
+        }
     }
 }

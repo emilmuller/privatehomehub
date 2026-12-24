@@ -46,3 +46,8 @@ BM25 on the title and the text, without stemming, the first five hits:
 | held out, groups of four letters | 38 % | 60 % |
 
 Letters find the compounds and the typos. What is left is nearly all `language`, `synonym` and `meaning`.
+
+## Which model
+
+`models.py` compares models that read texts for the search, and ones that put the hits in a better order, on a computer
+with a graphics card. It needs [uv](https://docs.astral.sh/uv/) and nothing else.

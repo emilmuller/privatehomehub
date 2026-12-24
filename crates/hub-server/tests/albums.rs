@@ -75,7 +75,8 @@ async fn an_album_for_friends() {
 
     // What the family said before stays among them. From now on Kari hears it, and has a say too.
     let (ours, theirs) = (Topic::File(photo.id), Topic::File(beach.id));
-    assert_eq!(kari.details(beach.id).await.unwrap().talk, Talk::default());
+    let nothing = Talk { homes: vec!["The Müllers".into()], ..Talk::default() };
+    assert_eq!(kari.details(beach.id).await.unwrap().talk, nothing);
     anna.add_comment(ours, "Look at those waves").await.unwrap();
     let nice = kari.add_comment(theirs, "Nice").await.unwrap();
     kari.set_heart(theirs, true).await.unwrap();

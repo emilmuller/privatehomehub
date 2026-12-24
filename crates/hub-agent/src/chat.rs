@@ -10,6 +10,7 @@ use std::sync::{Arc, RwLock};
 
 use anyhow::Context;
 use hub_ai::{Message, Request};
+use hub_index::Audience;
 use hub_protocol::{
     ai::{AiEvent, Answer, ChatAnswer, ChatStep, Content, ConversationKind, WaitsFor},
     screens::{Look, Touch},
@@ -248,7 +249,7 @@ impl Agents {
         }
         self.0.private_homes.close(memory);
         self.0.databases.remove(&["chats", "private"], memory).await?;
-        Ok(())
+        self.0.shared.index.forget(Audience::Own(memory)).await
     }
 
     /// What went into a step of an answer in this chat and what came out. Whoever calls this has made sure that the

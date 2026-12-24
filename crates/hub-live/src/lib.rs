@@ -6,6 +6,8 @@
 //! - Tables in the databases of the family and of each person speak for themselves, and so do the ones the AI makes. The
 //!   topic is the name of the table, see `hub_home::Home::announce`.
 //! - Everything else calls [`Live::tell`] after it has changed something.
+//!
+//! Parts of the hub that keep up with single rows of those databases, such as the search, use [`Live::listen_to_rows`].
 
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
@@ -31,7 +33,19 @@ impl To {
 
 /// Cheap to clone. Every part of the hub that changes something holds one.
 #[derive(Clone)]
-pub struct Live(broadcast::Sender<(To, Topic)>);
+pub struct Live {
+    topics: broadcast::Sender<(To, Topic)>,
+    rows: broadcast::Sender<Rows>,
+}
+
+/// Rows of the family's database or of a private one that are new, different or gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rows {
+    /// Whose database it is.
+    pub of: To,
+    /// All ids that the rows mention: their own, and those of what they belong to. `None` if it could be anything.
+    pub ids: Option<Arc<[Uuid]>>,
+}
 
 #[derive(Debug, Clone)]
 enum Topic {
@@ -57,35 +71,61 @@ const MOST_WAITING: usize = 1024;
 
 impl Default for Live {
     fn default() -> Self {
-        Self(broadcast::channel(MOST_WAITING).0)
+        Self { topics: broadcast::channel(MOST_WAITING).0, rows: broadcast::channel(MOST_WAITING).0 }
     }
 }
 
 impl Live {
     /// Says that something changed. Costs nothing when nobody is listening.
     pub fn tell(&self, to: To, topic: &str) {
-        let _ = self.0.send((to, Topic::One(topic.into())));
+        let _ = self.topics.send((to, Topic::One(topic.into())));
     }
 
     pub fn tell_everything(&self, to: To) {
-        let _ = self.0.send((to, Topic::Everything));
+        let _ = self.topics.send((to, Topic::Everything));
+    }
+
+    pub fn tell_rows(&self, rows: Rows) {
+        let _ = self.rows.send(rows);
+    }
+
+    /// Every row that changes from now on. For parts of the hub that work for everybody.
+    pub fn listen_to_rows(&self) -> RowNews {
+        RowNews(self.rows.subscribe())
     }
 
     /// Ends all [`Listening`].
     pub fn close(&self) {
-        let _ = self.0.send((To::Everyone, Topic::Goodbye));
+        let _ = self.topics.send((To::Everyone, Topic::Goodbye));
     }
 
     /// Everything that changes from now on and that this account may know of.
     pub fn listen(&self, user: Uuid) -> Listening {
-        Listening { user: Some(user), news: self.0.subscribe(), heard: None }
+        Listening { user: Some(user), news: self.topics.subscribe(), heard: None }
     }
 
     /// Everything that changes from now on, for a part of the hub that works for everybody.
     pub fn listen_for_all(&self) -> Listening {
-        Listening { user: None, news: self.0.subscribe(), heard: None }
+        Listening { user: None, news: self.topics.subscribe(), heard: None }
     }
 }
+
+pub struct RowNews(broadcast::Receiver<Rows>);
+
+impl RowNews {
+    /// The next rows that changed. `Err` if there were too many to keep up with, so that anything can be different anywhere.
+    pub async fn next(&mut self) -> Result<Rows, TooMany> {
+        match self.0.recv().await {
+            Ok(rows) => Ok(rows),
+            Err(RecvError::Lagged(_)) => Err(TooMany),
+            // The hub is about to stop.
+            Err(RecvError::Closed) => std::future::pending().await,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooMany;
 
 pub struct Listening {
     /// `None` hears everything.

@@ -9,8 +9,11 @@ use common::{
 };
 use futures::StreamExt;
 use hub_client::{
-    Hub as FoundHub, SignUp, Topic, Topics,
-    protocol::{ChangeFile, ChangePost, Changed, Destination, NewPost, Post, PreviewSize, ProblemCode, Space},
+    Hub as FoundHub, Session, SignUp, Topic, Topics,
+    protocol::{
+        ChangeFile, ChangePost, Changed, Destination, NewPost, Post, PreviewSize, ProblemCode, Space,
+        search::{Find, Found},
+    },
 };
 use uuid::Uuid;
 
@@ -19,6 +22,12 @@ const VIDEO: &[u8] = include_bytes!("../../hub-media/tests/samples/placed.mov");
 
 fn new(text: &str, photos: &[Uuid], homes: &[Uuid]) -> NewPost {
     NewPost { id: Some(Uuid::now_v7()), text: text.into(), photos: photos.into(), homes: homes.into(), at: None }
+}
+
+/// The posts that somebody finds, each with the part that fits.
+async fn find(session: &Session, text: &str) -> Vec<Found> {
+    let find = Find { text: text.into(), kinds: vec!["post".into()], most: 10, ..Find::default() };
+    session.find(&find).await.unwrap().finds
 }
 
 fn texts(posts: &[Post]) -> Vec<&str> {
@@ -90,8 +99,16 @@ async fn posts_at_home() {
     let post = anna.one_post(post.id).await.unwrap();
     assert_eq!((said(&post), post.talk.hearts.len()), (vec!["Lucky you", "Come over"], 1));
     assert_eq!(refusal(anna.add_comment(about, " ").await.unwrap_err()), ProblemCode::BadRequest);
+
+    // It is found by its words, and by what people say about it.
+    let hit = until("the post by a comment", || async { find(&emil, "lucky").await.into_iter().next() }).await;
+    assert_eq!((hit.id, hit.title.as_str(), hit.text.as_str()), (post.id, "We are at the beach!", "Lucky you"));
+    assert_eq!((hit.part.as_deref(), hit.within.as_str()), (Some(comment.author.name.as_str()), "Emil Müller"));
+    assert_eq!(find(&anna, "beach").await.iter().map(|hit| hit.id).collect::<Vec<_>>(), [post.id]);
+
     emil.remove_comment(about, comment.id).await.unwrap();
     assert_eq!(said(&emil.one_post(post.id).await.unwrap()), ["Come over"]);
+    until("the comment forgotten", || async { find(&anna, "lucky").await.is_empty().then_some(()) }).await;
 
     // Only Emil changes it.
     let words = |text: &str| ChangePost { text: Some(text.into()), ..ChangePost::default() };
@@ -119,8 +136,10 @@ async fn posts_at_home() {
     let birds = anna.write_post(&new("The birds are back.\nSo many of them", &[], &[])).await.unwrap();
     let page = emil.posts(1).await.unwrap();
     assert_eq!((texts(&page.posts), page.more), (vec!["The birds are back.\nSo many of them"], true));
+    until("the birds", || async { find(&emil, "birds").await.into_iter().next() }).await;
     // Emil owns the hub.
     emil.delete_post(birds.id).await.unwrap();
+    assert!(find(&emil, "birds").await.is_empty());
     assert_eq!(anna.posts(20).await.unwrap().posts.len(), 1);
     until("it gone among all things", || async {
         let left: i64 = sqlx::query_scalar("select count(*) from entities where kind = 'post'")
@@ -178,7 +197,7 @@ async fn posts_for_friends() {
     .await;
     assert_eq!((there.text.as_str(), there.author.name.as_str()), ("For friends", "Emil Müller"));
     assert_eq!((there.author.home.as_deref(), there.is_new, there.is_mine), (Some("The Müllers"), true, false));
-    assert!(there.id != post.id && there.homes.is_empty() && there.talk.homes.is_empty());
+    assert!(there.id != post.id && there.homes.is_empty() && there.talk.homes == ["The Müllers"]);
     let seen = &there.photos[0];
     assert!(seen.away && seen.id != photo.id);
     assert_eq!(
@@ -211,6 +230,13 @@ async fn posts_for_friends() {
         (emil.details(photo.id).await.unwrap().talk.comments.first()?.text == "This one!").then_some(())
     })
     .await;
+
+    let hit =
+        until("the post of friends by a comment", || async { find(&kari, "great").await.into_iter().next() }).await;
+    assert_eq!(
+        (hit.id, hit.title.as_str(), hit.within.as_str()),
+        (there.id, "For friends", "Emil Müller, The Müllers")
+    );
 
     // The third home joins later, and does not see what was said before. What it says, Kari hears from us.
     let both = ChangePost { homes: Some(vec![kari_home, nils_home]), ..ChangePost::default() };

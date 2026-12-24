@@ -6188,6 +6188,7 @@ dependencies = [
  "hub-calendar",
  "hub-files",
  "hub-home",
+ "hub-index",
  "hub-internet",
  "hub-live",
  "hub-map",
@@ -6945,6 +6946,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-index"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "blake3",
+ "futures",
+ "hub-home",
+ "hub-live",
+ "hub-protocol",
+ "hub-search",
+ "hub-web",
+ "jiff 1.1.1",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "hub-internet"
 version = "0.1.0"
 dependencies = [
@@ -7220,9 +7243,11 @@ dependencies = [
  "anyhow",
  "axum",
  "blake3",
+ "futures",
  "hub-files",
  "hub-home",
  "hub-homes",
+ "hub-index",
  "hub-live",
  "hub-protocol",
  "hub-talk",
@@ -7420,6 +7445,7 @@ dependencies = [
  "hub-home",
  "hub-homes",
  "hub-import",
+ "hub-index",
  "hub-internet",
  "hub-line",
  "hub-live",

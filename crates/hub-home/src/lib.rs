@@ -3,7 +3,7 @@
 //! It belongs to the AI, which may reshape it. Two things keep that safe: [`restore`] can bring back an earlier
 //! version, and the server depends on as little of the shape as possible.
 
-pub mod announce;
+mod announce;
 mod assistant;
 mod place;
 mod private;
@@ -101,8 +101,12 @@ impl Home {
     /// waits for whoever is using the database. `to` hears about it whenever something in the database changes.
     pub async fn open(pool: PgPool, restore_points: &RestorePoints, live: &Live, to: To) -> Result<Self> {
         sqlx::migrate!().run(&pool).await?;
-        announce::give_voice(&mut *pool.acquire().await?).await?;
-        let listening = tokio::spawn(announce::pass_on(pool.clone(), announce::CHANNEL, live.clone(), to));
+        let mut connection = pool.acquire().await?;
+        announce::give_voice(&mut connection).await?;
+        // The AI has more to say about them, such as which version counts.
+        announce::leave_out(&mut connection, "pages", &["*"]).await?;
+        drop(connection);
+        let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to));
         let needed = Arc::new(RwLock::new(vec![NEEDED, place::NEEDED]));
         let home =
             Self { pool, needed, in_use: restore_points.in_use.clone(), _listening: Arc::new(Listening(listening)) };
@@ -123,6 +127,16 @@ impl Home {
     /// Lets new tables tell the apps when they change. Call it in the same transaction that made them.
     pub async fn announce_new_tables(&self, connection: &mut PgConnection) -> Result<()> {
         announce::give_voice(connection).await
+    }
+
+    /// Keeps these columns out of the search, or a whole table if the column is `*`. For what nobody would look for, and
+    /// for what changes all the time, because everything that can be found is read again whenever it changes.
+    pub async fn leave_out_of_search(&self, parts: &[(&str, &[&str])]) -> Result<()> {
+        let mut connection = self.connection().await?;
+        for (table, columns) in parts {
+            announce::leave_out(&mut connection, table, columns).await?;
+        }
+        Ok(())
     }
 
     /// A connection to the database.

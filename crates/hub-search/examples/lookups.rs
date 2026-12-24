@@ -65,6 +65,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 within: String::new(),
                 parts: vec![text.text.clone().into()],
                 at: None,
+                labels: Vec::new(),
             };
             shelves[&text.audience].change(&[thing], &[])?;
         }
@@ -73,7 +74,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         for asked in &home.questions {
             let own: Vec<_> = home.viewers[&asked.who].iter().map(|audience| &shelves[audience]).collect();
             let question = Question { text: &asked.words, most: 8, ..Question::default() };
-            let hits = search(&own, &question, None)?;
+            let hits = search(&own, &question, &[])?.hits;
             let found: Vec<&Text> = hits.iter().map(|hit| &home.texts[hit.key.id.as_u128() as usize]).collect();
             for text in &found {
                 assert!(home.viewers[&asked.who].contains(&text.audience), "{} must not see {}", asked.who, text.id);

@@ -344,6 +344,11 @@ impl ChatAi {
         }
     }
 
+    /// Under which ids the AI keeps what it remembers of its chats.
+    pub async fn memories(&self) -> Vec<Uuid> {
+        self.0.rooms.lock().await.values().map(|room| room.memory).collect()
+    }
+
     /// What the AI remembers of a chat, for somebody with an account here who is in it. Nobody gets it while somebody is
     /// in the chat who was not there for all of it.
     async fn memory_for(&self, chat: Uuid, account: Uuid) -> Option<Uuid> {

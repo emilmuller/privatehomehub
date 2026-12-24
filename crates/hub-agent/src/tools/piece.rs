@@ -29,7 +29,7 @@ pub struct ShowInput {
     /// read it as you write it. What you say before a call instead can get lost.
     #[serde(default)]
     answer: Option<String>,
-    /// What it shows, in a few words for people, such as "What to pack for the cabin".
+    /// What it shows, in a few words for people, such as "What is left to pack".
     title: String,
     /// The database that sql works with. home also for what needs none. A private one can also read home with
     /// family_sql.

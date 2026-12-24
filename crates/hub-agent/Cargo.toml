@@ -18,6 +18,7 @@ hub-browser.workspace = true
 hub-calendar.workspace = true
 hub-files.workspace = true
 hub-home.workspace = true
+hub-index.workspace = true
 hub-internet.workspace = true
 hub-live.workspace = true
 hub-map.workspace = true

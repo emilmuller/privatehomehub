@@ -1,0 +1,339 @@
+//! What happens in the background: taking in what has changed, reading what it means, and tidying up.
+
+use std::{
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use futures::{StreamExt, stream};
+use hub_live::{Live, To};
+use hub_search::{Key, Thing};
+use uuid::Uuid;
+
+use crate::{
+    Audience, HomeSource, Index, PATIENCE, Place, lock,
+    source::{OPEN, PRIVATE},
+};
+
+/// How many things are read in one go.
+const AT_ONCE: usize = 100;
+
+/// After something went wrong. Databases are closed for a moment while a restore point is made, for instance.
+const AGAIN: Duration = Duration::from_secs(5);
+
+/// Everything is compared this often even if nobody said that anything has changed.
+const NIGHT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// What is gone cannot be found any more at once. Its words leave the disk with the next tidying, which writes a large
+/// part of the index again.
+const BETWEEN_TIDYING: Duration = Duration::from_secs(60 * 60);
+const MINUTE: Duration = Duration::from_secs(60);
+
+/// What the shelf of one audience has to catch up with.
+#[derive(Default)]
+pub struct Pending {
+    /// Somebody has just changed these.
+    pub soon: BTreeSet<(&'static str, Uuid)>,
+    /// These sources have to say what they have.
+    pub compare: BTreeSet<&'static str>,
+    /// What came out of that, in the order in which the source told about it.
+    pub later: VecDeque<(&'static str, Uuid)>,
+}
+
+impl Pending {
+    fn is_empty(&self) -> bool {
+        self.soon.is_empty() && self.compare.is_empty() && self.later.is_empty()
+    }
+}
+
+enum Step {
+    Read(Vec<(&'static str, Uuid)>),
+    Compare(&'static str),
+}
+
+fn is_private(audience: Audience, thing: &Thing) -> bool {
+    audience != Audience::Home && !thing.labels.iter().any(|label| label == OPEN)
+}
+
+impl Index {
+    /// Keeps the index up to date for as long as the hub runs. `audiences` are all there are. Shelves of others are taken
+    /// away, because their accounts are gone.
+    pub async fn work(self, audiences: Vec<Audience>, live: Live) {
+        // Listening comes first, or something would get lost in between.
+        let rows = live.listen_to_rows();
+        if let Err(error) = self.take_away_others(&audiences).await {
+            tracing::error!("Shelves that nobody needs any more could not be taken away: {error:#}");
+        }
+        for audience in &audiences {
+            self.look_at_everything_again(*audience);
+        }
+        tokio::join!(self.take_in(), self.read_meanings(), self.tidy(), self.hear_of_rows(rows), async {
+            loop {
+                tokio::time::sleep(NIGHT).await;
+                let known: Vec<Audience> = lock(&self.0.places).keys().copied().collect();
+                known.into_iter().for_each(|audience| self.look_at_everything_again(audience));
+            }
+        });
+    }
+
+    pub(crate) fn look_at_everything_again(&self, audience: Audience) {
+        for source in self.sources() {
+            self.look_again(source.name(), audience);
+        }
+    }
+
+    async fn take_away_others(&self, audiences: &[Audience]) -> std::io::Result<()> {
+        let known: HashSet<_> = audiences.iter().map(|audience| self.folder_of(*audience)).collect();
+        let mut folders = match tokio::fs::read_dir(&self.0.folder).await {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            folders => folders?,
+        };
+        while let Some(folder) = folders.next_entry().await? {
+            if !known.contains(&folder.path()) {
+                tokio::fs::remove_dir_all(folder.path()).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn hear_of_rows(&self, mut rows: hub_live::RowNews) {
+        loop {
+            let Ok(rows) = rows.next().await else {
+                let known: Vec<Audience> = lock(&self.0.places).keys().copied().collect();
+                known.into_iter().for_each(|audience| self.look_at_everything_again(audience));
+                continue;
+            };
+            let audience = match rows.of {
+                To::Everyone => Audience::Home,
+                To::User(user) => Audience::Own(user),
+            };
+            match rows.ids {
+                Some(ids) => self.changed(HomeSource::NAME, audience, ids.iter().copied()),
+                // The database is another one now, and other sources may have something in there too.
+                None => self.look_at_everything_again(audience),
+            }
+        }
+    }
+
+    async fn take_in(&self) {
+        let mut last = None;
+        loop {
+            let busy: Vec<Audience> = {
+                let mut pending = lock(&self.0.pending);
+                pending.retain(|_, pending| !pending.is_empty());
+                pending.keys().copied().collect()
+            };
+            if busy.is_empty() {
+                self.0.news.notified().await;
+                continue;
+            }
+            let mut error = None;
+            // One step each, so that nobody waits until the mail of somebody else is in.
+            for audience in busy {
+                if let Err(wrong) = self.step(audience, false).await {
+                    error = Some(format!("{wrong:#}"));
+                }
+            }
+            if let Some(error) = &error {
+                if last.as_ref() != Some(error) {
+                    tracing::error!("Something could not be made findable: {error}");
+                }
+                tokio::time::sleep(AGAIN).await;
+            }
+            last = error;
+        }
+    }
+
+    /// Before an answer: what somebody has just changed, as long as it does not take long.
+    pub(crate) async fn catch_up_quickly(&self, audiences: &[Audience]) {
+        let waits: Vec<Audience> = {
+            let pending = lock(&self.0.pending);
+            let waits = |audience: &&Audience| pending.get(audience).is_some_and(|pending| !pending.soon.is_empty());
+            audiences.iter().filter(waits).copied().collect()
+        };
+        if waits.is_empty() {
+            return;
+        }
+        let this = self.clone();
+        // It goes on if the answer does not wait for it, because what is noted down must not get lost.
+        let caught_up = tokio::spawn(async move {
+            for audience in waits {
+                while this.step(audience, true).await.unwrap_or(false) {}
+            }
+        });
+        let _ = tokio::time::timeout(PATIENCE, caught_up).await;
+    }
+
+    /// Does the next thing for this audience, and says whether there was one.
+    async fn step(&self, audience: Audience, only_soon: bool) -> anyhow::Result<bool> {
+        let place = self.place(audience).await?;
+        let _turn = place.turn.lock().await;
+        let step = {
+            let mut pending = lock(&self.0.pending);
+            let Some(pending) = pending.get_mut(&audience) else { return Ok(false) };
+            if !pending.soon.is_empty() {
+                let rest = pending.soon.iter().nth(AT_ONCE).copied();
+                let rest = rest.map_or_else(BTreeSet::new, |rest| pending.soon.split_off(&rest));
+                Step::Read(std::mem::replace(&mut pending.soon, rest).into_iter().collect())
+            } else if only_soon {
+                return Ok(false);
+            } else if let Some(source) = pending.compare.pop_first() {
+                Step::Compare(source)
+            } else if !pending.later.is_empty() {
+                let some = pending.later.len().min(AT_ONCE);
+                Step::Read(pending.later.drain(..some).collect())
+            } else {
+                return Ok(false);
+            }
+        };
+        let done = match &step {
+            Step::Read(things) => self.read(&place, audience, things).await,
+            Step::Compare(source) => self.compare(&place, audience, source).await,
+        };
+        if done.is_err() {
+            let mut pending = lock(&self.0.pending);
+            let pending = pending.entry(audience).or_default();
+            match step {
+                // Behind the others, in case it is one of these that cannot be read.
+                Step::Read(things) => pending.later.extend(things),
+                Step::Compare(source) => _ = pending.compare.insert(source),
+            }
+        }
+        done.map(|()| true)
+    }
+
+    async fn read(
+        &self,
+        place: &Arc<Place>,
+        audience: Audience,
+        things: &[(&'static str, Uuid)],
+    ) -> anyhow::Result<()> {
+        let mut by_source: HashMap<&'static str, Vec<Uuid>> = HashMap::new();
+        for (source, id) in things {
+            by_source.entry(source).or_default().push(*id);
+        }
+        for (name, ids) in by_source {
+            let Some(source) = self.source(name) else { continue };
+            let mut things = source.read(audience, &ids).await?;
+            for thing in things.iter_mut().filter(|thing| is_private(audience, thing)) {
+                thing.labels.push(PRIVATE.into());
+            }
+            let place = place.clone();
+            let known = tokio::task::spawn_blocking(move || {
+                let there: HashSet<Uuid> = things.iter().map(|thing| thing.key.id).collect();
+                let mut known = Vec::new();
+                let mut different = Vec::new();
+                for thing in things {
+                    let version = place.shelf.version(&thing.key)?;
+                    if version != Some(thing.version) {
+                        known.extend(version.map(|_| thing.key.id));
+                        different.push(thing);
+                    }
+                }
+                let mut gone = Vec::new();
+                for id in ids.into_iter().filter(|id| !there.contains(id)) {
+                    let key = Key::new(name, id);
+                    if place.shelf.version(&key)?.is_some() {
+                        known.push(id);
+                        gone.push(key);
+                    }
+                }
+                if !different.is_empty() || !gone.is_empty() {
+                    place.shelf.change(&different, &gone)?;
+                }
+                anyhow::Ok(known)
+            })
+            .await??;
+            // They were here before, so others may still call them by their old name.
+            if !known.is_empty() {
+                let others = source.mention(audience, &known).await?;
+                self.note(audience, |pending| pending.later.extend(others.into_iter().map(|id| (name, id))));
+            }
+        }
+        self.0.unread.notify_one();
+        Ok(())
+    }
+
+    async fn compare(&self, place: &Arc<Place>, audience: Audience, name: &'static str) -> anyhow::Result<()> {
+        let Some(source) = self.source(name) else { return Ok(()) };
+        let there = source.list(audience).await?;
+        let place = place.clone();
+        let different = tokio::task::spawn_blocking(move || {
+            let mut known = place.shelf.known(name)?;
+            let is_different = |(id, version): &(Uuid, u64)| known.remove(id) != Some(*version);
+            let different: Vec<_> = there.into_iter().filter(is_different).map(|(id, _)| (name, id)).collect();
+            // Those that nobody told about are gone.
+            let gone: Vec<Key> = known.into_keys().map(|id| Key::new(name, id)).collect();
+            for gone in gone.chunks(1000) {
+                place.shelf.change(&[], gone)?;
+            }
+            anyhow::Ok(different)
+        })
+        .await??;
+        if let Some(pending) = lock(&self.0.pending).get_mut(&audience) {
+            pending.later.extend(different);
+        }
+        Ok(())
+    }
+
+    /// Lets the model read whatever it has not read yet, at half of the speed that it could.
+    async fn read_meanings(&self) {
+        let mut last = None;
+        loop {
+            let places: Vec<Arc<Place>> = lock(&self.0.places).values().cloned().collect();
+            let mut left = false;
+            let mut error = None;
+            if let Some(model) = self.models().last().cloned() {
+                for place in places {
+                    let model = model.clone();
+                    let began = Instant::now();
+                    let read = tokio::task::spawn_blocking(move || place.shelf.read_some(&*model)).await;
+                    match read {
+                        Ok(Ok(waiting)) => left |= waiting > 0,
+                        Ok(Err(wrong)) => error = Some(wrong.to_string()),
+                        Err(wrong) => error = Some(wrong.to_string()),
+                    }
+                    tokio::time::sleep(began.elapsed()).await;
+                }
+            }
+            if let Some(error) = error.as_ref().filter(|error| last.as_ref() != Some(*error)) {
+                tracing::error!("The model for the search does not work, so only words are found: {error}");
+            }
+            if error.is_some() {
+                tokio::time::sleep(MINUTE).await;
+            } else if !left {
+                self.0.unread.notified().await;
+            }
+            last = error;
+        }
+    }
+
+    async fn tidy(&self) {
+        let mut tidied: HashMap<Audience, Instant> = HashMap::new();
+        loop {
+            tokio::time::sleep(MINUTE).await;
+            let places: Vec<_> = lock(&self.0.places).iter().map(|(of, place)| (*of, place.clone())).collect();
+            let quiet = |audience: &Audience| lock(&self.0.pending).get(audience).is_none_or(Pending::is_empty);
+            let due = |audience: &Audience| tidied.get(audience).is_none_or(|last| last.elapsed() > BETWEEN_TIDYING);
+            let due: Vec<_> = places.into_iter().filter(|(audience, _)| quiet(audience) && due(audience)).collect();
+            stream::iter(due)
+                .for_each(|(audience, place)| {
+                    tidied.insert(audience, Instant::now());
+                    async move {
+                        let _turn = place.turn.lock().await;
+                        let shelf = place.clone();
+                        let done = tokio::task::spawn_blocking(move || {
+                            let tidied = shelf.shelf.tidy();
+                            shelf.shelf.rest();
+                            tidied
+                        });
+                        if let Ok(Err(error)) = done.await {
+                            tracing::error!("An index could not be tidied: {error}");
+                        }
+                    }
+                })
+                .await;
+        }
+    }
+}

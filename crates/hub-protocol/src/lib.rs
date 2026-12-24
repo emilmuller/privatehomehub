@@ -24,6 +24,7 @@ mod place;
 mod posts;
 mod problem;
 pub mod screens;
+pub mod search;
 pub mod sources;
 mod storage;
 mod talk;
