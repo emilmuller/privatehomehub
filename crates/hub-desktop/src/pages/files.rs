@@ -57,7 +57,7 @@ impl FilesHere {
         let mut actions = Vec::new();
         if let Some((path, _)) = mine {
             let path = path.clone();
-            let open = Button::new("open", "Open").on_click(move |_, _, cx| cx.open_with_system(&path));
+            let open = Button::new("open", "Open").on_click(move |_, _, _| drives::open_folder(&path));
             actions.push(open.into_any_element());
         }
         let turn = switch("folder", if on { "On" } else { "Off" }, on, cx, |on, _, cx| {
