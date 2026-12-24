@@ -133,6 +133,7 @@ impl Mail {
             let left: Vec<Uuid> = threads.into_iter().filter(|thread| left.contains(thread)).collect();
             store.give_up_sorting(&left).await?;
             self.tell(user, hub_protocol::mail::MAIL);
+            self.notices_changed(user);
         }
     }
 

@@ -170,6 +170,10 @@ pub struct MailRow {
 const MAIL: &str = "m.id, m.mailbox, m.message_id, m.refs, m.sender, m.receivers, m.copied, m.reply_to, m.subject, \
                     m.at, m.body, m.quoted, m.files, m.has_page, m.unsubscribe, m.is_mine, m.seen, m.flagged";
 
+/// Nobody looks for spam, or for what they threw away.
+const FINDABLE: &str = "exists (select from copies c join folders f on f.id = c.folder
+                                where c.mail = m.id and coalesce(f.role, '') not in ('trash', 'spam'))";
+
 impl MailRow {
     fn show(self) -> Mail {
         Mail {
@@ -734,12 +738,15 @@ impl Store {
         Ok(lines.collect())
     }
 
+    /// A conversation, by its own id or that of a mail in it.
     pub async fn thread(&self, id: Uuid) -> Result<Thread> {
-        let query = format!("select {THREAD} from threads t where t.id = $1");
+        let query = format!(
+            "select {THREAD} from threads t where t.id = $1 or t.id = (select m.thread from mails m where m.id = $1)",
+        );
         let row: Option<ThreadRow> =
             sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).fetch_optional(&self.0).await?;
         let row = row.ok_or(MailError::NotFound)?;
-        let folders = row.folders.clone();
+        let (id, folders) = (row.id, row.folders.clone());
         let mails = self.mails_of(id).await?;
         let unsubscribe = mails.iter().rev().find_map(|mail| mail.unsubscribe.as_ref().map(|stop| stop.for_people()));
         let line = self.lines(vec![row]).await?.pop().ok_or(MailError::NotFound)?;
@@ -768,6 +775,29 @@ impl Store {
         let query = format!("select {MAIL} from mails m where m.id = $1");
         let mail = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).fetch_optional(&self.0).await?;
         mail.ok_or(MailError::NotFound)
+    }
+
+    // For the index
+
+    /// Every mail that a search may show, the newest first.
+    pub async fn findable(&self) -> Result<Vec<Uuid>> {
+        let query = format!("select m.id from mails m where {FINDABLE} order by m.at desc");
+        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(query)).fetch_all(&self.0).await?)
+    }
+
+    pub async fn still_findable(&self, ids: &[Uuid]) -> Result<Vec<Uuid>> {
+        let query = format!("select m.id from mails m where m.id = any($1) and {FINDABLE}");
+        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(query)).bind(ids).fetch_all(&self.0).await?)
+    }
+
+    pub async fn findable_mails(&self, ids: &[Uuid]) -> Result<Vec<MailRow>> {
+        let query = format!("select {MAIL} from mails m where m.id = any($1) and {FINDABLE}");
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(ids).fetch_all(&self.0).await?)
+    }
+
+    /// The mails that came, went or moved since somebody asked the last time.
+    pub async fn take_changes(&self) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar("delete from to_index returning mail").fetch_all(&self.0).await?)
     }
 
     /// Where the service has a mail: folder and number.

@@ -6,12 +6,15 @@
 //! ([`write`]). [`server`] has the languages of the services: IMAP and SMTP.
 //!
 //! A mailbox is private to its owner. Nothing in this crate takes a mail from somebody by its id alone: everything
-//! begins with a [`Reader`], and only their database is opened. The AI reads it through the same door.
+//! begins with a [`Reader`], and only their database is opened. The AI reads it through the same door. So does the search
+//! of the hub ([`finding`]), which keeps it on the shelf of its owner, and the overview of their day ([`noticing`]).
 //!
 //! What a mail says comes from outside and could try to talk the AI into something. So the models that look at mails by
 //! themselves can do nothing but fill in a form.
 
 mod content;
+mod finding;
+mod noticing;
 mod routes;
 mod server;
 mod sort;
@@ -35,6 +38,7 @@ use hub_accounts::{Account, Accounts, OTHER, Part};
 use hub_ai::{Message, Reply, ToolDefinition};
 use hub_files::{Files, FilesError};
 use hub_home::{Home, HomeError};
+use hub_index::Index;
 use hub_internet::Internet;
 use hub_live::{Live, To};
 use hub_papers::{Papers, PapersError};
@@ -128,6 +132,7 @@ pub struct Setup {
     pub home: Home,
     pub files: Files,
     pub papers: Papers,
+    pub index: Index,
     pub live: Live,
     /// A small model is enough to sort mail.
     pub sorter: Box<Ask>,
@@ -213,6 +218,9 @@ impl Mail {
     }
 
     fn tell(&self, user: Uuid, topic: &str) {
+        if topic == MAIL {
+            self.tell_index(user);
+        }
         self.0.setup.live.tell(To::User(user), topic);
     }
 
@@ -435,6 +443,7 @@ impl Mail {
         store.change(&change.threads, change.change).await?;
         self.wake(&mailboxes);
         self.tell(reader.user, MAIL);
+        self.notices_changed(reader.user);
         Ok(())
     }
 

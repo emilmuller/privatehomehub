@@ -159,3 +159,31 @@ create table draft_files (
     content         bytea not null
 );
 create index on draft_files (draft);
+
+-- The mails that the index of the hub still has to hear of, because they came, went, or are somewhere else now. The
+-- triggers write them down, so that nothing that touches a mail has to think of it.
+create table to_index (
+    mail            uuid primary key
+);
+
+create function note_for_index() returns trigger language plpgsql as $$
+begin
+    insert into to_index select distinct mail from changed on conflict do nothing;
+    return null;
+end $$;
+
+-- A mail that is read or gets a flag is still where it was.
+create function note_moved_for_index() returns trigger language plpgsql as $$
+begin
+    insert into to_index
+        select distinct n.mail from changed n join before b on b.id = n.id where n.folder <> b.folder
+        on conflict do nothing;
+    return null;
+end $$;
+
+create trigger copies_come after insert on copies
+    referencing new table as changed for each statement execute function note_for_index();
+create trigger copies_go after delete on copies
+    referencing old table as changed for each statement execute function note_for_index();
+create trigger copies_move after update on copies
+    referencing old table as before new table as changed for each statement execute function note_moved_for_index();

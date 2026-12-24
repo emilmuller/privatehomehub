@@ -115,6 +115,8 @@ impl Reading {
                         if thread.line.unread {
                             cx.emit(Wants::Seen);
                         }
+                        // Whoever came here from a search may have named one of its mails.
+                        this.id = thread.line.id;
                         this.thread = Loaded::Ready(thread);
                     }
                     Err(error) => {

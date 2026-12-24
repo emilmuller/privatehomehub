@@ -284,6 +284,7 @@ impl Mail {
                 store.sent(id, &mailbox, content, keep.then_some(&raw)).await?;
                 self.wake(&[mailbox.id]);
                 self.tell(user, MAIL);
+                self.notices_changed(user);
             }
             Err(error) => {
                 let reason = match error {

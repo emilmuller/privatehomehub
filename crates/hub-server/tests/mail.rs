@@ -8,7 +8,13 @@ use common::{TestHub, family, owner, refusal};
 use futures::future::BoxFuture;
 use hub_client::{
     Error, Session,
-    protocol::{ProblemCode, Space, Destination, accounts::NewAccount, mail::*},
+    protocol::{
+        Destination, ProblemCode, Space,
+        accounts::NewAccount,
+        mail::*,
+        notices::{Does, Notice, PressNotice, TakeBack, ThingKind},
+        search::{Find, Found},
+    },
 };
 use hub_pretend_mail::{PretendMail, Skills};
 use jiff::{Timestamp, ToSpan};
@@ -310,5 +316,91 @@ async fn nobody_else_at_home_gets_to_it() {
     anna.change_mail(vec![id], Change::Move(FolderRole::Trash)).await.unwrap();
     assert_eq!(emil.mail_thread(id).await.unwrap().mails.len(), 1);
     assert_eq!(service.letters(EMIL, "INBOX").len(), 1);
+    hub.running.stop().await.unwrap();
+}
+
+/// Waits until the search of the hub finds as much.
+async fn found(session: &Session, text: &'static str, count: usize) -> Vec<Found> {
+    let session = session.clone();
+    within("what the search finds", move || {
+        let session = session.clone();
+        Box::pin(async move {
+            let find = Find { text: text.into(), most: 10, ..Default::default() };
+            let mut finds = session.find(&find).await.unwrap().finds;
+            finds.retain(|found| found.kind == "mail");
+            (finds.len() == count).then_some(finds)
+        })
+    })
+    .await
+}
+
+#[tokio::test]
+async fn the_search_of_the_hub_finds_mail_for_its_owner_only() {
+    let (service, hub) = hub(Skills::ALL).await;
+    service.add_mailbox(ANNA, "hers");
+    let (emil, anna) = family(&hub).await;
+    let text = "The veterinarian has time on Friday.\n\nKari\n\nOn Mon, 4 Jan 2027, Emil wrote:\n> And the aquarium?";
+    service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "The dog", "dog", "", text));
+    service.deliver(EMIL, &letter("Shop <shop@friends.example>", "Umbrellas", "shop", "", "It rains"));
+    let mailbox = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    anna.add_mailbox(&self::mailbox(ANNA, "hers")).await.unwrap();
+
+    let hit = found(&emil, "veterinarian", 1).await.remove(0);
+    assert_eq!((hit.source.as_str(), hit.title.as_str()), ("mail", "The dog"));
+    assert_eq!(hit.within, "Kari Berg <kari@friends.example>");
+    assert!(hit.private && hit.at.is_some());
+    found(&emil, "aquarium", 0).await;
+    found(&emil, "umbrellas", 1).await;
+    // Whoever has the mail gets to the conversation with it.
+    let thread = emil.mail_thread(hit.id).await.unwrap();
+    assert_eq!(thread.mails[0].id, hit.id);
+    // Her search waits until everything is taken in, as his did.
+    found(&anna, "veterinarian", 0).await;
+    assert_eq!(refusal(anna.mail_thread(hit.id).await.unwrap_err()), ProblemCode::NotFound);
+
+    // It goes with the mail, and comes back with it.
+    emil.change_mail(vec![thread.line.id], Change::Move(FolderRole::Trash)).await.unwrap();
+    found(&emil, "veterinarian", 0).await;
+    emil.change_mail(vec![thread.line.id], Change::Move(FolderRole::Inbox)).await.unwrap();
+    found(&emil, "veterinarian", 1).await;
+    emil.remove_mailbox(mailbox.id).await.unwrap();
+    found(&emil, "veterinarian", 0).await;
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn mail_that_waits_is_noticed_and_settled_with_one_press() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let (emil, anna) = family(&hub).await;
+    let stop = "List-Unsubscribe: <mailto:stop@friends.example?subject=Stop>\n";
+    service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "one", stop, "Friday at six?"));
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let id = threads(&emil, INBOX, |found| found.len() == 1).await[0].id;
+    let waits = async |session: &Session| -> Vec<Notice> {
+        let mut notices = session.notices().await.unwrap();
+        notices.retain(|notice| notice.about.as_ref().is_some_and(|about| about.kind == ThingKind::Mail));
+        notices
+    };
+    assert!(waits(&emil).await.is_empty());
+    emil.change_mail(vec![id], Change::ToAnswer(true)).await.unwrap();
+    let notice = waits(&emil).await.remove(0);
+    assert!(notice.private && notice.title == "Kari Berg waits for your answer", "{notice:?}");
+    assert_eq!(notice.about.unwrap().id, id.to_string());
+    assert!(waits(&anna).await.is_empty());
+
+    let Does::Touch(with) = notice.presses[0].does.clone() else { panic!("it offers something else") };
+    let press = PressNotice { id: notice.id.clone(), with: Some(with) };
+    anna.press_notice(&press).await.unwrap_err();
+    let pressed = emil.press_notice(&press).await.unwrap();
+    assert!(waits(&emil).await.is_empty());
+    emil.take_back_press(&TakeBack { id: notice.id, with: pressed.back.unwrap() }).await.unwrap();
+    assert_eq!(waits(&emil).await.len(), 1);
+
+    // One press stops a newsletter, and another hands a mail to the paperwork.
+    emil.unsubscribe_mail(id).await.unwrap();
+    assert!(service.sent().iter().any(|sent| sent.to.iter().any(|to| to == "stop@friends.example")));
+    let paper = emil.remember_mail(id).await.unwrap();
+    assert!(emil.papers().await.unwrap().iter().any(|known| known.id == paper.id));
+    assert!(anna.papers().await.unwrap().is_empty());
     hub.running.stop().await.unwrap();
 }

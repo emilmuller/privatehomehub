@@ -315,6 +315,36 @@ pub fn from_page(html: &str) -> Whole {
     Whole(text.ok().and_then(Result::ok).unwrap_or_default())
 }
 
+/// What somebody can read of a text: without marks, without the addresses behind links, and without a signature.
+pub fn only_words(text: &str) -> String {
+    use markdown::mdast::Node;
+    fn read(node: &Node, words: &mut String) {
+        match node {
+            Node::Text(text) => words.push_str(&text.value),
+            Node::InlineCode(code) => words.push_str(&code.value),
+            Node::Code(code) => words.push_str(&code.value),
+            Node::Html(html) => words.push_str(&html.value),
+            Node::Image(image) => words.push_str(&image.alt),
+            Node::Break(_) => words.push('\n'),
+            _ => node.children().into_iter().flatten().for_each(|child| read(child, words)),
+        }
+        let ends = match node {
+            Node::Paragraph(_) | Node::Heading(_) | Node::Code(_) | Node::TableRow(_) => "\n",
+            Node::TableCell(_) => " ",
+            _ => "",
+        };
+        words.push_str(ends);
+    }
+    let mut words = String::with_capacity(text.len());
+    match markdown::to_mdast(text, &markdown::ParseOptions::gfm()) {
+        Ok(all) => read(&all, &mut words),
+        // Only pages with code in them can fail.
+        Err(_) => words.push_str(text),
+    }
+    let own: Vec<&str> = words.lines().map(str::trim_end).take_while(|line| *line != "--").collect();
+    own.join("\n").trim().to_owned()
+}
+
 /// The beginning of a text on one line, without any marks.
 pub fn beginning(text: &str, longest: usize) -> String {
     let mut line = String::new();
@@ -366,6 +396,13 @@ mod tests {
     fn answers_between_the_lines_stay() {
         let plain = "> Will you come?\nYes!\n> Bring a cake?\nOf course.";
         assert_eq!(from_plain(plain, false).split().1, "");
+    }
+
+    #[test]
+    fn a_search_reads_only_words() {
+        let text = "Hi **Bo**,\n\nsee [the plan](<https://a.example/x?id=1>).\n\n- one\n- two\n\n| Due | 4 May |\n|---|---|\n| Pay | 5 kr |\n\n--  \nKim\nBig Company";
+        assert_eq!(only_words(text), "Hi Bo,\nsee the plan.\none\ntwo\nDue 4 May\nPay 5 kr");
+        assert_eq!(only_words("Yes  \n\\-- no"), "Yes\n-- no");
     }
 
     #[test]

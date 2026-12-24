@@ -282,6 +282,7 @@ impl Hub {
             home: databases.home.clone(),
             files: files.clone(),
             papers: papers.clone(),
+            index: index.clone(),
             live: live.clone(),
             sorter: mail_sorter(agents.clone()),
             writer: letter_reader(agents.clone()),
@@ -309,8 +310,10 @@ impl Hub {
         notices.add(days.clone());
         notices.add(screens.clone());
         notices.add(papers.clone());
+        notices.add(mail.clone());
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         // Last, because it leaves out what the others tell about.
+        index.add(Arc::new(mail.clone()));
         index.add_homes(databases.home.clone(), databases.private_homes.clone());
         let tls = Arc::new(identity.server_config()?);
         let away = Away::new(
