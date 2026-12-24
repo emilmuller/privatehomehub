@@ -299,12 +299,12 @@ impl Welcome {
             );
         }
         page.child(
-            self.field(Ask::Place, "Invitation link or address")
-                .icon(Icon::Link)
-                .hint("Got a link? Paste it here. The address of the hub works too, such as 192.168.1.20."),
+            self.field(Ask::Place, "Invitation or address").icon(Icon::Link).hint(
+                "Got an invitation? Paste all of it here. The address of the hub works too, such as 192.168.1.20.",
+            ),
         )
         .child(self.go_on("Continue", cx))
-        .children(Self::can_make_hub().then(|| {
+        .children((self.nearby.is_empty() && Self::can_make_hub()).then(|| {
             Door::new("no-hub", "No hub yet?", "The app sets one up for you").icon(Icon::Add).on_click(no_hub)
         }))
     }

@@ -13,25 +13,19 @@ use crate::{Result, restore::Gate};
 const TABLES: &str = "hub";
 const ROWS: &str = "hub_rows";
 
-/// PostgreSQL leaves out what it has said already in the same transaction, so a thousand new rows are one message.
+/// Tells for each statement which table changed, and which ids its rows mention, so that whoever keeps up with single rows
+/// need not read whole tables. An empty message about rows means that it could be anything.
 ///
-/// It has its own schema, to stay out of the way of what the AI makes.
+/// A statement that leaves everything as it was says nothing. Otherwise a part of the hub that writes something down while
+/// somebody looks, only in case it is new, would make everybody look again, and again.
+///
+/// What does not matter to the search is in `hub.unsearched`. If nothing else has changed, no rows are named.
+///
+/// PostgreSQL leaves out what it has said already in the same transaction, so a thousand new rows are one message about
+/// their table. All of this has its own schema, to stay out of the way of what the AI makes.
 const TELL: &str = "
     create schema if not exists hub;
     comment on schema hub is 'Tells the apps what has changed. Belongs to the hub.';
-    create or replace function hub.tell() returns trigger language plpgsql as $$
-    begin
-        perform pg_notify('hub', tg_table_name);
-        return null;
-    end
-    $$;
-";
-
-/// Tells for each statement which ids its rows mention, so that whoever keeps up with single rows need not read whole
-/// tables. An empty message means that it could be anything.
-///
-/// What does not matter to them is in `hub.unsearched`. If nothing else has changed, nothing is said.
-const TELL_ROWS: &str = "
     create table if not exists hub.unsearched (
         tab text not null,
         col text not null default '*',
@@ -43,6 +37,21 @@ const TELL_ROWS: &str = "
         quiet text[];
         touched text[];
     begin
+        -- Nested, because PostgreSQL only knows the rows that this kind of statement has.
+        if tg_op = 'INSERT' then
+            if not exists (select from new_rows) then
+                return null;
+            end if;
+        elsif tg_op = 'DELETE' then
+            if not exists (select from old_rows) then
+                return null;
+            end if;
+        elsif tg_op = 'UPDATE' then
+            if not exists (select to_jsonb(r) from new_rows r except select to_jsonb(r) from old_rows r) then
+                return null;
+            end if;
+        end if;
+        perform pg_notify('hub', tg_table_name);
         select coalesce(array_agg(col), '{}') into quiet from hub.unsearched where tab = tg_table_name;
         if '*' = any(quiet) then
             return null;
@@ -81,16 +90,10 @@ const LISTEN_IN: &str = "
     do $$
     declare silent regclass;
     begin
-        for silent in
-            select c.oid from pg_class c
-            where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') and not c.relispartition
-              and pg_has_role(c.relowner, 'usage')
-              and not exists (select from pg_trigger t where t.tgrelid = c.oid and t.tgname = 'hub_tell')
-        loop
-            execute format(
-                'create trigger hub_tell after insert or update or delete or truncate on %s '
-                'for each statement execute function hub.tell()', silent);
-        end loop;
+        -- Before, tables had a trigger that spoke after every statement, whether it changed something or not.
+        if to_regprocedure('hub.tell()') is not null then
+            drop function hub.tell() cascade;
+        end if;
         for silent in
             select c.oid from pg_class c
             where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') and not c.relispartition
@@ -114,17 +117,15 @@ const LISTEN_IN: &str = "
 
 /// Makes every table say when it changes. Call it again after new tables were made.
 pub(crate) async fn give_voice(connection: &mut PgConnection) -> Result<()> {
-    for (function, make) in [("hub.tell()", TELL), ("hub.tell_rows()", TELL_ROWS)] {
-        // A hub that is newer than its database may have another one.
-        let body = make.split("$$").nth(1);
-        let same: Option<bool> = sqlx::query_scalar("select prosrc = $2 from pg_proc where oid = to_regprocedure($1)")
-            .bind(function)
+    // A hub that is newer than its database may have another one.
+    let body = TELL.split("$$").nth(1);
+    let same: Option<bool> =
+        sqlx::query_scalar("select prosrc = $1 from pg_proc where oid = to_regprocedure('hub.tell_rows()')")
             .bind(body)
             .fetch_optional(&mut *connection)
             .await?;
-        if same != Some(true) {
-            sqlx::raw_sql(make).execute(&mut *connection).await?;
-        }
+    if same != Some(true) {
+        sqlx::raw_sql(TELL).execute(&mut *connection).await?;
     }
     sqlx::raw_sql(LISTEN_IN).execute(connection).await?;
     Ok(())

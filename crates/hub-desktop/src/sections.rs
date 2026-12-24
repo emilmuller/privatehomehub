@@ -22,6 +22,7 @@ pub static SECTIONS: &[Section] = &[
     hub_papers_ui::PAPERWORK,
     hub_files_ui::PHOTOS,
     hub_files_ui::FILES,
+    hub_chat_ui::WORKSHOP,
     hub_homes_ui::OTHER_HOMES,
     pages::PEOPLE,
     // In the window with the settings.

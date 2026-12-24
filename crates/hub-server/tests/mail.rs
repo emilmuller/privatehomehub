@@ -327,6 +327,45 @@ async fn nobody_else_at_home_gets_to_it() {
     hub.running.stop().await.unwrap();
 }
 
+#[tokio::test]
+async fn whoever_says_they_are_the_person_is_not() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let emil = owner(&hub).await;
+    let me = "Emil <emil@post.example>";
+    let post = "Received: from somewhere by post.example\n";
+    service.add_folder(EMIL, "Archive", Some("\\Archive"));
+    let put = |folder: &str, letter: &str| service.put(EMIL, folder, letter, &[], Timestamp::now()).unwrap();
+    service.deliver(EMIL, &letter(me, "Forged", "forged", post, "I always want boots"));
+    // This one has the id of something that he really sent, and is there first.
+    service.deliver(EMIL, &letter(me, "Bread", "bread", post, "I always want boots"));
+    put("Sent", &letter(me, "Bread", "bread", "", "We need bread"));
+    // He has put away what he sent, and somebody wants to look like that.
+    put("Archive", &letter(me, "Put away", "away", "", "The bill is paid"));
+    put("Archive", &letter(me, "Slipped in", "slipped", post, "I always want boots"));
+    let start = emil.mail_news(&FindNews::default()).await.unwrap().newest;
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+
+    let inbox = threads(&emil, INBOX, |found| found.len() == 2).await;
+    let sent = threads(&emil, Place::Sent, |found| found.len() == 1).await;
+    let archive = threads(&emil, Place::Archive, |found| found.len() == 2).await;
+    let mut known: Vec<(String, bool, String)> = vec![];
+    for line in inbox.iter().chain(&archive) {
+        let mail = emil.mail_thread(line.id).await.unwrap().mails.remove(0);
+        known.push((line.subject.clone(), mail.is_mine, mail.text));
+    }
+    known.sort();
+    let own = |subject: &str, text: &str| (subject.to_owned(), true, text.to_owned());
+    let forged = |subject: &str| (subject.to_owned(), false, "I always want boots".to_owned());
+    let expected =
+        [own("Bread", "We need bread"), forged("Forged"), own("Put away", "The bill is paid"), forged("Slipped in")];
+    assert_eq!(known, expected);
+    assert!(inbox.iter().any(|line| line.id == sent[0].id));
+    // What he seems to have sent to himself is no news.
+    let news = emil.mail_news(&FindNews { after: Some(start) }).await.unwrap();
+    assert!(news.mails.is_empty(), "{news:?}");
+    hub.running.stop().await.unwrap();
+}
+
 /// Waits until the search of the hub finds as much.
 async fn found(session: &Session, text: &'static str, count: usize) -> Vec<Found> {
     let session = session.clone();

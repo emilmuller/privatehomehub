@@ -221,10 +221,11 @@ impl Job for SendMessage {
         };
         // To other homes always. At home, once there is something private that could slip in.
         Ok((has_guests || work.is_private()).then(|| Request {
-            key: format!("message:{id}:{name}"),
+            keys: vec![format!("message:{id}:{name}")],
             question: format!("Send this to {name}?"),
             details: input.text.clone(),
             can_always: true,
+            always: None,
         }))
     }
 

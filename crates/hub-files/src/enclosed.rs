@@ -236,6 +236,13 @@ impl Files {
             .bind(before.into_values().collect::<Vec<_>>())
             .execute(&mut *tx)
             .await?;
+        sqlx::query(
+            "select comes_from_outside(array[$1]) where exists (select from blobs where id = $2 and outside)",
+        )
+        .bind(job.id)
+        .bind(&job.blob)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("update taken_apart set version = $2, tries = 0 where item = $1")
             .bind(job.id)
             .bind(hub_reader::TAKEN_WITH)

@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::files::{names, remove, rename, sync_folder};
+use crate::files::{names, patiently, remove, rename, sync_folder};
 
 /// Where the copy is, in the folder it is a copy of.
 const COPY: &str = "before-update";
@@ -12,16 +12,16 @@ const COPY: &str = "before-update";
 ///
 /// It is an ordinary copy of files, made while nothing uses them. That needs no knowledge of what is in them, so it
 /// also holds for whatever a later version keeps there.
-pub struct Aside<'a> {
+pub struct Aside {
     data: PathBuf,
     /// What does not change with a version, or can be made again. Everything else is copied, so that nobody has to
     /// remember to add something here. A path with a folder, such as `postgres/programs`, leaves out a part of it.
-    left_out: &'a [&'a str],
+    left_out: Vec<PathBuf>,
 }
 
-impl<'a> Aside<'a> {
-    pub fn new(data: &Path, left_out: &'a [&'a str]) -> Self {
-        Self { data: data.to_owned(), left_out }
+impl Aside {
+    pub fn new(data: &Path, left_out: impl IntoIterator<Item: Into<PathBuf>>) -> Self {
+        Self { data: data.to_owned(), left_out: left_out.into_iter().map(Into::into).collect() }
     }
 
     fn folder(&self) -> PathBuf {
@@ -47,8 +47,13 @@ impl<'a> Aside<'a> {
         self.items()?.iter().map(|item| size(&self.data.join(item))).sum()
     }
 
+    /// Either there is a complete copy afterwards, or nothing of it.
     pub fn make(&self) -> io::Result<()> {
         self.forget()?;
+        self.make_anew().inspect_err(|_| _ = self.forget())
+    }
+
+    fn make_anew(&self) -> io::Result<()> {
         let partial = self.folder().join("partial");
         fs::create_dir_all(&partial)?;
         #[cfg(unix)]
@@ -83,7 +88,7 @@ impl<'a> Aside<'a> {
             crate::files::write(&cleared, b"")?;
         }
         let copy = self.copy();
-        for item in items_in(&copy, self.left_out)? {
+        for item in items_in(&copy, &self.left_out)? {
             let to = self.data.join(&item);
             fs::create_dir_all(to.parent().unwrap_or(&self.data))?;
             rename(&copy.join(&item), &to)?;
@@ -104,16 +109,16 @@ impl<'a> Aside<'a> {
     }
 
     fn items(&self) -> io::Result<Vec<PathBuf>> {
-        items_in(&self.data, self.left_out)
+        items_in(&self.data, &self.left_out)
     }
 }
 
 /// Everything in a folder, in pieces that are as large as possible.
-fn items_in(folder: &Path, left_out: &[&str]) -> io::Result<Vec<PathBuf>> {
+fn items_in(folder: &Path, left_out: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
     let mut items = Vec::new();
     for name in names(folder)? {
         let name = PathBuf::from(name);
-        let inside: Vec<&Path> = left_out.iter().filter_map(|path| Path::new(path).strip_prefix(&name).ok()).collect();
+        let inside: Vec<&Path> = left_out.iter().filter_map(|path| path.strip_prefix(&name).ok()).collect();
         if name == Path::new(COPY) || inside.iter().any(|rest| rest.as_os_str().is_empty()) {
             continue;
         }
@@ -146,7 +151,9 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
         fs::set_permissions(to, about.permissions())
     } else if about.is_file() {
         // Takes no room and no time where the file system can share what is the same.
-        fs::copy(from, to)?;
+        patiently(|| fs::copy(from, to)).map_err(|error| {
+            io::Error::new(error.kind(), format!("{} could not be copied: {error}", from.display()))
+        })?;
         // There is no other way on Windows, and only for a file that is open for writing.
         if cfg!(windows) && !about.permissions().readonly() {
             fs::File::options().write(true).open(to)?.sync_all()?;
@@ -254,7 +261,7 @@ mod tests {
             }
             if left > 0 {
                 fs::write(folder.join(COPY).join("cleared"), "").unwrap();
-                for item in items_in(&aside.copy(), LEFT_OUT).unwrap().iter().take(left) {
+                for item in items_in(&aside.copy(), &aside.left_out).unwrap().iter().take(left) {
                     fs::create_dir_all(folder.join(item).parent().unwrap()).unwrap();
                     fs::rename(aside.copy().join(item), folder.join(item)).unwrap();
                 }

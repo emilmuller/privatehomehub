@@ -6,8 +6,8 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 
 use crate::{
-    Content, Error, Message, Model, Original, Part, Piece, Protocol, Reply, Request, Result, Stop, ToolCall, Usage,
-    http,
+    Content, Error, Message, Model, Original, Part, Picture, Piece, Protocol, Reply, Request, Result, Stop, ToolCall,
+    Usage, http,
     http::Http,
     types::{parse_input, plain_schema},
 };
@@ -107,7 +107,7 @@ pub async fn reply(
 
 fn body(model: &Model, request: &Request<'_>) -> Value {
     let mut messages = vec![json!({ "role": "system", "content": request.system })];
-    messages.extend(request.messages.iter().map(|one| message(model, one)));
+    messages.extend(all_messages(model, request.messages));
     let limit = request.longest(model);
     let mut body = json!({
         "model": model.name,
@@ -127,6 +127,28 @@ fn body(model: &Model, request: &Request<'_>) -> Value {
     body
 }
 
+fn all_messages(model: &Model, messages: &[Message]) -> Vec<Value> {
+    let mut all = Vec::new();
+    let mut pictures = Vec::new();
+    for (at, one) in messages.iter().enumerate() {
+        all.push(message(model, one));
+        if let Message::Tool { pictures: more, .. } = one {
+            pictures.extend(more.iter().map(picture));
+        }
+        // Results can only be text here, so their pictures follow when all results of the round are there.
+        if !pictures.is_empty() && !matches!(messages.get(at + 1), Some(Message::Tool { .. })) {
+            let text = json!({ "type": "text", "text": "[The pictures from the results above, in the same order]" });
+            let content: Vec<_> = std::iter::once(text).chain(pictures.drain(..)).collect();
+            all.push(json!({ "role": "user", "content": content }));
+        }
+    }
+    all
+}
+
+fn picture(Picture { media_type, data }: &Picture) -> Value {
+    json!({ "type": "image_url", "image_url": { "url": format!("data:{media_type};base64,{data}") } })
+}
+
 fn message(model: &Model, message: &Message) -> Value {
     match message {
         Message::User { content } => match content.as_slice() {
@@ -135,7 +157,7 @@ fn message(model: &Model, message: &Message) -> Value {
             content => json!({ "role": "user", "content": content.iter().map(|content| match content {
                 Content::Text { text } => json!({ "type": "text", "text": text }),
                 Content::Image { media_type, data } => {
-                    json!({ "type": "image_url", "image_url": { "url": format!("data:{media_type};base64,{data}") } })
+                    picture(&Picture { media_type: media_type.clone(), data: data.clone() })
                 }
             }).collect::<Vec<_>>() }),
         },

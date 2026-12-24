@@ -3,14 +3,18 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
 };
 
 use hub_home::{Home, PrivateHome, RestorePoints};
 use hub_index::Audience;
 use hub_live::Listening;
-use hub_protocol::ai::{AiEvent, Conversation, ConversationKind, Draft, Queued};
+use hub_protocol::ai::{
+    AiEvent, ComputerCall, ComputerResult, Conversation, ConversationKind, Draft, Queued,
+    computer::{CommandState, LOOK_AROUND, RunningCommand, Surroundings},
+};
 use tokio::{
-    sync::{Notify, broadcast, watch},
+    sync::{Notify, broadcast, oneshot, watch},
     task::JoinHandle,
 };
 use uuid::Uuid;
@@ -23,6 +27,11 @@ use crate::{
     standins::Candidate,
     tidy, timer, work,
 };
+
+/// A computer that is away for so long is off, or the app there is closed.
+const GONE_AFTER: Duration = Duration::from_secs(15);
+
+const MOST_COMMANDS: usize = 200;
 
 /// A database the AI may work in, and the way back when something goes wrong in it.
 #[derive(Clone)]
@@ -66,6 +75,10 @@ pub struct Account {
     drafts: Mutex<HashMap<Uuid, Draft>>,
     /// Computers that are ready to work, with the number of their connections.
     computers: Mutex<HashMap<Uuid, usize>>,
+    /// What the hub itself wants to know from a computer. Nobody else sees these calls.
+    asked: Mutex<HashMap<Uuid, oneshot::Sender<ComputerResult>>>,
+    /// Commands that run on people's computers, with the device they run on.
+    commands: Mutex<Vec<(Uuid, RunningCommand)>>,
     background: Mutex<Vec<JoinHandle<()>>>,
     /// Held while something finds its topic, so that the next thing somebody says can follow it there.
     pub placing: tokio::sync::Mutex<()>,
@@ -103,6 +116,8 @@ impl Account {
             workers: Mutex::default(),
             drafts: Mutex::default(),
             computers: Mutex::default(),
+            asked: Mutex::default(),
+            commands: Mutex::default(),
             background: Mutex::default(),
             placing: tokio::sync::Mutex::default(),
         });
@@ -126,7 +141,9 @@ impl Account {
     /// Goes on with what was not finished when the hub was switched off.
     pub async fn resume(self: &Arc<Self>) -> sqlx::Result<()> {
         let open: Vec<Uuid> = sqlx::query_scalar(
-            "select conversation_id from runs where state = 'working' union select conversation_id from inbox",
+            "select conversation_id from runs where state = 'working'
+             union select conversation_id from inbox where not quiet
+             union select conversation_id from calls where waits_for->>'type' = 'computer'",
         )
         .fetch_all(&self.books.pool)
         .await?;
@@ -356,11 +373,96 @@ impl Account {
 
     pub fn computer_connected(self: &Arc<Self>, device: Uuid) -> Connected {
         *lock(&self.computers).entry(device).or_default() += 1;
+        let account = self.clone();
+        tokio::spawn(async move { account.computer_changed(device).await });
         Connected { account: self.clone(), device }
     }
 
     pub fn is_connected(&self, device: Uuid) -> bool {
         lock(&self.computers).contains_key(&device)
+    }
+
+    /// Work that waits for a computer says so when it is off, and goes on when it is back.
+    async fn computer_changed(self: &Arc<Self>, device: Uuid) {
+        match self.books.waiting_for(device).await {
+            Ok(waiting) => waiting.into_iter().for_each(|conversation| self.nudge(conversation)),
+            Err(error) => tracing::warn!("Work that waits for a computer cannot be found: {error}"),
+        }
+    }
+
+    /// Commands end together with the app.
+    async fn computer_left(self: Arc<Self>, device: Uuid) {
+        // Connections break and come back all the time.
+        tokio::time::sleep(GONE_AFTER).await;
+        if self.is_connected(device) || self.hub.is_stopping() {
+            return;
+        }
+        let ended: Vec<RunningCommand> = {
+            let commands = lock(&self.commands);
+            let mine = commands.iter().filter(|(on, command)| *on == device && command.state == CommandState::Running);
+            mine.map(|(_, command)| RunningCommand { state: CommandState::Stopped, ..command.clone() }).collect()
+        };
+        ended.into_iter().for_each(|command| self.command(device, command));
+        self.computer_changed(device).await;
+    }
+
+    /// What lies in the folder of a conversation. None when the computer does not answer.
+    pub async fn look_around(&self, talk: &Conversation) -> Option<Surroundings> {
+        const LONGEST: Duration = Duration::from_secs(5);
+        let computer = talk.computer.as_ref().filter(|computer| self.is_connected(computer.device_id))?;
+        let (tell, told) = oneshot::channel();
+        let id = Uuid::now_v7();
+        lock(&self.asked).insert(id, tell);
+        let call = ComputerCall {
+            id,
+            conversation: talk.id,
+            call: String::new(),
+            folder: computer.folder.clone(),
+            name: LOOK_AROUND.into(),
+            input: serde_json::json!({}),
+        };
+        self.emit_to(computer.device_id, AiEvent::ComputerCall { call });
+        let answer = tokio::time::timeout(LONGEST, told).await;
+        lock(&self.asked).remove(&id);
+        let result = answer.ok()?.ok().filter(|result| !result.failed)?;
+        serde_json::from_str(&result.output).ok()
+    }
+
+    /// Takes the answer to a question of the hub itself. Gives it back when nobody asked for it.
+    pub fn answered(&self, id: Uuid, result: ComputerResult) -> Option<ComputerResult> {
+        match lock(&self.asked).remove(&id) {
+            Some(tell) => {
+                let _ = tell.send(result);
+                None
+            }
+            None => Some(result),
+        }
+    }
+
+    /// How a command is getting on, for everybody who looks at the conversation.
+    pub fn command(&self, device: Uuid, command: RunningCommand) {
+        let mut commands = lock(&self.commands);
+        commands.retain(|(_, other)| (other.conversation, &other.call) != (command.conversation, &command.call));
+        // What the AI has waited for stands in the result.
+        if command.state == CommandState::Running || command.in_background {
+            commands.push((device, command.clone()));
+        }
+        if commands.len() > MOST_COMMANDS {
+            let over = commands.iter().position(|(_, command)| command.state != CommandState::Running);
+            commands.remove(over.unwrap_or(0));
+        }
+        // Still under the lock, so that nobody gets them in another order.
+        self.emit(AiEvent::Command { command });
+    }
+
+    pub fn commands(&self, conversation: Uuid) -> Vec<RunningCommand> {
+        let commands = lock(&self.commands);
+        let mine = commands.iter().filter(|(_, command)| command.conversation == conversation);
+        mine.map(|(_, command)| command.clone()).collect()
+    }
+
+    pub fn forget_commands(&self, conversation: Uuid) {
+        lock(&self.commands).retain(|(_, command)| command.conversation != conversation);
     }
 }
 
@@ -382,6 +484,9 @@ impl Drop for Connected {
             *count -= 1;
             if *count == 0 {
                 computers.remove(&self.device);
+                if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                    runtime.spawn(self.account.clone().computer_left(self.device));
+                }
             }
         }
     }

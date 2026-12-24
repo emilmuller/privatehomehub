@@ -580,10 +580,11 @@ impl Job for SendMail {
             [first, others @ ..] => format!("{} and {} more", first.called(), others.len()),
         };
         Ok(Some(Request {
-            key: format!("mail:{}", draft.id),
+            keys: vec![format!("mail:{}", draft.id)],
             question: format!("Send this mail to {whom}?"),
             details: whole(&draft, &from),
             can_always: false,
+            always: None,
         }))
     }
 

@@ -1,7 +1,7 @@
 use std::{fmt, str::FromStr};
 
 use data_encoding::BASE64URL_NOPAD;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{HubKey, Place};
 
@@ -50,13 +50,19 @@ impl FromStr for HubLink {
     type Err = LinkError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        // Chat apps and terminals like to wrap long links, so white space inside is ignored.
-        let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-        let payload = text.strip_prefix(PREFIX).ok_or(LinkError)?;
-        let json = BASE64URL_NOPAD.decode(payload.as_bytes()).map_err(|_| LinkError)?;
-        let link: Self = serde_json::from_slice(&json).map_err(|_| LinkError)?;
+        let link: Self = find_link(text, PREFIX).ok_or(LinkError)?;
         if link.addresses.is_empty() || link.secret.is_empty() { Err(LinkError) } else { Ok(link) }
     }
+}
+
+/// Finds what is in a link, in a whole message too, because that is what people copy.
+pub(crate) fn find_link<T: DeserializeOwned>(text: &str, prefix: &str) -> Option<T> {
+    let rest = &text[text.find(prefix)? + prefix.len()..];
+    let is_code = |c: &char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    let read = |code: String| serde_json::from_slice(&BASE64URL_NOPAD.decode(code.as_bytes()).ok()?).ok();
+    // Either it ends at the first space, or something has wrapped it, as chat apps and terminals like to do.
+    read(rest.chars().take_while(is_code).collect())
+        .or_else(|| read(rest.chars().filter(|c| !c.is_whitespace()).take_while(is_code).collect()))
 }
 
 #[cfg(test)]
@@ -73,7 +79,8 @@ mod tests {
         };
         let text = link.to_string();
         let wrapped = format!("  {}\n  {}  ", &text[..40], &text[40..]);
-        assert_eq!(wrapped.parse(), Ok(link));
+        assert_eq!(wrapped.parse().as_ref(), Ok(&link));
+        assert_eq!(format!("Come in! 1. Get the app 2. Paste this: {text} See you").parse(), Ok(link));
     }
 
     #[test]

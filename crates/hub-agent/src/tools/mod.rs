@@ -7,6 +7,7 @@
 mod ask;
 mod browser;
 mod calendar;
+mod commands;
 mod computer;
 mod data;
 mod delegate;
@@ -139,11 +140,14 @@ impl<E: std::fmt::Display> From<E> for Failure {
 
 /// Something a person has to allow first.
 pub struct Request {
-    /// Remembers the permission. Covers more than the single call, such as everything on one website.
-    pub key: String,
+    /// They remember the permission, and all of them are needed. Each covers more than the single call, such as
+    /// everything on one website.
+    pub keys: Vec<String>,
     pub question: String,
     pub details: String,
     pub can_always: bool,
+    /// What that would allow, when it is not obvious.
+    pub always: Option<String>,
 }
 
 trait Job: Send + Sync + 'static {
@@ -153,6 +157,8 @@ trait Job: Send + Sync + 'static {
     /// Whether doing it twice is different from doing it once. Such jobs run one after another, and are not started
     /// again if the hub was switched off in the middle.
     const CHANGES: bool = false;
+    /// The app on the person's computer does it, one after another when something changes there.
+    const IS_ON_THE_COMPUTER: bool = false;
 
     /// What the AI reads about it.
     fn about() -> String {
@@ -182,6 +188,7 @@ trait Job: Send + Sync + 'static {
 pub trait Tool: Send + Sync {
     fn name(&self) -> &'static str;
     fn changes(&self) -> bool;
+    fn is_on_the_computer(&self) -> bool;
     fn is_offered(&self, talk: &Talk) -> bool;
     fn definition(&self) -> ToolDefinition;
     /// Empty when the input makes no sense.
@@ -204,6 +211,10 @@ impl<J: Job> Tool for Hidden<J> {
 
     fn changes(&self) -> bool {
         J::CHANGES
+    }
+
+    fn is_on_the_computer(&self) -> bool {
+        J::IS_ON_THE_COMPUTER
     }
 
     fn is_offered(&self, talk: &Talk) -> bool {
@@ -289,6 +300,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<ask::AnswerFor>(),
         hidden::<suggest::Suggest>(),
         hidden::<delegate::Delegate>(),
+        hidden::<delegate::AskHome>(),
         hidden::<delegate::HandOver>(),
         hidden::<script::RunScript>(),
         hidden::<computer::ListFiles>(),
@@ -297,6 +309,9 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<computer::WriteFile>(),
         hidden::<computer::EditFile>(),
         hidden::<computer::RunCommand>(),
+        hidden::<computer::LookAtRunning>(),
+        hidden::<computer::StopRunning>(),
+        hidden::<computer::UsePage>(),
     ]
 });
 
@@ -318,6 +333,23 @@ const FOR_PEOPLE: &[&str] = &[
     <past::ReadConversation as Job>::NAME,
     <skill::SaveSkill as Job>::NAME,
     <skill::RemoveSkill as Job>::NAME,
+];
+
+/// What is useful besides the tools for the computer while it works in a folder. Everything else would only be in the
+/// way there, and [`delegate::AskHome`] reaches it.
+const IN_A_FOLDER: &[&str] = &[
+    <web::SearchWeb as Job>::NAME,
+    <web::WebFetch as Job>::NAME,
+    <memory::Remember as Job>::NAME,
+    <find::Search as Job>::NAME,
+    <past::ReadConversation as Job>::NAME,
+    <page::ReadPage as Job>::NAME,
+    <page::WritePage as Job>::NAME,
+    <skill::SaveSkill as Job>::NAME,
+    <ask::Notify as Job>::NAME,
+    <ask::AskPerson as Job>::NAME,
+    <delegate::Delegate as Job>::NAME,
+    <delegate::AskHome as Job>::NAME,
 ];
 
 /// What the AI may do for an idea of its own besides reading. Nobody has asked for it, so nothing can change before
@@ -363,6 +395,7 @@ pub fn offered(account: &Account, talk: &Talk) -> impl Iterator<Item = &'static 
 
 pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_tidying = talk.shown.kind == ConversationKind::Tidying;
+    let is_in_a_folder = talk.shown.computer.is_some();
     let is_idea = talk.shown.kind == ConversationKind::Idea;
     // In a chat, a question is simply something to say.
     let is_screen = tool.name().ends_with("_screen");
@@ -389,6 +422,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!is_mail || has_mail(account))
         && (!is_search || !account.hub.settings.searching_line().is_empty())
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
+        && (!is_in_a_folder || tool.is_on_the_computer() || IN_A_FOLDER.contains(&tool.name()))
         && (!matches!(account.works_for, WorksFor::Home) || is_tidying && !FOR_PEOPLE.contains(&tool.name()))
         && (!is_idea || !tool.changes() || FOR_IDEAS.contains(&tool.name()))
         && (!is_screen || screen::can_build(account, talk.shown.kind))
@@ -436,18 +470,22 @@ pub fn about_permission(key: &str) -> String {
         return format!("Use {host}, after reading something of yours");
     }
     let folder = key.strip_prefix("computer:").and_then(|rest| rest.split_once(':')).map(|(_, rest)| rest);
-    match folder.and_then(|rest| rest.rsplit_once(':')) {
-        Some((folder, "write")) => format!("Change files in {folder}"),
-        Some((folder, _)) => format!("Run commands in {folder}"),
-        None => key.into(),
+    let Some(rest) = folder else { return key.into() };
+    match rest.split_once(":run:") {
+        Some((folder, command)) => format!("Run `{}` in {folder}", first_words(command, 80)),
+        None => format!("Change files in {}", rest.trim_end_matches(":write")),
     }
 }
 
 /// The permission still needed for this call, if any.
 pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
     let Some(request) = tool.permission(work, input).await? else { return Ok(None) };
-    let allowed = work.account.books.is_allowed(work.talk.shown.id, &request.key).await?;
-    Ok((!allowed).then_some(request))
+    for key in &request.keys {
+        if !work.account.books.is_allowed(work.talk.shown.id, key).await? {
+            return Ok(Some(request));
+        }
+    }
+    Ok(request.keys.is_empty().then_some(request))
 }
 
 /// Runs a call that needs no permission or already has it. Private results leave their mark before anybody sees them.
@@ -464,10 +502,11 @@ fn sharing(work: &Work, question: &str, details: String) -> Option<Request> {
     // What a chat knows is no secret at home when everybody who lives there is in it.
     let is_known_anyway = work.account.chat().is_some_and(|chat| chat.is_whole_home());
     (work.is_private() && !is_known_anyway).then(|| Request {
-        key: WRITE_HOME.into(),
+        keys: vec![WRITE_HOME.into()],
         question: question.into(),
         details,
         can_always: true,
+        always: None,
     })
 }
 

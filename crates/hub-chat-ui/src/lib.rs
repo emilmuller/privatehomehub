@@ -5,11 +5,15 @@
 //! - `page` is that chat with everything around it, and `topics` what stands beside it.
 //! - `jobs` is what the AI does by itself, `news` what it says without being asked, and `mind` what it knows and may do.
 //! - `glance` is what Home says about it.
-//! - `hands` is how the AI works in folders on this computer.
+//! - `workshop` is where it makes things together with people, and `background` the commands that go on meanwhile.
+//! - `hands` is how the AI works in folders on this computer, `changes` shows what it did there, and `terminal` the
+//!   commands.
 //! - `setup` is where the owner chooses the models of the home, and who steps in when one does not answer.
 //! - [`bubble`] and [`days`] are what all chats look like, also those between people.
 
+mod background;
 pub mod bubble;
+mod changes;
 mod composer;
 pub mod days;
 mod exactly;
@@ -24,11 +28,14 @@ mod naming;
 mod news;
 pub mod offers;
 mod page;
+mod preview;
 mod setup;
 pub mod talk;
+mod terminal;
 mod timeline;
 mod topics;
 mod transcript;
+mod workshop;
 
 use gpui_kit::App;
 use hub_app::{Section, go_to_and};
@@ -54,6 +61,11 @@ pub const ASSISTANT: Section =
         })
         .things(page::thing)
         .finds(topics::find_everywhere);
+
+/// Where people make things with the AI, in folders on their computers.
+pub const WORKSHOP: Section =
+    Section::new("workshop", "Workshop", Icon::Named("tools"), |window, cx| workshop::Workshop::of(window, cx).into())
+        .size(1240., 820.);
 
 /// Asks the AI from anywhere in the app, and shows the answer.
 pub fn ask(words: String, cx: &mut App) {

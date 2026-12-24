@@ -31,6 +31,8 @@ pub struct Content {
     pub files: Vec<MailFile>,
     pub has_page: bool,
     pub unsubscribe: Option<Stop>,
+    /// Whether a service brought it. Each one on the way writes that into the mail, and whoever sent it cannot prevent it.
+    pub was_delivered: bool,
     /// What it most likely is, going by how it was sent.
     pub kind: Kind,
 }
@@ -248,6 +250,7 @@ impl Content {
             files: vec![],
             has_page: false,
             unsubscribe: None,
+            was_delivered: true,
             kind: Kind::Updates,
         }
     }
@@ -331,6 +334,7 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         files: files.collect(),
         has_page: page.is_some(),
         unsubscribe: unsubscribe(&mail),
+        was_delivered: ["Received", "Delivered-To", "Return-Path"].into_iter().any(has),
         from,
         subject,
         kind,
