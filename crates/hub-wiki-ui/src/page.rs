@@ -137,7 +137,8 @@ impl WikiPages {
     }
 
     fn new(here: Here, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.bind_keys([KeyBinding::new("secondary-f", FindInWiki, Some("Wiki"))]);
+        let find = if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-f" };
+        cx.bind_keys([KeyBinding::new(find, FindInWiki, Some("Wiki"))]);
         Loaded::follow(cx, &["wiki"], |this: &mut Self| &mut this.cards, |session| async move { session.wiki().await });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search the wiki"));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {

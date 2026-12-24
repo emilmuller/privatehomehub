@@ -1,7 +1,7 @@
 //! What there is to know about the chat with the assistant, on its right side: the topics in it, how to find one, and
 //! what the assistant does by itself.
 
-use std::{ops::Range, rc::Rc, time::Duration};
+use std::{ops::Range, time::Duration};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, HighlightStyle, MouseButton, MouseDownEvent, Pixels, Point,
     SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, Hit, HomeAssistant, Loaded, failure, go_to, go_to_and, online, own_window, show};
+use hub_app::{Account, Loaded, failure, go_to, go_to_and, online, own_window, show};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -415,45 +415,18 @@ impl Assistant {
     }
 }
 
-/// For the search for everything: conversations by name first, and then what was said in them.
-pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
-    let words: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
-    let show = |id: Uuid, entry: Option<Uuid>| -> Rc<dyn Fn(&mut Window, &mut App)> {
-        Rc::new(move |_, cx| {
-            if own_window(&window_of(id), cx).is_some() && entry.is_none() {
-                return show(thing_of(id, "".into()), cx);
-            }
-            let show = move |window: &mut Window, cx: &mut App| {
-                Assistant::of(window, cx).update(cx, |this, cx| match entry {
-                    Some(entry) => this.show_place(id, entry, cx),
-                    None => this.show(id, cx),
-                });
-            };
-            go_to_and(ASSISTANT.id, show, cx);
-        })
-    };
-    let listening = Assistant::listening(cx);
-    let hit =
-        |name: &str, note: SharedString, open| Hit { icon: Icon::Sparkle, color: None, title: title(name), note, open };
-    let mut hits: Vec<Hit> = Vec::new();
-    let mut known = Vec::new();
-    let topic = SharedString::from(format!("Chat about {}", HomeAssistant::called(cx)));
-    for conversation in listening.read(cx).named(&words).take(4) {
-        known.push(conversation.id);
-        hits.push(hit(&conversation.title, topic.clone(), show(conversation.id, None)));
+/// Shows a conversation, at the place where something was said if there is one.
+pub fn open(id: Uuid, entry: Option<Uuid>, cx: &mut App) {
+    if own_window(&window_of(id), cx).is_some() && entry.is_none() {
+        return show(thing_of(id, "".into()), cx);
     }
-    let session = Account::session(cx);
-    let asked = words.join(" ");
-    let answer = online(cx, async move { said(&session, asked).await });
-    cx.spawn(async move |_| {
-        for found in answer.await.unwrap_or_default() {
-            if !known.contains(&found.id) && hits.len() < 6 {
-                let note = excerpt(&found.text, &words).0.into();
-                hits.push(hit(&found.title, note, show(found.id, found.part_id)));
-            }
-        }
-        hits
-    })
+    let show = move |window: &mut Window, cx: &mut App| {
+        Assistant::of(window, cx).update(cx, |this, cx| match entry {
+            Some(entry) => this.show_place(id, entry, cx),
+            None => this.show(id, cx),
+        });
+    };
+    go_to_and(ASSISTANT.id, show, cx);
 }
 
 /// Conversations in which this was said, or something that means the same.

@@ -4,7 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    Account, Loaded, failure, online,
+    Account, Loaded, every_minute, failure, online,
     words::{ago, capital, many},
 };
 use hub_client::protocol::wiki::{NewWikiMemo, WikiCard, WikiEdit, WikiOf, WikiQuestion};
@@ -45,6 +45,7 @@ impl EventEmitter<Leads> for Overview {}
 impl Overview {
     pub fn new(cx: &mut Context<Self>) -> Self {
         const WIKI: &[&str] = &["wiki"];
+        every_minute(cx);
         Loaded::follow(cx, WIKI, |this: &mut Self| &mut this.cards, |session| async move { session.wiki().await });
         Loaded::follow(
             cx,

@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::Duration,
 };
 
 use gpui_kit::prelude::*;
@@ -119,6 +120,20 @@ pub fn on_any_change<V: 'static>(cx: &mut Context<V>, then: impl FnMut(&mut V, &
             turns.take(cx);
         }
     });
+}
+
+/// Draws the view again every minute, for as long as it is there. How long ago something was has to grow by itself, and
+/// things are over at some time without anybody changing them.
+pub fn every_minute<V: 'static>(cx: &mut Context<V>) {
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(60)).await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
 }
 
 /// Does the same thing again and again, but never twice at the same time.

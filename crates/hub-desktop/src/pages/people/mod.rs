@@ -11,7 +11,7 @@ use std::rc::Rc;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, ClickEvent, Context, ElementId, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Hit, HomePeople, Loaded, Section, failure, online, show, words::capital};
+use hub_app::{Account, HomePeople, Loaded, Section, failure, online, show, words::capital};
 use hub_calendar_ui::{Birthday, Everybody, birthdays, next_for_everybody, read_birthday};
 use hub_client::{
     Error, Session,
@@ -31,20 +31,6 @@ pub const PEOPLE: Section =
         .opens(|thing, _| {
             let person = thing.is("home", "person")?;
             Some(Rc::new(move |_, cx| show(person::thing(person, cx), cx)))
-        })
-        .finds(|words, cx| {
-            let known = HomePeople::all(cx).iter().filter(|person| person.name.to_lowercase().contains(words));
-            let hit = |person: &Person| {
-                let id = person.id;
-                Hit {
-                    icon: Icon::Person,
-                    color: None,
-                    title: person.name.clone().into(),
-                    note: "".into(),
-                    open: Rc::new(move |_, cx| show(person::thing(id, cx), cx)),
-                }
-            };
-            gpui_kit::Task::ready(known.map(hit).collect())
         });
 
 /// What the hub says when this has to be fetched again.

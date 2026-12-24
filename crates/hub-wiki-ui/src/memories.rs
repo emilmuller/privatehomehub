@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    Account, Loaded, failure, on_change, online, show, thing,
+    Account, Loaded, every_minute, failure, on_change, online, show, thing,
     words::{ago, capital},
 };
 use hub_client::protocol::wiki::{NewWikiMemo, WikiMemo, WikiOf};
@@ -45,6 +45,7 @@ impl Memories {
             }
         });
         on_change(cx, &["wiki"], |this, cx| this.load(0, cx));
+        every_minute(cx);
         let mut this = Self {
             of: WikiOf::Home,
             memos: Loaded::Loading,

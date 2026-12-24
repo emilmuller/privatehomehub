@@ -308,7 +308,8 @@ impl Render for Editor {
         let style = cx.style();
         let c = &style.colors;
         let is_new = self.before.id.is_none();
-        let can_save = !self.name.read(cx).value().trim().is_empty() && (is_new || self.is_changed(cx));
+        let is_there = !self.name.read(cx).value().trim().is_empty() && !self.text.read(cx).value().trim().is_empty();
+        let can_save = is_there && (is_new || self.is_changed(cx));
         let cancel = Button::new("cancel-page", "Cancel")
             .kind(Kind::Subtle)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Cancel)));

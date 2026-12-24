@@ -11,7 +11,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, Point, ScrollHandle,
     SharedString, Task, Window, actions, canvas, div, px,
 };
-use hub_app::{Account, Hit, can_undo, failure, go_to_and, gone, keep_in, on_any_change, on_change, online};
+use hub_app::{Account, can_undo, failure, go_to_and, gone, keep_in, on_any_change, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
 use hub_files_ui::Shelf;
 use hub_ui::{
@@ -33,7 +33,6 @@ use crate::{
     layout,
     motion::slide_in,
     next,
-    open::open_event_on,
     pull::Pull,
     quick::{Quick, QuickEvent},
     tasks::{self, done},
@@ -180,27 +179,6 @@ fn show_wanted(day: Date, wanted: Wanted, cx: &mut App) {
         });
     };
     go_to_and(CALENDAR.id, show, cx);
-}
-
-/// For the search for everything.
-pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
-    let (session, words) = (Account::session(cx), words.to_owned());
-    let answer = online(cx, async move { session.search_events(&words).await });
-    cx.spawn(async move |_| {
-        let today = ZonedDateTime::now().date();
-        let hits = answer.await.unwrap_or_default().into_iter().take(6).map(|event| {
-            let (id, day) = (event.id, event.details.when.start().date());
-            let when = words::when(&event.details.when, today);
-            Hit {
-                icon: Icon::Calendar,
-                color: None,
-                title: event.details.title.into(),
-                note: event.repeats.unwrap_or(when).into(),
-                open: Rc::new(move |window, cx| open_event_on(id, day, window, cx)),
-            }
-        });
-        hits.collect()
-    })
 }
 
 impl CalendarPage {

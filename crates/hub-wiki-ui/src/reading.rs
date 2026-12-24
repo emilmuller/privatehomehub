@@ -7,10 +7,10 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, Pixels, SharedString, StyleRefinement,
-    Subscription, WeakEntity, Window, div, px,
+    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, Pixels, ScrollHandle,
+    SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px,
 };
-use hub_app::{Account, Loaded, can_undo, failure, gone, on_change, online, words::ago};
+use hub_app::{Account, Loaded, can_undo, every_minute, failure, gone, on_change, online, words::ago};
 use hub_client::{
     Error, Session,
     protocol::wiki::{
@@ -19,14 +19,14 @@ use hub_client::{
 };
 use hub_elements_ui::{look, ready, with_figures};
 use hub_ui::{
-    ActiveStyle, Beside, Button, Icon, Kind, Notice, Picked, StyledText, Tone, Toolbar, menu,
+    ActiveStyle, Beside, Button, Icon, InView, Kind, Notice, Picked, StyledText, Tone, Toolbar, menu,
     motion::{Fades, Rise},
     progress_ring, screen, smooth,
 };
 use uuid::Uuid;
 
 use crate::{
-    blocks::{Block, Change, Piece, Target, pieces, rewritten, target},
+    blocks::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
     change::{unchanged, undo},
     source::{self, Preview, changed_since},
     words::{edited, icon_of, path, whose},
@@ -61,6 +61,7 @@ pub struct Reading {
     trouble: Option<SharedString>,
     /// Somebody else changed the same lines, so both are there now.
     is_both: bool,
+    scroll: ScrollHandle,
 }
 
 /// A page, ready to be drawn.
@@ -75,9 +76,12 @@ struct Laid {
 /// A line that somebody is writing.
 struct LineEdit {
     what: Edited,
+    /// What the line begins with, such as the sign of a list. Nobody has to know about it to write something.
+    mark: String,
     text: Entity<TextareaState>,
     /// The sources that it keeps.
     notes: Vec<u32>,
+    in_view: InView,
     _typing: Subscription,
 }
 
@@ -116,6 +120,7 @@ impl Laid {
 impl Reading {
     pub fn new(of: WikiOf, id: Uuid, cx: &mut Context<Self>) -> Self {
         on_change(cx, &["wiki", "files", "mail", "entities"], |this, cx| this.load(cx));
+        every_minute(cx);
         let mut this = Self {
             of,
             id,
@@ -126,6 +131,7 @@ impl Reading {
             is_busy: false,
             trouble: None,
             is_both: false,
+            scroll: ScrollHandle::new(),
         };
         this.load(cx);
         this
@@ -320,7 +326,14 @@ impl Reading {
             Edited::Line(number) => self.laid.ready().and_then(|laid| laid.line(number)),
             Edited::After(_) => None,
         };
-        let words = line.map(|line| line.text.clone()).unwrap_or_default();
+        let (mark, words) = match (what, line, self.laid.ready()) {
+            (Edited::After(after), _, Some(laid)) => (next_mark(&laid.page, after), String::new()),
+            (_, Some(line), _) => {
+                let (mark, words) = mark(&line.text);
+                (mark.to_owned(), words.to_owned())
+            }
+            _ => Default::default(),
+        };
         let notes = line.map(|line| line.sources.iter().map(|cite| cite.source).collect()).unwrap_or_default();
         let text = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -334,7 +347,7 @@ impl Reading {
             InputEvent::PressEnter { shift: false, .. } => this.write_done(cx),
             _ => cx.notify(),
         });
-        self.line = Some(LineEdit { what, text, notes, _typing: typing });
+        self.line = Some(LineEdit { what, mark, text, notes, in_view: InView::default(), _typing: typing });
         cx.notify();
     }
 
@@ -342,7 +355,11 @@ impl Reading {
         let Some(edit) = &self.line else { return };
         // What is one line on the page stays one.
         let text = edit.text.read(cx).value().split_whitespace().collect::<Vec<_>>().join(" ");
-        let with = (!text.is_empty()).then(|| with_notes(&text, edit.notes.iter().copied()));
+        let with = (!text.is_empty()).then(|| {
+            // Somebody who writes a sign knows what it does.
+            let mark = if mark(&text).0.is_empty() { edit.mark.as_str() } else { "" };
+            with_notes(&format!("{mark}{text}"), edit.notes.iter().copied())
+        });
         let change = match (edit.what, with) {
             (Edited::Line(line), with) => Change::Replace { line, with },
             (Edited::After(after), Some(text)) => Change::Add { after, text },
@@ -514,7 +531,8 @@ impl Reading {
             .border_1()
             .border_color(c.flyout_border)
             .shadow_sm()
-            .occlude()
+            // Not `occlude`, because then the pointer would leave the line, and these would go away under it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .invisible()
             .group_hover(name.clone(), |this| this.visible())
             .child(edit)
@@ -567,6 +585,7 @@ impl Reading {
             .aria_label("Text");
         let is_line = matches!(edit.what, Edited::Line(_));
         div()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -576,6 +595,7 @@ impl Reading {
             .bg(c.field_focused)
             .border_1()
             .border_color(c.accent)
+            .child(edit.in_view.mark(&self.scroll))
             .child(field)
             .child(
                 div()
@@ -631,7 +651,7 @@ impl Reading {
                             .flex_1()
                             .min_w(px(220.))
                             .child(self.text(laid, side, cx))
-                            .child(div().text_caption(&style).child(edited(line.by.as_deref(), line.at))),
+                            .child(div().text_caption(&style).child(known_from(laid, line))),
                     )
                     .when(self.is_current(), |this| this.child(keep));
                 Some(row.into_any_element())
@@ -789,7 +809,7 @@ impl Reading {
                     .gap_y(px(4.))
                     .pt(px(4.))
                     .child(quiet(icon_of(card.of), whose(card.of).into()))
-                    .child(quiet(by, changed.into()))
+                    .when(self.is_current(), |this| this.child(quiet(by, changed.into())))
                     .when(card.always, |this| {
                         this.child(quiet(Icon::Named("pin"), "Used in every conversation".into()))
                     }),
@@ -904,6 +924,7 @@ impl Reading {
             .id("page")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .px(px(32.))
             .pt(px(26.))
             .pb(px(60.))
@@ -981,6 +1002,14 @@ impl Reading {
             )
             .child(div().id("versions").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pb(px(12.)).children(edits))
             .into_any_element()
+    }
+}
+
+/// What a line rests on, in short. That is what tells somebody which of two is right.
+fn known_from(laid: &Laid, line: &WikiLine) -> SharedString {
+    match line.sources.first().and_then(|cite| laid.source(cite.source)) {
+        Some(source) => format!("{} · {}", source::title(source), source::details(source)).into(),
+        None => edited(line.by.as_deref(), line.at).into(),
     }
 }
 

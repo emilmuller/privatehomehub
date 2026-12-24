@@ -61,7 +61,6 @@ pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calenda
 })
 .glance(|_, cx| cx.new(next::Next::new).into())
 .starts(reminders::start)
-.finds(page::find_everywhere)
 .opens(|thing, _| {
     let (event, at) = (thing.is("home", "event")?, thing.at);
     let day = at.map_or_else(ZonedDateTime::now, |at| at.to_zoned_datetime(TimeZone::system())).date();

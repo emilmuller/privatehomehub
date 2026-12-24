@@ -248,13 +248,14 @@ impl RenderOnce for Toolbar {
                                 true => this.flex_col(),
                                 false => this.items_baseline().gap(px(8.)),
                             })
-                            .child(
+                            // Without a title the quieter words are in the middle, not on its line.
+                            .children(Some(self.title).filter(|title| !title.is_empty()).map(|title| {
                                 div()
                                     .text_subtitle(&style)
                                     .truncate()
                                     .when(!active, |this| this.text_color(c.text_secondary))
-                                    .child(self.title),
-                            )
+                                    .child(title)
+                            }))
                             .children(self.detail.map(|detail| {
                                 div()
                                     .min_w_0()

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, ops::Range, rc::Rc};
 
 use gpui_kit::{AnyView, App, BorrowAppContext, Global, Hsla, SharedString, Task, Window};
 use hub_client::protocol::Role;
@@ -27,8 +27,33 @@ pub struct Hit {
     pub color: Option<Hsla>,
     pub title: SharedString,
     pub note: SharedString,
+    /// The words around what was found, and where the words are that somebody typed.
+    pub text: SharedString,
+    pub marks: Vec<Range<usize>>,
+    /// The photo to show in place of the icon.
+    pub picture: Option<Uuid>,
     /// Shows it, from the window that is in front.
     pub open: Go,
+}
+
+impl Hit {
+    pub fn new(
+        icon: Icon,
+        title: impl Into<SharedString>,
+        note: impl Into<SharedString>,
+        open: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            icon,
+            color: None,
+            title: title.into(),
+            note: note.into(),
+            text: "".into(),
+            marks: Vec::new(),
+            picture: None,
+            open: Rc::new(open),
+        }
+    }
 }
 
 /// A place to go in the app, such as the calendar. Every feature brings its own and Home lists them.
@@ -174,7 +199,7 @@ impl Section {
         if self.tabbed { thing.tabbed() } else { thing }
     }
 
-    /// What the search for everything finds in it.
+    /// What the search for everything finds in it, if the hub does not know about it. The hub finds all the rest itself.
     pub const fn finds(mut self, find: Find) -> Self {
         self.find = Some(find);
         self

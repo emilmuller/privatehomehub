@@ -65,14 +65,9 @@ pub const ASSISTANT: Section =
         })
         .things(page::thing)
         .opens(|thing, _| {
-            let topic = thing.is("conversations", "conversation")?;
-            Some(Rc::new(move |_, cx| {
-                if let Some(topic) = page::thing(&topic.to_string(), cx) {
-                    hub_app::show(topic, cx);
-                }
-            }))
-        })
-        .finds(topics::find_everywhere);
+            let (topic, entry) = (thing.is("conversations", "conversation")?, thing.part);
+            Some(Rc::new(move |_, cx| topics::open(topic, entry, cx)))
+        });
 
 /// Where people make things with the AI, in folders on their computers.
 pub const WORKSHOP: Section =

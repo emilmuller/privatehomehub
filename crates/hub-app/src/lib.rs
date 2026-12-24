@@ -54,7 +54,7 @@ pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, longest_pause, stay_on};
 pub use kept::{keep, keep_in, let_go};
 pub use loaded::Loaded;
-pub use news::{HubIs, on_any_change, on_change};
+pub use news::{HubIs, every_minute, on_any_change, on_change};
 pub use nudge::{About, Nudge, nudge, nudge_all, nudges, take_back, tell_about, tells_about};
 pub use online::{Online, follow, online, runtime};
 pub use place_search::{PlacePicked, PlaceSearch};

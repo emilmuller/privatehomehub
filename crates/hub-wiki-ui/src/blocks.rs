@@ -58,7 +58,7 @@ pub fn pieces(page: &WikiPage) -> (Vec<Piece>, Vec<Target>) {
         }
         if let Some(conflict) = conflicts.iter().find(|conflict| conflict.contains(&line.number)) {
             let sides = page.lines.iter().filter(|line| conflict.contains(&line.number));
-            pieces.push(Piece::Conflict(sides.map(|line| block(&[line], page, &mut targets)).collect()));
+            pieces.push(Piece::Conflict(sides.map(|line| side(line, page, &mut targets)).collect()));
             told.extend(conflict);
             continue;
         }
@@ -113,6 +113,37 @@ fn is_item(text: &str) -> bool {
     is_numbered || ["- ", "* ", "+ "].iter().any(|mark| text.starts_with(mark))
 }
 
+/// What makes a line an item of a list, something to tick, a heading or a quote, and its words without that.
+pub fn mark(text: &str) -> (&str, &str) {
+    let inside = text.trim_start();
+    let rest = match heading(inside) {
+        Some(level) => &inside[level..],
+        None if is_item(inside) => {
+            let words = inside.split_once(' ').map_or("", |(_, words)| words).trim_start();
+            let is_box = words.get(..4).is_some_and(|start| ["[ ] ", "[x] ", "[X] "].contains(&start));
+            if is_box { &words[4..] } else { words }
+        }
+        None => inside.strip_prefix("> ").unwrap_or(text),
+    };
+    text.split_at(text.len() - rest.trim_start().len())
+}
+
+/// How a new line behind this one begins, so that it goes on with the list that is there.
+pub fn next_mark(page: &WikiPage, after: Option<u32>) -> String {
+    let mut lines = page.lines.iter().skip_while(|line| after.is_some_and(|after| line.number != after));
+    let before = after.and_then(|_| lines.next());
+    // Right below a heading it is the line after it that tells.
+    let like = match before {
+        Some(before) if heading(&before.text).is_some() => match lines.next() {
+            Some(next) if is_item(next.text.trim_start()) => mark(&next.text).0,
+            _ => "- ",
+        },
+        Some(before) if is_item(before.text.trim_start()) => mark(&before.text).0,
+        _ => "",
+    };
+    like.replace("[x]", "[ ]").replace("[X]", "[ ]")
+}
+
 fn heading(text: &str) -> Option<usize> {
     let level = text.bytes().take_while(|letter| *letter == b'#').count();
     ((1..=6).contains(&level) && text[level..].starts_with(' ')).then_some(level)
@@ -149,6 +180,18 @@ fn block(lines: &[&WikiLine], page: &WikiPage, targets: &mut Vec<Target>) -> Blo
     }
 }
 
+/// One of the lines that contradict each other. It stands on its own, so it is no item of a list.
+fn side(line: &WikiLine, page: &WikiPage, targets: &mut Vec<Target>) -> Block {
+    let mut side = block(&[line], page, targets);
+    if let Some(text) = ["- ", "* ", "+ "].iter().find_map(|mark| side.markdown.strip_prefix(mark))
+        && !text.starts_with("[ ]")
+        && !text.starts_with("[x]")
+    {
+        side.markdown = text.to_owned();
+    }
+    side
+}
+
 /// The numbers of the sources, small and raised.
 fn notes(line: &WikiLine, targets: &mut Vec<Target>) -> String {
     let marks = line.sources.iter().map(|cite| {
@@ -156,7 +199,8 @@ fn notes(line: &WikiLine, targets: &mut Vec<Target>) -> String {
         format!("[{}]({SCHEME}{})", cite.source, targets.len() - 1)
     });
     let marks: Vec<String> = marks.collect();
-    if marks.is_empty() { marks.concat() } else { format!("<sup> {}</sup>", marks.join(" ")) }
+    // They stay on the line of the last word.
+    if marks.is_empty() { marks.concat() } else { format!("<sup>\u{a0}{}</sup>", marks.join("\u{a0}")) }
 }
 
 /// `[[name]]` and `[[name|other words]]` as links.
@@ -209,7 +253,8 @@ pub fn rewritten(page: &WikiPage, change: &Change) -> String {
         if let Change::Add { after: Some(after), text } = change
             && *after == line.number
         {
-            put(text, false);
+            // Without a gap, words would go on with the list or the table above.
+            put(text, mark(text).0.is_empty());
         }
     }
     text
@@ -302,11 +347,11 @@ mod tests {
             texts(&pieces),
             [
                 "## School\n",
-                "Starts at 8 with [the club](wiki:2) and [Maths](wiki:3)<sup> [1](wiki:0) [2](wiki:1)</sup>\n",
-                "- one\n  - under it<sup> [1](wiki:4)</sup>\n",
+                "Starts at 8 with [the club](wiki:2) and [Maths](wiki:3)<sup>\u{a0}[1](wiki:0)\u{a0}[2](wiki:1)</sup>\n",
+                "- one\n  - under it<sup>\u{a0}[1](wiki:4)</sup>\n",
                 "- two\n",
-                "| day | what |\n|---|---|\n| Monday | gym<sup> [3](wiki:5)</sup> |\n",
-                "```\n[[not a link]]\n```\n\n<sup> [2](wiki:6)</sup>\n",
+                "| day | what |\n|---|---|\n| Monday | gym<sup>\u{a0}[3](wiki:5)</sup> |\n",
+                "```\n[[not a link]]\n```\n\n<sup>\u{a0}[2](wiki:6)</sup>\n",
             ]
         );
         assert_eq!(target("wiki:2", &targets), Some(&Target::Page(WikiOf::Mine, Uuid::max())));
@@ -346,8 +391,30 @@ mod tests {
         assert_eq!(changed(Change::Replace { line: 2, with: None }), "One [^1]\nThree\n");
         assert_eq!(
             changed(Change::Add { after: Some(1), text: "More".into() }),
-            "One [^1]\nMore\n\nTwo [^2][^1]\nThree\n"
+            "One [^1]\n\nMore\n\nTwo [^2][^1]\nThree\n"
+        );
+        assert_eq!(
+            changed(Change::Add { after: Some(3), text: "- More".into() }),
+            "One [^1]\n\nTwo [^2][^1]\nThree\n- More\n"
         );
         assert!(changed(Change::Add { after: None, text: "First".into() }).starts_with("First\nOne [^1]\n"));
+    }
+
+    #[test]
+    fn a_line_goes_on_with_the_list() {
+        assert_eq!(mark("Ås is nice - or not"), ("", "Ås is nice - or not"));
+        assert_eq!(mark("  - [X]  Bring Å"), ("  - [X]  ", "Bring Å"));
+        assert_eq!(mark("- [link](x)"), ("- ", "[link](x)"));
+        assert_eq!(mark("12. Twelve"), ("12. ", "Twelve"));
+        assert_eq!(mark("## Over it"), ("## ", "Over it"));
+        assert_eq!(mark("> Said"), ("> ", "Said"));
+        assert_eq!(mark("-"), ("", "-"));
+        let page =
+            page(&[("# Packing", &[], None), ("* [x] Skis", &[], None), ("## Food", &[], None), ("Enough", &[], None)]);
+        let next = |after| next_mark(&page, after);
+        assert_eq!(
+            [next(Some(1)), next(Some(2)), next(Some(3)), next(Some(4)), next(None)],
+            ["* [ ] ", "* [ ] ", "- ", "", ""]
+        );
     }
 }

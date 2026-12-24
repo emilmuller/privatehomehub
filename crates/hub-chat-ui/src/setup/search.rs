@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Pixels, SharedString, Subscription, Window, div, px};
 use hub_app::{Account, Loaded, Section, failure, online, words::count};
 use hub_client::protocol::search::{EmbeddingModel, ModelServer, SearchModels, SearchStage, SearchStatus};
 use hub_ui::{
@@ -316,6 +316,7 @@ impl Search {
         is_connecting: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
+        const GAP: Pixels = px(14.);
         let style = cx.style();
         let form = self.connecting.as_ref().filter(|_| is_connecting).map(|connecting| self.form(connecting, cx));
         let words = div()
@@ -330,10 +331,11 @@ impl Search {
             div()
                 .flex()
                 .flex_col()
+                .gap(GAP)
                 .child(div().flex().flex_wrap().items_center().gap(px(16.)).child(words).child(choice))
-                .child(smooth(SharedString::from(format!("{title} server"))).in_gap(px(14.)).children(server))
-                .child(smooth(SharedString::from(format!("{title} form"))).in_gap(px(16.)).children(form))
-                .children(below.into_iter().flatten().map(|below| div().pt(px(14.)).child(below))),
+                .child(smooth(SharedString::from(format!("{title} server"))).in_gap(GAP).children(server))
+                .child(smooth(SharedString::from(format!("{title} form"))).in_gap(GAP).children(form))
+                .children(below.into_iter().flatten()),
         )
     }
 
