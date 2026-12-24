@@ -202,10 +202,10 @@ impl Filming {
             Source::Camera(id) => Self::Camera(Box::new(Camera::open(gpu, id.as_deref(), CAMERA)?)),
             Source::Screen(id) => Self::Screen(Screen::open(gpu, id)?),
             Source::Pretend => {
-                // Two seconds that go around, made before they are needed.
+                // They go around, and are made before they are needed.
                 let make = |n| gpu.take(&pretend::picture(1280, 720, n));
                 Self::Pretend {
-                    pictures: (0..120).map(make).collect::<Result<_, _>>()?,
+                    pictures: (0..pretend::ROUND).map(make).collect::<Result<_, _>>()?,
                     shown: 0,
                     started: Instant::now(),
                 }
@@ -386,6 +386,11 @@ impl Making {
             }
         };
         let Compressed { at, back, mut data } = compressed;
+        if back == 0 {
+            // Each of them is a little less sharp than its neighbors, so there should be hardly any.
+            let why = if whole { "somebody needs it" } else { "it wanted to" };
+            tracing::debug!("{:?} in {}p{} begins anew, because {why}", self.kind, shape.height, shape.pace);
+        }
         data.push(code(coding));
         out(Picture { at, back, data });
         Ok(())

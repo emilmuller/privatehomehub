@@ -2,14 +2,19 @@
 
 use crate::Image;
 
+/// After so many pictures, everything is where it was in the beginning. So they can go around without a jump, which would
+/// look like a mistake of whatever is being tried.
+pub const ROUND: u32 = 120;
+
 /// A picture with soft colors, fine patterns and things that move, `n` pictures after the beginning.
 pub fn picture(width: u32, height: u32, n: u32) -> Image {
     let mut data = Vec::with_capacity((width * height * 4) as usize);
     let time = n as f32 / 60.0;
     let unit = height as f32 / 9.0;
     let mark = mark(height);
-    // A head that sways, and a ball that crosses the picture every two seconds.
-    let head = (width as f32 / 2.0 + (time * 1.7).sin() * unit, height as f32 * 0.45 + (time * 2.3).cos() * unit * 0.2);
+    // A head that sways, and a ball that crosses the picture, both once in two seconds.
+    let sway = time * std::f32::consts::PI;
+    let head = (width as f32 / 2.0 + sway.sin() * unit * 0.6, height as f32 * 0.45 + sway.cos() * unit * 0.2);
     let ball = ((time * 0.5).fract() * width as f32, height as f32 * 0.8);
     let is_near = |(x, y): (f32, f32), at: (f32, f32), size: f32| (x - at.0).powi(2) + (y - at.1).powi(2) < size * size;
     for y in 0..height {
@@ -74,5 +79,14 @@ mod tests {
             assert_eq!(number(&picture(320, 180, n)), n);
         }
         assert!(likeness(&picture(320, 180, 1), &picture(320, 180, 1)) > 100.0);
+    }
+
+    #[test]
+    fn pictures_go_around_without_a_jump() {
+        let below_the_number = |n| {
+            let Image { width, height, data } = picture(320, 180, n);
+            Image { width, height, data: data[(width * mark(height) * 4) as usize..].into() }
+        };
+        assert!(likeness(&below_the_number(0), &below_the_number(ROUND)) > 60.0);
     }
 }
