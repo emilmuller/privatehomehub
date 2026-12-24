@@ -80,6 +80,8 @@ pub enum ThingKind {
     Day,
     /// A letter that was handed in.
     Paper,
+    /// A conversation by mail.
+    Mail,
     /// A file or a photo.
     File,
     /// A screen that the assistant made, such as the chores.

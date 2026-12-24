@@ -75,3 +75,14 @@ fn find(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         hits.collect()
     })
 }
+
+/// Shows a letter, from anywhere in the app.
+pub fn show(paper: uuid::Uuid, cx: &mut App) {
+    go_to_and(
+        PAPERWORK.id,
+        move |window, cx| {
+            page::Paperwork::of(window, cx).update(cx, |page, cx| page.select(paper, cx));
+        },
+        cx,
+    );
+}

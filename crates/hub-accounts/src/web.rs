@@ -27,7 +27,7 @@ use url::{Url, form_urlencoded};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{Account, Accounts, Error, Login, Result, services};
+use crate::{Account, Accounts, Error, Login, Part, Result, services};
 
 /// How a service lets people sign in on a page of its own.
 pub struct Web {
@@ -38,8 +38,10 @@ pub struct Web {
     pub this_device: &'static str,
     /// Lets the hub know who signed in.
     pub who: &'static str,
-    /// Lets the hub see and change calendars.
-    pub calendars: &'static str,
+    /// Lets the hub see and change calendars, if there is a way.
+    pub calendars: Option<Scopes>,
+    /// Lets the hub read and send mail.
+    pub mail: Scopes,
     /// Where the calendars of `{email}` are.
     pub place: &'static str,
     /// What to expect on the page.
@@ -48,6 +50,22 @@ pub struct Web {
     pub about: &'static str,
     pub steps: &'static [&'static str],
     pub link: &'static str,
+}
+
+#[derive(Clone, Copy)]
+pub struct Scopes {
+    pub wanted: &'static str,
+    /// The one without which the rest is of no use.
+    pub needed: &'static str,
+}
+
+impl Web {
+    pub fn scopes(&self, part: Part) -> Option<Scopes> {
+        match part {
+            Part::Calendars => self.calendars,
+            Part::Mail => Some(self.mail),
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -63,6 +81,7 @@ pub(crate) struct Tokens {
 pub(crate) struct Visit {
     user: Uuid,
     service: String,
+    part: Part,
     state: String,
     verifier: Zeroizing<String>,
     redirect: String,
@@ -139,14 +158,16 @@ impl Accounts {
 
     /// Where to find the calendars of somebody who signed in on a page.
     pub fn place_for_calendars(&self, account: &Account) -> Option<String> {
-        let place = services::web(&account.service)?.place;
+        let web = services::web(&account.service)?;
+        web.calendars?;
         let email: String = form_urlencoded::byte_serialize(account.username.as_bytes()).collect();
-        Some(self.really(&place.replace("{email}", &email)))
+        Some(self.really(&web.place.replace("{email}", &email)))
     }
 
     /// Prepares the page on which somebody signs in.
-    pub fn begin(&self, user: Uuid, wanted: &BeginSignIn) -> Result<SignInPage> {
+    pub fn begin(&self, user: Uuid, part: Part, wanted: &BeginSignIn) -> Result<SignInPage> {
         let web = services::web(&wanted.service).ok_or(Error::NotFound)?;
+        let scopes = web.scopes(part).ok_or(Error::NotFound)?;
         let registration = self.registration(&wanted.service)?;
         let (state, verifier) = (random(), Zeroizing::new(random()));
         let redirect = format!("http://{}:{}", web.this_device, wanted.port);
@@ -157,7 +178,7 @@ impl Accounts {
             .append_pair("client_id", &registration.id)
             .append_pair("redirect_uri", &redirect)
             .append_pair("response_type", "code")
-            .append_pair("scope", &format!("{} {}", web.who, web.calendars))
+            .append_pair("scope", &format!("{} {}", web.who, scopes.wanted))
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256")
             .append_pair("state", &state)
@@ -165,7 +186,7 @@ impl Accounts {
             .append_pair("prompt", "select_account")
             .extend_pairs(wanted.username.iter().map(|name| ("login_hint", name)));
         let (id, service) = (Uuid::now_v7(), wanted.service.clone());
-        let visit = Visit { user, service, state: state.clone(), verifier, redirect, since: Instant::now() };
+        let visit = Visit { user, service, part, state: state.clone(), verifier, redirect, since: Instant::now() };
         let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         waiting.retain(|_, visit| visit.since.elapsed() < PATIENCE);
         waiting.insert(id, visit);
@@ -197,9 +218,15 @@ impl Accounts {
         let granted = self.ask(&visit.service, &form).await?;
         let web = services::web(&visit.service).ok_or(Error::NotFound)?;
         // People can untick what a program wants.
-        let scopes = granted.scope.as_deref().unwrap_or(web.calendars);
-        if !scopes.split(' ').any(|scope| scope.eq_ignore_ascii_case(web.calendars)) {
-            let words = "The hub may not see your calendars. Sign in again, and leave the tick next to the calendar";
+        let needed = web.scopes(visit.part).ok_or(Error::NotFound)?.needed;
+        let scopes = granted.scope.as_deref().unwrap_or(needed);
+        if !scopes.split(' ').any(|scope| scope.eq_ignore_ascii_case(needed)) {
+            let words = match visit.part {
+                Part::Calendars => {
+                    "The hub may not see your calendars. Sign in again, and leave the tick next to the calendar"
+                }
+                Part::Mail => "The hub may not see your mail. Sign in again, and leave the tick next to the mail",
+            };
             return Err(Error::SignIn(words.into()));
         }
         let (Some(refresh), Some(username)) = (granted.refresh_token, granted.id_token.as_deref().and_then(email_in))

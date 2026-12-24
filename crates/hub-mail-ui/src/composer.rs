@@ -1,0 +1,748 @@
+//! Where people write a mail. What they write is on the hub a moment later, so they can go on with it anywhere.
+
+use std::{path::PathBuf, time::Duration};
+
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths, Focusable, Role,
+    SharedString, Subscription, Task, Window, div, px,
+};
+use hub_app::{Account, DraggedFiles, HomeAssistant, ask_files, failure, gone, online, words::size};
+use hub_chat_ui::look;
+use hub_client::{
+    Error, Session,
+    protocol::mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, Mailbox, Wish},
+};
+use hub_ui::{
+    ActiveStyle, Button, Choice, FileIcon, Icon, Kind, Light, Notice, StyledText, Sure, Tone, progress_ring, smooth,
+};
+use uuid::Uuid;
+
+use crate::{
+    post::Post,
+    receivers::{Changed, Receivers},
+};
+
+/// How long somebody has to stop writing until it goes to the hub.
+const PAUSE: Duration = Duration::from_millis(500);
+/// What people most often want to say, for a start with a click.
+const QUICK: [(&str, &str); 3] = [
+    ("Say yes", "Yes, gladly. Keep it short."),
+    ("Say no", "No, sorry. Friendly and short."),
+    ("Ask for time", "I will come back to this in a few days."),
+];
+
+pub struct Composer {
+    pub draft: Draft,
+    post: Entity<Post>,
+    to: Entity<Receivers>,
+    cc: Entity<Receivers>,
+    bcc: Entity<Receivers>,
+    /// Most mails need neither copies nor a subject for an answer.
+    shows_more: bool,
+    subject: Entity<InputState>,
+    text: Entity<TextareaState>,
+    /// What the assistant should say.
+    wish: Entity<InputState>,
+    /// What was there before the assistant wrote.
+    before: Option<SharedString>,
+    is_writing: bool,
+    is_sending: bool,
+    /// Files on their way to the hub.
+    coming: Vec<SharedString>,
+    /// Waits for a pause.
+    saves: Option<Task<()>>,
+    /// What the hub has.
+    saved: DraftContent,
+    /// It was begun here, and nobody wrote anything yet.
+    is_untouched: bool,
+    trouble: Option<SharedString>,
+    _changes: Vec<Subscription>,
+}
+
+pub enum Done {
+    /// It leaves in a moment.
+    Sent(Uuid),
+    /// Nobody wants it any more.
+    Dropped,
+    /// The assistant wrote in it, so it is as long as it will be for now.
+    Written,
+}
+
+impl EventEmitter<Done> for Composer {}
+
+/// What the line for the assistant asks for: a mail to begin with, or changes to the one that is there.
+fn words_to_ask(text: &str, is_answer: bool) -> &'static str {
+    match (text.trim().is_empty(), is_answer) {
+        (false, _) => "Tell me what to change",
+        (true, true) => "Tell me what to answer",
+        (true, false) => "Tell me what the mail should say",
+    }
+}
+
+impl Composer {
+    /// `is_new` says that nobody wrote anything in it yet.
+    pub fn new(draft: Draft, is_new: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let content = draft.content.clone();
+        let receivers = |label, chosen: &[_], window: &mut Window, cx: &mut Context<Self>| {
+            let chosen = chosen.to_vec();
+            cx.new(|cx| Receivers::new(label, chosen, window, cx))
+        };
+        let to = receivers("To", &content.to, window, cx);
+        let cc = receivers("Copy", &content.cc, window, cx);
+        let bcc = receivers("Hidden", &content.bcc, window, cx);
+        let is_answer = draft.thread.is_some();
+        let subject = cx.new(|cx| InputState::new(window, cx).placeholder("Subject"));
+        subject.update(cx, |state, cx| state.set_value(content.subject.clone(), window, cx));
+        let text = cx.new(|cx| {
+            TextareaState::new(window, cx).auto_grow(if is_answer { 5 } else { 12 }, 400).placeholder("Write here")
+        });
+        text.update(cx, |state, cx| state.set_value(content.text.clone(), window, cx));
+        let asks = words_to_ask(&content.text, is_answer);
+        let wish = cx.new(|cx| InputState::new(window, cx).placeholder(asks));
+        let post = Post::of(cx);
+        let mut changes: Vec<Subscription> = [&to, &cc, &bcc]
+            .map(|one| cx.subscribe(one, |this: &mut Self, _, _: &Changed, cx| this.save_soon(cx)))
+            .into();
+        changes.push(cx.subscribe(&subject, |this, _, event: &InputEvent, cx| {
+            if let InputEvent::Change = event {
+                this.save_soon(cx);
+            }
+        }));
+        changes.push(cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => {
+                this.ask_for_words(window, cx);
+                this.save_soon(cx);
+            }
+            InputEvent::PressEnter { secondary: true, .. } => this.send(window, cx),
+            _ => {}
+        }));
+        changes.push(cx.subscribe_in(&wish, window, |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::PressEnter { .. } => {
+                let words = this.wish.read(cx).value().trim().to_owned();
+                this.have_written(words, window, cx);
+            }
+            _ => cx.notify(),
+        }));
+        changes.push(cx.observe_in(&post, window, |this, _, window, cx| this.hear(window, cx)));
+        let trouble = match &draft.state {
+            DraftState::Failed { reason } => Some(reason.clone().into()),
+            _ => None,
+        };
+        Self {
+            shows_more: !content.cc.is_empty() || !content.bcc.is_empty(),
+            draft,
+            post,
+            to,
+            cc,
+            bcc,
+            subject,
+            text,
+            wish,
+            before: None,
+            is_writing: false,
+            is_sending: false,
+            coming: Vec::new(),
+            saves: None,
+            saved: content,
+            is_untouched: is_new,
+            trouble,
+            _changes: changes,
+        }
+    }
+
+    /// Once it is drawn.
+    pub fn focus_later(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        window.defer(cx, move |window, cx| drop(this.update(cx, |this, cx| this.focus(window, cx))));
+    }
+
+    /// Goes to the first thing that is missing.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        if self.to.read(cx).chosen().is_empty() {
+            self.to.focus_handle(cx).focus(window, cx);
+        } else if self.subject.read(cx).value().is_empty() {
+            self.subject.focus_handle(cx).focus(window, cx);
+        } else {
+            self.text.update(cx, |text, cx| text.focus(window, cx));
+        }
+    }
+
+    fn content(&self, cx: &App) -> DraftContent {
+        DraftContent {
+            mailbox: self.draft.content.mailbox,
+            to: self.to.read(cx).chosen().to_vec(),
+            cc: self.cc.read(cx).chosen().to_vec(),
+            bcc: self.bcc.read(cx).chosen().to_vec(),
+            subject: self.subject.read(cx).value().to_string(),
+            text: self.text.read(cx).value().to_string(),
+        }
+    }
+
+    /// Somebody may write it on another device, or the assistant does in a talk about it.
+    fn hear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let post = self.post.read(cx);
+        let Some(draft) = post.drafts.iter().find(|draft| draft.id == self.draft.id).cloned() else { return };
+        let is_newer = draft.changed_at > self.draft.changed_at;
+        // What somebody writes at this moment wins.
+        if !is_newer || self.saves.is_some() || self.is_writing || self.content(cx) != self.saved {
+            return;
+        }
+        self.put(draft, window, cx);
+    }
+
+    fn put(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let content = draft.content.clone();
+        self.saved = content.clone();
+        self.draft = draft;
+        self.to.update(cx, |to, cx| to.set(content.to, cx));
+        self.cc.update(cx, |cc, cx| cc.set(content.cc, cx));
+        self.bcc.update(cx, |bcc, cx| bcc.set(content.bcc, cx));
+        if self.subject.read(cx).value() != content.subject {
+            self.subject.update(cx, |state, cx| state.set_value(content.subject, window, cx));
+        }
+        if self.text.read(cx).value() != content.text {
+            self.text.update(cx, |state, cx| state.set_value(content.text, window, cx));
+        }
+        cx.notify();
+    }
+
+    fn save_soon(&mut self, cx: &mut Context<Self>) {
+        let content = self.content(cx);
+        if content == self.saved {
+            return;
+        }
+        self.is_untouched = false;
+        self.trouble = None;
+        self.saves = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            let Ok(saved) = this.update(cx, |this, cx| this.save(cx)) else { return };
+            let answer = saved.await;
+            let _ = this.update(cx, |this, cx| {
+                this.saves = None;
+                if let Err(error) = answer {
+                    this.trouble = Some(failure(&error, cx));
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Brings what is there to the hub, if it does not have it yet.
+    fn save(&mut self, cx: &mut Context<Self>) -> Task<Result<(), Error>> {
+        let content = self.content(cx);
+        if content == self.saved {
+            return Task::ready(Ok(()));
+        }
+        let (session, id, sent) = (Account::session(cx), self.draft.id, content.clone());
+        let answer = online(cx, async move { session.change_mail_draft(id, &sent).await });
+        cx.spawn(async move |this, cx| {
+            let draft = answer.await?;
+            let _ = this.update(cx, |this, _| {
+                this.saved = content;
+                this.draft = draft;
+            });
+            Ok(())
+        })
+    }
+
+    /// Something that works on what is on the hub, and gives the draft back as it is then.
+    fn work<F>(
+        &mut self,
+        call: impl FnOnce(Session, Uuid) -> F + 'static,
+        done: impl FnOnce(&mut Self, Result<Draft, Error>, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) where
+        F: Future<Output = Result<Draft, Error>> + Send + 'static,
+    {
+        self.trouble = None;
+        self.saves = None;
+        let saved = self.save(cx);
+        let (session, id) = (Account::session(cx), self.draft.id);
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = match saved.await {
+                Ok(()) => cx.update(|_, cx| online(cx, call(session, id)))?.await,
+                Err(error) => Err(error),
+            };
+            this.update_in(cx, |this, window, cx| {
+                done(this, answer, window, cx);
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn have_written(&mut self, words: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_writing {
+            return;
+        }
+        self.is_writing = true;
+        let before = self.text.read(cx).value();
+        let call = async move |session: Session, id| session.write_mail(id, &Wish { words }).await;
+        let done = |this: &mut Self, answer, window: &mut Window, cx: &mut Context<Self>| {
+            this.is_writing = false;
+            match answer {
+                Ok(draft) => {
+                    this.is_untouched = false;
+                    this.before = Some(before);
+                    this.put(draft, window, cx);
+                    this.ask_for_words(window, cx);
+                    this.wish.update(cx, |wish, cx| wish.set_value("", window, cx));
+                    this.text.update(cx, |text, cx| text.focus(window, cx));
+                    cx.emit(Done::Written);
+                }
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+        };
+        self.work(call, done, window, cx);
+    }
+
+    fn ask_for_words(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let words = words_to_ask(&self.text.read(cx).value(), self.draft.thread.is_some());
+        self.wish.update(cx, |wish, cx| wish.set_placeholder(words, window, cx));
+    }
+
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(before) = self.before.take() {
+            self.text.update(cx, |text, cx| text.set_value(before, window, cx));
+            self.ask_for_words(window, cx);
+            self.save_soon(cx);
+        }
+    }
+
+    pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_sending || self.is_writing {
+            return;
+        }
+        for receivers in [&self.to, &self.cc, &self.bcc] {
+            receivers.update(cx, |receivers, cx| receivers.take_typed(window, cx));
+        }
+        let all = [&self.to, &self.cc, &self.bcc];
+        let left = all.iter().map(|one| one.read(cx).left(cx)).find(|left| !left.is_empty());
+        let nobody = all.iter().all(|one| one.read(cx).chosen().is_empty());
+        self.trouble = match left {
+            Some(left) => Some(format!("“{left}” is not an email address.").into()),
+            None if nobody => Some("Who should get it?".into()),
+            None if !self.coming.is_empty() => Some("A file is still on its way. Try again in a moment.".into()),
+            None => None,
+        };
+        if self.trouble.is_some() {
+            self.is_sending = false;
+            return cx.notify();
+        }
+        self.is_sending = true;
+        let done = |this: &mut Self, answer: Result<Draft, Error>, _: &mut Window, cx: &mut Context<Self>| {
+            this.is_sending = false;
+            match answer {
+                Ok(draft) => {
+                    let id = draft.id;
+                    cx.emit(Done::Sent(id));
+                    gone(
+                        "Your mail leaves in a moment",
+                        async move |session| session.stop_mail(id).await.map(drop),
+                        cx,
+                    );
+                }
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+        };
+        self.work(async move |session, id| session.send_mail(id).await, done, window, cx);
+    }
+
+    fn ask_to_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.text.read(cx).value().trim().is_empty() && self.draft.files.is_empty() {
+            return self.discard(cx);
+        }
+        let this = cx.weak_entity();
+        let discard = move |cx: &mut App| drop(this.update(cx, |this, cx| this.discard(cx)));
+        Sure::ask("Throw this mail away?", "Nobody got it yet.", "Throw away", "Keep it", discard, window, cx);
+    }
+
+    fn discard(&mut self, cx: &mut Context<Self>) {
+        self.saves = None;
+        let (session, id) = (Account::session(cx), self.draft.id);
+        online(cx, async move { session.remove_mail_draft(id).await }).detach();
+        self.is_untouched = false;
+        cx.emit(Done::Dropped);
+    }
+
+    /// Somebody goes elsewhere. What they wrote stays, and what is empty does not.
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
+        if self.is_untouched && !self.is_writing && self.draft.files.is_empty() && self.coming.is_empty() {
+            let (session, id) = (Account::session(cx), self.draft.id);
+            online(cx, async move { session.remove_mail_draft(id).await }).detach();
+        } else {
+            self.save(cx).detach();
+        }
+    }
+
+    // Files
+
+    fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = ask_files("Add files", None, window);
+        cx.spawn_in(window, async move |this, cx| {
+            let paths = chosen.await;
+            this.update_in(cx, |this, window, cx| this.add_files(paths, window, cx))
+        })
+        .detach();
+    }
+
+    fn add_files(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        for path in paths.into_iter().filter(|path| path.is_file()) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let is_too_large = path.metadata().is_ok_and(|about| about.len() > LARGEST_MAIL);
+            if is_too_large {
+                let most = size(LARGEST_MAIL.cast_signed());
+                self.trouble = Some(format!("“{name}” is too large for a mail. Most services take {most}.").into());
+                cx.notify();
+                continue;
+            }
+            self.bring(
+                name.clone(),
+                async move |session: Session, id| {
+                    let content = tokio::fs::read(&path).await.map_err(|error| Error::Disk(error.into()))?;
+                    session.attach_to_mail(id, &name, "application/octet-stream", content).await
+                },
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn bring<F>(
+        &mut self,
+        name: String,
+        call: impl FnOnce(Session, Uuid) -> F + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) where
+        F: Future<Output = Result<Draft, Error>> + Send + 'static,
+    {
+        let name = SharedString::from(name);
+        self.coming.push(name.clone());
+        self.is_untouched = false;
+        let answer = online(cx, call(Account::session(cx), self.draft.id));
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                if let Some(at) = this.coming.iter().position(|one| *one == name) {
+                    this.coming.remove(at);
+                }
+                match answer {
+                    Ok(draft) => this.take_files(draft),
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Somebody may have gone on writing in the meantime, so only the files are news.
+    fn take_files(&mut self, draft: Draft) {
+        self.draft.files = draft.files;
+        self.draft.changed_at = self.draft.changed_at.max(draft.changed_at);
+    }
+
+    fn remove_file(&mut self, index: u32, cx: &mut Context<Self>) {
+        let (session, id) = (Account::session(cx), self.draft.id);
+        let answer = online(cx, async move { session.detach_from_mail(id, index).await });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                match answer {
+                    Ok(draft) => this.take_files(draft),
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    fn paste(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mut found = false;
+        for entry in item.entries() {
+            match entry {
+                ClipboardEntry::Image(image) => {
+                    let mime = image.format.mime_type();
+                    let name = format!("Picture.{}", mime.rsplit('/').next().unwrap_or("png"));
+                    let content = image.bytes.clone();
+                    let call = {
+                        let name = name.clone();
+                        async move |session: Session, id| session.attach_to_mail(id, &name, mime, content).await
+                    };
+                    self.bring(name, call, window, cx);
+                    found = true;
+                }
+                ClipboardEntry::ExternalPaths(paths) => {
+                    self.add_files(paths.paths().to_vec(), window, cx);
+                    found = true;
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+
+    fn drop_from_hub(&mut self, files: &DraggedFiles, window: &mut Window, cx: &mut Context<Self>) {
+        for &file in files.ids.iter() {
+            let call = async move |session: Session, id| session.attach_hub_file(id, file).await;
+            self.bring("From your files".into(), call, window, cx);
+        }
+    }
+
+    // Drawing
+
+    fn line(content: impl IntoElement, cx: &App) -> gpui_kit::Div {
+        let c = &cx.style().colors;
+        div().flex().items_start().w_full().min_h(px(36.)).border_b_1().border_color(c.divider).child(content)
+    }
+
+    fn head(&self, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let mailboxes: Vec<Mailbox> = self.post.read(cx).mailboxes.ready().cloned().unwrap_or_default();
+        let from = (mailboxes.len() > 1).then(|| {
+            let options = mailboxes.iter().map(|mailbox| mailbox.address.clone().into()).collect();
+            let here = mailboxes.iter().position(|mailbox| mailbox.id == self.draft.content.mailbox);
+            let this = cx.weak_entity();
+            let pick = move |index: usize, _: &mut Window, cx: &mut App| {
+                let id = mailboxes[index].id;
+                let _ = this.update(cx, |this, cx| {
+                    this.draft.content.mailbox = id;
+                    this.save_soon(cx);
+                });
+            };
+            Self::line(
+                div()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .gap(px(8.))
+                    .py(px(3.))
+                    .child(div().w(px(40.)).text_caption(&style).child("From"))
+                    .child(Choice::new("from", options, here).width(px(280.)).on_pick(pick)),
+                cx,
+            )
+        });
+        let more = (!self.shows_more).then(|| {
+            Button::new("more-receivers", "Copy to others").kind(Kind::Subtle).on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.shows_more = true;
+                    this.cc.focus_handle(cx).focus(window, cx);
+                    cx.notify();
+                },
+            ))
+        });
+        let subject = Input::new(&self.subject)
+            .appearance(false)
+            .bordered(false)
+            .focus_bordered(false)
+            .aria_label("Subject")
+            .px(px(0.))
+            .py(px(0.))
+            .text_color(c.text)
+            .text_size(style.metrics.subtitle)
+            .line_height(px(22.));
+        let copies = self
+            .shows_more
+            .then(|| div().child(Self::line(self.cc.clone(), cx)).child(Self::line(self.bcc.clone(), cx)));
+        div()
+            .flex()
+            .flex_col()
+            .children(from)
+            .child(Self::line(self.to.clone(), cx).children(more))
+            .child(smooth("copies").children(copies))
+            .child(Self::line(div().flex().flex_1().items_center().h(px(40.)).child(subject), cx))
+            .into_any_element()
+    }
+
+    /// Where the assistant gets told what to say.
+    fn helper(&self, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let has_words = !self.wish.read(cx).value().trim().is_empty();
+        let has_text = !self.text.read(cx).value().trim().is_empty();
+        let input = Input::new(&self.wish)
+            .appearance(false)
+            .bordered(false)
+            .focus_bordered(false)
+            .aria_label("What the assistant should write")
+            .px(px(0.))
+            .py(px(0.))
+            .text_color(c.text)
+            .text_size(style.metrics.body)
+            .line_height(px(20.));
+        let write = Button::new("write", if has_text { "Change it" } else { "Write it" })
+            .kind(if has_words { Kind::Primary } else { Kind::Standard })
+            .disabled(self.is_writing || (has_text && !has_words))
+            .on_click(cx.listener(|this, _, window, cx| {
+                let words = this.wish.read(cx).value().trim().to_owned();
+                this.have_written(words, window, cx);
+            }));
+        let quick = (self.draft.thread.is_some() && !has_text && !self.is_writing).then(|| {
+            let chips = QUICK.iter().enumerate().map(|(index, (label, words))| {
+                Button::new(("quick", index), *label)
+                    .on_click(cx.listener(move |this, _, window, cx| this.have_written((*words).into(), window, cx)))
+            });
+            div().flex().flex_wrap().gap(px(6.)).pl(px(32.)).pb(px(8.)).children(chips.collect::<Vec<_>>())
+        });
+        let line = match self.is_writing {
+            true => div()
+                .flex_1()
+                .text_body(&style)
+                .text_color(c.text_secondary)
+                .child(format!("{} is writing…", HomeAssistant::begins(cx)))
+                .into_any_element(),
+            false => div().flex().flex_1().min_w_0().items_center().child(input).into_any_element(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .px(px(10.))
+            .rounded(px(12.))
+            .bg(c.subtle_hover)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(46.))
+                    .child(Light::new("helper", px(22.)).working(self.is_writing))
+                    .child(line)
+                    .when(!self.is_writing, |this| this.child(write)),
+            )
+            .child(smooth("quick-answers").children(quick))
+            .into_any_element()
+    }
+
+    fn files(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.draft.files.is_empty() && self.coming.is_empty() {
+            return None;
+        }
+        let style = cx.style();
+        let c = &style.colors;
+        let chip = || {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(34.))
+                .max_w(px(300.))
+                .px(px(10.))
+                .rounded(style.metrics.control_radius)
+                .bg(c.control)
+                .border_1()
+                .border_color(c.control_border)
+                .text_body(&style)
+        };
+        let there = self.draft.files.iter().map(|file| {
+            let index = file.index;
+            let remove = div()
+                .id(("remove-file", index as usize))
+                .role(Role::Button)
+                .aria_label(format!("Remove {}", file.name))
+                .cursor_pointer()
+                .rounded_full()
+                .p(px(4.))
+                .hover(|this| this.bg(c.subtle_pressed))
+                .child(Icon::Close.size(px(10.)))
+                .on_click(cx.listener(move |this, _, _, cx| this.remove_file(index, cx)));
+            chip()
+                .child(FileIcon::of(&file.name).size(px(18.)))
+                .child(div().min_w_0().truncate().child(file.name.clone()))
+                .child(div().flex_none().text_caption(&style).child(size(file.size.cast_signed())))
+                .child(remove)
+        });
+        let coming = self.coming.iter().enumerate().map(|(index, name)| {
+            chip()
+                .child(progress_ring(("coming", index), px(16.), cx))
+                .child(div().min_w_0().truncate().child(name.clone()))
+        });
+        let all: Vec<_> = there.chain(coming).collect();
+        Some(div().flex().flex_wrap().gap(px(8.)).children(all).into_any_element())
+    }
+}
+
+impl Render for Composer {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let this = cx.weak_entity();
+        let text = Textarea::new(&self.text)
+            .appearance(false)
+            .bordered(false)
+            .aria_label("What you write")
+            .on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false))
+            .px(px(0.))
+            .py(px(0.))
+            .text_size(look::text_size(&style))
+            .line_height(look::line_height(&style));
+        let by_ai = (self.draft.by_ai && self.before.is_some()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(Icon::Sparkle.size(px(14.)))
+                .child(div().flex_1().text_caption(&style).child("Read it before you send it."))
+                .child(
+                    Button::new("as-before", "As it was")
+                        .kind(Kind::Subtle)
+                        .icon(Icon::Undo)
+                        .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
+                )
+        });
+        let state = match (self.saves.is_some(), self.is_untouched) {
+            (true, _) => "Saving…",
+            (_, true) => "",
+            _ => "Saved on your hub",
+        };
+        let send_hint = if cfg!(target_os = "macos") { "Cmd+Enter" } else { "Ctrl+Enter" };
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                Button::new("send", "Send")
+                    .primary()
+                    .large()
+                    .icon(Icon::Send)
+                    .hint(send_hint)
+                    .busy(self.is_sending)
+                    .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
+            )
+            .child(
+                Button::icon_only("attach", Icon::Attach, "Add files")
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
+            )
+            .child(div().flex_1().text_caption(&style).text_color(c.text_tertiary).child(state))
+            .child(
+                Button::icon_only("discard", Icon::Delete, "Throw it away")
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_to_discard(window, cx))),
+            );
+        let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
+        div()
+            .id("composer")
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .w_full()
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.add_files(paths.paths().to_vec(), window, cx);
+            }))
+            .on_drop(cx.listener(|this, files: &DraggedFiles, window, cx| this.drop_from_hub(files, window, cx)))
+            .child(self.head(cx))
+            .child(self.helper(cx))
+            .child(text)
+            .child(smooth("by-ai").in_gap(px(12.)).children(by_ai))
+            .child(smooth("files").in_gap(px(12.)).children(self.files(cx)))
+            .child(smooth("trouble").in_gap(px(12.)).children(trouble))
+            .child(bar)
+    }
+}

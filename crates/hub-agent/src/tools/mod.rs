@@ -14,6 +14,7 @@ mod find;
 mod house;
 mod hub;
 mod library;
+mod mail;
 mod memory;
 mod message;
 mod page;
@@ -53,7 +54,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::{
-    account::{Account, Space},
+    account::{Account, Space, WorksFor},
     books::{Origin, Talk},
 };
 
@@ -257,6 +258,12 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<schedule::ListSchedules>(),
         hidden::<schedule::ChangeSchedule>(),
         hidden::<hub::UseHub>(),
+        hidden::<mail::FindMail>(),
+        hidden::<mail::ReadMail>(),
+        hidden::<mail::KeepMailFile>(),
+        hidden::<mail::ChangeMail>(),
+        hidden::<mail::WriteMail>(),
+        hidden::<mail::SendMail>(),
         hidden::<message::ReadChat>(),
         hidden::<message::SendMessage>(),
         hidden::<ask::Notify>(),
@@ -287,6 +294,15 @@ const OF_THE_FILES: &[&str] = &[
     <library::ArrangePhotos as Job>::NAME,
 ];
 
+/// What works with the mail of one person, and is there only for them.
+const OF_THE_MAIL: &[&str] = &[
+    <mail::FindMail as Job>::NAME,
+    <mail::ReadMail as Job>::NAME,
+    <mail::KeepMailFile as Job>::NAME,
+    <mail::ChangeMail as Job>::NAME,
+    <mail::WriteMail as Job>::NAME,
+    <mail::SendMail as Job>::NAME,
+];
 /// The call with which the hub itself asks somebody for another person at home.
 pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;
 
@@ -314,7 +330,9 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     // Only the owner can change plugins, and a chat has none.
     let is_plugin = [<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME].contains(&tool.name());
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
+    let is_mail = OF_THE_MAIL.contains(&tool.name());
     tool.is_offered(talk)
+        && (!is_mail || has_mail(account))
         && (!is_search || !account.hub.settings.searching_line().is_empty())
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_screen || screen::can_build(account, talk.shown.kind))
@@ -324,6 +342,11 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!is_piece || account.chat().is_none() || talk.shown.kind == ConversationKind::Chat)
         && (!is_house || !account.hub.plugins.is_empty())
         && (!(is_question || is_for_one || is_plugin) || account.chat().is_none())
+}
+
+/// Never in a chat, also if everybody in it has a mailbox.
+fn has_mail(account: &Account) -> bool {
+    matches!(&account.works_for, WorksFor::Person { user, .. } if (account.hub.has_mail)(*user))
 }
 
 pub fn title(name: &str, input: &Value) -> String {

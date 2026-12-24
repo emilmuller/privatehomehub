@@ -122,7 +122,7 @@ checksum = "03e156ed3802e35eefe894ef2671bc6c889303d8a7e110b5e1b48f504b91362f"
 dependencies = [
  "accesskit 0.24.1",
  "accesskit_atspi_common 0.19.1",
- "async-channel",
+ "async-channel 2.5.0",
  "async-executor",
  "async-task",
  "atspi",
@@ -140,7 +140,7 @@ checksum = "f3306042385f495780540ed0689c8caf3b976b13a6caccda93be9b745417060e"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_atspi_common 0.21.2",
- "async-channel",
+ "async-channel 2.5.0",
  "async-executor",
  "async-task",
  "atspi",
@@ -327,6 +327,18 @@ checksum = "ad7569085a265dd3f607ebecce7458eaab2132a84393534c95b18dcbc3f31e04"
 dependencies = [
  "libc",
  "pkg-config",
+]
+
+[[package]]
+name = "ammonia"
+version = "4.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46e8e86c5554732f3adf61fa85d9e5acd628c3399fce7211147b32a724532156"
+dependencies = [
+ "cssparser",
+ "html5ever 0.40.1",
+ "maplit",
+ "url",
 ]
 
 [[package]]
@@ -628,10 +640,21 @@ version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "435a87a52755b8f27fcf321ac4f04b2802e337c8c4872923137471ec39c37532"
 dependencies = [
- "event-listener",
+ "event-listener 5.4.2",
  "event-listener-strategy",
  "futures-core",
  "pin-project-lite",
+]
+
+[[package]]
+name = "async-channel"
+version = "1.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "81953c529336010edd6d8e358f886d9581267795c61b19475b71314bffa46d35"
+dependencies = [
+ "concurrent-queue",
+ "event-listener 2.5.3",
+ "futures-core",
 ]
 
 [[package]]
@@ -684,6 +707,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "async-imap"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f97b87216c9f0ccc63c516263169085fa34bba25633f6d96c6a9b9ca1fd5f70a"
+dependencies = [
+ "async-channel 2.5.0",
+ "async-compression",
+ "base64 0.23.1",
+ "bytes",
+ "chrono",
+ "futures-util",
+ "imap-proto",
+ "log",
+ "nom 8.0.0",
+ "pin-project",
+ "pin-utils",
+ "self_cell",
+ "stop-token",
+ "thiserror 1.0.69",
+ "tokio",
+]
+
+[[package]]
 name = "async-io"
 version = "2.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -707,7 +753,7 @@ version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0876700b0d007ad25d5508865a4259c3af9af6d296bf663a0d586d0bc3369f6f"
 dependencies = [
- "event-listener",
+ "event-listener 5.4.2",
  "event-listener-strategy",
  "pin-project-lite",
 ]
@@ -729,14 +775,14 @@ version = "2.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d70bec07044e0c42fcd4189783da1f378c3664e63145570fe43599b76a7dfba"
 dependencies = [
- "async-channel",
+ "async-channel 2.5.0",
  "async-io",
  "async-lock",
  "async-signal",
  "async-task",
  "blocking",
  "cfg-if",
- "event-listener",
+ "event-listener 5.4.2",
  "futures-lite",
  "rustix",
 ]
@@ -1355,7 +1401,7 @@ version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a70e4329df6cb94385eed412ec92375c3cdd8a6e502493d1229b6414e4036dfa"
 dependencies = [
- "async-channel",
+ "async-channel 2.5.0",
  "async-task",
  "futures-io",
  "futures-lite",
@@ -1539,7 +1585,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "hashify 0.2.9",
- "mail-builder",
+ "mail-builder 1.0.0",
  "mail-parser 0.11.9",
 ]
 
@@ -3443,6 +3489,12 @@ dependencies = [
 
 [[package]]
 name = "event-listener"
+version = "2.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0206175f82b8d6bf6652ff7d71a1e27fd2e4efde587fd368662814d6ec1d9ce0"
+
+[[package]]
+name = "event-listener"
 version = "5.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a23add41df1562121a9393cb065eab5146a1242410f23a644851e90cfd669d2"
@@ -3457,7 +3509,7 @@ version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8be9f3dfaaffdae2972880079a491a1a8bb7cbed0b8dd7a347f668b4150a3b93"
 dependencies = [
- "event-listener",
+ "event-listener 5.4.2",
  "pin-project-lite",
 ]
 
@@ -4527,7 +4579,7 @@ checksum = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
 dependencies = [
  "accesskit 0.24.1",
  "anyhow",
- "async-channel",
+ "async-channel 2.5.0",
  "async-task",
  "backtrace",
  "bitflags 2.13.2",
@@ -4594,7 +4646,7 @@ dependencies = [
  "aho-corasick",
  "anyhow",
  "ashpd 0.14.3",
- "async-channel",
+ "async-channel 2.5.0",
  "data-url",
  "futures",
  "gpui-fast",
@@ -4696,7 +4748,7 @@ checksum = "f7124dfc2d1ac20f672de5723b8bbe9d13e25e7c099854c80f9e8f9a86324c69"
 dependencies = [
  "accesskit 0.25.2",
  "anyhow",
- "async-channel",
+ "async-channel 2.5.0",
  "async-task",
  "backtrace",
  "bitflags 2.13.2",
@@ -4965,7 +5017,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a553913edb933c7d371ff63894e5785b844b90d2280e5d27737241962bf482d2"
 dependencies = [
  "anyhow",
- "async-channel",
+ "async-channel 2.5.0",
  "console_error_panic_hook",
  "futures",
  "gpui-fast",
@@ -5296,7 +5348,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2d7d976cfb355527f06b3b5733649b0f0403dbf4187b8fb4c28bd2ce835cf5fa"
 dependencies = [
  "anyhow",
- "async-channel",
+ "async-channel 2.5.0",
  "console_error_panic_hook",
  "futures",
  "gpui",
@@ -6191,6 +6243,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-accounts-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-ui",
+]
+
+[[package]]
 name = "hub-agent"
 version = "0.1.0"
 dependencies = [
@@ -6482,6 +6544,7 @@ name = "hub-calendar-ui"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "hub-accounts-ui",
  "hub-app",
  "hub-client",
  "hub-dates",
@@ -6726,6 +6789,7 @@ dependencies = [
  "hub-calendar-ui",
  "hub-chat-ui",
  "hub-client",
+ "hub-mail-ui",
  "hub-messages-ui",
  "hub-papers-ui",
  "hub-ui",
@@ -6754,6 +6818,7 @@ dependencies = [
  "hub-homes-ui",
  "hub-house-ui",
  "hub-import-ui",
+ "hub-mail-ui",
  "hub-messages-ui",
  "hub-papers-ui",
  "hub-posts-ui",
@@ -7101,6 +7166,71 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-mail"
+version = "0.1.0"
+dependencies = [
+ "ammonia",
+ "anyhow",
+ "async-imap",
+ "axum",
+ "blake3",
+ "bytes",
+ "data-encoding",
+ "futures",
+ "htmd",
+ "hub-accounts",
+ "hub-ai",
+ "hub-files",
+ "hub-home",
+ "hub-index",
+ "hub-internet",
+ "hub-live",
+ "hub-media",
+ "hub-notice",
+ "hub-papers",
+ "hub-postgres",
+ "hub-protocol",
+ "hub-search",
+ "hub-web",
+ "jiff 1.1.1",
+ "jiff-sqlx",
+ "mail-builder 2.0.2",
+ "mail-parser 1.0.6",
+ "mail-send",
+ "markdown",
+ "regex-lite",
+ "roxmltree",
+ "rustls",
+ "rustls-platform-verifier",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "hub-mail-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-accounts-ui",
+ "hub-app",
+ "hub-chat-ui",
+ "hub-client",
+ "hub-papers-ui",
+ "hub-ui",
+ "jiff 1.1.1",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "hub-map"
 version = "0.1.0"
 dependencies = [
@@ -7425,6 +7555,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-pretend-mail"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "jiff 1.1.1",
+ "mail-parser 1.0.6",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "hub-protocol"
 version = "0.1.0"
 dependencies = [
@@ -7607,6 +7749,7 @@ dependencies = [
  "hub-line",
  "hub-live",
  "hub-local",
+ "hub-mail",
  "hub-media",
  "hub-messages",
  "hub-notice",
@@ -7614,6 +7757,7 @@ dependencies = [
  "hub-plugins",
  "hub-postgres",
  "hub-posts",
+ "hub-pretend-mail",
  "hub-protocol",
  "hub-safe",
  "hub-screens",
@@ -7780,9 +7924,11 @@ dependencies = [
  "dirs 7.0.0",
  "futures",
  "hub-client",
+ "hub-pretend-mail",
  "hub-server",
  "image",
  "jiff 1.1.1",
+ "mail-builder 2.0.2",
  "reqwest",
  "serde_json",
  "tokio",
@@ -8341,6 +8487,15 @@ name = "imagesize"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
+
+[[package]]
+name = "imap-proto"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ccf963d57074747b455398a1763d174da80bcaba6f51e3671a82252b531a68b"
+dependencies = [
+ "nom 8.0.0",
+]
 
 [[package]]
 name = "imgref"
@@ -9640,6 +9795,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccbc27cb02a58a311a404769a22f5abf63fe3173b290d80be7c534f9c7023151"
 
 [[package]]
+name = "mail-builder"
+version = "2.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "066112dbd8dc56cfff1dac9b11af2fafbd6ecc178c9856e86d34389c61bb39c5"
+dependencies = [
+ "encodify",
+ "gethostname",
+ "web-time",
+]
+
+[[package]]
 name = "mail-parser"
 version = "0.11.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9658,6 +9824,22 @@ dependencies = [
  "hashify 0.3.2",
  "memchr",
  "simdutf8",
+]
+
+[[package]]
+name = "mail-send"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a428956cced7e5493be6631590e009825635f6ffc3f19edbbf9e07418f8f2e2"
+dependencies = [
+ "encodify",
+ "gethostname",
+ "rustls",
+ "rustls-pki-types",
+ "rustls-platform-verifier",
+ "smtp-proto",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -9682,6 +9864,12 @@ dependencies = [
  "proc-macro2",
  "quote",
 ]
+
+[[package]]
+name = "maplit"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e2e65a1a2e43cfcb47a895c4c8b10d1f4a61097f9f254f183aee60cad9c651d"
 
 [[package]]
 name = "markdown"
@@ -12374,6 +12562,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
+name = "pin-utils"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13bee6c73da26345c729282832b60b0363cf3dd9f4bfd81d8551b7a1c889a113"
+
+[[package]]
 name = "piper"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -14815,7 +15009,7 @@ version = "2.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a33bd3e260892199c3ccfc487c88b2da2265080acb316cd920da72fdfd7c599f"
 dependencies = [
- "async-channel",
+ "async-channel 2.5.0",
  "async-executor",
  "async-fs",
  "async-io",
@@ -14833,6 +15027,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eeb7109d23f319619d4cc0de5464613c8b7b1a09db2774a58101459cf6be2f10"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "smtp-proto"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "142a5a642c6bd7ffd7e1b525ad6a6e9921ccef992dba4663974f8519209a00c1"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -15064,7 +15267,7 @@ dependencies = [
  "crc",
  "crossbeam-queue",
  "either",
- "event-listener",
+ "event-listener 5.4.2",
  "futures-core",
  "futures-intrusive",
  "futures-io",
@@ -15240,6 +15443,18 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "stop-token"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af91f480ee899ab2d9f8435bfdfc14d08a5754bd9d3fef1f1a1c23336aad6c8b"
+dependencies = [
+ "async-channel 1.9.0",
+ "cfg-if",
+ "futures-core",
+ "pin-project-lite",
+]
 
 [[package]]
 name = "str0m"
@@ -18560,7 +18775,7 @@ dependencies = [
  "async-trait",
  "blocking",
  "enumflags2",
- "event-listener",
+ "event-listener 5.4.2",
  "futures-core",
  "futures-lite",
  "hex",

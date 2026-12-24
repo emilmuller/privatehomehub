@@ -16,6 +16,13 @@ const PATIENCE: Duration = Duration::from_secs(20 * 60);
 
 const DONE: &str = include_str!("signed_in.html");
 
+/// What the hub will do with an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInFor {
+    Calendars,
+    Mail,
+}
+
 /// Somebody is about to sign in somewhere else.
 pub struct PageSignIn {
     listener: TcpListener,
@@ -24,10 +31,19 @@ pub struct PageSignIn {
 
 impl PageSignIn {
     /// Asks the hub for the page of a service. `username` is who they are there, if they said so.
-    pub async fn begin(session: &Session, service: &str, username: Option<String>) -> Result<Self, Error> {
+    pub async fn begin(
+        session: &Session,
+        what: SignInFor,
+        service: &str,
+        username: Option<String>,
+    ) -> Result<Self, Error> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let wanted = BeginSignIn { service: service.into(), port: listener.local_addr()?.port(), username };
-        let page = session.post("/calendar/accounts/begin", &wanted).await?;
+        let path = match what {
+            SignInFor::Calendars => "/calendar/accounts/begin",
+            SignInFor::Mail => "/mail/accounts/begin",
+        };
+        let page = session.post(path, &wanted).await?;
         Ok(Self { listener, page })
     }
 

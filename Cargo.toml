@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 hub-protocol = { path = "crates/hub-protocol" }
 hub-accounts = { path = "crates/hub-accounts" }
+hub-accounts-ui = { path = "crates/hub-accounts-ui" }
 hub-calls-ui = { path = "crates/hub-calls-ui" }
 hub-calls = { path = "crates/hub-calls" }
 hub-sockets = { path = "crates/hub-sockets" }
@@ -33,6 +34,9 @@ hub-posts = { path = "crates/hub-posts" }
 hub-posts-ui = { path = "crates/hub-posts-ui" }
 hub-places = { path = "crates/hub-places" }
 hub-postgres = { path = "crates/hub-postgres" }
+hub-mail = { path = "crates/hub-mail" }
+hub-mail-ui = { path = "crates/hub-mail-ui" }
+hub-pretend-mail = { path = "crates/hub-pretend-mail" }
 hub-weather = { path = "crates/hub-weather" }
 hub-weather-ui = { path = "crates/hub-weather-ui" }
 hub-vault = { path = "crates/hub-vault" }
@@ -97,10 +101,12 @@ hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
 hub-files-ui = { path = "crates/hub-files-ui" }
 
+ammonia = "4.2.7"
 anthropic = { version = "0.5.0", default-features = false, features = ["rustls", "http2"] }
 anyhow = "1.0.105"
 astro-rust = "2.1.0"
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "settings"] }
+async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
 async-stream = "0.3.6"
 aws-lc-rs = "1"
 auto-launch = "0.6.1"
@@ -158,7 +164,9 @@ jpeg-encoder = "0.7.1"
 # The same as in gpui-base, which hands out what it has read.
 markdown = "1.0.0"
 merman = { version = "0.13.1", features = ["parity-svg"] }
+mail-builder = "2.0.2"
 mail-parser = "1.0.6"
+mail-send = { version = "0.7.0", default-features = false, features = ["aws_lc_rs", "tls12"] }
 mdns-sd = "0.23.1"
 liblzma = { version = "0.4.9", features = ["static"] }
 nom-exif = "3.8.0"

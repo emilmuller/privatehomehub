@@ -93,6 +93,8 @@ pub struct Setup {
     pub files: Files,
     /// Says in words where something is.
     pub atlas: Atlas,
+    /// Whether an account has a mailbox on the hub.
+    pub has_mail: HasMail,
     /// The devices of the house, and whatever else plugins can do.
     pub plugins: Plugins,
     /// Everything that can be found.
@@ -102,6 +104,8 @@ pub struct Setup {
     /// What all parts of the hub noticed for somebody.
     pub notices: Notices,
 }
+
+pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
 
 /// What the work for all accounts has in common.
 pub struct Shared {
@@ -113,6 +117,7 @@ pub struct Shared {
     home: Space,
     calendar_providers: hub_calendar::Providers,
     files: Files,
+    has_mail: HasMail,
     atlas: Atlas,
     plugins: Plugins,
     index: Index,
@@ -216,6 +221,7 @@ impl Agents {
             calendar_providers: setup.calendar_providers,
             files: setup.files,
             atlas: setup.atlas,
+            has_mail: setup.has_mail,
             plugins: setup.plugins,
             index: setup.index,
             wikis: setup.wikis,
@@ -285,9 +291,43 @@ impl Agents {
         tools: &[ToolDefinition],
         messages: &[Message],
     ) -> Result<Reply, AskError> {
+        let at_ease = |(model, choice)| (Model { effort, ..model }, choice);
+        let line = self.0.shared.settings.line(None).into_iter().map(at_ease).collect();
+        self.ask_line(line, system, tools, messages).await
+    }
+
+    /// Like [`Agents::ask`], about something that is only for this person, such as their mail. When they have chosen a
+    /// model at home, it stays there. What is easy and comes up often is a small job.
+    pub async fn ask_for(
+        &self,
+        (user, person): (Uuid, Uuid),
+        is_small: bool,
+        system: &str,
+        tools: &[ToolDefinition],
+        messages: &[Message],
+    ) -> Result<Reply, AskError> {
+        // Without knowing what they have chosen, nobody else may see it.
+        let chosen = async { anyhow::Ok(self.account(user, person).await?.books.model().await?) };
+        let chosen = chosen.await.map_err(|error| {
+            tracing::error!("Cannot say which model somebody has chosen: {error:#}");
+            AskError::NoModel
+        })?;
+        let settings = &self.0.shared.settings;
+        let line = if is_small { settings.small_line(chosen.as_deref()) } else { settings.line(chosen.as_deref()) };
+        let at_ease = |(model, choice)| (Model { effort: Effort::Low, ..model }, choice);
+        self.ask_line(line.into_iter().map(at_ease).collect(), system, tools, messages).await
+    }
+
+    async fn ask_line(
+        &self,
+        line: Vec<Candidate>,
+        system: &str,
+        tools: &[ToolDefinition],
+        messages: &[Message],
+    ) -> Result<Reply, AskError> {
         // Searching the web would tell others what is in the request.
-        let alone = |(model, choice)| (Model { web_search: false, effort, ..model }, choice);
-        let line: Vec<_> = self.0.shared.settings.line(None).into_iter().map(alone).collect();
+        let alone = |(model, choice)| (Model { web_search: false, ..model }, choice);
+        let line: Vec<_> = line.into_iter().map(alone).collect();
         let request = Request {
             system,
             tools,

@@ -102,6 +102,39 @@ pub fn sorted(letter: &str) -> Value {
             ],
         });
     }
+    if letter.contains("parents' evening") {
+        return json!({
+            "title": "Parents' evening for class 3B",
+            "sender": "Nordvang School",
+            "summary": "Ten minutes with Leo's teacher on 21 January. Pick a time by 12 January.",
+            "things": [{
+                "kind": "event",
+                "title": "Parents' evening, Leo",
+                "day": { "weekday": "thursday", "day": 21, "month": 1 },
+                "starts": "18:20",
+                "ends": "18:30",
+                "place": "Nordvang School, room 12",
+                "people": ["Leo"],
+                "icon": "🏫",
+                "quote": "Thursday 21 January between 17:00 and 20:00",
+            }],
+        });
+    }
+    if letter.contains("electricity invoice") {
+        return json!({
+            "title": "Electricity for December",
+            "sender": "Nordlys Energy",
+            "summary": "1,102 kWh for 1,284.00 kr, to pay by 14 January.",
+            "things": [{
+                "kind": "reminder",
+                "title": "Pay 1,284 kr to Nordlys Energy",
+                "day": { "day": 14, "month": 1 },
+                "notes": "Account 1506 88 42104",
+                "icon": "💡",
+                "quote": "Due 14 January",
+            }],
+        });
+    }
     json!({
         "text": "You're invited! Oliver is turning 9 and would love to celebrate with Emma!",
         "title": "Oliver's birthday party",
