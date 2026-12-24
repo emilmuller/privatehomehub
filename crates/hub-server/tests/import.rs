@@ -132,7 +132,10 @@ async fn google_photos() {
     let files = emil.photos(None, None).await.unwrap();
     let lake = emil.details(files[3].id).await.unwrap();
     assert_eq!(lake.file.place, Some((59.5, 10.25)));
-    assert_eq!((lake.comments[0].text.as_str(), lake.hearts.len(), lake.albums.len()), ("The first swim", 1, 1));
+    assert_eq!(
+        (lake.talk.comments[0].text.as_str(), lake.talk.hearts.len(), lake.albums.len()),
+        ("The first swim", 1, 1)
+    );
     let album = &emil.albums().await.unwrap()[0];
     assert_eq!((album.name.as_str(), album.count), ("Summer at the lake", 1));
     let parts = async |at: usize| {
@@ -162,7 +165,7 @@ async fn google_photos() {
     let outcome = bring(&emil, &device.path().join("other"), &[&second, &first], Choices::default()).await;
     assert_eq!((outcome.photos, outcome.deleted, outcome.failed.len()), (2, 2, 0));
     assert_eq!(photos(&emil).await, [all[1].clone(), ("Swim.jpg".into(), all[3].1.clone())]);
-    assert_eq!(emil.details(files[3].id).await.unwrap().comments.len(), 1);
+    assert_eq!(emil.details(files[3].id).await.unwrap().talk.comments.len(), 1);
     assert_eq!(emil.albums().await.unwrap()[0].count, 0);
     assert_eq!(emil.trash().await.unwrap().len(), 1);
 

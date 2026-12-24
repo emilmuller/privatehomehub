@@ -1,6 +1,7 @@
 //! The screens for photos, files and backups.
 
 mod backups;
+mod choose;
 mod chosen;
 mod cover;
 mod edit;
@@ -9,6 +10,7 @@ mod files;
 mod film;
 mod lend;
 mod library;
+mod mosaic;
 mod motion;
 mod moving;
 mod on_home;
@@ -19,6 +21,7 @@ mod pictures;
 mod portrait;
 mod services;
 mod shelf;
+mod shot;
 mod slides;
 mod tile;
 mod today;
@@ -28,9 +31,12 @@ mod wall;
 mod when_where;
 
 pub use backups::BACKUPS;
+pub use choose::choose_photos;
 pub use element::{Shown, element, photos_of};
 pub use files::FILES;
+pub use mosaic::Room;
 pub use photos::{PHOTOS, show_only};
 pub use portrait::choose_picture;
 pub use shelf::{Shelf, show_photos};
+pub use shot::{Here, Shot, bring_home};
 pub use today::PhotoOfTheDay;

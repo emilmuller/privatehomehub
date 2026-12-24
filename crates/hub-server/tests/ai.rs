@@ -706,6 +706,173 @@ async fn it_works_on_its_own_and_with_helpers() {
     hub.running.stop().await.unwrap();
 }
 
+/// What the small model answers when it is asked what fits: every line of what has happened with this word in it.
+fn fits(question: &str, word: &str) -> Say {
+    let happened = question.split("<happened>").nth(1).unwrap();
+    let is_new = |line: &&str| line.split_once(": ").is_some_and(|(number, _)| number.parse::<u32>().is_ok());
+    let numbers: Vec<_> = happened
+        .lines()
+        .filter(is_new)
+        .filter(|line| line.contains(word))
+        .map(|line| line.split_once(':').unwrap().0)
+        .collect();
+    if numbers.is_empty() { say("none") } else { say(&format!("A: {}", numbers.join(", "))) }
+}
+
+async fn is_private(books: &mut sqlx::PgConnection, conversation: Uuid) -> bool {
+    let private = sqlx::query_scalar("select private from conversations where id = $1").bind(conversation);
+    private.fetch_one(books).await.unwrap()
+}
+
+async fn noted(books: &mut sqlx::PgConnection) -> Vec<String> {
+    sqlx::query_scalar("select text from happenings order by id").fetch_all(books).await.unwrap()
+}
+
+#[tokio::test]
+async fn it_waits_until_something_happens_and_goes_on_by_itself() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("Which of them fits?") => fits(&last, "Class trip"),
+        last if last.contains("when the school") => call(
+            "create_schedule",
+            json!({
+                "title": "The class trip",
+                "instructions": "Tell them the day.",
+                "time": { "in_minutes": 60 * 24 * 30 },
+                "only_when_changed": { "happens": "The day of the class trip is known" },
+                "here": true,
+            }),
+        ),
+        last if last.contains("It looks as if it has happened") => say("The class trip is on 3 May."),
+        last if last.contains("It has not happened until now") => say("Still nothing about the class trip."),
+        _ => say("I will tell you."),
+    })
+    .await;
+    let day = async |session: &Session, audience: Audience, title: &str| {
+        let calendars = session.calendars().await.unwrap();
+        let takes_events = |calendar: &&Calendar| calendar.details.content == CalendarContent::Events;
+        let calendar = calendars.iter().filter(takes_events).find(|calendar| calendar.audience == audience).unwrap();
+        let event = json!({
+            "calendar": calendar.id, "title": title,
+            "when": { "type": "days", "first": "2027-05-03", "last": "2027-05-03" },
+        });
+        session.add_event(&serde_json::from_value(event).unwrap()).await.unwrap();
+    };
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
+
+    // Nobody waits for anything, so nothing is kept.
+    day(&emil, Audience::Family, "Dentist").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(noted(&mut books).await, Vec::<String>::new());
+
+    ai.say(id, "Tell me when the school says when the class trip is").await.unwrap();
+    until_idle(&ai, id).await;
+
+    // What only Anna may know does not reach it, and something else does not wake it up.
+    day(&anna, Audience::OnlyMe, "Class trip as a surprise").await;
+    day(&emil, Audience::Family, "Swimming").await;
+    let asked = |model: &FakeModel, words: &str| {
+        model.seen.lock().unwrap().iter().filter(|seen| seen.to_string().contains(words)).count()
+    };
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while asked(&model, "Which of them fits?") == 0 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("nobody compared");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let kept = noted(&mut books).await;
+    assert!(kept.len() == 1 && kept[0].starts_with("New (event): Swimming"), "{kept:?}");
+    assert_eq!(answers(&until_idle(&ai, id).await), ["I will tell you."]);
+
+    day(&anna, Audience::Family, "Class trip").await;
+    let said = |words: &'static str| {
+        move |details: &ConversationDetails| answers(details).last().is_some_and(|last| last == words)
+    };
+    let details = until(&ai, id, "the day of the class trip", said("The class trip is on 3 May.")).await;
+    assert!(details.entries.iter().any(|entry| {
+        matches!(&entry.body, EntryBody::Notice { text, .. } if text.contains("New (event): Class trip") && text.contains("Tell them the day."))
+    }));
+    assert!(!is_private(&mut books, id).await, "everybody could see it");
+    assert!(ai.schedules().await.unwrap()[0].is_over());
+    assert_eq!(asked(&model, "surprise"), 0);
+
+    // When it has waited long enough, it says so.
+    let id = new_chat(&ai).await;
+    ai.say(id, "Tell me when the school says when the class trip is").await.unwrap();
+    until_idle(&ai, id).await;
+    sqlx::raw_sql("update schedules set next_at = now() where enabled").execute(&mut books).await.unwrap();
+    let hub = hub.restart().await;
+    until(&ai, id, "that it stopped waiting", said("Still nothing about the class trip.")).await;
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn it_asks_somebody_else_and_goes_on_with_the_answer() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("This came back") && last.contains("At six") => say("Anna will be home at six."),
+        last if last.contains("This came back") && last.contains("seven") => say("Now she says seven."),
+        last if last.contains("when Anna is home") => call(
+            "send_message",
+            json!({
+                "to": "anna",
+                "text": "When are you home tonight? Emil would like to know.",
+                "answer": { "by": "2099-01-01T18:00", "choices": ["At six", "Late"] },
+            }),
+        ),
+        _ => say("I have asked Anna."),
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    ai.say(id, "Find out when Anna is home").await.unwrap();
+    assert_eq!(answers(&until_idle(&ai, id).await), ["I have asked Anna."]);
+
+    // Anna sees who wants to know, and answers with one press. Her own AI has nothing to do with it.
+    let hers = anna.ai();
+    let asked = async || {
+        for _ in 0..200 {
+            let all = hers.conversations().await.unwrap();
+            if let Some(waits) = all.iter().find(|one| one.state == ConversationState::Waiting) {
+                return hers.conversation(waits.id).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("nobody asked Anna: {:#?}", hers.conversations().await);
+    };
+    let question = asked().await;
+    assert_eq!(question.conversation.title, "From Emil Müller");
+    let Some(WaitsFor::Question { question: words, choices }) = &question.calls[0].waits_for else {
+        panic!("{question:?}")
+    };
+    assert!(words.starts_with("When are you home tonight?") && choices == &["At six", "Late"], "{words}, {choices:?}");
+    let told = hers.notifications().await.unwrap().remove(0);
+    assert_eq!((told.title.as_str(), told.conversation), ("From Emil Müller", Some(question.conversation.id)));
+    let before = model.seen.lock().unwrap().len();
+    hers.answer(question.calls[0].id, &Answer::Text { text: "At six".into() }).await.unwrap();
+    let details = until_idle(&hers, question.conversation.id).await;
+    assert_eq!(results(&details), [("Passed on to Emil Müller: At six".to_owned(), false)]);
+
+    let said = |words: &'static str| {
+        move |details: &ConversationDetails| answers(details).last().is_some_and(|last| last == words)
+    };
+    until(&ai, id, "the answer", said("Anna will be home at six.")).await;
+    let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
+    assert!(is_private(&mut books, id).await, "what Anna says is for Emil");
+    // Only Emil's AI had something to do.
+    let since: Vec<_> = model.seen.lock().unwrap()[before..].iter().map(Value::to_string).collect();
+    let answers = since.iter().filter(|seen| !seen.contains("Write its title.")).collect::<Vec<_>>();
+    assert!(answers.len() == 1 && answers[0].contains("This came back"), "{}", answers.len());
+    assert!(ai.schedules().await.unwrap().iter().all(|schedule| schedule.is_over()));
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn long_conversations_are_shortened_and_it_learns() {
     let hub = TestHub::start().await;

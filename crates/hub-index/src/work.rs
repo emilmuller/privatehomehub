@@ -13,7 +13,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::{
-    Audience, HomeSource, Index, PATIENCE, Place, lock,
+    Audience, Change, HomeSource, Index, News, PATIENCE, Place, lock,
     source::{OPEN, PRIVATE},
 };
 
@@ -56,7 +56,11 @@ impl Pending {
 }
 
 enum Step {
-    Read(Vec<(&'static str, Uuid)>),
+    Read {
+        things: Vec<(&'static str, Uuid)>,
+        /// Whether somebody has just changed them.
+        is_news: bool,
+    },
     Compare(&'static str),
 }
 
@@ -213,20 +217,21 @@ impl Index {
                 pending.is_reading_soon = true;
                 let rest = pending.soon.iter().nth(AT_ONCE).copied();
                 let rest = rest.map_or_else(BTreeSet::new, |rest| pending.soon.split_off(&rest));
-                Step::Read(std::mem::replace(&mut pending.soon, rest).into_iter().collect())
+                let things = std::mem::replace(&mut pending.soon, rest).into_iter().collect();
+                Step::Read { things, is_news: true }
             } else if only_soon {
                 return Ok(false);
             } else if let Some(source) = pending.compare.pop_first() {
                 Step::Compare(source)
             } else if !pending.later.is_empty() {
                 let some = pending.later.len().min(AT_ONCE);
-                Step::Read(pending.later.drain(..some).collect())
+                Step::Read { things: pending.later.drain(..some).collect(), is_news: false }
             } else {
                 return Ok(false);
             }
         };
         let done = match &step {
-            Step::Read(things) => self.read(&place, audience, things).await,
+            Step::Read { things, is_news } => self.read(&place, audience, things, *is_news).await,
             Step::Compare(source) => self.compare(&place, audience, source).await,
         };
         let mut pending = lock(&self.0.pending);
@@ -236,7 +241,7 @@ impl Index {
             let pending = pending.entry(audience).or_default();
             match step {
                 // Behind the others, in case it is one of these that cannot be read.
-                Step::Read(things) => pending.later.extend(things),
+                Step::Read { things, .. } => pending.later.extend(things),
                 Step::Compare(source) => _ = pending.compare.insert(source),
             }
         }
@@ -248,7 +253,10 @@ impl Index {
         place: &Arc<Place>,
         audience: Audience,
         things: &[(&'static str, Uuid)],
+        is_news: bool,
     ) -> anyhow::Result<()> {
+        // Looking up what was there before is only worth it if somebody listens.
+        let is_news = is_news && self.0.heard.receiver_count() > 0;
         let mut by_source: HashMap<&'static str, Vec<Uuid>> = HashMap::new();
         for (source, id) in things {
             by_source.entry(source).or_default().push(*id);
@@ -260,13 +268,17 @@ impl Index {
                 thing.labels.push(PRIVATE.into());
             }
             let place = place.clone();
-            let known = tokio::task::spawn_blocking(move || {
+            let (known, changes) = tokio::task::spawn_blocking(move || {
                 let there: HashSet<Uuid> = things.iter().map(|thing| thing.key.id).collect();
                 let mut known = Vec::new();
                 let mut different = Vec::new();
+                let mut changes = Vec::new();
                 for thing in things {
                     let version = place.shelf.version(&thing.key)?;
                     if version != Some(thing.version) {
+                        if is_news {
+                            changes.push(Change::of(&thing, &place.shelf, version.is_some())?);
+                        }
                         known.extend(version.map(|_| thing.key.id));
                         different.push(thing);
                     }
@@ -275,6 +287,9 @@ impl Index {
                 for id in ids.into_iter().filter(|id| !there.contains(id)) {
                     let key = Key::new(name, id);
                     if place.shelf.version(&key)?.is_some() {
+                        if is_news {
+                            changes.extend(Change::end_of(&key, &place.shelf)?);
+                        }
                         known.push(id);
                         gone.push(key);
                     }
@@ -282,9 +297,12 @@ impl Index {
                 if !different.is_empty() || !gone.is_empty() {
                     place.shelf.change(&different, &gone)?;
                 }
-                anyhow::Ok(known)
+                anyhow::Ok((known, changes))
             })
             .await??;
+            if !changes.is_empty() {
+                let _ = self.0.heard.send(News { audience, changes: changes.into() });
+            }
             // They were here before, so others may still call them by their old name.
             if !known.is_empty() {
                 let others = source.mention(audience, &known).await?;

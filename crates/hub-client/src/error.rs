@@ -33,6 +33,11 @@ impl Error {
     pub fn is_signed_out(&self) -> bool {
         matches!(self, Self::Refused(problem) if problem.code == ProblemCode::SignedOut)
     }
+
+    /// It is gone, or this user may not know that it is there.
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Self::Refused(problem) if problem.code == ProblemCode::NotFound)
+    }
 }
 
 impl From<Problem> for Error {

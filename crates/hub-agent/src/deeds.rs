@@ -287,6 +287,34 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Hearts and comments on a photo, and what is known about it.",
     ),
+    // Posts
+    deed(
+        "posts.list",
+        "GET",
+        "/posts?count",
+        Looks,
+        "{ count?: number }",
+        "The newest posts of the family and of friends in other homes, with what people said about them. Homes are \
+         those that see a post apart from this one.",
+    )
+    .shortened(posts),
+    deed(
+        "posts.write",
+        "POST",
+        "/posts",
+        Final,
+        "{ text: string, photos?: ids of photos, homes?: ids of other homes that see it too, from homes.list }",
+        "Writes a post in the name of the person. Everybody at home sees it at once, also photos that were private.",
+    ),
+    deed(
+        "posts.change",
+        "PATCH",
+        "/posts/{id}",
+        Final,
+        "{ id, text?: string, photos?: ids, homes?: ids }",
+        "Changes a post of the person. What you give takes the place of what was there.",
+    ),
+    deed("posts.remove", "DELETE", "/posts/{id}", Final, "{ id }", "Deletes a post, with all that was said about it."),
     deed(
         "photos.clear_copies",
         "DELETE",
@@ -563,6 +591,16 @@ fn weather(mut forecast: Value) -> Value {
         }
     }
     forecast
+}
+
+/// Without what only an app needs to draw the photos.
+fn posts(mut page: Value) -> Value {
+    for post in page["posts"].as_array_mut().into_iter().flatten() {
+        for photo in post["photos"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+            photo.retain(|name, _| ["id", "taken_at", "video"].contains(&name.as_str()));
+        }
+    }
+    page
 }
 
 /// Set once the hub has started, and empty again when it stops.

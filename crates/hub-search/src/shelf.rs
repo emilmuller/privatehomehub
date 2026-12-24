@@ -374,6 +374,15 @@ impl Shelf {
         addresses.map(|address| Ok(self.card(&searcher, address)?.part)).collect()
     }
 
+    /// The kind and the title of something that stands here.
+    pub fn name_of(&self, key: &Key) -> Result<Option<(String, String)>> {
+        let searcher = self.searcher();
+        let term = Term::from_field_text(self.fields.key, &key.to_text());
+        let found = searcher.search(&TermQuery::new(term, IndexRecordOption::Basic), &DocSetCollector)?;
+        let card = found.into_iter().next().map(|address| self.card(&searcher, address)).transpose()?;
+        Ok(card.map(|card| (card.kind, card.title)))
+    }
+
     pub(crate) fn signs(&self) -> Result<Arc<Signs>> {
         let mut signs = lock(&self.signs);
         if let Some(signs) = &*signs {

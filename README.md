@@ -85,6 +85,8 @@ Open **Settings**, then **Your home**, and switch on **Away from home**. Nobody 
 
 Open **Homes** in the app and invite a home. You get a message to send to your friends, and they paste it under **Homes** in theirs. Nobody has to change a router or make an account anywhere. Each home sees nothing of the other but the people who want to be found, until somebody shares something with it, and the owner can end a connection at any time.
 
+Then you can write to each other, call each other, and share albums. Under **Posts**, everybody at home reads what you write, and you choose for each post whether the homes of friends do too.
+
 Hubs, and devices that are not at home, find each other through a relay, which sees only sealed packets. Until you name one of your own with `--relay https://relay.example.com`, these are the public ones of [iroh](https://www.iroh.computer), which are meant for trying things out. With `iroh-relay` you can run one on any small server. A hub that never invited or accepted a home, and whose owner did not switch on **Away from home**, does not go out into the internet for this at all.
 
 ## Look after it
