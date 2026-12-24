@@ -137,7 +137,8 @@ impl Render for RestorePoints {
             Loaded::Ready(points) => {
                 let count = if self.shows_all { points.len() } else { points.len().min(LATEST) };
                 let rest = points.len() - count;
-                let rows: Vec<_> = points[..count].iter().map(|point| self.point(point, false, cx).into_any_element()).collect();
+                let rows: Vec<_> =
+                    points[..count].iter().map(|point| self.point(point, false, cx).into_any_element()).collect();
                 let more = (rest > 0).then(|| {
                     let more = Button::new("all-points", format!("Show {rest} more")).kind(Kind::Subtle);
                     let more = more.icon(Icon::ChevronDown).on_click(cx.listener(|this, _, _, cx| {

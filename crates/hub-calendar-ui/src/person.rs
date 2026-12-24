@@ -18,8 +18,7 @@ use jiff::{
 use uuid::Uuid;
 
 use crate::{
-    TOPICS,
-    next::{self, Found},
+    TOPICS, next,
     tasks::{self, shows_what_ai_made},
     words,
 };
@@ -160,34 +159,42 @@ pub struct Plan {
     pub is_mark: bool,
 }
 
+/// What of all this is on during a day, and whose time it takes.
+pub(crate) fn plans_on(
+    day: Date,
+    zone: &TimeZone,
+    occurrences: &[Occurrence],
+    calendars: &[Calendar],
+    cx: &App,
+) -> Vec<Plan> {
+    let me = cx.global::<Account>().me.person.id;
+    let (from, to) = (hub_dates::day_start(day, zone), hub_dates::day_start(words::days_after(day, 1), zone));
+    let plan = |it: &Occurrence| {
+        let calendar = calendars.iter().find(|calendar| calendar.id == it.calendar);
+        let is_mark = match calendar.map(|calendar| &calendar.details.content) {
+            // The weather and the photos of a day have places of their own.
+            Some(CalendarContent::Provided { .. }) if !it.look.is_happening() => return None,
+            Some(CalendarContent::Events) => false,
+            Some(
+                CalendarContent::Holidays { .. } | CalendarContent::SpecialDays { .. } | CalendarContent::Live { .. },
+            ) => true,
+            _ => !it.look.is_happening(),
+        };
+        let color = it.color.clone().or_else(|| Some(calendar?.details.color.clone())).unwrap_or_default();
+        let icon = it.icon.clone().or_else(|| calendar?.details.icon.clone());
+        Some(Plan { whose: it.whose(calendar, me), occurrence: it.clone(), color, icon, is_mark })
+    };
+    // Something without a length is on, too.
+    let is_on = |it: &&Occurrence| it.starts_at < to && (it.ends_at > from || it.starts_at >= from);
+    let is_on = |it: &&Occurrence| it.status != EventStatus::Cancelled && is_on(it);
+    occurrences.iter().filter(is_on).filter_map(plan).collect()
+}
+
 impl Everybody {
     /// All that is on during a day, the first thing first. `None` until the hub has answered.
     pub fn on(&self, day: Date, cx: &App) -> Option<Vec<Plan>> {
         let known = self.known.ready()?;
-        let me = cx.global::<Account>().me.person.id;
-        let zone = TimeZone::system();
-        let (from, to) = (hub_dates::day_start(day, &zone), hub_dates::day_start(words::days_after(day, 1), &zone));
-        let plan = |it: &Occurrence| {
-            let calendar = known.calendars.iter().find(|calendar| calendar.id == it.calendar);
-            let is_mark = match calendar.map(|calendar| &calendar.details.content) {
-                // The weather and the photos of a day have places of their own.
-                Some(CalendarContent::Provided { .. }) if !it.look.is_happening() => return None,
-                Some(CalendarContent::Events) => false,
-                Some(
-                    CalendarContent::Holidays { .. }
-                    | CalendarContent::SpecialDays { .. }
-                    | CalendarContent::Live { .. },
-                ) => true,
-                _ => !it.look.is_happening(),
-            };
-            let whose = it.whose(calendar, me);
-            let Found { occurrence, color, icon, .. } = next::details(known, it.clone());
-            Some(Plan { occurrence, color, icon, whose, is_mark })
-        };
-        // Something without a length is on, too.
-        let is_on = |it: &&Occurrence| it.starts_at < to && (it.ends_at > from || it.starts_at >= from);
-        let is_on = |it: &&Occurrence| it.status != EventStatus::Cancelled && is_on(it);
-        Some(known.occurrences.iter().filter(is_on).filter_map(plan).collect())
+        Some(plans_on(day, &TimeZone::system(), &known.occurrences, &known.calendars, cx))
     }
 
     /// Ticks something off, or takes the tick away again. It looks like that right away.

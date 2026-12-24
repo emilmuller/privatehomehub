@@ -1,4 +1,4 @@
-//! Everybody's day, and everything that needs somebody. Home unfolds it, and it can have a window of its own.
+//! Everybody's day, and everything that needs somebody. Home unfolds it.
 
 use std::time::Duration;
 
@@ -6,13 +6,17 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Div, Entity, EventEmitter, FontWeight, Pixels, Task, Window, div, px,
 };
-use hub_app::{Account, Loaded, can_undo, online, show};
-use hub_calendar_ui::{Everybody, Plan, day as day_in_words};
+use hub_app::{Account, Loaded, can_undo, online};
+use hub_calendar_ui::{
+    Everybody, Plan,
+    board::{Board, Hands, ROW},
+    day as day_in_words, show_family,
+};
 use hub_client::protocol::notices::{NOTICES, NoticeKind, WantNotices};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, menu, smooth};
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
 
-use crate::{DAY, Today, board::Board, matters::Columns};
+use crate::{Today, matters::Columns};
 
 /// The calendar is known so many days ahead.
 const AHEAD: i32 = 59;
@@ -33,8 +37,6 @@ pub struct Whole {
     /// Another day than the one that matters now.
     day: Option<Date>,
     width: Pixels,
-    /// On Home it can be folded again, and opened in a window.
-    is_on_home: bool,
 }
 
 /// Somebody has seen enough.
@@ -43,7 +45,7 @@ pub struct Folded;
 impl EventEmitter<Folded> for Whole {}
 
 impl Whole {
-    pub fn new(is_on_home: bool, cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let today = Today::of(cx);
         cx.observe(&today, |_, _, cx| cx.notify()).detach();
         const KINDS: &[&str] = &[NOTICES, "notice_kinds"];
@@ -57,7 +59,6 @@ impl Whole {
             moves: None,
             day: None,
             width: px(0.),
-            is_on_home,
         }
     }
 
@@ -103,18 +104,16 @@ impl Whole {
             .items_center()
             .child(turn("earlier", Icon::ChevronLeft, "Previous day", -1, day <= now))
             .child(turn("later", Icon::ChevronRight, "Next day", 1, day >= now.saturating_add(AHEAD.days())))
-            .when(self.is_on_home, |this| {
-                this.child(Button::icon_only("apart", Icon::Window, "Open in new window").on_click(cx.listener(
-                    |_, _, _, cx| {
-                        show(DAY.thing(), cx);
-                        cx.emit(Folded);
-                    },
-                )))
-                .child(
-                    Button::icon_only("fold", Icon::ChevronDown, "Collapse")
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(Folded))),
-                )
-            });
+            .child(Button::icon_only("calendar", Icon::Calendar, "Open in Calendar").on_click(cx.listener(
+                |this, _, _, cx| {
+                    show_family(this.date(cx), cx);
+                    cx.emit(Folded);
+                },
+            )))
+            .child(
+                Button::icon_only("fold", Icon::ChevronDown, "Collapse")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Folded))),
+            );
         div()
             .flex()
             .items_center()
@@ -179,7 +178,7 @@ impl Render for Whole {
         let today = self.today.read(cx);
         let board = plans.map(|plans| {
             let board = Board {
-                everybody: &self.everybody,
+                hands: Hands::of(&self.everybody),
                 day,
                 now: &now,
                 people: &people,
@@ -187,6 +186,7 @@ impl Render for Whole {
                 forecast: today.forecast(),
                 light: today.light(day, cx),
                 width: self.width.as_f32(),
+                row: ROW,
             };
             board.draw(cx)
         });

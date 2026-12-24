@@ -586,7 +586,7 @@ An occurrence can carry a `sky`, which says from where to look, when and at what
 
 **How events repeat.** Either an iCalendar rule, also in other calendars (RFC 7529), or a `DayRule`: an anchor such as Easter, a full moon or a Hebrew date, and steps from there, such as two days before. Rules are worked out in the time that clocks show and only then placed in a time zone, so a lesson at four stays at four when clocks change.
 
-**What people see.** The month, the week, the day and the agenda are four ways to draw the same occurrences. Behind the hours is the sky of that day where the home is, from `hub_ui::Sky`, so nobody has to look up when it gets dark. The typing bar and the test home use the same reader as everything else, `hub_dates::read_event`.
+**What people see.** The month, the week, the day, the agenda and the family are five ways to draw the same occurrences. The family is one day with a row for everyone at home. Behind the hours is the sky of that day where the home is, from `hub_ui::Sky`, so nobody has to look up when it gets dark. The typing bar and the test home use the same reader as everything else, `hub_dates::read_event`.
 
 **One occurrence that differs** is an event of its own that remembers which one it replaces (`series_id`, `original`). Changing this and later ones ends the series and starts a new one. Every edit names the version it was made to, and an outdated one is refused.
 
@@ -606,7 +606,7 @@ A part of the hub can have trouble for a moment, or take too long, such as on a 
 
 **The day in a sentence** is put together from the same facts (`brief.rs`), and is there at once. With an AI, the small model says it better, a few times a day at most, only when the facts have changed, and only for people who have looked at their day lately. What it wrote is only used if every number in it is in the facts. An app keeps the words that it shows for as long as the facts stay the same.
 
-**Home** shows it without a place of its own (`hub-day-ui`): the sentence is under the greeting, the one thing that matters most stands where the house and the screens have their lines otherwise, and between them is the day as a line (`day_line`): bright while the sun is up, with what is on and where it is now. A click on something opens it, and a click beside it pulls up everybody's day hour by hour (`board`, and `hours` for where things go) and everything there is to look at (`matters`). The same has a window of its own. Nothing moves away under the pointer: what somebody is about to press keeps its place, better words wait until nobody is reading, and a card keeps its column.
+**Home** shows it without a place of its own (`hub-day-ui`): the sentence is under the greeting, the one thing that matters most stands where the house and the screens have their lines otherwise, and between them is the day as a line (`day_line`): bright while the sun is up, with what is on and where it is now. A click on something opens it, and a click beside it pulls up everybody's day hour by hour and everything there is to look at (`matters`). The hours are the calendar's `board`, which it has as the view "Family" (`family`, with `hours` for where things go); `Hands` say what a press does in each of the two places. Nothing moves away under the pointer: what somebody is about to press keeps its place, better words wait until nobody is reading, and a card keeps its column.
 
 ## Paperwork
 

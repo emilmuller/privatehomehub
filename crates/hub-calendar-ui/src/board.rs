@@ -1,21 +1,29 @@
-//! Everybody's day, hour by hour: a row for each of them, under the light and the weather of the day.
+//! Everybody's day, hour by hour: a row for each of them, under the light and the weather of the day. The calendar has it
+//! as a view, and Home shows the same.
 
 use std::rc::Rc;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Entity, FontWeight, Pixels, SharedString, Stateful, Window, div, px};
-use hub_app::Account;
-use hub_calendar_ui::{Everybody, Plan, Tint, done, open_event, when};
-use hub_client::protocol::{Person, calendar::Look, weather::Forecast};
+use gpui_kit::{
+    AnyElement, App, BoxShadow, Div, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point,
+    SharedString, Stateful, Window, black, div, point, px, relative, white,
+};
+use hub_app::{Account, weather_icon};
+use hub_client::protocol::{
+    Person,
+    calendar::{Look, Occurrence},
+    weather::Forecast,
+};
 use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, daylight::Daylight, region};
-use hub_weather_ui::icon as weather_icon;
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
+pub use crate::hours::span;
 use crate::{
-    hours::{Place, Scale, Side, arrange, hour_on, span},
-    ribbon::knob,
+    Everybody, Plan, Tint, done,
+    hours::{Place, Scale, Side, arrange, hour_on},
+    open_event, when,
 };
 
 /// One line of things that are on, and what is drawn of it.
@@ -28,8 +36,40 @@ const APART: f32 = 74.;
 /// The light, and where it is below the top.
 const LIGHT: f32 = 5.;
 
+/// So high is the row of somebody at least.
+pub const ROW: f32 = LANE + 12.;
+
+type OnOpen = Rc<dyn Fn(&Occurrence, &mut Window, &mut App)>;
+type OnMenu = Rc<dyn Fn(&Occurrence, Point<Pixels>, &mut Window, &mut App)>;
+type OnTick = Rc<dyn Fn(&Occurrence, &mut App)>;
+type OnAdd = Rc<dyn Fn(Option<Uuid>, u8, &mut Window, &mut App)>;
+
+/// What a press does. The calendar and Home each have their own way.
+#[derive(Clone)]
+pub struct Hands {
+    pub open: OnOpen,
+    /// For the right button.
+    pub menu: Option<OnMenu>,
+    pub tick: OnTick,
+    /// Plans something for this person at an hour that is free, or for everyone.
+    pub add: Option<OnAdd>,
+}
+
+impl Hands {
+    /// To look at, and to tick things off.
+    pub fn of(everybody: &Entity<Everybody>) -> Self {
+        let everybody = everybody.clone();
+        Self {
+            open: Rc::new(|it, window, cx| open_event(it.clone(), window, cx)),
+            menu: None,
+            tick: Rc::new(move |task, cx| everybody.update(cx, |everybody, cx| everybody.tick(task, cx))),
+            add: None,
+        }
+    }
+}
+
 pub struct Board<'a> {
-    pub everybody: &'a Entity<Everybody>,
+    pub hands: Hands,
     pub day: Date,
     pub now: &'a ZonedDateTime,
     pub people: &'a [Person],
@@ -37,6 +77,8 @@ pub struct Board<'a> {
     pub forecast: Option<&'a Forecast>,
     pub light: Rc<Daylight>,
     pub width: f32,
+    /// How high the row of somebody is, or more if there is more in it. Not less than [`ROW`].
+    pub row: f32,
 }
 
 /// Whose row it is. What does not say whose time it takes is for everybody.
@@ -63,7 +105,8 @@ impl<'a> Board<'a> {
             };
             self.plans().filter(|(_, plan)| is_theirs(plan)).collect::<Vec<_>>()
         };
-        let everybody = Some((None, of(None))).filter(|(_, plans)| !plans.is_empty());
+        // Whoever can plan something can also do that for everyone.
+        let everybody = Some((None, of(None))).filter(|(_, plans)| self.hands.add.is_some() || !plans.is_empty());
         everybody.into_iter().chain(self.people.iter().map(|person| (Some(person), of(Some(person))))).collect()
     }
 
@@ -72,7 +115,7 @@ impl<'a> Board<'a> {
     fn hours(&self, cx: &App) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let names = if self.width < 860. { 104. } else { 136. };
+        let names = if self.width < 860. { 118. } else { 136. };
         let zone = self.zone();
         let is_today = self.day == self.now.date();
         let now = hour_on(self.day, self.now.timestamp(), zone);
@@ -84,11 +127,13 @@ impl<'a> Board<'a> {
         let rows = self.rows();
         let rows = rows.iter().enumerate().map(|(index, (whose, plans))| {
             div()
+                .relative()
                 .flex()
                 .items_center()
-                .min_h(px(LANE + 12.))
+                .min_h(px(self.row))
                 .py(px(6.))
                 .when(index > 0, |this| this.border_t_1().border_color(c.divider))
+                .children(self.free(index, *whose, plans, scale, names, cx))
                 .child(div().flex_none().w(px(names)).pr(px(12.)).child(name(*whose, cx)))
                 .child(self.track(plans, scale, cx))
         });
@@ -113,6 +158,48 @@ impl<'a> Board<'a> {
             .child(div().relative().pl(px(names)).pb(px(6.)).child(head))
             .child(div().relative().flex().flex_col().children(rows))
             .into_any_element()
+    }
+
+    /// The hours of a row, each to press where nothing is on. What is on lies over them.
+    fn free(
+        &self,
+        row: usize,
+        whose: Whose,
+        plans: &[(usize, &Plan)],
+        scale: Scale,
+        names: f32,
+        cx: &App,
+    ) -> Vec<Stateful<Div>> {
+        let Some(add) = &self.hands.add else { return Vec::new() };
+        let style = cx.style();
+        let person = whose.map(|person| person.id);
+        let hours = (scale.first..scale.last).map(|hour| {
+            let add = add.clone();
+            let group = SharedString::from(format!("free-{row}-{hour}"));
+            let (from, until) = (f32::from(hour), f32::from(hour) + 1.);
+            let is_free = plans.iter().all(|(_, plan)| {
+                let (starts, ends) = span(self.day, plan, self.zone());
+                is_all_day_task(plan, self.day, self.zone()) || ends <= from || starts >= until
+            });
+            let plus = Icon::Add.size(px(16.)).text_color(style.colors.text_tertiary);
+            let plus = div().invisible().group_hover(group.clone(), |this| this.visible()).child(plus);
+            div()
+                .id(("free", row * 24 + usize::from(hour)))
+                .group(group)
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(is_free, |this| this.child(plus))
+                .absolute()
+                .top(px(3.))
+                .bottom(px(3.))
+                .left(px(names + scale.x(f32::from(hour))))
+                .w(px(scale.hour()))
+                .rounded(px(7.))
+                .hover(|this| this.bg(style.colors.subtle_hover))
+                .on_click(move |_, window, cx| add(person, hour, window, cx))
+        });
+        hours.collect()
     }
 
     /// The weather, the light and the hours, and how far down the light is.
@@ -194,7 +281,7 @@ impl<'a> Board<'a> {
             .flex_col()
             .flex_none()
             .w(px(scale.width))
-            .when(is_empty, |this| {
+            .when(is_empty && self.hands.add.is_none(), |this| {
                 this.child(div().text_body(&style).text_color(style.colors.text_tertiary).child("No events"))
             })
             .when(lanes > 0, |this| {
@@ -211,6 +298,21 @@ impl<'a> Board<'a> {
     fn time(&self, plan: &Plan) -> Option<String> {
         let (from, until) = span(self.day, plan, self.zone());
         (from > 0. || until < 24.).then(|| region().time(self.zone().to_datetime(plan.occurrence.starts_at).time()))
+    }
+
+    /// Whatever stands for something that is on. A press opens it.
+    fn thing(&self, id: (&'static str, usize), plan: &Plan) -> Stateful<Div> {
+        let (open, shown) = (self.hands.open.clone(), plan.occurrence.clone());
+        let menu = self.hands.menu.clone().map(|menu| (menu, plan.occurrence.clone()));
+        div().id(id).occlude().on_click(move |_, window, cx| open(&shown, window, cx)).when_some(
+            menu,
+            |this, (menu, shown)| {
+                this.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    menu(&shown, event.position, window, cx);
+                })
+            },
+        )
     }
 
     fn bar(&self, index: usize, plan: &Plan, place: Place, cx: &App) -> Stateful<Div> {
@@ -255,9 +357,7 @@ impl<'a> Board<'a> {
             div().flex().flex_none().w(px(place.room)).when(!after, |this| this.justify_end()).child(words(color))
         };
         let left = if place.words == Side::Before { place.left - place.room - 4. } else { place.left };
-        let shown = plan.occurrence.clone();
-        div()
-            .id(("plan", index))
+        self.thing(("plan", index), plan)
             .group("plan")
             .absolute()
             .left(px(left))
@@ -265,7 +365,6 @@ impl<'a> Board<'a> {
             .h(px(BAR))
             .flex()
             .gap(px(4.))
-            .on_click(move |_, window, cx| open_event(shown.clone(), window, cx))
             .tooltip(about(plan, self.now.date()))
             .when(place.words == Side::Before, |this| this.child(beside(false)))
             .child(bar)
@@ -277,10 +376,32 @@ impl<'a> Board<'a> {
         let style = cx.style();
         let c = &style.colors;
         let is_done = done(&plan.occurrence) == Some(true);
-        let tint = Tint::of(&plan.color, &style);
-        let everybody = self.everybody.clone();
-        let (ticked, shown) = (plan.occurrence.clone(), plan.occurrence.clone());
-        let circle = div()
+        self.thing(("task", index), plan)
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(BAR - 3.))
+            .pl(px(6.))
+            .pr(px(9.))
+            .rounded_full()
+            .border_1()
+            .border_color(c.divider)
+            .text_size(px(12.5))
+            .text_color(if is_done { c.text_tertiary } else { c.text })
+            .hover(|this| this.bg(c.subtle_hover))
+            .child(self.circle(index, plan, is_done, cx))
+            .child(
+                div()
+                    .when(is_done, |this| this.line_through())
+                    .child(SharedString::from(plan.occurrence.title.clone())),
+            )
+    }
+
+    /// Ticks something off, or brings it back.
+    fn circle(&self, index: usize, plan: &Plan, is_done: bool, cx: &App) -> Stateful<Div> {
+        let tint = Tint::of(&plan.color, &cx.style());
+        let (tick, ticked) = (self.hands.tick.clone(), plan.occurrence.clone());
+        div()
             .id(("tick", index))
             .role(gpui_kit::Role::CheckBox)
             .aria_label(if is_done { "Mark as not done" } else { "Mark as done" })
@@ -296,29 +417,8 @@ impl<'a> Board<'a> {
             .when(is_done, |this| this.bg(tint.solid).text_color(tint.on_solid).child(Icon::Check.size(px(10.))))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                everybody.update(cx, |everybody, cx| everybody.tick(&ticked, cx));
-            });
-        div()
-            .id(("task", index))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .h(px(BAR - 3.))
-            .pl(px(6.))
-            .pr(px(9.))
-            .rounded_full()
-            .border_1()
-            .border_color(c.divider)
-            .text_size(px(12.5))
-            .text_color(if is_done { c.text_tertiary } else { c.text })
-            .hover(|this| this.bg(c.subtle_hover))
-            .on_click(move |_, window, cx| open_event(shown.clone(), window, cx))
-            .child(circle)
-            .child(
-                div()
-                    .when(is_done, |this| this.line_through())
-                    .child(SharedString::from(plan.occurrence.title.clone())),
-            )
+                tick(&ticked, cx);
+            })
     }
 
     // One after the other
@@ -336,18 +436,24 @@ impl<'a> Board<'a> {
             let people = plan.whose.iter().filter_map(|id| self.people.iter().find(|person| person.id == *id));
             let faces: Vec<_> =
                 people.take(4).map(|person| Avatar::new(person.name.clone()).of(person.id).size(px(22.))).collect();
-            div().flex().flex_none().gap(px(3.)).children(faces)
+            // It is for everyone when it is nobody's in particular.
+            let everyone = faces.is_empty().then(|| Icon::People.size(px(22.)).painted());
+            div().flex().flex_none().gap(px(3.)).children(faces).children(everyone)
         };
         let lines = plans.into_iter().map(|(index, plan)| {
             let is_over = plan.occurrence.ends_at <= self.now.timestamp();
             let tint = Tint::of(&plan.color, &style);
-            let time = match done(&plan.occurrence) {
+            let is_done = done(&plan.occurrence);
+            let bar = div().w(px(4.)).h(px(20.)).rounded_full().bg(tint.solid);
+            let sign = match is_done {
+                Some(is_done) => self.circle(index, plan, is_done, cx).into_any_element(),
+                None => bar.into_any_element(),
+            };
+            let time = match is_done {
                 Some(_) if self.time(plan).is_none() => "Tasks".into(),
                 _ => self.time(plan).unwrap_or_else(|| "All day".into()),
             };
-            let shown = plan.occurrence.clone();
-            div()
-                .id(("line", index))
+            self.thing(("line", index), plan)
                 .flex()
                 .items_center()
                 .gap(px(10.))
@@ -356,9 +462,8 @@ impl<'a> Board<'a> {
                 .mx(px(-8.))
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(c.subtle_hover))
-                .on_click(move |_, window, cx| open_event(shown.clone(), window, cx))
                 .child(div().flex_none().w(px(58.)).text_caption(&style).child(time))
-                .child(div().flex_none().w(px(4.)).h(px(20.)).rounded_full().bg(tint.solid))
+                .child(div().flex().flex_none().justify_center().w(px(16.)).child(sign))
                 .children(plan.icon.as_ref().map(|icon| Picture::new(icon).size(px(18.))))
                 .child(
                     div()
@@ -366,7 +471,8 @@ impl<'a> Board<'a> {
                         .min_w_0()
                         .truncate()
                         .text_body(&style)
-                        .when(is_over, |this| this.text_color(c.text_tertiary))
+                        .when(is_over || is_done == Some(true), |this| this.text_color(c.text_tertiary))
+                        .when(is_done == Some(true), |this| this.line_through())
                         .child(SharedString::from(plan.occurrence.title.clone())),
                 )
                 .child(faces(plan))
@@ -375,9 +481,7 @@ impl<'a> Board<'a> {
             .flex()
             .flex_col()
             .children(lines)
-            .when(is_empty, |this| {
-                this.child(div().text_body(&style).text_color(c.text_tertiary).child("No events today"))
-            })
+            .when(is_empty, |this| this.child(div().text_body(&style).text_color(c.text_tertiary).child("No events")))
             .into_any_element()
     }
 }
@@ -423,7 +527,7 @@ fn words_width(plan: &Plan, time: Option<&str>) -> f32 {
     18. + icon + letters(&plan.occurrence.title) + time.map_or(0., |time| letters(time) + 5.)
 }
 
-pub(crate) fn about(plan: &Plan, today: Date) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
+pub fn about(plan: &Plan, today: Date) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
     let it = &plan.occurrence;
     let mut lines = vec![it.title.clone(), when(&it.when, today)];
     lines.extend(Some(it.location.clone()).filter(|place| !place.is_empty()));
@@ -437,4 +541,26 @@ pub fn faces(people: &[Person]) -> Vec<AnyElement> {
         div().ml(px(-6.)).child(Avatar::new(person.name.clone()).of(person.id).size(px(22.))).into_any_element()
     };
     people.iter().take(5).map(face).collect()
+}
+
+/// Says where it is now on a line with colours. `down` is where its middle is.
+fn knob(across: f32, down: Pixels, color: Hsla) -> Div {
+    const SIZE: Pixels = px(11.);
+    div()
+        .absolute()
+        .left(relative(across))
+        .top(down - SIZE / 2.)
+        .ml(-SIZE / 2.)
+        .size(SIZE)
+        .rounded_full()
+        .bg(color)
+        .border(px(2.))
+        .border_color(white())
+        .shadow(vec![BoxShadow {
+            color: black().opacity(0.35),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(3.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
 }

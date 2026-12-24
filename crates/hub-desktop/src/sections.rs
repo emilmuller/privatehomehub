@@ -15,7 +15,6 @@ static PLACES: &[Section] = &[
     hub_chat_ui::ASSISTANT,
     hub_calendar_ui::CALENDAR,
     hub_mail_ui::MAIL,
-    hub_day_ui::DAY,
     hub_messages_ui::MAP,
     hub_weather_ui::WEATHER,
     hub_house_ui::HOUSE,

@@ -26,7 +26,8 @@ use crate::{
 
 actions!(finder, [Up, Down, Take, Leave]);
 
-const KEYS: &str = "Finder > Input";
+/// Where the keys of the search count.
+const CONTEXT: &str = "Finder";
 const WIDTH: Pixels = px(640.);
 const HEIGHT: Pixels = px(500.);
 const LINE: Pixels = px(38.);
@@ -42,11 +43,12 @@ struct Open(Option<AnyWindowHandle>);
 impl Global for Open {}
 
 pub fn init(cx: &mut App) {
+    let keys = format!("{CONTEXT} > Input");
     cx.bind_keys([
-        KeyBinding::new("up", Up, Some(KEYS)),
-        KeyBinding::new("down", Down, Some(KEYS)),
-        KeyBinding::new("enter", Take, Some(KEYS)),
-        KeyBinding::new("escape", Leave, Some(KEYS)),
+        KeyBinding::new("up", Up, Some(&keys)),
+        KeyBinding::new("down", Down, Some(&keys)),
+        KeyBinding::new("enter", Take, Some(&keys)),
+        KeyBinding::new("escape", Leave, Some(&keys)),
     ]);
 }
 
@@ -442,7 +444,7 @@ impl Render for Finder {
                     .children(lines),
             );
         div()
-            .key_context("Search")
+            .key_context(CONTEXT)
             .size_full()
             .p(FLOATING_SHADOW)
             .font_family(style.text_font.clone())

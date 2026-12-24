@@ -4,8 +4,11 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, ElementId, Entity, Global, Pixels, SharedString};
-use hub_client::protocol::{Location, Me, Outside, Person, PersonSummary};
-use hub_ui::{Light, Place, Weather, set_place, set_weather};
+use hub_client::protocol::{
+    Location, Me, Outside, Person, PersonSummary,
+    weather::{Conditions, Sky},
+};
+use hub_ui::{Icon, Light, Place, Weather, set_place, set_weather};
 use uuid::Uuid;
 
 use crate::{Account, Loaded};
@@ -53,6 +56,23 @@ impl HomeWeather {
     pub fn get(&self) -> &Outside {
         &self.0
     }
+}
+
+/// The picture of a sky, wherever the app shows the weather.
+pub fn weather_icon(sky: Conditions, night: bool) -> Icon {
+    Icon::Named(match sky.kind {
+        Sky::Rain | Sky::Sleet | Sky::Snow if sky.thunder => "storm",
+        Sky::Clear if night => "moon",
+        Sky::Clear => "sun",
+        Sky::Fair | Sky::PartlyCloudy if night => "weather-night",
+        Sky::Fair | Sky::PartlyCloudy => "weather",
+        Sky::Cloudy => "cloud",
+        Sky::Fog => "fog",
+        Sky::Rain if sky.showers && !night => "showers",
+        Sky::Rain => "rain",
+        Sky::Sleet => "sleet",
+        Sky::Snow => "snowfall",
+    })
 }
 
 fn as_said(weather: hub_client::protocol::Weather) -> Weather {
