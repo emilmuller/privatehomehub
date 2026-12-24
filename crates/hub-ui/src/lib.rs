@@ -58,7 +58,7 @@ pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use choose::{
     Choice, DateField, Picked, Pictured, RightClickMenu, Segmented, date_state, flyout, menu, menu_at, menu_layer,
-    open_menu, options, switch,
+    on_off, open_menu, options, switch,
 };
 pub use code_colors::code_colors;
 pub use code_field::CodeField;

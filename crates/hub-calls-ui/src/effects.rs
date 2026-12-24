@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use hub_app::{PICTURES, ask_file};
 use hub_calls::{Behind, Look, Scene};
-use hub_ui::{ActiveStyle, Button, Icon, Notice, StyledText, Tone, motion::GLIDE, open_beside, smooth, switch};
+use hub_ui::{ActiveStyle, Button, Icon, Notice, StyledText, Tone, motion::GLIDE, on_off, open_beside, smooth};
 
 use crate::{
     Calls,
@@ -317,7 +317,7 @@ impl Render for Effects {
                     .flex_col()
                     .child(name)
                     .child(div().text_caption(&style).text_color(c.text_secondary).child(words));
-                div().flex().items_center().child(words).child(switch(id, if on { "On" } else { "Off" }, on, cx, turn))
+                div().flex().items_center().child(words).child(on_off(id, name, on, cx, turn))
             };
         let effects = [
             effect("light", LOW_LIGHT, "Brightens your face in a dark room", look.light, |look, on| {
