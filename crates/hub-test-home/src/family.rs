@@ -1,4 +1,6 @@
-use std::{fs, path::Path};
+use std::{fs, net::SocketAddr, path::Path};
+
+use anyhow::Context;
 
 use hub_client::{
     Error, Hub, Session, SignUp,
@@ -48,6 +50,19 @@ impl Family {
         Ok(family)
     }
 
+    /// The same people in a home where they live already.
+    pub async fn come_home(hub: SocketAddr) -> anyhow::Result<Self> {
+        let bob = sign_in(hub, "bob").await?;
+        let leo = bob.people().await?.into_iter().map(|one| one.person).find(|person| person.name == "Leo Berg");
+        Ok(Self {
+            alice: sign_in(hub, "alice").await?,
+            emma: sign_in(hub, "emma").await?,
+            rose: sign_in(hub, "rose").await?,
+            leo: leo.context("Leo does not live here any more")?,
+            bob,
+        })
+    }
+
     /// Everybody but Bob has a picture, so that whoever tries things out as Bob can choose one.
     pub async fn choose_pictures(&self, samples: &Path) -> anyhow::Result<()> {
         for (session, picture) in
@@ -66,6 +81,11 @@ impl Family {
         }
         Ok(())
     }
+}
+
+pub async fn sign_in(hub: SocketAddr, username: &str) -> anyhow::Result<Session> {
+    let hub = Hub::find(&format!("127.0.0.1:{}", hub.port())).await?;
+    hub.sign_in(username, PASSWORD).await.with_context(|| format!("{username} cannot sign in"))
 }
 
 pub async fn invite(hub: &Hub, owner: &Session, username: &str, name: &str) -> anyhow::Result<Session> {
