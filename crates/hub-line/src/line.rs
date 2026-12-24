@@ -19,10 +19,16 @@ use str0m::{
     ice::IceCreds,
     media::{Frequency, KeyframeRequestKind, MediaKind, Mid},
     net::{Protocol, Receive},
-    rtp::{RtpWrite, SeqNo, Ssrc},
+    rtp::{RtpPacket, RtpWrite, SeqNo, Ssrc},
 };
 
-use crate::{Kind, LineError, Result, pieces::Missing};
+use crate::{
+    Kind, LineError, Result,
+    again::{self, Gaps, Heard, Said},
+    jam::{CALM, Peek, Peeked, Report, Watch},
+    pieces::Missing,
+    spare::{Mended, Mender, Spares},
+};
 
 /// What two devices tell each other before they can connect. It travels as a signal in the chat: sealed for its members
 /// and signed, so nobody else can answer in the name of a device.
@@ -59,7 +65,7 @@ fn written(places: &[SocketAddr]) -> Vec<String> {
 pub struct Lane {
     pub whose: u16,
     pub kind: Kind,
-    /// Pieces of pictures that got lost the first time have a lane of their own, so they do not wait behind others.
+    /// What got lost the first time has a lane of its own, so it does not wait behind other things.
     pub again: bool,
 }
 
@@ -68,14 +74,10 @@ impl Lane {
         Mid::from(format!("{}-{}{}", self.whose, self.kind as u8, u8::from(self.again)).as_str())
     }
 
-    /// The same on both sides. Each lane has two: one for packets and one for padding and what is sent again.
+    /// The same on both sides.
     fn ssrc(self) -> Ssrc {
         let whose = 1 + u32::from(self.whose);
         Ssrc::from(whose << 8 | (self.kind as u32) << 2 | u32::from(self.again) << 1)
-    }
-
-    fn second(self) -> Ssrc {
-        Ssrc::from(*self.ssrc() | 1)
     }
 
     fn of(ssrc: Ssrc) -> Option<Self> {
@@ -118,11 +120,13 @@ pub struct Health {
     pub round_trip: Option<Duration>,
     /// The share of our packets that got lost, from 0 to 1.
     pub loss: f32,
+    /// A moment ago more was sent than fits, so much of it did not arrive. That says nothing about what gets lost later.
+    pub jammed: bool,
 }
 
 /// Kinds of packets. What is in them is sealed, so the names of the codecs mean nothing.
-const SOUND: (u8, u8) = (96, 97);
-const PICTURE: (u8, u8) = (98, 99);
+const SOUND: u8 = 96;
+const PICTURE: u8 = 98;
 
 /// What a line has room for before anybody measured it. It takes less than a second to find out that there is more, and
 /// much longer to drain a line that was given too much.
@@ -131,12 +135,59 @@ pub const FIRST_GUESS: u32 = 1_500_000;
 /// The same between two devices in one network.
 const FIRST_GUESS_NEAR: u32 = 12_000_000;
 
+/// The share of a slow line that is used. Something has to be left over, or things would begin to wait again.
+const SPARE: f64 = 0.85;
+/// ...and so much is, whatever WebRTC thinks.
+const LEAST_SURE: f64 = 0.7;
+/// A jam should be over after about this long.
+const PASSES: Duration = Duration::from_millis(300);
+/// No line is so slow that less than this fits.
+const LEAST: u32 = 24_000;
+/// Enough for a voice and nothing else.
+const VOICE_ONLY: u32 = 100_000;
+
+/// When asking for a lost piece of a voice takes longer than this, the packets after it bring it sooner.
+const SHORT: Duration = Duration::from_millis(30);
+
 /// How long a line looks for more room than it needs, see [`Line::look_for`].
 const FIRST: Duration = Duration::from_millis(1000);
 /// How often it looks for more in the first seconds, and later.
 const OFTEN: Duration = Duration::from_millis(600);
 const BEGINNING: Duration = Duration::from_secs(8);
 const LATER: Duration = Duration::from_secs(4);
+
+/// After a jam a line is careful: it only peeks whether there is more room now, and looks closer if that seems to be so.
+/// When that was in vain it waits twice as long before the next time, because every look delays the voice a little on a
+/// slow line. In case peeking tells nothing, it also looks after the longest pause.
+const REST: Duration = Duration::from_secs(2);
+const PAUSES: (Duration, Duration) = (Duration::from_secs(4), Duration::from_secs(30));
+/// How long a careful look takes, and when it is clear what came of it.
+const GLANCE: Duration = Duration::from_millis(20);
+const CLEAR: Duration = Duration::from_millis(1000);
+const SOON: Duration = Duration::from_millis(250);
+/// Addresses need so many bytes a packet on the way...
+const ADDRESSES: usize = 28;
+/// ...and this is all there is around what is sent.
+const AROUND: usize = ADDRESSES + 36;
+/// Where the other end says that there is a jam.
+const JAMS: Lane = Lane { whose: 0, kind: Kind::Word, again: false };
+/// Words are said again by those who say them, so what looks for more room can use that lane.
+const PEEKS: Lane = Lane { whose: 0, kind: Kind::Word, again: true };
+/// How often a line that became slow is asked whether it has become better, and what counts as better.
+const PEEK: Duration = Duration::from_millis(1000);
+const BETTER: f64 = 1.5;
+
+/// If more than this gets lost, and so much more than usual, then it may be because too much is sent.
+const LOSES: f64 = 0.05;
+const LOSES_MORE: f64 = 1.5;
+const LOSES_MANY: f64 = 0.1;
+const LOSES_SOME: f64 = 0.01;
+/// A voice is said twice if there is so much room, the second time after so long. Things get lost together, but rarely
+/// for so long.
+const REPEATS_FROM: u32 = 800_000;
+const REPEAT: Duration = Duration::from_millis(30);
+/// After so long it is clear whether less gets lost when less is sent.
+const TRIAL: Duration = Duration::from_millis(1300);
 
 /// Whether two addresses look like the same network. A wrong answer only makes the beginning of a call a little worse.
 fn is_near(one: SocketAddr, other: SocketAddr) -> bool {
@@ -166,7 +217,88 @@ pub struct Line {
     wants: u32,
     first_look: u32,
     room: u32,
+    measured: bool,
+    /// How much of the room for what is new came or went since somebody heard of it.
+    told: f64,
     looks: Option<Looks>,
+    now: Instant,
+    /// Whether everything that arrives is late.
+    watch: Watch,
+    /// What was sent piles up on the way.
+    jammed: Option<Jammed>,
+    /// Until when what gets lost is because of a jam.
+    recovers: Option<Instant>,
+    round_trip: Option<Duration>,
+    /// Sound that is missing here, and what was said here, in case the other end misses it.
+    gaps: BTreeMap<Lane, Gaps>,
+    said: BTreeMap<Lane, Said>,
+    heard: BTreeMap<Lane, Heard>,
+    /// What is said a second time soon.
+    repeats: VecDeque<(Instant, Lane, u32, Vec<u8>)>,
+    careful: Option<Careful>,
+    sent: Sent,
+    /// When the other end said the last time that nothing waits.
+    calm: Option<Instant>,
+    losses: Losses,
+    spares: BTreeMap<Lane, Spares>,
+    menders: BTreeMap<Lane, Mender>,
+    peeked: Peeked,
+    /// Some of what was sent a moment ago, to be sent once more. Only while the encryption begins.
+    twice: VecDeque<(Instant, Step)>,
+}
+
+/// How much was sent in the last moments.
+struct Sent {
+    since: Instant,
+    bytes: usize,
+    /// Those of them that were sent for the first time.
+    new: usize,
+    /// How many times as much is sent as what is new, on average.
+    times: f64,
+    /// In bits a second, in the two moments before.
+    rates: [f64; 2],
+}
+
+/// Some lines lose things all the time, however little is sent. Others lose what does not fit. Only sending less for a
+/// moment tells which it is.
+#[derive(Default)]
+struct Losses {
+    /// The share that gets lost at the moment. Rises quickly and falls slowly.
+    now: f64,
+    /// The share that gets lost all the time.
+    usual: f64,
+    were_much: bool,
+    trial: Option<Trial>,
+}
+
+struct Trial {
+    since: Instant,
+    lost: f64,
+    /// How much was sent before.
+    room: u32,
+}
+
+struct Jammed {
+    since: Instant,
+    /// It should be over by then, in case nobody says so.
+    until: Instant,
+    /// What the line had room for before.
+    before: u32,
+    /// What it has room for now. `None` as long as this is only a guess.
+    fits: Option<u32>,
+}
+
+struct Careful {
+    /// When to look the next time, or before that if a peek shows more room.
+    next: Instant,
+    soonest: Instant,
+    peek: Instant,
+    pause: Duration,
+    seemed_better: bool,
+    /// When it looked for more room, and how much there was.
+    looked: Option<(Instant, u32)>,
+    /// All that fitted during the last jam.
+    fits: u32,
 }
 
 /// How a line finds out that more fits through than it thought.
@@ -183,12 +315,59 @@ struct Early {
     data: Box<[u8]>,
 }
 
+/// All packets of a handshake have to arrive before anybody hears anything, and if one gets lost, the encryption only
+/// tries again after a second. They are few and small, so they are sent twice, but not at once: things get lost together.
+const AGAIN: Duration = Duration::from_millis(30);
+
 /// More does not come before both ends are sure.
 const MOST_EARLY: usize = 8;
 
 /// The first packets of the encryption (RFC 7983).
 fn is_handshake(data: &[u8]) -> bool {
     matches!(data.first(), Some(20..=63))
+}
+
+impl Careful {
+    fn new(now: Instant, fits: u32, pause: Duration) -> Self {
+        let mut careful = Self { next: now, soonest: now, peek: now, pause, seemed_better: false, looked: None, fits };
+        careful.rest(now);
+        careful
+    }
+
+    fn rest(&mut self, now: Instant) {
+        (self.next, self.soonest, self.peek) = (now + PAUSES.1, now + REST, now + REST);
+    }
+}
+
+impl Sent {
+    const MOMENT: Duration = Duration::from_millis(500);
+
+    fn add(&mut self, now: Instant, bytes: usize, is_new: bool) {
+        self.pass(now);
+        self.bytes += bytes;
+        self.new += if is_new { bytes } else { 0 };
+    }
+
+    fn pass(&mut self, now: Instant) {
+        let took = now - self.since;
+        if took >= Self::MOMENT {
+            self.rates = [self.bytes as f64 * 8. / took.as_secs_f64(), self.rates[0]];
+            if self.new > 0 {
+                self.times += ((self.bytes as f64 / self.new as f64).min(2.) - self.times) / 2.;
+            }
+            (self.since, self.bytes, self.new) = (now, 0, 0);
+        }
+    }
+
+    fn most(&mut self, now: Instant) -> f64 {
+        self.pass(now);
+        self.rates[0].max(self.rates[1])
+    }
+}
+
+/// Packets with sound, pictures or nothing at all are numbered, reports are not (RFC 5761).
+fn is_numbered(data: &[u8]) -> bool {
+    matches!(data, [128..=191, kind, ..] if !(64..96).contains(&(kind & 0x7f)))
 }
 
 impl Line {
@@ -198,16 +377,22 @@ impl Line {
             .set_rtp_mode(true)
             .set_dtls_version(DtlsVersion::Dtls13)
             .enable_bwe(Some(Bitrate::from(u64::from(FIRST_GUESS))))
+            // Otherwise it says how much fitted on average in the last three seconds, which is far too late on a line that
+            // has just become slow.
+            .set_bwe_smoothing(false)
             .set_send_buffer_audio(100)
             .set_send_buffer_video(4000)
-            .set_stats_interval(Some(Duration::from_secs(1)));
-        for ((first, again), codec) in [(SOUND, Codec::Opus), (PICTURE, Codec::H264)] {
+            .set_stats_interval(Some(Duration::from_secs(1)))
+            // What they say is known already, and on a slow line they would take the room of a voice.
+            .set_rtcp_report_interval_audio(Duration::from_secs(5))
+            .set_rtcp_report_interval_video(Duration::from_secs(5));
+        for (kind, codec) in [(SOUND, Codec::Opus), (PICTURE, Codec::H264)] {
             let (rate, channels) = match codec {
                 Codec::Opus => (Frequency::FORTY_EIGHT_KHZ, Some(2)),
                 _ => (Frequency::NINETY_KHZ, None),
             };
             let format = FormatParams::default();
-            config.codec_config().add_config(first.into(), Some(again.into()), codec, rate, channels, format);
+            config.codec_config().add_config(kind.into(), None, codec, rate, channels, format);
         }
         let mut rtc = config.build(now);
         for place in places {
@@ -234,17 +419,32 @@ impl Line {
             wants: 0,
             first_look: 0,
             room: FIRST_GUESS,
+            measured: false,
+            told: 0.,
             looks: None,
+            now,
+            watch: Watch::default(),
+            jammed: None,
+            recovers: None,
+            round_trip: None,
+            gaps: BTreeMap::new(),
+            said: BTreeMap::new(),
+            heard: BTreeMap::new(),
+            repeats: VecDeque::new(),
+            careful: None,
+            sent: Sent { since: now, bytes: 0, new: 0, times: 1., rates: [0.; 2] },
+            calm: None,
+            losses: Losses::default(),
+            spares: BTreeMap::new(),
+            menders: BTreeMap::new(),
+            peeked: Peeked::default(),
+            twice: VecDeque::new(),
         }
     }
 
     /// Everything that a stream of a device needs, on both ends.
     pub fn lanes(whose: u16, kind: Kind) -> impl Iterator<Item = Lane> {
-        [false, true].into_iter().filter(move |again| !again || kind.is_picture()).map(move |again| Lane {
-            whose,
-            kind,
-            again,
-        })
+        [false, true].into_iter().map(move |again| Lane { whose, kind, again })
     }
 
     /// What the hub sends to one device of another one.
@@ -298,10 +498,9 @@ impl Line {
         if self.receiving.insert(lane) {
             self.declare(lane);
             let mut direct = self.rtc.direct_api();
-            let stream = direct.expect_stream_rx(lane.ssrc(), Some(lane.second()), lane.mid(), None);
-            // WebRTC only remembers the last hundred packets, which is a twentieth of a second for good pictures. So
-            // `pieces` finds out what is missing by itself, and knows better what is still worth asking for.
-            stream.suppress_nack(lane.kind.is_picture());
+            // What got lost is asked for elsewhere: pictures in `pieces`, which knows best what is still worth asking for, and
+            // sound in `again`.
+            direct.expect_stream_rx(lane.ssrc(), None, lane.mid(), None).suppress_nack(true);
         }
     }
 
@@ -309,10 +508,7 @@ impl Line {
         if self.sending.insert(lane) {
             self.declare(lane);
             let mut direct = self.rtc.direct_api();
-            let stream = direct.declare_stream_tx(lane.ssrc(), Some(lane.second()), lane.mid(), None);
-            let kept = if lane.kind.is_picture() { 4000 } else { 100 };
-            // A line that loses a lot needs a lot sent again. The estimate of what fits through counts that in.
-            stream.set_rtx_cache(kept, Duration::from_secs(1), Some(0.5));
+            direct.declare_stream_tx(lane.ssrc(), None, lane.mid(), None);
         }
     }
 
@@ -326,24 +522,55 @@ impl Line {
     /// Sends a packet. `time` is when it was recorded: in samples for sound, in 90,000ths of a second for pictures.
     pub fn send(&mut self, now: Instant, lane: Lane, time: u32, last: bool, data: Vec<u8>) {
         let number = self.numbers.entry(lane).or_insert_with(|| SeqNo::from(0));
-        let kind = if lane.kind.is_picture() { PICTURE.0 } else { SOUND.0 };
-        let packet = RtpWrite::new(kind.into(), number.inc(), time, now, data).marker(last).nackable(true);
+        let kind = if lane.kind.is_picture() { PICTURE } else { SOUND };
+        self.sent.add(now, data.len() + AROUND, !lane.again);
+        let number = number.inc();
+        let spares = if lane.kind.is_picture() && !lane.again {
+            self.spares.entry(lane).or_default().sent(*number as u16, time, &data, last, self.losses.now)
+        } else {
+            Vec::new()
+        };
+        if lane.kind.is_sound() && !lane.again {
+            self.said.entry(lane).or_default().keep(*number as u16, time, &data);
+            if self.is_worth_repeating() {
+                self.repeats.push_back((now + REPEAT, Lane { again: true, ..lane }, time, data.clone()));
+            }
+        }
+        let packet = RtpWrite::new(kind.into(), number, time, now, data).marker(last).nackable(false);
         match self.rtc.direct_api().stream_tx(&lane.ssrc()) {
             Some(stream) => stream.write_rtp(packet),
             None => tracing::debug!("{lane:?} is not open"),
         }
+        // Among what is sent again, only spare packets are the last of something.
+        spares.into_iter().for_each(|spare| self.send(now, Lane { again: true, ..lane }, time, true, spare));
+    }
+
+    /// Whether to say everything twice: things get lost, asking for them would take too long, and there is plenty of room.
+    fn is_worth_repeating(&self) -> bool {
+        self.losses.now > LOSES_SOME
+            && self.room > REPEATS_FROM
+            && self.jammed.is_none()
+            && self.round_trip.is_none_or(|trip| trip >= SHORT)
+    }
+
+    /// Sends a piece of a picture that got lost once more. Where so much gets lost it may well happen again, so it goes
+    /// twice, but not at once: things get lost together.
+    pub fn send_again(&mut self, now: Instant, lane: Lane, pieces: Vec<(u32, Vec<u8>)>) {
+        let times = if self.losses.now > LOSES_MANY { 2 } else { 1 };
+        for (time, piece) in std::iter::repeat_n(&pieces, times).flatten() {
+            self.send(now, Lane { again: true, ..lane }, *time, false, piece.clone());
+        }
+    }
+
+    /// How long after a picture the packets come that may still make it whole.
+    pub fn tail(&self, now: Instant, lane: Lane) -> Duration {
+        let mender = self.menders.get(&Lane { again: false, ..lane });
+        mender.map_or(Duration::ZERO, |mender| mender.tail(now)).max(self.watch.shuffle())
     }
 
     /// Asks for pieces of pictures that did not arrive.
     pub fn ask_for(&mut self, lane: Lane, missing: &[Missing]) {
         self.rtc.direct_api().send_app_specific_feedback(lane.ssrc(), lane.ssrc(), Missing::write(missing));
-    }
-
-    /// Whether to ask again for lost sound. Only makes sense when that is quick enough to still be of use.
-    pub fn ask_again(&mut self, lane: Lane, ask: bool) {
-        if let Some(stream) = self.rtc.direct_api().stream_rx(&lane.ssrc()) {
-            stream.suppress_nack(!ask);
-        }
     }
 
     /// How long the oldest packet has been waiting to be sent.
@@ -370,7 +597,10 @@ impl Line {
         let (is_new, count) =
             self.looks.as_ref().map_or((true, 0), |looks| (looks.next < looks.begun + FIRST, looks.count));
         let wants = if is_new { self.wants.max(self.first_look) } else { self.wants };
-        self.rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::from(u64::from(wants) + u64::from(count)));
+        let looks = |careful: &Careful| careful.looked.is_some_and(|(at, _)| self.now < at + GLANCE);
+        let looks = self.careful.as_ref().is_none_or(looks);
+        let wants = if looks { u64::from(wants) + u64::from(count) } else { 0 };
+        self.rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::from(wants));
     }
 
     /// Looks again as long as less fits than is wanted. By itself, WebRTC only does that after many seconds, and what the
@@ -379,11 +609,230 @@ impl Line {
         if self.looks.is_none() && self.rtc.is_connected() {
             self.looks = Some(Looks { begun: now, next: now + OFTEN, count: 0 });
         }
-        if let Some(looks) = self.looks.as_mut().filter(|looks| now >= looks.next) {
+        if self.jammed.is_some() {
+            return;
+        }
+        if let Some(careful) = &mut self.careful {
+            match careful.looked {
+                Some((at, _)) if now < at + GLANCE => return,
+                // As long as each look finds more, the next one follows soon.
+                Some((at, before)) if now < at + CLEAR && (now < at + SOON || self.room <= before / 4 * 5) => {}
+                Some((_, before)) => {
+                    careful.looked = None;
+                    if self.room > before / 4 * 5 {
+                        (careful.next, careful.pause) = (now, PAUSES.0);
+                    } else {
+                        (careful.next, careful.soonest) = (now + PAUSES.1, now + careful.pause);
+                        careful.pause = (careful.pause * 2).min(PAUSES.1);
+                    }
+                }
+                None if self.room >= self.wants => self.careful = None,
+                None if now >= careful.next => {
+                    careful.looked = Some((now, self.room));
+                    if let Some(looks) = &mut self.looks {
+                        looks.count += 1;
+                    }
+                }
+                None => {
+                    if now >= careful.peek {
+                        careful.peek = now + PEEK;
+                        let packets = Peek::packets(careful.fits.min(self.room), AROUND);
+                        let which = self.numbers.get(&PEEKS).map_or(0, |number| **number as u32);
+                        packets.for_each(|packet| self.send(now, PEEKS, which, false, packet));
+                    }
+                    return;
+                }
+            }
+            self.look();
+        } else if let Some(looks) = self.looks.as_mut().filter(|looks| now >= looks.next) {
             looks.next = now + if now < looks.begun + BEGINNING { OFTEN } else { LATER };
             looks.count += u32::from(self.room < self.wants);
             self.look();
         }
+    }
+
+    /// What to make of it when WebRTC thinks that so much fits.
+    fn believe(&mut self, estimate: u32) -> bool {
+        if !std::mem::replace(&mut self.measured, true) {
+            // Until now it was only a guess.
+            self.room = estimate;
+            return true;
+        }
+        if self.jammed.as_ref().is_some_and(|jammed| jammed.fits.is_some()) {
+            return false;
+        }
+        if estimate >= self.room {
+            let looks = self.careful.as_ref().is_some_and(|careful| careful.looked.is_some());
+            let most = match &mut self.careful {
+                // The line has become better.
+                Some(careful) if looks && estimate / 5 * 4 > careful.fits => {
+                    careful.fits = u32::MAX;
+                    u32::MAX
+                }
+                // What did not fit a moment ago does not fit now either.
+                Some(careful) => (f64::from(careful.fits) * SPARE) as u32,
+                None => u32::MAX,
+            };
+            let is_more = estimate.min(most) > self.room;
+            self.room = self.room.max(estimate.min(most));
+            return is_more;
+        }
+        // When packets come a little later than before, WebRTC believes that no more fits than what was sent just then. That
+        // is right if all the room was used. If only a voice was sent there would be no room for pictures for a long time.
+        // And on some lines packets are late all the time without waiting for each other.
+        // What fitted during a jam still fits. If not, there will be another one, and it says so sooner.
+        let least = self.careful.as_ref().filter(|careful| careful.fits < u32::MAX);
+        let estimate = estimate.max(least.map_or(0, |careful| (f64::from(careful.fits) * LEAST_SURE) as u32));
+        if estimate >= self.room {
+            return false;
+        }
+        // At home nearly every line is fine, so nobody has to say so first.
+        let unknown = self.is_near && self.careful.is_none();
+        let is_calm = self.calm.map_or(unknown, |at| self.now < at + CALM * 5 / 2);
+        if !is_calm && self.sent.most(self.now) * 1.5 > f64::from(self.room) {
+            self.room = estimate;
+            return true;
+        }
+        if estimate < self.room / 4 * 3 {
+            // It also decides how fast packets leave.
+            self.rtc.bwe().reset(Bitrate::from(u64::from(self.room)));
+        }
+        false
+    }
+
+    /// The other end says how things arrive there.
+    fn heard(&mut self, now: Instant, report: Report) {
+        match report {
+            Report::Jam { waits, fits } => self.jam(now, waits, fits),
+            Report::Over => self.jam_is_over(now),
+            Report::Calm { lost } => {
+                self.calm = Some(now);
+                let lost = f64::from(lost) / 100.;
+                self.losses.now += (lost - self.losses.now) * if lost > self.losses.now { 0.5 } else { 0.05 };
+                self.loses(now, lost);
+            }
+            Report::Peeked { fits } => self.peeked(now, fits),
+        }
+    }
+
+    /// So many bits a second seem to fit through.
+    fn peeked(&mut self, now: Instant, fits: u32) {
+        let Some(careful) = self.careful.as_mut().filter(|careful| careful.looked.is_none()) else { return };
+        let seems_better = f64::from(fits) > f64::from(careful.fits) * BETTER;
+        // Packets that come a little closer to each other by chance look like that as well, but not twice.
+        if seems_better && now >= careful.soonest {
+            if careful.seemed_better {
+                careful.next = now;
+            }
+            careful.peek = now;
+        }
+        careful.seemed_better = seems_better;
+        let room = (f64::from(fits.min(careful.fits)) * SPARE) as u32;
+        if self.jammed.is_none() && self.losses.trial.is_none() && room > self.room {
+            self.room = room;
+            self.rtc.bwe().reset(Bitrate::from(u64::from(room)));
+            self.steps.push_back(Step::Room(self.fits()));
+        }
+    }
+
+    /// Nothing waits on the way, but this share of it gets lost.
+    fn loses(&mut self, now: Instant, lost: f64) {
+        if self.jammed.is_some() || self.recovers.is_some_and(|until| now < until) {
+            return;
+        }
+        let sent = self.sent.most(now);
+        let losses = &mut self.losses;
+        // Once is chance.
+        let is_much = lost > LOSES + losses.usual * LOSES_MORE;
+        let was_much = std::mem::replace(&mut losses.were_much, is_much);
+        let room = match &losses.trial {
+            Some(trial) if now < trial.since + TRIAL => return,
+            Some(trial) => {
+                let helped = lost < trial.lost / 2.;
+                let before = trial.room;
+                losses.trial = None;
+                if helped {
+                    let fits = (f64::from(self.room) / SPARE) as u32;
+                    self.careful = Some(Careful::new(now, fits, PAUSES.0));
+                    return;
+                }
+                losses.usual = losses.usual.max(lost);
+                before
+            }
+            None if is_much && !was_much => return,
+            None if is_much => {
+                let sent = sent.min(f64::from(self.room));
+                if sent < f64::from(VOICE_ONLY) {
+                    return;
+                }
+                losses.trial = Some(Trial { since: now, lost, room: self.room });
+                ((sent * (1. - lost) * SPARE) as u32).max(VOICE_ONLY)
+            }
+            None => {
+                losses.usual += (lost - losses.usual) / 10.;
+                return;
+            }
+        };
+        self.room = room;
+        self.rtc.bwe().reset(Bitrate::from(u64::from(room)));
+        self.steps.push_back(Step::Room(self.fits()));
+    }
+
+    fn jam(&mut self, now: Instant, waits: Duration, all: u32) {
+        self.calm = None;
+        let fits = (f64::from(all) * SPARE) as u32;
+        let jammed = self.jam_begins(now);
+        jammed.until = now + waits * 2 + Duration::from_millis(200);
+        let fits = fits.min(jammed.before).max(LEAST);
+        let is_new = jammed.fits.is_none_or(|before| fits.abs_diff(before) > before / 15);
+        if is_new {
+            tracing::debug!("A line is jammed for {waits:?}, {} kbit/s fit", fits / 1000);
+            jammed.fits = Some(fits);
+            self.room = fits;
+            let pause = self.careful.as_ref().map_or(PAUSES.0, |careful| careful.pause);
+            self.careful = Some(Careful::new(now, all, pause));
+            self.look();
+            self.rtc.bwe().reset(Bitrate::from(u64::from(fits)));
+            // The longer everything waits, the less is sent meanwhile.
+            let rest = 1. - waits.as_secs_f64() / PASSES.as_secs_f64();
+            self.steps.push_back(Step::Room((f64::from(fits) * rest.max(0.125)) as u32));
+        } else if let Some(careful) = &mut self.careful {
+            // The longer it lasts the better it is known.
+            careful.fits = all;
+        }
+    }
+
+    /// Everything that arrives is late, and there is much less of it than before. When a connection gets that bad, it is
+    /// usually bad both ways, but what the other end says about it comes late as well. So this end makes room already.
+    fn guess(&mut self, now: Instant, waits: Duration) {
+        let jammed = self.jam_begins(now);
+        if jammed.fits.is_none() {
+            jammed.until = (now + waits + Duration::from_millis(250)).min(jammed.since + Duration::from_secs(1));
+            self.steps.push_back(Step::Room(VOICE_ONLY.min(self.room)));
+        }
+    }
+
+    fn jam_begins(&mut self, now: Instant) -> &mut Jammed {
+        if self.jammed.is_none() {
+            let health = Health { round_trip: self.round_trip, loss: 0., jammed: true };
+            self.steps.push_back(Step::Health(health));
+        }
+        let before = self.room;
+        self.jammed.get_or_insert(Jammed { since: now, until: now, before, fits: None })
+    }
+
+    fn jam_is_over(&mut self, now: Instant) {
+        let Some(jammed) = self.jammed.take() else { return };
+        self.recovers = Some(now + CLEAR);
+        if let Some(fits) = jammed.fits {
+            // Meanwhile WebRTC has seen how late everything was, and made it even less.
+            self.rtc.bwe().reset(Bitrate::from(u64::from(fits)));
+            self.room = fits;
+        }
+        if let Some(careful) = &mut self.careful {
+            careful.rest(now);
+        }
+        self.steps.push_back(Step::Room(self.fits()));
     }
 
     pub fn ask_for_whole(&mut self, lane: Lane) {
@@ -400,6 +849,39 @@ impl Line {
 
     fn is_early(&self, from: SocketAddr, data: &[u8]) -> bool {
         is_handshake(data) && self.greeted.contains(&from)
+    }
+
+    /// What can be put together now that this came, and whether it was only a spare packet.
+    fn mend(&mut self, lane: Lane, packet: &RtpPacket) -> (Vec<Mended>, bool) {
+        let mender = self.menders.entry(Lane { again: false, ..lane }).or_default();
+        let header = &packet.header;
+        match (lane.again, header.marker) {
+            (true, true) => (mender.spare(self.now, &packet.payload), true),
+            (true, false) => (Vec::new(), false),
+            (false, _) => (mender.came(self.now, header.sequence_number, header.timestamp, &packet.payload), false),
+        }
+    }
+
+    /// The room for what is new. Spare packets and what is sent again need the rest.
+    fn fits(&self) -> u32 {
+        (f64::from(self.room) / self.sent.times) as u32
+    }
+
+    /// A packet with sound came. Asks for those that are missing before it if that is quick enough to be of use, and
+    /// says in which lane it belongs.
+    fn listen(&mut self, lane: Lane, packet: &RtpPacket) -> Lane {
+        let first = Lane { again: false, ..lane };
+        let gaps = self.gaps.entry(first).or_default();
+        // One that was sent again has another number, but it only comes when it was asked for, and is not asked for twice in
+        // that time.
+        if !lane.again && self.round_trip.is_some_and(|trip| trip < SHORT) {
+            let missing = gaps.came(self.now, packet.header.sequence_number, self.watch.shuffle());
+            if !missing.is_empty() {
+                let mut direct = self.rtc.direct_api();
+                direct.send_app_specific_feedback(lane.ssrc(), lane.ssrc(), again::write(&missing));
+            }
+        }
+        first
     }
 
     /// Something arrived from the network. What makes no sense is ignored, because anybody can send anything.
@@ -429,6 +911,8 @@ impl Line {
         let input = Input::Receive(now, packet);
         let accepts = self.rtc.accepts(&input);
         if accepts {
+            self.now = now;
+            self.watch.came(now, data.len() + ADDRESSES, is_numbered(data));
             self.rtc.handle_input(input)?;
             self.settle()?;
         }
@@ -436,6 +920,23 @@ impl Line {
     }
 
     pub fn tick(&mut self, now: Instant) -> Result<()> {
+        self.now = now;
+        if self.jammed.as_ref().is_some_and(|jammed| now >= jammed.until) {
+            self.jam_is_over(now);
+        }
+        while let Some((_, lane, time, data)) = self.repeats.pop_front_if(|(at, ..)| now >= *at) {
+            self.send(now, lane, time, true, data);
+        }
+        while let Some((_, step)) = self.twice.pop_front_if(|(at, _)| now >= *at) {
+            self.steps.push_back(step);
+        }
+        let before = self.sent.times;
+        self.sent.pass(now);
+        self.told += (self.sent.times - before).abs();
+        if self.told > 0.05 && self.measured && self.jammed.is_none() {
+            self.told = 0.;
+            self.steps.push_back(Step::Room(self.fits()));
+        }
         self.look_again(now);
         self.rtc.handle_input(Input::Timeout(now))?;
         self.settle()
@@ -459,10 +960,19 @@ impl Line {
     fn poll(&mut self) -> Result<Step> {
         loop {
             let event = match self.rtc.poll_output()? {
-                Output::Timeout(until) => return Ok(Step::Wait(until)),
+                Output::Timeout(until) => {
+                    let twice = self.twice.front().map(|(at, _)| *at);
+                    let repeat = self.repeats.front().map(|(at, ..)| *at);
+                    return Ok(Step::Wait([twice, repeat].into_iter().flatten().fold(until, Instant::min)));
+                }
                 Output::Transmit(packet) => {
                     let (from, to) = (packet.source, packet.destination);
-                    return Ok(Step::Transmit { from, to, data: packet.contents.into() });
+                    let data = Vec::from(packet.contents);
+                    if is_handshake(&data) {
+                        let step = Step::Transmit { from, to, data: data.clone() };
+                        self.twice.push_back((self.now + AGAIN, step));
+                    }
+                    return Ok(Step::Transmit { from, to, data });
                 }
                 Output::Event(event) => event,
             };
@@ -475,14 +985,70 @@ impl Line {
                     Step::Connected
                 }
                 Event::RtpPacket(packet) => {
+                    let known = &packet.header.ext_vals;
+                    if let (Some(sent), Some(number)) = (known.abs_send_time, known.transport_cc)
+                        && let Some(report) = self.watch.packet(self.now, sent, number)
+                    {
+                        let mut direct = self.rtc.direct_api();
+                        direct.send_app_specific_feedback(JAMS.ssrc(), JAMS.ssrc(), report.write());
+                        if let Report::Jam { waits, fits } = report
+                            && self.watch.is_much_less(fits)
+                        {
+                            self.guess(self.now, waits);
+                        }
+                    }
                     let Some(lane) = Lane::of(packet.header.ssrc) else { continue };
+                    if lane == PEEKS {
+                        let bytes = packet.payload.len() + AROUND;
+                        let time = packet.header.timestamp;
+                        if let Some(report) = self.peeked.came(self.now, time, bytes) {
+                            let mut direct = self.rtc.direct_api();
+                            direct.send_app_specific_feedback(JAMS.ssrc(), JAMS.ssrc(), report.write());
+                        }
+                        continue;
+                    }
+                    let lane = if lane.kind.is_sound() { self.listen(lane, &packet) } else { lane };
+                    if lane.kind.is_sound() && !self.heard.entry(lane).or_default().came(packet.header.timestamp) {
+                        continue;
+                    }
+                    if lane.kind.is_picture() {
+                        let (mended, is_spare) = self.mend(lane, &packet);
+                        let mended = mended.into_iter().map(|(time, data)| Step::Arrived { lane, time, data });
+                        self.steps.extend(mended);
+                        if is_spare {
+                            match self.steps.pop_front() {
+                                Some(step) => return Ok(step),
+                                None => continue,
+                            }
+                        }
+                    }
                     Step::Arrived { lane, time: packet.header.timestamp, data: packet.payload.to_vec() }
                 }
                 Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
-                    self.room = estimate.as_u64().min(u64::from(u32::MAX)) as u32;
-                    Step::Room(self.room)
+                    let estimate = estimate.as_u64().min(u64::from(u32::MAX)) as u32;
+                    if !self.believe(estimate) || self.jammed.is_some() {
+                        continue;
+                    }
+                    Step::Room(self.fits())
+                }
+                Event::AppSpecificFeedback(said) if said.media_ssrc == JAMS.ssrc() => {
+                    if let Some(report) = Report::read(&said.payload) {
+                        self.heard(self.now, report);
+                    }
+                    match self.steps.pop_front() {
+                        Some(step) => step,
+                        None => continue,
+                    }
                 }
                 Event::AppSpecificFeedback(asked) => match Lane::of(asked.media_ssrc) {
+                    Some(lane) if lane.kind.is_sound() => {
+                        let said = self.said.get(&lane);
+                        let found = again::read(&asked.payload).filter_map(|number| said?.find(number));
+                        for (time, data) in found.collect::<Vec<_>>() {
+                            self.send(self.now, Lane { again: true, ..lane }, time, true, data);
+                        }
+                        continue;
+                    }
                     Some(lane) => Step::Wanted(lane, Missing::read(&asked.payload).collect()),
                     None => continue,
                 },
@@ -493,7 +1059,11 @@ impl Line {
                 Event::PeerStats(stats) => {
                     let way = stats.selected_candidate_pair.and_then(|pair| pair.current_round_trip_time);
                     let round_trip = stats.rtt.or(way);
-                    Step::Health(Health { round_trip, loss: stats.egress_loss_fraction.unwrap_or(0.) })
+                    self.round_trip = round_trip.or(self.round_trip);
+                    let jammed = self.jammed.is_some() || self.recovers.is_some_and(|until| self.now < until);
+                    let loss = if jammed { 0. } else { stats.egress_loss_fraction.unwrap_or(0.) };
+                    let loss = loss.max(self.losses.now as f32);
+                    Step::Health(Health { round_trip, loss, jammed })
                 }
                 _ => continue,
             });

@@ -30,7 +30,7 @@ pub struct Way {
     pub loss: u8,
     /// How much of the past goes along with every packet, in pieces of 10 ms.
     pub past: u8,
-    /// How many pieces of 10 ms go into one packet, 1 or 2. One is quicker, two need fewer bits for addresses.
+    /// How many pieces of 10 ms go into one packet: 1, 2, 4 or 6. Fewer are quicker, more need fewer bits for addresses.
     pub pieces: usize,
 }
 
@@ -52,6 +52,8 @@ pub struct Packet {
 pub struct Speaker {
     encoder: Encoder,
     way: Way,
+    /// How many pieces the packet gets that is being filled.
+    pieces: usize,
     waiting: Vec<f32>,
     number: u16,
     time: u32,
@@ -59,7 +61,8 @@ pub struct Speaker {
 
 impl Speaker {
     pub fn new(way: Way) -> Result<Self> {
-        let mut this = Self { encoder: Encoder::new()?, way, waiting: Vec::new(), number: 0, time: 0 };
+        let mut this =
+            Self { encoder: Encoder::new()?, way, pieces: way.pieces, waiting: Vec::new(), number: 0, time: 0 };
         this.tune(way)?;
         Ok(this)
     }
@@ -81,7 +84,7 @@ impl Speaker {
 
     pub fn say(&mut self, sound: &Frame) -> Result<Option<Packet>> {
         self.waiting.extend_from_slice(sound);
-        if self.waiting.len() < self.way.pieces * FRAME {
+        if self.waiting.len() < self.pieces * FRAME {
             return Ok(None);
         }
         let data = self.encoder.encode(&self.waiting)?;
@@ -89,6 +92,7 @@ impl Speaker {
         self.number = self.number.wrapping_add(1);
         self.time = self.time.wrapping_add(self.waiting.len() as u32);
         self.waiting.clear();
+        self.pieces = self.way.pieces;
         Ok(Some(packet))
     }
 }
@@ -105,6 +109,82 @@ pub struct Hearing {
 pub struct Listener {
     buffer: NetEq,
     frame: AudioFrame,
+    /// How many pieces of 10 ms were played.
+    played: i64,
+    lateness: Lateness,
+}
+
+/// How late packets are, in milliseconds.
+///
+/// NetEQ holds back as much sound as it takes to have nearly all packets in time, and learns that from the last minute.
+/// After a jam on the line, in which everything was late together, that is far too much. So this tells the two apart:
+/// what comes late now and then has to be waited for, and what a jam did is forgotten as soon as it is over.
+#[derive(Default)]
+struct Lateness {
+    /// When packets came and how long they took. Only differences mean something. Each is shorter than all after it...
+    shortest: VecDeque<(i64, i64)>,
+    /// ...and each of these is longer than all after it.
+    longest: VecDeque<(i64, i64)>,
+    /// What came late lately.
+    late: Vec<(i64, i64)>,
+    /// Since when everything is late.
+    since: Option<i64>,
+    jammed: bool,
+    most: Option<i64>,
+}
+
+/// Later than this is worth a look, in milliseconds.
+const LATE: i64 = 60;
+/// If everything is late for so long, and so much sound, it is a jam. All in milliseconds.
+const STAYS: i64 = 80;
+const SOUND: i64 = 80;
+/// If everything is as late as this long ago, it is none.
+const SAME: i64 = 1000;
+/// How long to remember the shortest way, in milliseconds...
+const REMEMBERED: i64 = 30_000;
+/// ...and what was late. The longer ago it is, the less it counts: to be late in every word is worse than a word that is
+/// a little blurred now and then.
+const FORGIVEN: i64 = 12_000;
+/// A little more is held back than was needed lately.
+const SPARE: i64 = 30;
+
+impl Lateness {
+    /// Returns the most that should be held back, if anything is known about it.
+    fn came(&mut self, now: i64, took: i64, length: i64) -> Option<i64> {
+        while self.shortest.pop_back_if(|(_, other)| *other >= took).is_some() {}
+        self.shortest.push_back((now, took));
+        while self.shortest.pop_front_if(|(at, _)| now > *at + REMEMBERED).is_some() {}
+        let usual = self.shortest.front().map_or(took, |(_, usual)| *usual);
+        if took - usual >= LATE {
+            self.late.push((now, took));
+            let since = *self.since.get_or_insert(now);
+            self.jammed |= now >= since + STAYS && self.late.len() as i64 * length >= SOUND.max(length * 2);
+            if !self.jammed {
+                return self.most;
+            }
+            self.late.retain(|(at, _)| now < at + SAME);
+            let times = || self.late.iter().map(|(_, took)| *took);
+            let (least, longest) = (times().min().unwrap_or(took), times().max().unwrap_or(took));
+            if now < since + SAME || longest - least >= LATE {
+                self.most = None;
+                return None;
+            }
+            // Nothing piles up and nothing gets less: the way itself has become longer.
+            (self.shortest, self.longest) = ([(now, least)].into(), VecDeque::new());
+            return self.came(now, took, length);
+        }
+        self.since = None;
+        let late = std::mem::take(&mut self.late);
+        let late = if std::mem::take(&mut self.jammed) { Vec::new() } else { late };
+        for (at, took) in late.into_iter().chain([(now, took)]) {
+            while self.longest.pop_back_if(|(_, other)| *other <= took).is_some() {}
+            self.longest.push_back((at, took));
+        }
+        while self.longest.pop_front_if(|(at, _)| now >= *at + FORGIVEN).is_some() {}
+        let counts = |(at, took): &(i64, i64)| (took - usual).max(0) * (FORGIVEN - (now - at)) / FORGIVEN;
+        self.most = self.longest.iter().map(counts).max().map(|longest| longest + length + SPARE);
+        self.most
+    }
 }
 
 /// Any number would do. Both sides only ever use this one.
@@ -121,7 +201,7 @@ impl Listener {
         let mut buffer = NetEq::builder(config).decoder_factory(Arc::new(Decoders)).build();
         let known = buffer.register_payload_type(i32::from(OPUS), &SdpAudioFormat::new("opus", RATE as i32, 1));
         debug_assert!(known, "NetEQ takes every kind of sound that has a decoder");
-        Self { buffer, frame: AudioFrame::new() }
+        Self { buffer, frame: AudioFrame::new(), played: 0, lateness: Lateness::default() }
     }
 
     pub fn arrived(&mut self, packet: &Packet) -> Result<()> {
@@ -133,12 +213,19 @@ impl Listener {
             ssrc: 1,
         };
         let info = RtpPacketInfo::new(&header, None);
+        let length = Decoder::length(&packet.data).unwrap_or(FRAME);
+        // Sound is played as steadily as a clock. A packet can only leave when the last of its sound was recorded.
+        let took = self.played * 10 - (i64::from(packet.time) + length as i64) * 1000 / RATE as i64;
+        let most = self.lateness.came(self.played * 10, took, (length * 1000 / RATE) as i64);
+        // Zero means that there is no limit.
+        self.buffer.set_maximum_delay(most.unwrap_or(0) as i32);
         self.buffer.insert_packet(&header, &packet.data, info).map_err(|error| CallError::Sound(error.to_string()))
     }
 
     /// The next 10 ms to play. Has to be called whether something arrived or not.
     pub fn hear(&mut self) -> Frame {
         let mut sound = SILENCE;
+        self.played += 1;
         match self.buffer.get_audio(&mut self.frame, None) {
             Ok(_) if !self.frame.muted() => {
                 sound.iter_mut().zip(self.frame.data()).for_each(|(x, y)| *x = f32::from(*y) / 32768.);
