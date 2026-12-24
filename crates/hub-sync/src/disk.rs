@@ -42,6 +42,9 @@ pub struct Facts {
 
 /// Nothing here replaces or removes what somebody changed. If something is in the way, it fails and is tried again.
 pub trait Disk: Send + Sync + 'static {
+    /// The key of the folder itself. Another one if somebody deleted it and it was made again.
+    fn key(&self) -> io::Result<u64>;
+
     fn list(&self, folder: &Rel) -> io::Result<Vec<Entry>>;
 
     fn make_folder(&self, at: &Rel, tag: &Tag) -> io::Result<()>;

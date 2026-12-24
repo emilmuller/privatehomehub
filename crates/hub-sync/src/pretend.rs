@@ -7,7 +7,7 @@ use std::{
     panic::panic_any,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicI64, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
     },
     time::{Duration, SystemTime},
 };
@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use crate::{
     disk::{Disk, Entry, Facts, Rel, Version, clear, join},
-    drive::{self, Place},
+    drive::{self, Left, Place},
     engine::Remote,
     place::{Node, Print, Tag, is_litter},
 };
@@ -77,10 +77,16 @@ struct Thing {
 struct Things {
     all: HashMap<u64, Thing>,
     last: u64,
+    /// How often the folder itself was made, and whether it is gone.
+    made: u64,
+    is_gone: bool,
 }
 
 impl Things {
     fn find(&self, path: &Rel) -> io::Result<u64> {
+        if self.is_gone {
+            return Err(io::ErrorKind::NotFound.into());
+        }
         let mut at = 0;
         for name in path.split('/').filter(|name| !name.is_empty()) {
             at = self.inside(at, name).ok_or(io::ErrorKind::NotFound)?;
@@ -142,12 +148,19 @@ pub struct PretendDisk {
     things: Mutex<Things>,
     source: Source,
     pub power: Power,
+    /// How many milliseconds it takes to remove a file. What else happens meanwhile matters.
+    pub removal: AtomicU64,
 }
 
 impl PretendDisk {
     /// `source` has the content of files that are not whole.
     pub fn new(source: impl Fn(Uuid, Print) -> Option<Vec<u8>> + Send + Sync + 'static) -> Self {
-        Self { things: Mutex::default(), source: Arc::new(source), power: Power::default() }
+        Self {
+            things: Mutex::default(),
+            source: Arc::new(source),
+            power: Power::default(),
+            removal: AtomicU64::default(),
+        }
     }
 
     // What people and programs do
@@ -212,6 +225,21 @@ impl PretendDisk {
         Ok(())
     }
 
+    /// Somebody deletes the folder itself, with everything in it.
+    pub fn delete_all(&self) {
+        let mut things = lock(&self.things);
+        things.all.clear();
+        things.is_gone = true;
+    }
+
+    /// Makes the folder itself, if it is gone.
+    pub fn make_all(&self) {
+        let mut things = lock(&self.things);
+        if std::mem::take(&mut things.is_gone) {
+            things.made += 1;
+        }
+    }
+
     /// Every path, and what is in it for files.
     pub fn everything(&self) -> Vec<(String, Option<Print>, Option<Tag>)> {
         let things = lock(&self.things);
@@ -232,6 +260,11 @@ fn changed() -> io::Error {
 }
 
 impl Disk for PretendDisk {
+    fn key(&self) -> io::Result<u64> {
+        let things = lock(&self.things);
+        things.find("").map(|_| things.made)
+    }
+
     fn list(&self, folder: &Rel) -> io::Result<Vec<Entry>> {
         let things = lock(&self.things);
         let at = things.find(folder)?;
@@ -309,6 +342,10 @@ impl Disk for PretendDisk {
 
     fn remove_file(&self, at: &Rel) -> io::Result<()> {
         self.power.step();
+        match self.removal.load(Ordering::SeqCst) {
+            0 => {}
+            pause => std::thread::sleep(Duration::from_millis(pause)),
+        }
         let mut things = lock(&self.things);
         let key = things.find(at)?;
         if things.all[&key].changed || things.all[&key].content.is_none() {
@@ -679,11 +716,30 @@ impl drive::Show for Pretend {
 
     fn show(&self, _: &Place, _: &Session, news: UnboundedSender<Option<String>>) -> io::Result<Shown> {
         *lock(&self.news) = Some(news);
+        self.disk.make_all();
         Ok(Shown(self.disk.clone()))
     }
 
-    fn take_away(&self, _: &Place, _: Option<Shown>) -> io::Result<bool> {
-        clear(&*self.disk, "")
+    fn take_away(&self, _: &Place, _: Option<Shown>) -> io::Result<Left> {
+        if self.disk.key().is_err() {
+            return Ok(Left::Nothing);
+        }
+        // Whoever listens hears of it on the way, and does not know who it was.
+        let is_done = AtomicBool::new(false);
+        let is_empty = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !is_done.load(Ordering::SeqCst) {
+                    if let Some(news) = &*lock(&self.news) {
+                        let _ = news.send(None);
+                    }
+                    std::thread::park_timeout(Duration::from_secs(1));
+                }
+            });
+            let is_empty = clear(&*self.disk, "");
+            is_done.store(true, Ordering::SeqCst);
+            is_empty
+        })?;
+        Ok(if is_empty { Left::Nothing } else { Left::Files })
     }
 }
 

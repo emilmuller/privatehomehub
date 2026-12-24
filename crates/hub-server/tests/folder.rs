@@ -14,7 +14,7 @@ use hub_client::{
     Session,
     protocol::{Destination, NewFolder, Space},
 };
-use hub_sync::drive::{Drive, Place};
+use hub_sync::drive::{Drive, Left, Place};
 use tempfile::TempDir;
 use tokio::runtime::Handle;
 
@@ -24,7 +24,7 @@ const SOON: Duration = Duration::from_secs(30);
 /// Both ways to work with a folder, with paths like `For everyone/Taxes/2025.pdf`.
 #[cfg(not(windows))]
 mod folder {
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, atomic::Ordering};
 
     use hub_sync::{
         place::Print,
@@ -51,8 +51,15 @@ mod folder {
         }
 
         pub fn start(&self, session: &Session, place: Place) -> Drive {
-            let show = Pretend { disk: self.disk.clone(), news: self.news.clone() };
-            Drive::start_with(show, session.clone(), place, &Handle::current())
+            Drive::start_with(self.show(), session.clone(), place, &Handle::current())
+        }
+
+        pub fn put_away(&self, place: Place) -> impl Future<Output = Left> + use<> {
+            Drive::put_away_with(self.show(), place, &Handle::current())
+        }
+
+        fn show(&self) -> Pretend {
+            Pretend { disk: self.disk.clone(), news: self.news.clone() }
         }
 
         fn heard<T>(&self, result: io::Result<T>) -> io::Result<T> {
@@ -82,6 +89,17 @@ mod folder {
             self.heard(self.disk.delete(path))
         }
 
+        /// Every file takes as long to remove as in a folder with many thousands.
+        pub fn slow_down(&self) {
+            self.disk.removal.store(100, Ordering::SeqCst);
+        }
+
+        /// The folder itself.
+        pub fn delete_all(&self) -> io::Result<()> {
+            self.disk.delete_all();
+            self.heard(Ok(()))
+        }
+
         pub fn all(&self) -> Vec<String> {
             self.disk.everything().into_iter().map(|(path, ..)| path).filter(|path| !path.is_empty()).collect()
         }
@@ -106,6 +124,18 @@ mod folder {
 
         pub fn start(&self, session: &Session, place: Place) -> Drive {
             Drive::start(session.clone(), place, &Handle::current())
+        }
+
+        pub fn put_away(&self, place: Place) -> impl Future<Output = Left> + use<> {
+            Drive::put_away(place, &Handle::current())
+        }
+
+        /// A real disk takes the time it takes.
+        pub fn slow_down(&self) {}
+
+        /// The folder itself.
+        pub fn delete_all(&self) -> io::Result<()> {
+            fs::remove_dir_all(&self.0)
         }
 
         fn at(&self, path: &str) -> PathBuf {
@@ -215,7 +245,7 @@ impl Computer {
         tokio::time::timeout(SOON, wait).await.expect("does not come to rest").unwrap();
     }
 
-    async fn leave(mut self) -> (bool, Vec<String>) {
+    async fn leave(mut self) -> (Left, Vec<String>) {
         let left = self.drive.take().unwrap().leave().await;
         (left, self.folder.all())
     }
@@ -303,11 +333,65 @@ async fn two_computers_and_a_hub() {
 
     // Goodbye, with something that was not sent yet.
     one.folder.write("Only me/last.txt", b"last words").unwrap();
-    let (is_all, left) = one.leave().await;
-    assert!(is_all && left.iter().all(|path| !path.contains('.')), "{left:?}");
+    let (left, files) = one.leave().await;
+    assert!(left == Left::Nothing && files.iter().all(|path| !path.contains('.')), "{left:?} {files:?}");
     assert!(on_hub(&emil).await.contains(&"last.txt".into()));
-    assert!(two.leave().await.0);
+    assert_eq!(two.leave().await.0, Left::Nothing);
     assert_eq!(on_hub(&anna).await.iter().filter(|name| name.contains("plan")).count(), 2);
+}
+
+/// Nothing that happens to the folder as a whole looks as if somebody had deleted what is in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_and_coming_right_back() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let there = Destination { space: Space::Private, parent: None };
+    let names: Vec<String> = (10..40).map(|number| format!("{number}.txt")).collect();
+    for name in &names {
+        upload(&emil, there, name, CONTENTS[0]).await;
+    }
+    let mut one = Computer::new(emil.clone(), "Emil");
+    let is_all_there = |folder: &Folder| {
+        let all = folder.all();
+        names.iter().all(|name| all.contains(&format!("Only me/{name}")))
+    };
+    let check = async |one: &Computer, what: &str| {
+        one.soon(what, is_all_there).await;
+        one.settled().await;
+        // Longer than it takes until something that happened in the folder goes to the hub.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(on_hub(&emil).await, names, "{what}");
+        assert!(emil.trash().await.unwrap().is_empty(), "{what}");
+    };
+    check(&one, "the first time").await;
+    one.reads("Only me/10.txt", CONTENTS[0]).await;
+
+    // Out and in again, faster than the folder goes away.
+    for _ in 0..3 {
+        let gone = one.drive.take().unwrap().leave();
+        one.start();
+        assert_eq!(gone.await, Left::Nothing);
+        check(&one, "in again").await;
+    }
+
+    // The app was closed while the folder should have gone, and somebody signs in while it does.
+    drop(one.drive.take());
+    one.folder.slow_down();
+    let gone = one.folder.put_away(one.place.clone());
+    one.start();
+    assert_eq!(gone.await, Left::Nothing);
+    check(&one, "in again after a start").await;
+
+    // Somebody deletes the folder itself, without the app and with it.
+    drop(one.drive.take());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    one.folder.delete_all().unwrap();
+    one.start();
+    check(&one, "deleted without the app").await;
+    one.folder.delete_all().unwrap();
+    one.soon("it goes", |folder| !is_all_there(folder)).await;
+    check(&one, "deleted with the app").await;
+    assert_eq!(one.leave().await.0, Left::Nothing);
 }
 
 /// What only Windows does with such a folder.
@@ -461,6 +545,41 @@ async fn like_any_other_folder_in_windows() {
     assert!(away.is_err() && begin.elapsed() < Duration::from_secs(90));
     one.start();
     one.reads("Only me/other name.bin", &of("newer")).await;
-    let (is_all, left) = one.leave().await;
-    assert!(is_all, "{left:?}");
+
+    // A camera may protect its photos, and they are sent, get another name and go like all the others.
+    let photo = root.join("photo.jpg");
+    let protect = |path: &Path, is_protected| {
+        let mut rights = fs::metadata(path).unwrap().permissions();
+        rights.set_readonly(is_protected);
+        fs::set_permissions(path, rights)
+    };
+    let from = outside.path().join("photo.jpg");
+    fs::write(&from, b"smile").unwrap();
+    protect(&from, true).unwrap();
+    fs::rename(&from, &photo).unwrap();
+    let start = Instant::now();
+    while !on_hub(&emil).await.contains(&"photo.jpg".into()) {
+        assert!(start.elapsed() < SOON, "it is not sent");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    one.settled().await;
+    fs::rename(&photo, root.join("smile.jpg")).unwrap();
+    let start = Instant::now();
+    while !on_hub(&emil).await.contains(&"smile.jpg".into()) {
+        assert!(start.elapsed() < SOON, "its name is not sent");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    one.settled().await;
+    assert!(fs::metadata(root.join("smile.jpg")).unwrap().permissions().readonly());
+
+    // Another icon, such as after an update of the app, changes nothing else.
+    let before = (on_hub(&emil).await, one.folder.all());
+    drop(one.drive.take());
+    one.place.icon = r"C:\Windows\System32\imageres.dll,4".into();
+    one.start();
+    one.settled().await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!((on_hub(&emil).await, one.folder.all()), before);
+    let (left, files) = one.leave().await;
+    assert_eq!(left, Left::Nothing, "{files:?}");
 }
