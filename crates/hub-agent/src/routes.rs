@@ -294,9 +294,11 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
     let account = &mine.account;
     let look = account.books.look_at(id).await?.ok_or_else(ApiError::not_found)?;
     let open = look.calls.iter().filter(|call| call.state != CallState::Done);
+    // Whatever was answered goes on in a moment, and cannot be answered twice.
+    let waits_for = |call: &StoredCall| call.waits_for.clone().filter(|_| call.answer.is_none());
     Ok(Json(ConversationDetails {
         entries: look.path.iter().filter_map(show::entry).collect(),
-        calls: open.map(|call| show::call(call, call.waits_for.clone())).collect(),
+        calls: open.map(|call| show::call(call, waits_for(call))).collect(),
         queued: account::queued(look.letters),
         draft: account.draft(id),
         conversation: look.talk.shown,
