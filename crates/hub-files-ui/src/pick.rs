@@ -13,8 +13,12 @@ use uuid::Uuid;
 use crate::uploads::{PHOTOS, Target, Uploads};
 
 /// Asks for files and who may see them.
-pub fn upload_button(uploads: Entity<Uploads>) -> impl IntoElement {
-    let trigger = Button::new("upload", "Add photos").icon(Icon::Upload).primary();
+/// `short` is for where there is no room for words.
+pub fn upload_button(uploads: Entity<Uploads>, short: bool) -> impl IntoElement {
+    let trigger = match short {
+        true => Button::icon_only("upload", Icon::Upload, "Add photos"),
+        false => Button::new("upload", "Add photos").icon(Icon::Upload).primary(),
+    };
     let options =
         vec![Picked::from("For everyone at home").icon(Icon::People), Picked::from("Only for me").icon(Icon::Lock)];
     menu("upload-menu", trigger, Anchor::TopRight, options, move |index, window, cx| {
