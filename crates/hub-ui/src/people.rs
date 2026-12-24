@@ -130,7 +130,6 @@ impl RenderOnce for Changeable {
             .flex_none()
             .size(size)
             .rounded_full()
-            .cursor_pointer()
             .track_focus(&focus.handle)
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |hovered, cx| {
@@ -361,7 +360,6 @@ impl RenderOnce for Portrait {
             .pt(px(12.))
             .pb(px(10.))
             .rounded(radius)
-            .cursor_pointer()
             .track_focus(&focus.handle)
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |hovered, cx| {

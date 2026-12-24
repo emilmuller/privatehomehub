@@ -113,8 +113,7 @@ impl Daylight {
     /// The light of the day as a slim ribbon from midnight to midnight, as tall as whatever it is put in, with a small sun
     /// where it rises and where it sets. `told` says a time here the way it is there.
     pub fn ribbon(&self, id: usize, dark: bool, page: Hsla, told: impl Fn(Time) -> String) -> AnyElement {
-        let colors: Vec<_> = self.halves(0..24).map(|sun| color(sun, dark)).collect();
-        let bands: Vec<_> = colors.windows(2).map(|pair| fade(pair[0], pair[1]).flex_1()).collect();
+        let bands: Vec<_> = self.halves(0..24, dark).windows(2).map(|pair| fade(pair[0], pair[1]).flex_1()).collect();
         let turns = [("Sunrise", self.rise), ("Sunset", self.set)].into_iter().filter_map(|(name, time)| {
             let time = time?;
             let down = (f32::from(time.hour()) + f32::from(time.minute()) / 60.) / 24.;
@@ -140,26 +139,24 @@ impl Daylight {
         div().relative().w(px(WIDTH)).h_full().flex().flex_col().children(bands).children(turns).into_any_element()
     }
 
-    /// How high the sun is in these hours, every half hour, because dawn is quick.
-    fn halves(&self, hours: Range<usize>) -> impl Iterator<Item = f64> {
-        (hours.start * 2..=hours.end * 2).map(|half| {
+    /// The colours of these hours, every half hour, because dawn is quick.
+    fn halves(&self, hours: Range<usize>, dark: bool) -> Vec<Hsla> {
+        let sun = |half: usize| {
             let (hour, between) = (half / 2, if half.is_multiple_of(2) { 0. } else { 0.5 });
             self.sun[hour] * (1. - between) + self.sun[(hour + 1).min(24)] * between
-        })
+        };
+        (hours.start * 2..=hours.end * 2).map(|half| color(sun(half), dark)).collect()
     }
 
     /// The light of these hours from left to right, as wide and as high as whatever it is put in.
     pub fn band(&self, hours: Range<usize>, dark: bool) -> AnyElement {
-        across(self.halves(hours).map(|sun| color(sun, dark)).collect())
-    }
-
-    /// The same without colours: a line of light that is bright while the sun is up, and faint at night.
-    pub fn gleam(&self, hours: Range<usize>, light: Hsla) -> AnyElement {
-        const NIGHT: f32 = 0.2;
-        const DAY: f32 = 0.62;
-        // From the first light on, and all of it once the sun is well above the horizon.
-        let share = |sun: f64| ((sun + 6.) / 12.).clamp(0., 1.) as f32;
-        across(self.halves(hours).map(|sun| light.opacity(NIGHT + (DAY - NIGHT) * share(sun))).collect())
+        let fade = |from: Hsla, to: Hsla| {
+            // A hair wider, so that nothing shines through between two of them.
+            let color = linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.));
+            div().h_full().flex_1().mr(px(-0.5)).bg(color)
+        };
+        let bands: Vec<_> = self.halves(hours, dark).windows(2).map(|pair| fade(pair[0], pair[1])).collect();
+        div().absolute().inset_0().flex().children(bands).into_any_element()
     }
 
     /// The night as a shadow over a day, between the same hours.
@@ -172,18 +169,6 @@ impl Daylight {
             .collect();
         div().absolute().inset_0().flex().flex_col().children(bands).into_any_element()
     }
-}
-
-/// Colours beside each other that go over into the next one.
-fn across(colors: Vec<Hsla>) -> AnyElement {
-    let fade = |from: Hsla, to: Hsla| {
-        let color = linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.));
-        // A hair wider, so that nothing shines through between two of them. See-through ones would show that.
-        let wider = if from.a < 1. { px(0.) } else { px(-0.5) };
-        div().h_full().flex_1().mr(wider).bg(color)
-    };
-    let bands: Vec<_> = colors.windows(2).map(|pair| fade(pair[0], pair[1])).collect();
-    div().absolute().inset_0().flex().children(bands).into_any_element()
 }
 
 fn fade(top: Hsla, bottom: Hsla) -> gpui_kit::Div {

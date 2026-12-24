@@ -18,9 +18,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, Toolbar, badge, flyout,
-    glass, menu, motion::Rise, page_width, progress_ring, screen, side, side_heading, side_title, smooth, to_go_to,
-    with_list,
+    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, RightClickMenu, StyledText, Sure, Tone, Toolbar,
+    badge, flyout, glass, list_folds, menu, motion::Rise, page_width, progress_ring, screen, side, side_heading,
+    side_title, smooth, to_go_to, with_list,
 };
 use uuid::Uuid;
 
@@ -247,10 +247,10 @@ impl Paperwork {
 
     /// Who can open the letter, and next to it the question whether everybody should.
     fn share_button(&self, paper: Uuid, cx: &mut Context<Self>) -> impl IntoElement {
-        let trigger = Button::new("share", "Only you")
-            .icon(Icon::Lock)
+        let trigger = Button::new("share", "Share")
+            .icon(Icon::People)
             .kind(Kind::Subtle)
-            .hint("Share")
+            .folds()
             .busy(self.busy.contains(&paper));
         let this = cx.entity();
         let sharing = this.clone();
@@ -400,6 +400,10 @@ impl Paperwork {
             .py(px(7.))
             .map(|this| to_go_to(this, is_here, cx))
             .on_click(cx.listener(move |this, _, _, cx| this.select(id, cx)))
+            .right_click_menu({
+                let deeds = self.deeds(paper, cx);
+                move |_, _| deeds.clone()
+            })
             .child(div().flex_none().child(front))
             .child(
                 div()
@@ -412,36 +416,49 @@ impl Paperwork {
             .into_any_element()
     }
 
-    fn toolbar(&self, paper: &Paper, cx: &mut Context<Self>) -> Toolbar {
-        let id = paper.id;
-        let who = if paper.is_shared() {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px(px(8.))
-                .text_caption(&cx.style())
-                .child(Icon::People.size(px(16.)))
-                .child("Everyone at home")
-                .into_any_element()
-        } else {
-            self.share_button(id, cx).into_any_element()
-        };
+    /// What somebody can do with a letter, over it and in the list.
+    fn deeds(
+        &self,
+        paper: &Paper,
+        cx: &Context<Self>,
+    ) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + 'static + use<>) {
         let options = vec![
             Picked::from("Open original").icon(Icon::File),
             Picked::from("Process again").icon(Icon::Refresh),
             Picked::from("Remove").icon(Icon::Delete).divided(),
         ];
         let (this, original) = (cx.weak_entity(), paper.clone());
-        let trigger = Button::icon_only("more", Icon::More, "More");
-        let more = menu("letter-menu", trigger, Anchor::TopRight, options, move |index, window, cx| {
+        let run = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| match index {
                 0 => this.open_original(&original, cx),
-                1 => this.read_again(id, cx),
-                _ => this.ask_to_remove(id, window, cx),
+                1 => this.read_again(original.id, cx),
+                _ => this.ask_to_remove(original.id, window, cx),
             });
+        };
+        (options, run)
+    }
+
+    fn toolbar(&self, paper: &Paper, has_room: bool, cx: &mut Context<Self>) -> Toolbar {
+        let (icon, words) = if paper.is_shared() {
+            (Icon::People, "Visible to everyone at home")
+        } else {
+            (Icon::Lock, "Visible to you")
+        };
+        // Narrow windows have no room for it.
+        let who = has_room.then(|| {
+            let icon = icon.size(px(14.)).flex_none();
+            div().flex().items_center().gap(px(6.)).px(px(8.)).text_caption(&cx.style()).child(icon).child(words)
         });
-        Toolbar::new("").inner().right(who).right(more)
+        let share = (!paper.is_shared()).then(|| self.share_button(paper.id, cx).into_any_element());
+        let (options, run) = self.deeds(paper, cx);
+        let trigger = Button::icon_only("more", Icon::More, "More");
+        let more = menu("letter-menu", trigger, Anchor::TopRight, options, run);
+        Toolbar::new("")
+            .inner()
+            .places(PAPERWORK.name)
+            .right(div().children(who))
+            .right(div().children(share))
+            .right(more)
     }
 
     /// What the letter says, and what to do about it.
@@ -663,7 +680,7 @@ impl Render for Paperwork {
             Loaded::Ready(papers) if !papers.is_empty() => {
                 let paper = papers.iter().find(|paper| Some(paper.id) == self.selected).unwrap_or(&papers[0]);
                 let list = self.list(papers, window, cx);
-                (Some(list), self.toolbar(paper, cx), self.middle(paper, window, cx))
+                (Some(list), self.toolbar(paper, !list_folds(window, cx), cx), self.middle(paper, window, cx))
             }
             Loaded::Ready(_) => (None, Toolbar::new(PAPERWORK.name), self.welcome(cx)),
             waiting => (None, Toolbar::new(PAPERWORK.name), waiting.show(cx, |_| div().into_any_element())),

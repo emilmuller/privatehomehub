@@ -21,9 +21,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, Segmented, StyledText, Tone, Toolbar, list_room,
-    menu, open_menu, over_photo, page_width, progress_ring, region, screen, side, side_heading, side_item,
-    side_item_with, side_title, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, Segmented, StyledText, Tone, Toolbar,
+    close_list, list_room, menu, open_menu, over_photo, page_width, progress_ring, region, screen, side, side_heading,
+    side_item, side_item_with, side_title, with_list,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::json;
@@ -32,6 +32,7 @@ use crate::{TOPICS, every_minute, stage::Stage, table, words};
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
+/// The list with the places, for [`hub_ui::side_width`].
 const LIST: &str = "weather-places-list";
 const LIST_WIDTH: f32 = 220.;
 
@@ -129,9 +130,10 @@ impl WeatherPage {
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeWeather>(|_, cx| cx.notify()).detach();
         let finder = cx.new(|cx| PlaceSearch::new("Search for a city", "Search for a city", None, window, cx).bare());
-        cx.subscribe(&finder, |this, _, PlacePicked(place), cx| {
+        cx.subscribe_in(&finder, window, |this, _, PlacePicked(place), window, cx| {
             if let Some(place) = place {
                 this.visit(place.clone(), cx);
+                close_list(window, cx);
             }
         })
         .detach();
@@ -372,15 +374,16 @@ impl WeatherPage {
         let mut options = Vec::new();
         let has_calendar = !spot.calendars.is_empty();
         if has_calendar {
-            options.push(Picked::from("Open the calendar").icon(Icon::Calendar));
+            options.push(Picked::from("Open calendar").icon(Icon::Calendar));
         }
         if has_calendar || spot.place.is_some() {
             let words = if spot.place.is_some() { "Remove" } else { "Remove from calendar" };
             let is_shared = spot.calendars.iter().any(|calendar| calendar.audience == Audience::Family);
             let remove = Picked::from(words).icon(Icon::Delete);
             options.push(match (is_shared, spot.place.is_some() && has_calendar) {
-                (true, _) => remove.note("Remove from everyone's calendar"),
-                (false, true) => remove.note("Remove from my calendar"),
+                (true, true) => remove.note("Also from everyone's calendar"),
+                (true, false) => remove.note("For everyone at home"),
+                (false, true) => remove.note("Also from your calendar"),
                 (false, false) => remove,
             });
         }
@@ -407,7 +410,8 @@ impl WeatherPage {
                 .gap(px(1.))
                 .px(px(8.))
                 .pb(px(12.))
-                .child(div().pb(px(8.)).child(self.finder.clone()))
+                // Somebody who types is not done with the list yet.
+                .child(div().pb(px(8.)).child(self.finder.clone()).occlude())
                 .children(items)
                 .when(all.len() == 1, |this| {
                     this.child(side_heading("Add places you want to follow, such as a holiday destination.", cx))
@@ -431,7 +435,11 @@ impl WeatherPage {
                 }));
         }
         if !spot.calendars.is_empty() {
-            let button = Button::new("in-calendar", "In the calendar").kind(Kind::Subtle).icon(Icon::Calendar).folds();
+            let button = Button::new("in-calendar", "Added to calendar")
+                .kind(Kind::Subtle)
+                .icon(Icon::Calendar)
+                .folds()
+                .opens_menu();
             let (options, on_pick) = Self::deeds(spot, cx);
             let pick = move |index, window: &mut Window, cx: &mut App| on_pick(index, window, cx);
             return bar.right(menu("in-calendar-menu", button, Anchor::TopRight, options, pick));
@@ -440,7 +448,8 @@ impl WeatherPage {
             return bar;
         }
         let (this, spot) = (cx.entity().downgrade(), spot.clone());
-        let button = Button::new("keep-button", "Add to calendar").icon(Icon::Calendar).busy(self.is_busy).folds();
+        let button =
+            Button::new("keep-button", "Add to calendar").icon(Icon::Calendar).busy(self.is_busy).folds().opens_menu();
         let who = vec![
             Picked::from("Family").icon(Icon::People).note("Everyone sees it"),
             Picked::from("Only me").icon(Icon::Lock).note("Private"),
@@ -574,7 +583,7 @@ impl Render for WeatherPage {
                     }
                     _ => waiting(cx),
                 };
-                screen(Toolbar::new("").inner(), middle(content), cx).into_any_element()
+                screen(Toolbar::new("").inner().places("Weather"), middle(content), cx).into_any_element()
             }
         };
         let page = div().relative().size_full().child(page).children(trouble);

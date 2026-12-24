@@ -145,11 +145,6 @@ impl Pictures {
                             tracing::warn!(%error, "a preview cannot be read");
                             this.failed.insert(key);
                         }
-                        // The large one is there and does nearly as well.
-                        Err(error) if key.1 == PreviewSize::Screen => {
-                            tracing::debug!(%error, "there is no sharper preview");
-                            this.failed.insert(key);
-                        }
                         // Asked for again when it is drawn the next time.
                         Err(error) => tracing::debug!(%error, "a preview did not arrive"),
                     }
@@ -165,7 +160,7 @@ impl Pictures {
     pub fn renew(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.glimpses.remove(&id);
         self.failed.retain(|(other, _)| *other != id);
-        let there = [PreviewSize::Screen, PreviewSize::Large, PreviewSize::Small].map(|size| (id, size));
+        let there = [PreviewSize::Large, PreviewSize::Small].map(|size| (id, size));
         self.wanted.extend(there.into_iter().filter(|key| self.kept.contains_key(key)));
         self.load_more(cx);
     }

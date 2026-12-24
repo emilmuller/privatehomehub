@@ -33,36 +33,37 @@ impl Sky {
         }
     }
 
-    /// The moon is up all night and as bright as it gets.
-    pub fn has_full_moon(&self) -> bool {
-        self.is_dark() && (self.moon_phase - 0.5).abs() < 0.03
-    }
-
-    /// When the sun sets or rises next. Only a place makes that exact enough to say.
-    pub fn sun(moment: &ZonedDateTime, place: Place) -> String {
-        let Sun { declination, solar } = Sun::over(place, moment);
-        let latitude = place.latitude.to_radians();
-        // The air bends the light, so the sun shows itself a little before it is there.
-        let edge = (-0.833_f64).to_radians().sin() - latitude.sin() * declination.sin();
-        let half_day = edge / (latitude.cos() * declination.cos());
-        if half_day >= 1.0 {
-            return "The sun doesn't rise today.".to_owned();
-        }
-        if half_day <= -1.0 {
-            return "The sun doesn't set today.".to_owned();
-        }
-        let half_day = half_day.acos() / TAU * 24.0;
-        let (rise, set) = (12.0 - half_day, 12.0 + half_day);
-        let next = |solar_hour: f64| {
-            let ahead = (solar_hour - solar).rem_euclid(24.0);
-            moment.saturating_add(Span::new().seconds((ahead * 3600.0) as i64))
-        };
-        if (rise..set).contains(&solar) {
-            return format!("The sun sets at {}.", region().time(next(set).time()));
-        }
-        let rises = next(rise);
-        let day = if rises.date() > moment.date() { " tomorrow" } else { "" };
-        format!("The sun rises{day} at {}.", region().time(rises.time()))
+    /// What there is to say about the sky, such as when the sun sets. Only a place makes that exact enough to say.
+    pub fn outlook(moment: &ZonedDateTime, place: Option<Place>) -> Option<String> {
+        let sky = Self::at(moment, place);
+        let moon = (sky.is_dark() && (sky.moon_phase - 0.5).abs() < 0.03).then(|| "Full moon tonight.".to_owned());
+        let sun = place.map(|place| {
+            let Sun { declination, solar } = Sun::over(place, moment);
+            let latitude = place.latitude.to_radians();
+            // The air bends the light, so the sun shows itself a little before it is there.
+            let edge = (-0.833_f64).to_radians().sin() - latitude.sin() * declination.sin();
+            let half_day = edge / (latitude.cos() * declination.cos());
+            if half_day >= 1.0 {
+                return "The sun doesn't rise today.".to_owned();
+            }
+            if half_day <= -1.0 {
+                return "The sun doesn't set today.".to_owned();
+            }
+            let half_day = half_day.acos() / TAU * 24.0;
+            let (rise, set) = (12.0 - half_day, 12.0 + half_day);
+            let next = |solar_hour: f64| {
+                let ahead = (solar_hour - solar).rem_euclid(24.0);
+                moment.saturating_add(Span::new().seconds((ahead * 3600.0) as i64))
+            };
+            if (rise..set).contains(&solar) {
+                return format!("The sun sets at {}.", region().time(next(set).time()));
+            }
+            let rises = next(rise);
+            let day = if rises.date() > moment.date() { " tomorrow" } else { "" };
+            format!("The sun rises{day} at {}.", region().time(rises.time()))
+        });
+        let words: Vec<String> = moon.into_iter().chain(sun).collect();
+        (!words.is_empty()).then(|| words.join(" "))
     }
 
     /// Once the sun is gone and the first windows light up.
@@ -160,8 +161,9 @@ mod tests {
 
     #[test]
     fn the_sun_sets_when_the_almanac_says() {
-        let words =
-            |moment: &str, latitude, longitude| Sky::sun(&moment.parse().unwrap(), Place { latitude, longitude });
+        let words = |moment: &str, latitude, longitude| {
+            Sky::outlook(&moment.parse().unwrap(), Some(Place { latitude, longitude })).unwrap()
+        };
         let clock = |hour, minute| region().time(jiff::civil::time(hour, minute, 0, 0));
         let oslo = |moment| words(moment, 59.91, 10.75);
         assert!([12, 13].iter().any(|minute| oslo("2026-12-22T12:00[Europe/Oslo]").contains(&clock(15, *minute))));

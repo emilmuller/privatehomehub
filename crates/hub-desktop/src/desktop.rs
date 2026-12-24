@@ -165,7 +165,7 @@ impl Render for Desktop {
         let content = div()
             .relative()
             .size_full()
-            .children(hub_ui::has_scene(cx).then(|| self.backdrop.clone()))
+            .child(self.backdrop.clone())
             .child(div().absolute().inset_0().map(|this| match &self.stage {
                 Stage::Welcome(welcome) => this.child(welcome.clone()),
                 Stage::Inside(home) => {

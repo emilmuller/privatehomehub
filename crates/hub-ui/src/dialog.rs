@@ -49,9 +49,9 @@ struct Heights(HashMap<SharedString, Pixels>);
 
 impl Global for Heights {}
 
-/// The dialogs that are open.
+/// The dialogs that are open, and by its key each of which there is one.
 #[derive(Default)]
-struct Open(Vec<AnyWindowHandle>);
+struct Open(Vec<AnyWindowHandle>, HashMap<SharedString, AnyWindowHandle>);
 
 impl Global for Open {}
 
@@ -77,6 +77,29 @@ pub fn open_beside<A: Into<Asked>>(
     window: &mut Window,
     cx: &mut App,
 ) {
+    open(title.into(), width, WindowKind::Floating, make, window, cx);
+}
+
+/// The same for something that there is one of, whatever `key` says that is. Whoever asks for it again gets the one that
+/// is open already.
+pub fn open_one_beside<A: Into<Asked>>(
+    key: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    width: Pixels,
+    make: impl FnOnce(&mut Window, &mut App) -> A + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let key = key.into();
+    let open_now = cx.default_global::<Open>().1.get(&key).copied();
+    if open_now.is_some_and(|open| open.update(cx, |_, window, _| window.activate_window()).is_ok()) {
+        return;
+    }
+    let make = move |window: &mut Window, cx: &mut App| {
+        let handle = window.window_handle();
+        cx.default_global::<Open>().1.insert(key, handle);
+        make(window, cx)
+    };
     open(title.into(), width, WindowKind::Floating, make, window, cx);
 }
 

@@ -318,7 +318,6 @@ impl Session {
         let size = match size {
             PreviewSize::Small => "small",
             PreviewSize::Large => "large",
-            PreviewSize::Screen => "screen",
         };
         Ok(self
             .send_large(Method::GET, &format!("/files/{id}/preview/{size}"), |request| request)

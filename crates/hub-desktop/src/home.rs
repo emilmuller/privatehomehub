@@ -1,11 +1,9 @@
-use std::{cell::Cell, rc::Rc, time::Duration};
-
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
+use std::time::Duration;
+
 use gpui_kit::{
-    Anchor, Animation, AnimationExt, AnyElement, AnyView, App, ClickEvent, Context, Div, ElementId, Entity,
-    EventEmitter, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, ScrollHandle,
-    SharedString, Task, Window, canvas, div, img, px,
+    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
+    KeyDownEvent, Pixels, SharedString, Task, Window, canvas, div, px,
 };
 use hub_app::{
     Account, Badges, Create, HomeLocation, Loaded, Sign, Thing, all_doing, go_to, go_to_and, go_to_screen, on_doing,
@@ -13,14 +11,14 @@ use hub_app::{
 };
 use hub_chat_ui::AtHand;
 use hub_client::protocol::{PersonSummary, Role};
-use hub_day_ui::{Folded, Today, Whole, card, day_line, faces, in_words, tile};
+use hub_day_ui::{Folded, Today, Whole, card, faces, in_words, ribbon, tile};
 use hub_files_ui::{PhotoOfTheDay, choose_picture};
 use hub_house_ui::{AtHome, HOUSE};
 use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Backdrop, Busy, Icon, Launcher, Light, Outlook, Picked, Profile, Scene, StyledText, Tile, Toolbar,
-    front, glance, has_scene, melt, menu, motion::Rise, open_menu, outlook, over_photo, pane, smooth, two_lines,
+    ActiveStyle, Backdrop, Busy, Button, Icon, Launcher, Light, Picked, Profile, StyledText, Tile, Toolbar, glance,
+    glass, menu, motion::Rise, on_photo, open_menu, outlook, smooth,
 };
 use jiff::ZonedDateTime;
 
@@ -39,44 +37,27 @@ use crate::{
 
 /// Between the words and the edges.
 const EDGE: Pixels = px(40.);
-/// What a part has around its words, to light up under the pointer.
+/// What a part of the sheet has around its words, to light up under the pointer.
 const INNER: Pixels = px(12.);
-/// The same as [`EDGE`] in a narrow window, which has no room to give away, and in a wide one, which has plenty.
+/// The same in a narrow window, which has no room to give away.
 const CLOSE: Pixels = px(20.);
-const FAR: Pixels = px(72.);
 /// Narrower than this, everything stands in one column, for a window at the edge of the screen.
 const NARROW: Pixels = px(620.);
 /// With less than this, the parts of the day beside each other are slim.
 const SLIM: Pixels = px(960.);
-const WIDE: Pixels = px(1500.);
-/// The least and the most that something to open is wide.
+/// The least that something to open is wide.
 const LEAST: Pixels = px(63.);
-const MOST: Pixels = px(132.);
 /// The same for a part of what there is to know, with the gap beside it.
 const PART: Pixels = px(320.);
-const BETWEEN: Pixels = px(16.);
-/// As high as what there is to know is beside each other: quiet words, and two [`Tile`]s.
-const PARTS: Pixels = px(146.);
-/// Around the things to open.
-const DOCK: Pixels = px(6.);
-/// How high one row of it is.
-const ROW: Pixels = px(74.);
-/// The photo begins to melt so far above the line of the day, which is a little above the first words. That does not
-/// depend on how much there is to say, so that the photo stays where it is.
-const ABOVE: Pixels = px(272.);
-/// The same where the field is below the words and not beside them.
-const FAR_ABOVE: Pixels = px(340.);
 
 /// Longer than the sheet takes to go up or down.
 const GLIDES: Duration = Duration::from_millis(260);
 
-/// Where you start: a photo of yours, which melts into soft and dark colours of its own. On them are a welcome, the day
-/// as a line, who wrote, what is next, what there is to know, and all there is to open. The line can be pulled up to see
-/// everybody's day.
+/// Where you start: a photo of yours with a welcome on it, and one sheet of glass with what is next, who wrote, what
+/// there is to know, and all there is to open. The sheet can be pulled up to see everybody's day.
 pub struct Home {
     backdrop: Entity<Backdrop>,
     photo: Entity<PhotoOfTheDay>,
-    scene: Option<Scene>,
     at_hand: Entity<AtHand>,
     /// What the sections have to show, and whether it can wait for a wider window.
     glances: Vec<(AnyView, bool)>,
@@ -93,9 +74,6 @@ pub struct Home {
     /// What is on the sheet rises when somebody comes here. After it was covered by everybody's day, it is just there.
     is_new: bool,
     focus: FocusHandle,
-    scroll: ScrollHandle,
-    /// How far down the window the photo begins to melt.
-    melts: Rc<Cell<Pixels>>,
     /// Everybody who uses this computer.
     known: Vec<Person>,
 }
@@ -122,9 +100,15 @@ impl Home {
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
         let photo = cx.new(PhotoOfTheDay::new);
-        cx.observe_in(&photo, window, |this, _, window, cx| this.show_photo(window, cx)).detach();
-        // A larger window can show more of it.
-        cx.observe_window_bounds(window, Self::show_photo).detach();
+        cx.observe_in(&photo, window, |this, photo, window, cx| {
+            let image = photo.update(cx, |photo, cx| photo.image(cx));
+            // While the sharp one is on its way there is nothing new to say.
+            if image.is_some() || photo.read(cx).words().is_none() {
+                this.backdrop.update(cx, |backdrop, cx| backdrop.show(image, window, cx));
+            }
+            cx.notify();
+        })
+        .detach();
         hub_house_ui::follow_house(cx);
         let at_hand = cx.new(AtHand::new);
         let today = Today::of(cx);
@@ -135,7 +119,6 @@ impl Home {
         Self {
             backdrop,
             photo,
-            scene: None,
             at_hand,
             glances,
             screens,
@@ -147,21 +130,8 @@ impl Home {
             glides: None,
             is_new: true,
             focus: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
-            melts: Rc::default(),
             known: remember::people(),
         }
-    }
-
-    fn show_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let pixels = window.viewport_size().width.as_f32() * window.scale_factor();
-        let scene = self.photo.update(cx, |photo, cx| photo.scene(pixels, cx));
-        // While the first picture is on its way there is nothing new to say.
-        if scene.is_some() || self.photo.read(cx).words().is_none() {
-            self.scene = scene.clone();
-            self.backdrop.update(cx, |backdrop, cx| backdrop.show(scene, window, cx));
-        }
-        cx.notify();
     }
 
     /// Pulls the sheet up to show everybody's day, or lets it down again.
@@ -187,17 +157,11 @@ impl Home {
     }
 
     fn rising(&self, part: Div, id: impl Into<ElementId>, turn: usize) -> AnyElement {
-        match self.is_new {
-            true => part.rise(id, turn).into_any_element(),
-            // Under the same id, or everything in it would begin anew.
-            false => part.with_animation(id, Animation::new(GLIDES), |part, _| part).into_any_element(),
-        }
+        if self.is_new { part.rise(id, turn).into_any_element() } else { part.into_any_element() }
     }
 
-    /// Where the photo melts: a welcome, the day in a sentence, the one field for everything, and what the AI is doing.
-    /// `beside` is how wide the field is where it stands beside the words.
-    fn welcome(&self, window: Pixels, beside: Pixels, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
+    /// Words right on the photo: a welcome, the day in a sentence, the one field for everything, and what the AI is doing.
+    fn welcome(&self, is_narrow: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
         let now = ZonedDateTime::now();
         let name = &cx.global::<Account>().me.person.name;
         let first_name = name.split_whitespace().next().unwrap_or(name);
@@ -206,76 +170,57 @@ impl Home {
             12..=17 => "Good afternoon",
             _ => "Good evening",
         };
-        let (is_narrow, is_slim) = (window < NARROW, window < SLIM);
-        let size = match window {
-            window if window < NARROW => 30.,
-            window if window < SLIM => 34.,
-            window if window < WIDE => 42.,
-            _ => 52.,
+        let today = now.strftime("%A %-d %B").to_string();
+        let words = match outlook(cx) {
+            Some(outlook) => format!("{today}. {outlook}"),
+            None => format!("{today}."),
         };
-        let Outlook { weather, notable, sun } = outlook(cx);
-        let day = now.strftime("%A %-d %B").to_string();
-        let notable = notable.filter(|_| !is_narrow).map(str::to_owned);
-        let words: Vec<String> = Some(day).into_iter().chain(weather).chain(notable).collect();
-        let today = div()
-            .id("today")
-            .min_w_0()
-            .truncate()
-            .mx(px(-8.))
-            .px(px(8.))
-            .py(px(2.))
-            .rounded(style.metrics.control_radius)
-            .text_body(&style)
-            .text_color(style.colors.text_secondary)
-            .child(words.join("  ·  "))
-            .when_some(sun, |this, sun| this.tooltip(move |window, cx| Tooltip::new(sun.clone()).build(window, cx)))
-            // It says how the day will be, and there is more of that where the forecast is.
-            .when(sections::section(WEATHER).is_some(), |this| {
-                this.role(gpui_kit::Role::Button)
-                    .hover(|this| this.bg(style.colors.subtle_hover))
-                    .active(|this| this.bg(style.colors.subtle_pressed))
-                    .on_click(|_, _, cx| go_to(WEATHER, cx))
-            });
-        let greeting = div()
-            .heading(&style, px(size))
-            .font_weight(FontWeight::NORMAL)
-            .ml(px(-size * 0.04))
-            .child(format!("{greeting}, {first_name}"));
-        let brief = self.today.read(cx).brief();
-        let brief = (!brief.pieces.is_empty()).then(|| {
+        let style = cx.style();
+        let size = if is_narrow { px(30.) } else { style.metrics.display };
+        let today = self.today.read(cx).brief();
+        let brief = (!today.pieces.is_empty()).then(|| {
             div()
                 .pt(px(4.))
-                .max_w(px(680.))
+                .max_w(px(600.))
+                .text_body(&style)
                 .text_size(px(16.))
                 .line_height(px(24.))
-                .child(in_words(brief, style.colors.text))
+                .child(in_words(today, gpui_kit::white()))
                 .rise("brief-words", 2)
         });
-        // Its line is there before it is, because it comes a moment later and nothing should move for it.
-        let brief = div().min_h(px(28.)).child(smooth("brief").children(brief));
-        let hello = div().flex().flex_col().min_w_0().child(self.rising(div().flex().child(today), "today-rises", 0));
-        let hello = hello.child(self.rising(div().child(greeting), "greeting", 1));
-        let ask = div()
+        div()
             .flex()
             .flex_col()
-            .flex_none()
-            .gap(px(8.))
-            .map(|this| if is_narrow { this.w_full() } else { this.w(beside) })
-            .child(self.at_hand.clone())
-            .child(ask_field(!is_slim, cx));
-        let ask = self.rising(ask, "ask", 2);
-        // Beside each other as long as there is room for both.
-        match (is_narrow, is_slim) {
-            (true, _) => div().flex().flex_col().child(hello).child(brief).child(div().pt(px(14.)).child(ask)),
-            (_, true) => {
-                let first = div().flex().items_end().justify_between().gap(px(20.)).child(hello).child(ask);
-                div().flex().flex_col().child(first).child(brief.pt(px(6.)))
-            }
-            _ => {
-                let hello = hello.flex_1().child(brief);
-                div().flex().items_end().justify_between().gap(px(48.)).child(hello).child(ask)
-            }
-        }
+            .child(
+                div()
+                    .id("today")
+                    .self_start()
+                    .text_body(&style)
+                    .text_size(px(15.))
+                    .text_color(gpui_kit::white())
+                    .child(words)
+                    // It says how the day will be, and there is more of that where the forecast is.
+                    .when(sections::section(WEATHER).is_some(), |this| {
+                        this.role(gpui_kit::Role::Link)
+                            .hover(|this| this.underline())
+                            .on_click(|_, _, cx| go_to(WEATHER, cx))
+                    })
+                    .rise("today", 0),
+            )
+            .child(
+                div()
+                    .heading(&style, size)
+                    .text_color(gpui_kit::white())
+                    .child(format!("{greeting}, {first_name}"))
+                    .rise("greeting", 1),
+            )
+            .child(smooth("brief").children(brief))
+            .child(
+                smooth("ask-anything-here")
+                    .folded(self.is_up)
+                    .child(self.rising(div().pt(px(14.)).w_full().max_w(px(440.)).child(ask_field(cx)), "ask", 3))
+                    .child(div().pt(px(8.)).w_full().max_w(px(440.)).child(self.at_hand.clone())),
+            )
     }
 
     /// What there is to know at home: what needs somebody, what is left to set up, and the one thing about the house and
@@ -327,49 +272,78 @@ impl Home {
         (!lines.is_empty()).then(|| glance("Home", cx).children(lines).into_any_element())
     }
 
-    /// The day as a line, and at its end the way to everybody's.
-    fn day_line(&self, is_narrow: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+    /// The way to everybody's day, on the photo.
+    fn way_to_the_day(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
-        let today = self.today.read(cx);
-        let people = today.people(cx);
-        let up = cx.listener(|this, _: &(), window, cx| this.pull(true, window, cx));
-        let line = day_line(today, move |window, cx| up(&(), window, cx), cx);
-        // In the evening it is about the next day already.
-        let (day, now) = (today.date(), ZonedDateTime::now().date());
-        let name = (day != now).then(|| {
-            let name = hub_calendar_ui::day(day, now);
-            div().flex_none().text_caption(&style).text_color(style.colors.text_tertiary).child(name)
-        });
-        let button = div()
+        let people = self.today.read(cx).people(cx);
+        let words = div()
             .id("everybodys-day")
             .role(gpui_kit::Role::Button)
             .aria_label("Family schedule")
             .flex()
-            .flex_none()
             .items_center()
             .gap(px(8.))
-            .h(px(28.))
             .pl(px(12.))
             .pr(px(8.))
-            .mr(px(-8.))
+            .py(px(4.))
             .rounded(style.metrics.control_radius)
             .text_body(&style)
-            .hover(|this| this.bg(style.colors.subtle_hover))
-            .active(|this| this.bg(style.colors.subtle_pressed))
+            .text_color(gpui_kit::white())
+            .hover(|this| this.bg(gpui_kit::white().opacity(0.16)))
             .on_click(cx.listener(|this, _, window, cx| this.pull(true, window, cx)))
             .child(div().flex().children(faces(&people)))
-            .when(!is_narrow, |this| this.child("Family schedule"))
-            .child(Icon::ChevronUp.size(px(12.)).text_color(style.colors.text_secondary));
-        div().flex().items_center().gap(px(12.)).children(name).child(line.flex_1().min_w_0()).child(button)
+            .child("Family schedule")
+            .child(Icon::ChevronUp.size(px(14.)));
+        // The same as around the words about the photo.
+        let ground = gpui_kit::black().opacity(0.36);
+        div().p(px(2.)).rounded(style.metrics.card_radius).bg(ground).child(on_photo(words))
+    }
+
+    /// Where the photo is from, for whoever wonders.
+    fn caption(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let words = self.photo.read(cx).words()?;
+        let style = cx.style();
+        let (open, other) = (self.photo.clone(), self.photo.clone());
+        let more = self.photo.read(cx).has_others();
+        let menu = PhotoOfTheDay::menu(&self.photo, cx);
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .p(px(2.))
+                .rounded(style.metrics.card_radius)
+                // Anything can be in this corner of a photo, and the words have to be read.
+                .bg(gpui_kit::black().opacity(0.36))
+                .child(on_photo(
+                    div()
+                        .id("photo-of-the-day")
+                        .role(gpui_kit::Role::Link)
+                        .px(px(10.))
+                        .py(px(5.))
+                        .rounded(style.metrics.control_radius)
+                        .text_body(&style)
+                        .text_color(gpui_kit::white())
+                        .hover(|this| this.bg(gpui_kit::white().opacity(0.16)))
+                        .on_click(move |_, _, cx| open.update(cx, |photo, cx| photo.open(cx)))
+                        .child(words),
+                ))
+                .when(more, |this| {
+                    this.child(on_photo(
+                        Button::icon_only("another-photo", Icon::Named("refresh-cw"), "Next photo")
+                            .on_click(move |_, _, cx| other.update(cx, |photo, cx| photo.another(cx))),
+                    ))
+                })
+                .child(on_photo(menu)),
+        )
     }
 }
 
 /// Looks like a field, and opens the search over everything, which also asks the AI.
-fn ask_field(has_room: bool, cx: &App) -> impl IntoElement {
+fn ask_field(cx: &App) -> impl IntoElement {
     let style = cx.style();
     let radius = style.metrics.card_radius;
-    let c = &style.colors;
-    let (over, pressed) = (c.subtle_hover, c.subtle_pressed);
+    let c = style.colors.on_photo();
     div()
         .id("ask-anything")
         .role(gpui_kit::Role::Button)
@@ -382,16 +356,8 @@ fn ask_field(has_room: bool, cx: &App) -> impl IntoElement {
         .px(px(14.))
         .rounded(radius)
         .on_click(|_, _, cx| search::open(cx))
-        .child(pane(radius))
-        .child(
-            div()
-                .id("ask-light")
-                .absolute()
-                .inset_0()
-                .rounded(radius)
-                .hover(move |this| this.bg(over))
-                .active(move |this| this.bg(pressed)),
-        )
+        .child(glass(radius))
+        .child(div().absolute().inset_0().rounded(radius).hover(move |this| this.bg(c.subtle_pressed)).id("ask-light"))
         .child(Light::new("ask-light-itself", px(18.)))
         .child(
             div()
@@ -399,10 +365,11 @@ fn ask_field(has_room: bool, cx: &App) -> impl IntoElement {
                 .min_w_0()
                 .truncate()
                 .text_body(&style)
+                .text_size(px(15.))
                 .text_color(c.text_secondary)
                 .child("Search or ask anything"),
         )
-        .when(has_room, |this| this.child(div().text_caption(&style).text_color(c.text_tertiary).child(keys("Ctrl+K"))))
+        .child(div().text_caption(&style).text_color(c.text_tertiary).child(keys("Ctrl+K")))
 }
 
 fn line(
@@ -413,17 +380,22 @@ fn line(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
+    let style = cx.style();
     let (big, small) = (big.into(), small.into());
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .text_body(&style)
+        .child(div().truncate().child(big.clone()))
+        .child(div().truncate().text_color(style.colors.text_secondary).child(small.clone()));
     Tile::new(id, format!("{big}. {small}"), on_click)
-        .child(two_lines(front(icon.size(px(32.))), big, small, false, cx))
+        .child(div().flex().items_center().gap(px(12.)).child(icon.size(px(32.))).child(words))
         .into_any_element()
 }
 
 impl Home {
     /// Everything there is to open, like the programs on a computer.
-    ///
-    /// In how many rows they are comes with it.
-    fn launchers(&self, room: Pixels, cx: &mut Context<Self>) -> (impl IntoElement + use<>, f32) {
+    fn launchers(&self, room: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut launchers: Vec<Launcher> = Vec::new();
         for section in places(cx) {
             let thing = section.thing();
@@ -440,35 +412,17 @@ impl Home {
         );
         const GAP: Pixels = px(2.);
         // In one row if they fit, and otherwise in as few full rows as it takes.
-        let room = room - DOCK * 2.;
         let count = launchers.len() as f32;
         let fit = ((room + GAP) / (LEAST + GAP)).floor().max(1.);
         let rows = (count / fit).ceil();
         let columns = (count / rows).ceil();
-        let width = ((room + GAP) / columns - GAP).floor().min(MOST);
-        let goes = move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-            let (is_on, steps) = match event.keystroke.key.as_str() {
-                "right" => (true, 1),
-                "left" => (false, 1),
-                "down" if rows > 1. => (true, columns as usize),
-                "up" if rows > 1. => (false, columns as usize),
-                _ => return,
-            };
-            cx.stop_propagation();
-            (0..steps).for_each(|_| if is_on { window.focus_next(cx) } else { window.focus_prev(cx) });
-        };
-        let dock = div().flex().justify_center().child(
-            div().relative().p(DOCK).on_key_down(goes).child(pane(cx.style().metrics.card_radius + DOCK)).child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_wrap()
-                    .gap(GAP)
-                    .w((width + GAP) * columns - GAP)
-                    .children(launchers.into_iter().map(move |launcher| launcher.width(width))),
-            ),
-        );
-        (dock, rows)
+        let width = ((room + GAP) / columns - GAP).floor();
+        div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .gap(GAP)
+            .children(launchers.into_iter().map(move |launcher| launcher.width(width)))
     }
 
     /// Who is here, and everybody else who uses this computer.
@@ -554,32 +508,15 @@ fn launcher(thing: Thing, create: Option<(&'static str, Create)>, cx: &App) -> L
 
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match has_scene(cx) {
-            // It is dark behind all of it, whether the app is light or dark.
-            true => over_photo(cx, |cx| self.draw(window, cx)).into_any_element(),
-            false => self.draw(window, cx).into_any_element(),
-        }
-    }
-}
-
-impl Home {
-    fn draw(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let style = cx.style();
         let whole = window.viewport_size();
         let is_narrow = whole.width < NARROW;
-        let edge = match whole.width {
-            width if width < NARROW => CLOSE,
-            width if width < WIDE => EDGE,
-            _ => FAR,
-        };
-        // Where the photo is from, for whoever wonders.
-        let caption = PhotoOfTheDay::menu(&self.photo, whole.width > px(480.), cx);
+        let edge = if is_narrow { CLOSE } else { EDGE };
         let bar = Toolbar::new("").bare().right(div().flex().children(doing(cx)));
-        let bar = bar.right(self.sharing.clone()).right(self.profile(cx));
-        let bar = caption.into_iter().fold(bar, Toolbar::left);
+        let bar = on_photo(bar.right(self.sharing.clone()).right(self.profile(cx)));
         let at_home = self.at_home(!is_narrow && whole.width < SLIM, cx);
         // Side by side there is only room for so many. Below each other they are all there.
-        let room = whole.width - edge * 2.;
-        let fit = (room / PART) as usize;
+        let fit = ((whole.width - edge * 2.) / PART) as usize;
         let count = self.glances.len() + usize::from(at_home.is_some());
         let mut too_many = if is_narrow { 0 } else { count.saturating_sub(fit) };
         let mut glances: Vec<AnyElement> = Vec::new();
@@ -591,116 +528,103 @@ impl Home {
             }
         }
         let parts: Vec<_> = glances.into_iter().rev().chain(at_home).collect();
-        // The field above them begins where the last one does.
-        let columns = parts.len().max(1) as f32;
-        let last = (room + INNER * 2. - BETWEEN * (columns - 1.)) / columns - INNER * 2.;
-        let beside = if whole.width < SLIM { px(250.) } else { last.clamp(px(280.), px(420.)) };
         // In a low window the photo and what there is to open come first.
         let has_room = whole.height > px(560.) || is_narrow;
         let parts = has_room.then(|| {
-            div()
-                .flex()
-                .when(is_narrow, |this| this.flex_col())
-                // As high as they can get beside each other, so that nothing moves when one of them has less to say.
-                .when(!is_narrow, |this| this.min_h(PARTS))
-                .gap(BETWEEN)
-                .pt(px(10.))
-                .children(parts.into_iter().enumerate().map(|(turn, part)| {
+            div().flex().when(is_narrow, |this| this.flex_col()).gap(px(16.)).pb(px(10.)).children(
+                parts.into_iter().enumerate().map(|(turn, part)| {
                     let part = div().flex_1().min_w_0().when(is_narrow, |this| this.flex_none()).child(part);
                     self.rising(part, ("part", turn), turn + 3)
-                }))
+                }),
+            )
         });
+        let room = whole.width - edge * 2.;
         self.whole.update(cx, |all, _| all.set_width(room));
-        let line = div().px(INNER).pt(px(12.)).child(self.day_line(is_narrow, cx));
-        let day = div().px(INNER).pt(px(10.)).child(self.whole.clone());
-        let (dock, rows) = self.launchers(room + INNER * 2., cx);
-        // It stays where it is while the page moves, like the taskbar, unless that leaves too little of the page.
-        let is_fixed = !is_narrow && rows * ROW < whole.height * 0.3;
-        let dock = div().flex_none().px(edge - INNER).pt(px(12.)).pb(px(16.)).child(dock);
-        let (fixed, moving) = if is_fixed { (Some(dock), None) } else { (None, Some(dock)) };
+        let up = cx.listener(|this, _: &(), window, cx| this.pull(true, window, cx));
+        let ribbon = ribbon(self.today.read(cx), !self.is_up, move |window, cx| up(&(), window, cx), cx);
+        // The photo stays as it is while the sheet slides over it.
+        let backdrop = (!self.is_up && self.glides.is_none()).then(|| self.backdrop.clone());
+        let day = div().px(INNER).pb(px(12.)).child(self.whole.clone());
+        let day = smooth("day").folded(!self.is_up).child(day);
         let shelf = div()
             .relative()
             .flex()
             .flex_col()
             .flex_none()
-            .child(self.melting(is_narrow))
+            .px(edge - INNER)
+            .pt(px(24.))
+            .pb(px(8.))
+            .child(glass(px(0.)))
+            .child(ribbon)
+            // The photo ends where this begins.
+            .children(backdrop.map(|backdrop| {
+                canvas(
+                    move |bounds, window, cx| {
+                        let foot = (window.viewport_size().height - bounds.top()).max(px(0.));
+                        window.defer(cx, move |window, cx| {
+                            backdrop.update(cx, |backdrop, cx| backdrop.end_above(foot, window, cx));
+                        });
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0()
+            }))
             .child(
                 div()
-                    .px(edge - INNER)
-                    .child(smooth("day").folded(!self.is_up).child(day))
-                    .child(smooth("line").folded(self.is_up).child(line))
-                    .child(smooth("parts").folded(self.is_up).children(parts)),
-            )
-            .children(moving);
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .child(day)
+                    .child(smooth("parts").folded(self.is_up).children(parts))
+                    .child(
+                        div()
+                            .pt(px(8.))
+                            .when(has_room, |this| this.border_t_1().border_color(style.colors.divider))
+                            .child(self.launchers(whole.width - (edge - INNER) * 2., cx)),
+                    ),
+            );
+        let below = div()
+            .flex()
+            .flex_wrap()
+            .w_full()
+            .justify_between()
+            .gap(px(8.))
+            .child(self.way_to_the_day(cx))
+            .children(self.caption(cx));
+        const APART: Pixels = px(24.);
+        let below = smooth("below").in_gap(APART).folded(self.is_up).child(below);
         let lets_go = cx.listener(|this, event: &KeyDownEvent, window, cx| {
             if this.is_up && event.keystroke.key == "escape" {
                 this.pull(false, window, cx);
             }
         });
-        let photo = self.photo.clone();
-        let has_scene = has_scene(cx);
-        // Where nothing is behind the page, the photo is a picture on it.
-        let framed = self.scene.clone().filter(|_| !has_scene).map(|Scene { picture, .. }| {
-            let radius = cx.style().metrics.card_radius;
-            let picture = img(picture).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded(radius);
-            div().relative().flex_1().min_h_0().mb(px(20.)).child(picture)
-        });
-        let picture = div()
-            .id("photo")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .justify_end()
-            .px(edge)
-            // In a narrow window the page is longer than the window, and there is some of the photo all the same.
-            .pt(px(match (has_scene, is_narrow) {
-                (true, true) => 150.,
-                (true, false) => 24.,
-                (false, _) => 4.,
-            }))
-            // What there is to do with it is where it is, like on a desktop.
-            .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
-                PhotoOfTheDay::open_menu(&photo, event.position, window, cx);
-            })
-            // A click beside everybody's day lets it down.
-            .when(self.is_up, |this| this.on_click(cx.listener(|this, _, window, cx| this.pull(false, window, cx))))
-            .children(framed)
-            .child(self.welcome(whole.width, beside, cx));
-        let page = div()
-            .id("page")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .child(div().relative().flex().flex_col().min_h_full().child(picture).child(shelf));
-        div()
-            .id("home")
-            .track_focus(&self.focus)
-            .on_key_down(lets_go)
-            .relative()
-            .flex()
-            .flex_col()
-            .size_full()
-            .when(has_scene, |this| this.child(melt(self.melts.clone(), window, cx)))
-            .child(div().relative().flex_none().child(bar))
-            .child(page)
-            .children(fixed)
-    }
-
-    /// Finds out where the photo begins to melt, which goes by where the line of the day is.
-    fn melting(&self, is_narrow: bool) -> impl IntoElement + use<> {
-        let above = if is_narrow { FAR_ABOVE } else { ABOVE };
-        let (melts, scroll) = (self.melts.clone(), self.scroll.clone());
-        // The photo stays as it is while everybody's day slides over it.
-        let backdrop = (!self.is_up && self.glides.is_none()).then(|| self.backdrop.clone());
-        let find = move |bounds: gpui_kit::Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-            melts.set(bounds.top() - above);
-            let Some(backdrop) = backdrop else { return };
-            let down = bounds.top() - above - scroll.offset().y;
-            window.defer(cx, move |window, cx| {
-                backdrop.update(cx, |backdrop, cx| backdrop.melt_from(Some(down), window, cx));
-            });
-        };
-        canvas(find, |_, (), _, _| {}).absolute().inset_0()
+        div().id("home").track_focus(&self.focus).on_key_down(lets_go).size_full().overflow_y_scroll().child(
+            div()
+                .flex()
+                .flex_col()
+                .min_h_full()
+                .child(bar)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .justify_between()
+                        .items_start()
+                        .gap(APART)
+                        .px(edge)
+                        .pt(px(6.))
+                        .pb(px(10.))
+                        .child(on_photo(div().w_full().child(self.welcome(is_narrow, cx))))
+                        // A click beside the sheet lets it down.
+                        .id("photo")
+                        .when(self.is_up, |this| {
+                            this.on_click(cx.listener(|this, _, window, cx| this.pull(false, window, cx)))
+                        })
+                        .child(below),
+                )
+                .child(shelf),
+        )
     }
 }

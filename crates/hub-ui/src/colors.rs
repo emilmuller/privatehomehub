@@ -176,21 +176,14 @@ impl Colors {
         }
     }
 
-    /// For what lies right on a photo, which is dark enough there whatever the app looks like. The photo brings the
-    /// colour, so what stands out here is white.
+    /// For what lies right on a photo, which is dark enough there whatever the app looks like.
     pub fn on_photo(&self) -> Self {
         let white = |opacity| clear(WHITE, opacity);
         Self {
             text: white(1.),
-            text_secondary: white(0.8),
-            text_tertiary: white(0.68),
+            text_secondary: white(0.86),
+            text_tertiary: white(0.7),
             text_disabled: white(0.4),
-            accent: white(0.96),
-            accent_hover: white(0.88),
-            accent_pressed: white(0.78),
-            on_accent: rgb(0x14171d),
-            selected: white(0.16),
-            selected_border: white(0.4),
             // As light as they have to be on glass over a photo that is not very dark.
             accent_text: legible(self.accent_text, rgb(0x505050), 4.5),
             critical: rgb(CRITICAL_BY_NIGHT),
@@ -201,9 +194,8 @@ impl Colors {
             field: white(0.1),
             field_focused: clear(BLACK, 0.4),
             field_edge: white(0.22),
-            subtle_hover: white(0.1),
-            subtle_pressed: white(0.06),
-            divider: white(0.12),
+            subtle_hover: white(0.16),
+            subtle_pressed: white(0.1),
             glass: clear(0x0e1320, 0.5),
             glass_edge: white(0.2),
             focus_outer: white(0.95),

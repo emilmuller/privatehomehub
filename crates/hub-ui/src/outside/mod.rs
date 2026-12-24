@@ -3,59 +3,39 @@ mod orbit;
 mod sky;
 mod weather;
 
-use std::{
-    collections::HashMap,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, App, Context, Global, MouseMoveEvent, ObjectFit, Pixels, RenderImage, Size, Subscription,
-    Task, Window, WindowId, black, canvas, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
+    Animation, AnimationExt, Context, Global, MouseMoveEvent, ObjectFit, Pixels, RenderImage, Size, Subscription, Task,
+    Window, WindowId, black, canvas, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
 };
-use uuid::Uuid;
 
 pub use orbit::expect_earth;
 pub use sky::{Place, Sky};
 pub use weather::Weather;
 
 use crate::style::Outside;
-use frost::{Cover, Frost, Lie, frost};
-pub(crate) use frost::{Foot, MELTS};
+use frost::{Frost, Lie, frost};
 use orbit::Orbit;
-
-/// A photo for a [`Backdrop`].
-#[derive(Clone)]
-pub struct Scene {
-    /// Which photo it is. The same one can come again when a sharper picture of it is there.
-    pub photo: Uuid,
-    pub picture: Arc<RenderImage>,
-    /// How far down in it the people are, from 0 to 1. They stay in view, whatever shape the window has.
-    pub people: Option<f32>,
-}
 
 /// The picture that a window is about: a photo of the family, or as long as there is none, the earth as it looks from
 /// space right now, with the home in the middle.
 pub struct Backdrop {
     window: WindowId,
-    photo: Option<Scene>,
+    photo: Option<Arc<RenderImage>>,
     /// The earth, while it is to be seen.
     orbit: Option<Orbit>,
     /// Whether somebody is in, so that the earth is close.
     is_home: bool,
     /// The photo that was shown before.
-    before: Option<Scene>,
+    before: Option<Arc<RenderImage>>,
     /// Counts the pictures, so that each one fades in once.
     turn: usize,
-    /// When the photo is there in full.
-    there: Instant,
-    /// Counts the photos, however sharp they are, because what a photo melts into looks the same.
-    count: usize,
     /// How long the photo waits before it fades in.
     wait: Duration,
-    /// How far down the picture begins to melt, if it does not fill the window.
-    melts: Option<Pixels>,
+    /// How much of the window is below the picture.
+    foot: Pixels,
     brightness: f32,
     size: Size<Pixels>,
     painting: Task<()>,
@@ -68,20 +48,6 @@ pub(crate) struct Glazed {
     pub picture: Arc<RenderImage>,
     /// How large the picture is in the window.
     pub size: Size<Pixels>,
-    /// What the picture melts into, and what the one before it did.
-    pub foot: Option<Foot>,
-    pub before: Option<Foot>,
-    /// Counts the pictures, so that each one fades in once.
-    pub turn: usize,
-}
-
-impl Glazed {
-    fn gone(self, cx: &mut App) {
-        let feet = self.foot.into_iter().chain(self.before).map(|foot| foot.picture);
-        for picture in feet.chain([self.picture]) {
-            cx.drop_image(picture, None);
-        }
-    }
 }
 
 /// By window. Windows without a picture have plain glass.
@@ -123,7 +89,7 @@ impl Backdrop {
         let id = window.window_handle().window_id();
         cx.on_release(move |_, cx| {
             if let Some(old) = cx.default_global::<Frosted>().0.remove(&id) {
-                old.gone(cx);
+                cx.drop_image(old.picture, None);
             }
         })
         .detach();
@@ -143,10 +109,8 @@ impl Backdrop {
             is_home: false,
             before: None,
             turn: 0,
-            there: Instant::now(),
-            count: 0,
             wait: Duration::ZERO,
-            melts: None,
+            foot: px(0.),
             brightness: 0.,
             size: Size::default(),
             painting: Task::ready(()),
@@ -156,20 +120,14 @@ impl Backdrop {
     }
 
     /// Shows a photo. Without one, it is the earth.
-    pub fn show(&mut self, photo: Option<Scene>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show(&mut self, photo: Option<Arc<RenderImage>>, window: &mut Window, cx: &mut Context<Self>) {
         let is_same = match (&self.photo, &photo) {
-            (Some(now), Some(new)) => Arc::ptr_eq(&now.picture, &new.picture),
+            (Some(now), Some(new)) => Arc::ptr_eq(now, new),
             (None, None) => true,
             _ => false,
         };
         if is_same {
             return;
-        }
-        let is_sharper = self.photo.as_ref().zip(photo.as_ref()).is_some_and(|(now, new)| now.photo == new.photo);
-        if is_sharper && Instant::now() < self.there {
-            // It takes over where the soft one is on its way. The one before still fades below them.
-            self.photo = photo;
-            return cx.notify();
         }
         self.before = std::mem::replace(&mut self.photo, photo);
         self.turn += 1;
@@ -179,7 +137,6 @@ impl Backdrop {
                 orbit.come_down();
                 self.wait = orbit.until_close();
             }
-            self.there = Instant::now() + self.wait + ARRIVE;
             // Once the photo hides the earth, nobody has to draw it any more.
             let hidden = self.wait + ARRIVE;
             self.turning = cx.spawn(async move |this, cx| {
@@ -192,14 +149,11 @@ impl Backdrop {
             });
         } else {
             if let Some(old) = cx.default_global::<Frosted>().0.remove(&self.window) {
-                old.gone(cx);
+                cx.drop_image(old.picture, None);
             }
             self.show_earth(window, cx);
         }
-        if !is_sharper {
-            self.count += 1;
-            self.refocus(Duration::ZERO, window, cx);
-        }
+        self.refocus(Duration::ZERO, window, cx);
         cx.notify();
     }
 
@@ -230,34 +184,16 @@ impl Backdrop {
         self.is_home = false;
         self.show(None, window, cx);
         self.show_earth(window, cx);
-        self.melt_from(None, window, cx);
+        self.end_above(px(0.), window, cx);
     }
 
-    /// From this far down, the picture melts into dark glass, see [`melt`](crate::melt). Otherwise it fills the window.
-    pub fn melt_from(&mut self, melts: Option<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let is_same = match (self.melts, melts) {
-            (Some(now), Some(new)) => (now - new).abs() <= px(0.5),
-            (now, new) => now == new,
-        };
-        if !is_same {
-            // Words that come or go by a line change nothing about a picture that somebody looks at.
-            let wait = if self.melts.is_some() && melts.is_some() { STILL_RESIZING } else { Duration::ZERO };
-            self.melts = melts;
-            self.refocus(wait, window, cx);
+    /// Leaves this much at the bottom to a sheet of glass, so that the picture stays whole.
+    pub fn end_above(&mut self, foot: Pixels, window: &mut Window, cx: &mut Context<Self>) {
+        if (self.foot - foot).abs() > px(0.5) {
+            self.foot = foot;
+            self.refocus(Duration::ZERO, window, cx);
             cx.notify();
         }
-    }
-
-    /// Where the picture ends, which nobody sees, because it has melted before.
-    fn end(&self) -> Option<Pixels> {
-        self.melts.map(|melts| melts + px(MELTS + 24.))
-    }
-
-    /// How a picture lies in the window.
-    fn lie(&self, people: Option<f32>) -> Lie {
-        let (width, height) = (self.size.width.as_f32().max(1.), self.size.height.as_f32().max(1.));
-        let end = self.end().map_or(height, |end| end.as_f32().max(1.));
-        Lie { width, height, end, melts: self.melts.map(Pixels::as_f32), people }
     }
 
     /// How dark it has to be under words to read them, from 0 to 1.
@@ -271,24 +207,21 @@ impl Backdrop {
             cx.background_executor().timer(wait).await;
             let asked = this.update_in(cx, |this, window, _| {
                 this.size = window.viewport_size();
-                let scene = this.photo.as_ref().map(|scene| (scene.picture.clone(), scene.people));
-                let still = || Some((this.orbit.as_ref()?.still.clone()?, None));
-                let (picture, people) = scene.or_else(still)?;
-                Some((picture, this.lie(people), this.size, this.count))
+                let still = || this.orbit.as_ref()?.still.clone();
+                (this.photo.clone().or_else(still), this.size, this.foot)
             });
-            let Ok(Some((picture, lie, size, turn))) = asked else { return };
-            let painted = cx.background_executor().spawn(async move { frost(&picture, lie) });
-            let Frost { picture: glazed, foot, brightness } = painted.await;
+            let Ok((Some(picture), size, foot)) = asked else { return };
+            let painted = cx.background_executor().spawn(async move {
+                let (width, height) = (size.width.as_f32().max(1.), size.height.as_f32().max(1.));
+                let end = (height - foot.as_f32()).max(1.);
+                frost(&picture, Lie { width, height, end })
+            });
+            let Frost { picture: glazed, brightness } = painted.await;
             this.update(cx, |this, cx| {
                 this.brightness = brightness;
-                let mut old = cx.default_global::<Frosted>().0.remove(&this.window);
-                // Another picture melts softly into the place of the one before. The same one at another size is there.
-                let before =
-                    old.as_mut().and_then(|old| if old.turn == turn { old.before.take() } else { old.foot.take() });
-                let glazed = Glazed { picture: glazed, size, foot, before, turn };
-                cx.default_global::<Frosted>().0.insert(this.window, glazed);
-                if let Some(old) = old {
-                    old.gone(cx);
+                let glazed = Glazed { picture: glazed, size };
+                if let Some(old) = cx.default_global::<Frosted>().0.insert(this.window, glazed) {
+                    cx.drop_image(old.picture, None);
                 }
                 cx.notify();
             })
@@ -298,15 +231,9 @@ impl Backdrop {
 }
 
 impl Render for Backdrop {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.size = window.viewport_size();
-        let fill = |Scene { picture, people, .. }: Scene| {
-            let size = picture.size(0);
-            let (wide, high) = ((size.width.0 as f32).max(1.), (size.height.0 as f32).max(1.));
-            let Cover { zoom, left, top } = self.lie(people).cover((wide, high));
-            let picture = img(picture).object_fit(ObjectFit::Fill);
-            let picture = picture.absolute().left(px(-left)).top(px(-top)).w(px(wide * zoom)).h(px(high * zoom));
-            div().absolute().inset_0().overflow_hidden().child(picture)
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let fill = |picture: Arc<RenderImage>| {
+            div().absolute().inset_0().child(img(picture).size_full().object_fit(ObjectFit::Cover))
         };
         let (whole, wait) = (self.wait + ARRIVE, self.wait.as_secs_f32() / (self.wait + ARRIVE).as_secs_f32());
         let comes = move |t: f32| ease_in_out(((t - wait) / (1. - wait)).max(0.));
@@ -330,15 +257,14 @@ impl Render for Backdrop {
             )
         });
         let veil = self.veil();
-        // So that the words in the title bar read well.
-        let shade = || {
-            div().absolute().top_0().left_0().right_0().h(px(130.)).bg(linear_gradient(
-                180.,
-                linear_color_stop(black().opacity(veil * 0.85), 0.),
-                linear_color_stop(black().opacity(0.), 1.),
+        let shade = |angle, from: f32, reach| {
+            div().absolute().inset_0().bg(linear_gradient(
+                angle,
+                linear_color_stop(black().opacity(from), 0.),
+                linear_color_stop(black().opacity(0.), reach),
             ))
         };
-        let has_words = has_photo || self.melts.is_some();
+        let has_words = has_photo || self.foot > px(0.);
         let entity = cx.entity().downgrade();
         let pointer = canvas(
             |_, _, _| {},
@@ -360,16 +286,15 @@ impl Render for Backdrop {
             .top_0()
             .left_0()
             .right_0()
-            .map(|this| match self.end() {
-                Some(end) => this.h(end),
-                None => this.bottom_0(),
-            })
+            .bottom(self.foot)
             .overflow_hidden()
             .bg(black())
             .when(self.orbit.is_some(), |this| this.child(pointer.absolute().size_0()))
             .children(earth)
             .children(before)
             .children(photo)
-            .when(has_words, |this| this.child(shade()))
+            // Words lie on the left of the picture and in the title bar. These make sure that they read well.
+            .when(self.foot > px(0.), |this| this.child(shade(90., veil, 0.62)))
+            .when(has_words, |this| this.child(shade(180., veil * 0.8, 0.45)))
     }
 }

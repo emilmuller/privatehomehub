@@ -3,10 +3,10 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, Entity, Pixels, Point, SharedString, Task, Window, px};
+use gpui_kit::{Anchor, App, Context, Entity, Point, RenderImage, SharedString, Task, Window, px};
 use hub_app::{Account, Loaded, failure, gone, online, show};
 use hub_client::protocol::{Album, HomeChanges, HomeChoice, HomePhoto, HomePhotos, HomeReason, HomeShows, PreviewSize};
-use hub_ui::{Button, Choice, Icon, Kind, Picked, Scene, menu, open_menu};
+use hub_ui::{Button, Choice, Icon, Picked, menu, open_menu};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -28,18 +28,6 @@ pub struct PhotoOfTheDay {
     opened: Timestamp,
     day: Date,
     _hours: Task<()>,
-}
-
-/// What there is to do with it.
-#[derive(Clone, Copy)]
-enum Deed {
-    Open,
-    Another,
-    Never,
-    Keep,
-    Mix,
-    Album,
-    Change(HomeChanges),
 }
 
 const MIX: &str = "Best photos";
@@ -134,23 +122,13 @@ impl PhotoOfTheDay {
         }
     }
 
-    /// The picture, as good as it is there by now, for a window that is this many pixels wide.
-    pub fn scene(&self, pixels: f32, cx: &mut App) -> Option<Scene> {
-        /// As wide as the large preview of a photo that is wider than high.
-        const LARGE: f32 = 1600.;
-        let HomePhoto { photo, faces, .. } = self.chosen.as_ref()?;
-        let has_more = photo.width.max(photo.height).is_some_and(|side| side as f32 > LARGE);
-        let picture = self.pictures.update(cx, |pictures, cx| {
-            let large = pictures.get(photo.id, PreviewSize::Large, cx);
-            // It takes a moment longer, so it only follows.
-            let sharp = match large.is_some() && has_more && pixels > LARGE {
-                true => pictures.get(photo.id, PreviewSize::Screen, cx),
-                false => None,
-            };
-            let picture = sharp.or(large).map(|picture| picture.image);
-            picture.or_else(|| pictures.glimpse(photo.id, photo.glimpse.as_ref()?.as_ref()))
-        });
-        Some(Scene { photo: photo.id, picture: picture?, people: *faces })
+    /// The picture, as good as it is there by now.
+    pub fn image(&self, cx: &mut App) -> Option<Arc<RenderImage>> {
+        let photo = &self.chosen.as_ref()?.photo;
+        self.pictures.update(cx, |pictures, cx| {
+            let large = pictures.get(photo.id, PreviewSize::Large, cx).map(|picture| picture.image);
+            large.or_else(|| pictures.glimpse(photo.id, photo.glimpse.as_ref()?.as_ref()))
+        })
     }
 
     /// When it was taken, seen from today.
@@ -233,82 +211,57 @@ impl PhotoOfTheDay {
             .collect()
     }
 
-    /// Everything there is to do with the photo.
-    fn deeds(&self) -> Vec<(Picked, Deed)> {
-        let choice = self.choice();
-        let kept = matches!(choice.shows, HomeShows::Photo(_));
-        let mut deeds = Vec::new();
-        if self.chosen.is_some() {
-            deeds.push((Picked::from("Open photo").icon(Icon::Photos), Deed::Open));
-            if self.has_others() {
-                deeds.push((Picked::from("Next photo").icon(Icon::Refresh), Deed::Another));
-            }
-            if !kept {
-                deeds.push((Picked::from("Always show this photo").icon(Icon::Named("pin")), Deed::Keep));
-                deeds.push((Picked::from("Don't show this photo again").icon(Icon::Close), Deed::Never));
-            }
+    /// Everything there is to do with the photo, behind one button right on it.
+    pub fn menu(this: &Entity<Self>, cx: &App) -> impl IntoElement + use<> {
+        #[derive(Clone, Copy)]
+        enum Do {
+            Never,
+            Keep,
+            Mix,
+            Album,
+            Change(HomeChanges),
         }
-        deeds.push((Picked::from(MIX).chosen(choice.shows == HomeShows::Mix).divided(), Deed::Mix));
-        let albums = self.albums();
+        let known = this.read(cx);
+        let choice = known.choice();
+        let kept = matches!(choice.shows, HomeShows::Photo(_));
+        let mut options = Vec::new();
+        if known.chosen.is_some() && !kept {
+            options.push((Picked::from("Not this one").icon(Icon::Close), Do::Never));
+            options.push((Picked::from("Always show this photo").icon(Icon::Named("pin")), Do::Keep));
+        }
+        options.push((Picked::from(MIX).chosen(choice.shows == HomeShows::Mix).divided(), Do::Mix));
+        let albums = known.albums();
         if !albums.is_empty() {
             let from = albums.iter().find(|album| choice.shows == HomeShows::Album(album.id));
             let words = from.map_or("Choose album…".to_owned(), |album| format!("From “{}”", album.name));
-            deeds.push((Picked::from(words).chosen(from.is_some()), Deed::Album));
+            options.push((Picked::from(words).chosen(from.is_some()), Do::Album));
         }
         if !kept {
             for (index, (changes, words)) in CHANGES.into_iter().enumerate() {
                 let option = Picked::from(words).chosen(choice.changes == changes);
-                deeds.push((if index == 0 { option.divided() } else { option }, Deed::Change(changes)));
+                options.push((if index == 0 { option.divided() } else { option }, Do::Change(changes)));
             }
         }
-        deeds
-    }
-
-    fn act(this: &Entity<Self>, deed: Deed, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
-        if let Deed::Album = deed {
-            return Self::ask_album(this, at, window, cx);
-        }
-        this.update(cx, |photo, cx| {
-            let now = photo.choice();
-            let id = photo.chosen.as_ref().map(|chosen| chosen.photo.id);
-            match (deed, id) {
-                (Deed::Open, _) => photo.open(cx),
-                (Deed::Another, _) => photo.another(cx),
-                (Deed::Never, _) => photo.never(cx),
-                (Deed::Keep, Some(id)) => photo.set(HomeChoice { shows: HomeShows::Photo(id), ..now }, cx),
-                (Deed::Mix, _) => photo.set(HomeChoice { shows: HomeShows::Mix, ..now }, cx),
-                (Deed::Change(changes), _) => photo.set(HomeChoice { changes, ..now }, cx),
-                (Deed::Keep, None) | (Deed::Album, _) => {}
-            }
-        });
-    }
-
-    /// What there is to do with the photo, behind a button that says when it is from. Without room for that it is only
-    /// a button.
-    pub fn menu(this: &Entity<Self>, has_room: bool, cx: &App) -> Option<impl IntoElement + use<>> {
-        let words = this.read(cx).words()?;
-        let trigger = match has_room {
-            true => Button::new("home-photo", words).kind(Kind::Subtle).small().opens_menu(),
-            false => Button::icon_only("home-photo", Icon::Photos, words),
-        };
-        let (options, deeds): (Vec<_>, Vec<_>) = this.read(cx).deeds().into_iter().unzip();
+        let (options, deeds): (Vec<_>, Vec<_>) = options.into_iter().unzip();
         let photo = this.clone();
-        Some(menu("home-photo-menu", trigger, Anchor::TopLeft, options, move |index, window, cx| {
-            Self::act(&photo, deeds[index], window.mouse_position(), window, cx);
-        }))
+        let trigger = Button::icon_only("home-photo", Icon::More, "Photo on Home");
+        menu("home-photo-menu", trigger, Anchor::BottomRight, options, move |index, window, cx| match deeds[index] {
+            Do::Album => Self::ask_album(&photo, window.mouse_position(), window, cx),
+            deed => photo.update(cx, |photo, cx| {
+                let now = photo.choice();
+                let id = photo.chosen.as_ref().map(|chosen| chosen.photo.id);
+                match (deed, id) {
+                    (Do::Never, _) => photo.never(cx),
+                    (Do::Keep, Some(id)) => photo.set(HomeChoice { shows: HomeShows::Photo(id), ..now }, cx),
+                    (Do::Mix, _) => photo.set(HomeChoice { shows: HomeShows::Mix, ..now }, cx),
+                    (Do::Change(changes), _) => photo.set(HomeChoice { changes, ..now }, cx),
+                    _ => {}
+                }
+            }),
+        })
     }
 
-    /// The same where somebody asks for it right on the photo, like on a desktop.
-    pub fn open_menu(this: &Entity<Self>, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
-        let (options, deeds): (Vec<_>, Vec<_>) = this.read(cx).deeds().into_iter().unzip();
-        let photo = this.clone();
-        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-            Self::act(&photo, deeds[index], at, window, cx);
-        };
-        open_menu(at, options, pick, window, cx);
-    }
-
-    fn ask_album(this: &Entity<Self>, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    fn ask_album(this: &Entity<Self>, at: Point<gpui_kit::Pixels>, window: &mut Window, cx: &mut App) {
         let (choice, albums) = (this.read(cx).choice(), this.read(cx).albums());
         let options = albums
             .iter()

@@ -1,10 +1,10 @@
 //! What Home shows: whoever is waiting for an answer.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, Subscription, Window, px};
+use gpui_kit::{AnyElement, Context, Entity, FontWeight, Subscription, Window, div, px};
 use hub_app::go_to;
 use hub_client::messenger::{Body, ChatView};
-use hub_ui::{ActiveStyle, FRONT, Tile, badge, front, glance, two_lines};
+use hub_ui::{ActiveStyle, StyledText, Tile, badge, glance};
 
 use crate::{
     MESSAGES,
@@ -46,6 +46,7 @@ pub fn last_words(chat: &ChatView) -> Option<String> {
 impl Render for Glance {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
+        let c = &style.colors;
         let view = self.chats.read(cx).view().clone();
         // Unread ones first, then the newest.
         let mut chats: Vec<_> = view.chats.iter().filter(|chat| !chat.gone).collect();
@@ -61,7 +62,24 @@ impl Render for Glance {
                     open_apart(id, cx);
                 })
                 .child(
-                    two_lines(face(chat, FRONT, cx), chat.title.clone(), words, chat.unread > 0, cx)
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(face(chat, px(36.), cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_body(&style)
+                                        .when(chat.unread > 0, |this| this.font_weight(FontWeight::SEMIBOLD))
+                                        .truncate()
+                                        .child(chat.title.clone()),
+                                )
+                                .child(div().text_body(&style).text_color(c.text_secondary).truncate().child(words)),
+                        )
                         .when(chat.unread > 0, |this| this.child(badge(chat.unread, &style))),
                 )
                 .into_any_element()
@@ -69,13 +87,11 @@ impl Render for Glance {
             .collect();
         let is_empty = lines.is_empty();
         glance(if is_new { "New messages" } else { "Chats" }, cx).children(lines).when(is_empty, |this| {
-            this.child(Tile::new("say-hello", "Start a chat", |_, _, cx| go_to(MESSAGES.id, cx)).child(two_lines(
-                front(MESSAGES.icon.size(px(32.))),
-                "Start a chat",
-                "Message someone at home",
-                false,
-                cx,
-            )))
+            this.child(
+                Tile::new("say-hello", "Start a chat", |_, _, cx| go_to(MESSAGES.id, cx))
+                    .child(div().text_body(&style).child("Start a chat"))
+                    .child(div().text_body(&style).text_color(c.text_secondary).child("Message someone at home")),
+            )
         })
     }
 }

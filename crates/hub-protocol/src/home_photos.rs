@@ -47,9 +47,6 @@ pub struct HomePhoto {
     /// Why it is there today, if there is something to say about it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<HomeReason>,
-    /// How far down in it the faces are, from 0 to 1, so that they stay in view in a window of another shape.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub faces: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

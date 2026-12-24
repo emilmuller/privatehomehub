@@ -13,6 +13,7 @@
 mod chats;
 mod composer;
 mod conversation;
+mod deeds;
 mod details;
 mod faces;
 mod glance;
@@ -25,6 +26,7 @@ mod pictures;
 mod places;
 pub mod rows;
 mod sent;
+mod share_where;
 mod start;
 mod whereabouts;
 

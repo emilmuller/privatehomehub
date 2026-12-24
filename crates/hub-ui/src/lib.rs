@@ -57,14 +57,17 @@ mod window_icon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use choose::{
-    Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, options, switch,
+    Choice, DateField, Picked, RightClickMenu, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu,
+    options, switch,
 };
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
 pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
-pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
-pub use drawer::{AfterClick, Beside, list_folds, list_room, with_list};
+pub use dialog::{
+    Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog, open_one_beside,
+};
+pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
 pub use field::{Field, LongField, go_on_with, is_searching};
@@ -74,19 +77,18 @@ pub use frame::{
     set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
     side_widths, status_bar, to_go_to, window_menu_button,
 };
-pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, sheet, well};
+pub use glass::{FLOATING_SHADOW, floating_sheet, glass, paper, sheet, well};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
-pub use outside::{Backdrop, Place, Scene, Sky, Weather, expect_earth};
+pub use outside::{Backdrop, Place, Sky, Weather, expect_earth};
 pub use page::{PAGE_WIDTH, page, row};
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, glance, glance_with, plate,
-    progress_ring, progress_ring_on, two_lines,
+    Card, Door, Launcher, Notice, Tile, Tone, badge, details_row, glance, progress_ring, progress_ring_on,
 };
 pub use passing::passing;
 pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
@@ -96,8 +98,8 @@ pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
 pub use style::{
-    ActiveStyle, Appearance, Metrics, Outlook, Platform, Style, StyledText, font_for_pictures, has_scene, home_place,
-    outlook, set_night, set_place, set_weather,
+    ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, font_for_pictures, home_place, outlook, set_night,
+    set_place, set_weather,
 };
 pub use system::has_material;
 pub use taskbar::{
@@ -118,6 +120,8 @@ pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     style::init(cx);
     dialog::init(cx);
+    // Before the menus, so that it knows whether Escape was for one of those.
+    drawer::init(cx);
     choose::init(cx);
     cx.set_global(Faces::default());
 }

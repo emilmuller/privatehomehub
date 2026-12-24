@@ -1,44 +1,40 @@
-//! A page with something beside it. In a narrow window, such as one of several side by side, its list goes away behind a
-//! button in the [`Toolbar`](crate::Toolbar) and comes in front of the page when somebody asks for it. So does what there
-//! is to know about it, on its right.
+//! A page with a list beside it. In a narrow window, such as one of several side by side, there is no room for the list.
+//! The name of where somebody is becomes a button there, in the [`Toolbar`](crate::Toolbar), and the list opens under
+//! it, the way a menu does.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, Div, Global, Hsla, Pixels, SharedString, Window, WindowId,
-    div, px,
+    AnyElement, App, Bounds, ClickEvent, Div, Global, Pixels, Role, SharedString, Window, WindowId, anchored, canvas,
+    deferred, div, point, px,
 };
 
 use crate::{
-    ActiveStyle, Button, Icon,
-    motion::{PAGE, settle},
+    ActiveStyle, Icon, StyledText,
+    choose::{floats, is_menu_open},
+    focus::KeyboardFocus,
+    motion::{Opens, PAGE},
     page_width, side_width,
 };
 
 /// Narrower than this, a page needs all there is.
 const ROOM: f32 = 700.;
 
-/// What lies over a page while something is in front of it.
-const SHADE: Hsla = Hsla { h: 0., s: 0., l: 0., a: 0.28 };
+/// What a list that hangs under its name leaves free around it.
+const AROUND: f32 = 8.;
 
-/// For what lies over the page. The colours of what stands beside it let the desktop shine through on Windows, and here
-/// that would be the page.
-fn in_front<E: InteractiveElement + Styled>(this: E, cx: &App) -> E {
-    this.occlude().bg(cx.style().colors.window).shadow_lg()
-}
-
-/// The windows that show their list in front of the page.
+/// The windows whose list is open, and where the name is that it hangs under.
 #[derive(Default)]
-struct Open(HashSet<WindowId>);
+struct Open(HashMap<WindowId, Bounds<Pixels>>);
 
 impl Global for Open {}
 
-/// What happens to the list after a click in it, while it is in front of the page.
+/// What happens to the list after a click in it, while it hangs under its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AfterClick {
-    /// It leads somewhere, so it makes way.
+    /// It leads somewhere, so it goes away like a menu.
     Goes,
     /// There is more to do in it.
     Stays,
@@ -54,25 +50,98 @@ pub fn list_room(name: &'static str, usual: f32, window: &Window, cx: &App) -> f
     if list_folds(window, cx) { 0. } else { side_width(name, usual, cx) }
 }
 
-fn is_open(window: &Window, cx: &App) -> bool {
-    cx.try_global::<Open>().is_some_and(|open| open.0.contains(&window.window_handle().window_id()))
+fn open_under(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+    cx.try_global::<Open>()?.0.get(&window.window_handle().window_id()).copied()
 }
 
-fn set_open(open: bool, window: &mut Window, cx: &mut App) {
-    let (id, windows) = (window.window_handle().window_id(), &mut cx.default_global::<Open>().0);
-    let changed = if open { windows.insert(id) } else { windows.remove(&id) };
-    if changed {
+fn open(under: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    cx.default_global::<Open>().0.insert(window.window_handle().window_id(), under);
+    window.refresh();
+}
+
+/// Closes the list that hangs under its name, for a choice in it that is not a click.
+pub fn close_list(window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    if open_under(window, cx).is_some() {
+        cx.default_global::<Open>().0.remove(&id);
         window.refresh();
     }
 }
 
-/// Brings the list in front of the page.
-pub(crate) fn button() -> AnyElement {
-    let button = Button::icon_only("list-of-page", Icon::Panel, "Show list");
-    div().flex_none().occlude().child(button.on_click(|_, window, cx| set_open(true, window, cx))).into_any_element()
+/// Forgets a window that is closed.
+pub(crate) fn forget(window: WindowId, cx: &mut App) {
+    cx.default_global::<Open>().0.remove(&window);
 }
 
-/// Puts `list`, which is a [`side`](crate::side), beside `page`, or in front of it when somebody asks for it.
+/// Lets Escape close a list that hangs under its name.
+pub(crate) fn init(cx: &mut App) {
+    cx.intercept_keystrokes(|event, window, cx| {
+        // A menu that was opened from the list goes first.
+        let is_for_it = event.keystroke.key == "escape" && !is_menu_open(window, cx);
+        if is_for_it && open_under(window, cx).is_some() {
+            close_list(window, cx);
+            cx.stop_propagation();
+        }
+    })
+    .detach();
+}
+
+/// Where somebody is, as a button that opens the list of all the other places.
+#[derive(IntoElement)]
+pub(crate) struct WhereButton(pub SharedString);
+
+impl RenderOnce for WhereButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const ID: &str = "list-of-page";
+        let style = cx.style();
+        let c = &style.colors;
+        let is_open = open_under(window, cx).is_some();
+        let is_active = window.is_window_active();
+        let focus = KeyboardFocus::of(&ID.into(), window, cx);
+        let spot = window.use_keyed_state("list-of-page-spot", cx, |_, _| Bounds::<Pixels>::default());
+        let measured = spot.clone();
+        div()
+            .id(ID)
+            .role(Role::ComboBox)
+            .aria_label(self.0.clone())
+            .relative()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(6.))
+            .h(style.metrics.control_height)
+            .ml(px(-8.))
+            .px(px(8.))
+            .rounded(style.metrics.control_radius)
+            .occlude()
+            .when(is_open, |this| this.bg(c.subtle_pressed))
+            .when(!is_open, |this| this.hover(|this| this.bg(c.subtle_hover)))
+            .active(|this| this.bg(c.subtle_pressed))
+            .track_focus(&focus.handle)
+            .on_click(move |_, window, cx| match open_under(window, cx) {
+                Some(_) => close_list(window, cx),
+                None => open(*spot.read(cx), window, cx),
+            })
+            .child(
+                canvas(move |bounds, _, cx| measured.update(cx, |spot, _| *spot = bounds), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_subtitle(&style)
+                    .when(!is_active, |this| this.text_color(c.text_secondary))
+                    .child(self.0),
+            )
+            .child(Icon::ChevronDown.size(px(12.)).flex_none().plain().text_color(c.text_tertiary))
+            .children(focus.ring(style.metrics.control_radius, &style))
+    }
+}
+
+/// Puts `list`, which is a [`side`](crate::side), beside `page`. Where there is no room for that, it opens under the
+/// name in the toolbar of the page.
 pub fn with_list(
     list: impl IntoElement,
     page: impl IntoElement,
@@ -83,35 +152,46 @@ pub fn with_list(
     let whole = div().relative().size_full().flex();
     let page = div().flex_1().min_w_0().h_full().child(page);
     if !list_folds(window, cx) {
-        set_open(false, window, cx);
+        close_list(window, cx);
         return whole.child(list).child(page);
     }
-    if !is_open(window, cx) {
-        return whole.child(page);
-    }
-    let away = |_: &ClickEvent, window: &mut Window, cx: &mut App| set_open(false, window, cx);
-    // A click anywhere else lets it go. The page does not get dark for it: programs do not do that, only websites do.
-    let elsewhere = div().id("behind-the-list").absolute().inset_0().occlude().on_click(away);
-    let list = div()
-        .id("list-in-front")
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .map(|this| in_front(this, cx))
+    let Some(under) = open_under(window, cx) else { return whole.child(page) };
+    let away = |_: &ClickEvent, window: &mut Window, cx: &mut App| close_list(window, cx);
+    let (all, rail) = (window.viewport_size(), window.viewport_size().width - page_width(window, cx));
+    let top = under.bottom() + px(4.);
+    let rest = all.height - top;
+    // A click beside it only closes it, as with every menu. The title bar goes on working.
+    let behind = div().id("behind-the-list").occlude().w(all.width - rail).h(rest);
+    let list = floats(cx)
+        .id("list-under-its-name")
+        .occlude()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .max_h(rest - px(AROUND))
+        .max_w(all.width - rail - px(2. * AROUND))
         .when(after == AfterClick::Goes, |this| this.on_click(away))
+        .on_mouse_down_out(move |event, window, cx| {
+            // The name itself closes it with the click that this is the beginning of.
+            if !under.contains(&event.position) {
+                close_list(window, cx);
+            }
+        })
         .child(list)
-        .with_animation("list", Animation::new(PAGE).with_easing(settle), |this, t| {
-            this.left(px(-60. * (1. - t))).opacity(t)
-        });
-    whole.child(page).child(elsewhere).child(list)
+        .opens(false);
+    let at = |left: Pixels, what: AnyElement| anchored().position(point(left, top)).child(what);
+    let list = at(under.left().max(rail + px(AROUND)), list.into_any_element()).snap_to_window_with_margin(px(AROUND));
+    let both = div().child(at(rail, behind.into_any_element())).child(list);
+    whole.child(page).child(deferred(both).with_priority(1))
 }
 
-/// Something more about a page, on its right: beside it when both have room, and in front of it otherwise.
+/// Something that belongs to a page, on its right, such as what is being made in a conversation. Where both have no room
+/// it takes the place of the page, and needs a button of its own that leads back.
 pub struct Beside {
     usual: f32,
     now: f32,
     strength: f32,
-    is_over: bool,
+    is_alone: bool,
 }
 
 impl Beside {
@@ -130,7 +210,7 @@ impl Beside {
             usual,
             now: transition(name, if shows { usual } else { 0. }, Transition::new(PAGE), window, cx),
             strength: transition(strength, if shows { 1. } else { 0. }, Transition::new(PAGE), window, cx),
-            is_over: room < px(usual + least),
+            is_alone: room < px(usual + least),
         }
     }
 
@@ -139,33 +219,27 @@ impl Beside {
         self.now > 0.
     }
 
-    pub fn is_over(&self) -> bool {
-        self.is_over
+    /// Whether there is no room for the page next to it.
+    pub fn is_alone(&self) -> bool {
+        self.is_alone
     }
 
     /// What it takes from the page right now.
     pub fn takes(&self) -> f32 {
-        if self.is_over { 0. } else { self.now }
+        if self.is_alone { 0. } else { self.now }
     }
 
-    /// Puts both where they belong. `more` paints the ground that it has beside the page itself, and `away` lets it go
-    /// again when somebody clicks on the page behind it.
-    pub fn lay(
-        self,
-        page: impl IntoElement,
-        more: Option<impl IntoElement>,
-        away: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-        cx: &App,
-    ) -> Div {
-        let whole = div().relative().size_full().flex().child(div().flex_1().min_w_0().h_full().child(page));
-        let Some(more) = more else { return whole };
-        let more = div().w(px(self.usual)).h_full().child(more);
-        if !self.is_over {
-            let more = div().flex_none().w(px(self.now)).h_full().overflow_hidden().opacity(self.strength).child(more);
-            return whole.child(more);
+    /// Puts both where they belong. `more` paints the ground that it has beside the page itself.
+    pub fn lay(self, page: impl IntoElement, more: Option<impl IntoElement>, cx: &App) -> Div {
+        let whole = div().relative().size_full().flex().overflow_hidden();
+        let page = div().flex_1().min_w_0().h_full().child(page);
+        let Some(more) = more else { return whole.child(page) };
+        if self.is_alone {
+            let more = div().absolute().inset_0().occlude().bg(cx.style().colors.window).child(more);
+            return whole.child(page).child(more.opacity(self.strength));
         }
-        let shade = div().id("behind").absolute().inset_0().occlude().bg(SHADE).opacity(self.strength).on_click(away);
-        let more = in_front(div().absolute().top_0().bottom_0().right(px(self.now - self.usual)), cx).child(more);
-        whole.overflow_hidden().child(shade).child(more)
+        let more = div().w(px(self.usual)).h_full().child(more);
+        let more = div().flex_none().w(px(self.now)).h_full().overflow_hidden().opacity(self.strength).child(more);
+        whole.child(page).child(more)
     }
 }

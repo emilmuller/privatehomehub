@@ -265,7 +265,6 @@ impl<'a> Board<'a> {
             .h(px(BAR))
             .flex()
             .gap(px(4.))
-            .cursor_pointer()
             .on_click(move |_, window, cx| open_event(shown.clone(), window, cx))
             .tooltip(about(plan, self.now.date()))
             .when(place.words == Side::Before, |this| this.child(beside(false)))
@@ -312,7 +311,6 @@ impl<'a> Board<'a> {
             .border_color(c.divider)
             .text_size(px(12.5))
             .text_color(if is_done { c.text_tertiary } else { c.text })
-            .cursor_pointer()
             .hover(|this| this.bg(c.subtle_hover))
             .on_click(move |_, window, cx| open_event(shown.clone(), window, cx))
             .child(circle)
@@ -358,7 +356,6 @@ impl<'a> Board<'a> {
                 .mx(px(-8.))
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(c.subtle_hover))
-                .cursor_pointer()
                 .on_click(move |_, window, cx| open_event(shown.clone(), window, cx))
                 .child(div().flex_none().w(px(58.)).text_caption(&style).child(time))
                 .child(div().flex_none().w(px(4.)).h(px(20.)).rounded_full().bg(tint.solid))
@@ -426,7 +423,7 @@ fn words_width(plan: &Plan, time: Option<&str>) -> f32 {
     18. + icon + letters(&plan.occurrence.title) + time.map_or(0., |time| letters(time) + 5.)
 }
 
-pub(crate) fn about(plan: &Plan, today: Date) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
+fn about(plan: &Plan, today: Date) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
     let it = &plan.occurrence;
     let mut lines = vec![it.title.clone(), when(&it.when, today)];
     lines.extend(Some(it.location.clone()).filter(|place| !place.is_empty()));

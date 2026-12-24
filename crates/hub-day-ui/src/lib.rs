@@ -19,7 +19,7 @@ use hub_app::Section;
 use hub_ui::Icon;
 pub use matters::{card, tile};
 pub use open::open;
-pub use ribbon::day_line;
+pub use ribbon::ribbon;
 pub use today::Today;
 pub use whole::{Folded, Whole};
 pub use words::in_words;
