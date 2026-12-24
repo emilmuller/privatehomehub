@@ -40,7 +40,7 @@ pub struct Compressor {
 unsafe impl Send for Compressor {}
 
 fn found(gpu: &Gpu, coding: Coding, hardware: bool) -> Result<Vec<IMFActivate>> {
-    gpu::begin();
+    gpu::begin()?;
     let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_NV12 };
     let output = MFT_REGISTER_TYPE_INFO { guidSubtype: format_of(coding), ..input };
     let mut about = None;

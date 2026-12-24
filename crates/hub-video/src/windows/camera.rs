@@ -9,7 +9,7 @@ use super::{gpu, gpu::Texture, take_list, take_text};
 use crate::{Choice, Gpu, Result, Shape, VideoError};
 
 fn activates() -> Result<Vec<IMFActivate>> {
-    gpu::begin();
+    gpu::begin()?;
     let mut about = None;
     let (mut list, mut count) = (std::ptr::null_mut(), 0);
     // SAFETY: the attributes live longer than the call, and the list is taken over completely.

@@ -234,14 +234,15 @@ impl Gathering {
         self.lost = true;
     }
 
-    /// What to ask for again. Nothing is asked for twice before the answer can be here.
-    pub fn missing(&mut self, now: Instant, round_trip: Duration) -> Vec<Missing> {
+    /// What to ask for again. Nothing is asked for twice before the answer can be here, and nothing that may still come by
+    /// itself: `tail` is how long after a picture its spare packets come.
+    pub fn missing(&mut self, now: Instant, round_trip: Duration, tail: Duration) -> Vec<Missing> {
         let mut all = Vec::new();
         // Once the pictures after it are useless anyway, only a new beginning helps.
         if self.lost {
             return all;
         }
-        let again = round_trip * 5 / 4 + MOMENT;
+        let again = round_trip * 5 / 4 + MOMENT + tail;
         for (number, picture) in self.pictures.iter_mut().filter(|(_, picture)| picture.finished.is_none()) {
             let mut ask = |asked: &mut Option<Instant>, piece| {
                 if all.len() < Missing::MOST && asked.is_none_or(|asked| now >= asked + again) {
@@ -249,7 +250,7 @@ impl Gathering {
                     all.push(Missing { picture: *number as u16, piece });
                 }
             };
-            let quiet = now >= picture.touched + SHUFFLE;
+            let quiet = now >= picture.touched + SHUFFLE + tail;
             if picture.pieces.is_empty() {
                 if quiet {
                     ask(&mut picture.asked, None);
@@ -261,7 +262,11 @@ impl Gathering {
                 Some(last) if self.newest == Some(*number) => last,
                 _ => picture.pieces.len(),
             };
-            let end = if quiet { end } else { end.saturating_sub(8) };
+            let end = match quiet {
+                true => end,
+                false if tail.is_zero() => end.saturating_sub(8),
+                false => 0,
+            };
             for (index, piece) in picture.pieces[..end].iter_mut().enumerate() {
                 if piece.data.is_none() {
                     ask(&mut piece.asked, Some(index as u16));
@@ -368,10 +373,10 @@ mod tests {
         }
         assert_eq!(numbers(&mut gathering, now), [0]);
         let later = now + SHUFFLE;
-        let missing = gathering.missing(later, PATIENCE);
+        let missing = gathering.missing(later, PATIENCE, Duration::ZERO);
         let expected = [(1, Some(1)), (2, None)].map(|(picture, piece)| Missing { picture, piece });
         assert_eq!(missing, expected);
-        assert!(gathering.missing(later, PATIENCE).is_empty());
+        assert!(gathering.missing(later, PATIENCE, Duration::ZERO).is_empty());
         for missing in Missing::read(&Missing::write(&missing)) {
             let (time, pieces) = sent.again(missing);
             pieces.iter().for_each(|piece| gathering.arrived(later, time, piece));

@@ -58,7 +58,8 @@ fn sound(device: usize, piece: u32) -> Frame {
     for (n, x) in sound.iter_mut().enumerate() {
         let time = (piece as usize * FRAME + n) as f32 / RATE as f32;
         let click = (time - device as f32 * 0.2).rem_euclid(1.) < 0.01;
-        *x = (time * 900. * TAU).sin() * if click { 0.6 } else { 0.001 };
+        // Quiet things and voices both repeat themselves some hundred times a second, which is what lets a listener catch up.
+        *x = if click { (time * 900. * TAU).sin() * 0.6 } else { (time * 150. * TAU).sin() * 0.001 };
     }
     sound
 }
@@ -423,5 +424,138 @@ fn somebody_far_away_looks_good_soon() {
         assert!(first > 1_000 && second > 1_500, "{gets:?}");
         let (_, first, second) = gets[19];
         assert!(first > 1_500 && second > 2_000, "{gets:?}");
+    }
+}
+
+/// What somebody notices of a line, in one part of a call.
+#[derive(Debug, Clone, Copy)]
+struct Noticed {
+    /// The share of the voice that had to be made up.
+    made_up: f32,
+    /// How late the voice is, in milliseconds.
+    late: f32,
+    /// Pictures a second, and the longest time without a new one.
+    pictures: f32,
+    pause: Duration,
+}
+
+impl std::fmt::Display for Noticed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { made_up, late, pictures, pause } = self;
+        write!(f, "{:4.1} % {late:4.0} ms {pictures:4.0}/s {:4.1} s", made_up * 100., pause.as_secs_f32())
+    }
+}
+
+impl Group {
+    /// Goes on for a while, and says what each of two people noticed of the other one.
+    fn notice(&mut self, length: Duration) -> [Noticed; 2] {
+        let made_up = |group: &Self, n: usize| {
+            let hearing = group.devices[n].talk.hearing(group.devices[1 - n].seat);
+            hearing.made_up * group.devices[n].heard.len() as f32
+        };
+        let (from, before) = (self.now - self.start, [0, 1].map(|n| (made_up(self, n), self.devices[n].heard.len())));
+        self.run(length);
+        let to = self.now - self.start;
+        [0, 1].map(|n| {
+            let device = &self.devices[n];
+            let made_up = (made_up(self, n) - before[n].0) / (device.heard.len() - before[n].1) as f32;
+            let at = |seconds: f32| device.heard.get((seconds * RATE as f32) as usize..).unwrap_or_default();
+            let clicks = from.as_secs()..to.as_secs() - 1;
+            let late = clicks.filter_map(|second| {
+                let click = second as f32 + (1 - n) as f32 * 0.2;
+                let sound = at(click);
+                sound[..sound.len().min(RATE * 9 / 10)].iter().position(|x| x.abs() > 0.2)
+            });
+            let late: Vec<f32> = late.map(|at| at as f32 * 1000. / RATE as f32).collect();
+            let seen: Vec<Duration> = device.seen.iter().map(|it| it.2).filter(|at| *at >= from).collect();
+            let moments: Vec<Duration> = [from].into_iter().chain(seen.iter().copied()).chain([to]).collect();
+            Noticed {
+                made_up,
+                late: late.iter().sum::<f32>() / late.len() as f32,
+                pictures: seen.len() as f32 / length.as_secs_f32(),
+                pause: moments.windows(2).map(|two| two[1].saturating_sub(two[0])).max().unwrap_or_default(),
+            }
+        })
+    }
+
+    fn line(&mut self, up: Weather, down: Weather) {
+        (self.devices[1].up.weather, self.devices[1].down.weather) = (up, down);
+    }
+}
+
+#[test]
+fn a_bad_line_costs_pictures_first_and_the_voice_last() {
+    const fn ms(ms: u64) -> Duration {
+        Duration::from_millis(ms)
+    }
+    let good = Weather { room: 30_000_000, delay: ms(15), jitter: ms(2), loss: 0.001, burst: 2., queue: ms(100) };
+    let slow = |kbits: u64| Weather {
+        room: kbits * 1000,
+        delay: ms(30),
+        jitter: ms(5),
+        loss: 0.002,
+        burst: 2.,
+        queue: ms(400),
+    };
+    let lossy = |loss: f64| Weather { loss, burst: 3., ..good };
+    // How both ways are, and how late the voice may be then and how many pictures a second there are at least.
+    let lines = [
+        ("1 Mbit/s up, 10 down", slow(1000), slow(10_000), (300., 15.)),
+        ("500 kbit/s", slow(500), slow(500), (300., 5.)),
+        ("250 kbit/s", slow(250), slow(250), (300., 1.)),
+        ("120 kbit/s", slow(120), slow(120), (300., 0.)),
+        ("60 kbit/s", slow(60), slow(60), (550., 0.)),
+        ("5 % lost", lossy(0.05), lossy(0.05), (100., 50.)),
+        ("20 % lost", lossy(0.2), lossy(0.2), (130., 25.)),
+        ("Wavering", Weather { jitter: ms(40), ..slow(3000) }, Weather { jitter: ms(40), ..slow(3000) }, (450., 15.)),
+        (
+            "A slow router",
+            Weather { queue: ms(1500), ..slow(2000) },
+            Weather { queue: ms(1500), ..slow(2000) },
+            (250., 20.),
+        ),
+        ("Nothing at all", lossy(1.), lossy(1.), (0., 0.)),
+    ];
+    let calls = lines.map(|(name, up, down, (latest, least))| {
+        std::thread::spawn(move || {
+            let mut said =
+                format!("{name:22} voice made up, late, pictures, longest pause: to the bad line | from there\n");
+            for begins_bad in [false, true] {
+                let mut group = Group::new(720);
+                let first = if begins_bad { (up, down) } else { (good, good) };
+                group.join(Weather::HOME, Weather::HOME);
+                group.join(first.0, first.1);
+                let parts: &[(&str, bool, u64)] = if begins_bad {
+                    &[("begins bad", true, 5), ("  later", true, 15)]
+                } else {
+                    &[
+                        ("good", false, 10),
+                        ("gets bad", true, 4),
+                        ("  stays so", true, 14),
+                        ("good again", false, 4),
+                        ("  stays so", false, 8),
+                    ]
+                };
+                for (part, is_bad, length) in parts {
+                    let (up, down) = if *is_bad { (up, down) } else { (good, good) };
+                    group.line(up, down);
+                    let [from, to] = group.notice(seconds(*length));
+                    said += &format!("  {part:12} {to}  |  {from}\n");
+                    let (latest, least) = match *part {
+                        "  stays so" if !is_bad => (200., 40.),
+                        "  stays so" | "  later" if down.loss < 1. => (latest, least),
+                        _ => continue,
+                    };
+                    for it in [to, from] {
+                        let is_fine = it.made_up < 0.025 && it.late < latest && it.pictures >= least;
+                        assert!(is_fine, "{name}, {part}: {it}\n{said}");
+                    }
+                }
+            }
+            said
+        })
+    });
+    for call in calls {
+        println!("{}", call.join().expect("a call goes on"));
     }
 }
