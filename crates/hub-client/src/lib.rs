@@ -21,6 +21,7 @@ mod find;
 mod homes;
 mod hub;
 mod nearby;
+mod notices;
 mod old_chats;
 mod papers;
 mod road;

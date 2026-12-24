@@ -5,8 +5,8 @@ use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window
 use hub_app::{Account, Loaded, failure, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
-    ActiveStyle, Asked, Avatar, Button, Choice, DateField, Field, Icon, IconChoice, Kind, LongField, Notice,
-    StyledText, Tone, close_dialog, date_state, dialog_buttons, dialog_content, open_beside, region, smooth, switch,
+    ActiveStyle, Asked, Button, Choice, DateField, Field, Icon, IconChoice, Kind, LongField, Notice, StyledText, Tone,
+    close_dialog, date_state, dialog_buttons, dialog_content, open_beside, region, smooth, switch,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -19,6 +19,7 @@ use crate::{
     page::{Known, undoable},
     special,
     tint::Tint,
+    who::who,
     words,
 };
 
@@ -591,46 +592,16 @@ impl Editor {
     }
 
     fn people(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let chips = self.known.people.iter().map(|person| {
-            let id = person.id;
-            let picked = self.details.people.iter().any(|participant| participant.person == id);
-            div()
-                .id(SharedString::from(format!("person-{id}")))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .h(px(32.))
-                .pl(px(4.))
-                .pr(px(12.))
-                .rounded_full()
-                .border_1()
-                .border_color(if picked { c.accent } else { c.control_border })
-                .when(picked, |this| this.bg(c.selected))
-                .hover(|this| this.bg(c.subtle_hover))
-                .cursor_pointer()
-                .text_body(&style)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let people = &mut this.details.people;
-                    match people.iter().position(|participant| participant.person == id) {
-                        Some(index) => _ = people.remove(index),
-                        None => people.push(Participant { person: id, reply: Reply::Waiting }),
-                    }
-                    cx.notify();
-                }))
-                .child(Avatar::new(person.name.clone()).of(id).size(px(24.)))
-                .child(person.name.split_whitespace().next().unwrap_or_default().to_owned())
-                .into_any_element()
+        let picked: Vec<Uuid> = self.details.people.iter().map(|participant| participant.person).collect();
+        let pick = cx.listener(|this, id: &Uuid, _, cx| {
+            let people = &mut this.details.people;
+            match people.iter().position(|participant| participant.person == *id) {
+                Some(index) => _ = people.remove(index),
+                None => people.push(Participant { person: *id, reply: Reply::Waiting }),
+            }
+            cx.notify();
         });
-        let chips: Vec<_> = chips.collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(div().text_label(&style).child("Who"))
-            .child(div().flex().flex_wrap().gap(px(8.)).children(chips))
-            .into_any_element()
+        who("Who", &self.known.people, &picked, pick, cx)
     }
 
     fn form(&self, cx: &mut Context<Self>) -> AnyElement {

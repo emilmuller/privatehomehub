@@ -23,6 +23,7 @@ hub-internet.workspace = true
 hub-live.workspace = true
 hub-map.workspace = true
 hub-postgres.workspace = true
+hub-notice.workspace = true
 hub-protocol.workspace = true
 hub-safe.workspace = true
 hub-screens.workspace = true

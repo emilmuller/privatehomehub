@@ -48,6 +48,8 @@ pub struct Section {
     pub open: Open,
     pub owner_only: bool,
     pub setting: bool,
+    /// Something on Home leads there already, so it is not listed there.
+    pub unlisted: bool,
     /// Whether this system can do it.
     pub possible: bool,
     pub glance: Option<Open>,
@@ -78,6 +80,7 @@ impl Section {
             open,
             owner_only: false,
             setting: false,
+            unlisted: false,
             possible: true,
             glance: None,
             start: None,
@@ -99,6 +102,12 @@ impl Section {
     /// Something to set up once and then forget about. It is listed under Settings.
     pub const fn setting(mut self) -> Self {
         self.setting = true;
+        self
+    }
+
+    /// For what something on Home leads to anyway.
+    pub const fn unlisted(mut self) -> Self {
+        self.unlisted = true;
         self
     }
 

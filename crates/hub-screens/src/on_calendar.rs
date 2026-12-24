@@ -101,7 +101,7 @@ fn about(screen: Screen) -> ProviderAbout {
 }
 
 /// The icon of a part of a screen: an emoji already, or the name of a painted one.
-fn emoji(icon: &str) -> Option<&'static hub_emoji::Emoji> {
+pub(crate) fn emoji(icon: &str) -> Option<&'static hub_emoji::Emoji> {
     let by_name = || hub_emoji::suggest(&icon.replace('-', " "), &[], &Languages::of("en", None)).first().copied();
     hub_emoji::find(icon).or_else(by_name)
 }

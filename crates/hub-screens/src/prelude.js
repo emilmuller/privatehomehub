@@ -157,6 +157,13 @@
             const all = (calendar(from, to) ?? []).flat(Infinity).filter(Boolean);
             return json(all.map(thing => with_press(item(thing), 'move')));
         },
+        notices(notices) {
+            const all = (notices() ?? []).flat(Infinity).filter(Boolean);
+            return json(all.map(thing => ({
+                ...thing,
+                buttons: (thing.buttons ?? []).filter(Boolean).map(button => with_press(button, 'press', 'undo')),
+            })));
+        },
         view: view => json({ parts: tidy(view(remembered)), state: remembered }),
         glance(glance) {
             const seen = glance();

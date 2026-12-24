@@ -11,10 +11,11 @@ mod proposal;
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Context, Task};
+use gpui_kit::{App, Context, Task, Window};
 use hub_app::{Account, Hit, Loaded, Section, go_to_and, keep, online, set_badge};
 use hub_client::protocol::papers::Paper;
 use hub_ui::Icon;
+use uuid::Uuid;
 
 /// The tables on the hub that say what there is to see here.
 const TOPICS: &[&str] = &["papers", "paper_proposals"];
@@ -44,6 +45,14 @@ impl Waiting {
     }
 }
 
+/// Shows a letter from anywhere in the app.
+pub fn show_paper(paper: Uuid, cx: &mut App) {
+    let show = move |window: &mut Window, cx: &mut App| {
+        page::Paperwork::of(window, cx).update(cx, |page, cx| page.select(paper, cx));
+    };
+    go_to_and(PAPERWORK.id, show, cx);
+}
+
 fn find(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     let (session, words) = (Account::session(cx), words.to_owned());
     let answer = online(cx, async move { session.papers().await });
@@ -55,15 +64,12 @@ fn find(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         };
         let hits = papers.filter(fits).take(5).map(|paper| {
             let id = paper.id;
-            let show = move |window: &mut gpui_kit::Window, cx: &mut App| {
-                page::Paperwork::of(window, cx).update(cx, |page, cx| page.select(id, cx));
-            };
             Hit {
                 icon: LETTER,
                 color: None,
                 title: paper.title.into(),
                 note: paper.sender.into(),
-                open: Rc::new(move |_, cx| go_to_and(PAPERWORK.id, show, cx)),
+                open: Rc::new(move |_, cx| show_paper(id, cx)),
             }
         });
         hits.collect()

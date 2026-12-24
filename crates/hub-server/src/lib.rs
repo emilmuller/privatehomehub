@@ -32,6 +32,7 @@ use hub_backup::Backups;
 use hub_blobs::PlaceConfig;
 use hub_calendar::Calendars;
 use hub_chat_ai::ChatAi;
+use hub_day::Days;
 use hub_files::Files;
 use hub_home::{PrivateHomes, RestorePoints};
 use hub_homes::Homes;
@@ -39,6 +40,7 @@ use hub_index::Index;
 use hub_internet::Internet;
 use hub_live::Live;
 use hub_messages::Messages;
+use hub_notice::Notices;
 use hub_papers::{Papers, Reader};
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, calendar::Audience, normalize_username};
 use hub_screens::Screens;
@@ -91,6 +93,7 @@ pub struct Hub {
     backup_work: JoinHandle<()>,
     message_work: JoinHandle<()>,
     paper_work: JoinHandle<()>,
+    day_work: JoinHandle<()>,
     source_work: JoinHandle<()>,
     index_work: JoinHandle<()>,
     homes: Homes,
@@ -177,6 +180,8 @@ impl Hub {
         ]);
         let atlas = Atlas::new(data.join("map"), config.map.clone())?;
         let index = Index::new(data.join("index"));
+        // The parts that notice something are added below, once they are there.
+        let notices = Notices::new(databases.private_homes.clone(), live.clone());
         // Only one, because each writes all of it.
         let safe = secrets.safe()?;
         let agents = Agents::new(hub_agent::Setup {
@@ -193,6 +198,7 @@ impl Hub {
             files: files.clone(),
             atlas: atlas.clone(),
             index: index.clone(),
+            notices: notices.clone(),
         })?;
         files.set_diary(Arc::new(HomeDiary {
             home: databases.home.clone(),
@@ -248,6 +254,28 @@ impl Hub {
             calendars.clone(),
             letter_reader(agents.clone()),
         );
+        let days = Days::new(hub_day::Setup {
+            home: databases.home.clone(),
+            private_homes: databases.private_homes.clone(),
+            vault: databases.vault.clone(),
+            calendars: calendars.clone(),
+            weather: weather.clone(),
+            notices: notices.clone(),
+            has_ai: Box::new({
+                let agents = agents.clone();
+                move || agents.is_ready()
+            }),
+            ask: Box::new({
+                let agents = agents.clone();
+                move |_, system, facts| {
+                    let agents = agents.clone();
+                    Box::pin(async move { agents.ask_briefly(system, facts).await })
+                }
+            }),
+        });
+        notices.add(days.clone());
+        notices.add(screens.clone());
+        notices.add(papers.clone());
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         // Last, because it leaves out what the others tell about.
         index.add_homes(databases.home.clone(), databases.private_homes.clone());
@@ -279,6 +307,8 @@ impl Hub {
             messages: messages.clone(),
             chat_ai: chat_ai.clone(),
             papers: papers.clone(),
+            notices,
+            days: days.clone(),
             sources: sources.clone(),
             homes: homes.clone(),
             away: away.clone(),
@@ -337,6 +367,7 @@ impl Hub {
             agents,
             backup_work: tokio::spawn(backups.work()),
             message_work: tokio::spawn(messages.work()),
+            day_work: tokio::spawn(days.work(readers.iter().map(|reader| (reader.user, reader.person)).collect())),
             paper_work: tokio::spawn(papers.work(readers)),
             source_work: tokio::spawn(sources.work()),
             home_work: tokio::spawn(homes.clone().work()),
@@ -381,6 +412,7 @@ impl Hub {
         self.backup_work.abort();
         self.message_work.abort();
         self.paper_work.abort();
+        self.day_work.abort();
         self.source_work.abort();
         self.index_work.abort();
         self.home_work.abort();

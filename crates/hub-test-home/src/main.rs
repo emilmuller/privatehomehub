@@ -7,6 +7,7 @@
 mod apps;
 mod calendar;
 mod chats;
+mod day;
 mod family;
 mod files;
 mod friends;

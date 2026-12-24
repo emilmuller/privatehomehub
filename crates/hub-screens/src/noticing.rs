@@ -1,0 +1,121 @@
+//! What screens notice. A screen that defines `notices()`, such as the chores, points something out to somebody in the
+//! overview of their day, and its buttons run the actions of the screen.
+
+use hub_notice::{Answer, Asked, Lookout};
+use hub_protocol::{
+    notices::{Does, Notice, Press, Pressed, Thing, ThingKind},
+    screens::{Act, Doing, Noticed},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+use crate::{Asking, Ran, Reach, Row, ScreenError, Screens, Task, defines, list, on_calendar::emoji, run};
+
+/// More than this from one screen is a list, and that is what the screen is for.
+const MOST: usize = 4;
+
+/// What a button does, and what takes it back.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Deed {
+    screen: Uuid,
+    doing: Doing,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    back: Option<Doing>,
+}
+
+impl Screens {
+    async fn noticed(&self, asked: &Asked) -> Result<Vec<Notice>, ScreenError> {
+        let own = self.private.open(asked.user).await?.home;
+        let viewer = self.viewer(Asking { user: asked.user, person: asked.person }, asked.zone.iana_name()).await?;
+        let people = self.family.people().await?;
+        let person = |name: &str| people.iter().find(|person| person.name == name).map(|person| person.id);
+        let mut found = Vec::new();
+        for (reach, private) in [
+            (Reach { own: &self.family, family: None }, false),
+            (Reach { own: &own, family: Some(&self.family) }, true),
+        ] {
+            let rows = list(reach.own).await?;
+            for row in rows.into_iter().filter(|row| defines(&row.code, "notices")) {
+                match run(reach, &row.code, &viewer, Map::new(), Task::Notices).await {
+                    Ok(Ran { noticed, .. }) => found.extend(noticed.into_iter().take(MOST).map(|noticed| {
+                        let people = noticed.person.as_deref().and_then(person).into_iter().collect();
+                        Notice { people, private, ..notice(&row, noticed, asked) }
+                    })),
+                    // The rest of the day has nothing to do with it.
+                    Err(error) => tracing::warn!("The screen {} cannot say what it noticed: {error}", row.name),
+                }
+            }
+        }
+        Ok(found)
+    }
+}
+
+fn notice(row: &Row, noticed: Noticed, asked: &Asked) -> Notice {
+    let deed = |act: Option<Act>| match act {
+        Some(Act::Run { action, with, confirm: None }) => Some(Doing { action, with, values: Map::new() }),
+        _ => None,
+    };
+    let presses = noticed.buttons.into_iter().filter_map(|button| {
+        let does = match button.press {
+            Act::Ask(text) => Does::Ask(text),
+            press => {
+                let deed = Deed { screen: row.screen, doing: deed(Some(press))?, back: deed(button.undo) };
+                Does::Touch(serde_json::to_value(deed).ok()?)
+            }
+        };
+        Some(Press { label: button.label, does })
+    });
+    let at = noticed.day.map(|day| match noticed.time {
+        Some(time) => asked.zone.to_timestamp(day.to_datetime(time)).unwrap_or(asked.now),
+        None => hub_dates::day_start(day, &asked.zone),
+    });
+    let icon = noticed.icon.as_deref().and_then(emoji).or_else(|| emoji(&row.icon));
+    Notice {
+        id: format!("{}:{}", row.screen, noticed.id),
+        kind: format!("{}:{}", row.screen, noticed.kind.unwrap_or_default()),
+        icon: icon.map_or("📋", |emoji| emoji.as_str()).into(),
+        title: noticed.title,
+        text: noticed.text.unwrap_or_default(),
+        weight: noticed.weight,
+        at,
+        people: vec![],
+        private: false,
+        about: None,
+        opens: Some(Thing::new(ThingKind::Screen, row.screen)),
+        presses: presses.collect(),
+    }
+}
+
+impl Lookout for Screens {
+    fn id(&self) -> &'static str {
+        "screen"
+    }
+
+    fn look<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Notice>> {
+        Box::pin(async { self.noticed(asked).await.map_err(|error| error.to_string()) })
+    }
+
+    fn press<'a>(&'a self, asked: &'a Asked, _: &'a Notice, with: &'a Value) -> Answer<'a, Pressed> {
+        Box::pin(async {
+            let deed: Deed = serde_json::from_value(with.clone()).map_err(|error| error.to_string())?;
+            let zone = asked.zone.iana_name();
+            self.act((asked.user, asked.person), deed.screen, deed.doing, zone)
+                .await
+                .map_err(|error| error.to_string())?;
+            let back = deed.back.map(|doing| Deed { screen: deed.screen, doing, back: None });
+            Ok(Pressed { said: None, back: back.and_then(|back| serde_json::to_value(back).ok()) })
+        })
+    }
+
+    /// Like touching the screen, so nobody can do more this way than they could there.
+    fn take_back<'a>(&'a self, asked: &'a Asked, with: &'a Value) -> Answer<'a, ()> {
+        Box::pin(async {
+            let deed: Deed =
+                serde_json::from_value(with.clone()).map_err(|_| "This cannot be taken back".to_owned())?;
+            let zone = asked.zone.iana_name();
+            let done = self.act((asked.user, asked.person), deed.screen, deed.doing, zone).await;
+            done.map(drop).map_err(|error| error.to_string())
+        })
+    }
+}

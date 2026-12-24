@@ -44,10 +44,19 @@ flowchart LR
     away --> reach
     reach --> protocol
     server --> messages[hub-messages]
+    server --> day[hub-day]
+    day --> notice[hub-notice]
+    day --> calendar
+    day --> weather
+    agent --> notice
+    papers --> notice
+    notice --> web
     server --> papers[hub-papers]
     papers --> calendar
     papers --> files
     papers --> dates
+    desktop --> dayui[hub-day-ui]
+    dayui --> calendarui
     desktop --> papersui[hub-papers-ui]
     papersui --> calendarui
     calendarui --> filesui
@@ -135,6 +144,8 @@ flowchart LR
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
 | `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
+| `hub-notice` | The one place for what any part of the hub notices: asks them all, puts what matters first, remembers what somebody does not want to hear |
+| `hub-day` | Each person's day: what to think of in the days ahead, and the day in one or two sentences |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
 | `hub-sound` | Clean sound: takes out echo and noise, and makes everybody equally loud |
 | `hub-line` | The way of a call from one device to the next, and what the hub passes on to whom in a group. No I/O. |
@@ -166,6 +177,7 @@ flowchart LR
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-weather-ui` | The page with the weather |
+| `hub-day-ui` | The day on Home: a sentence, what needs somebody, and everybody's day hour by hour |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
 | `hub-messages-ui` | The screens for chats between people, and the map with those who share where they are. `rows` works out what stands where and draws nothing. |
@@ -185,6 +197,19 @@ Everything in the hub can be found by its words and by what it means, by people 
 
 - `Home::leave_out_of_search` keeps out columns that nobody looks for, and those that change all the time, such as the state of a lamp. Call it where the feature brings its tables.
 - A feature with a database of its own implements `hub_index::Source` and hands it to `Index::add` in `hub-server/src/lib.rs`, before `add_homes`. It lists what there is, reads it out, and says what is still there. Whenever something changes, it calls `index.changed(source, audience, ids)`.
+
+### Noticing something
+
+What people would want to know before they ask, such as a letter that waits for an answer, is a `Notice`. A feature implements `hub_notice::Lookout` and hands it to `Notices::add` in `hub-server/src/lib.rs`. `look` says what is the matter for one person right now, from what that person may see. It keeps no list: when something is settled, it is simply no longer there. `hub-papers/src/noticing.rs` is a short example.
+
+- Say what is the matter in the title, so that it can be understood without the rest, and offer what can be done about it as a press. `press` does it, and `take_back` undoes it.
+- An `id` stays the same for as long as it is about the same, and is another one when it matters anew, because somebody who waves it off does not want to see that one again. The `kind` is what they turn off if they never want to hear of such things.
+- `Weight::Matters` is for what goes wrong if nobody does anything. Everything else is a `Note`.
+- Set `private` if it comes from something that only this person can see.
+- `look` runs often, so it reads what is there and asks no AI. If an AI has to judge, do that when the thing itself changes, and keep what it said.
+- Tables of `home` and the private databases tell by themselves that something changed. Everything else calls `Notices::changed`.
+
+A screen that the AI builds does the same with a function `notices()`, see its guide.
 
 ### Opening a feature to other apps
 
@@ -410,6 +435,16 @@ The page for all of it is in Settings (`hub-import-ui`). What it does goes on wh
 **Typed events** go through `hub_dates::read`. How well it understands them is a score: `tests/phrases` has everyday phrases with the right answers, and the test fails if the score drops. Before improving it, add new phrases to `held_back.txt` and see how many are right at first sight. That number is the honest one.
 
 **Dates are checked against published ones** in the tests of `hub-dates`. Feasts that depend on somebody seeing the moon are marked as approximate. `tools/update_holidays.py` renews the holidays of all countries, which reach to 2036.
+
+## The day at a glance
+
+**Noticing** has one place (`hub-notice`). It asks every part of the hub what is the matter for one person, and puts it in order: what matters first, then what comes first. If two parts noticed the same thing, it is there once. Home shows what matters, the assistant reads the same list (`notices.list` and the others in `deeds.rs`), and whatever one of them settles is gone for both. Somebody can wave a notice off or turn off its kind. A kind that they wave off three times without ever using it moves to the end by itself. All that is remembered is in their private database.
+
+**Whose time something takes** is said by `Occurrence::whose`: the people in the event who did not decline, or else whoever the calendar is about (`CalendarDetails::people`, which the hub guesses from the name, such as “Alice's work”), or else the owner of a private calendar. Everything below depends on it, so the app and the hub use the same function.
+
+**What `hub-day` notices** are rules, in `noticing.rs`, and need no AI: nobody is free when a child has to be somewhere, nobody has said that they go along, two things at once, nobody at home when somebody has to be let in, rain or snow on something outdoors, an invitation without an answer, a birthday, a storm, the change of the clocks. They work from what the person who looks can see. So Bob is told that he and Alice are both busy, but if Bob's reason is on his private calendar, Alice only hears that nobody has said who takes Leo. Whether a plan is outdoors or somebody has to be let in is guessed from its words. With an AI, the small model is asked once for every title it has not seen (`nature.rs`), and the answer is kept.
+
+**The day in a sentence** is put together from the same facts (`brief.rs`), and is there at once. With an AI, the small model says it better, a few times a day at most, only when the facts have changed, and only for people who have looked at their day lately. What it wrote is only used if every number in it is in the facts. An app keeps the words that it shows for as long as the facts stay the same.
 
 ## Paperwork
 

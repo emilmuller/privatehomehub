@@ -9,6 +9,7 @@
 //! private database and can change only that.
 
 mod check;
+mod noticing;
 mod on_calendar;
 mod outline;
 mod routes;
@@ -72,9 +73,11 @@ fn is_same(one: &str, other: &str) -> bool {
     one.trim().to_lowercase() == other.trim().to_lowercase()
 }
 
-/// Whether it defines the function that fills the calendar.
-fn has_calendar(code: &str) -> bool {
-    ["function calendar(", "const calendar ", "calendar ="].iter().any(|start| code.contains(start))
+/// Whether it defines a function with this name, such as the one that fills the calendar.
+fn defines(code: &str, name: &str) -> bool {
+    [format!("function {name}("), format!("const {name} "), format!("{name} =")]
+        .iter()
+        .any(|start| code.contains(start))
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -249,7 +252,7 @@ impl Screens {
         let own = self.private.open(user).await?.home;
         let (shared, private) = tokio::try_join!(list(&self.family), list(&own))?;
         let all = shared.into_iter().map(|row| (row, false)).chain(private.into_iter().map(|row| (row, true)));
-        let dated = all.filter(|(row, _)| has_calendar(&row.code));
+        let dated = all.filter(|(row, _)| defines(&row.code, "calendar"));
         Ok(dated.map(|(row, private)| row.shown(private)).collect())
     }
 

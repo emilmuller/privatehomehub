@@ -12,6 +12,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use crate::notices::Weight;
+
 /// A screen as it appears in the list of places to go.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Screen {
@@ -317,6 +319,43 @@ pub struct Dated {
     pub to_move: Option<Act>,
     #[serde(flatten)]
     pub item: Item,
+}
+
+/// One thing that a screen points out to somebody in the overview of their day, such as a chore that is late.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Noticed {
+    /// The same for as long as it is about the same.
+    #[serde(deserialize_with = "words")]
+    pub id: String,
+    /// What sort of thing it is, such as `late`. People can say that they do not want to hear of a sort.
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub weight: Weight,
+    #[serde(deserialize_with = "words")]
+    pub title: String,
+    #[serde(default, deserialize_with = "maybe_words")]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Who it is about, by their name.
+    #[serde(default)]
+    pub person: Option<String>,
+    #[serde(default)]
+    pub day: Option<Date>,
+    #[serde(default)]
+    pub time: Option<Time>,
+    #[serde(default)]
+    pub buttons: Vec<NoticeButton>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoticeButton {
+    pub label: String,
+    pub press: Act,
+    /// The action that takes it back.
+    #[serde(default)]
+    pub undo: Option<Act>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

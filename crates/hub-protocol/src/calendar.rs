@@ -42,6 +42,10 @@ pub struct CalendarDetails {
     /// One emoji, such as `⚽`, that stands for its events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Whose time its events take when they do not name anybody, such as Alice in `Alice's work`. Nobody is needed
+    /// here for a private calendar: that is always about whoever has it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<Uuid>,
     #[serde(default)]
     pub content: CalendarContent,
 }
@@ -502,6 +506,21 @@ pub struct Occurrence {
     pub people: Vec<Participant>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reminders: Vec<i32>,
+}
+
+impl Occurrence {
+    /// Whose time it takes, for `me` who looks at it. These are the people in it who did not say no. When it does not
+    /// name anybody, its calendar tells: a private one is about whoever has it. Nobody, when it does not say.
+    pub fn whose(&self, calendar: Option<&Calendar>, me: Uuid) -> Vec<Uuid> {
+        if !self.people.is_empty() {
+            return self.people.iter().filter(|who| who.reply != Reply::No).map(|who| who.person).collect();
+        }
+        match calendar {
+            Some(calendar) if !calendar.details.people.is_empty() => calendar.details.people.clone(),
+            Some(calendar) if calendar.audience == Audience::OnlyMe && self.look.is_happening() => vec![me],
+            _ => vec![],
+        }
+    }
 }
 
 /// Ticks off or moves something that another part of the hub put into a calendar. That part does it, so it is one and the

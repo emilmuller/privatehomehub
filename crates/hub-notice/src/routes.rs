@@ -1,0 +1,94 @@
+use axum::{
+    Json, Router,
+    extract::{FromRef, Query, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+use hub_protocol::notices::{Notice, NoticeKind, PressNotice, Pressed, TakeBack, WantNotices, WaveOff};
+use hub_web::{ApiError, Body, Gate, SignedIn};
+
+use crate::{Here, NoticeError, Notices};
+
+pub fn router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    Gate: FromRef<S>,
+    Notices: FromRef<S>,
+{
+    Router::new()
+        .route("/notices", get(notices))
+        .route("/notices/press", post(press))
+        .route("/notices/take-back", post(take_back))
+        .route("/notices/wave-off", post(wave_off))
+        .route("/notices/bring-back", post(bring_back))
+        .route("/notices/kinds", get(kinds).put(want))
+}
+
+impl From<NoticeError> for ApiError {
+    fn from(error: NoticeError) -> Self {
+        match error {
+            NoticeError::Gone => Self::not_found(),
+            NoticeError::Invalid(why) => Self::bad_request(why),
+            NoticeError::Home(error) => error.into(),
+            NoticeError::Database(error) => error.into(),
+        }
+    }
+}
+
+type Reply<T> = Result<Json<T>, ApiError>;
+
+async fn notices(State(notices): State<Notices>, me: SignedIn, Query(here): Query<Here>) -> Reply<Vec<Notice>> {
+    Ok(Json(notices.of(&here.asked(&me)?).await?))
+}
+
+async fn press(
+    State(notices): State<Notices>,
+    me: SignedIn,
+    Query(here): Query<Here>,
+    Body(pressed): Body<PressNotice>,
+) -> Reply<Pressed> {
+    Ok(Json(notices.press(&here.asked(&me)?, &pressed).await?))
+}
+
+async fn take_back(
+    State(notices): State<Notices>,
+    me: SignedIn,
+    Query(here): Query<Here>,
+    Body(back): Body<TakeBack>,
+) -> Result<StatusCode, ApiError> {
+    notices.take_back(&here.asked(&me)?, &back).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn wave_off(
+    State(notices): State<Notices>,
+    me: SignedIn,
+    Query(here): Query<Here>,
+    Body(which): Body<WaveOff>,
+) -> Result<StatusCode, ApiError> {
+    notices.wave_off(&here.asked(&me)?, &which.id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn bring_back(
+    State(notices): State<Notices>,
+    me: SignedIn,
+    Query(here): Query<Here>,
+    Body(which): Body<WaveOff>,
+) -> Result<StatusCode, ApiError> {
+    notices.bring_back(&here.asked(&me)?, &which.id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn kinds(State(notices): State<Notices>, me: SignedIn) -> Reply<Vec<NoticeKind>> {
+    Ok(Json(notices.kinds(me.user_id).await?))
+}
+
+async fn want(
+    State(notices): State<Notices>,
+    me: SignedIn,
+    Body(want): Body<WantNotices>,
+) -> Result<StatusCode, ApiError> {
+    notices.want(me.user_id, &want).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

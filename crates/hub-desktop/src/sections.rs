@@ -37,7 +37,9 @@ pub const SETTINGS: &str = "settings";
 
 /// The sections that have windows of their own, for whoever is signed in.
 pub fn places(cx: &App) -> Vec<&'static Section> {
-    let has_windows = |section: &&Section| !section.setting && section.within.is_none() && section.is_for_me(cx);
+    let has_windows = |section: &&Section| {
+        !section.setting && !section.unlisted && section.within.is_none() && section.is_for_me(cx)
+    };
     SECTIONS.iter().filter(has_windows).collect()
 }
 
