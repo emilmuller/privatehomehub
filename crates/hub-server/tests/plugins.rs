@@ -3,7 +3,7 @@
 mod common;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     future::Future,
     net::SocketAddr,
     sync::{Arc, Mutex},
@@ -17,6 +17,7 @@ use axum::{
     routing::{get, post},
 };
 use common::{TestHub, family, hears, refusal};
+use futures::StreamExt;
 use hub_client::{
     Error, Session,
     protocol::{
@@ -26,6 +27,7 @@ use hub_client::{
     },
 };
 use serde_json::{Value, json};
+use sqlx::Connection;
 
 const KEY: &str = "very secret key";
 
@@ -197,6 +199,28 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     let lamp = eventually("the lamp going on", is_on).await;
     assert_eq!((lamp.room.as_deref(), lamp.hidden), (Some("Hall"), true));
 
+    // Somebody who reads the house for long does not hold it up, and nobody has to look at anything else again.
+    let mut reader = hub.home().await;
+    let mut reading = reader.begin().await.unwrap();
+    sqlx::query("select from house_devices").execute(&mut *reading).await.unwrap();
+    let mut news = Box::pin(emil.changes());
+    // The first thing it says is that anything can be different.
+    assert!(news.next().await.unwrap().topics.is_none());
+    let visits = async || -> i64 {
+        sqlx::query_scalar("select times from visits").fetch_one(&mut hub.home().await).await.unwrap()
+    };
+    let before = visits().await;
+    there.lock().unwrap().lamps.get_mut("kitchen").unwrap().0 = false;
+    let is_off = async || named(&emil, "Ceiling").await.filter(|lamp| lamp.is_on == Some(false));
+    eventually("the lamp going off", is_off).await;
+    eventually("two more visits", async || (visits().await > before + 2).then_some(())).await;
+    reading.rollback().await.unwrap();
+    let mut heard = BTreeSet::new();
+    while let Ok(Some(changed)) = tokio::time::timeout(Duration::from_millis(300), news.next()).await {
+        heard.extend(changed.topics.expect("nothing was missed"));
+    }
+    assert_eq!(heard, BTreeSet::from([HOUSE.to_owned(), "visits".to_owned()]));
+
     // While the plugin rests, nobody knows how the lamps are.
     let rests = async |paused| {
         let change = ChangePlugin { given: None, paused: Some(paused) };
@@ -272,6 +296,10 @@ async fn a_program_with_mistakes_says_what_they_are() {
     let louder = BuildPlugin { code: mended.code.replace("quiet", "loud"), ..mended };
     done(emil.build_plugin(&louder).await.unwrap());
     eventually("the bell again", || named(&emil, "Bell")).await;
+
+    // The same with a single column.
+    sqlx::query("alter table house_devices drop column room").execute(&mut hub.home().await).await.unwrap();
+    assert_eq!(emil.house().await.unwrap().len(), 1);
 
     // Somebody goes back to a time before the bell was there. The bell still is.
     emil.go_back_to(empty.id).await.unwrap();

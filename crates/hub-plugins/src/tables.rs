@@ -332,7 +332,7 @@ impl Tables {
 
     async fn furnish(&self) -> Result<(), TableError> {
         let mut connection = self.home.connection().await?;
-        furnish_house(&self.home, &mut connection).await?;
+        mend_house(&self.home, &mut connection).await?;
         for (name, table) in &self.own {
             self.furnish_own(&mut connection, name, table).await?;
         }
@@ -599,13 +599,35 @@ async fn one_at_a_time(tx: &mut PgConnection) -> Result<(), sqlx::Error> {
     sqlx::query("select pg_advisory_xact_lock(hashtext('hub-plugins'))").execute(tx).await.map(drop)
 }
 
+const HOUSE: &str = include_str!("house.sql");
+
 /// Makes the table with the devices, or brings back what is missing of it.
 pub async fn furnish_house(home: &Home, connection: &mut PgConnection) -> Result<(), HomeError> {
     let mut tx = connection.begin().await?;
     one_at_a_time(&mut tx).await?;
-    sqlx::raw_sql(include_str!("house.sql")).execute(&mut *tx).await?;
+    sqlx::raw_sql(HOUSE).execute(&mut *tx).await?;
     home.announce_new_tables(&mut tx).await?;
     Ok(tx.commit().await?)
+}
+
+/// The same while the hub runs, when mostly nothing is missing. Even then, furnishing has to wait for everybody who reads
+/// the table, and everybody who wants to read it waits for that. So this looks first.
+pub async fn mend_house(home: &Home, connection: &mut PgConnection) -> Result<(), HomeError> {
+    let columns: Vec<&str> = HOUSE.lines().filter_map(column_of).collect();
+    let is_whole: bool = sqlx::query_scalar(
+        "select to_regclass('public.house_devices_key_idx') is not null and $1::text[] <@ array(
+             select attname::text from pg_attribute
+             where attrelid = to_regclass('public.house_devices') and attnum > 0 and not attisdropped)",
+    )
+    .bind(columns)
+    .fetch_one(&mut *connection)
+    .await?;
+    if is_whole { Ok(()) } else { furnish_house(home, connection).await }
+}
+
+/// The column that a line of `house.sql` adds.
+fn column_of(line: &str) -> Option<&str> {
+    line.strip_prefix("alter table house_devices add column if not exists ")?.split(' ').next()
 }
 
 fn same(one: &Value, other: &Value) -> bool {
@@ -677,6 +699,15 @@ fn check_device(key: &str, device: &mut Row) -> Result<(), TableError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_column_of_the_house_is_looked_for() {
+        let looked_for: Vec<_> = HOUSE.lines().filter_map(column_of).collect();
+        assert_eq!(looked_for.len(), HOUSE.matches("add column").count());
+        let missed: Vec<_> =
+            OF_A_DEVICE.iter().filter(|(name, _)| *name != "name" && !looked_for.contains(name)).collect();
+        assert!(missed.is_empty(), "{missed:?}");
+    }
 
     fn row(value: Value) -> Row {
         value.as_object().cloned().unwrap()
