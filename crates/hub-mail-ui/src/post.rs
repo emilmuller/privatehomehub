@@ -28,13 +28,9 @@ impl Post {
     }
 
     fn new(cx: &mut Context<Self>) -> Self {
-        Loaded::follow(
-            cx,
-            TOPICS,
-            |this: &mut Self| &mut this.mailboxes,
-            |session| async move { session.mailboxes().await },
-        );
+        Self::load_mailboxes(cx);
         on_change(cx, TOPICS, |this, cx| {
+            Self::load_mailboxes(cx);
             this.count(cx);
             this.ask_for_news(cx);
         });
@@ -51,6 +47,11 @@ impl Post {
         this.load_drafts(cx);
         this.ask_for_news(cx);
         this
+    }
+
+    pub fn load_mailboxes(cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        Loaded::fetch(cx, |this: &mut Self| &mut this.mailboxes, async move { session.mailboxes().await });
     }
 
     fn count(&self, cx: &mut Context<Self>) {

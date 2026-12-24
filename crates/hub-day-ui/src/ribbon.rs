@@ -1,16 +1,18 @@
 //! The day from midnight to midnight as one line: how light it is, what is on for whoever looks, and where it is now.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, BoxShadow, Div, Hsla, Pixels, Stateful, Window, black, div, point, px, relative, white,
-};
+use gpui_kit::{AnyElement, App, BoxShadow, Div, Hsla, Pixels, Stateful, Window, div, point, px, relative};
 use hub_app::Account;
-use hub_calendar_ui::{Plan, open_event};
+use hub_calendar_ui::{
+    Plan,
+    board::{about, span},
+    open_event,
+};
 use hub_client::protocol::calendar::Look;
 use hub_ui::ActiveStyle;
 use jiff::ZonedDateTime;
 
-use crate::{Today, board::about, hours::span};
+use crate::Today;
 
 /// How high the line is, and what is on it.
 const LIGHT: Pixels = px(3.);
@@ -100,26 +102,4 @@ fn dot(across: f32, down: Pixels, light: Hsla) -> Div {
         .rounded_full()
         .bg(light.opacity(0.2))
         .child(div().size_full().rounded_full().bg(light).shadow(vec![shine(light.opacity(0.7), 14.)]))
-}
-
-/// Says where it is now on a line with colours. `down` is where its middle is.
-pub fn knob(across: f32, down: Pixels, color: Hsla) -> Div {
-    const SIZE: Pixels = px(11.);
-    div()
-        .absolute()
-        .left(relative(across))
-        .top(down - SIZE / 2.)
-        .ml(-SIZE / 2.)
-        .size(SIZE)
-        .rounded_full()
-        .bg(color)
-        .border(px(2.))
-        .border_color(white())
-        .shadow(vec![BoxShadow {
-            color: black().opacity(0.35),
-            offset: point(px(0.), px(1.)),
-            blur_radius: px(3.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
 }

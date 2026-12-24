@@ -4,7 +4,7 @@
 use hub_live::To;
 use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
-    mail::{Change, ChangeThreads, FindThreads, Party, Place, ThreadLine},
+    mail::{Change, ChangeThreads, FindThreads, MailAccess, Party, Place, ThreadLine},
     notices::{Does, NOTICES, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
 use serde::{Deserialize, Serialize};
@@ -102,8 +102,14 @@ impl Lookout for Mail {
                 return Ok(vec![]);
             }
             let mailboxes = self.mailboxes(reader(asked)).await.map_err(|error| error.to_string())?;
+            // The assistant reads the overview as well.
+            let is_closed = |line: &ThreadLine| {
+                let its = mailboxes.iter().find(|mailbox| mailbox.id == line.mailbox);
+                its.is_none_or(|mailbox| mailbox.details.access == MailAccess::Off)
+            };
+            let lines: Vec<ThreadLine> = found.threads.into_iter().filter(|line| !is_closed(line)).collect();
             let mine: Vec<String> = mailboxes.into_iter().map(|mailbox| mailbox.address).collect();
-            Ok(notices(&found.threads, &mine, asked))
+            Ok(notices(&lines, &mine, asked))
         })
     }
 
@@ -120,7 +126,7 @@ impl Lookout for Mail {
 }
 
 fn reader(asked: &Asked) -> Reader {
-    Reader { user: asked.user, person: asked.person }
+    Reader { user: asked.user, person: asked.person, is_assistant: false }
 }
 
 #[cfg(test)]

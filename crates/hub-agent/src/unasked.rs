@@ -14,6 +14,7 @@ use hub_protocol::{
     ChangeFile, Destination,
     ai::{Area, Autonomy, AutonomySettings, ConversationKind},
     house::Command,
+    mail::ChangeThreads,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, types::Json};
@@ -35,6 +36,7 @@ const DAYS_KEPT: i32 = 30;
 pub enum Back {
     Rows { place: Place, recorded: Recorded },
     Draft { id: Uuid },
+    Mail { changes: Vec<ChangeThreads> },
     Schedule { id: Uuid },
     RenameFile { id: Uuid, name: String },
     MoveFile { id: Uuid, to: Destination },
@@ -157,6 +159,13 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<usize> {
         Back::Draft { id } => {
             let path = format!("/mail/drafts/{id}");
             ask(account, deeds::HubRequest { method: "DELETE", path, body: None }).await?;
+        }
+        Back::Mail { changes } => {
+            for change in changes {
+                let body = Some(serde_json::to_value(&change)?);
+                let request = deeds::HubRequest { method: "POST", path: "/mail/threads/change".into(), body };
+                stayed += usize::from(ask(account, request).await.is_err());
+            }
         }
         Back::Schedule { id } => stayed = usize::from(!timer::remove(account, id).await?),
         Back::RenameFile { id, name } => {

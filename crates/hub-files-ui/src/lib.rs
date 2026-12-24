@@ -20,6 +20,7 @@ mod photos;
 mod pick;
 mod pictures;
 mod portrait;
+mod restore_points;
 mod services;
 mod shelf;
 mod shot;
