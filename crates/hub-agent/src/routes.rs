@@ -12,12 +12,13 @@ use hub_protocol::{
     RestorePoint,
     ai::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer,
-        AutonomySettings, ChooseModel, Computer, ComputerCall, ComputerReady, ComputerResult, Content, Conversation,
-        ConversationChange, ConversationDetails, ConversationKind, HouseholdAutonomy, Ideas, LookedAround,
-        NewConversation, NewMessage, Notification, Permission, Placed, Queued, Schedule, ScheduleChange, Skill,
+        AutonomySettings, Begun, ChooseModel, Computer, ComputerCall, ComputerReady, ComputerResult, Content,
+        Conversation, ConversationChange, ConversationDetails, ConversationKind, FirstWords, HouseholdAutonomy, Ideas,
+        LookedAround, NewConversation, NewMessage, Notification, Permission, Queued, Schedule, ScheduleChange, Skill,
         SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor,
         computer::{ComputerNews, RunningCommand},
     },
+    projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens,
 };
 use hub_web::{ApiError, Gate, Owner, SignedIn};
@@ -32,9 +33,9 @@ use crate::{
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
     context,
     finds::CONVERSATIONS,
-    hidden, ideas, mcp, settings, show, skills, tidy, timer, tools,
-    topics::{self, Place},
-    work,
+    hidden, ideas, mcp,
+    projects::ProjectError,
+    settings, show, skills, tidy, timer, tools, work,
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -63,6 +64,10 @@ where
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
+        .route("/projects", get(all_projects).post(make_project))
+        .route("/projects/{id}", patch(change_project).delete(remove_project))
+        .route("/projects/{id}/things", get(project_things).post(add_things))
+        .route("/projects/{id}/things/{thing}", delete(take_thing_out))
         .route("/model", put(choose_model))
         .route("/queued/{id}", delete(take_back))
         .route("/calls/{id}/answer", post(answer))
@@ -91,7 +96,7 @@ where
         .layer(DefaultBodyLimit::max(256 * 1024));
     let messages = Router::new()
         .route("/conversations/{id}/messages", post(send))
-        .route("/messages", post(say))
+        .route("/messages", post(begin_with))
         // Files on the computer can be pictures as well.
         .route("/calls/{id}/result", post(computer_result))
         .layer(DefaultBodyLimit::max(LARGEST_MESSAGE));
@@ -272,12 +277,17 @@ async fn conversations(mine: Mine) -> Reply<Vec<Conversation>> {
 }
 
 async fn start(mine: Mine, new: Sent<NewConversation>) -> Reply<Conversation> {
-    let new = new?.0;
-    let computer = new.computer.map(|computer| own_computer(&mine, computer)).transpose()?;
+    Ok(Json(begin(&mine, new?.0).await?))
+}
+
+async fn begin(mine: &Mine, new: NewConversation) -> Result<Conversation, ApiError> {
     let title = new.title.unwrap_or_default();
     let model = new.model.filter(|model| !model.is_empty());
+    if let Some(project) = new.project {
+        mine.account.project(project).await?;
+    }
     let books = &mine.account.books;
-    let talk = books.new_talk(ConversationKind::Chat, None, &title, model.as_deref(), computer.as_ref(), false).await?;
+    let talk = books.new_talk(ConversationKind::Chat, None, &title, model.as_deref(), new.project, false).await?;
     if !title.is_empty() {
         sqlx::query("update conversations set title_by_person = true where id = $1")
             .bind(talk.shown.id)
@@ -285,16 +295,7 @@ async fn start(mine: Mine, new: Sent<NewConversation>) -> Reply<Conversation> {
             .await?;
     }
     mine.account.show(talk.shown.clone());
-    Ok(Json(talk.shown))
-}
-
-/// An app can only offer the computer it runs on. An empty folder stops the work there, which any app can do.
-fn own_computer(mine: &Mine, computer: Computer) -> Result<Computer, ApiError> {
-    if computer.device_id == mine.device || computer.folder.is_empty() {
-        Ok(computer)
-    } else {
-        Err(ApiError::bad_request("A computer can only be added by the app that runs on it"))
-    }
+    Ok(talk.shown)
 }
 
 async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDetails> {
@@ -316,38 +317,23 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
 async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChange>) -> Reply<Conversation> {
     let change = change?.0;
     mine.talk(id).await?;
-    let computer = change.computer.map(|computer| own_computer(&mine, computer)).transpose()?;
-    let leaves = computer.as_ref().is_some_and(|computer| computer.folder.is_empty());
-    let comes = computer.is_some() && !leaves;
+    if let Some(project) = change.project {
+        mine.account.put_into_project(id, Some(project).filter(|project| !project.is_nil())).await?;
+    }
     sqlx::query(
         "update conversations set title = coalesce($2, title), title_by_person = title_by_person or $2 is not null,
-             model = case when $3 is null then model else nullif($3, '') end, computer = case when $6 then null else coalesce($4::json, computer) end,
-             archived = coalesce($5, archived) where id = $1",
+             model = case when $3 is null then model else nullif($3, '') end, archived = coalesce($4, archived)
+         where id = $1",
     )
     .bind(id)
     .bind(change.title)
     .bind(change.model)
-    .bind(computer.map(Stored))
     .bind(change.archived)
-    .bind(leaves)
     .execute(&mine.account.books.pool)
     .await?;
-    if comes {
-        // What the computer from before has not done is for the one that takes over.
-        sqlx::query(
-            "update calls set waits_for = jsonb_set(waits_for::jsonb, '{device_id}', to_jsonb($2::text))::json
-             where conversation_id = $1 and state = 'waiting' and answer is null and waits_for->>'device_id' <> $2",
-        )
-        .bind(id)
-        .bind(mine.device.to_string())
-        .execute(&mine.account.books.pool)
-        .await?;
-    }
     mine.account.changed(CONVERSATIONS, id);
     let talk = mine.talk(id).await?;
     mine.account.show(talk.shown.clone());
-    // What waits for a yes may be allowed now.
-    mine.account.nudge(id);
     Ok(Json(talk.shown))
 }
 
@@ -370,26 +356,12 @@ async fn send(mine: Mine, Path(id): Path<Uuid>, message: Sent<NewMessage>) -> Re
     Ok(Json(put_in(&mine, id, message?.0).await?))
 }
 
-/// Something was said without naming a conversation, so the hub finds out where it belongs.
-async fn say(mine: Mine, message: Sent<NewMessage>) -> Reply<Placed> {
-    let message = message?.0;
+async fn begin_with(mine: Mine, first: Sent<FirstWords>) -> Reply<Begun> {
+    let FirstWords { conversation, message } = first?.0;
     require_words(&message)?;
-    let _placing = mine.account.placing.lock().await;
-    let id = match topics::place(&mine.account, &message.content).await? {
-        Place::Topic(topic) => topic,
-        Place::New => {
-            let new = mine.account.books.new_talk(ConversationKind::Chat, None, "", None, None, false).await?;
-            mine.account.show(new.shown.clone());
-            new.shown.id
-        }
-        Place::Answer { call, topic } => {
-            let answer = Answer::Text { text: text_of(&message.content) };
-            let _ = save_answer(&mine, call, &serde_json::to_value(answer).map_err(ApiError::internal)?).await?;
-            return Ok(Json(Placed { conversation: mine.talk(topic).await?.shown, queued: None }));
-        }
-    };
+    let id = begin(&mine, conversation).await?.id;
     let queued = put_in(&mine, id, message).await?;
-    Ok(Json(Placed { conversation: mine.talk(id).await?.shown, queued: Some(queued) }))
+    Ok(Json(Begun { conversation: mine.talk(id).await?.shown, queued }))
 }
 
 fn require_words(message: &NewMessage) -> Result<(), ApiError> {
@@ -572,6 +544,66 @@ async fn computer_ready(mine: Mine, ready: Sent<ComputerReady>) -> Reply<Vec<Com
         calls.extend(computer.map(|computer| work::computer_call(&call, &computer.folder)));
     }
     Ok(Json(calls))
+}
+
+// Projects
+
+impl From<ProjectError> for ApiError {
+    fn from(error: ProjectError) -> Self {
+        match error {
+            ProjectError::NotFound => Self::not_found(),
+            ProjectError::NotYours => Self::refused(error.to_string()),
+            ProjectError::Home(error) => Self::internal(error),
+            ProjectError::Database(error) => Self::internal(error),
+            other => Self::bad_request(other.to_string()),
+        }
+    }
+}
+
+async fn all_projects(mine: Mine) -> Reply<Vec<Project>> {
+    Ok(Json(mine.account.projects().await?))
+}
+
+async fn make_project(mine: Mine, new: Sent<NewProject>) -> Reply<Project> {
+    let new = new?.0;
+    if let Some(computer) = &new.computer {
+        require_own(&mine, computer)?;
+    }
+    Ok(Json(mine.account.make_project(new, true).await?))
+}
+
+/// An app can only offer the computer it runs on. An empty folder stops the work there, which any app can do.
+fn require_own(mine: &Mine, computer: &Computer) -> Result<(), ApiError> {
+    if computer.device_id == mine.device || computer.folder.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::bad_request("To use a folder, select it in the app on that computer"))
+    }
+}
+
+async fn change_project(mine: Mine, Path(id): Path<Uuid>, change: Sent<ProjectChange>) -> Reply<Project> {
+    let change = change?.0;
+    if let Some(computer) = &change.computer {
+        require_own(&mine, computer)?;
+    }
+    Ok(Json(mine.account.change_project(id, change, true).await?))
+}
+
+async fn remove_project(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
+    Ok(Json(mine.account.remove_project(id).await?))
+}
+
+async fn project_things(mine: Mine, Path(id): Path<Uuid>) -> Reply<Vec<ProjectThing>> {
+    Ok(Json(mine.account.things_of(id).await?))
+}
+
+async fn add_things(mine: Mine, Path(id): Path<Uuid>, add: Sent<AddThings>) -> Reply<Vec<ProjectThing>> {
+    mine.account.add_to_project(id, &add?.0.things).await?;
+    Ok(Json(mine.account.things_of(id).await?))
+}
+
+async fn take_thing_out(mine: Mine, Path((id, thing)): Path<(Uuid, Uuid)>) -> Reply<()> {
+    Ok(Json(mine.account.take_out_of_project(id, thing).await?))
 }
 
 // Schedules

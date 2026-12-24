@@ -119,6 +119,15 @@ pub static DEEDS: &[Deed] = &[
     deed("people.remove", "DELETE", "/people/{id}", Final, "{ id }", "Only for someone without an account.").open(),
     deed("assistant.rename", "PUT", "/assistant/name", Shared, "{ name: string }", "What the whole family calls you.")
         .open(),
+    // Projects
+    deed(
+        "projects.remove",
+        "DELETE",
+        "/ai/projects/{id}",
+        Final,
+        "{ id }",
+        "Deletes a project. Its conversations stay, and so does everything that belongs to it.",
+    ),
     // Calendars
     deed(
         "calendars.list",
@@ -221,6 +230,24 @@ pub static DEEDS: &[Deed] = &[
         Mine,
         "{ kind: string, wanted: boolean }",
         "Whether the person wants to hear of a sort of notice at all. Only when they say so.",
+    ),
+    // How the apps look
+    deed(
+        "themes.list",
+        "GET",
+        "/themes?time_zone",
+        Looks,
+        "",
+        "The themes to choose from, what the person chose, and when the themes of holidays take its place.",
+    ),
+    deed(
+        "themes.choose",
+        "PUT",
+        "/themes/choice",
+        Mine,
+        "{ theme: id, seasons: boolean, holidays: boolean, without: id[] }",
+        "What the person's apps look like on all their devices. `seasons` and `holidays` let the themes of the season and of \
+         holidays take the place of `theme`, except those in `without`. Keep what they did not ask to change.",
     ),
     // Letters
     deed(
@@ -373,8 +400,9 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/photos/home",
         Mine,
-        "{ shows: \"mix\" | { album: id } | { photo: id }, changes: \"every_time\" | \"hourly\" | \"daily\" }",
-        "Which photos the person sees at the top of Home. Usually mix and daily.",
+        "{ shows: \"mix\" | \"theme\" | { album: id } | { photo: id }, changes: \"every_time\" | \"hourly\" | \"daily\" }",
+        "Which photos the person sees at the top of Home. Usually mix and daily. With `theme` it is the scene of their \
+         theme instead of a photo.",
     ),
     // The home
     deed(

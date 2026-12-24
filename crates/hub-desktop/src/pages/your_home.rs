@@ -6,7 +6,7 @@ use hub_client::{
     Error,
     protocol::{AWAY, Role, StartByItself, clean_name},
 };
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, page, row, smooth, switch};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth};
 
 use crate::locate;
 
@@ -140,8 +140,7 @@ impl YourHome {
             "Use the app from anywhere and invite people outside your home. Only signed-in devices can connect, and \
              the connection is end-to-end encrypted."
         };
-        let pick =
-            switch("from-anywhere", if on { "On" } else { "Off" }, on, cx, move |on, window, cx| turn(&on, window, cx));
+        let pick = on_off("from-anywhere", "Remote access", on, cx, move |on, window, cx| turn(&on, window, cx));
         row(
             Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
             "Remote access",
@@ -157,7 +156,7 @@ impl YourHome {
             let (session, on) = (Account::session(cx), *on);
             this.change(async move { session.start_by_itself(on).await }, cx);
         });
-        let pick = switch("starts", if on { "On" } else { "Off" }, on, cx, move |on, window, cx| turn(&on, window, cx));
+        let pick = on_off("starts", "Start with the computer", on, cx, move |on, window, cx| turn(&on, window, cx));
         row(
             Icon::Power.size(px(24.)).text_color(cx.style().colors.text_secondary),
             "Start with the computer",
@@ -195,13 +194,7 @@ impl YourHome {
             let (session, allowed) = (Account::session(cx), *allowed);
             this.change(async move { session.allow_weather(allowed).await }, cx);
         });
-        let pick = switch(
-            "weather",
-            if outside.allowed { "On" } else { "Off" },
-            outside.allowed,
-            cx,
-            move |on, window, cx| allow(&on, window, cx),
-        );
+        let pick = on_off("weather", "Weather", outside.allowed, cx, move |on, window, cx| allow(&on, window, cx));
         row(
             Icon::Cloud.size(px(24.)).text_color(style.colors.text_secondary),
             "Weather",

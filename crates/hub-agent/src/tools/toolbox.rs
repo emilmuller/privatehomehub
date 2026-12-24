@@ -9,8 +9,8 @@ use hub_protocol::ai::ConversationKind;
 use serde_json::json;
 
 use super::{
-    Failure, Job, Output, Tool, Work, browser, find, hub, is_offered, library, memory, offered, page, plugin, screen,
-    skill,
+    Failure, Job, Output, Tool, Work, browser, find, hub, is_offered, library, memory, offered, page, plugin, project,
+    screen, skill,
 };
 use crate::{account::Account, books::Talk};
 
@@ -62,6 +62,12 @@ const GROUPS: &[Group] = &[
             <browser::BrowserUse as Job>::NAME,
             <browser::BrowserLook as Job>::NAME,
         ],
+    },
+    Group {
+        name: "projects",
+        about: "projects, which are things people work on for longer: begin one, write down what holds for it, add files, \
+            events, people or conversations to it, look into one",
+        tools: &[<project::LookAtProjects as Job>::NAME, <project::SaveProject as Job>::NAME],
     },
     Group {
         name: "plugins",

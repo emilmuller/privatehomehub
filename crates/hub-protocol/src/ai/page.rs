@@ -19,7 +19,7 @@ pub enum Step {
         from: u32,
         option: String,
     },
-    /// Such as Enter, Escape, Tab, ArrowDown.
+    /// Such as Enter, Escape, Tab, ArrowDown, Space, a, 7 or Control+z.
     Press(String),
     Scroll(Way),
     /// To the page before.

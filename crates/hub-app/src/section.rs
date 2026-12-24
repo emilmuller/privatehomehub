@@ -68,18 +68,18 @@ pub struct Section {
     /// For [`go_to`]. Never shown.
     pub id: &'static str,
     pub name: &'static str,
+    /// What it is for, in a few words, see [`Self::about`].
+    pub about: &'static str,
     pub icon: Icon,
     /// The page. It may use everything between the navigation and the edge of the window.
     pub open: Open,
     pub owner_only: bool,
     pub setting: bool,
-    /// Something on Home leads there already, so it is not listed there.
+    /// Something else leads there already, so Home does not list it.
     pub unlisted: bool,
     /// Whether this system can do it.
     pub possible: bool,
     pub glance: Option<Open>,
-    /// Home leaves it out where there is little room.
-    pub glance_can_wait: bool,
     pub start: Option<fn(&mut App)>,
     pub things: Option<fn(&str, &mut App) -> Option<Thing>>,
     pub opens: Option<fn(&Reference, &App) -> Option<Go>>,
@@ -105,6 +105,7 @@ impl Section {
         Self {
             id,
             name,
+            about: "",
             icon,
             open,
             owner_only: false,
@@ -112,7 +113,6 @@ impl Section {
             unlisted: false,
             possible: true,
             glance: None,
-            glance_can_wait: false,
             start: None,
             things: None,
             opens: None,
@@ -123,6 +123,13 @@ impl Section {
             create: None,
             within: None,
         }
+    }
+
+    /// Says what it is for in a few words, for whoever sees it for the first time. It stands under the name in the list of
+    /// everything, which everybody has from the first day, so that nothing comes as a surprise.
+    pub const fn about(mut self, about: &'static str) -> Self {
+        self.about = about;
+        self
     }
 
     /// Only for whoever runs the hub. The hub checks this too, so it only keeps the list tidy.
@@ -137,7 +144,7 @@ impl Section {
         self
     }
 
-    /// For what something on Home leads to anyway.
+    /// For what something on Home or in another section leads to anyway. The search still finds it.
     pub const fn unlisted(mut self) -> Self {
         self.unlisted = true;
         self
@@ -150,17 +157,11 @@ impl Section {
     }
 
     /// What Home shows of it: the one thing somebody wants to know without opening it. Made with [`hub_ui::glance`], and
-    /// about as high as two lines with two rows of text each.
+    /// about as high as two lines with two rows of text each. Anybody in the room can read it, so nothing in it may be
+    /// from a chat, a letter or anything else that is private. For those, [`set_badge`] says how many there are.
     pub const fn glance(mut self, glance: Open) -> Self {
         self.glance = Some(glance);
         self
-    }
-
-    /// The same for what is nice to see, but not what somebody has to know. In a window without much room it gives way
-    /// to what is new, what is next and what needs somebody.
-    pub const fn glance_in_room(mut self, glance: Open) -> Self {
-        self.glance_can_wait = true;
-        self.glance(glance)
     }
 
     /// What it does as soon as somebody signs in, without being opened, such as reminding them of things. Something has
@@ -229,8 +230,8 @@ impl Section {
         self
     }
 
-    /// A part of another section, which is where [`go_to`] leads. Home does not list it, and what is new in it counts
-    /// there.
+    /// A part of another section, which is where [`go_to`] leads. It has no window of its own, and what is new in it
+    /// counts there.
     pub const fn within(mut self, section: &'static str, enter: fn(&mut Window, &mut App)) -> Self {
         self.within = Some(Within { section, enter });
         self

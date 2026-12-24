@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# See the feature of the same name in hub-desktop.
+pretend-passkeys = ["hub-passkey/pretend"]
+
 [dependencies]
 blake3.workspace = true
 bytes.workspace = true
@@ -22,6 +26,7 @@ hub-messenger.workspace = true
 hub-passkey.workspace = true
 hub-protocol.workspace = true
 hub-release.workspace = true
+hub-themes.workspace = true
 hub-tls.workspace = true
 image.workspace = true
 reqwest = { workspace = true, features = ["query", "rustls-no-provider", "stream"] }

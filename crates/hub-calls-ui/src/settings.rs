@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use hub_app::Section;
 use hub_calls::{Devices, SoundTest, Testing, Trouble};
-use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Link, Notice, StyledText, Tone, page, row, smooth, switch};
+use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Link, Notice, StyledText, Tone, on_off, page, row, smooth};
 
 use crate::{
     Calls, Now, chosen,
@@ -233,7 +233,7 @@ impl CallSettings {
         let turn = move |on: bool, _: &mut Window, cx: &mut App| {
             this.update(cx, |this, cx| this.change(|devices| change(devices, on), cx));
         };
-        let pick = switch(id, if on { "On" } else { "Off" }, on, cx, turn);
+        let pick = on_off(id, name, on, cx, turn);
         row(icon.size(px(24.)), name, words, vec![pick.into_any_element()], false, cx)
     }
 

@@ -9,6 +9,7 @@ use tokio::sync::{Mutex, broadcast, watch};
 use crate::{
     BrowserError, Result,
     cdp::{Connection, GONE},
+    keys::{Held, Key},
 };
 
 /// How large the window is that a page believes to be in.
@@ -220,19 +221,7 @@ impl View {
     /// A key as browsers call it, such as `Enter` or `a`, what it writes if it writes something, and whether it goes
     /// down or up.
     pub fn key(&self, key: &str, text: Option<&str>, held: Held, press: Press) {
-        let kind = match (press, text) {
-            (Press::Up, _) => "keyUp",
-            (Press::Down, Some(_)) => "keyDown",
-            (Press::Down, None) => "rawKeyDown",
-        };
-        let (code, number) = code_of(key);
-        let mut event = json!({
-            "type": kind, "key": key, "code": code, "windowsVirtualKeyCode": number, "modifiers": held.bits(),
-        });
-        if let Some(text) = text.filter(|_| press == Press::Down) {
-            event["text"] = text.into();
-        }
-        self.tell("Input.dispatchKeyEvent", event);
+        self.tell("Input.dispatchKeyEvent", Key::new(key, text, held).event(press));
     }
 
     fn tell(&self, method: &str, params: Value) {
@@ -252,51 +241,4 @@ impl Drop for Film<'_> {
     fn drop(&mut self) {
         self.connection.tell(Some(self.session), "Page.stopScreencast", json!({}));
     }
-}
-
-/// Keys that are held down while another one is pressed.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Held {
-    pub alt: bool,
-    pub control: bool,
-    pub command: bool,
-    pub shift: bool,
-}
-
-impl Held {
-    fn bits(self) -> u8 {
-        u8::from(self.alt) | u8::from(self.control) << 1 | u8::from(self.command) << 2 | u8::from(self.shift) << 3
-    }
-}
-
-/// What programs that look at the place of a key on the keyboard want to know, such as games.
-fn code_of(key: &str) -> (String, u32) {
-    let number = match key {
-        "Enter" => 13,
-        "Escape" => 27,
-        "Tab" => 9,
-        "Backspace" => 8,
-        "Delete" => 46,
-        "ArrowLeft" => 37,
-        "ArrowUp" => 38,
-        "ArrowRight" => 39,
-        "ArrowDown" => 40,
-        "PageUp" => 33,
-        "PageDown" => 34,
-        "Home" => 36,
-        "End" => 35,
-        " " => return ("Space".into(), 32),
-        _ => {
-            let mut letters = key.chars();
-            return match (letters.next(), letters.next()) {
-                (Some(letter), None) if letter.is_ascii_alphabetic() => {
-                    let letter = letter.to_ascii_uppercase();
-                    (format!("Key{letter}"), letter.into())
-                }
-                (Some(digit), None) if digit.is_ascii_digit() => (format!("Digit{digit}"), digit.into()),
-                _ => (String::new(), 0),
-            };
-        }
-    };
-    (key.into(), number)
 }

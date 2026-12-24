@@ -12,10 +12,10 @@ use std::{
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{
-    About, Account, Nudge, Says, follow, keep, nudge, nudge_all, online, own_folder, set_badge, shown_in, take_back,
+    About, Account, Nudge, Says, follow, keep, nudge, nudge_all, online, own_folder, run_with, set_badge, shown_in,
+    take_back,
 };
 use hub_calls_ui::Calls;
-use hub_chat_ui::Assistant;
 use hub_client::{
     Chats as Client, Error, Session,
     messenger::{
@@ -79,10 +79,8 @@ impl Chats {
     fn new(cx: &mut Context<Self>) -> Self {
         let session = Account::session(cx);
         let folder = own_folder(cx).unwrap_or_else(std::env::temp_dir).join("chats");
-        let assistant = Assistant::listening(cx);
-        cx.observe(&assistant, |this, _, cx| this.count(cx)).detach();
         let opened = online(cx, open(session.clone(), folder));
-        cx.spawn(async move |this, cx| {
+        let keeps_up = cx.spawn(async move |this, cx| {
             let client = match opened.await {
                 Ok(client) => client,
                 Err(error) => {
@@ -117,8 +115,9 @@ impl Chats {
                 this.update(cx, |this, cx| this.hear(news, cx))?;
             }
             Ok(())
-        })
-        .detach();
+        });
+        // The file with the chats is closed when somebody signs out, so that they can open it when they come back.
+        run_with(keeps_up, cx);
         Self {
             client: None,
             _calls: None,
@@ -169,10 +168,8 @@ impl Chats {
         cx.notify();
     }
 
-    /// The assistant is one of the chats, also in how much is new.
     fn count(&self, cx: &mut Context<Self>) {
-        let assistant = Assistant::listening(cx).read(cx).unread();
-        set_badge(MESSAGES.id, self.view.unread() + assistant, cx);
+        set_badge(MESSAGES.id, self.view.unread(), cx);
     }
 
     /// Says what is new while the app is behind other windows or there is no time to look.

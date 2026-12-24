@@ -44,6 +44,7 @@ use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
 use hub_live::Live;
+use hub_look::Looks;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
@@ -420,6 +421,7 @@ impl Hub {
             mail: mail.clone(),
             posts: posts.clone(),
             notices,
+            looks: Looks::new(databases.private_homes.clone()),
             days: days.clone(),
             sources: sources.clone(),
             plugins: plugins.clone(),

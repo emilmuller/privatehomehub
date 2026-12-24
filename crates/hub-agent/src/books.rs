@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use sqlx::{FromRow, PgConnection, PgExecutor, PgPool, types::Json};
+use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgExecutor, PgPool, types::Json};
 use uuid::Uuid;
 
 use crate::tools;
@@ -144,6 +144,8 @@ struct TalkRow {
     call: Option<String>,
     title: String,
     model: Option<String>,
+    project_id: Option<Uuid>,
+    /// Of the project.
     computer: Option<Json<Computer>>,
     state: String,
     problem: Option<String>,
@@ -166,6 +168,7 @@ impl From<TalkRow> for Talk {
                 state: from_word(&row.state).unwrap_or(ConversationState::Idle),
                 problem: row.problem,
                 model: row.model,
+                project: row.project_id,
                 computer: row.computer.map(|computer| computer.0),
                 archived: row.archived,
                 created_at: row.created_at.to_jiff(),
@@ -351,9 +354,14 @@ pub struct Look {
     pub letters: Vec<Letter>,
 }
 
+/// Conversations as [`TalkRow`]s, with the folder of their project. What is done by itself has the whole hub instead of
+/// a folder.
+const TALKS: &str = "select c.*, p.computer from conversations c
+    left join projects p on p.id = c.project_id and c.kind in ('chat', 'helper')";
+
 async fn talk(from: impl PgExecutor<'_>, id: Uuid) -> Result<Option<Talk>> {
     let row: Option<TalkRow> =
-        sqlx::query_as("select * from conversations where id = $1").bind(id).fetch_optional(from).await?;
+        sqlx::query_as(AssertSqlSafe(format!("{TALKS} where c.id = $1"))).bind(id).fetch_optional(from).await?;
     Ok(row.map(Talk::from))
 }
 
@@ -393,25 +401,8 @@ impl Books {
     // Conversations
 
     pub async fn talks(&self) -> Result<Vec<Talk>> {
-        let rows: Vec<TalkRow> = sqlx::query_as("select * from conversations order by updated_at desc limit 2000")
-            .fetch_all(&self.pool)
-            .await?;
-        Ok(rows.into_iter().map(Talk::from).collect())
-    }
-
-    /// What a person said something in lately, or heard something from, newest first.
-    pub async fn recent_talks(&self, days: i32, most: i64) -> Result<Vec<Talk>> {
-        let rows: Vec<TalkRow> = sqlx::query_as(
-            "select * from conversations c where not archived and computer is null and updated_at > now() - make_interval(days => $1)
-                 and (kind = 'chat' or kind = 'task' and exists (
-                     select from notifications n
-                     where n.conversation_id = c.id and n.created_at > now() - make_interval(days => $1)))
-             order by updated_at desc limit $2",
-        )
-        .bind(days)
-        .bind(most)
-        .fetch_all(&self.pool)
-        .await?;
+        let query = format!("{TALKS} order by c.updated_at desc limit 2000");
+        let rows: Vec<TalkRow> = sqlx::query_as(AssertSqlSafe(query)).fetch_all(&self.pool).await?;
         Ok(rows.into_iter().map(Talk::from).collect())
     }
 
@@ -436,22 +427,22 @@ impl Books {
         parent: Option<&Talk>,
         title: &str,
         model: Option<&str>,
-        computer: Option<&Computer>,
+        project: Option<Uuid>,
         private: bool,
     ) -> Result<Talk> {
-        let row: TalkRow = sqlx::query_as(
-            "insert into conversations (kind, parent_id, title, model, computer, private)
-             values ($1, $2, $3, $4, $5, $6) returning *",
+        let id = sqlx::query_scalar(
+            "insert into conversations (kind, parent_id, title, model, project_id, private)
+             values ($1, $2, $3, $4, $5, $6) returning id",
         )
         .bind(word(kind))
         .bind(parent.map(|parent| parent.shown.id))
         .bind(title)
         .bind(model)
-        .bind(computer.map(Json))
+        .bind(project)
         .bind(private)
         .fetch_one(&self.pool)
         .await?;
-        Ok(row.into())
+        self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
     }
 
     /// Remembers which call started this helper.
@@ -461,15 +452,13 @@ impl Books {
     }
 
     pub async fn set_state(&self, id: Uuid, state: ConversationState, problem: Option<&str>) -> Result<Talk> {
-        let row: TalkRow = sqlx::query_as(
-            "update conversations set state = $2, problem = $3, updated_at = now() where id = $1 returning *",
-        )
-        .bind(id)
-        .bind(word(state))
-        .bind(problem)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(row.into())
+        sqlx::query("update conversations set state = $2, problem = $3, updated_at = now() where id = $1")
+            .bind(id)
+            .bind(word(state))
+            .bind(problem)
+            .execute(&self.pool)
+            .await?;
+        self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
     }
 
     /// From now on the conversation contains something private.

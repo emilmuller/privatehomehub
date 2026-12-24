@@ -3,21 +3,19 @@
 //! - [`feed`] is the page. It has a [`composer`] on top, and a [`card`] for each post.
 //! - [`outbox`] brings a new post to the hub, with photos that are still on this computer. It is a card from the first
 //!   moment.
-//! - [`alone`] shows one post in a window of its own, [`news`] tells about new ones, and [`glance`] is for Home.
+//! - [`alone`] shows one post in a window of its own, and [`news`] tells about new ones.
 
 mod alone;
 mod audience;
 mod card;
 mod composer;
 mod feed;
-mod glance;
 mod newest;
 mod news;
 mod outbox;
 
 use std::rc::Rc;
 
-use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_client::protocol::{POSTS as CHANGED, TALK, homes::HOMES};
 use hub_ui::Icon;
@@ -28,8 +26,8 @@ const SIGN: Icon = Icon::Named("posts");
 const TOPICS: &[&str] = &[CHANGED, TALK, HOMES];
 
 pub const POSTS: Section = Section::new("posts", "Posts", SIGN, |window, cx| feed::Feed::of(window, cx).into())
+    .about("News and photos from family and friends")
     .size(820., 900.)
-    .glance_in_room(|_, cx| cx.new(glance::Glance::new).into())
     .starts(|cx| {
         news::News::of(cx);
         // What was not sent yet when the app locked goes on.

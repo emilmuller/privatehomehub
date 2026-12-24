@@ -31,6 +31,7 @@ mod place;
 pub mod plugins;
 mod posts;
 mod problem;
+pub mod projects;
 pub mod screens;
 pub mod search;
 pub mod setup;

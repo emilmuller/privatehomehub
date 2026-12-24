@@ -13,6 +13,7 @@
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
+//! - [`HomeThemes`] is the theme that somebody chose, and when another one takes its place.
 //! - [`HomePeople`] finds somebody by their name, and `hub_ui::Avatar` shows their picture.
 //! - [`Section`] is a place to go in the app. Every feature exports one, and [`set_badge`] says that something new is
 //!   there.
@@ -43,6 +44,7 @@ mod place_search;
 mod reference;
 mod section;
 mod taskbar;
+mod themes;
 mod undo;
 mod windows;
 pub mod words;
@@ -62,7 +64,7 @@ pub use nudge::{
     About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, line, nudge, nudge_all, nudges,
     others_watch, reveals, take_back, tell_about, tells_about,
 };
-pub use online::{Online, follow, online, runtime};
+pub use online::{Online, follow, online, run_with, runtime};
 pub use own::{forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Reference, Ways, icon_of_kind};
@@ -71,7 +73,8 @@ pub use section::{
     set_badge, when_badges,
 };
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
-pub use undo::{can_undo, gone, is_anything_done, undo};
+pub use themes::HomeThemes;
+pub use undo::{can_undo, did_not_work, gone, is_anything_done, undo};
 pub use windows::{
     Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,
     frame, gather, is_on_top, keep_windows_for_later, new_tab, next_tab, now_showing, on_windows_change, open_tab,

@@ -186,6 +186,7 @@ impl Server {
             state: ConversationState::Working,
             problem: None,
             model: None,
+            project: None,
             computer: None,
             call: None,
             archived: false,

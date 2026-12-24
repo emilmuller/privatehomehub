@@ -7,14 +7,17 @@ use std::{
 
 use gpui_kit::component::Theme;
 use gpui_kit::{
-    App, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription, Window, WindowAppearance, px,
+    App, Background, ColorSpace, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription, Window,
+    WindowAppearance, linear_color_stop, linear_gradient, px,
 };
 use hub_icons::Lead;
+use hub_themes::{Scene, Theme as Look, Tones};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     code_colors::code_colors,
     colors::Colors,
+    motion::blend,
     outside::{Place, Sky, Weather},
     system::{self, Accent, System},
 };
@@ -55,6 +58,24 @@ pub enum Appearance {
 
 impl Global for Appearance {}
 
+/// The theme that the app wears.
+pub(crate) struct Worn(&'static Look);
+
+impl Global for Worn {}
+
+/// Gives the whole app another theme, in every window at once.
+pub fn wear(theme: &'static Look, cx: &mut App) {
+    if cx.global::<Worn>().0 != theme {
+        cx.set_global(Worn(theme));
+        every_window(cx);
+    }
+}
+
+/// The theme that the app wears right now.
+pub fn worn(cx: &App) -> &'static Look {
+    cx.global::<Worn>().0
+}
+
 /// What is outside the home, as soon as the app knows.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Outside {
@@ -92,8 +113,8 @@ pub fn outlook(cx: &App) -> Outlook {
 }
 
 /// Whether there is something to see behind the sign-in and behind Home. Otherwise they are pages like all others.
-pub fn has_scene(_: &App) -> bool {
-    true
+pub fn has_scene(cx: &App) -> bool {
+    worn(cx).scene != Scene::None
 }
 
 /// Where the home is, if the app knows.
@@ -163,6 +184,7 @@ impl Metrics {
 pub struct Style {
     pub platform: Platform,
     pub dark: bool,
+    pub theme: &'static Look,
     pub colors: Colors,
     /// The color that leads in painted icons.
     pub lead: Lead,
@@ -225,6 +247,7 @@ pub(crate) fn init(cx: &mut App) {
         tracing::error!(%error, "the fonts of the app could not be loaded");
     }
     cx.set_global(Appearance::default());
+    cx.set_global(Worn(&hub_themes::themes()[0]));
     cx.set_global(Outside::default());
     cx.set_global(Night::default());
     system::init(Platform::current(), cx);
@@ -275,7 +298,7 @@ impl Style {
         ]
     }
 
-    pub(crate) fn new(platform: Platform, dark: bool, accent: Accent, fonts: &[String]) -> Self {
+    pub(crate) fn new(platform: Platform, dark: bool, accent: Accent, theme: &'static Look, fonts: &[String]) -> Self {
         let installed = |names: &[&'static str]| names.iter().copied().find(|name| fonts.iter().any(|f| f == name));
         // What the rest of the desktop is written in. An app in another font looks like a page from somewhere else.
         let text = match platform {
@@ -293,8 +316,9 @@ impl Style {
         Self {
             platform,
             dark,
-            colors: Colors::new(platform, dark, accent),
-            lead: Lead::default(),
+            colors: Colors::new(platform, dark, accent, theme.tones.as_ref()),
+            lead: lead(theme.tones.as_ref()),
+            theme,
             metrics: Metrics::of(platform),
             text_font: installed(text).unwrap_or("Onest").into(),
             display_font: installed(display).unwrap_or("Onest").into(),
@@ -307,21 +331,44 @@ impl Style {
     }
 }
 
+/// Painted icons go with the theme. Without one of our own they stay blue, whatever color the system has.
+fn lead(tones: Option<&Tones>) -> Lead {
+    tones.map(|tones| Lead::like(tones.accent.0)).unwrap_or_default()
+}
+
 impl Style {
     /// The same style when it is dark.
     pub(crate) fn by_night(&self, cx: &App) -> Self {
-        let colors = Colors::new(self.platform, true, cx.global::<System>().accent);
-        Self { dark: true, colors, ..self.clone() }
+        self.wearing(self.theme, true, cx)
+    }
+
+    /// The same style with another theme.
+    pub(crate) fn wearing(&self, theme: &'static Look, dark: bool, cx: &App) -> Self {
+        let colors = Colors::new(self.platform, dark, cx.global::<System>().accent, theme.tones.as_ref());
+        Self { dark, colors, lead: lead(theme.tones.as_ref()), theme, ..self.clone() }
+    }
+
+    /// What the frame of a window is painted with, where nothing of the desktop comes through. A theme has a breath of its
+    /// color in there, as if some light came from above.
+    pub fn ground(&self) -> Background {
+        let c = &self.colors;
+        if self.theme.tones.is_none() {
+            return c.window.into();
+        }
+        let light = blend(c.window, c.accent, if self.dark { 0.13 } else { 0.10 });
+        linear_gradient(165., linear_color_stop(light, 0.), linear_color_stop(c.window, 0.75))
+            .color_space(ColorSpace::Oklab)
     }
 }
 
-/// Whether the app is dark right now because of what it shows.
+/// Whether the app shows the scene of the theme right now, which is dark.
 #[derive(Default)]
 struct Night(bool);
 
 impl Global for Night {}
 
-/// Makes the whole app dark for as long as it shows the night sky, whatever people chose.
+/// Makes the whole app dark for as long as it shows the scene of the theme, whatever people chose. Without a scene
+/// nothing changes.
 pub fn set_night(is_night: bool, cx: &mut App) {
     if cx.global::<Night>().0 != is_night {
         cx.set_global(Night(is_night));
@@ -338,14 +385,14 @@ fn apply(system: WindowAppearance, cx: &mut App) {
     };
     let is_dark = matches!(system, WindowAppearance::Dark | WindowAppearance::VibrantDark);
     let dark = match wanted {
-        _ if cx.global::<Night>().0 => true,
+        _ if cx.global::<Night>().0 && has_scene(cx) => true,
         Appearance::Dark => true,
         Appearance::Light => false,
         Appearance::System => is_dark,
         Appearance::Sky => is_dark || Sky::at(&jiff::ZonedDateTime::now(), Outside::get(cx).place).is_dark(),
     };
     let accent = cx.global::<System>().accent;
-    let style = Style::new(Platform::current(), dark, accent, &cx.text_system().all_font_names());
+    let style = Style::new(Platform::current(), dark, accent, worn(cx), &cx.text_system().all_font_names());
     if cx.try_global::<ActiveStyleGlobal>().is_some_and(|current| *current.0 == style) {
         return;
     }

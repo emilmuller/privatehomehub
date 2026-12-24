@@ -32,7 +32,7 @@ enum Stage {
 /// What the way in and Home tell the window.
 pub enum Going {
     Inside(Account),
-    /// Out of the hub, and next time with the code or the password.
+    /// Out of the hub, and next time with whatever they chose.
     Out,
     /// Somebody who used this computer before takes over.
     To(Person),
@@ -57,7 +57,7 @@ impl Desktop {
             // Whoever stays signed in is inside before they would see any of it.
             cx.observe_in(&welcome, window, |this, welcome, window, cx| {
                 if !welcome.read(cx).may_walk_in() && matches!(this.stage, Stage::Welcome(_)) {
-                    this.backdrop.update(cx, |backdrop, cx| backdrop.show_earth(window, cx));
+                    this.backdrop.update(cx, |backdrop, cx| backdrop.show_scene(window, cx));
                 }
             })
             .detach();
@@ -82,7 +82,7 @@ impl Desktop {
                 account.clone().enter(cx);
                 drives::settle(&account.session, cx);
                 desk::come_in(cx);
-                self.backdrop.update(cx, |backdrop, _| backdrop.come_down());
+                self.backdrop.update(cx, |backdrop, cx| backdrop.come_down(cx));
                 set_night(false, cx);
                 let home = Self::home(&self.backdrop, window, cx);
                 if let Stage::Welcome(welcome) = std::mem::replace(&mut self.stage, Stage::Inside(home)) {
@@ -132,17 +132,18 @@ impl Desktop {
     }
 }
 
-/// From now on it takes the code or the password. Done when this computer has put away what is theirs.
+/// From now on it takes the code, the passkey or the password. Done when this computer has put away what is theirs.
 pub fn sign_out(cx: &mut App) -> Task<()> {
     let session = Account::session(cx);
     let locked = remember::lock(&session, cx);
     // The last files still have to get there.
     let folder = drives::leave(&session, cx);
-    // The hub forgets this device, unless a code still gets in. Without a connection it may not be used again from here
-    // either way.
+    let comes_back = remember::way_in(&session).is_some_and(WayIn::locks);
+    // The hub forgets this device, unless a code or a passkey still gets in. Without a connection it may not be used
+    // again from here either way.
     online(cx, async move {
         folder.await;
-        if session.has_code() && session.lock().await.is_ok() {
+        if comes_back && session.lock().await.is_ok() {
             return;
         }
         if let Err(error) = session.sign_out().await {

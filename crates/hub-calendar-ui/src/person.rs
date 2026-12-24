@@ -142,6 +142,9 @@ impl Everybody {
 /// Something on a day, and whose time it takes.
 pub struct Plan {
     pub occurrence: Occurrence,
+    /// What to call it, and where it is.
+    pub title: String,
+    pub place: String,
     /// Its own colour, or else the one of its calendar.
     pub color: String,
     pub icon: Option<String>,
@@ -149,6 +152,19 @@ pub struct Plan {
     pub whose: Vec<Uuid>,
     /// Something about the day itself, such as a holiday or a birthday, that takes nobody's time.
     pub is_mark: bool,
+    /// Whether only the one who is signed in can see it.
+    pub is_private: bool,
+}
+
+impl Plan {
+    /// The same where anybody in the room can read along: when a private one is, but not what.
+    pub fn covered(self) -> Self {
+        if !self.is_private {
+            return self;
+        }
+        let title = next::covered_title(&self.occurrence).into();
+        Self { title, place: String::new(), icon: Some("🔒".into()), ..self }
+    }
 }
 
 impl Everybody {
@@ -172,8 +188,17 @@ impl Everybody {
                 _ => !it.look.is_happening(),
             };
             let whose = it.whose(calendar, me);
-            let Found { occurrence, color, icon, .. } = next::details(known, it.clone());
-            Some(Plan { occurrence, color, icon, whose, is_mark })
+            let Found { occurrence, title, color, icon, is_private, .. } = next::details(known, it.clone());
+            Some(Plan {
+                title,
+                place: occurrence.location.clone(),
+                occurrence,
+                color,
+                icon,
+                whose,
+                is_mark,
+                is_private,
+            })
         };
         // Something without a length is on, too.
         let is_on = |it: &&Occurrence| it.starts_at < to && (it.ends_at > from || it.starts_at >= from);

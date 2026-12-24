@@ -19,6 +19,7 @@ use crate::{
     account::{Account, Space, WorksFor},
     books::{self, Body, Entry, Talk, text_of},
     clock, folder, initiative, knowledge,
+    projects::Here,
     skills::{self, CHARACTER, Row},
     standins::Candidate,
     tidy,
@@ -241,8 +242,27 @@ pub fn tokens(text: &str) -> usize {
 
 const IMAGE_TOKENS: usize = 1600;
 
+/// Where a conversation takes place: in which project, and what lies in the folder of that on the person's computer.
+pub struct Scene {
+    project: Option<Here>,
+    around: Option<Surroundings>,
+}
+
+impl Scene {
+    pub async fn of(account: &Account, talk: &Talk) -> anyhow::Result<Self> {
+        let (project, around) = tokio::join!(Here::of(account, &talk.shown), account.look_around(&talk.shown));
+        Ok(Self { project: project?, around })
+    }
+
+    /// Whether the AI hears something private here before anybody says anything. Files on somebody's own computer are as
+    /// private as it gets.
+    pub fn is_private(&self) -> bool {
+        self.around.is_some() || self.project.as_ref().is_some_and(|project| project.is_private)
+    }
+}
+
 /// The instructions and tools for this conversation.
-pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
+pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Result<Body> {
     let tools = tools::definitions(account, talk);
     if talk.shown.kind == ConversationKind::Tidying {
         return Ok(Body::Setup { system: tidy::instructions(account).await?, tools });
@@ -281,6 +301,9 @@ pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
 
     let is_in_a_folder = talk.shown.computer.is_some();
     let mut system = start;
+    if let Some(project) = &scene.project {
+        system.push_str(&format!("\n\n{}", project.instructions(&person)));
+    }
     if !is_in_a_folder {
         let can_notify = tools::offered(account, talk).any(|tool| tool.name() == "notify");
         let notify = if can_notify { NOTIFY } else { "" };
@@ -324,12 +347,12 @@ const PRIVATE_TABLES: &str = "Tables in private";
 /// What the AI should have in mind and has not been told yet. Private things only join once the conversation is
 /// private anyway, because everything after them needs more permissions.
 ///
-/// In a folder on somebody's computer, what lies `around` there takes the place of what there is at home.
+/// In a folder on somebody's computer, what lies around there takes the place of what there is at home.
 pub async fn news(
     account: &Account,
     talk: &Talk,
     private: bool,
-    around: Option<&Surroundings>,
+    scene: &Scene,
     path: &[Entry],
 ) -> anyhow::Result<Option<Body>> {
     if talk.shown.kind == ConversationKind::Tidying {
@@ -337,9 +360,12 @@ pub async fn news(
         return Ok(None);
     }
     let (mut topics, of_the_person) = match &talk.shown.computer {
-        Some(computer) => (folder::topics(computer, around), vec![]),
+        Some(computer) => (folder::topics(computer, scene.around.as_ref()), vec![]),
         None => data(account, private).await,
     };
+    if let Some(project) = &scene.project {
+        topics.extend(project.topics(account, talk, private).await?);
+    }
     topics.extend(knowledge::topics(account, private, talk.shown.computer.is_some()).await?);
     let skills = skills::list(account).await?;
     let seen = skills::seen(&skills, private, false);

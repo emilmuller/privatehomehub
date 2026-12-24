@@ -5,7 +5,7 @@ use hub_sync::{
     drive::{Drive, Going, Now},
     engine::{Gone, Why},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, page, row, switch};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, on_off, page, row};
 
 use crate::drives::{self, Drives};
 
@@ -55,9 +55,16 @@ impl FilesHere {
             let open = Button::new("open", "Open").on_click(move |_, _, _| drives::open_folder(&path));
             actions.push(open.into_any_element());
         }
-        let turn = switch("folder", if on { "On" } else { "Off" }, on, cx, |on, _, cx| {
-            if on { drives::turn_on(cx) } else { drives::turn_off(cx) }
-        });
+        let turn =
+            on_off(
+                "folder",
+                "Show in Explorer",
+                on,
+                cx,
+                |on, _, cx| {
+                    if on { drives::turn_on(cx) } else { drives::turn_off(cx) }
+                },
+            );
         actions.push(turn.into_any_element());
         Card::new().flush().child(row(Icon::Folder.size(px(24.)), "Show in Explorer", words, actions, true, cx)).child(
             div().px(px(16.)).py(px(12.)).border_t_1().border_color(style.colors.divider).text_caption(&style).child(

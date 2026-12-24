@@ -56,6 +56,7 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
     window.focus(&page.read(cx).focus.clone(), cx);
     page.into()
 })
+.about("Photos, videos and albums")
 .size(1180., 780.)
 .starts(|cx| drop(keep(cx, Talk::new)))
 .creates("Upload photos", |window, cx| {

@@ -95,7 +95,7 @@ pub struct Place {
 
 impl Place {
     /// Where people with the time zone of this computer live.
-    pub(super) fn of_this_computer() -> Self {
+    pub fn of_this_computer() -> Self {
         Self::of_time_zone(&ZonedDateTime::now())
     }
 

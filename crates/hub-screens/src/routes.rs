@@ -4,7 +4,7 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use hub_protocol::screens::{Glances, Look, Screen, Touch};
+use hub_protocol::screens::{Dock, Glances, Look, Screen, Touch};
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -20,6 +20,7 @@ where
     Router::new()
         .route("/screens", get(list))
         .route("/screens/glances", get(glances))
+        .route("/dock", get(dock).put(keep_dock))
         .route("/screens/{id}", post(touch).delete(remove))
 }
 
@@ -31,6 +32,19 @@ impl From<&SignedIn> for Asking {
 
 async fn list(State(screens): State<Screens>, who: SignedIn) -> Result<Json<Vec<Screen>>, ApiError> {
     Ok(Json(screens.list((&who).into()).await?))
+}
+
+async fn dock(State(screens): State<Screens>, who: SignedIn) -> Result<Json<Dock>, ApiError> {
+    Ok(Json(screens.dock((&who).into()).await?))
+}
+
+async fn keep_dock(
+    State(screens): State<Screens>,
+    who: SignedIn,
+    Body(dock): Body<Dock>,
+) -> Result<StatusCode, ApiError> {
+    screens.keep_dock((&who).into(), dock).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

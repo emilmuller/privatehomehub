@@ -92,7 +92,7 @@ impl FromStr for Node {
 }
 
 /// BLAKE3 of a content.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Print(pub [u8; 32]);
 
 impl Print {
@@ -178,11 +178,12 @@ pub fn parent_of(item: &TreeItem, items: &HashMap<Uuid, TreeItem>) -> Node {
 }
 
 impl Layout {
-    /// `now` is what something is called on this disk, if it is there. `taken` are names that belong to something the hub
-    /// does not know yet, in small letters.
+    /// `now` is what something is called on this disk, if it is there. `there` are all names on this disk and what has
+    /// them, and `taken` the ones that belong to something the hub does not know yet, both in small letters.
     pub fn new<'a>(
         items: &HashMap<Uuid, TreeItem>,
         now: impl Fn(Node) -> Option<&'a Spot>,
+        there: &HashMap<(Node, String), Option<Node>>,
         taken: &HashSet<(Node, String)>,
     ) -> Self {
         let mut layout = Self::default();
@@ -206,6 +207,7 @@ impl Layout {
                     .is_some_and(|spot| spot.parent == parent && is_numbered(&spot.name, &fitting(&item.name)));
                 (!has, item.id)
             });
+            let mut numbered_ones = Vec::new();
             let mut used: HashSet<String> = HashSet::new();
             for item in items {
                 let node = Node::Item(item.id);
@@ -217,10 +219,26 @@ impl Layout {
                 let same = now(node).filter(|spot| spot.parent == parent && is_numbered(&spot.name, &wanted));
                 let name = match same {
                     Some(spot) if free(&spot.name) => spot.name.clone(),
-                    _ => numbered(&wanted, item.kind == FileKind::Folder).find(|name| free(name)).unwrap_or(wanted),
+                    _ => numbered(&wanted, item.kind == FileKind::Folder)
+                        .find(|name| free(name))
+                        .unwrap_or_else(|| wanted.clone()),
                 };
                 used.insert(name.to_lowercase());
+                if name != wanted {
+                    numbered_ones.push((node, wanted));
+                }
                 layout.put(node, Spot { parent, name });
+            }
+            // The number was for another one. If that is gone, it goes too.
+            for (node, wanted) in numbered_ones {
+                let small = wanted.to_lowercase();
+                if there.get(&(parent, small.clone())).is_none_or(|it| *it == Some(node))
+                    && used.insert(small)
+                    && let Some(spot) = layout.spots.get_mut(&node)
+                {
+                    used.remove(&spot.name.to_lowercase());
+                    spot.name = wanted;
+                }
             }
         }
         layout

@@ -31,6 +31,7 @@ use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 pub const PEOPLE: Section = Section::new("people", "People", Icon::People, |window, cx| People::of(window, cx).into())
+    .about("Your family, contacts and other homes")
     .size(1080., 780.)
     .things(|key, cx| Some(person::thing(key.parse().ok()?, cx)))
     .opens(|thing, _| {

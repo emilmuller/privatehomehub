@@ -61,29 +61,39 @@ impl Camera {
 
 impl Shot {
     pub(crate) fn view(&self) -> View {
-        let Camera { over, distance, middle, lens, tilt, roll } = self.camera;
+        View {
+            sun: sun_over(self.moment).direction(),
+            // Once around in a few hours. In truth they take many days, but nobody would see that.
+            drift: (self.life / 9000.).fract(),
+            light: 0.44,
+            life: self.life,
+            turned: heaven::turned(self.moment) as f32 % TAU,
+            ..self.camera.view(self.size)
+        }
+    }
+}
+
+impl Camera {
+    /// What it sees in a picture of this size, without a sun or anything that moves.
+    pub fn view(&self, (width, height): (u32, u32)) -> View {
+        let Self { over, distance, middle, lens, tilt, roll } = *self;
         let out = over.direction();
         let east = Vec3::Z.cross(out).normalize_or(Vec3::Y);
         let north = out.cross(east);
         let (sin, cos) = tilt.to_radians().sin_cos();
         let (ahead, up) = (north * sin - out * cos, north * cos + out * sin);
         let (sin, cos) = roll.to_radians().sin_cos();
-        let (width, height) = (self.size.0 as f32, self.size.1 as f32);
+        let (width, height) = (width as f32, height as f32);
         View {
             eye: out * distance,
             high: lens,
             right: east * cos + up * sin,
             wide: lens * width / height,
             up: up * cos - east * sin,
-            life: self.life,
             ahead,
-            // Once around in a few hours. In truth they take many days, but nobody would see that.
-            drift: (self.life / 9000.).fract(),
-            sun: sun_over(self.moment).direction(),
-            light: 0.44,
             middle,
             pixel: 2. / height,
-            turned: heaven::turned(self.moment) as f32 % TAU,
+            ..bytemuck::Zeroable::zeroed()
         }
     }
 }

@@ -40,6 +40,7 @@ hub-index.workspace = true
 hub-search-models.workspace = true
 hub-internet.workspace = true
 hub-live.workspace = true
+hub-look.workspace = true
 hub-mail.workspace = true
 hub-media.workspace = true
 hub-chat-ai.workspace = true
@@ -49,6 +50,7 @@ hub-papers.workspace = true
 hub-plugins.workspace = true
 hub-posts.workspace = true
 hub-postgres.workspace = true
+hub-projects.workspace = true
 hub-protocol.workspace = true
 hub-safe.workspace = true
 hub-screens.workspace = true
@@ -106,6 +108,7 @@ hub-local.workspace = true
 hub-passkey = { workspace = true, features = ["pretend"] }
 hub-pretend-mail.workspace = true
 hub-sync = { workspace = true, features = ["pretend"] }
+hub-themes.workspace = true
 image.workspace = true
 reqwest = { workspace = true, features = ["form"] }
 zip.workspace = true
