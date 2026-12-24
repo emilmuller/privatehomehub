@@ -30,13 +30,16 @@ hub-dav = { path = "crates/hub-dav" }
 hub-earth = { path = "crates/hub-earth" }
 hub-gpu = { path = "crates/hub-gpu" }
 hub-crypto = { path = "crates/hub-crypto" }
+hub-themes = { path = "crates/hub-themes" }
 hub-tls = { path = "crates/hub-tls" }
 hub-talk = { path = "crates/hub-talk" }
 hub-talk-ui = { path = "crates/hub-talk-ui" }
 hub-posts = { path = "crates/hub-posts" }
 hub-posts-ui = { path = "crates/hub-posts-ui" }
 hub-places = { path = "crates/hub-places" }
+hub-projects = { path = "crates/hub-projects" }
 hub-postgres = { path = "crates/hub-postgres" }
+hub-look = { path = "crates/hub-look" }
 hub-mail = { path = "crates/hub-mail" }
 hub-mail-ui = { path = "crates/hub-mail-ui" }
 hub-pretend-mail = { path = "crates/hub-pretend-mail" }
@@ -91,6 +94,7 @@ hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
+hub-scenes = { path = "crates/hub-scenes" }
 hub-sky = { path = "crates/hub-sky" }
 hub-search = { path = "crates/hub-search" }
 hub-astronomy = { path = "crates/hub-astronomy" }
@@ -105,6 +109,7 @@ hub-soundtrack = { path = "crates/hub-soundtrack" }
 hub-ui = { path = "crates/hub-ui" }
 hub-papers-ui = { path = "crates/hub-papers-ui" }
 hub-papers = { path = "crates/hub-papers" }
+hub-passkey = { path = "crates/hub-passkey" }
 hub-reader = { path = "crates/hub-reader" }
 hub-release = { path = "crates/hub-release" }
 hub-updates = { path = "crates/hub-updates" }
@@ -123,6 +128,7 @@ astro-rust = "2.1.0"
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "settings"] }
 async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
 async-stream = "0.3.6"
+async-trait = "0.1.92"
 aws-lc-rs = "1"
 auto-launch = "0.6.1"
 axum = "0.8.9"
@@ -255,6 +261,11 @@ ttf-parser = "0.25.1"
 tzf-rs = "2.3.1"
 unicode-normalization = "0.1"
 url = "2.5.8"
+# The software passkeys that tests sign in with.
+passkey-authenticator = { version = "0.6.1", default-features = false }
+passkey-crypto = { version = "0.1.2", default-features = false, features = ["aws-lc-rs"] }
+passkey-types = { version = "0.6.1", default-features = false }
+webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui"] }
 uuid = { version = "1.29.3", features = ["v4", "v7", "v8", "serde"] }
 # Draws the earth behind the first page. The same version as the one that gpui brings along.
 wgpu = "31.0.1"

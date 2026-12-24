@@ -8,6 +8,8 @@ use jiff::{SignedDuration, ZonedDateTime, tz::TimeZone};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
+use crate::faces::others;
+
 /// Somebody who writes again within this time goes on with what they were saying.
 pub const SAME_BREATH: SignedDuration = SignedDuration::from_mins(5);
 
@@ -183,6 +185,22 @@ fn capital(text: &str) -> String {
 
 pub fn first_name(name: &str) -> &str {
     name.split_whitespace().next().unwrap_or(name)
+}
+
+/// The last thing somebody said, with who it was.
+pub fn last_words(chat: &ChatView) -> Option<String> {
+    let last = chat.messages.iter().rfind(|message| !matches!(message.body, Body::Event(_)))?;
+    let words = in_short(last);
+    // A call belongs to everybody who was in it.
+    if matches!(last.body, Body::Call { .. }) {
+        return Some(words);
+    }
+    Some(match (last.is_mine, others(chat).count()) {
+        (true, _) => format!("You: {words}"),
+        (_, 2..) => format!("{}: {words}", first_name(&last.name)),
+        _ if last.is_ai => format!("{}: {words}", last.name),
+        _ => words,
+    })
 }
 
 /// One line that stands for a message, for lists and quotes.

@@ -22,5 +22,6 @@ pub use page::{HomesPage, Wish};
 
 pub const OTHER_HOMES: Section =
     Section::new("homes", "Other homes", Icon::Named("homes"), |window, cx| HomesPage::of(window, cx).into())
+        .unlisted()
         .within("people", |window, cx| HomesPage::of(window, cx).update(cx, |homes, cx| homes.come_forward(None, cx)))
         .starts(|cx| drop(keep(cx, tell::Tell::new)));

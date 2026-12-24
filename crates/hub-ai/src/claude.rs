@@ -365,8 +365,12 @@ fn messages(model: &Model, messages: &[Message], later: &[&str]) -> Vec<Value> {
                         let source = json!({ "type": "base64", "media_type": media_type, "data": data });
                         json!({ "type": "image", "source": source })
                     });
-                    std::iter::once(json!({ "type": "text", "text": output })).chain(pictures).collect()
+                    // Claude refuses the whole conversation when there are pictures in something that has failed.
+                    let failed = if *is_error { "[This call failed]\n" } else { "" };
+                    let text = json!({ "type": "text", "text": format!("{failed}{output}") });
+                    std::iter::once(text).chain(pictures).collect()
                 };
+                let is_error = *is_error && content.is_string();
                 let result =
                     json!({ "type": "tool_result", "tool_use_id": call_id, "content": content, "is_error": is_error });
                 add("user", vec![result]);
@@ -468,6 +472,45 @@ mod tests {
             web_search: true,
             price: None,
             effort: Default::default(),
+        }
+    }
+
+    #[test]
+    fn pictures_never_come_with_an_error() {
+        let result = |is_error, with_picture: bool| {
+            let picture = Picture { media_type: "image/jpeg".into(), data: "AA==".into() };
+            let pictures = with_picture.then_some(picture).into_iter().collect();
+            let (call_id, name, output) = ("c".to_owned(), "use_page".to_owned(), "No such key".to_owned());
+            let call = Part::Call(ToolCall { id: "c".into(), name: name.clone(), input: json!({}) });
+            let answer = Reply { parts: vec![call], stop: Stop::Calls, usage: Usage::default(), original: None };
+            let result = Message::Tool { call_id, name, output, is_error, pictures, opens: vec![] };
+            messages(&model(), &[Message::Assistant(answer), result], &[])[1]["content"][0].clone()
+        };
+        let failed = result(true, true);
+        assert_eq!((&failed["is_error"], &failed["content"][1]["type"]), (&json!(false), &json!("image")));
+        assert_eq!(failed["content"][0]["text"], "[This call failed]\nNo such key");
+        assert_eq!((&result(true, false)["is_error"], &result(false, true)["is_error"]), (&json!(true), &json!(false)));
+    }
+
+    #[test]
+    fn a_call_that_was_cut_off_is_told_from_the_others() {
+        let call =
+            |id: &str, input: Value| json!({ "type": "tool_use", "id": id, "name": "write_file", "input": input });
+        let whole = call("a", json!({ "path": "a" }));
+        let half = "{\"path\":\"b\",\"te";
+        // Newer versions of the API leave it out of the content.
+        let apart =
+            json!({ "type": "incomplete_tool_use", "tool_use_id": "b", "name": "write_file", "partial_json": half });
+        for message in [
+            json!({ "content": [whole, call("b", json!({ NOT_JSON: half }))], "stop_reason": "max_tokens" }),
+            json!({ "content": [whole], "incomplete_content": [apart], "stop_reason": "max_tokens" }),
+        ] {
+            let mut reply = finished(&model(), message);
+            assert_eq!(reply.calls().count(), 2);
+            assert_eq!(reply.cut_off().map(|call| (&*call.id, call.input.as_str())), Some(("b", Some(half))));
+            reply.complete(json!({ "path": "b" }));
+            assert_eq!(reply.cut_off(), None);
+            assert_eq!(reply.original.unwrap().content[1]["input"], json!({ "path": "b" }));
         }
     }
 

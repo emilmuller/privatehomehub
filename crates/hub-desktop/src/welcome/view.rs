@@ -7,8 +7,8 @@ use gpui_kit::{
 };
 use hub_client::{Hub, protocol::LinkPurpose};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CodeField, Door, Field, Icon, Kind, Light, Link, Notice, Portrait, Segmented,
-    StyledText, TitleBar, Tone, by_night, logo,
+    ActiveStyle, Avatar, Button, CodeField, Door, Field, Icon, Kind, Light, Link, Notice, Portrait, StyledText,
+    TitleBar, Tone, by_night, has_scene, logo,
     motion::{ARRIVE, Rise},
     on_photo, progress_ring, sheet, smooth,
 };
@@ -18,19 +18,25 @@ use crate::{
     NAME,
     code::ChooseCode,
     hub_details::hub_details,
+    passkeys,
     remember::{Known, Person, WayIn},
 };
 
 impl Render for Welcome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Everything here is in front of the night sky.
-        by_night(cx, |cx| self.view(window, cx))
+        match has_scene(cx) {
+            // It is dark behind all of it, whether the app is light or dark.
+            true => by_night(cx, |cx| self.view(window, cx)).into_any_element(),
+            false => self.view(window, cx).into_any_element(),
+        }
     }
 }
 
 impl Welcome {
     fn view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let title_bar = on_photo(TitleBar::new().child(logo(px(16.))).child(NAME));
+        let title_bar = TitleBar::new().child(logo(px(16.))).child(NAME);
+        let title_bar =
+            if has_scene(cx) { on_photo(title_bar).into_any_element() } else { title_bar.into_any_element() };
         let view = div().flex().flex_col().size_full().child(title_bar);
         if self.is_looking() {
             return view.child(looking(cx));
@@ -51,9 +57,9 @@ impl Welcome {
             .rise((self.page_name(), self.before.len()), 1);
         // The next page may need more room or less.
         let page = div().id("form").min_h_0().overflow_y_scroll().child(smooth("page").child(page));
-        // Beside the earth, or above it where there is no room beside it.
+        // Beside what there is to see in the scene, or below it where there is no room beside it.
         let size = window.viewport_size();
-        let has_room = size.width > size.height * 1.05;
+        let has_room = has_scene(cx) && size.width > size.height * 1.05;
         view.child(
             div()
                 .flex()
@@ -112,7 +118,9 @@ impl Welcome {
             Step::Account { .. } => "account",
             Step::SignIn { .. } => "sign-in",
             Step::Code { .. } => "code",
+            Step::Passkey { .. } => "passkey",
             Step::NewCode { .. } => "new-code",
+            Step::NewPasskey(_) => "new-passkey",
             Step::Assistant(_) => "assistant",
         }
     }
@@ -152,7 +160,9 @@ impl Welcome {
             }
             Step::SignIn { hub, who } => self.sign_in(hub.info().name.clone(), who.as_ref(), cx),
             Step::Code { hub, who } => self.ask_code(&hub.info().name, &who.person, cx),
+            Step::Passkey { hub, who } => self.ask_passkey(&hub.info().name, &who.person, cx),
             Step::NewCode { choose, .. } => self.new_code(choose, cx),
+            Step::NewPasskey(_) => self.new_passkey(cx),
             Step::Assistant(_) => self.assistant(cx),
         }
     }
@@ -176,6 +186,7 @@ impl Welcome {
                 call.to_owned(),
                 cx.listener(move |this, _, window, cx| {
                     if !this.busy {
+                        this.is_expected = true;
                         this.let_in(this.people[index].clone(), window, cx);
                     }
                 }),
@@ -398,7 +409,16 @@ impl Welcome {
                     .content_type(InputContentType::Password),
             )
             .children(self.next_time(cx))
-            .child(self.go_on("Sign in", cx))
+            .child(div().flex().flex_col().gap(px(10.)).child(self.go_on("Sign in", cx)).children(
+                passkeys::are_possible().then(|| {
+                    Button::new("passkey", "Sign in with a passkey")
+                        .icon(Icon::Key)
+                        .large()
+                        .wide()
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, window, cx| this.submit_passkey(window, cx)))
+                }),
+            ))
             .child(
                 div()
                     .flex()
@@ -446,6 +466,32 @@ impl Welcome {
             )
     }
 
+    /// The page for somebody with a passkey. The system asks for it in a window of its own.
+    fn ask_passkey(&self, home: &str, person: &Person, cx: &mut Context<Self>) -> Div {
+        let password = cx.listener(|this, _, window, cx| this.use_password(window, cx));
+        column()
+            .child(welcome_back(person, format!("Use your passkey to sign in to {home}."), cx))
+            .child(self.notice(cx))
+            .child(self.go_on("Sign in with a passkey", cx))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(Link::new("password", "Use password instead", password))
+                    .children(self.somebody_else(cx)),
+            )
+    }
+
+    fn new_passkey(&self, cx: &mut Context<Self>) -> Div {
+        let text = "Sign in with Windows Hello, your phone or a security key. Your password stays the same.";
+        let not_now = cx.listener(|this, _, _, cx| this.go_inside(WayIn::Password, cx));
+        column()
+            .child(heading("Create a passkey", text, cx))
+            .child(self.notice(cx))
+            .child(self.go_on("Create passkey", cx))
+            .child(div().flex().child(Link::new("not-now", "Not now", not_now)))
+    }
+
     fn new_code(&self, choose: &Entity<ChooseCode>, cx: &mut Context<Self>) -> Div {
         let text = "Use a 4-digit PIN to sign in on this computer. Your password stays the same.";
         let not_now = cx.listener(|this, _, _, cx| this.go_inside(WayIn::Password, cx));
@@ -463,8 +509,8 @@ impl Welcome {
 
     /// A question that only comes up when somebody else uses this computer too.
     fn next_time(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let pick = cx.listener(|this, index: &usize, _, cx| {
-            this.way_in = WayIn::ALL[*index];
+        let pick = cx.listener(|this, way_in: &WayIn, _, cx| {
+            this.way_in = *way_in;
             cx.notify();
         });
         let style = cx.style();
@@ -474,12 +520,7 @@ impl Welcome {
                 .flex_col()
                 .gap(px(6.))
                 .child(div().text_label(&style).child("Next time, sign in with"))
-                .child(div().flex().child(Segmented::new(
-                    "way-in",
-                    WayIn::NAMES,
-                    self.way_in.position(),
-                    move |index, window, cx| pick(&index, window, cx),
-                )))
+                .child(div().flex().child(self.way_in.choice(move |way_in, window, cx| pick(&way_in, window, cx))))
                 .child(div().text_caption(&style).child(self.way_in.words()))
         })
     }

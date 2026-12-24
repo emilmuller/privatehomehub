@@ -446,6 +446,7 @@ impl Talk {
             state,
             problem: None,
             model: None,
+            project: None,
             computer: None,
             archived: false,
             created_at: at,
@@ -565,7 +566,8 @@ impl Talk {
             self.next = queued.first().map(|queued| queued.id);
         }
         let mut before = std::mem::take(&mut self.waiting);
-        let looks = queued.iter().map(|one| (one.id, before.remove(&one.id).unwrap_or_else(|| said(&one.content, None))));
+        let looks =
+            queued.iter().map(|one| (one.id, before.remove(&one.id).unwrap_or_else(|| said(&one.content, None))));
         self.waiting = looks.collect();
         self.queued = queued;
     }

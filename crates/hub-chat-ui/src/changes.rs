@@ -283,7 +283,6 @@ impl Card {
             .px(px(10.))
             .mx(px(4.))
             .rounded(px(8.))
-            .cursor_pointer()
             .hover(|this| this.bg(c.subtle_hover))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(place, cx)))
             .child(FileIcon::of(&file.path))

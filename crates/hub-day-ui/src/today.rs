@@ -8,7 +8,7 @@ use hub_calendar_ui::{Everybody, next_for_everybody};
 use hub_client::protocol::{
     Person,
     day::{Brief, Day},
-    notices::{Does, Notice, Press, PressNotice, TakeBack, WantNotices, in_front},
+    notices::{Does, Notice, Press, PressNotice, TakeBack, WantNotices, Weight, in_front},
     weather::Forecast,
 };
 use hub_ui::{
@@ -172,9 +172,24 @@ impl Today {
         all.filter(|notice| !self.settled.contains_key(&notice.id)).cloned().collect()
     }
 
+    /// The same without what is private, because anybody in the room can read what is on Home.
+    pub fn for_all_eyes(&self) -> Vec<Notice> {
+        self.notices().into_iter().filter(|notice| !notice.private).collect()
+    }
+
+    /// How many private ones there are.
+    pub fn private(&self) -> usize {
+        self.notices().iter().filter(|notice| notice.private).count()
+    }
+
+    /// Whether one of them is worth more than a look.
+    pub fn is_private_urgent(&self) -> bool {
+        self.notices().iter().any(|notice| notice.private && notice.weight > Weight::Note)
+    }
+
     /// What is worth a place on Home, the most important first.
     pub fn in_front(&self) -> Vec<Notice> {
-        let mut front = in_front(&self.notices()).to_vec();
+        let mut front = in_front(&self.for_all_eyes()).to_vec();
         // Something new must not slip under a button that somebody is about to press.
         front.sort_by_key(|notice| self.looked_at.as_ref() != Some(&notice.id));
         front

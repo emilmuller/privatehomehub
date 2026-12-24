@@ -56,6 +56,7 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
     window.focus(&page.read(cx).focus.clone(), cx);
     page.into()
 })
+.about("Documents and folders on your hub")
 .size(SIZE.0, SIZE.1)
 .tabbed()
 .things(thing)

@@ -1,51 +1,36 @@
-//! Everything that was said to the AI and by it, in the order of time: one chat, made of as many conversations as there
-//! were topics. A single topic is the same with only that one in it.
+//! A chat from top to bottom: what was said in one conversation, what the AI told somebody about it by itself, and the
+//! days in between.
 
 use std::ops::Range;
 
 use gpui_kit::base::motion::transition;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::{TextView, TextViewState};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, FontWeight, Role, SharedString, StyleRefinement, Subscription,
-    Window, div, px,
-};
-use hub_app::Loaded;
-use hub_client::protocol::ai::{Content, ConversationKind, Notification};
+use gpui_kit::{AnyElement, Context, Entity, FontWeight, StyleRefinement, Subscription, Window, div, px};
+use hub_client::protocol::ai::Notification;
 use hub_elements_ui::{ready, with_figures};
-use hub_ui::{ActiveStyle, Icon, Link, Notice, StyledText, Tone, progress_ring};
+use hub_ui::{ActiveStyle, Notice, Tone};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
-    bubble::{self, Side, WIDTH},
+    bubble::{self, Side},
+    composer::WIDEST,
     days::{between, day_name},
     look,
     motion::smooth,
-    news::beginning,
-    talk::{Row, Said, said},
-    transcript::{self, Moved, Shape, Transcript, said_bubble, under},
-    written::Writings,
+    talk::Row,
+    transcript::{self, Moved, Shape, Transcript, under},
 };
 
 pub struct Timeline {
-    /// Whether all topics are in it, or only one.
-    is_whole: bool,
-    /// Another view is in front of this one, so it stays where it is.
-    pub is_resting: bool,
-    transcripts: Vec<(Entity<Transcript>, Subscription)>,
-    /// What the AI found out by itself, newest first, with its text once it was in view.
+    transcript: Entity<Transcript>,
+    /// What the AI said about it by itself, with its text once it was in view.
     notes: Vec<Note>,
-    /// Said here, and not yet in one of the topics.
-    pending: Vec<Pending>,
-    writings: Writings,
-    said: u64,
-    /// There are topics that are not loaded, and everything before this could have gaps.
-    gaps_before: Option<Timestamp>,
     items: Vec<Item>,
     scroller: Entity<MessageScrollerState>,
+    _moves: Subscription,
 }
 
 struct Note {
@@ -53,40 +38,12 @@ struct Note {
     text: Option<Entity<TextViewState>>,
 }
 
-struct Pending {
-    number: u64,
-    content: Vec<Content>,
-    said: Said,
-    at: Timestamp,
-    /// How often somebody said exactly this before.
-    before: usize,
-    /// Why it did not get to the hub.
-    trouble: Option<SharedString>,
-}
-
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Item {
-    /// There is more, and it is on its way.
-    Earlier,
     Day(Date),
-    /// What the next words are about.
-    Topic(Uuid, SharedString),
-    Row(Entity<Transcript>, usize),
+    Row(usize),
     Note(Uuid),
-    Pending(u64),
 }
-
-/// What somebody wants, and only the page can do.
-pub enum Wish {
-    /// See only this topic.
-    Topic(Uuid),
-    /// See more of what was before.
-    Earlier,
-    /// Say what did not get to the hub once more.
-    Again(Vec<Content>),
-}
-
-impl EventEmitter<Wish> for Timeline {}
 
 /// Who somebody hears from in an item.
 #[derive(Clone, Copy, PartialEq)]
@@ -101,133 +58,41 @@ enum From {
 }
 
 impl Timeline {
-    /// Only one topic.
-    pub fn of(transcript: Entity<Transcript>, cx: &mut Context<Self>) -> Self {
-        let mut this = Self::new(false, cx);
-        this.add(transcript, cx);
-        this.arrange(cx);
+    pub fn of(transcript: Entity<Transcript>, notes: Vec<Notification>, cx: &mut Context<Self>) -> Self {
+        let moves = cx.subscribe(&transcript, |this, _, moved, cx| this.follow(moved, cx));
+        let mut this = Self {
+            transcript,
+            notes: Vec::new(),
+            items: Vec::new(),
+            scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
+            _moves: moves,
+        };
+        this.set_notes(notes, cx);
         this
     }
 
-    /// All of them. [`Self::show`] says which there are.
-    pub fn whole(cx: &mut Context<Self>) -> Self {
-        Self::new(true, cx)
-    }
-
-    fn new(is_whole: bool, cx: &mut Context<Self>) -> Self {
-        Self {
-            is_whole,
-            is_resting: false,
-            transcripts: Vec::new(),
-            notes: Vec::new(),
-            pending: Vec::new(),
-            writings: Writings::default(),
-            said: 0,
-            gaps_before: None,
-            items: Vec::new(),
-            scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
-        }
-    }
-
-    fn add(&mut self, transcript: Entity<Transcript>, cx: &mut Context<Self>) {
-        let moves = cx.subscribe(&transcript, |this, transcript, moved, cx| this.follow(&transcript, moved, cx));
-        self.transcripts.push((transcript, moves));
-    }
-
-    /// Everything that is loaded or on its way. `gaps_before` is when the newest of the others was last talked about.
-    pub fn show(
-        &mut self,
-        transcripts: Vec<Entity<Transcript>>,
-        notes: Vec<Notification>,
-        gaps_before: Option<Timestamp>,
-        cx: &mut Context<Self>,
-    ) {
-        self.transcripts.retain(|(known, _)| transcripts.contains(known));
-        for transcript in transcripts {
-            if self.transcripts.iter().all(|(known, _)| *known != transcript) {
-                self.add(transcript, cx);
-            }
-        }
+    pub fn set_notes(&mut self, notes: Vec<Notification>, cx: &mut Context<Self>) {
         let mut known = std::mem::take(&mut self.notes);
         self.notes = notes
             .into_iter()
             .map(|news| match known.iter().position(|note| note.news.id == news.id) {
-                Some(place) => known.swap_remove(place),
+                Some(place) => Note { news, ..known.swap_remove(place) },
                 None => Note { news, text: None },
             })
             .collect();
-        self.gaps_before = gaps_before;
         self.arrange(cx);
         cx.notify();
     }
 
-    /// Shows words at once. They stay until the topic that the hub finds for them has them.
-    pub fn say(&mut self, content: Vec<Content>, cx: &mut Context<Self>) -> u64 {
-        self.said += 1;
-        let said = Said { is_sending: true, ..said(&content, None) };
-        let before = self.times_said(&said, cx) + self.pending.iter().filter(|one| one.said == said).count();
-        self.pending.push(Pending { number: self.said, content, said, at: Timestamp::now(), before, trouble: None });
-        self.arrange(cx);
-        self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
-        cx.notify();
-        self.said
-    }
-
-    /// What came of it: nothing more to show, or why it did not work.
-    pub fn done(&mut self, number: u64, trouble: Option<SharedString>, cx: &mut Context<Self>) {
-        match trouble {
-            None => self.pending.retain(|one| one.number != number),
-            Some(words) => {
-                if let Some(one) = self.pending.iter_mut().find(|one| one.number == number) {
-                    one.trouble = Some(words);
-                }
-                self.measure(|item| *item == Item::Pending(number), cx);
-            }
-        }
-        self.arrange(cx);
-        cx.notify();
-    }
-
-    fn times_said(&self, said: &Said, cx: &Context<Self>) -> usize {
-        let is_it = |row: &&Row| matches!(row, Row::Person(other) if other.is_same(said));
-        self.transcripts.iter().map(|(transcript, _)| transcript.read(cx).rows().iter().filter(is_it).count()).sum()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
-    }
-
-    /// The last thing somebody said, and when, for the list of chats.
-    pub fn last_words(&self, cx: &App) -> Option<(SharedString, Timestamp)> {
-        if let Some(last) = self.pending.last() {
-            return Some((transcript::you(&last.said), Timestamp::now()));
-        }
-        self.items.iter().rev().find_map(|item| match item {
-            Item::Row(transcript, row) => transcript.read(cx).words_of(*row),
-            Item::Note(id) => {
-                let news = &self.notes.iter().find(|note| note.news.id == *id)?.news;
-                Some((beginning(&news.text), news.created_at))
-            }
-            _ => None,
-        })
-    }
-
-    /// Whether somebody reads what was said earlier, and does not see what is new.
-    pub fn is_scrolled_up(&self, cx: &Context<impl Sized>) -> bool {
-        self.scroller.read(cx).is_scrolled_up()
-    }
-
-    fn follow(&mut self, transcript: &Entity<Transcript>, moved: &Moved, cx: &mut Context<Self>) {
+    fn follow(&mut self, moved: &Moved, cx: &mut Context<Self>) {
         match moved {
             Moved::Loaded => self.arrange(cx),
             Moved::Rows(changed) => {
                 self.arrange(cx);
-                self.measure_rows(transcript, changed.clone(), cx);
+                self.measure_rows(changed.clone(), cx);
             }
-            Moved::Found(_) | Moved::End | Moved::Hold if self.is_resting => return,
             Moved::Found(row) => {
-                let found = self.items.iter().position(|item| *item == Item::Row(transcript.clone(), *row));
-                if let Some(place) = found {
+                if let Some(place) = self.items.iter().position(|item| *item == Item::Row(*row)) {
                     self.scroller.update(cx, |scroller, cx| scroller.scroll_to_item(place, cx));
                 }
             }
@@ -240,26 +105,16 @@ impl Timeline {
     }
 
     /// The list measures an item once, so it has to hear when one has another height.
-    fn measure(&self, has_changed: impl Fn(&Item) -> bool, cx: &mut Context<Self>) {
+    fn measure_rows(&self, rows: Range<usize>, cx: &mut Context<Self>) {
+        let has_changed = |item: &Item| matches!(item, Item::Row(row) if rows.contains(row));
         for (place, _) in self.items.iter().enumerate().filter(|(_, item)| has_changed(item)) {
             self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(place..place + 1, cx));
         }
     }
 
-    fn measure_rows(&self, transcript: &Entity<Transcript>, rows: Range<usize>, cx: &mut Context<Self>) {
-        self.measure(|item| matches!(item, Item::Row(of, row) if of == transcript && rows.contains(row)), cx);
-    }
-
     /// Puts everything in the order of time and only touches what moved.
-    pub fn arrange(&mut self, cx: &mut Context<Self>) {
-        let is_loading =
-            |(transcript, _): &(Entity<Transcript>, _)| matches!(transcript.read(cx).talk(), Loaded::Loading);
-        // Otherwise the first ones would jump around until the last one is there.
-        if self.is_whole && self.items.is_empty() && self.transcripts.iter().any(is_loading) {
-            return;
-        }
-        self.hand_over(cx);
-        let items = if self.is_whole { self.all_items(cx) } else { self.rows_of_one(cx) };
+    fn arrange(&mut self, cx: &mut Context<Self>) {
+        let items = self.all_items(cx);
         let same = |(a, b): &(&Item, &Item)| a == b;
         let start = items.iter().zip(&self.items).take_while(same).count();
         let rest = items.len().min(self.items.len()) - start;
@@ -271,105 +126,44 @@ impl Timeline {
         }
     }
 
-    fn rows_of_one(&self, cx: &Context<Self>) -> Vec<Item> {
-        let rows = |(transcript, _): &(Entity<Transcript>, _)| {
-            (0..transcript.read(cx).rows().len()).map(|row| Item::Row(transcript.clone(), row)).collect::<Vec<_>>()
-        };
-        self.transcripts.iter().flat_map(rows).collect()
-    }
+    fn all_items(&self, cx: &Context<Self>) -> Vec<Item> {
+        let transcript = self.transcript.read(cx);
+        let mut all: Vec<(Timestamp, Item)> =
+            transcript.dates().iter().enumerate().map(|(row, at)| (*at, Item::Row(row))).collect();
+        all.extend(self.notes.iter().map(|note| (note.news.created_at, Item::Note(note.news.id))));
+        all.sort_by_key(|(at, _)| *at);
 
-    /// Lets go of words that their topic has by now.
-    fn hand_over(&mut self, cx: &mut Context<Self>) {
-        let pending = std::mem::take(&mut self.pending);
-        let (there, waiting) = pending.into_iter().partition(|one| self.times_said(&one.said, cx) > one.before);
-        self.pending = waiting;
-        for one in there {
-            for (transcript, _) in &self.transcripts {
-                transcript.update(cx, |transcript, _| transcript.was_seen(&one.said));
-            }
-        }
-    }
-
-    fn all_items(&mut self, cx: &Context<Self>) -> Vec<Item> {
-        // When it was, what it is, and which topic it belongs to.
-        let mut all: Vec<(Timestamp, Item, Option<Uuid>)> = Vec::new();
-        for (transcript, _) in &self.transcripts {
-            let one = transcript.read(cx);
-            // What the AI does by itself is only of interest once it says something about it, or somebody answers.
-            let mut is_shown = one.conversation().is_none_or(|about| about.kind == ConversationKind::Chat);
-            let is_chat = is_shown;
-            for (index, (row, at)) in one.rows().iter().zip(one.dates()).enumerate() {
-                match row {
-                    Row::Person(_) => is_shown = true,
-                    Row::Notice(_) if !is_chat => is_shown = false,
-                    // How much the AI remembers is not something people have to think about here.
-                    Row::Shortened => continue,
-                    _ => {}
-                }
-                if is_shown || matches!(row, Row::Wait(_)) {
-                    all.push((*at, Item::Row(transcript.clone(), index), one.id));
-                }
-            }
-        }
-        for news in self.notes.iter().map(|note| &note.news) {
-            let topic = news.conversation.filter(|about| self.is_topic(*about, cx));
-            all.push((news.created_at, Item::Note(news.id), topic));
-        }
-        if let Some(since) = self.gaps_before {
-            all.retain(|(at, ..)| *at >= since);
-        }
-        all.sort_by_key(|(at, ..)| *at);
-
-        let title = |topic: Uuid| {
-            let of =
-                self.transcripts.iter().map(|(transcript, _)| transcript.read(cx)).find(|one| one.id == Some(topic));
-            of.and_then(Transcript::conversation).map(|about| about.title.trim().to_owned()).filter(|t| !t.is_empty())
-        };
         let zone = TimeZone::system();
-        let (mut day, mut topic) = (None, None);
-        let mut items = Vec::with_capacity(all.len() + 8);
-        if self.gaps_before.is_some() {
-            items.push(Item::Earlier);
-        }
-        for (at, item, about) in all {
+        let date = |at: Timestamp| at.to_zoned_datetime(zone.clone()).date();
+        // Nobody has to hear that something is from today, as long as nothing in it is older.
+        let mut day = Some(date(Timestamp::now()));
+        let mut items = Vec::with_capacity(all.len() + 4);
+        for (at, item) in all {
             // What is being written has no time yet.
-            let date = (at < Timestamp::MAX).then(|| at.to_zoned_datetime(zone.clone()).date());
-            if let Some(date) = date.filter(|date| day != Some(*date)) {
-                day = Some(date);
-                items.push(Item::Day(date));
-            }
-            if about != topic {
-                topic = about;
-                items.extend(about.and_then(|about| Some(Item::Topic(about, title(about)?.into()))));
+            if at < Timestamp::MAX && day != Some(date(at)) {
+                day = Some(date(at));
+                items.push(Item::Day(date(at)));
             }
             items.push(item);
         }
-        items.extend(self.pending.iter().map(|one| Item::Pending(one.number)));
         items
-    }
-
-    /// Whether this is something people talk about, and not only work that the AI does by itself.
-    fn is_topic(&self, id: Uuid, cx: &Context<Self>) -> bool {
-        let mut all = self.transcripts.iter().filter_map(|(transcript, _)| transcript.read(cx).conversation());
-        all.any(|about| about.id == id && about.kind == ConversationKind::Chat)
     }
 
     fn from(&self, item: &Item, cx: &Context<Self>) -> From {
         match item {
-            Item::Row(transcript, row) => match transcript.read(cx).rows().get(*row) {
+            Item::Row(row) => match self.transcript.read(cx).rows().get(*row) {
                 Some(Row::Person(_)) => From::Person,
                 Some(Row::Answer { .. }) => From::Ai,
                 Some(Row::Foot { .. }) => From::Foot,
                 _ => From::Work,
             },
             Item::Note(_) => From::Ai,
-            Item::Pending(_) => From::Person,
-            _ => From::Nobody,
+            Item::Day(_) => From::Nobody,
         }
     }
 
     fn item(&mut self, place: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(item) = self.items.get(place).cloned() else { return div().into_any_element() };
+        let Some(item) = self.items.get(place).copied() else { return div().into_any_element() };
         let from = self.from(&item, cx);
         let before = place.checked_sub(1).and_then(|before| self.items.get(before)).map(|item| self.from(item, cx));
         let after = self.items.get(place + 1).map(|item| self.from(item, cx));
@@ -379,8 +173,6 @@ impl Timeline {
         let shape = Shape { opens: before != Some(from), closes, ends, is_past };
         let gap = match (&item, from, before) {
             (Item::Day(_), ..) => 22.,
-            (Item::Topic(..), _, Some(From::Nobody)) => 10.,
-            (Item::Topic(..), ..) => 24.,
             (_, _, None) => 12.,
             (_, _, Some(From::Nobody)) => 8.,
             (_, From::Foot, _) => 2.,
@@ -390,22 +182,11 @@ impl Timeline {
         };
         let is_last = place + 1 == self.items.len();
         let content = match item {
-            Item::Row(transcript, row) => {
-                // Rows only know their place in their own topic.
-                let topic = ("topic", transcript.entity_id());
-                let content = window.with_id(topic, |window| {
-                    transcript.update(cx, |transcript, cx| transcript.row(row, shape, window, cx))
-                });
-                div().id(topic).child(content).into_any_element()
-            }
-            Item::Earlier => {
-                cx.emit(Wish::Earlier);
-                div().flex().justify_center().py(px(8.)).child(progress_ring("earlier", px(18.), cx)).into_any_element()
+            Item::Row(row) => {
+                self.transcript.update(cx, |transcript, cx| transcript.row(row, shape, window, cx)).into_any_element()
             }
             Item::Day(day) => between(day_name(day, ZonedDateTime::now().date()).into(), cx),
-            Item::Topic(topic, title) => self.topic(place, topic, title, cx),
             Item::Note(id) => self.note(id, shape, cx),
-            Item::Pending(number) => self.waiting(number, shape, is_last, cx),
         };
         div()
             .w_full()
@@ -414,39 +195,7 @@ impl Timeline {
             .px(px(24.))
             .pt(px(gap))
             .when(is_last, |this| this.pb(px(18.)))
-            .child(div().w_full().max_w(px(WIDTH)).child(content))
-            .into_any_element()
-    }
-
-    /// Says quietly what the words under it are about, and leads there.
-    fn topic(&self, place: usize, topic: Uuid, title: SharedString, cx: &Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        div()
-            .w_full()
-            .flex()
-            .justify_center()
-            .child(
-                div()
-                    .id(("about", place))
-                    .role(Role::Link)
-                    .aria_label(format!("Show only {title}"))
-                    .tooltip(|window, cx| Tooltip::new("Show only this topic").build(window, cx))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .max_w(px(420.))
-                    .px(px(8.))
-                    .py(px(2.))
-                    .rounded_full()
-                    .cursor_pointer()
-                    .text_caption(&style)
-                    .text_color(c.text_tertiary)
-                    .hover(|this| this.bg(c.subtle_hover).text_color(c.text_secondary))
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(Wish::Topic(topic))))
-                    .child(div().min_w_0().truncate().child(title))
-                    .child(Icon::ChevronRight.size(px(11.))),
-            )
+            .child(div().w_full().max_w(px(WIDEST)).child(content))
             .into_any_element()
     }
 
@@ -454,10 +203,6 @@ impl Timeline {
     fn note(&mut self, id: Uuid, shape: Shape, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = style.colors.clone();
-        let is_topic = |about: &Uuid| self.is_topic(*about, cx);
-        let of = self.notes.iter().find(|note| note.news.id == id).and_then(|note| note.news.conversation);
-        // The way there is only of use when it is somewhere else.
-        let work = of.filter(|about| !is_topic(about));
         let Some(note) = self.notes.iter_mut().find(|note| note.news.id == id) else { return div().into_any_element() };
         let news = &note.news;
         let text =
@@ -496,55 +241,7 @@ impl Timeline {
                             .child(words),
                     ),
             )
-            .child(under(
-                div().flex().gap(px(8.)).child(time).children(work.map(|topic| {
-                    let show = cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| cx.emit(Wish::Topic(topic)));
-                    Link::new(("how", id.as_u64_pair().1), "Show steps", show)
-                })),
-                cx,
-            ))
-            .into_any_element()
-    }
-
-    /// Words on their way, and a sign that the AI has begun.
-    fn waiting(&mut self, number: u64, shape: Shape, is_last: bool, cx: &mut Context<Self>) -> AnyElement {
-        let Some(one) = self.pending.iter().find(|one| one.number == number) else { return div().into_any_element() };
-        let style = cx.style();
-        let c = &style.colors;
-        let trouble = one.trouble.clone().map(|words| {
-            let deal = |again: bool| {
-                cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
-                    let Some(at) = this.pending.iter().position(|one| one.number == number) else { return };
-                    let one = this.pending.remove(at);
-                    this.arrange(cx);
-                    cx.notify();
-                    if again {
-                        cx.emit(Wish::Again(one.content));
-                    }
-                })
-            };
-            let line = div()
-                .flex()
-                .gap(px(8.))
-                .text_color(c.critical)
-                .child(words)
-                .child(Link::new(("again", number), "Try again", deal(true)))
-                .child(Link::new(("give-up", number), "Delete", deal(false)));
-            under(line, cx)
-        });
-        let is_failed = trouble.is_some();
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_end()
-            .child(said_bubble(number, &one.said, shape, !is_failed, &mut self.writings, cx))
-            // As it stays once the topic has it, so that nothing moves then.
-            .children((shape.ends && !is_failed).then(|| under(transcript::clock(one.at), cx)))
-            .children(trouble)
-            .when(is_last && !is_failed, |this| {
-                this.child(div().w_full().mt(px(8.)).child(transcript::status("Thinking", cx)))
-            })
+            .child(under(time, cx))
             .into_any_element()
     }
 }
@@ -552,22 +249,16 @@ impl Timeline {
 impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let transcripts: Vec<_> = self.transcripts.iter().map(|(transcript, _)| transcript.clone()).collect();
-        let waits = transcripts.iter().find(|transcript| transcript.read(cx).talk().ready().is_none());
-        if self.items.is_empty()
-            && let Some(first) = waits
-        {
-            let waiting = first.read(cx).talk().show(cx, |_| div().into_any_element());
+        if self.items.is_empty() && self.transcript.read(cx).talk().ready().is_none() {
+            let waiting = self.transcript.read(cx).talk().show(cx, |_| div().into_any_element());
             return div().size_full().flex().flex_col().items_center().pt(px(40.)).px(px(28.)).child(waiting);
         }
         // This cannot be done while the list draws its rows.
-        for transcript in &transcripts {
-            if let Some(row) = transcript.update(cx, |transcript, _| transcript.folding()) {
-                self.measure_rows(transcript, row..row + 1, cx);
-                window.request_animation_frame();
-            }
+        if let Some(row) = self.transcript.update(cx, |transcript, _| transcript.folding()) {
+            self.measure_rows(row..row + 1, cx);
+            window.request_animation_frame();
         }
-        let trouble = transcripts.iter().find_map(|transcript| transcript.read(cx).trouble());
+        let trouble = self.transcript.read(cx).trouble();
         let this = cx.entity();
         let opacity = transition("opened", 1.0_f32, smooth(), window, cx);
         div()
@@ -590,7 +281,7 @@ impl Render for Timeline {
                 div().w_full().flex().justify_center().px(px(24.)).pb(px(12.)).child(
                     div()
                         .w_full()
-                        .max_w(px(WIDTH))
+                        .max_w(px(WIDEST))
                         .text_color(style.colors.critical)
                         .child(Notice::new(Tone::Critical, "Something went wrong").text(words)),
                 )

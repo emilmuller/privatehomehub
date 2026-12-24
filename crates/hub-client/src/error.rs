@@ -19,6 +19,12 @@ pub enum Error {
     /// No code gets in here, or not any more after too many wrong ones. The password does.
     #[error("only the password gets in")]
     NoCode,
+    /// The hub does not know this passkey, or it does not open what is encrypted for this person.
+    #[error("the hub does not know this passkey")]
+    NoPasskey,
+    /// Whatever keeps the passkeys did not answer.
+    #[error("{0}")]
+    Passkey(#[from] hub_passkey::Error),
     #[error("{0}")]
     Refused(Problem),
     /// A file on this device could not be read or written.
@@ -48,6 +54,7 @@ impl From<Problem> for Error {
         match problem.code {
             ProblemCode::WrongPassword => Self::WrongPassword,
             ProblemCode::NoCode => Self::NoCode,
+            ProblemCode::NoPasskey => Self::NoPasskey,
             _ => Self::Refused(problem),
         }
     }

@@ -94,7 +94,7 @@ impl Logins {
     }
 }
 
-struct CheckedDevice {
+pub(crate) struct CheckedDevice {
     name: String,
     platform: String,
     key: DevicePublicKey,
@@ -102,19 +102,19 @@ struct CheckedDevice {
 }
 
 impl CheckedDevice {
-    fn new(device: NewDevice) -> Result<Self, ApiError> {
+    pub(crate) fn new(device: NewDevice) -> Result<Self, ApiError> {
         let key = DevicePublicKey::from_bytes(&device.public_key.0)
             .map_err(|_| ApiError::bad_request("The device key is not valid"))?;
         let away = device.away.as_ref().map(endpoint).transpose()?;
         Ok(Self { name: clean_name(&device.name)?, platform: clean_name(&device.platform)?, key, away })
     }
 
-    fn as_new(&self) -> hub_vault::NewDevice<'_> {
+    pub(crate) fn as_new(&self) -> hub_vault::NewDevice<'_> {
         hub_vault::NewDevice { name: &self.name, platform: &self.platform, key: &self.key, away: self.away }
     }
 }
 
-fn slow_down() -> ApiError {
+pub(crate) fn slow_down() -> ApiError {
     ApiError::new(ProblemCode::SlowDown, "Too many attempts. Please wait a moment and try again")
 }
 
@@ -269,7 +269,7 @@ async fn login_finish(State(app): State<App>, Json(body): Json<LoginFinish>) -> 
     signed_in(&app, token).await
 }
 
-async fn signed_in(app: &App, token: String) -> Result<Json<SignedInReply>, ApiError> {
+pub(crate) async fn signed_in(app: &App, token: String) -> Result<Json<SignedInReply>, ApiError> {
     let device = app
         .vault
         .device_for_token(&token)
@@ -288,7 +288,7 @@ async fn me(State(app): State<App>, device: SignedIn) -> Result<Json<Me>, ApiErr
     app.me(&device).await.map(Json)
 }
 
-/// Somebody else uses this device now, until the code comes.
+/// Somebody else uses this device now, until the code or a passkey comes.
 async fn lock(State(app): State<App>, device: SignedIn) -> Result<StatusCode, ApiError> {
     app.vault.lock(&device).await?;
     Ok(StatusCode::NO_CONTENT)

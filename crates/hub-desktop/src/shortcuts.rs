@@ -1,12 +1,12 @@
 //! All shortcuts, on one page to look them up.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Window, div, px};
+use gpui_kit::{App, Context, SharedString, Window, div, px};
 use hub_ui::{ActiveStyle, StyledText, dialog_content, open_dialog};
 
-use crate::{commands::keys, desk, sections::places};
+use crate::{commands::keys, desk, dock::pinned};
 
-type Lines = Vec<(&'static str, String)>;
+type Lines = Vec<(SharedString, String)>;
 
 struct Shortcuts {
     groups: Vec<(&'static str, Lines)>,
@@ -15,11 +15,11 @@ struct Shortcuts {
 pub fn show(window: &mut Window, cx: &mut App) {
     let mut groups = Vec::new();
     if let Some(create) = desk::section_in(window, cx).and_then(|section| section.create) {
-        groups.push(("This page", vec![(create.name, "Ctrl+N".to_owned())]));
+        groups.push(("This page", vec![(create.name.into(), "Ctrl+N".to_owned())]));
     }
-    let line = |what, keys: &str| (what, keys.to_owned());
+    let line = |what: &'static str, keys: &str| (what.into(), keys.to_owned());
     let mut open = vec![line("Home", "Ctrl+1")];
-    open.extend(places(cx).iter().zip(2..=9).map(|(section, number)| (section.name, format!("Ctrl+{number}"))));
+    open.extend(pinned(cx).into_iter().zip(2..=9).map(|(entry, number)| (entry.name, format!("Ctrl+{number}"))));
     groups.push(("Go to", open));
     let mut windows = vec![
         line("New tab", "Ctrl+T"),
@@ -64,7 +64,7 @@ impl Render for Shortcuts {
                         .items_center()
                         .h(px(28.))
                         .gap(px(10.))
-                        .child(div().flex_1().min_w_0().truncate().text_color(c.text_secondary).child(*what))
+                        .child(div().flex_1().min_w_0().truncate().text_color(c.text_secondary).child(what.clone()))
                         .child(div().flex().flex_none().gap(px(3.)).children(caps.into_iter().map(|key| {
                             div()
                                 .flex()

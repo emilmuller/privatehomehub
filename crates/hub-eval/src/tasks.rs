@@ -38,9 +38,6 @@ pub enum Set {
     /// The AI among people who talk to each other.
     Chats,
     HeldOutChats,
-    /// Whether the hub finds out what something is about.
-    Topics,
-    HeldOutTopics,
     /// Questions whose answer is written in a file, or nowhere.
     Papers,
     HeldOutPapers,
@@ -70,8 +67,6 @@ pub enum Set {
 pub enum Place {
     Assistant,
     Chat,
-    /// The one long chat with the AI, without saying what it is about.
-    Topics,
     /// The assistant, with papers to look into.
     Papers,
     /// The assistant, doing what people do in the app.
@@ -95,8 +90,6 @@ impl Set {
             Self::HeldOut => place == Place::Assistant && task.held_out,
             Self::Chats => place == Place::Chat && !task.held_out,
             Self::HeldOutChats => place == Place::Chat && task.held_out,
-            Self::Topics => place == Place::Topics && !task.held_out,
-            Self::HeldOutTopics => place == Place::Topics && task.held_out,
             Self::Papers => place == Place::Papers && !task.held_out,
             Self::HeldOutPapers => place == Place::Papers && task.held_out,
             Self::Acts => place == Place::Acts && !task.held_out,

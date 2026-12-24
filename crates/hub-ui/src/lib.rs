@@ -1,12 +1,14 @@
 //! The look and feel of the desktop apps.
 //!
-//! The app is at home on the system it runs on: its accent colour, its font, its greys, its corners and the material
-//! behind its windows all come from there. What is its own is the picture on Home, the icons and the light of the AI.
+//! The app is at home on the system it runs on: its font, its corners and its window buttons come from there. Its colours
+//! come from the theme that somebody chose, see [`wear`]. A plain one takes them from the system as well, together with the
+//! material behind its windows.
 //!
 //! - What each colour means is written down in [`Colors`]. Pages never make up their own.
 //! - Colours, sizes and fonts come from `cx.style()`. Text gets them with [`StyledText`].
 //! - Things that belong together go in a [`Card`], or on [`glass`] in front of a picture. A [`Tile`] leads somewhere.
 //! - The light of a day, from night to night, is in [`daylight`].
+//! - What the graphics card draws and what moves by itself is a [`live::Live`].
 //! - What appears uses [`motion::Rise`]. Controls bring their own movement.
 //!
 //! To see the app in another light, start it with `HUB_THEME` set to `light` or `dark`. `HUB_STYLE` set to `windows`,
@@ -33,6 +35,7 @@ mod icon;
 mod icon_choice;
 mod lasso;
 mod light;
+pub mod live;
 pub mod motion;
 mod name;
 mod on_photo;
@@ -43,6 +46,7 @@ mod parts;
 mod passing;
 mod people;
 mod region;
+mod scene;
 mod search;
 mod sign;
 mod slider;
@@ -50,6 +54,7 @@ mod smooth;
 mod style;
 mod system;
 mod taskbar;
+mod theme_preview;
 mod tick;
 mod window;
 mod window_icon;
@@ -58,7 +63,7 @@ pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use choose::{
     Choice, DateField, Picked, Pictured, RightClickMenu, Segmented, date_state, flyout, menu, menu_at, menu_layer,
-    open_menu, options, switch,
+    on_off, open_menu, options, switch,
 };
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
@@ -84,29 +89,31 @@ pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, 
 pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
-pub use outside::{Backdrop, Place, Scene, Sky, Weather, expect_earth};
+pub use outside::{Backdrop, Place, Scene, Sky, Weather};
 pub use page::{PAGE_WIDTH, page, row};
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, glance, glance_with, plate,
-    progress_ring, progress_ring_on, two_lines,
+    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, glance, glance_with, head, plate,
+    progress_ring, progress_ring_on, two_lines, words_below,
 };
 pub use passing::passing;
 pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
 pub use region::{Region, region};
+pub use scene::expect_scene;
 pub use search::search_key;
 pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
 pub use style::{
     ActiveStyle, Appearance, Metrics, Outlook, Platform, Style, StyledText, font_for_pictures, has_scene, home_place,
-    outlook, set_night, set_place, set_weather,
+    outlook, set_night, set_place, set_weather, wear, worn,
 };
 pub use system::has_material;
 pub use taskbar::{
     Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,
     set_taskbar_marks, set_taskbar_tasks,
 };
+pub use theme_preview::ThemePreview;
 pub use tick::Tick;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, remove_system_shadow,

@@ -1,6 +1,7 @@
-use hub_protocol::ai::{AiEvent, Computer, ConversationKind};
+use hub_protocol::ai::{AiEvent, ConversationKind};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use uuid::Uuid;
 
 use super::{CALL, Failure, Job, Output, Work, is_helper};
 use crate::books::{Books, NewLetter, Talk};
@@ -69,7 +70,7 @@ impl Job for Delegate {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        start(work, &input.title, input.task, work.talk.shown.computer.as_ref()).await
+        start(work, &input.title, input.task, work.talk.shown.project).await
     }
 }
 
@@ -102,11 +103,12 @@ impl Job for AskHome {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        // Not in the project either, because that is where the folder comes from.
         start(work, &input.title, input.task, None).await
     }
 }
 
-async fn start(work: &Work, title: &str, task: String, computer: Option<&Computer>) -> Result<Output, Failure> {
+async fn start(work: &Work, title: &str, task: String, project: Option<Uuid>) -> Result<Output, Failure> {
     let (account, talk) = (&work.account, &work.talk.shown);
     let busy: i64 = sqlx::query_scalar(
         "select count(*) from conversations where kind = 'helper' and state in ('working', 'waiting')",
@@ -118,7 +120,7 @@ async fn start(work: &Work, title: &str, task: String, computer: Option<&Compute
     }
     let (parent, model) = (Some(&work.talk), talk.model.as_deref());
     let mut helper =
-        account.books.new_talk(ConversationKind::Helper, parent, title, model, computer, work.is_private()).await?;
+        account.books.new_talk(ConversationKind::Helper, parent, title, model, project, work.is_private()).await?;
     if let Ok(call) = CALL.try_with(String::clone) {
         account.books.set_call(helper.shown.id, &call).await?;
         helper.shown.call = Some(call);

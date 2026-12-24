@@ -1,16 +1,20 @@
 //! The screens for talking to the hub's AI.
 //!
 //! - [`talk`] turns what the hub sends into what people see. It draws nothing, so it can be tested without a window.
-//! - `transcript` draws one topic, `timeline` puts all of them into one chat, and `composer` is where people write.
-//! - `page` is that chat with everything around it, and `topics` what stands beside it.
+//! - `assistant` is everything the app knows about the chats and projects, for all windows that show something of them.
+//! - `transcript` draws one chat, `timeline` puts the days and what was said without being asked into it, and `composer` is
+//!   where people write.
+//! - `page` is what a window shows: a chat, the page of a project (`project`, with `details` beside it), or the one where
+//!   something new begins (`start`). `list` stands beside it.
 //! - `jobs` is what the AI does by itself, `news` what it says without being asked, and `mind` what it knows and may do.
 //! - `glance` is what Home says about it.
-//! - `workshop` is where it makes things together with people, and `background` the commands that go on meanwhile.
+//! - `folder` is the work in a folder on this computer, and `background` the commands that go on meanwhile.
 //! - `hands` is how the AI works in folders on this computer, `changes` shows what it did there, and `terminal` the
 //!   commands.
 //! - `setup` is where the owner chooses the models of the home, and who steps in when one does not answer.
 //! - [`bubble`] and [`days`] are what all chats look like, also those between people.
 
+mod assistant;
 mod attached;
 mod autonomy;
 mod background;
@@ -19,12 +23,15 @@ mod changes;
 mod code;
 mod composer;
 pub mod days;
+mod details;
 mod exactly;
+mod folder;
 mod glance;
 mod hands;
 mod ideas;
 mod jobs;
 mod json;
+mod list;
 mod mind;
 mod model;
 pub mod motion;
@@ -34,49 +41,49 @@ pub mod offers;
 mod page;
 mod places;
 mod preview;
+mod project;
 mod setup;
+mod start;
 pub mod talk;
 mod terminal;
 mod timeline;
-mod topics;
 mod transcript;
-mod workshop;
 
 use gpui_kit::App;
-use hub_app::{Section, go_to_and};
+use hub_app::Section;
 use hub_ui::Icon;
 
+pub use assistant::Assistant;
 pub use glance::AtHand;
 pub use hub_elements_ui::{links, look, written};
 pub use mind::MIND;
 pub use model::ModelInUse;
 pub use naming::Naming;
-pub use page::{Assistant, Back, ComeForward};
+pub use page::{Page, begin, show};
 pub use setup::MODELS;
 pub use transcript::{InChat, Moved, Shape, Transcript};
 
-/// One of the chats in Messages, so it has no window of its own. Only its topics can have one.
+/// Chats with the assistant, and the projects they belong to.
 pub const ASSISTANT: Section =
-    Section::new("assistant", "Assistant", Icon::Sparkle, |window, cx| Assistant::of(window, cx).into())
-        .within("messages", |window, cx| Assistant::of(window, cx).update(cx, Assistant::show_all))
+    Section::new("assistant", "Assistant", Icon::Sparkle, |window, cx| Page::of(window, cx).into())
+        .about("Ask questions and get things done")
+        .size(1240., 820.)
+        .comes_back()
+        .creates("New chat", |window, cx| {
+            Page::of(window, cx).update(cx, |page, cx| {
+                page.start(None, cx);
+                page.write(window, cx);
+            });
+        })
         .starts(|cx| {
             hands::start(cx);
             // It hears of news for as long as somebody is signed in, whatever windows are open.
             Assistant::listening(cx);
         })
         .things(page::thing)
-        .finds(topics::find_everywhere);
-
-/// Where people make things with the AI, in folders on their computers.
-pub const WORKSHOP: Section =
-    Section::new("workshop", "Workshop", Icon::Named("tools"), |window, cx| workshop::Workshop::of(window, cx).into())
-        .size(1240., 820.);
+        .finds(list::find_everywhere);
 
 /// Asks the AI from anywhere in the app, and shows the answer.
 pub fn ask(words: String, cx: &mut App) {
-    go_to_and(
-        ASSISTANT.id,
-        move |window, cx| Assistant::of(window, cx).update(cx, |assistant, cx| assistant.ask(words, cx)),
-        cx,
-    );
+    page::in_the_window(move |page, window, cx| page.ask(words, window, cx), cx);
 }

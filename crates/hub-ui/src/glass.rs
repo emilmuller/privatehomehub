@@ -136,14 +136,20 @@ pub fn pane(radius: Pixels) -> impl IntoElement {
     .inset_0()
 }
 
-/// The one thing in front of a picture that everything is about: thicker than [`glass`], with an edge that catches the
-/// light and a shadow that lifts it off. Put it in like [`glass`].
+/// The one thing in front of a scene that everything is about: thicker than [`glass`], with an edge that catches the
+/// light and a shadow that lifts it off. In a theme without a scene it is paper. Put it in like [`glass`].
 pub fn sheet(radius: Pixels) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, (), window, cx| {
-            let style = cx.style().by_night(cx);
             let radii = Corners::all(radius);
+            if !has_scene(cx) {
+                let c = &cx.style().colors;
+                let shadow = BoxShadow::new(px(0.), px(8.), c.shadow.opacity(0.4)).blur_radius(px(16.));
+                window.paint_drop_shadows(bounds, radii, &[shadow.spread_radius(px(-4.))]);
+                return window.paint_quad(quad(bounds, radii, c.flyout, px(1.), c.card_border, BorderStyle::Solid));
+            }
+            let style = cx.style().by_night(cx);
             let shadows = [
                 // One from far above, and one where it nearly touches.
                 BoxShadow::new(px(0.), px(28.), black().opacity(0.55)).blur_radius(px(36.)).spread_radius(px(-4.)),
@@ -151,7 +157,8 @@ pub fn sheet(radius: Pixels) -> impl IntoElement {
             ];
             window.paint_drop_shadows(bounds, radii, &shadows);
             behind(bounds, radii, &style, window, cx);
-            let tint = clear(0x1b2230, 0.66);
+            // As dark as the frame of a window, with a little light in it.
+            let tint = blend(style.colors.window, white(), 0.06).opacity(0.74);
             window.paint_quad(quad(bounds, radii, tint, px(1.), white().opacity(0.13), BorderStyle::Solid));
             // The light comes from above, and the higher the more of it.
             let light = linear_gradient(

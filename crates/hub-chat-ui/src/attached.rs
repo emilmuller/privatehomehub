@@ -58,6 +58,18 @@ impl Attached {
         }
     }
 
+    /// What was in a message that did not get to the hub.
+    pub fn again(content: Content) -> Option<Self> {
+        match content {
+            Content::Text { .. } => None,
+            Content::Image { media_type, data } => {
+                let format = ImageFormat::from_mime_type(&media_type)?;
+                Some(Self::Picture(Arc::new(Image::from_bytes(format, STANDARD.decode(data).ok()?))))
+            }
+            Content::File { id, name } => Some(Self::File(AttachedFile::known(id, name))),
+        }
+    }
+
     /// Nothing for a file that the hub does not have yet.
     pub fn content(&self) -> Option<Content> {
         match self {

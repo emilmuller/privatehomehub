@@ -8,7 +8,7 @@ use crate::{
     settings::{self, Settings},
 };
 
-/// In the order in which Home lists them. A new feature adds its section here.
+/// A new feature adds its section here.
 static PLACES: &[Section] = &[
     hub_messages_ui::MESSAGES,
     hub_posts_ui::POSTS,
@@ -21,7 +21,6 @@ static PLACES: &[Section] = &[
     hub_house_ui::HOUSE,
     hub_files_ui::PHOTOS,
     hub_files_ui::FILES,
-    hub_chat_ui::WORKSHOP,
     hub_homes_ui::OTHER_HOMES,
     pages::PEOPLE,
 ];
@@ -29,7 +28,7 @@ static PLACES: &[Section] = &[
 /// Those in the window with the settings, by whom they are for. Somebody who looks for something reads a few headings
 /// first, and not a dozen names.
 pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
-    ("You", &[pages::APPEARANCE, pages::DEVICES, hub_apps_ui::CONNECTED_APPS, hub_import_ui::BRING]),
+    ("You", &[pages::APPEARANCE, pages::DEVICES, pages::PASSKEYS, hub_apps_ui::CONNECTED_APPS, hub_import_ui::BRING]),
     ("This computer", &[pages::NOTIFICATIONS, hub_calls_ui::CALL_SETTINGS, pages::START_AND_LOCK, pages::FILES_HERE]),
     ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS]),
     (
@@ -50,6 +49,11 @@ pub const SETTINGS: &str = "settings";
 pub fn places(cx: &App) -> Vec<&'static Section> {
     let has_window = |section: &&Section| !section.unlisted && section.within.is_none() && section.is_for_me(cx);
     PLACES.iter().filter(has_window).collect()
+}
+
+/// Everything that somebody can open, also what is a part of something else, for whoever is signed in.
+pub fn listed(cx: &App) -> impl Iterator<Item = &'static Section> {
+    PLACES.iter().filter(|section| !section.unlisted && section.is_for_me(cx))
 }
 
 pub fn section(id: &str) -> Option<&'static Section> {

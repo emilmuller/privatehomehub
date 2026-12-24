@@ -45,7 +45,8 @@ impl Suggestions {
 
         if let Some(edit) = edit {
             let fields = edit.draw(&self.calendars, cx).into_any_element();
-            let cancel = Button::new(button("cancel"), "Cancel").on_click(cx.listener(|this, _, _, cx| this.stop_edit(cx)));
+            let cancel =
+                Button::new(button("cancel"), "Cancel").on_click(cx.listener(|this, _, _, cx| this.stop_edit(cx)));
             let buttons = div().flex().justify_end().gap(px(8.)).pt(px(4.)).child(cancel).child(add);
             let leave = cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
