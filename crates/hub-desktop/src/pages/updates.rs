@@ -168,6 +168,15 @@ impl Updates {
                 format!("Version {version}. It gets new versions from your hub, by itself."),
                 None,
             ),
+            NewVersion::Refused { version: other } => (
+                quiet(Icon::Laptop),
+                "The app on this computer".into(),
+                format!(
+                    "Version {version}. Version {other} did not start here, so this one came back. The next one comes \
+                     by itself."
+                ),
+                None,
+            ),
             NewVersion::Coming { version, done } => (
                 share_ring(*done, px(24.), style.colors.accent_text).into_any_element(),
                 "The app on this computer".into(),
@@ -177,7 +186,7 @@ impl Updates {
             NewVersion::Here { version, .. } => (
                 Icon::Sparkle.size(px(24.)).text_color(style.colors.accent_text).into_any_element(),
                 format!("Version {version} of the app is ready"),
-                "Everything opens again just the way it is now. It also comes the next time you open the app.".into(),
+                "Everything opens again just the way it is now. Or it comes the next time you open the app.".into(),
                 Some(
                     Button::new("use-it", "Open it now")
                         .primary()

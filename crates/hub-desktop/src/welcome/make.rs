@@ -1,7 +1,11 @@
 //! Setting up the hub of a home: on this computer, or on a small one that is always on. Nobody has to open a terminal for
 //! it.
 
-use std::{path::PathBuf, sync::OnceLock, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Task, Window, div, px};
@@ -291,13 +295,17 @@ impl Welcome {
             this.starts_by_itself = *on;
             cx.notify();
         });
-        let text = "The others at home reach it whenever this computer is on. Nobody else does.";
+        let text = if self.starts_by_itself {
+            "The others at home reach it whenever this computer is on."
+        } else {
+            "The others at home reach it until this computer is turned off. After that, the app asks you to start it."
+        };
         column()
             .child(heading("Your home on this computer", text, cx))
             .child(self.notice(cx))
             .child(switch(
                 "by-itself",
-                "Start the hub whenever this computer starts",
+                "Start it together with this computer",
                 self.starts_by_itself,
                 cx,
                 move |on, window, cx| toggle(&on, window, cx),
@@ -396,20 +404,34 @@ impl Welcome {
     /// The hub on this very computer is installed, but nobody started it.
     pub(super) fn sleeper(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let notice = self.hub_sleeps.then(|| {
-            Notice::new(Tone::Info, "The hub on this computer is not running").child(div().pt(px(8.)).flex().child(
-                Button::new("wake", "Start it").icon(Icon::Power).busy(self.wakes).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.wakes = true;
-                        if let Err(error) = hub_setup::wake() {
-                            tracing::warn!(%error, "the hub on this computer could not be started");
-                            this.stumble("The hub could not be started.", Some(sentence(&error.to_string())), cx);
-                        }
-                        cx.notify();
-                    },
-                )),
-            ))
+            Notice::new(Tone::Info, "The hub on this computer is not running")
+                .child(div().pt(px(8.)).flex().child(self.wake_button(cx)))
         });
         smooth("sleeper").in_gap(GAP).children(notice)
+    }
+
+    /// The same for somebody who knows a hub.
+    pub(super) fn asleep(&self, cx: &mut Context<Self>) -> Div {
+        // That it does not answer is no news here, unlike why it could not be started.
+        let is_news = self.trouble.as_ref().is_some_and(|trouble| trouble.reason.is_some());
+        column()
+            .child(heading("Your hub is asleep", "It is on this computer, and only has to be started.", cx))
+            .children(is_news.then(|| self.notice(cx)))
+            .child(self.failure(cx))
+            .child(div().pt(px(4.)).child(self.wake_button(cx).primary().large().wide()))
+    }
+
+    fn wake_button(&self, cx: &Context<Self>) -> Button {
+        let wake = cx.listener(|this, _, _, cx| {
+            this.wakes = Some(Instant::now());
+            if let Err(error) = hub_setup::wake() {
+                tracing::warn!(%error, "the hub on this computer could not be started");
+                this.wakes = None;
+                this.stumble("The hub could not be started.", Some(sentence(&error.to_string())), cx);
+            }
+            cx.notify();
+        });
+        Button::new("wake", "Start it").icon(Icon::Power).busy(self.wakes.is_some()).on_click(wake)
     }
 }
 

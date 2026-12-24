@@ -3,7 +3,7 @@ mod make;
 mod start;
 mod view;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::OtpState;
 use gpui_kit::prelude::*;
@@ -64,8 +64,8 @@ pub struct Welcome {
     failure_here: Option<SharedString>,
     /// There is one on this computer, and it is not running.
     hub_sleeps: bool,
-    /// Somebody just asked for it.
-    wakes: bool,
+    /// Since when somebody wants it to start.
+    wakes: Option<Instant>,
     looks_here: Option<Task<()>>,
     looks_for_computer: Option<Task<()>>,
     /// Somebody wants to use a link although there are hubs to pick from.
@@ -92,6 +92,9 @@ pub enum Arrival {
     /// Somebody this computer has not met yet takes over, at the same hub.
     Somebody(Hub),
 }
+
+/// How long the hub on this computer may take until it answers, before the app stops being sure that it will.
+const WAKES_WITHIN: Duration = Duration::from_secs(30);
 
 enum Step {
     Looking,
@@ -187,7 +190,7 @@ impl Welcome {
             looks_around: None,
             failure_here: None,
             hub_sleeps: false,
-            wakes: false,
+            wakes: None,
             looks_here: None,
             looks_for_computer: None,
             has_link: false,
@@ -346,6 +349,7 @@ impl Welcome {
         self.has_link = false;
         self.tidying = false;
         self.found_computer = false;
+        self.wakes = None;
         self.who = match &self.step {
             Step::SignIn { who, .. } => who.clone(),
             Step::Code { who, .. } => Some(who.clone()),
@@ -438,12 +442,13 @@ impl Welcome {
                 let shown = this.update_in(cx, |this, window, cx| {
                     if this.failure_here != failure {
                         this.failure_here = failure;
-                        this.wakes = false;
+                        this.wakes = None;
                         cx.notify();
                     }
-                    if this.hub_sleeps != sleeps {
+                    let gave_up = this.wakes.is_some_and(|since| since.elapsed() > WAKES_WITHIN);
+                    if this.hub_sleeps != sleeps || gave_up {
                         this.hub_sleeps = sleeps;
-                        this.wakes = false;
+                        this.wakes = this.wakes.filter(|_| !gave_up);
                         cx.notify();
                     }
                     let Some(new) = new else { return };

@@ -35,7 +35,7 @@ impl Welcome {
         if self.is_looking() {
             return view.child(looking(cx));
         }
-        let can_go_back = !self.before.is_empty();
+        let can_go_back = !self.before.is_empty() && !matches!(self.step, Step::Making(_));
         let back = (can_go_back && !self.busy).then(|| {
             div().absolute().top(px(14.)).left(px(14.)).child(
                 Button::icon_only("back", Icon::Back, "Back")
@@ -218,11 +218,16 @@ impl Welcome {
     }
 
     fn unreachable(&self, cx: &mut Context<Self>) -> Div {
+        let another = Button::new("another", "Use another hub")
+            .on_click(cx.listener(|this, _, window, cx| this.use_another_hub(window, cx)));
+        // It takes a moment until it answers, and nothing should change until then.
+        if self.hub_sleeps || self.wakes.is_some() {
+            return self.asleep(cx).child(another);
+        }
         let words = self.trouble.as_ref().map(|trouble| trouble.words.clone()).unwrap_or_default();
         column()
             .child(heading("Looking for your hub", words, cx))
             .child(self.failure(cx))
-            .child(self.sleeper(cx))
             .child(
                 div()
                     .flex()
@@ -237,12 +242,7 @@ impl Welcome {
                             .child("The app keeps trying and lets you in as soon as the hub answers."),
                     ),
             )
-            .child(
-                div().pt(px(4.)).child(
-                    Button::new("another", "Use another hub")
-                        .on_click(cx.listener(|this, _, window, cx| this.use_another_hub(window, cx))),
-                ),
-            )
+            .child(div().pt(px(4.)).child(another))
     }
 
     fn find(&self, cx: &mut Context<Self>) -> Div {
@@ -513,7 +513,7 @@ impl Welcome {
     }
 
     /// The hub on this computer could not start.
-    fn failure(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn failure(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let words = "The hub on this computer could not start";
         smooth("failure")
             .in_gap(GAP)
