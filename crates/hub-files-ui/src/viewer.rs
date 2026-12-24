@@ -16,15 +16,15 @@ use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change
 use hub_client::{
     Error, Session, Topic,
     protocol::{
-        Album, Destination, Face, File, FileDetails, HomeShows, Location, NewTag, Person, PreviewSize, Space,
-        Tag, WallPhoto,
+        Album, Destination, Face, File, FileDetails, HomeShows, Location, NewTag, Person, PreviewSize, Space, Tag,
+        WallPhoto,
     },
 };
-use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row,
-    menu_at, on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
-};
 use hub_talk_ui::Conversation;
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row, menu_at,
+    on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
+};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 

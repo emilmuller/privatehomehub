@@ -11,10 +11,13 @@ mod words;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, Animation, AnimationExt, App, Context, Entity, FocusHandle, Focusable, Pixels, Role,
-    SharedString, Subscription, Window, div, px,
+    Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, Role,
+    SharedString, Subscription, Window, canvas, div, point, px,
 };
-use hub_app::{Account, failure, online, words::ago};
+use hub_app::{
+    Account, failure, online,
+    words::{ago, capital},
+};
 use hub_client::{
     Topic,
     protocol::{Comment, Talk, Who},
@@ -22,15 +25,20 @@ use hub_client::{
 use hub_elements_ui::written::Writings;
 use hub_ui::{ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, flyout, smooth, well};
 use jiff::Timestamp;
-use std::time::Duration;
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
 pub use listen::Listener;
 use pending::Pending;
-pub use words::{homes_in_words, lovers};
+use words::{homes_in_words, lovers};
 
 /// Half as high as the field with one line, so that its ends are round.
 const RADIUS: Pixels = px(18.);
+/// What a text field leaves free beside and above its words by itself.
+const SPACE: (Pixels, Pixels) = (px(10.), px(8.));
 /// This many comments stand under a post, and the earlier ones behind a click.
 const SHOWN: usize = 3;
 
@@ -41,7 +49,10 @@ pub struct Conversation {
     pending: Pending,
     /// Next to a photo, where there is nothing else to see.
     is_beside: bool,
-    is_unfolded: bool,
+    /// No comment is ever behind a click.
+    is_whole: bool,
+    /// Those behind a click. They are chosen once, so what somebody reads never goes away because others say more.
+    earlier: HashSet<Uuid>,
     entry: Entity<TextareaState>,
     writings: Writings,
     /// Made when somebody wants one, because there is a conversation under every post.
@@ -49,12 +60,14 @@ pub struct Conversation {
     /// Counts how often somebody gave a heart here, which makes it beat.
     beats: usize,
     trouble: Option<SharedString>,
+    /// When somebody last had the end of it in front of them.
+    seen: Option<Instant>,
     _typing: Subscription,
 }
 
 impl Conversation {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        listen::opened(cx.weak_entity(), window.window_handle().window_id(), cx);
+        listen::opened(cx.weak_entity(), cx);
         let entry = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true));
         let typing = cx.subscribe_in(&entry, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter { shift: false, .. } => this.say(window, cx),
@@ -65,12 +78,14 @@ impl Conversation {
             talk: Talk::default(),
             pending: Pending::default(),
             is_beside: false,
-            is_unfolded: false,
+            is_whole: false,
+            earlier: HashSet::new(),
             entry,
             writings: Writings::small(),
             emoji: None,
             beats: 0,
             trouble: None,
+            seen: None,
             _typing: typing,
         }
     }
@@ -79,6 +94,12 @@ impl Conversation {
     /// them, because nothing else there does.
     pub fn beside(mut self) -> Self {
         self.is_beside = true;
+        self.whole()
+    }
+
+    /// Shows every comment from the start.
+    pub fn whole(mut self) -> Self {
+        self.is_whole = true;
         self
     }
 
@@ -87,7 +108,13 @@ impl Conversation {
         if self.about != Some(about) {
             self.about = Some(about);
             self.pending = Pending::default();
-            (self.is_unfolded, self.beats, self.trouble) = (false, 0, None);
+            (self.beats, self.trouble) = (0, None);
+            // One that is hidden behind words as long as itself may as well be there.
+            let hidden = match self.is_whole || talk.comments.len() <= SHOWN + 1 {
+                true => 0,
+                false => talk.comments.len() - SHOWN,
+            };
+            self.earlier = talk.comments[..hidden].iter().map(|comment| comment.id).collect();
         }
         self.pending.hear(talk, my_id(cx));
         if self.talk != *talk {
@@ -205,6 +232,23 @@ impl Conversation {
 
     // Drawing
 
+    /// Notices that somebody reads what was said last. Rows of a list are also drawn a little outside of the view.
+    fn eyes(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        // The last comment ends this far above the end, because the field is below it.
+        const FIELD: Pixels = px(56.);
+        let (this, about) = (cx.weak_entity(), self.about);
+        let looks = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+            let last = point(bounds.center().x, (bounds.bottom() - FIELD).max(bounds.top()));
+            window.is_window_active() && window.content_mask().bounds.contains(&last)
+        };
+        let note = move |_: Bounds<Pixels>, is_read: bool, _: &mut Window, cx: &mut App| {
+            let Some(about) = about.filter(|_| is_read) else { return };
+            let _ = this.update(cx, |this, _| this.seen = Some(Instant::now()));
+            listen::read(about.id(), cx);
+        };
+        canvas(looks, note).absolute().size_full()
+    }
+
     /// The heart with who gave one. All of it can be pressed.
     fn heart(&self, cx: &mut Context<Self>) -> AnyElement {
         const BEAT: Duration = Duration::from_millis(320);
@@ -213,7 +257,7 @@ impl Conversation {
         let hearts = self.hearts(cx);
         let is_loved = self.is_loved(cx);
         let icon = match hearts.is_empty() {
-            true => Icon::Heart.size(px(16.)).text_color(c.text_secondary).into_any_element(),
+            true => Icon::Heart.size(px(16.)).plain().text_color(c.text_secondary).into_any_element(),
             false => Icon::Loved.size(px(16.)).into_any_element(),
         };
         let icon = div().flex().flex_none().items_center().justify_center().size(px(20.)).child(icon);
@@ -284,7 +328,7 @@ impl Conversation {
                             .items_baseline()
                             .gap_x(px(8.))
                             .child(div().text_strong(&style).child(author.name.clone()))
-                            .child(div().text_caption(&style).child(when)),
+                            .child(div().text_caption(&style).child(capital(&when))),
                     )
                     .child(words),
             )
@@ -319,14 +363,13 @@ impl Conversation {
             .appearance(false)
             .bordered(false)
             .aria_label("Comment")
-            .px(px(0.))
-            .py(px(0.))
             .text_color(c.text)
             .text_size(style.metrics.body)
             .line_height(px(20.));
         // The one of the field has the colors of the app, also where it stands on a photo.
         let placeholder = is_empty.then(|| {
-            div().absolute().top_0().left_0().right_0().truncate().text_color(c.text_tertiary).child("Write a comment")
+            let place = div().absolute().top(SPACE.1).left(SPACE.0).right_0();
+            place.truncate().line_height(px(20.)).text_color(c.text_tertiary).child("Write a comment")
         });
         let picker = self.emoji.as_ref().map(|(picker, _)| picker.clone());
         let emoji = flyout(
@@ -347,19 +390,16 @@ impl Conversation {
             .child(well(RADIUS, f32::from(is_focused)))
             .flex()
             .items_end()
-            .pl(px(14.))
+            .pl(px(4.))
             .pr(px(3.))
-            .py(px(2.))
             .cursor_text()
             .text_body(&style)
             .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
-            .child(div().relative().flex_1().min_w_0().py(px(6.)).child(
-                div().relative().child(text).children(placeholder),
-            ))
-            .child(div().flex_none().text_color(c.text_secondary).child(emoji))
+            .child(div().relative().flex_1().min_w_0().child(text).children(placeholder))
+            .child(div().flex_none().pb(px(2.)).text_color(c.text_secondary).child(emoji))
             .child(
                 // It keeps its place while there is nothing to send, so that nothing moves when somebody types.
-                div().flex_none().when(!has_words, |this| this.opacity(0.35)).child(
+                div().flex_none().pb(px(2.)).when(!has_words, |this| this.opacity(0.35)).child(
                     Button::icon_only("say", Icon::Send, "Send")
                         .disabled(!has_words)
                         .on_click(cx.listener(|this, _, window, cx| this.say(window, cx))),
@@ -386,31 +426,30 @@ impl Focusable for Conversation {
 
 impl Render for Conversation {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(about) = self.about.filter(|_| window.is_window_active()) {
-            cx.defer(move |cx| listen::read(about.id(), cx));
-        }
         let style = cx.style();
         let c = &style.colors;
-        let comments: Vec<Comment> = self.pending.comments(&self.talk).cloned().collect();
-        // One that is hidden behind words as long as itself may as well be there.
-        let hidden = match self.is_beside || self.is_unfolded || comments.len() <= SHOWN + 1 {
-            true => 0,
-            false => comments.len() - SHOWN,
-        };
-        let earlier = (hidden > 0).then(|| {
+        let (earlier, comments): (Vec<Comment>, Vec<Comment>) =
+            self.pending.comments(&self.talk).cloned().partition(|comment| self.earlier.contains(&comment.id));
+        let earlier = (!earlier.is_empty()).then(|| {
+            let words = match earlier.len() {
+                1 => "Show one earlier comment".to_owned(),
+                count => format!("Show {count} earlier comments"),
+            };
             let unfold = cx.listener(|this, _: &gpui_kit::ClickEvent, _, cx| {
-                this.is_unfolded = true;
+                this.earlier.clear();
                 cx.notify();
             });
-            div().flex().py(px(6.)).child(Link::new("earlier", format!("Show {hidden} earlier comments"), unfold))
+            div().flex().py(px(6.)).child(Link::new("earlier", words, unfold))
         });
-        let rows: Vec<AnyElement> = comments[hidden..].iter().map(|comment| self.comment(comment, cx)).collect();
+        let rows: Vec<AnyElement> = comments.iter().map(|comment| self.comment(comment, cx)).collect();
         let homes = Some(&self.talk.homes).filter(|homes| self.is_beside && !homes.is_empty());
         let me = me(cx);
         div()
+            .relative()
             .flex()
             .flex_col()
             .w_full()
+            .child(self.eyes(cx))
             .child(self.heart(cx))
             .child(smooth("said").child(smooth("earlier").children(earlier)).children(rows))
             .child(
@@ -425,11 +464,15 @@ impl Render for Conversation {
                     .child(self.entry(window, cx)),
             )
             .child(smooth("homes").children(homes.map(|homes| {
-                let words = format!("{} what you say here.", homes_in_words(homes, "sees", "see"));
+                let words = format!("{} can read what you say here.", homes_in_words(homes));
                 div().pt(px(8.)).text_caption(&style).child(words)
             })))
-            .child(smooth("trouble").children(self.trouble.clone().map(|words| {
-                div().pt(px(8.)).text_caption(&style).text_color(c.critical).child(words)
-            })))
+            .child(
+                smooth("trouble").children(
+                    self.trouble
+                        .clone()
+                        .map(|words| div().pt(px(8.)).text_caption(&style).text_color(c.critical).child(words)),
+                ),
+            )
     }
 }

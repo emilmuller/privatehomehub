@@ -46,7 +46,10 @@ async fn posts_at_home() {
     let first = new(" We are at the beach! ", &[video.id, photo.id], &[]);
     let post = emil.write_post(&first).await.unwrap();
     assert!(hears(&mut news, "posts").await);
-    assert_eq!((post.text.as_str(), post.is_mine, post.is_new, post.edited), ("We are at the beach!", true, false, false));
+    assert_eq!(
+        (post.text.as_str(), post.is_mine, post.is_new, post.edited),
+        ("We are at the beach!", true, false, false)
+    );
     assert_eq!(emil.write_post(&first).await.unwrap().id, post.id);
     let seen = anna.posts(20).await.unwrap();
     assert_eq!((seen.posts.len(), seen.unseen), (1, 1));
@@ -80,7 +83,10 @@ async fn posts_at_home() {
     assert_eq!(heard[0].comment.text, "Lucky you");
     emil.add_comment(about, "Come over").await.unwrap();
     let heard = anna.said_since(Topics::Posts, Some(start)).await.unwrap().said;
-    assert_eq!(heard.iter().map(|said| (said.comment.text.as_str(), said.is_mine)).collect::<Vec<_>>(), [("Come over", false)]);
+    assert_eq!(
+        heard.iter().map(|said| (said.comment.text.as_str(), said.is_mine)).collect::<Vec<_>>(),
+        [("Come over", false)]
+    );
     let post = anna.one_post(post.id).await.unwrap();
     assert_eq!((said(&post), post.talk.hearts.len()), (vec!["Lucky you", "Come over"], 1));
     assert_eq!(refusal(anna.add_comment(about, " ").await.unwrap_err()), ProblemCode::BadRequest);
@@ -124,6 +130,13 @@ async fn posts_at_home() {
         (left == 1).then_some(())
     })
     .await;
+
+    // One that comes along from somewhere else stands where it belongs, and nobody has missed it.
+    anna.saw_posts().await.unwrap();
+    let old = NewPost { at: Some("2020-07-01T12:00:00Z".parse().unwrap()), ..new("Summer of 2020", &[], &[]) };
+    emil.write_post(&old).await.unwrap();
+    let all = anna.posts(20).await.unwrap();
+    assert_eq!((texts(&all.posts), all.unseen), (vec!["We were at the beach", "Summer of 2020"], 0));
     sqlx::Connection::ping(&mut home).await.unwrap();
     drop(home);
     hub.running.stop().await.unwrap();

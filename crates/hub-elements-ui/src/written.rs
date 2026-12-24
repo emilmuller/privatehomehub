@@ -81,10 +81,7 @@ impl Writings {
                         this.mx(px(-9.)).my(px(-3.)).px(px(12.)).py(px(8.)).rounded(px(9.)).bg(style.colors.flyout)
                     })
                     .child(words);
-                div()
-                    .when(*is_wide, |this| this.w(px(WIDE)).max_w_full())
-                    .child(sheet)
-                    .into_any_element()
+                div().when(*is_wide, |this| this.w(px(WIDE)).max_w_full()).child(sheet).into_any_element()
             }
             None => {
                 let shown = HighlightStyle {

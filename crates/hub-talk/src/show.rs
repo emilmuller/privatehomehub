@@ -9,7 +9,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::{
-    Books, Me, Result, Speaker, Subject, Thing,
+    Books, Inner, Me, Result, Speaker, Subject, Thing,
     between::{Act, Word},
 };
 
@@ -153,11 +153,16 @@ async fn here<S: Subject>(
             waits: false,
         });
     }
-    let names: HashMap<Uuid, String> = books.homes.connected().into_iter().map(|home| (home.id, home.name)).collect();
+    let names = names(books);
     for (item, homes) in subject.seen_by(&ids).await? {
         talks.entry(item).or_default().homes = homes.iter().filter_map(|home| names.get(home).cloned()).collect();
     }
     Ok(())
+}
+
+/// What the connected homes are called.
+fn names(books: &Inner) -> HashMap<Uuid, String> {
+    books.homes.connected().into_iter().map(|home| (home.id, home.name)).collect()
 }
 
 async fn there(
@@ -194,6 +199,11 @@ async fn there(
     .fetch_all(&books.pool);
     let (hearts, comments, sent) = tokio::try_join!(hearts, comments, sent)?;
 
+    // Whose it is sees it for sure. They do not say who else does.
+    let names = names(books);
+    for ((home, _), id) in away {
+        talks.entry(*id).or_default().homes = names.get(home).cloned().into_iter().collect();
+    }
     for (home, item, Json(speakers)) in hearts {
         let Some(id) = away.get(&(home, item)) else { continue };
         talks.entry(*id).or_default().hearts = speakers.into_iter().map(|speaker| faces.who(speaker)).collect();

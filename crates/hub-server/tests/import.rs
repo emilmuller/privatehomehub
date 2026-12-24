@@ -132,7 +132,10 @@ async fn google_photos() {
     let files = emil.photos(None, None).await.unwrap();
     let lake = emil.details(files[3].id).await.unwrap();
     assert_eq!(lake.file.place, Some((59.5, 10.25)));
-    assert_eq!((lake.talk.comments[0].text.as_str(), lake.talk.hearts.len(), lake.albums.len()), ("The first swim", 1, 1));
+    assert_eq!(
+        (lake.talk.comments[0].text.as_str(), lake.talk.hearts.len(), lake.albums.len()),
+        ("The first swim", 1, 1)
+    );
     let album = &emil.albums().await.unwrap()[0];
     assert_eq!((album.name.as_str(), album.count), ("Summer at the lake", 1));
     let parts = async |at: usize| {

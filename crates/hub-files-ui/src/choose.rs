@@ -10,9 +10,7 @@ use gpui_kit::{
 };
 use hub_app::{Account, Loaded, online, words};
 use hub_client::protocol::WallPhoto;
-use hub_ui::{
-    ActiveStyle, Asked, Button, Field, Icon, StyledText, close_dialog, dialog_buttons, open_dialog,
-};
+use hub_ui::{ActiveStyle, Asked, Button, Field, Icon, StyledText, close_dialog, dialog_buttons, open_dialog};
 
 use crate::{
     cover::{follow, photo},
@@ -20,7 +18,7 @@ use crate::{
     pictures::Pictures,
 };
 
-const WIDTH: Pixels = px(760.);
+const WIDTH: Pixels = px(762.);
 const HIGH: Pixels = px(430.);
 const TILE: Pixels = px(116.);
 const GAP: Pixels = px(4.);
@@ -197,7 +195,8 @@ impl Render for Choose {
             0 => "Done".to_owned(),
             count => format!("Take {}", words::many(count, "photo", "photos")),
         };
-        let done = Button::new("done", words).primary().on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
+        let done =
+            Button::new("done", words).primary().on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
         let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()
             .flex()

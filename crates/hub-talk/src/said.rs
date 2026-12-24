@@ -32,8 +32,7 @@ pub async fn said_since<S: Subject>(subject: &S, me: &Me, since: Timestamp) -> R
     let books = &subject.books().0;
     // The clock of the database, which also says when something arrived. Whatever is being written right now has an earlier
     // time than this and shows up only later, so the next question goes back a little, and apps know what they had.
-    let now: SqlTimestamp =
-        sqlx::query_scalar("select now() - interval '2 seconds'").fetch_one(&books.pool).await?;
+    let now: SqlTimestamp = sqlx::query_scalar("select now() - interval '2 seconds'").fetch_one(&books.pool).await?;
     let faces = Faces::of(subject.books()).await?;
     let mut said = Vec::new();
 
@@ -47,15 +46,14 @@ pub async fn said_since<S: Subject>(subject: &S, me: &Me, since: Timestamp) -> R
     .fetch_all(&books.pool)
     .await?;
     let items: Vec<Uuid> = here.iter().map(|comment| comment.item).collect::<HashSet<_>>().into_iter().collect();
-    let joined: HashSet<Uuid> = sqlx::query_scalar(
-        "select distinct item from comments where item = any($1) and home is null and person = $2",
-    )
-    .bind(&items)
-    .bind(me.person)
-    .fetch_all(&books.pool)
-    .await?
-    .into_iter()
-    .collect();
+    let joined: HashSet<Uuid> =
+        sqlx::query_scalar("select distinct item from comments where item = any($1) and home is null and person = $2")
+            .bind(&items)
+            .bind(me.person)
+            .fetch_all(&books.pool)
+            .await?
+            .into_iter()
+            .collect();
     let mut mine: HashMap<Uuid, bool> = HashMap::new();
     for item in items {
         match subject.thing(me, item).await {

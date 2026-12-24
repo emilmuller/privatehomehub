@@ -153,10 +153,7 @@ impl Posts {
     /// Their photos go too, because `hub-files` hears the same.
     async fn forget_homes(&self) -> Result<()> {
         let connected: Vec<Uuid> = self.0.homes.connected().iter().map(|home| home.id).collect();
-        sqlx::query("delete from posts_elsewhere where home <> all($1)")
-            .bind(connected)
-            .execute(&self.0.pool)
-            .await?;
+        sqlx::query("delete from posts_elsewhere where home <> all($1)").bind(connected).execute(&self.0.pool).await?;
         Ok(())
     }
 

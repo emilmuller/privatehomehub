@@ -88,7 +88,10 @@ async fn an_album_for_friends() {
     })
     .await;
     assert_eq!((texts(&talk), talk.hearts.len()), (vec!["Look at those waves".into(), "Nice".into()], 1));
-    assert_eq!((talk.comments[0].author.name.as_str(), talk.comments[0].author.home.as_deref()), ("Anna", Some("The Müllers")));
+    assert_eq!(
+        (talk.comments[0].author.name.as_str(), talk.comments[0].author.home.as_deref()),
+        ("Anna", Some("The Müllers"))
+    );
     assert_eq!(talk.comments.iter().map(|comment| comment.removable).collect::<Vec<_>>(), [false, true]);
     let talk = until("Kari's heart", || async {
         let talk = anna.details(photo.id).await.unwrap().talk;

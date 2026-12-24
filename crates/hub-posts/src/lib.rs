@@ -22,9 +22,7 @@ use hub_files::Files;
 use hub_home::Home;
 use hub_homes::{Homes, Share};
 use hub_live::{Live, To};
-use hub_protocol::{
-    ChangePost, LONGEST_POST, MOST_IN_A_POST, NewPost, POSTS, Post, Posts as Page, ProblemCode, Who,
-};
+use hub_protocol::{ChangePost, LONGEST_POST, MOST_IN_A_POST, NewPost, POSTS, Post, Posts as Page, ProblemCode, Who};
 use hub_talk::{Books, Faces, Me, Speaker, Thing, talks};
 use hub_web::ApiError;
 use jiff_sqlx::{Timestamp, ToSqlx};

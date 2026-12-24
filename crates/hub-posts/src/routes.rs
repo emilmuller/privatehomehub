@@ -78,9 +78,7 @@ where
     Posts: FromRef<S>,
     Homes: FromRef<S>,
 {
-    Router::new()
-        .route("/posts", get(outlines).post(lent))
-        .merge(hub_talk::between_homes::<Posts, S>(POSTS))
+    Router::new().route("/posts", get(outlines).post(lent)).merge(hub_talk::between_homes::<Posts, S>(POSTS))
 }
 
 async fn outlines(State(posts): State<Posts>, home: FromHome) -> Reply<Vec<Outline>> {

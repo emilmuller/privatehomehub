@@ -12,7 +12,7 @@ use hub_client::{
 use hub_talk_ui::Listener;
 use uuid::Uuid;
 
-use crate::{POSTS, alone::open};
+use crate::{POSTS, alone::open, feed::show_newest};
 
 /// Nobody reads a longer list of what was missed.
 const NEWEST: u32 = 10;
@@ -63,7 +63,7 @@ impl News {
                 about: About::Posts,
                 title: format!("New from {}", post.author.name).into(),
                 words: in_short(post).into(),
-                open: Rc::new(move |cx| open(id, cx)),
+                open: Rc::new(show_newest),
                 or: None,
             }
         });

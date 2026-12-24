@@ -95,7 +95,9 @@ impl Shot {
             let mut shots = Vec::new();
             for source in sources {
                 let sources = match source {
-                    Source::File(path) => pictures_in(&path).unwrap_or_default().into_iter().map(Source::File).collect(),
+                    Source::File(path) => {
+                        pictures_in(&path).unwrap_or_default().into_iter().map(Source::File).collect()
+                    }
                     source => vec![source],
                 };
                 shots.extend(sources.into_iter().filter_map(Here::look));
@@ -113,7 +115,9 @@ impl Here {
         let shape = picture.as_ref().map_or((0, 0), |picture| (picture.width(), picture.height()));
         let picture = picture.map(|picture| {
             let is_larger = shape.0.max(shape.1) > LARGE;
-            for_screen(if is_larger { picture.resize(LARGE, LARGE, FilterType::Triangle) } else { picture }.into_rgba8())
+            for_screen(
+                if is_larger { picture.resize(LARGE, LARGE, FilterType::Triangle) } else { picture }.into_rgba8(),
+            )
         });
         let seconds = seconds.flatten().map(|seconds| seconds as f32);
         Some(Shot::Here(Arc::new(Self { id: Uuid::now_v7(), source, size, picture, shape, is_video, seconds })))

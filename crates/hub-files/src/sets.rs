@@ -72,12 +72,11 @@ impl Files {
             set_id: Uuid,
             item: Uuid,
         }
-        let within: Vec<Within> = sqlx::query_as(
-            "select set_id, item from set_items where set_id = any($1) order by set_id, place, item",
-        )
-        .bind(sets)
-        .fetch_all(&self.0.pool)
-        .await?;
+        let within: Vec<Within> =
+            sqlx::query_as("select set_id, item from set_items where set_id = any($1) order by set_id, place, item")
+                .bind(sets)
+                .fetch_all(&self.0.pool)
+                .await?;
         let ids: Vec<Uuid> = within.iter().map(|within| within.item).collect();
         let household = self.viewer_of_the_home().await?.audience(Space::Household);
         let query = items!("where i.id = any($1) and i.audience = $2 and i.trashed_at is null");

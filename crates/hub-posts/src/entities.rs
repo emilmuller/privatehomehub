@@ -20,8 +20,7 @@ impl Posts {
     }
 
     async fn update_entities(&self) -> Result<()> {
-        let posts: Vec<(Uuid, String)> =
-            sqlx::query_as("select id, text from posts").fetch_all(&self.0.pool).await?;
+        let posts: Vec<(Uuid, String)> = sqlx::query_as("select id, text from posts").fetch_all(&self.0.pool).await?;
         let (ids, names): (Vec<Uuid>, Vec<String>) = posts.into_iter().map(|(id, text)| (id, title(&text))).unzip();
         let mut home = self.0.home.connection().await?;
         sqlx::query("delete from entities where kind = 'post' and id <> all($1)")

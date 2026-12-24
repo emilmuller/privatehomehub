@@ -74,7 +74,8 @@ pub async fn write_all(family: &Family) -> anyhow::Result<()> {
 
 /// Posts that both homes see, with comments that go back and forth.
 pub async fn between_friends(bob: &Session, kari: &Session, nils: &Session) -> anyhow::Result<()> {
-    let homes = async |who: &Session| anyhow::Ok(who.homes().await?.homes.iter().map(|home| home.id).collect::<Vec<_>>());
+    let homes =
+        async |who: &Session| anyhow::Ok(who.homes().await?.homes.iter().map(|home| home.id).collect::<Vec<_>>());
 
     let trip = from(bob, "Road trip to the mountains", &[1, 3, 5, 6, 8, 9, 11]).await?;
     let words = "Going through the photos of the road trip. We have to do this again next summer, with you this time!";

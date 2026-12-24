@@ -217,7 +217,8 @@ pub async fn unsay<S: Subject>(subject: &S, me: &Me, thing: Uuid, comment: Uuid)
             subject.books().tell_homes(&homes.ok_or(TalkError::NotFound)?);
         }
         Thing::There { home, theirs } => {
-            let word = Word { person: me.person, name: subject.name(me.person).await?, act: Act::Unsay { id: comment } };
+            let word =
+                Word { person: me.person, name: subject.name(me.person).await?, act: Act::Unsay { id: comment } };
             between::send(subject, home, theirs, word).await?;
         }
     }

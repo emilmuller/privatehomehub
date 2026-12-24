@@ -67,6 +67,8 @@ struct Nudges {
     up: Vec<(Nudge, Instant)>,
     /// Kinds of which there is only one for all of them now, and when that came up.
     together: BTreeMap<About, Instant>,
+    /// Kinds of which something came while there was to be rest.
+    late: BTreeSet<About>,
     off: BTreeSet<About>,
 }
 
@@ -125,10 +127,10 @@ pub fn nudge(nudge: Nudge, cx: &mut App) {
     // Reminders are for different moments, so each of them counts.
     let merges = MERGE.contains(&about);
     if let Some(since) = nudges.together.get(&about) {
-        if since.elapsed() >= BREATH {
-            show_together(about, cx);
-        }
-        return;
+        return match BREATH.checked_sub(since.elapsed()) {
+            Some(left) => catch_up(about, left, cx),
+            None => show_together(about, cx),
+        };
     }
     if merges && kind().filter(|(_, since)| since.elapsed() < WHILE).count() >= MANY {
         let alone: Vec<_> = kind().map(|(other, _)| other.id.clone()).collect();
@@ -163,26 +165,52 @@ pub fn nudge_all(all: Vec<Nudge>, cx: &mut App) {
     show_together(about, cx);
 }
 
-/// One for all of a kind: who they are from, the newest first.
+/// Shows what came in the meantime once there was some rest, unless somebody has seen it by then.
+fn catch_up(about: About, rest: Duration, cx: &mut App) {
+    if !cx.global_mut::<Nudges>().late.insert(about) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(rest).await;
+        cx.update(|cx| {
+            let nudges = cx.global_mut::<Nudges>();
+            nudges.late.remove(&about);
+            let Some(shown) = nudges.together.get(&about) else { return };
+            if nudges.up.iter().any(|(nudge, since)| nudge.about == about && since > shown) {
+                show_together(about, cx);
+            }
+        })
+    })
+    .detach();
+}
+
+/// One for all of a kind, the newest first: who they are from, or what they say if all are from the same.
 fn show_together(about: About, cx: &mut App) {
     let nudges = cx.global_mut::<Nudges>();
     nudges.together.insert(about, Instant::now());
+    let all = || nudges.up.iter().rev().map(|(nudge, _)| nudge).filter(|nudge| nudge.about == about);
     let mut from: Vec<&str> = Vec::new();
-    for (nudge, _) in nudges.up.iter().rev().filter(|(nudge, _)| nudge.about == about) {
+    for nudge in all() {
         if !from.contains(&nudge.title.as_ref()) {
             from.push(&nudge.title);
         }
     }
-    let title = match about {
-        About::Messages => format!("New messages in {} chats", from.len()),
-        About::Posts => "New from family and friends".into(),
-        _ => format!("{} things from your assistant", from.len()),
+    let title = match (about, from.as_slice()) {
+        (_, [one]) => (*one).to_owned(),
+        (About::Messages, from) => format!("New messages in {} chats", from.len()),
+        (About::Posts, _) => "New from family and friends".into(),
+        (_, from) => format!("{} things from your assistant", from.len()),
     };
-    let body = from.join(", ").into();
+    let body = match from.as_slice() {
+        [_] => all().map(|nudge| nudge.words.as_ref()).collect::<Vec<_>>().join("\n"),
+        // Those say what happened, and do not only name a chat.
+        from if about == About::Posts => from.join("\n"),
+        from => from.join(", "),
+    };
     cx.show_system_notification(SystemNotification {
         tag: tag_of(about),
         title: title.into(),
-        body,
+        body: body.into(),
         actions: Vec::new(),
     });
 }

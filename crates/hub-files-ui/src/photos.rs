@@ -13,8 +13,8 @@ use gpui_kit::{
     white,
 };
 use hub_app::{
-    Account, BRING, DraggedFiles, Loaded, Section, can_undo, failure, go_to, go_to_and, gone, keep, keep_in,
-    on_change, online, show, words,
+    Account, BRING, DraggedFiles, Loaded, Section, can_undo, failure, go_to, go_to_and, gone, keep, keep_in, on_change,
+    online, show, words,
 };
 use hub_client::{
     Error, Session, Topics,

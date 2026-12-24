@@ -5,8 +5,7 @@ use uuid::Uuid;
 pub fn lovers(hearts: &[Who], me: Uuid) -> String {
     /// More than this are only counted.
     const NAMED: usize = 3;
-    let mut names: Vec<&str> =
-        hearts.iter().map(|who| if who.id == me { "You" } else { who.name.as_str() }).collect();
+    let mut names: Vec<&str> = hearts.iter().map(|who| if who.id == me { "You" } else { who.name.as_str() }).collect();
     names.sort_by_key(|name| *name != "You");
     let love = if names.len() == 1 && names[0] != "You" { "loves it" } else { "love it" };
     let more = format!("{} others", (names.len() + 1).saturating_sub(NAMED));
@@ -21,13 +20,13 @@ pub fn lovers(hearts: &[Who], me: Uuid) -> String {
     }
 }
 
-/// The names of homes and a verb that goes with them, such as `Kari's place and 2 other homes see`.
-pub fn homes_in_words(homes: &[String], one: &str, more: &str) -> String {
+/// The names of homes, such as `Kari's place and 2 other homes`.
+pub fn homes_in_words(homes: &[String]) -> String {
     match homes {
         [] => String::new(),
-        [home] => format!("{home} {one}"),
-        [first, second] => format!("{first} and {second} {more}"),
-        [first, others @ ..] => format!("{first} and {} other homes {more}", others.len()),
+        [home] => home.clone(),
+        [first, second] => format!("{first} and {second}"),
+        [first, others @ ..] => format!("{first} and {} other homes", others.len()),
     }
 }
 
@@ -49,7 +48,7 @@ mod tests {
     #[test]
     fn which_homes() {
         let homes = ["Kari's place", "The Nilsens", "Oma"].map(str::to_owned);
-        assert_eq!(homes_in_words(&homes[..1], "sees", "see"), "Kari's place sees");
-        assert_eq!(homes_in_words(&homes, "sees", "see"), "Kari's place and 2 other homes see");
+        assert_eq!(homes_in_words(&homes[..1]), "Kari's place");
+        assert_eq!(homes_in_words(&homes), "Kari's place and 2 other homes");
     }
 }

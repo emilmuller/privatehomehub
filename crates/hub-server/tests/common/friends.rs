@@ -57,4 +57,3 @@ pub async fn upload(session: &Session, space: Space, name: &str, content: &[u8])
     std::fs::write(&path, content).unwrap();
     session.upload(&path, space, None, |_| {}).await.unwrap()
 }
-

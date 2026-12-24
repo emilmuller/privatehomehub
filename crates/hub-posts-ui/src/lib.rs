@@ -11,6 +11,7 @@ mod card;
 mod composer;
 mod feed;
 mod glance;
+mod newest;
 mod news;
 mod outbox;
 

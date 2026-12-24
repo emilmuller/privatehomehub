@@ -246,14 +246,9 @@ impl Hub {
             calendars.clone(),
             letter_reader(agents.clone()),
         );
-        let posts = Posts::open(
-            databases.posts.clone(),
-            databases.home.clone(),
-            homes.clone(),
-            files.clone(),
-            live.clone(),
-        )
-        .await?;
+        let posts =
+            Posts::open(databases.posts.clone(), databases.home.clone(), homes.clone(), files.clone(), live.clone())
+                .await?;
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         let tls = Arc::new(identity.server_config()?);
         let away = Away::new(

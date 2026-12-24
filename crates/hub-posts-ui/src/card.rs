@@ -5,7 +5,10 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, Entity, EventEmitter, FontWeight, SharedString, Subscription, Window, div, px,
     relative,
 };
-use hub_app::{Account, failure, online, words::ago};
+use hub_app::{
+    Account, failure, online,
+    words::{ago, capital},
+};
 use hub_client::{
     Topic,
     protocol::{Post, Role, WallPhoto},
@@ -51,8 +54,19 @@ pub struct WriteAgain;
 impl EventEmitter<WriteAgain> for PostCard {}
 
 impl PostCard {
+    /// One of many.
     pub fn new(post: Post, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let conversation = cx.new(|cx| Conversation::new(window, cx));
+        Self::with(post, conversation, cx)
+    }
+
+    /// The only one there, with everything that people say about it.
+    pub fn alone(post: Post, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let conversation = cx.new(|cx| Conversation::new(window, cx).whole());
+        Self { is_unfolded: true, ..Self::with(post, conversation, cx) }
+    }
+
+    fn with(post: Post, conversation: Entity<Conversation>, cx: &mut Context<Self>) -> Self {
         // It can be higher now.
         let changes = cx.observe(&conversation, |_, _, cx| cx.notify());
         let friends = Friends::of(cx);
@@ -205,7 +219,7 @@ impl PostCard {
                             .items_center()
                             .gap(px(5.))
                             .text_caption(&style)
-                            .child(div().flex_none().child(format!("{when} ·")))
+                            .child(div().flex_none().child(format!("{} ·", capital(&when))))
                             .child(icon.size(px(13.)).flex_none().text_color(c.text_secondary))
                             .child(div().min_w_0().truncate().child(whom)),
                     ),
@@ -242,7 +256,8 @@ impl PostCard {
                 show_photos(photos.to_vec(), photo.id, Vec::new(), cx);
             }
         };
-        Some(self.shelf.mosaic(&self.shots, Room::Much, open, window, cx))
+        // Its author can take some of them out later.
+        Some(smooth("photos").child(self.shelf.mosaic(&self.shots, Room::Much, open, window, cx)).into_any_element())
     }
 
     /// How far it is, in place of what people say.
@@ -281,7 +296,9 @@ impl PostCard {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(div().text_body(&style).text_color(c.critical).child(format!("Nobody sees this yet. {words}")))
+                    .child(
+                        div().text_body(&style).text_color(c.critical).child(format!("Nobody sees this yet. {words}")),
+                    )
                     .child(
                         div()
                             .flex()
@@ -325,9 +342,9 @@ impl Render for PostCard {
             .children(photos)
             // Glides from the one to the other when the post has arrived.
             .child(smooth("below").children(leaving).children(talk))
-            .child(smooth("trouble").in_gap(px(12.)).children(trouble.map(|words| {
-                div().text_caption(&style).text_color(style.colors.critical).child(words)
-            })))
+            .child(smooth("trouble").in_gap(px(12.)).children(
+                trouble.map(|words| div().text_caption(&style).text_color(style.colors.critical).child(words)),
+            ))
     }
 }
 

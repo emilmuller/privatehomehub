@@ -168,8 +168,7 @@ impl Outbox {
     pub fn try_again(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let Some(leaving) = self.find(id) else { return };
         let shots = leaving.draft.shots.clone();
-        let (load, all) =
-            bring_all(&shots, move |this: &mut Self| Some(&mut this.find_mut(id)?.0.draft.shots), cx);
+        let (load, all) = bring_all(&shots, move |this: &mut Self| Some(&mut this.find_mut(id)?.0.draft.shots), cx);
         let work = cx.spawn(async move |this, cx| {
             let answer = match all.await {
                 Ok(()) => {

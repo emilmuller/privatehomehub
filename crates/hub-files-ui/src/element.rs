@@ -1,9 +1,7 @@
 //! Photos and files between other things, such as the words of the AI.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, AnyView, App, Context, Entity, FontWeight, Role, SharedString, Window, div, px, relative,
-};
+use gpui_kit::{AnyElement, AnyView, App, Context, Entity, FontWeight, Role, SharedString, Window, div, px, relative};
 use hub_app::{Loaded, words};
 use hub_client::{
     Error, Session,

@@ -186,10 +186,23 @@ pub(crate) fn shot_in(
 }
 
 /// Photos that the hub has, which open in a window of their own.
-pub(crate) fn open_photos(photos: &[WallPhoto], room: Room, pictures: &Entity<Pictures>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn open_photos(
+    photos: &[WallPhoto],
+    room: Room,
+    pictures: &Entity<Pictures>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let shots: Vec<Shot> = photos.iter().cloned().map(Shot::Hub).collect();
     let all: std::rc::Rc<[WallPhoto]> = photos.into();
-    mosaic(&shots, room, pictures, move |at, _, cx| crate::show_photos(all.to_vec(), all[at].id, Vec::new(), cx), window, cx)
+    mosaic(
+        &shots,
+        room,
+        pictures,
+        move |at, _, cx| crate::show_photos(all.to_vec(), all[at].id, Vec::new(), cx),
+        window,
+        cx,
+    )
 }
 
 #[cfg(test)]

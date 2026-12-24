@@ -2,14 +2,11 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, FontWeight, Subscription, Window, div, px};
-use hub_app::go_to_and;
 use hub_client::protocol::Post;
 use hub_ui::{ActiveStyle, Avatar, StyledText, Tile, glance};
 
 use crate::{
-    POSTS,
-    alone::open,
-    feed::Feed,
+    feed::{show_newest, write_one},
     news::{News, in_short},
 };
 
@@ -34,9 +31,9 @@ impl Render for Glance {
         let is_new = posts.first().is_some_and(|post| post.is_new);
         let is_empty = posts.is_empty();
         let lines = posts.into_iter().map(|post| -> AnyElement {
-            let (id, words, name) = (post.id, in_short(&post), post.author.name);
+            let (id, words, name) = (post.id.as_u64_pair().1, in_short(&post), post.author.name);
             let label = format!("{name}. {words}");
-            Tile::new(("post", id.as_u64_pair().1), label, move |_, _, cx| open(id, cx))
+            Tile::new(("post", id), label, |_, _, cx| show_newest(cx))
                 .child(
                     div()
                         .flex()
@@ -61,11 +58,8 @@ impl Render for Glance {
         });
         let lines: Vec<AnyElement> = lines.collect();
         glance(if is_new { "New posts" } else { "Posts" }, cx).children(lines).when(is_empty, |this| {
-            let write = |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
-                go_to_and(POSTS.id, |window, cx| Feed::of(window, cx).update(cx, |feed, cx| feed.write(window, cx)), cx);
-            };
             this.child(
-                Tile::new("tell", "Tell the others something", write)
+                Tile::new("tell", "Tell the others something", |_, _, cx| write_one(cx))
                     .child(div().text_body(&style).child("Tell the others something"))
                     .child(div().text_body(&style).text_color(c.text_secondary).child("With photos, if you like")),
             )

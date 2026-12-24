@@ -15,7 +15,7 @@ use hub_elements_ui::look;
 use hub_files_ui::{Shelf, Shot, choose_photos};
 use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, EmojiPicker, Icon, Picked, PickedEmoji, StyledText, close_dialog,
-    dialog_buttons, flyout, menu, open_dialog, smooth, well,
+    dialog_buttons, flyout, menu, open_dialog, page_width, smooth, well,
 };
 use uuid::Uuid;
 
@@ -26,6 +26,8 @@ use crate::{
 
 const FACE: Pixels = px(42.);
 const TILE: Pixels = px(84.);
+/// Below this, who sees a post gets a line of its own.
+pub const NARROW: Pixels = px(560.);
 
 pub struct Composer {
     text: Entity<TextareaState>,
@@ -110,7 +112,11 @@ impl Composer {
 
     /// Lets somebody go on with what they wrote.
     pub fn fill(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
-        self.text.update(cx, |text, cx| text.set_value(draft.text, window, cx));
+        self.text.update(cx, |text, cx| {
+            text.set_value("", window, cx);
+            // Unlike a value that is set, this leaves the cursor at the end.
+            text.insert(draft.text, window, cx);
+        });
         (self.shots, self.homes) = (draft.shots, draft.homes);
         self.focus(window, cx);
         cx.notify();
@@ -255,9 +261,8 @@ impl Composer {
         let this = cx.weak_entity();
         let done = move |photos: Vec<WallPhoto>, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
-                this.shots.retain(|shot| {
-                    matches!(shot, Shot::Here(_)) || photos.iter().any(|photo| photo.id == shot.id())
-                });
+                this.shots
+                    .retain(|shot| matches!(shot, Shot::Here(_)) || photos.iter().any(|photo| photo.id == shot.id()));
                 this.take(photos.into_iter().map(Shot::Hub).collect(), cx);
             });
         };
@@ -402,7 +407,9 @@ impl Composer {
         let whole = if self.homes.is_empty() { "everybody at home" } else { "everybody who sees the post" };
         match private {
             0 => None,
-            1 if self.shots.len() == 1 => Some(format!("Only you see this photo so far. The post shows it to {whole}.")),
+            1 if self.shots.len() == 1 => {
+                Some(format!("Only you see this photo so far. The post shows it to {whole}."))
+            }
             1 => Some(format!("Only you see one of these photos so far. The post shows it to {whole}.")),
             count => Some(format!("Only you see {count} of these photos so far. The post shows them to {whole}.")),
         }
@@ -430,8 +437,6 @@ impl Render for Composer {
             .bordered(false)
             .aria_label("Your post")
             .on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false))
-            .px(px(0.))
-            .py(px(0.))
             .text_color(c.text)
             .text_size(look::text_size(&style))
             .line_height(look::line_height(&style));
@@ -448,14 +453,22 @@ impl Render for Composer {
             }
             false => (Some(div().flex_none().self_end().child(done)), None),
         };
-        let chips = div().flex().flex_1().min_w_0().flex_wrap().gap(px(6.)).children(self.audience(cx));
+        let chips = div().flex().flex_wrap().gap(px(6.)).children(self.audience(cx));
+        let foot = div().flex().gap(px(12.)).pt(px(12.));
+        let foot = match page_width(window, cx) < NARROW {
+            true => {
+                foot.flex_col().child(chips).child(div().flex().justify_between().child(self.tools(cx)).children(done))
+            }
+            false => foot.items_center().child(self.tools(cx)).child(chips.flex_1().min_w_0()).children(done),
+        };
         let note = self.note().map(|words| {
             let icon = Icon::Lock.size(px(14.)).flex_none().text_color(c.text_secondary);
             div().flex().gap(px(8.)).pt(px(12.)).child(icon).child(div().text_caption(&style).child(words))
         });
-        let trouble = self.trouble.clone().map(|words| {
-            div().pt(px(12.)).text_caption(&style).text_color(c.critical).child(words)
-        });
+        let trouble = self
+            .trouble
+            .clone()
+            .map(|words| div().pt(px(12.)).text_caption(&style).text_color(c.critical).child(words));
         let glow = c.selected;
         div()
             .id("composer")
@@ -485,7 +498,7 @@ impl Render for Composer {
                             .child(well(px(14.), f32::from(is_focused)))
                             .cursor_text()
                             .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
-                            .child(div().relative().px(px(14.)).py(px(10.)).child(text)),
+                            .child(div().relative().px(px(4.)).py(px(3.)).child(text)),
                     ),
             )
             .child(smooth("shots").children((!tiles.is_empty() || self.looking > 0).then(|| {
@@ -497,16 +510,7 @@ impl Render for Composer {
             })))
             .child(smooth("note").children(note))
             .child(smooth("trouble").children(trouble))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .pt(px(12.))
-                    .child(self.tools(cx))
-                    .child(chips)
-                    .children(done),
-            )
+            .child(foot)
             .children(buttons)
     }
 }

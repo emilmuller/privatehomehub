@@ -1,10 +1,15 @@
 //! Tells people what others say to them, wherever they are in the app: about something of theirs, or where they said
 //! something too.
 
-use std::{fs, io, path::PathBuf, rc::Rc};
+use std::{
+    fs, io,
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-use gpui_kit::{App, Context, Global, SharedString, WeakEntity, WindowId};
-use hub_app::{About, Account, Nudge, nudge_all, nudges, on_change, online, shown_in, take_back};
+use gpui_kit::{App, Context, Entity, Global, SharedString, WeakEntity};
+use hub_app::{About, Account, Nudge, nudge_all, nudges, on_change, online, take_back};
 use hub_client::{
     Topic, Topics,
     protocol::{Said, SaidSince, TALK},
@@ -14,10 +19,13 @@ use uuid::Uuid;
 
 use crate::Conversation;
 
+/// Every window has drawn itself again by then.
+const DRAWS: Duration = Duration::from_millis(250);
+
 /// Hears what is said about all things of one kind. Something has to [`keep`](hub_app::keep) it.
 pub struct Listener {
     about: Topics,
-    /// The id of the section that has these things. What stands behind a colon after it is one of them.
+    /// The id of the section that has these things.
     section: &'static str,
     /// What people call one of them, such as “photo”.
     name: &'static str,
@@ -65,7 +73,7 @@ impl Listener {
                 // The next time something happens, it asks again.
                 if let Ok(SaidSince { said, now }) = answer {
                     this.until = Some(now);
-                    this.tell(&said, cx);
+                    this.tell(said, cx);
                     if let Err(error) = this.remember(now, cx) {
                         tracing::warn!(%error, "what somebody has heard could not be saved");
                     }
@@ -84,13 +92,32 @@ impl Listener {
         fs::write(file, now.to_string())
     }
 
-    fn tell(&self, said: &[Said], cx: &mut App) {
+    fn tell(&self, said: Vec<Said>, cx: &mut Context<Self>) {
+        if said.is_empty() {
+            return;
+        }
+        // Every conversation that somebody sees draws itself again now, and those need no words.
+        let since = Instant::now();
+        for conversation in all(cx) {
+            conversation.update(cx, |_, cx| cx.notify());
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DRAWS).await;
+            this.update(cx, |this, cx| {
+                let news = this.news(&said, |thing| is_seen(thing, since, cx));
+                nudge_all(news, cx);
+            })
+        })
+        .detach();
+    }
+
+    fn news(&self, said: &[Said], is_seen: impl Fn(Uuid) -> bool) -> Vec<Nudge> {
         let mut news: Vec<Nudge> = Vec::new();
         // The last thing that was said about each.
         for said in said.iter().rev() {
             let (thing, open) = (said.thing, self.open);
             let id = nudge_of(thing);
-            if news.iter().any(|other| other.id == id) || self.is_in_view(thing, cx) {
+            if news.iter().any(|other| other.id == id) || is_seen(thing) {
                 continue;
             }
             let author = &said.comment.author.name;
@@ -108,14 +135,7 @@ impl Listener {
             });
         }
         news.reverse();
-        nudge_all(news, cx);
-    }
-
-    fn is_in_view(&self, thing: Uuid, cx: &App) -> bool {
-        let Some(front) = cx.active_window().map(|window| window.window_id()) else { return false };
-        let Some(key) = shown_in(front, cx) else { return false };
-        let (section, rest) = key.split_once(':').unwrap_or((&key, ""));
-        section == self.section && (rest == thing.to_string() || is_open(thing, front, cx))
+        news
     }
 }
 
@@ -132,30 +152,34 @@ fn nudge_of(thing: Uuid) -> SharedString {
     format!("said-{thing}").into()
 }
 
-/// Every conversation there is on the screen, and in which window.
+/// Every conversation there is, also those that are scrolled out of view.
 #[derive(Default)]
-struct Open(Vec<(WeakEntity<Conversation>, WindowId)>);
+struct Open(Vec<WeakEntity<Conversation>>);
 
 impl Global for Open {}
 
-pub(crate) fn opened(conversation: WeakEntity<Conversation>, window: WindowId, cx: &mut App) {
+pub(crate) fn opened(conversation: WeakEntity<Conversation>, cx: &mut App) {
     let open = &mut cx.default_global::<Open>().0;
-    open.retain(|(other, _)| other.upgrade().is_some());
-    open.push((conversation, window));
+    open.retain(|other| other.upgrade().is_some());
+    open.push(conversation);
 }
 
-fn is_open(thing: Uuid, window: WindowId, cx: &App) -> bool {
-    let is_about = |conversation: &WeakEntity<Conversation>| {
-        conversation.upgrade().is_some_and(|open| open.read(cx).about.map(Topic::id) == Some(thing))
-    };
-    let open = cx.try_global::<Open>().map(|open| open.0.as_slice()).unwrap_or_default();
-    open.iter().any(|(conversation, there)| *there == window && is_about(conversation))
+fn all(cx: &App) -> Vec<Entity<Conversation>> {
+    cx.try_global::<Open>().into_iter().flat_map(|open| &open.0).filter_map(WeakEntity::upgrade).collect()
+}
+
+/// Whether somebody has had it in front of them since then.
+fn is_seen(thing: Uuid, since: Instant, cx: &App) -> bool {
+    all(cx).iter().any(|conversation| {
+        let conversation = conversation.read(cx);
+        conversation.about.map(Topic::id) == Some(thing) && conversation.seen.is_some_and(|seen| seen >= since)
+    })
 }
 
 /// Somebody reads it, so nobody has to tell them.
 pub(crate) fn read(thing: Uuid, cx: &mut App) {
     let id = nudge_of(thing);
     if nudges(cx).contains(&id) {
-        take_back(&id, cx);
+        cx.defer(move |cx| take_back(&id, cx));
     }
 }

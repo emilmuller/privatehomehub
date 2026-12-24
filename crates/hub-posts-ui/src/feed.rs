@@ -4,29 +4,27 @@
 //! it is, and a button says that there is something new.
 
 use std::{
-    cell::Cell,
     collections::{HashMap, HashSet},
-    rc::Rc,
     time::{Duration, Instant},
 };
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, ExternalPaths, ListAlignment, ListOffset, ListState, Pixels, Role, Subscription, Task,
+    AnyElement, App, Context, Entity, ExternalPaths, ListAlignment, ListOffset, ListState, Pixels, Role, Subscription,
     Window, div, list, px,
 };
-use hub_app::{Account, DraggedFiles, Loaded, keep_in, on_change, online};
-use hub_client::{
-    Source,
-    protocol::{Post, Posts},
+use hub_app::{DraggedFiles, Loaded, go_to_and, keep_in};
+use hub_client::{Source, protocol::Post};
+use hub_ui::{
+    ActiveStyle, Card, Icon, Notice, StyledText, Tone, Toolbar, motion::Rise, page_width, progress_ring, screen, smooth,
 };
-use hub_ui::{ActiveStyle, Card, Icon, Notice, StyledText, Tone, Toolbar, motion::Rise, progress_ring, screen, smooth};
 use uuid::Uuid;
 
 use crate::{
-    SIGN, TOPICS,
+    POSTS, SIGN,
     card::{PostCard, WriteAgain},
-    composer::{Composer, Wrote},
+    composer::{Composer, NARROW, Wrote},
+    newest::Newest,
     outbox::Outbox,
 };
 
@@ -34,12 +32,10 @@ use crate::{
 pub const WIDTH: Pixels = px(640.);
 /// Room between the cards.
 const GAP: Pixels = px(16.);
-/// So many posts come at a time.
-const SOME: u32 = 20;
-/// Pictures of a post can change many times in a row, such as while the hub makes smaller ones of them.
-const CALM: Duration = Duration::from_millis(1500);
 /// As long as something needs to fold away.
 const FOLDS: Duration = Duration::from_millis(220);
+/// Somebody who is away for less only had a look at something else, such as a photo.
+const AWAY: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row {
@@ -49,12 +45,7 @@ enum Row {
 }
 
 pub struct Feed {
-    posts: Loaded<Posts>,
-    /// How many posts the page asks for.
-    count: Rc<Cell<u32>>,
-    fetch: Rc<dyn Fn(&mut Context<Self>)>,
-    /// Asks again in a moment.
-    later: Option<Task<()>>,
+    newest: Entity<Newest>,
     composer: Entity<Composer>,
     outbox: Entity<Outbox>,
     cards: HashMap<Uuid, Entity<PostCard>>,
@@ -68,14 +59,25 @@ pub struct Feed {
     above: Vec<(Uuid, String)>,
     /// The way back to the top.
     rises: Option<Instant>,
-    /// Marked as new for as long as somebody stays.
+    /// Marked as new until somebody goes away and comes back.
     new: HashSet<Uuid>,
+    /// When somebody went to another window.
+    left: Option<Instant>,
     /// Every post that the hub has had since the page is there.
     known: HashSet<Uuid>,
-    /// How many posts there were when the page asked for more.
-    asked_with: usize,
-    is_telling: bool,
-    _changes: [Subscription; 3],
+    /// The first posts are there. What comes from now on glides open.
+    is_filled: bool,
+    _changes: [Subscription; 4],
+}
+
+/// Opens the page where the newest posts are.
+pub fn show_newest(cx: &mut App) {
+    go_to_and(POSTS.id, |window, cx| Feed::of(window, cx).update(cx, |feed, cx| feed.go_up(cx)), cx);
+}
+
+/// Opens the page to write something.
+pub fn write_one(cx: &mut App) {
+    go_to_and(POSTS.id, |window, cx| Feed::of(window, cx).update(cx, |feed, cx| feed.write(window, cx)), cx);
 }
 
 impl Feed {
@@ -84,28 +86,6 @@ impl Feed {
     }
 
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let count = Rc::new(Cell::new(SOME));
-        let fetch = Loaded::fetcher(|this: &mut Self| &mut this.posts, {
-            let count = count.clone();
-            move |session| {
-                let count = count.get();
-                async move { session.posts(count).await }
-            }
-        });
-        let fetch: Rc<dyn Fn(&mut Context<Self>)> = Rc::new(fetch);
-        fetch(cx);
-        on_change(cx, TOPICS, |this, cx| this.fetch.clone()(cx));
-        on_change(cx, &["files"], |this, cx| {
-            if this.later.is_none() {
-                this.later = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(CALM).await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.later = None;
-                        this.fetch.clone()(cx);
-                    });
-                }));
-            }
-        });
         // How long ago something was has to grow by itself.
         cx.spawn(async move |this, cx| {
             loop {
@@ -118,21 +98,27 @@ impl Feed {
         .detach();
         let composer = cx.new(|cx| Composer::new(window, cx));
         let outbox = Outbox::of(cx);
-        let here = cx.entity();
+        let newest = cx.new(Newest::new);
         let changes = [
             cx.subscribe(&composer, |this, _, Wrote(draft), cx| {
                 this.outbox.update(cx, |outbox, cx| outbox.send(draft.clone(), cx));
                 this.go_up(cx);
             }),
             cx.observe_in(&outbox, window, |this, _, window, cx| this.arrange(window, cx)),
-            cx.observe_in(&here, window, |this, _, window, cx| this.arrange(window, cx)),
+            cx.observe_in(&newest, window, |this, _, window, cx| this.arrange(window, cx)),
+            // Whoever comes back knows what was new the last time.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.left = Some(Instant::now());
+                } else if this.left.take().is_some_and(|left| left.elapsed() > AWAY) {
+                    this.new.clear();
+                    this.arrange(window, cx);
+                }
+            }),
         ];
         let list = ListState::new(2, ListAlignment::Top, px(800.));
         Self {
-            posts: Loaded::Loading,
-            count,
-            fetch,
-            later: None,
+            newest,
             composer,
             outbox,
             cards: HashMap::new(),
@@ -143,9 +129,9 @@ impl Feed {
             above: Vec::new(),
             rises: None,
             new: HashSet::new(),
+            left: None,
             known: HashSet::new(),
-            asked_with: 0,
-            is_telling: false,
+            is_filled: false,
             _changes: changes,
         }
     }
@@ -184,7 +170,8 @@ impl Feed {
 
     /// Makes the rows fit what there is now.
     fn arrange(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let posts: Vec<Post> = self.posts.ready().map(|posts| posts.posts.clone()).unwrap_or_default();
+        let ready = self.newest.read(cx).posts().ready();
+        let (posts, is_filled) = (ready.map(|posts| posts.posts.clone()).unwrap_or_default(), ready.is_some());
         self.known.extend(posts.iter().map(|post| post.id));
         // What the hub had and has no more is gone, although it was sent from here a moment ago.
         let mut leaving = self.outbox.read(cx).all();
@@ -209,10 +196,11 @@ impl Feed {
         let posts = all.iter().map(|post| Row::Post(post.id));
         let rows: Vec<Row> = [Row::Composer].into_iter().chain(posts).chain([Row::End]).collect();
         self.set_rows(rows, &all, cx);
+        self.is_filled |= is_filled;
+        cx.notify();
     }
 
     fn set_rows(&mut self, mut rows: Vec<Row>, posts: &[Post], cx: &mut Context<Self>) {
-        let had_posts = self.rows.iter().any(|row| matches!(row, Row::Post(_)));
         // Those that are gone keep their place until they have folded away.
         for (at, row) in self.rows.iter().enumerate() {
             let Row::Post(id) = *row else { continue };
@@ -245,8 +233,8 @@ impl Feed {
                 self.rows.remove(from);
                 self.list.splice(from..from + 1, 0);
             } else if let Row::Post(id) = *row
-                && had_posts
-                && first.is_some_and(|first| at < first)
+                && self.is_filled
+                && first.is_none_or(|first| at < first)
             {
                 if is_near {
                     self.opening.insert(id);
@@ -257,7 +245,6 @@ impl Feed {
             self.rows.insert(at, *row);
             self.list.splice(at..at, 1);
         }
-        cx.notify();
     }
 
     /// Takes a row out that has folded away.
@@ -274,13 +261,7 @@ impl Feed {
         cx.notify();
     }
 
-    fn write_again(
-        &mut self,
-        card: &Entity<PostCard>,
-        _: &WriteAgain,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn write_again(&mut self, card: &Entity<PostCard>, _: &WriteAgain, window: &mut Window, cx: &mut Context<Self>) {
         let id = card.read(cx).post().id;
         if let Some(draft) = self.outbox.update(cx, |outbox, cx| outbox.take(id, cx)) {
             self.composer.update(cx, |composer, cx| composer.fill(draft, window, cx));
@@ -290,27 +271,12 @@ impl Feed {
 
     /// Tells the hub that somebody has seen what is new.
     fn tell(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(posts) = self.posts.ready().filter(|posts| posts.unseen > 0) else { return };
         let is_near = self.list.logical_scroll_top().item_ix <= 1;
-        if self.is_telling || !is_near || !window.is_window_active() {
-            return;
+        let Some(posts) = self.newest.read(cx).posts().ready() else { return };
+        if is_near && posts.unseen > 0 && window.is_window_active() {
+            self.new.extend(posts.posts.iter().filter(|post| post.is_new).map(|post| post.id));
+            self.newest.update(cx, Newest::seen);
         }
-        self.is_telling = true;
-        self.new = posts.posts.iter().filter(|post| post.is_new).map(|post| post.id).collect();
-        let session = Account::session(cx);
-        let answer = online(cx, async move { session.saw_posts().await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.is_telling = false;
-                if let (Ok(()), Loaded::Ready(posts)) = (answer, &mut this.posts) {
-                    posts.unseen = 0;
-                    posts.posts.iter_mut().for_each(|post| post.is_new = false);
-                }
-                cx.notify();
-            })
-        })
-        .detach();
     }
 
     // Drawing
@@ -336,7 +302,7 @@ impl Feed {
             .w_full()
             .flex()
             .justify_center()
-            .px(px(24.))
+            .px(px(if page_width(window, cx) < NARROW { 12. } else { 24. }))
             .child(div().w_full().max_w(WIDTH).child(inside))
             .into_any_element()
     }
@@ -346,7 +312,7 @@ impl Feed {
         let ring = |cx: &App| {
             div().flex().justify_center().py(px(28.)).child(progress_ring("older", px(24.), cx)).into_any_element()
         };
-        let posts = match &self.posts {
+        let posts = match self.newest.read(cx).posts() {
             Loaded::Ready(posts) => posts,
             Loaded::Loading => return ring(cx),
             Loaded::Failed(words) => {
@@ -355,11 +321,7 @@ impl Feed {
             }
         };
         if posts.more {
-            if self.asked_with != posts.posts.len() {
-                self.asked_with = posts.posts.len();
-                self.count.set(self.count.get() + SOME);
-                self.fetch.clone()(cx);
-            }
+            self.newest.update(cx, Newest::more);
             return ring(cx);
         }
         if self.rows.len() > 2 {

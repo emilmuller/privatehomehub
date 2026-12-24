@@ -51,7 +51,7 @@ impl Render for Alone {
         let style = cx.style();
         let post = self.post.ready().cloned().flatten();
         if let Some(post) = &post {
-            let card = self.card.get_or_insert_with(|| cx.new(|cx| PostCard::new(post.clone(), window, cx)));
+            let card = self.card.get_or_insert_with(|| cx.new(|cx| PostCard::alone(post.clone(), window, cx)));
             card.update(cx, |card, cx| card.show(post, cx));
         }
         let title = post.as_ref().map_or("Post".into(), |post| format!("From {}", post.author.name));
