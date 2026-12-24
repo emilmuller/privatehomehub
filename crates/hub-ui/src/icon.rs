@@ -175,7 +175,7 @@ impl Icon {
         hub_icons::find(name).map(Self::Named)
     }
 
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Add => "add",
             Self::Album => "album",

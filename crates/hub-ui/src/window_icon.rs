@@ -60,12 +60,14 @@ pub fn icon_png(name: &str, pixels: u32, cx: &App) -> Option<Vec<u8>> {
     Some(file.into_inner())
 }
 
+/// A color as SVG writes it.
+pub(crate) fn hex(color: Hsla) -> String {
+    let color = Rgba::from(color);
+    let [r, g, b] = [color.r, color.g, color.b].map(|part| (part * 255.).round() as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
 fn initials(name: &str, pixels: u32) -> String {
-    let hex = |color: Hsla| {
-        let color = Rgba::from(color);
-        let [r, g, b] = [color.r, color.g, color.b].map(|part| (part * 255.).round() as u8);
-        format!("#{r:02x}{g:02x}{b:02x}")
-    };
     let (light, deep) = people::colors_of(name);
     let words = people::initials(name).replace('&', "&amp;").replace('<', "&lt;");
     let middle = pixels as f32 / 2.;
@@ -79,7 +81,7 @@ fn initials(name: &str, pixels: u32) -> String {
     )
 }
 
-fn paint(svg: &str, pixels: u32, cx: &App) -> Option<RgbaImage> {
+pub(crate) fn paint(svg: &str, pixels: u32, cx: &App) -> Option<RgbaImage> {
     let image = cx.svg_renderer().render_single_frame(svg.as_bytes(), 1.);
     let image = image.inspect_err(|error| tracing::warn!(%error, "the icon of a window cannot be painted")).ok()?;
     halve(&image, pixels)
@@ -104,36 +106,35 @@ fn halve(image: &RenderImage, pixels: u32) -> Option<RgbaImage> {
     }))
 }
 
+/// An icon that Windows can show. Whoever takes it has to destroy it.
+#[cfg(target_os = "windows")]
+pub(crate) fn native_icon(picture: &RgbaImage) -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
+    use windows::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, LR_DEFAULTCOLOR};
+
+    /// The version that Windows wants to read here since Windows 3.
+    const VERSION: u32 = 0x0003_0000;
+
+    let pixels = picture.width();
+    let bitmap = hub_icons::windows_bitmap(pixels, picture.as_raw());
+    // SAFETY: Windows copies the bitmap during the call.
+    #[allow(unsafe_code)]
+    let icon =
+        unsafe { CreateIconFromResourceEx(&bitmap, true, VERSION, pixels as i32, pixels as i32, LR_DEFAULTCOLOR) };
+    icon.inspect_err(|error| tracing::warn!(%error, "Windows does not take an icon")).ok()
+}
+
 #[cfg(target_os = "windows")]
 fn set(window: &mut Window, cx: &mut App, draw: impl Fn(u32, &mut App) -> Option<RgbaImage>) {
     use windows::Win32::{
         Foundation::{LPARAM, WPARAM},
-        UI::WindowsAndMessaging::{
-            CreateIconFromResourceEx, DestroyIcon, HICON, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, SendMessageW,
-            WM_SETICON,
-        },
+        UI::WindowsAndMessaging::{DestroyIcon, HICON, ICON_BIG, ICON_SMALL, SendMessageW, WM_SETICON},
     };
-
-    /// The version that Windows wants to read here since Windows 3.
-    const VERSION: u32 = 0x0003_0000;
 
     let Some(handle) = crate::window::native(window) else { return };
     // The taskbar shows the big one at 24, and the title bar and Alt+Tab the small one at 16.
     for (kind, size) in [(ICON_SMALL, 16.), (ICON_BIG, 24.)] {
         let pixels = (size * window.scale_factor()).round() as u32;
-        let Some(picture) = draw(pixels, cx) else { continue };
-        let bitmap = hub_icons::windows_bitmap(pixels, picture.as_raw());
-        // SAFETY: Windows copies the bitmap during the call.
-        #[allow(unsafe_code)]
-        let icon =
-            unsafe { CreateIconFromResourceEx(&bitmap, true, VERSION, pixels as i32, pixels as i32, LR_DEFAULTCOLOR) };
-        let icon = match icon {
-            Ok(icon) => icon,
-            Err(error) => {
-                tracing::warn!(%error, "a window keeps the icon it had");
-                continue;
-            }
-        };
+        let Some(icon) = draw(pixels, cx).and_then(|picture| native_icon(&picture)) else { continue };
         // SAFETY: the window is open for as long as it is borrowed. It keeps the new icon, and gives back the one that this
         // function made for it before, or none. Icons of the program itself are not set this way, so none is destroyed.
         #[allow(unsafe_code)]

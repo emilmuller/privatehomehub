@@ -25,6 +25,10 @@ pub struct Screen {
     pub about: String,
     /// Only for the person who asks. Everybody at home sees the others.
     pub private: bool,
+    /// The private one with the same name, if this person has one. The two are one place in the app, where people
+    /// switch between what is for everybody and what only they see.
+    #[serde(default)]
+    pub mine: Option<Uuid>,
 }
 
 /// What somebody does with a screen, or nothing at all to see it.

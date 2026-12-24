@@ -12,6 +12,7 @@ mod files;
 mod friends;
 mod house;
 mod letters;
+mod packing;
 mod photos;
 mod pretend_ai;
 mod pretend_yr;
@@ -118,6 +119,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path) -> anyhow::Result<(
     apps::connect(family).await?;
     house::build(family).await?;
     calendar::fill(family).await?;
+    packing::fill(family).await?;
     let samples = data.join("samples");
     match photos::add(family, &samples).await {
         Ok(()) => family.choose_pictures(&samples).await?,
