@@ -14,7 +14,12 @@ use gpui_kit::{
     relative, size,
 };
 
-use crate::{ActiveStyle, Icon, Platform, Sign, StyledText, logo, window::window_buttons};
+use crate::{
+    ActiveStyle, Icon, Platform, Sign, StyledText,
+    drawer::{self, list_folds},
+    logo,
+    window::window_buttons,
+};
 
 /// What a window has around its page.
 #[derive(Default, Clone, Copy)]
@@ -164,7 +169,7 @@ impl Toolbar {
 
     /// Quieter words after the title.
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
-        self.detail = Some(detail.into());
+        self.detail = Some(detail.into()).filter(|detail: &SharedString| !detail.is_empty());
         self
     }
 
@@ -198,12 +203,14 @@ impl RenderOnce for Toolbar {
         let style = cx.style();
         let c = &style.colors;
         let active = window.is_window_active();
-        let edge = if self.inner { px(16.) } else { edge(window, cx) };
+        // Its list is behind a button then, and nothing is left of it.
+        let folds = self.inner && list_folds(window, cx);
+        let inner = self.inner && !folds;
+        let edge = if inner { px(16.) } else { edge(window, cx) };
         let at_top = is_at_top(window, cx);
-        let room = page_width(window, cx) - px(if self.inner { LIST } else { 0. });
+        let room = page_width(window, cx) - px(if inner { LIST } else { 0. });
         let is_stacked = self.detail.is_some() && room < px(ROOM_FOR_ONE_LINE);
-        let menu =
-            window_menu_button(window, cx).filter(|_| at_top && !self.inner && around(window, cx).rail <= px(0.));
+        let menu = window_menu_button(window, cx).filter(|_| at_top && !inner && around(window, cx).rail <= px(0.));
         let sign = self.sign.filter(|_| menu.is_none() || !has_sign(window, cx));
         // Tools are not for moving the window. Without this Windows would take every click on them for that.
         let tools = |tools: Vec<AnyElement>| tools.into_iter().map(|tool| div().flex_none().occlude().child(tool));
@@ -228,6 +235,7 @@ impl RenderOnce for Toolbar {
                     .pr(px(8.))
                     .children(menu)
                     .children(sign)
+                    .children(folds.then(drawer::button))
                     .children(self.lead)
                     .child(
                         div()

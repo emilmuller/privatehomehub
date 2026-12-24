@@ -17,6 +17,7 @@ mod choose;
 mod colors;
 mod copyable;
 mod dialog;
+mod drawer;
 mod emoji;
 mod faces;
 mod field;
@@ -56,6 +57,7 @@ pub use choose::{
 pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
+pub use drawer::{AfterClick, list_folds, list_room, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
 pub use field::{Field, LongField};
