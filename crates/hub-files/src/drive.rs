@@ -499,7 +499,8 @@ impl Drive {
             keep_version(&mut tx, old.id, blob_id(blob)?).await?;
             sqlx::query(
                 "update items old set blob = new.blob, width = new.width, height = new.height, seconds = new.seconds,
-                     taken_at = case when old.kind in ('photo', 'video') then old.taken_at else new.taken_at end
+                     taken_at = case when old.kind in ('photo', 'video') then old.taken_at else new.taken_at end,
+                     edited_at = case when old.kind in ('photo', 'video') then now() else new.taken_at end
                  from items new where old.id = $1 and new.id = $2",
             )
             .bind(old.id)
@@ -543,8 +544,12 @@ impl Drive {
         // For a photo it only counts if the camera did not write down when it was taken, which shows as the moment it
         // arrived.
         sqlx::query(
-            "update items set taken_at = $2 where id = $1
-               and (kind = 'file' or taken_at between added_at - interval '1 minute' and added_at + interval '1 minute')",
+            "update items i set taken_at = case when is_unknown then $2 else taken_at end,
+                 edited_at = case when edited_at is not null then $2 end
+             from (select id, kind = 'file' or taken_at between added_at - interval '1 minute'
+                                                            and added_at + interval '1 minute' as is_unknown
+                   from items where id = $1) o
+             where i.id = o.id and (is_unknown or edited_at is not null)",
         )
         .bind(item.id)
         .bind(time.to_sqlx())
@@ -783,13 +788,13 @@ impl About {
     }
 
     fn item(item: &Item) -> Self {
-        let (taken, added) = (moment(item.taken_at.to_jiff()), moment(item.added_at.to_jiff()));
+        let modified = item.edited_at.unwrap_or(item.taken_at);
         let version = item.blob.as_ref().map(|blob| blob.iter().take(16).map(|b| format!("{b:02x}")).collect());
         Self {
             folder: item.kind == "folder",
             len: item.len.unwrap_or_default() as u64,
-            modified: taken,
-            created: added,
+            modified: moment(modified.to_jiff()),
+            created: moment(item.added_at.to_jiff()),
             version,
         }
     }

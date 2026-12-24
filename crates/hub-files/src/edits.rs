@@ -90,9 +90,9 @@ impl Files {
         if taken.before.is_none() {
             sqlx::query(
                 "insert into items (audience, parent, kind, name, mime, blob, width, height, taken_at, latitude, longitude,
-                                    uploaded_by, live_name, motion_at, motion_len, edited_from)
+                                    uploaded_by, live_name, motion_at, motion_len, edited_at, edited_from)
                  select audience, id, 'part', name, mime, blob, width, height, taken_at, latitude, longitude, uploaded_by,
-                        live_name, motion_at, motion_len, true
+                        live_name, motion_at, motion_len, edited_at, true
                  from items where id = $1 and blob = $2",
             )
             .bind(id)
@@ -143,7 +143,7 @@ impl Files {
         // Its name may have been changed since, but not what kind of file it is.
         sqlx::query(
             r"update items i set blob = o.blob, mime = o.mime, width = o.width, height = o.height, edit = null,
-                  motion_at = o.motion_at, motion_len = o.motion_len,
+                  motion_at = o.motion_at, motion_len = o.motion_len, edited_at = o.edited_at,
                   name = case when i.mime = o.mime then i.name
                               else regexp_replace(i.name, '\.[^.]*$', '') || coalesce(substring(o.name from '\.[^.]*$'), '')
                          end

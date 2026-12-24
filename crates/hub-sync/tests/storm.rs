@@ -180,6 +180,13 @@ impl Storm {
                     1 => join(&folder, name(&from)),
                     _ => new,
                 };
+                // While the computer reads its folders the next time.
+                if self.dice.roll(3) == 0 && !to.split('/').any(is_clutter) {
+                    let folders = self.dice.roll(all.len());
+                    self.say(format_args!("{c}: {from} will become {to} after {folders} folders"));
+                    *disk.meanwhile.lock().unwrap() = Some((folders, from, to));
+                    return;
+                }
                 // What gets such a name is not synced any more, and that is another story.
                 if there(&to) && to.to_lowercase() != from.to_lowercase() || is_clutter(name(&to)) {
                     return;
@@ -285,6 +292,7 @@ impl Storm {
         for turn in 0.. {
             let mut more = false;
             for computer in &mut self.computers {
+                more |= computer.disk.meanwhile.lock().unwrap().is_some();
                 more |= computer.round().await;
                 while computer.engine.as_mut().unwrap().next_done().await {
                     more = true;

@@ -291,6 +291,11 @@ impl Disk for WindowsDisk {
         Ok(scan::facts(&options.open(&self.root)?)?.key)
     }
 
+    fn find(&self, key: u64) -> io::Result<Option<String>> {
+        let Some(path) = scan::find(&self.root, key)? else { return Ok(None) };
+        Ok(path.strip_prefix(&self.root).ok().map(|path| path.to_string_lossy().replace('\\', "/")))
+    }
+
     fn list(&self, folder: &Rel) -> io::Result<Vec<Entry>> {
         let path = self.at(folder);
         let mut entries = Vec::new();
@@ -555,5 +560,27 @@ mod tests {
             let label = Label::read(&Label { tag, size: 12 }.write()).unwrap();
             assert_eq!((label.tag, label.size), (tag, 12));
         }
+    }
+
+    #[test]
+    fn a_file_is_found_wherever_it_goes() {
+        let place = tempfile::tempdir().unwrap();
+        let root = place.path().join("Hub");
+        fs::create_dir_all(root.join("Trips/Rome")).unwrap();
+        fs::write(root.join("plan.txt"), "a plan").unwrap();
+        let disk = WindowsDisk::new(&root).unwrap();
+        let key = |name: &str| disk.list("").unwrap().into_iter().find(|entry| entry.name == name).unwrap().key;
+        let (plan, trips) = (key("plan.txt"), key("Trips"));
+        assert_eq!(disk.find(plan).unwrap().as_deref(), Some("plan.txt"));
+        fs::rename(root.join("plan.txt"), root.join("Trips/Rome/new.txt")).unwrap();
+        assert_eq!(disk.find(plan).unwrap().as_deref(), Some("Trips/Rome/new.txt"));
+        assert_eq!(disk.find(trips).unwrap().as_deref(), Some("Trips"));
+
+        // Out of the folder it goes the same way as into the Recycle Bin.
+        fs::rename(root.join("Trips/Rome/new.txt"), place.path().join("new.txt")).unwrap();
+        assert_eq!(disk.find(plan).unwrap(), None);
+        fs::remove_file(place.path().join("new.txt")).unwrap();
+        fs::remove_dir_all(root.join("Trips")).unwrap();
+        assert_eq!((disk.find(plan).unwrap(), disk.find(trips).unwrap()), (None, None));
     }
 }

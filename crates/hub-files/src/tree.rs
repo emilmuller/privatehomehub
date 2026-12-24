@@ -18,6 +18,7 @@ struct Row {
     len: Option<i64>,
     content: Option<Vec<u8>>,
     taken_at: SqlTimestamp,
+    edited_at: Option<SqlTimestamp>,
     revision: i64,
 }
 
@@ -27,7 +28,7 @@ impl Files {
         let (mut tx, moment, since) = self.moment(since).await?;
 
         let rows: Vec<Row> = sqlx::query_as(
-            "select i.id, i.audience, i.parent, i.kind, i.name, b.len, b.content, i.taken_at,
+            "select i.id, i.audience, i.parent, i.kind, i.name, b.len, b.content, i.taken_at, i.edited_at,
                     i.changed::text::bigint as revision
              from items i left join blobs b on b.id = i.blob
              where i.audience = any($1) and i.trashed_at is null and i.kind in ('folder', 'photo', 'video', 'file')
@@ -57,6 +58,7 @@ impl Files {
                 size: row.len.unwrap_or_default() as u64,
                 content: row.content.map(Into::into),
                 taken_at: row.taken_at.to_jiff(),
+                edited_at: row.edited_at.map(|time| time.to_jiff()),
                 revision: row.revision as u64,
             })
             .collect();
