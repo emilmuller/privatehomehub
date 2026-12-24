@@ -72,9 +72,9 @@ fn main() {
         let Some(again) = single::only(ask.as_ref()) else { return };
         only = again;
     }
-    // Whoever has to say first who they are sees the earth meanwhile.
+    // Whoever has to say first who they are sees the scene of the theme meanwhile.
     if ask.is_some() && !matches!(&remember::people()[..], [person] if person.way_in == remember::WayIn::Open) {
-        hub_ui::expect_earth();
+        hub_ui::expect_scene(look::first_scene());
     }
     let app = gpui_kit::application().with_assets(hub_ui::Assets);
     // A click on the icon in the Dock.
