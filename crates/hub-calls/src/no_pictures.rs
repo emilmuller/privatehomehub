@@ -92,6 +92,8 @@ impl Sending {
     pub fn show_to(&self, _: &[Coding]) {}
 
     pub fn want_whole(&self, _: Kind) {}
+
+    pub fn begin(&self, _: Kind) {}
 }
 
 pub struct Opening;
