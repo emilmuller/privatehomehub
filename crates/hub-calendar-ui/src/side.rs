@@ -91,7 +91,7 @@ fn small_month(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElemen
     let first = region().first_weekday;
     let start = layout::week_start(page.small, first);
     let (from, to) = page.range();
-    let highlights = matches!(page.view, View::Week | View::Day);
+    let highlights = matches!(page.view, View::Week | View::Day | View::Family);
     let turn = |id, icon, name, by: i32| {
         Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| {
             this.small = this.small.saturating_add(by.months());

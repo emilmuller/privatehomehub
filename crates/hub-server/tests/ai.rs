@@ -2112,12 +2112,9 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
     let model = model(&owner, 100_000, |seen| match seen.last().as_str() {
         last if last.contains("Tidy up") => call("read_file", json!({ "path": "list.txt" })),
         last if last.contains("1\told") || last.contains("|old") || last.contains("1 old") => {
-            let change = json!({ "from": 1, "to": 1, "first": "old", "text": "tidy" });
+            let change = json!({ "path": "list.txt", "from": 1, "to": 1, "first": "old", "text": "tidy" });
             Say {
-                calls: vec![
-                    ("edit_file", json!({ "path": "list.txt", "changes": [change] })),
-                    ("run_command", json!({ "command": "cat list.txt" })),
-                ],
+                calls: vec![("edit_file", change), ("run_command", json!({ "command": "cat list.txt" }))],
                 ..Say::default()
             }
         }

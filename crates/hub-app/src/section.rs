@@ -66,6 +66,29 @@ pub struct Section {
     pub find: Option<Find>,
     pub create: Option<Create>,
     pub within: Option<Within>,
+    pub parts: &'static [Part],
+}
+
+/// What people look for by its own name although it is a part of a page, such as a view of the calendar. The search
+/// finds it.
+#[derive(Clone, Copy)]
+pub struct Part {
+    pub name: &'static str,
+    pub icon: Icon,
+    /// Shows it on the page.
+    pub enter: Option<fn(&mut Window, &mut App)>,
+}
+
+impl Part {
+    /// One that is in view as soon as the page is.
+    pub const fn of(name: &'static str, icon: Icon) -> Self {
+        Self { name, icon, enter: None }
+    }
+
+    pub const fn entered(mut self, enter: fn(&mut Window, &mut App)) -> Self {
+        self.enter = Some(enter);
+        self
+    }
 }
 
 /// Where a section is that has no window of its own.
@@ -98,6 +121,7 @@ impl Section {
             find: None,
             create: None,
             within: None,
+            parts: &[],
         }
     }
 
@@ -204,6 +228,11 @@ impl Section {
     /// counts there.
     pub const fn within(mut self, section: &'static str, enter: fn(&mut Window, &mut App)) -> Self {
         self.within = Some(Within { section, enter });
+        self
+    }
+
+    pub const fn parts(mut self, parts: &'static [Part]) -> Self {
+        self.parts = parts;
         self
     }
 

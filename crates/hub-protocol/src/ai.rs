@@ -769,6 +769,10 @@ pub struct ComputerCall {
     /// Refers to [`AiPart::Call::id`].
     #[serde(default)]
     pub call: String,
+    /// The entry of the conversation that this call belongs to. The AI has written all calls of an answer before it saw
+    /// what came of the first one.
+    #[serde(default)]
+    pub answer: Uuid,
     pub folder: String,
     pub name: String,
     pub input: Value,
