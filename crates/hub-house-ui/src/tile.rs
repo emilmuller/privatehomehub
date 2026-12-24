@@ -270,8 +270,8 @@ fn tools(device: &Rc<Device>, cx: &App) -> Vec<AnyElement> {
     if device.reachable {
         match device.kind {
             DeviceKind::Climate | DeviceKind::Setting if device.can("target") && device.target.is_some() => {
-                let colder = button("less", "minus", "Show less", step(device, -1.));
-                let warmer = button("more", "add", "Show more", step(device, 1.));
+                let colder = button("less", "minus", "Decrease", step(device, -1.));
+                let warmer = button("more", "add", "Increase", step(device, 1.));
                 let style = cx.style();
                 let target = words::measure(device.target.unwrap_or_default(), device.unit.as_deref());
                 tools.push(colder.into_any_element());

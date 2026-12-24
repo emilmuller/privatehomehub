@@ -49,7 +49,7 @@ function sign_in() {
     else if (!settings.token) ask_for('username', 'Enter your Home Assistant username');
     const answer = ask('GET', '/api/config');
     if (answer.status === 401) {
-        if (settings.username) throw new OutsideError('Home Assistant rejected the access token');
+        if (settings.username) throw new OutsideError('Home Assistant rejected the sign-in');
         ask_for('username', 'Your Home Assistant sign-in has expired. Sign in again');
     }
     if (!answer.ok) throw new OutsideError('No Home Assistant found at this address, or it is still starting');
