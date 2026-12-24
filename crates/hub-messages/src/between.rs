@@ -158,11 +158,13 @@ impl Messages {
                     Ok(HomeNews::Went(home)) => {
                         self.0.live.tell(To::Everyone, CHATS);
                         self.keep_going(home, Vec::new()).await;
+                        self.keep_guests(home, Vec::new()).await;
                     }
                     Ok(HomeNews::Changed(home, topic)) => self.hear(home, &topic),
                     Ok(HomeNews::Ended(home)) => {
                         self.forget_ended().await;
                         self.keep_going(home, Vec::new()).await;
+                        self.keep_guests(home, Vec::new()).await;
                     }
                     Err(RecvError::Lagged(_)) => {
                         self.forget_ended().await;
@@ -196,6 +198,7 @@ impl Messages {
     fn greet_soon(&self, home: Uuid) {
         self.learn(home, CONTACTS, move |this| async move { this.meet_people(home).await });
         self.learn(home, CALLS, move |this| async move { this.learn_calls(home).await });
+        self.learn(home, GUESTS, move |this| async move { this.learn_guests(home).await });
         self.learn(home, CHATS, move |this| async move {
             let greeted = this.greet(home).await;
             // What waits in the apps can go out now.
@@ -256,8 +259,7 @@ impl Messages {
         } else if topic == CALLS {
             self.learn(home, CALLS, move |this| async move { this.learn_calls(home).await });
         } else if topic == GUESTS {
-            // The apps ask for the ones of their chats.
-            self.0.live.tell(To::Everyone, GUESTS);
+            self.learn(home, GUESTS, move |this| async move { this.learn_guests(home).await });
         } else if topic == CONTACTS || topic == PEOPLE {
             self.learn(home, CONTACTS, move |this| async move { this.meet_people(home).await });
         }
@@ -920,6 +922,7 @@ where
         .route("/chats/calls", get(going_calls))
         .route("/chats/{id}/call", post(join_call))
         .route("/chats/{id}/call/left", post(leave_call))
+        .route("/chats/guests", get(guests))
         .route("/chats/{id}/guests", post(with_guests))
         .route("/chats/{id}/guests/door", post(guest_door))
         .route("/chats/{id}/visit", post(visit))
@@ -999,6 +1002,10 @@ async fn going_calls(State(messages): State<Messages>, home: FromHome) -> Answer
     Ok(Json(messages.going_for(&home).await?))
 }
 
+async fn guests(State(messages): State<Messages>, home: FromHome) -> Answer<Json<Vec<Guest>>> {
+    Ok(Json(messages.guests_for(&home).await?))
+}
+
 async fn join_call(
     State(messages): State<Messages>,
     home: FromHome,
@@ -1056,7 +1063,7 @@ async fn with_guests(
     home: FromHome,
     Path(chat): Path<Uuid>,
     Body(By { by, what }): Body<By<GuestWish>>,
-) -> Answer<Json<Vec<Guest>>> {
+) -> Answer<Json<()>> {
     speaks_for(&home, by.address)?;
     messages.require_kept_here(chat).await?;
     Ok(Json(messages.with_guests(by, chat, what).await?))
