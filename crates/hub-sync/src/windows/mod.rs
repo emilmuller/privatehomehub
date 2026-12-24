@@ -5,6 +5,7 @@
 //! stays known however often it is renamed or moved.
 
 mod answers;
+mod previews;
 mod root;
 mod scan;
 mod tell;

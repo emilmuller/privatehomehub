@@ -29,6 +29,7 @@ use super::{
     WindowsDisk,
     answers::Answers,
     lock, plain,
+    previews::Previews,
     tell::{Told, tell},
 };
 use crate::{
@@ -51,6 +52,7 @@ pub struct Explorer {
 pub struct Mounted {
     connection: Connection<Answers>,
     disk: Arc<WindowsDisk>,
+    _previews: Option<Previews>,
 }
 
 fn id(person: Uuid) -> io::Result<SyncRootId> {
@@ -160,7 +162,11 @@ impl Show for Explorer {
         if !is_there {
             tell(Told::NewFolder, path);
         }
-        Ok(Mounted { connection, disk })
+        let previews =
+            Previews::new(&id.to_os_string().to_string_lossy(), *person, session.clone(), self.runtime.clone());
+        // Without them it shows the same sign for all photos, and everything else works.
+        let previews = previews.inspect_err(|error| tracing::warn!(%error, "Explorer cannot ask for previews"));
+        Ok(Mounted { connection, disk, _previews: previews.ok() })
     }
 
     fn take_away(&self, place: &Place, mounted: Option<Mounted>) -> io::Result<Left> {
