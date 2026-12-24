@@ -48,6 +48,7 @@ pub async fn reply(
 fn finished(model: &Model, response: &Value, items: Vec<Value>) -> Result<Reply> {
     let mut parts = Vec::new();
     let mut refused = false;
+    let incomplete = response["incomplete_details"]["reason"].as_str();
     for item in &items {
         match item["type"].as_str().unwrap_or_default() {
             "reasoning" => {
@@ -67,7 +68,7 @@ fn finished(model: &Model, response: &Value, items: Vec<Value>) -> Result<Reply>
             "function_call" => parts.push(Part::Call(ToolCall {
                 id: item["call_id"].as_str().unwrap_or_default().into(),
                 name: item["name"].as_str().unwrap_or_default().into(),
-                input: parse_input(item["arguments"].as_str().unwrap_or_default()),
+                input: parse_input(item["arguments"].as_str().unwrap_or_default(), incomplete.is_some()),
             })),
             "web_search_call" => {
                 let query = item["action"]["query"].as_str().unwrap_or("the web");
@@ -76,7 +77,7 @@ fn finished(model: &Model, response: &Value, items: Vec<Value>) -> Result<Reply>
             _ => {}
         }
     }
-    let stop = match response["incomplete_details"]["reason"].as_str() {
+    let stop = match incomplete {
         Some("content_filter") => Stop::Refused,
         Some(_) => Stop::Length,
         None if parts.iter().any(|part| matches!(part, Part::Call(_))) => Stop::Calls,

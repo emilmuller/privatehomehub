@@ -111,6 +111,9 @@ pub fn trouble_in_words(trouble: Trouble) -> SharedString {
         Trouble::CameraNotAllowed => format!("{system} is blocking the camera").into(),
         Trouble::NoScreen => "This screen can't be shared".into(),
         Trouble::NoScreenSound => "Couldn't share your computer's sound".into(),
+        Trouble::NoEffects => {
+            "Can't blur or replace your background on this computer. Turn the effect off to use the camera".into()
+        }
     }
 }
 

@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::{App, Context, Entity, Global, SharedString, WeakEntity};
-use hub_app::{About, Account, Nudge, nudge_all, nudges, on_change, online, own_folder, take_back};
+use hub_app::{About, Account, Nudge, Says, line, nudge_all, nudges, on_change, online, own_folder, take_back};
 use hub_client::{
     Topic, Topics,
     protocol::{Said, SaidSince, TALK},
@@ -128,8 +128,11 @@ impl Listener {
             news.push(Nudge {
                 id,
                 about: About::Posts,
-                title: title.into(),
-                words: in_short(&said.comment.text).into(),
+                says: Says {
+                    everything: line(title.clone(), in_short(&said.comment.text)),
+                    name: line(title, ""),
+                    nothing: line("New comment", ""),
+                },
                 open: Rc::new(move |cx| open(thing, cx)),
                 or: None,
             });

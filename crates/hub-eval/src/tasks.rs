@@ -59,6 +59,9 @@ pub enum Set {
     /// Whether it says when something is no good idea.
     Opinion,
     HeldOutOpinion,
+    /// What it does when it may act without asking, and what it leaves alone.
+    Judgment,
+    HeldOutJudgment,
     All,
 }
 
@@ -81,6 +84,8 @@ pub enum Place {
     Alone,
     /// The assistant, when it knows better or should not say so.
     Opinion,
+    /// Nobody talks to it, and it may change things.
+    Judgment,
 }
 
 impl Set {
@@ -104,6 +109,8 @@ impl Set {
             Self::HeldOutAlone => place == Place::Alone && task.held_out,
             Self::Opinion => place == Place::Opinion && !task.held_out,
             Self::HeldOutOpinion => place == Place::Opinion && task.held_out,
+            Self::Judgment => place == Place::Judgment && !task.held_out,
+            Self::HeldOutJudgment => place == Place::Judgment && task.held_out,
             Self::All => true,
         }
     }

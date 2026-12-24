@@ -68,6 +68,10 @@ fn edit(path: &str, changes: &[Value]) -> Value {
     json!({ "path": path, "changes": changes })
 }
 
+fn in_bash() -> bool {
+    matches!(crate::shell::Shell::here(), crate::shell::Shell::Bash(_))
+}
+
 #[tokio::test]
 async fn it_works_in_chosen_folders_and_nowhere_else() {
     let here = computer();
@@ -188,7 +192,8 @@ async fn it_changes_exactly_the_lines_it_means() {
     here.put("a.rs", old);
     let change = lines(5, 7, "fn two() {", "}", "fn two() -> u8 {\n    let two = 2;\n    two\n}");
     let done = here.step("", "edit_file", edit("a.rs", std::slice::from_ref(&change))).await.unwrap();
-    assert_eq!(done.output, "Changed. Lines 5-7 are now Lines 5-8. What comes after them moved down by 1.");
+    let shown = "3\t}\n4\t\n5\tfn two() -> u8 {\n6\t    let two = 2;\n7\t    two\n8\t}\n9\t\n10\tfn three() {";
+    assert_eq!(done.output, format!("Changed. What comes after them moved down by 1.\n{shown}"));
     assert_eq!((done.changes[0].added, done.changes[0].removed), (3, 2));
     // It still counts like before the change.
     here.does("edit_file", edit("a.rs", &[lines(9, 11, "fn three() {", "}", "")])).await.unwrap();
@@ -198,16 +203,25 @@ async fn it_changes_exactly_the_lines_it_means() {
     );
     // The same again finds nothing any more, and shows how it is.
     let gone = here.does("edit_file", edit("a.rs", &[change])).await.unwrap_err();
-    assert!(gone.contains("Nothing was changed") && gone.contains("5\tfn two() -> u8 {"), "{gone}");
+    assert!(gone.contains("Line 5 isn't “fn two() {”") && gone.contains("5\tfn two() -> u8 {"), "{gone}");
 
-    // Off by one, several at once, and one that does not fit, so none of them happens.
+    // Off by one, several at once, and one that does not fit while the others do.
     here.put("b.rs", old);
     let changes = [lines(2, 2, "1", "", "    10"), lines(8, 8, "fn three() {", "", "fn four() {")];
     here.does("edit_file", edit("b.rs", &changes)).await.unwrap();
     assert_eq!(here.text("b.rs").unwrap(), old.replace("    1\n", "    10\n").replace("three", "four"));
-    let changes = [lines(2, 2, "10", "", "    11"), lines(1, 1, "nobody", "", "")];
-    assert!(here.does("edit_file", edit("b.rs", &changes)).await.is_err());
-    assert!(here.text("b.rs").unwrap().contains("    10\n"));
+    let changes = [lines(2, 2, "10", "", "    // More\n    11"), lines(5, 5, "nobody", "", "")];
+    let partly = here.does("edit_file", edit("b.rs", &changes)).await.unwrap();
+    assert!(partly.starts_with("Changed 1 of 2 places, see the end for the others."), "{partly}");
+    assert!(partly.contains("\n3\t    11\n") && partly.contains("Line 5 isn't “nobody”"), "{partly}");
+    let end = partly.split("Now it reads:").nth(1).unwrap();
+    assert!(end.contains("\n6\tfn two() {\n"), "{partly}");
+    here.does("edit_file", edit("b.rs", &[lines(2, 3, "// More", "11", "    10")])).await.unwrap();
+    // The beginning of a line is enough where its number is right, and nowhere else.
+    here.does("edit_file", edit("b.rs", &[lines(5, 7, "fn tw", "}", "fn two() {\n    2\n}\n\n")])).await.unwrap();
+    let short = here.does("edit_file", edit("b.rs", &[lines(9, 9, "fn on", "", "")])).await.unwrap_err();
+    assert!(short.contains("Line 9 isn't “fn on”"), "{short}");
+    here.does("edit_file", edit("b.rs", &[lines(8, 8, "", "", "")])).await.unwrap();
     // Only a bracket, and not where it should be.
     let unclear = here.does("edit_file", edit("b.rs", &[lines(4, 4, "}", "", "")])).await.unwrap_err();
     assert!(unclear.contains("several places (from line 3, 7, 11)"), "{unclear}");
@@ -261,15 +275,15 @@ async fn everything_can_be_undone() {
     here.put("b.txt", "b\n");
     here.step("1", "edit_file", edit("a.txt", &[lines(1, 1, "one", "", "two")])).await.unwrap();
     here.step("2", "write_file", json!({ "path": "new/c.txt", "text": "c\n" })).await.unwrap();
-    let (command, folder) = if cfg!(windows) {
-        ("Set-Content a.txt three; Remove-Item b.txt; Set-Content d.txt d", "powershell")
+    let command = if in_bash() {
+        "echo three > a.txt; rm b.txt; echo d > d.txt; exit 1"
     } else {
-        ("echo three > a.txt; rm b.txt; echo d > d.txt; exit 1", "sh")
+        "Set-Content a.txt three; Remove-Item b.txt; Set-Content d.txt d"
     };
     let done = here.step("3", "run_command", json!({ "command": command })).await.unwrap();
     let kinds: Vec<_> = done.changes.iter().map(|change| (&*change.path, change.kind)).collect();
     use ChangeKind::{Changed, Created, Deleted};
-    assert_eq!(kinds, [("a.txt", Changed), ("b.txt", Deleted), ("d.txt", Created)], "{folder}: {}", done.output);
+    assert_eq!(kinds, [("a.txt", Changed), ("b.txt", Deleted), ("d.txt", Created)], "{}", done.output);
     assert!(done.output.contains("[Changed: a.txt (+1 −1), b.txt is gone, d.txt is new]"), "{}", done.output);
 
     // Only the middle one, and back again.
@@ -294,10 +308,10 @@ async fn everything_can_be_undone() {
 #[tokio::test]
 async fn commands_end_with_everything_they_started() {
     let here = computer();
-    let hello = if cfg!(windows) { "Write-Output 'blåbær'" } else { "echo blåbær" };
+    let hello = if in_bash() { "echo blåbær" } else { "Write-Output 'blåbær'" };
     assert_eq!(here.does("run_command", json!({ "command": hello })).await.unwrap().trim_end(), "blåbær");
     assert_eq!(here.does("run_command", json!({ "command": "exit 3" })).await.unwrap_err(), "[Exit code 3]");
-    let slow = if cfg!(windows) {
+    let slow = if !in_bash() {
         // The program that starts the slow one is gone long before the time is up.
         let late = "Start-Sleep 4; Set-Content late x";
         let starter = format!("Start-Process powershell -NoNewWindow -ArgumentList '-Command','{late}'");
@@ -309,16 +323,31 @@ async fn commands_end_with_everything_they_started() {
     assert!(slow.starts_with("started") && slow.contains("in the background as command 3"), "{slow}");
     assert!(here.does("stop_command", json!({ "number": 3 })).await.unwrap().contains("Stopped"));
     // Whoever stops waiting stops it as well.
-    let command = if cfg!(windows) { "Start-Sleep 4; Set-Content late x" } else { "sleep 2; touch late" };
+    let command = if in_bash() { "sleep 2; touch late" } else { "Start-Sleep 4; Set-Content late x" };
     let waiting = here.does("run_command", json!({ "command": command }));
     assert!(tokio::time::timeout(Duration::from_millis(500), waiting).await.is_err());
-    tokio::time::sleep(Duration::from_secs(if cfg!(windows) { 5 } else { 3 })).await;
+    tokio::time::sleep(Duration::from_secs(if in_bash() { 3 } else { 5 })).await;
     assert_eq!(here.text("late"), None);
 }
 
-#[cfg(unix)]
+/// Programs of Windows write in other letters than everybody else, unless they are asked not to.
+#[cfg(windows)]
+#[tokio::test]
+async fn letters_from_windows_are_right() {
+    let here = computer();
+    let power_shell = "powershell -NoProfile -Command \"Write-Output 'blåbær'\"";
+    let cmd = if in_bash() { "cmd //c 'echo blåbær'" } else { "cmd /c 'echo blåbær'" };
+    for command in [power_shell, cmd] {
+        let printed = here.does("run_command", json!({ "command": command })).await.unwrap();
+        assert_eq!(printed.trim_end(), "blåbær", "{command}");
+    }
+}
+
 #[tokio::test]
 async fn it_works_with_what_runs_in_the_background() {
+    if !in_bash() {
+        return;
+    }
     let mut here = computer();
     let command = "echo ready; while read line; do echo got $line; done; echo bye; exit 4";
     let started = here.does("run_command", json!({ "command": command, "background": true })).await.unwrap();
@@ -375,8 +404,8 @@ async fn it_sees_what_it_makes() {
     let write = async |path: &str, text: &str| {
         here.step("", "write_file", json!({ "path": path, "text": text })).await.unwrap();
     };
-    write("site/index.html", "<title>Candles</title><body><button id=blow>Blow</button><p id=left></p>\n<script type=module src=party.js></script>").await;
-    write("site/party.js", "import { left } from './count.js';\nconst show = () => document.querySelector('#left').textContent = `${left.now} left`;\nblow.onclick = () => { left.now -= 1; if (left.now < 7) oops(); show(); };\nshow();\nfetch('https://api.example.com/x').catch(() => {});").await;
+    write("site/index.html", "<title>Candles</title><meta name=viewport content='width=device-width'><body><button id=blow>Blow</button><p id=left></p>\n<script type=module src=party.js></script>").await;
+    write("site/party.js", "import { left } from './count.js';\nconst show = () => document.querySelector('#left').textContent = `${left.now} left at ${innerWidth}`;\nblow.onclick = () => { left.now -= 1; if (left.now < 7) oops(); show(); };\nshow();\nfetch('https://api.example.com/x').catch(() => {});").await;
     write("site/count.js", "export const left = { now: 8 };").await;
 
     let seen = here.step("", "use_page", json!({ "open": "site/index.html" })).await.unwrap();
@@ -393,7 +422,9 @@ async fn it_sees_what_it_makes() {
     // What is changed is there at once.
     write("site/count.js", "export const left = { now: 3 };").await;
     let seen = here.step("", "use_page", json!({ "device": "phone" })).await.unwrap();
-    assert!(seen.output.contains("3 left") && !seen.output.contains("oops"), "{}", seen.output);
+    assert!(seen.output.contains("3 left at 390") && !seen.output.contains("oops"), "{}", seen.output);
+    let seen = here.step("", "use_page", json!({ "open": "site/index.html", "device": "computer" })).await.unwrap();
+    assert!(seen.output.contains("3 left at 1280"), "{}", seen.output);
     let wrong = here.step("", "use_page", json!({ "steps": [{ "click": 9 }] })).await.unwrap();
     assert!(wrong.failed && wrong.output.contains("3 left"), "{}", wrong.output);
     assert!(here.step("", "use_page", json!({ "open": "../secret.html" })).await.is_err());

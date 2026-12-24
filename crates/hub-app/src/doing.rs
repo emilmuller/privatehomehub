@@ -8,7 +8,7 @@ use std::{
 
 use gpui_kit::{App, Context, Global, SharedString};
 
-use crate::{About, Nudge, nudge};
+use crate::{About, Nudge, Says, nudge};
 
 /// Whoever waits less than this is still there and sees that it is done.
 const LONG: Duration = Duration::from_secs(3 * 60);
@@ -81,7 +81,8 @@ pub fn done_doing(id: &'static str, result: Option<(SharedString, SharedString)>
         && since.elapsed() >= LONG
         && cx.active_window().is_none()
     {
-        nudge(Nudge { id: id.into(), about: About::App, title, words, open: doing.open, or: None }, cx);
+        let says = Says::openly(title, words);
+        nudge(Nudge { id: id.into(), about: About::App, says, open: doing.open, or: None }, cx);
     }
 }
 

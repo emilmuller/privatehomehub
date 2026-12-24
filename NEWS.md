@@ -2,6 +2,7 @@
 
 Release notes that the app shows for a new version, newest first. Every version has a heading with only its number, and a list of changes that people at home notice.
 
-## 0.1.0
+## 0.2.0
 
+- The first release: calendar, messages, calls, photos, files, mail, posts, weather and the assistant.
 - Automatic updates for the hub and the app.

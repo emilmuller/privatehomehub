@@ -10,7 +10,11 @@
 //! The microphone and the camera are only on while the person is in a call and wants them to be, or while they try them
 //! out (`testing`).
 
+#[cfg(windows)]
+mod dressing;
 mod engine;
+#[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "effects only come where there are cameras"))]
+mod pace;
 #[cfg(windows)]
 mod pictures;
 #[cfg(not(windows))]
@@ -25,7 +29,12 @@ mod tones;
 use std::{
     collections::HashMap,
     net::IpAddr,
-    sync::{Arc, Mutex, PoisonError, mpsc},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        mpsc,
+    },
     time::Duration,
 };
 
@@ -38,6 +47,7 @@ pub use hub_call::{
     keys::{Kind, Part},
     ring::{Ending, From, Giving, Stage},
 };
+pub use hub_looks::{Behind, Look, Scene};
 pub use hub_video::{Coding, Image};
 use serde::{Deserialize, Serialize};
 pub use testing::{SoundTest, Testing};
@@ -171,6 +181,8 @@ pub struct Setup {
     pub devices: Devices,
     /// Uses made-up sound and pictures and opens neither microphone nor camera nor speakers. For trying things.
     pub pretend: bool,
+    /// What the made-up camera sees, such as a photo of somebody at a desk. Without it, that is a ball and a head.
+    pub pretend_view: Option<PathBuf>,
     /// Only uses these addresses. For tests on one computer.
     pub places: Option<Vec<IpAddr>>,
 }
@@ -185,6 +197,8 @@ pub enum Trouble {
     NoCamera,
     CameraNotAllowed,
     NoScreen,
+    /// The background can't be hidden on this computer, so the camera is off.
+    NoEffects,
     /// Others see the screen, but do not hear what the computer plays.
     NoScreenSound,
 }
@@ -247,6 +261,8 @@ pub struct Person {
 pub enum Place {
     /// What the person themselves sends, as in a mirror.
     Mine,
+    /// The same, for a window in which they choose how they look. Only there while somebody holds a [`Preview`].
+    Preview,
     /// The camera or the screen of somebody, by [`Person::seat`].
     Camera(u16),
     Screen(u16),
@@ -262,6 +278,12 @@ struct Views {
     seen: Arc<Mutex<HashMap<Place, Seen>>>,
     /// How large each place is drawn, in pixels.
     drawn: Arc<Mutex<HashMap<Place, (u32, u32)>>>,
+    /// How the person wants to look. The camera asks for it with every picture.
+    look: Arc<Mutex<Look>>,
+    /// How many windows show them themselves, whether they are in a call or not.
+    previews: Arc<AtomicUsize>,
+    /// Why they don't.
+    preview_trouble: watch::Sender<Option<Trouble>>,
 }
 
 impl Views {
@@ -272,6 +294,15 @@ impl Views {
     #[cfg_attr(not(windows), expect(dead_code, reason = "pictures only come where there are cameras"))]
     fn show(&self, place: Place, picture: Option<Image>) {
         self.seen(place).send_replace(picture.map(Arc::new));
+    }
+
+    #[cfg_attr(not(windows), expect(dead_code, reason = "pictures only come where there are cameras"))]
+    fn look(&self) -> Look {
+        self.look.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn previews(&self) -> bool {
+        self.previews.load(Relaxed) > 0
     }
 
     /// The size of a place, or `None` if nobody said it yet.
@@ -321,6 +352,16 @@ struct Inputs(mpsc::Sender<Input>);
 impl Drop for Inputs {
     fn drop(&mut self) {
         _ = self.0.send(Input::Close);
+    }
+}
+
+/// Somebody looks at themselves. See [`Caller::preview`].
+pub struct Preview(Caller);
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        self.0.views.previews.fetch_sub(1, Relaxed);
+        self.0.tell(Input::Preview);
     }
 }
 
@@ -397,6 +438,25 @@ impl Caller {
 
     pub fn use_devices(&self, devices: Devices) {
         self.tell(Input::Use(devices));
+    }
+
+    /// From now on, others see the person like this.
+    pub fn use_look(&self, look: Look) {
+        *self.views.look.lock().unwrap_or_else(PoisonError::into_inner) = look;
+        self.tell(Input::Preview);
+    }
+
+    /// Shows the person themselves at [`Place::Preview`] for as long as somebody holds what comes back. This turns the
+    /// camera on, but nothing of it leaves this device unless there is a call with the camera on.
+    pub fn preview(&self) -> Preview {
+        self.views.previews.fetch_add(1, Relaxed);
+        self.tell(Input::Preview);
+        Preview(self.clone())
+    }
+
+    /// Why there is nothing at [`Place::Preview`].
+    pub fn preview_trouble(&self) -> watch::Receiver<Option<Trouble>> {
+        self.views.preview_trouble.subscribe()
     }
 
     /// Records what the microphone hears, and then plays it to the person. Nobody else hears any of it.

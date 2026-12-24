@@ -54,6 +54,7 @@ impl Account {
         crate::own::make(self.me.user_id);
         cx.set_global(self);
         cx.set_global(SomebodyIsIn(true));
+        crate::nudge::enter(cx);
         cx.set_global(HubIs::There);
         let news = cx.global::<TheNews>().0.clone();
         news.update(cx, |news, cx| {
