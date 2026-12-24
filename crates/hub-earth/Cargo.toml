@@ -9,10 +9,9 @@ publish.workspace = true
 anyhow.workspace = true
 bytemuck = { workspace = true, features = ["derive"] }
 glam = { workspace = true, features = ["bytemuck"] }
+hub-gpu.workspace = true
 image.workspace = true
 jiff.workspace = true
-pollster.workspace = true
-wgpu.workspace = true
 
 [dev-dependencies]
 jpeg-encoder.workspace = true

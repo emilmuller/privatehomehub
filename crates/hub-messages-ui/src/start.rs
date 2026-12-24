@@ -20,8 +20,8 @@ use uuid::Uuid;
 use crate::{chats::Chats, faces::emblem, rows::first_name};
 
 /// What the AI does in a chat, in words everybody understands.
-pub const WITH_AI: &str =
-    "It can read this chat on your hub and replies when it can help. Everyone can see that it's in the chat.";
+pub const WITH_AI: &str = "It can read this chat on your hub, replies when it can help, and remembers what's worth keeping \
+     for the people in it. Everyone can see and delete what it remembers.";
 pub const WITHOUT_AI: &str = "Only the people in the chat can read the messages.";
 
 pub struct NewChat {

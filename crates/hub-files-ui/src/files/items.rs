@@ -11,14 +11,14 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, Loaded, is_anything_done, undo, words};
 use hub_client::protocol::{File, FileKind, Space};
 use hub_ui::{
-    ActiveStyle, Button, Field, FileIcon, Icon, Kind, Lasso, Lassoed, Notice, Picked, StyledText, Tone, begin_lasso,
-    lasso, open_menu, progress_ring,
+    ActiveStyle, Field, FileIcon, Icon, Lasso, Lassoed, Notice, Picked, StyledText, Tone, begin_lasso, lasso,
+    open_menu, progress_ring,
 };
 use uuid::Uuid;
 
 use super::{
     Explorer, as_photo,
-    deeds::{Deed, is_cut},
+    deeds::is_cut,
     grid::Grid,
     habits::{Look, View},
     icon_of,
@@ -28,7 +28,7 @@ use super::{
     things,
 };
 use crate::{
-    chosen::{bar, choose_button},
+    chosen::choose_button,
     cover::photo,
     pick::{self, Wanted},
     uploads::Target,
@@ -663,33 +663,5 @@ impl Explorer {
         };
         open_menu(at, options, pick, window, cx);
         cx.notify();
-    }
-
-    /// What can be done with everything that is chosen.
-    pub fn actions(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // While a frame is drawn, it would be in the way.
-        let room = self.room(window, cx);
-        let files = if self.lasso.is_some() { Vec::new() } else { self.all_chosen() };
-        // One can do more, but not with a button for each.
-        let deeds: Vec<Deed> = self.deeds(&files, cx).into_iter().filter(|deed| deed.for_many()).collect();
-        let buttons: Vec<AnyElement> = deeds
-            .into_iter()
-            .map(|deed| {
-                let (icon, text, _) = deed.looks();
-                let files = files.clone();
-                let button =
-                    if room < 640. { Button::icon_only(text, icon, text) } else { Button::new(text, text).icon(icon) };
-                button
-                    .kind(Kind::Subtle)
-                    .on_click(cx.listener(move |this, _, window, cx| this.act(deed, &files, window, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        let none = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.chosen.clear();
-            cx.notify();
-        });
-        // One that was only clicked is no reason to put something in the way.
-        bar(if files.len() > 1 { files.len() } else { 0 }, |_, _| buttons, none, window, cx)
     }
 }

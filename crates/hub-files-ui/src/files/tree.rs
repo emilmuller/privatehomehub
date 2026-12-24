@@ -10,7 +10,7 @@ use hub_ui::{
     ActiveStyle, Edge, FileIcon, Icon, Picked, open_menu, side, side_heading, side_item, side_item_with, side_title,
 };
 
-use super::{Explorer, TREE, deeds::Deed, places::Where};
+use super::{Explorer, TREE, deeds::Deed, places::Where, spans};
 use crate::uploads::Target;
 
 const DEEPER: f32 = 14.;
@@ -75,7 +75,10 @@ impl Explorer {
             .children(rows)
             .child(div().flex_none().h(px(10.)))
             .child(trash);
-        let content = div().size_full().flex().flex_col().child(side_title("Files", div(), window, cx)).child(list);
+        // The path is above it then, and the corner of the window says that these are the files.
+        let title = (!spans(cx)).then(|| side_title("Files", div(), window, cx));
+        let list = list.when(title.is_none(), |this| this.pt(px(8.)));
+        let content = div().size_full().flex().flex_col().children(title).child(list);
         side(TREE.0, Edge::Left, TREE.1, content, cx)
     }
 

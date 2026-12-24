@@ -271,6 +271,16 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("Here you are a member of a chat") {
         return in_a_chat(last, turn);
     }
+    if is_told("their home hub keeps what they will want to know again") {
+        // The hub puts a number in front of every message.
+        let said = question.lines().find(|line| line.contains("strawberries"));
+        let number = said.and_then(|line| line.split(' ').next()?.parse::<u32>().ok());
+        let made = number.map(|number| format!("{number}: Mia cannot have strawberries, she gets a rash"));
+        return Say { made: made.unwrap_or_else(|| "none".into()), ..Say::default() };
+    }
+    if is_told("a sentence that somebody wants to keep of them for years") {
+        return Say { text: "yes", ..Say::default() };
+    }
     if is_told("You sort what is on a family's calendar") {
         return Say { made: day::natures(&question), ..Say::default() };
     }

@@ -1,4 +1,5 @@
-//! The top of the page: back, forward, up, and the path, which can be clicked and typed. And the line at the bottom.
+//! The top of the page: back, forward, up, the path, which can be clicked and typed, and the search. And the line at the
+//! bottom.
 
 use gpui_kit::component::input::{Enter, Escape, IndentInline, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
@@ -9,12 +10,11 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, go_to, words};
 use hub_client::protocol::{File, FileKind};
 use hub_ui::{
-    ActiveStyle, Button, Field, FileIcon, Icon, Picked, StyledText, Toolbar, is_searching, list_folds, menu, open_menu,
+    ActiveStyle, Button, Field, FileIcon, Icon, Picked, StyledText, Toolbar, is_searching, menu, open_menu, page_width,
     status_bar,
 };
 
-use super::{Explorer, habits::View, keys::keys, order::Column, places::Where, things};
-use crate::pick::{self, Wanted};
+use super::{Explorer, keys::keys, places::Where, spans, things};
 
 /// The path while somebody types it.
 pub struct Typing {
@@ -25,17 +25,20 @@ pub struct Typing {
     _changes: Subscription,
 }
 
-/// With less over the files, the search is only a button.
+/// With less room than this, the search is only a button.
 const ROOM_FOR_SEARCH: f32 = 640.;
+/// With less, only the way back is a button. The path leads up as well, and the mouse and the keys go forward.
+const ROOM_FOR_WAYS: f32 = 480.;
 
-/// What the search takes of the room over the files while nobody uses it.
+/// What the search takes of the room while nobody uses it.
 fn search_width(room: f32) -> f32 {
-    if room < ROOM_FOR_SEARCH { 40. } else { (room * 0.2).clamp(172., 220.) }
+    if room < ROOM_FOR_SEARCH { 40. } else { (room * 0.26).clamp(172., 340.) }
 }
 
 impl Explorer {
+    /// How to get somewhere: back, forward, up, the path, and the search.
     pub fn toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Toolbar {
-        let room = self.whole_room(window, cx);
+        let room = if spans(cx) { page_width(window, cx).as_f32() } else { self.whole_room(window, cx) };
         let up = self.folders.read(cx).up(&self.here).is_some();
         let step = |id: &'static str, icon: &'static str, name: &str, able: bool| {
             Button::icon_only(id, Icon::Named(icon), name.to_owned()).disabled(!able)
@@ -44,8 +47,7 @@ impl Explorer {
             step("back", "back", &format!("Back ({})", keys("Alt+Left")), !self.back.is_empty())
                 .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
         );
-        // The path leads up as well, and the mouse and the keys go forward.
-        let ways = match list_folds(window, cx) {
+        let ways = match room < ROOM_FOR_WAYS {
             true => ways,
             false => ways
                 .child(
@@ -58,7 +60,7 @@ impl Explorer {
                 ),
         };
         let path = div().flex_1().min_w_0().occlude().child(self.path(room, cx));
-        // It takes whatever the tools leave.
+        // It takes whatever the search leaves.
         let lead = div()
             .flex()
             .flex_grow(1000.)
@@ -68,77 +70,21 @@ impl Explorer {
             .gap(px(6.))
             .child(ways)
             .child(path);
-
-        let look = self.look(cx);
-        let views = [
-            ("Extra large icons", "Ctrl+Shift+1", Icon::Named("large-icons")),
-            ("Large icons", "Ctrl+Shift+2", Icon::Named("large-icons")),
-            ("Small icons", "Ctrl+Shift+3", Icon::Named("small-icons")),
-            ("Details", "Ctrl+Shift+4", Icon::Named("details")),
-        ];
-        let sorts = [("Name", Column::Name), ("Added", Column::Added), ("Type", Column::Kind), ("Size", Column::Size)];
-        let now = View::ALL.iter().position(|view| *view == look.view).unwrap_or(1);
-        let mut options: Vec<Picked> = Vec::new();
-        for (index, (name, shortcut, icon)) in views.into_iter().enumerate() {
-            let picked = Picked::from(name).keys(keys(shortcut));
-            options.push(picked.icon(if index == now { Icon::Check } else { icon }));
-        }
-        for (index, (name, column)) in sorts.into_iter().enumerate() {
-            let icon = match look.by {
-                Some(by) if by == column && look.down => Icon::Named("sort-down"),
-                Some(by) if by == column => Icon::Named("sort-up"),
-                _ => Icon::Named("sort"),
-            };
-            let picked = Picked::from(format!("Sort by {}", name.to_lowercase())).icon(icon);
-            options.push(if index == 0 { picked.divided() } else { picked });
-        }
-        let page = cx.weak_entity();
-        let trigger = Button::icon_only("view", views[now].2, "View and sort");
-        let view = menu("view-menu", trigger, Anchor::TopRight, options, move |index, _, cx| {
-            let _ = page.update(cx, |page, cx| match index.checked_sub(View::ALL.len()) {
-                None => page.look_as(View::ALL[index], cx),
-                Some(sort) => page.sort_by(sorts[sort].1, cx),
-            });
-        });
-        let aside =
-            Button::icon_only("aside-button", Icon::Named("preview-pane"), format!("Details pane ({})", keys("Alt+P")))
-                .on_click(cx.listener(|this, _, _, cx| this.turn_aside(cx)));
-        let aside = gpui_kit::component::Selectable::selected(aside, self.habits.read(cx).aside());
         // With little room the search is a button, and takes the place of the path while somebody uses it.
         let (is_tight, is_searching) = (room < ROOM_FOR_SEARCH, is_searching(&self.search, window, cx));
-        let toolbar = Toolbar::new("").inner();
-        let toolbar = if is_tight && is_searching { toolbar } else { toolbar.lead(lead) };
         let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
-        let toolbar = toolbar.right(match (is_tight, is_searching) {
-            (true, false) => div().child(Button::icon_only("search", Icon::Search, "Search all files").on_click(
-                cx.listener(|this, _, window, cx| this.search.update(cx, |search, cx| search.focus(window, cx))),
-            )),
-            (true, true) => div().w(px((room - 290.).max(120.))).px(px(4.)).child(search),
-            (false, _) => div().w(px(search_width(room))).px(px(4.)).child(search),
-        });
-        let toolbar = toolbar.right(view);
-        // It has no room there in a narrow window.
-        let toolbar = if self.can_have_aside(window, cx) { toolbar.right(aside) } else { toolbar };
-        let Some(target) = self.folders.read(cx).target(&self.here) else { return toolbar };
-        let uploads = self.uploads.clone();
-        let page = cx.entity().downgrade();
-        let options = vec![
-            Picked::from("New folder").icon(Icon::Named("folder-add")).keys(keys("Ctrl+Shift+N")),
-            Picked::from("Upload files").icon(Icon::File).divided(),
-            Picked::from("Upload folder").icon(Icon::Upload),
-        ];
-        let trigger = match list_folds(window, cx) {
-            true => Button::icon_only("add", Icon::Add, "Add"),
-            false => Button::new("add", "Add").icon(Icon::Add).primary(),
-        };
-        let add = menu("add-menu", trigger, Anchor::TopRight, options, move |index, window, cx| match index {
-            0 => {
-                let _ = page.update(cx, |page, cx| page.make_folder(cx));
+        // What can be done here comes below, and belongs to it.
+        let toolbar = Toolbar::new("").inner().bare();
+        match (is_tight, is_searching) {
+            (true, false) => {
+                let find = cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.search.update(cx, |search, cx| search.focus(window, cx));
+                });
+                toolbar.lead(lead).right(Button::icon_only("search", Icon::Search, "Search all files").on_click(find))
             }
-            1 => pick::ask_for(uploads.clone(), target, Wanted::Files, window, cx),
-            _ => pick::ask_for(uploads.clone(), target, Wanted::Folder, window, cx),
-        });
-        toolbar.right(div().px(px(4.)).child(add))
+            (true, true) => toolbar.lead(div().flex_grow(1000.).flex_basis(px(0.)).min_w_0().occlude().child(search)),
+            (false, _) => toolbar.lead(lead).right(div().w(px(search_width(room))).child(search)),
+        }
     }
 
     /// Where somebody is. Every step leads there, the arrows between them list what else is there, and a click next to
@@ -162,7 +108,7 @@ impl Explorer {
             steps.iter().map(|(_, name)| (name.chars().count() as f32 * 7. + 40.).min(200.)).sum()
         };
         // What the buttons and the search around it leave.
-        let room = room - search_width(room) - 370.;
+        let room = room - search_width(room) - 220.;
         let hidden = (0..last).find(|from| letters(&way[*from..]) < room).unwrap_or(last);
         let icon = way[0].0.icon();
         let more = (hidden > 0).then(|| {

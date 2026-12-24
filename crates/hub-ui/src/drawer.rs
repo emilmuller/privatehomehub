@@ -90,12 +90,8 @@ pub fn with_list(
         return whole.child(page);
     }
     let away = |_: &ClickEvent, window: &mut Window, cx: &mut App| set_open(false, window, cx);
-    let settling = || Animation::new(PAGE).with_easing(settle);
-    let shade = div().id("behind-the-list").absolute().inset_0().occlude().bg(SHADE).on_click(away).with_animation(
-        "shade",
-        settling(),
-        |this, t| this.opacity(t),
-    );
+    // A click anywhere else lets it go. The page does not get dark for it: programs do not do that, only websites do.
+    let elsewhere = div().id("behind-the-list").absolute().inset_0().occlude().on_click(away);
     let list = div()
         .id("list-in-front")
         .absolute()
@@ -104,8 +100,10 @@ pub fn with_list(
         .map(|this| in_front(this, cx))
         .when(after == AfterClick::Goes, |this| this.on_click(away))
         .child(list)
-        .with_animation("list", settling(), |this, t| this.left(px(-60. * (1. - t))).opacity(t));
-    whole.child(page).child(shade).child(list)
+        .with_animation("list", Animation::new(PAGE).with_easing(settle), |this, t| {
+            this.left(px(-60. * (1. - t))).opacity(t)
+        });
+    whole.child(page).child(elsewhere).child(list)
 }
 
 /// Something more about a page, on its right: beside it when both have room, and in front of it otherwise.

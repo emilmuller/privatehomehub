@@ -4,12 +4,13 @@
 //! - [`rule_days`] finds days that move around, such as full moons, Easter or the first Sunday of Advent.
 //! - [`catalogue`] holds the feasts and other special days of many cultures as such rules.
 //! - [`holidays`] knows the public holidays of almost every country.
-//! - [`sun_on`] knows when the sun comes up and goes down, anywhere.
+//! - [`sun_on`] knows when the sun comes up and goes down, anywhere, and [`sun_stands`] and [`moon_stands`] where they are.
 //! - [`read`] understands events the way people write them, in English and the languages in `languages`.
 
 pub mod catalogue;
 mod days;
 mod describe;
+mod heaven;
 pub mod holidays;
 mod language;
 mod place;
@@ -21,6 +22,7 @@ mod sun;
 
 pub use days::{RuleDay, check_rule, rule_days};
 pub use describe::describe;
+pub use heaven::{Moon, Stand, moon_stands, sun_stands};
 pub use repeat::{
     Happening, check_repeat, check_when, expand, happens_at, move_rule, next, rule_for_files, stop_before, tidy_rule,
 };
