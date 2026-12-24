@@ -282,6 +282,7 @@ impl Hub {
             identity.key(),
             live.clone(),
             hub_messages::Files { store: files.store().clone(), key: secrets.chat_files_key()? },
+            config.for_guests(secrets.guests()?),
         )
         .await?;
         let chat_ai = ChatAi::open(

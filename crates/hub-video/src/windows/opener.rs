@@ -28,7 +28,7 @@ pub struct Opener {
 unsafe impl Send for Opener {}
 
 pub(super) fn found(coding: Coding) -> Result<Vec<IMFActivate>> {
-    gpu::begin();
+    gpu::begin()?;
     let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: format_of(coding) };
     let (mut list, mut count) = (std::ptr::null_mut(), 0);
     // SAFETY: the type lives longer than the call, and the list is taken over completely.

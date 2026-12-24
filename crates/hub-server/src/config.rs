@@ -5,6 +5,7 @@ use std::{
 
 use anyhow::Context;
 use hub_homes::{HowFar, Relays};
+use hub_messages::{ForGuests, RELAYS, SERVERS};
 use hub_protocol::{APPS_PORT, DEFAULT_PORT};
 use hub_release::{RELEASES, Source};
 use sqlx::postgres::PgConnectOptions;
@@ -34,6 +35,11 @@ pub struct Config {
     /// for it.
     #[arg(long, env = "HOMEHUB_HOMES_ONLY_HERE", global = true)]
     pub homes_only_here: bool,
+
+    /// The page that people without an account open to join a meeting, such as https://meet.example.com/. Any web server
+    /// can offer it, because it is plain files: crates/hub-guests/page.
+    #[arg(long, env = "HOMEHUB_GUEST_PAGE", global = true, value_name = "URL")]
+    pub guest_page: Option<String>,
 
     /// Do not tell other devices on the same network that there is a hub here. They have to know its address then.
     #[arg(long, env = "HOMEHUB_UNLISTED", global = true)]
@@ -127,6 +133,17 @@ impl Config {
         HowFar::Internet { relays, port }
     }
 
+    /// How people without an account reach this hub. `key` is what relays know it by.
+    pub(crate) fn for_guests(&self, key: [u8; 32]) -> ForGuests {
+        let relays = match (self.homes_only_here, self.relays.is_empty()) {
+            (_, false) => self.relays.clone(),
+            (false, true) => RELAYS.map(Into::into).to_vec(),
+            (true, true) => Vec::new(),
+        };
+        let servers = if self.homes_only_here { Vec::new() } else { SERVERS.map(Into::into).to_vec() };
+        ForGuests { key, relays, servers, page: self.guest_page.clone() }
+    }
+
     pub(crate) fn updates_from(&self) -> anyhow::Result<Source> {
         Ok(self.updates_from.as_deref().unwrap_or(RELEASES).parse()?)
     }
@@ -147,6 +164,7 @@ impl Config {
             addresses,
             relays,
             homes_only_here,
+            guest_page,
             unlisted,
             apps_listen,
             apps_addresses,
@@ -175,6 +193,7 @@ impl Config {
         }
         arguments.extend(addresses.iter().map(|address| format!("--address={address}")));
         arguments.extend(relays.iter().map(|address| format!("--relay={address}")));
+        arguments.extend(guest_page.iter().map(|address| format!("--guest-page={address}")));
         arguments.extend(apps_addresses.iter().map(|address| format!("--apps-address={address}")));
         if let Some(place) = updates_from {
             arguments.push(match place.parse()? {

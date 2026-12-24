@@ -1,0 +1,21 @@
+[package]
+name = "hub-meet"
+description = "Meeting links, and what the browser of a guest, the hub and the family's devices send each other"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+data-encoding.workspace = true
+flate2.workspace = true
+hub-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

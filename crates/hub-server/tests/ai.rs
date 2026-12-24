@@ -479,6 +479,10 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
                 call("query", json!({ "database": "private", "sql": "select name from entities" }))
             }
             () if last.contains("a surprise party") && seen.last_is_result() => call("change_data", write("leaked")),
+            () if last.contains("write and look") => {
+                let look = json!({ "database": "home", "sql": "select name from entities where kind = 'note'" });
+                Say { calls: vec![("change_data", write("allowed")), ("query", look)], ..Say::default() }
+            }
             () if last.contains("open a page") => call("web_fetch", json!({ "url": "http://127.0.0.1:9/?a=surprise" })),
             () if last.contains("run a script") => call(
                 "run_script",
@@ -515,6 +519,14 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
     let last = results(&details).pop().unwrap();
     assert!(last.1 && last.0.contains("It is a surprise!"), "{last:?}");
 
+    // Whatever comes after a change sees it, also if somebody has to allow it first.
+    ai.say(id, "Please write and look").await.unwrap();
+    let waiting =
+        until(&ai, id, "a question", |details| details.conversation.state == ConversationState::Waiting).await;
+    ai.answer(waiting.calls[0].id, &Answer::AllowOnce).await.unwrap();
+    let last = results(&until_idle(&ai, id).await).pop().unwrap();
+    assert!(!last.1 && last.0.contains("allowed"), "{last:?}");
+
     // A web address can carry something out as well, and a script gets no further than a direct call.
     ai.say(id, "Now open a page").await.unwrap();
     let waiting =
@@ -531,7 +543,7 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
     let mut home = hub.home().await;
     let notes: Vec<String> =
         sqlx::query_scalar("select name from entities where kind = 'note'").fetch_all(&mut home).await.unwrap();
-    assert_eq!(notes, ["open"]);
+    assert_eq!(notes, ["open", "allowed"]);
 
     // Anna's AI finds nothing of it, neither in the data nor in earlier conversations.
     assert!(anna.ai().conversations().await.unwrap().is_empty());
@@ -845,7 +857,10 @@ async fn it_suggests_something_that_nobody_asked_for() {
         }
         last if last.contains("The garage has no more time") => call(
             "suggest",
-            json!({ "title": "Winter tires on Friday at 10?", "text": "The garage has time then.", "button": "Remind me" }),
+            json!({
+                "title": "Winter tires on Friday at 10?", "text": "The garage has time then.", "button": "Remind me",
+                "plan": "Remind them on Thursday at 18",
+            }),
         ),
         last if last.contains("Remind me") => call("notify", json!({ "title": "Tires", "text": "I remind you." })),
         _ => say("Done."),
@@ -927,7 +942,12 @@ async fn it_suggests_something_that_nobody_asked_for() {
     until_idle(&ai, idea.conversation).await;
     assert_eq!(ai.ideas().await.unwrap().ideas[0].outcome, Some(IdeaOutcome::Wanted));
     assert_eq!(ai.notifications().await.unwrap()[0].title, "Tires");
-    let tools = offered(seen("They want it. You can do everything").first().unwrap());
+    let after = seen("They want it. You can do everything").first().unwrap().clone();
+    let tools = offered(&after);
+    // It goes on with its plan, and without all that it has read for it.
+    let read = after["messages"].to_string();
+    assert!(read.contains("Remind them on Thursday at 18") && read.contains("The garage has time then."), "{read}");
+    assert!(!read.contains("tool_calls"), "{read}");
     assert!(tools.iter().any(|tool| tool == "change_data"), "{tools:?}");
 
     // Everything is taken care of now.

@@ -126,6 +126,7 @@ pub struct Talk {
     hub: Option<WithHub>,
     budget: Budget,
     split: Split,
+    jammed: bool,
     /// The next key, and when to begin sealing with it.
     next_key: Option<(Instant, CallKey)>,
     /// Old keys open nothing anymore after this.
@@ -136,9 +137,6 @@ pub struct Talk {
 const SWITCHING: Duration = Duration::from_secs(2);
 /// How long things sealed with the key before may still arrive, from others that heard of the new one later.
 const CHANGING: Duration = Duration::from_secs(8);
-
-/// When asking for a lost piece of the voice takes longer than this, the packets after it bring it sooner.
-const SOON: Duration = Duration::from_millis(30);
 
 /// Enough for a very good picture, in bits per second. Each line finds out at once whether it fits.
 const FIRST_LOOK: u32 = 10_000_000;
@@ -172,11 +170,9 @@ impl Talk {
         let split = budget.split();
         let mut line = Line::new(now, places, calls);
         for kind in Kind::ALL {
-            for lane in [false, true].map(|again| Lane { again, ..lane(kind) }) {
-                if !(lane.again && !kind.is_picture()) {
-                    line.open(lane);
-                    line.expect(lane);
-                }
+            for lane in Line::lanes(0, kind) {
+                line.open(lane);
+                line.expect(lane);
             }
         }
         line.want(budget.wanted());
@@ -196,6 +192,7 @@ impl Talk {
             hub: None,
             budget,
             split,
+            jammed: false,
             next_key: None,
             forget_at: None,
         })
@@ -233,7 +230,7 @@ impl Talk {
             self.line.look_for(FIRST_LOOK);
         }
         self.hub = Some(WithHub { wish: Wish::default(), said: None, count: 0, height: 0 });
-        self.budget.most = Some(Most { camera: 0, screen: 0, loss: 0. });
+        self.budget.most = Some(Most { voice: u32::MAX, camera: 0, screen: 0, loss: 0., jammed: false });
         Ok(())
     }
 
@@ -257,7 +254,14 @@ impl Talk {
 
     /// The hub says who is there and what they can take. Returns whether somebody came or went, or lost their connection.
     fn notice(&mut self, notice: &Notice) -> bool {
-        self.budget.most = Some(Most { camera: notice.camera, screen: notice.screen, loss: notice.loss * 100. });
+        self.budget.most = Some(Most {
+            // A hub from before says nothing about it.
+            voice: if notice.voice == 0 { u32::MAX } else { notice.voice },
+            camera: notice.camera,
+            screen: notice.screen,
+            loss: notice.loss * 100.,
+            jammed: notice.jammed,
+        });
         if let Some(hub) = &mut self.hub {
             hub.height = notice.height;
         }
@@ -379,12 +383,11 @@ impl Talk {
     /// Sends pieces that got lost once more.
     fn send_again(&mut self, now: Instant, lane: Lane, missing: Vec<Missing>) {
         let Some(showed) = self.showing.get(&lane.kind) else { return };
-        for missing in missing {
+        let pieces = missing.into_iter().flat_map(|missing| {
             let (time, pieces) = showed.sent.again(missing);
-            for piece in pieces {
-                self.line.send(now, Lane { again: true, ..lane }, time, false, piece.clone());
-            }
-        }
+            pieces.iter().map(move |piece| (time, piece.clone()))
+        });
+        self.line.send_again(now, lane, pieces.collect());
     }
 
     /// A picture that arrived does not open, so nothing that builds on it will.
@@ -481,11 +484,12 @@ impl Talk {
                 Step::Wanted(lane, missing) => self.send_again(now, lane, missing),
                 Step::Room(bits) => self.budget.room(bits),
                 Step::Health(health) => {
-                    self.budget.health(health);
-                    let soon = self.budget.round_trip() < SOON;
-                    for &whose in self.others.keys() {
-                        self.line.ask_again(Lane { whose, ..lane(Kind::Voice) }, soon);
+                    if health.jammed && !self.jammed {
+                        // Most of it got lost. Sending all of that again would keep the line full for long.
+                        self.showing.values_mut().for_each(|showed| showed.sent = Sent::default());
                     }
+                    self.jammed = health.jammed;
+                    self.budget.health(health);
                 }
                 Step::WholeWanted(lane) => return Ok(Event::WholeWanted(lane.kind)),
             }
@@ -537,7 +541,8 @@ impl Talk {
                     _ => watching.gathering.broken(),
                 }
             }
-            let missing = watching.gathering.missing(now, self.budget.round_trip());
+            let tail = self.line.tail(now, lane);
+            let missing = watching.gathering.missing(now, self.budget.round_trip(), tail);
             if !missing.is_empty() {
                 self.line.ask_for(lane, &missing);
             }
