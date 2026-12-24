@@ -100,6 +100,7 @@ hub-player = { path = "crates/hub-player" }
 hub-soundtrack = { path = "crates/hub-soundtrack" }
 hub-ui = { path = "crates/hub-ui" }
 hub-papers-ui = { path = "crates/hub-papers-ui" }
+hub-wiki-ui = { path = "crates/hub-wiki-ui" }
 hub-papers = { path = "crates/hub-papers" }
 hub-reader = { path = "crates/hub-reader" }
 hub-release = { path = "crates/hub-release" }

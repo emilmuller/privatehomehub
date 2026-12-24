@@ -1,11 +1,11 @@
-use std::{collections::HashMap, rc::Rc};
+use std::collections::HashMap;
 
 use gpui_kit::{AnyView, App, BorrowAppContext, Global, Hsla, SharedString, Task, Window};
 use hub_client::protocol::Role;
 use hub_ui::Icon;
 use uuid::Uuid;
 
-use crate::{Account, Thing};
+use crate::{Account, Go, Reference, Thing};
 
 /// Makes something to look at. It is made anew at every visit. [`Account::session`] gives it the session.
 type Open = fn(&mut Window, &mut App) -> AnyView;
@@ -28,7 +28,7 @@ pub struct Hit {
     pub title: SharedString,
     pub note: SharedString,
     /// Shows it, from the window that is in front.
-    pub open: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub open: Go,
 }
 
 /// A place to go in the app, such as the calendar. Every feature brings its own and Home lists them.
@@ -57,6 +57,7 @@ pub struct Section {
     pub glance_can_wait: bool,
     pub start: Option<fn(&mut App)>,
     pub things: Option<fn(&str, &mut App) -> Option<Thing>>,
+    pub opens: Option<fn(&Reference, &App) -> Option<Go>>,
     pub size: (f32, f32),
     pub tabbed: bool,
     pub find: Option<Find>,
@@ -88,6 +89,7 @@ impl Section {
             glance_can_wait: false,
             start: None,
             things: None,
+            opens: None,
             size: (1080., 740.),
             tabbed: false,
             find: None,
@@ -145,6 +147,12 @@ impl Section {
     /// [`Thing::key`], and is also how things come back after the app was closed.
     pub const fn things(mut self, things: fn(&str, &mut App) -> Option<Thing>) -> Self {
         self.things = Some(things);
+        self
+    }
+
+    /// How it opens what belongs to it, see [`Reference`]. `None` for everything else.
+    pub const fn opens(mut self, opens: fn(&Reference, &App) -> Option<Go>) -> Self {
+        self.opens = Some(opens);
         self
     }
 

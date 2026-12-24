@@ -1,7 +1,7 @@
 //! Everything there is in the app.
 
 use gpui_kit::{App, px, size};
-use hub_app::{Section, Thing};
+use hub_app::{Go, Reference, Section, Thing};
 
 use crate::{
     pages,
@@ -20,6 +20,7 @@ pub static SECTIONS: &[Section] = &[
     hub_weather_ui::WEATHER,
     hub_house_ui::HOUSE,
     hub_papers_ui::PAPERWORK,
+    hub_wiki_ui::WIKI,
     hub_files_ui::PHOTOS,
     hub_files_ui::FILES,
     hub_chat_ui::WORKSHOP,
@@ -33,6 +34,7 @@ pub static SECTIONS: &[Section] = &[
     pages::NOTIFICATIONS,
     hub_chat_ui::MIND,
     hub_chat_ui::MODELS,
+    hub_chat_ui::SEARCH,
     hub_house_ui::PLUGINS,
     hub_apps_ui::CONNECTED_APPS,
     hub_files_ui::BACKUPS,
@@ -71,6 +73,11 @@ pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
         Some(within) => self::section(within.section)?.thing(),
         None => section.thing(),
     })
+}
+
+/// How to open something that the hub keeps, if one of the sections can.
+pub fn way(thing: &Reference, cx: &App) -> Option<Go> {
+    SECTIONS.iter().filter(|section| section.is_for_me(cx)).find_map(|section| (section.opens?)(thing, cx))
 }
 
 pub fn settings(section: Option<&'static Section>) -> Thing {

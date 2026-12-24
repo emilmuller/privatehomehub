@@ -60,7 +60,11 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
 .tabbed()
 .things(thing)
 .creates("New folder", |window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx)))
-.finds(find_everywhere);
+.finds(find_everywhere)
+.opens(|thing, _| {
+    let file = Some(thing.id).filter(|_| thing.source == "files" && thing.kind != "album")?;
+    Some(Rc::new(move |_, cx| open_by_id(file, cx)))
+});
 
 const SIZE: (f32, f32) = (1100., 740.);
 
@@ -562,6 +566,18 @@ fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         });
         hits.collect()
     })
+}
+
+/// Opens a file of which only the id is known.
+fn open_by_id(file: Uuid, cx: &mut App) {
+    let session = Account::session(cx);
+    let answer = online(cx, async move { session.file(file).await });
+    cx.spawn(async move |cx| {
+        if let Ok(file) = answer.await {
+            cx.update(|cx| open_from_anywhere(&file, cx));
+        }
+    })
+    .detach();
 }
 
 /// Opens a file from anywhere in the app.

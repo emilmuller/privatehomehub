@@ -171,7 +171,7 @@ impl Wiki {
         }
         draft.move_to(Some(&folder), Some(&name), Some(always)).await?;
         let private = wanted.lines.iter().any(|line| line.private);
-        let says = format!("Went back to version {version}");
+        let says = format!("Restored version {version}");
         draft.finish(self, Some(who), Why { says: &says, private, sources: &[] }).await?;
         self.page(page, None, Sight::All).await
     }
@@ -192,7 +192,7 @@ impl Wiki {
         line.against = line.against.filter(|against| *against != wrong.id);
         draft.add(right.place.clone(), line).await?;
         let private = right.private || wrong.private;
-        draft.finish(self, Some(who), Why { says: "Said what is right", private, sources: &[] }).await?;
+        draft.finish(self, Some(who), Why { says: "Resolved a conflict", private, sources: &[] }).await?;
         self.page(page, None, Sight::All).await
     }
 }

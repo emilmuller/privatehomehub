@@ -12,7 +12,7 @@ use hub_live::Live;
 use hub_postgres::{AccountDatabases, Database, Engine};
 use hub_protocol::{
     search::{Find, Found},
-    wiki::{SaveWikiPage, WikiOf, WikiPage},
+    wiki::{SaveWikiPage, WikiLink, WikiOf, WikiPage},
 };
 use hub_wiki::{Cite, Evidence, For, NewMemo, Origin, Person, Sight, Step, Wiki, WikiError, Wikis, Write};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
@@ -389,12 +389,20 @@ async fn people_have_the_last_word() {
     let renamed = wiki.save(&emil(), &renamed).await.unwrap().page;
     assert_eq!(page(&wiki, "The House").await.card.name, "Home sweet home");
     assert_eq!(renamed.linked_from[0].name, "Repairs");
+    let link = WikiLink { name: "the house".into(), of: WikiOf::Home, page: id };
+    assert_eq!(page(&wiki, "Repairs").await.links, [link.clone()]);
+
+    // The pages of a person lead to those of the family too.
+    let own = kit.wikis.mine(emil().id).await.unwrap();
+    let mine = SaveWikiPage { of: WikiOf::Mine, ..by_hand("My plans", "Paint [[the house]], not [[the boat]]") };
+    assert_eq!(own.save(&emil(), &mine).await.unwrap().page.links, [link]);
 
     // Back to the first version, also after somebody has removed the page.
     wiki.remove_page(&anna(), id).await.unwrap();
     assert!(matches!(wiki.page_called("Home sweet home", Sight::All).await, Err(WikiError::NotFound)));
     let edits = wiki.history(None, 100, Sight::All).await.unwrap();
     assert_eq!((edits[0].why.as_str(), edits[0].by.as_deref(), edits[0].page), ("Removed", Some("Anna"), id));
+    assert!(edits[0].is_gone);
     let back = wiki.go_back(&emil(), id, 1).await.unwrap();
     assert_eq!((back.card.name.as_str(), texts(&back).join("\n")), ("The house", text.replace("\n\n", "\n")));
     assert_eq!(wiki.page(id, Some(renamed.version), Sight::All).await.unwrap().lines.len(), renamed.lines.len());

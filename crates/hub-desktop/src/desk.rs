@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowOptions, px, size};
 use hub_app::{
-    Account, Destination, Goal, Section, SignedOut, Things, app_id, begin_to_use, close_own_windows, keep_in,
+    Account, Destination, Goal, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows, keep_in,
     keep_windows_for_later, online, reopen_windows, show, show_and, show_window, shown_in, usual_place,
 };
 use hub_screens_ui::Screens;
@@ -47,6 +47,7 @@ impl Global for Desk {}
 pub fn init(cx: &mut App) {
     cx.set_global(Desk::default());
     cx.set_global(Things(sections::thing));
+    cx.set_global(Ways(sections::way));
     cx.observe_global::<Destination>(|cx| {
         // Taking it is a change too, which leads here once more.
         if cx.global::<Destination>().0.is_none() {

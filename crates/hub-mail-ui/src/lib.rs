@@ -29,6 +29,10 @@ pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| pa
     .size(1320., 840.)
     .starts(|cx| drop(post::Post::of(cx)))
     .finds(find)
+    .opens(|thing, _| {
+        let mail = thing.is("mail", "mail")?;
+        Some(Rc::new(move |_, cx| show_thread(mail, cx)))
+    })
     .glance_in_room(|_, cx| cx.new(post::Glance::new).into())
     .creates("New email", |window, cx| {
         page::MailPage::of(window, cx).update(cx, |page, cx| page.write_new(window, cx));

@@ -28,6 +28,10 @@ pub const PEOPLE: Section =
     Section::new("people", "People", Icon::People, |window, cx| cx.new(|cx| People::new(window, cx)).into())
         .size(880., 760.)
         .things(|key, cx| Some(person::thing(key.parse().ok()?, cx)))
+        .opens(|thing, _| {
+            let person = thing.is("home", "person")?;
+            Some(Rc::new(move |_, cx| show(person::thing(person, cx), cx)))
+        })
         .finds(|words, cx| {
             let known = HomePeople::all(cx).iter().filter(|person| person.name.to_lowercase().contains(words));
             let hit = |person: &Person| {

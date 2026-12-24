@@ -18,6 +18,7 @@
 //! - [`nudge`] gets somebody's attention, also when they are busy with something else.
 //! - [`now_doing`] shows quietly how far something is that takes long, while people do other things.
 //! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
+//! - [`Reference::way`] opens anything that the search found or the wiki names.
 //! - [`open`] shows a file in the program somebody likes to use for it.
 //! - [`PlaceSearch`] is a field for a place on the map.
 //! - [`words`] says things the way the whole app says them.
@@ -36,6 +37,7 @@ mod nudge;
 mod online;
 pub mod open;
 mod place_search;
+mod reference;
 mod section;
 mod taskbar;
 mod undo;
@@ -56,6 +58,7 @@ pub use news::{HubIs, on_any_change, on_change};
 pub use nudge::{About, Nudge, nudge, nudge_all, nudges, take_back, tell_about, tells_about};
 pub use online::{Online, follow, online, runtime};
 pub use place_search::{PlacePicked, PlaceSearch};
+pub use reference::{Go, Reference, Ways, icon_of_kind};
 pub use section::{
     BRING, Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
     set_badge, when_badges,

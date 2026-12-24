@@ -35,9 +35,12 @@ mod words;
 mod world;
 
 pub use element::element;
+use std::rc::Rc;
+
 use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_ui::Icon;
+use jiff::{ZonedDateTime, tz::TimeZone};
 pub use open::{open_event, open_event_of, open_event_on};
 pub use page::show_day;
 pub use person::{
@@ -59,6 +62,11 @@ pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calenda
 .glance(|_, cx| cx.new(next::Next::new).into())
 .starts(reminders::start)
 .finds(page::find_everywhere)
+.opens(|thing, _| {
+    let (event, at) = (thing.is("home", "event")?, thing.at);
+    let day = at.map_or_else(ZonedDateTime::now, |at| at.to_zoned_datetime(TimeZone::system())).date();
+    Some(Rc::new(move |window, cx| open_event_of(event, day, window, cx)))
+})
 .creates("New event", |window, cx| {
     page::CalendarPage::of(window, cx).update(cx, |page, cx| page.new_event_soon(cx));
 });
