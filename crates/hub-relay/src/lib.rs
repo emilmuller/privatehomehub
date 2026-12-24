@@ -4,6 +4,7 @@
 //! Nothing here can be opened: sound and pictures are sealed with a key that only the members of the chat have.
 
 mod far;
+mod outside;
 
 use std::{
     collections::HashMap,
@@ -15,8 +16,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub use hub_line::browser::Offer;
 use hub_line::{
     Part,
+    browser::Places,
     line::Terms,
     relay::{Relay, Task},
 };
@@ -25,7 +28,12 @@ use hub_sockets::{Punctual, Sockets};
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 use uuid::Uuid;
 
+use outside::Outside;
+
 pub use far::{Passing, Way};
+
+/// How long a guest waits at most until the hub knows how it looks from outside.
+const LOOKING: Duration = Duration::from_millis(700);
 
 #[derive(Debug, thiserror::Error)]
 pub enum RelayError {
@@ -35,6 +43,8 @@ pub enum RelayError {
     Terms(String),
     #[error("calls do not work on this hub at the moment")]
     Closed,
+    #[error("nobody is there")]
+    Empty,
 }
 
 /// A device that is in a call now.
@@ -51,7 +61,7 @@ pub struct Joined {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Left {
-    /// Whether nobody is there any more.
+    /// Whether no member of the chat is there any more. Guests do not stay on their own.
     pub was_last: bool,
     /// How long at least two people were in the call. `None` if nobody else ever came.
     pub lasted: Option<Duration>,
@@ -64,6 +74,7 @@ pub struct Going {
     pub call: Uuid,
     pub video: bool,
     pub people: Vec<Address>,
+    pub guests: Vec<Uuid>,
     pub lasted: Duration,
 }
 
@@ -78,6 +89,17 @@ pub struct Joining {
     pub device: Uuid,
     pub part: Part,
     pub terms: serde_json::Value,
+}
+
+/// A guest without an account who wants to come in with a browser.
+#[derive(Debug, Clone)]
+pub struct JoiningGuest {
+    pub chat: Uuid,
+    pub guest: Uuid,
+    pub part: Part,
+    pub offer: Offer,
+    /// Servers that say how this hub looks from outside. Without any, all guests are at home.
+    pub servers: Vec<SocketAddr>,
 }
 
 type Answer<T> = oneshot::Sender<T>;
@@ -101,6 +123,11 @@ enum Input {
         answer: Answer<Option<Left>>,
     },
     Going(Answer<Vec<Going>>),
+    JoinGuest(Box<JoiningGuest>, Answer<Result<String, RelayError>>),
+    LeaveGuest {
+        chat: Uuid,
+        guest: Uuid,
+    },
 }
 
 /// The calls of this hub. Cheap to clone. The thread ends with the last one.
@@ -113,7 +140,16 @@ impl Calls {
         let (sender, inputs) = mpsc::channel();
         // Only the ones who use the hub keep the thread going, and sockets are only open during calls.
         let own = sender.clone();
-        let work = Work { calls: HashMap::new(), sockets: None, own, places, changed, punctual: None };
+        let work = Work {
+            calls: HashMap::new(),
+            sockets: None,
+            outside: Outside::default(),
+            waiting: Vec::new(),
+            own,
+            places,
+            changed,
+            punctual: None,
+        };
         std::thread::Builder::new().name("group calls".into()).spawn(move || work.run(&inputs))?;
         Ok(Self(sender))
     }
@@ -142,6 +178,17 @@ impl Calls {
         self.ask(|answer| Input::Leave { chat, who, device, answer }).await?
     }
 
+    /// Lets a guest into the call that goes on in a chat. Returns the answer for their browser.
+    pub async fn join_guest(&self, joining: JoiningGuest) -> Result<String, RelayError> {
+        let joined = self.ask(|answer| Input::JoinGuest(Box::new(joining), answer)).await;
+        joined.unwrap_or(Err(RelayError::Closed))
+    }
+
+    /// They left, or somebody sent them out.
+    pub fn leave_guest(&self, chat: Uuid, guest: Uuid) {
+        _ = self.0.send(Input::LeaveGuest { chat, guest });
+    }
+
     pub async fn going(&self) -> Vec<Going> {
         self.ask(Input::Going).await.unwrap_or_default()
     }
@@ -159,11 +206,21 @@ impl Afar {
     }
 }
 
-struct Sitting {
-    who: Address,
-    device: Uuid,
-    /// The number and the way of a device in another home.
-    afar: Option<(u16, Way)>,
+enum Sitting {
+    Member {
+        who: Address,
+        device: Uuid,
+        /// The number and the way of a device in another home.
+        afar: Option<(u16, Way)>,
+    },
+    Guest(Uuid),
+}
+
+/// A guest who comes in as soon as the hub knows how it looks from outside.
+struct Waiting {
+    joining: JoiningGuest,
+    answer: Answer<Result<String, RelayError>>,
+    until: Instant,
 }
 
 struct Call {
@@ -180,6 +237,8 @@ struct Work {
     /// By chat.
     calls: HashMap<Uuid, Call>,
     sockets: Option<Sockets>,
+    outside: Outside,
+    waiting: Vec<Waiting>,
     own: mpsc::Sender<Input>,
     places: Option<Vec<IpAddr>>,
     changed: UnboundedSender<Uuid>,
@@ -189,7 +248,8 @@ struct Work {
 impl Work {
     fn run(mut self, inputs: &mpsc::Receiver<Input>) {
         loop {
-            let until = self.calls.values().map(|call| call.until).min();
+            let guests = self.waiting.iter().map(|waiting| waiting.until);
+            let until = self.calls.values().map(|call| call.until).chain(guests).min();
             let wait = until.map_or(Duration::from_secs(5), |until| until.saturating_duration_since(Instant::now()));
             match inputs.recv_timeout(wait) {
                 Ok(input) => self.take(input),
@@ -200,9 +260,10 @@ impl Work {
             for input in inputs.try_iter().take(64) {
                 self.take(input);
             }
+            self.let_in(Instant::now());
             self.work(Instant::now());
             if self.calls.is_empty() {
-                (self.sockets, self.punctual) = (None, None);
+                (self.sockets, self.punctual, self.outside) = (None, None, Outside::default());
                 if self.changed.is_closed() {
                     return;
                 }
@@ -234,15 +295,68 @@ impl Work {
                     chat: *chat,
                     call: call.id,
                     video: call.video,
-                    people: call.seats.values().map(|sits| sits.who).collect(),
+                    people: call.members().collect(),
+                    guests: call.guests().collect(),
                     lasted: now - call.together.unwrap_or(now),
                 });
                 _ = answer.send(going.collect());
             }
+            Input::JoinGuest(joining, answer) => {
+                if let Some(sockets) = &self.sockets {
+                    self.outside.ask(now, sockets, &joining.servers);
+                }
+                self.waiting.push(Waiting { joining: *joining, answer, until: now + LOOKING });
+            }
+            Input::LeaveGuest { chat, guest } => {
+                if let Some(call) = self.calls.get_mut(&chat) {
+                    let is_it = |sits: &Sitting| matches!(sits, Sitting::Guest(who) if *who == guest);
+                    if call.stand_up(now, is_it).is_some() {
+                        call.until = now;
+                        _ = self.changed.send(chat);
+                    }
+                }
+            }
         }
     }
 
+    /// Lets in the guests who waited long enough.
+    fn let_in(&mut self, now: Instant) {
+        let is_done = self.outside.is_done();
+        for Waiting { joining, answer, .. } in
+            self.waiting.extract_if(.., |waiting| is_done || waiting.until <= now).collect::<Vec<_>>()
+        {
+            let chat = joining.chat;
+            let joined = self.join_guest(now, joining);
+            let is_in = joined.is_ok();
+            _ = answer.send(joined);
+            if is_in {
+                _ = self.changed.send(chat);
+            }
+        }
+    }
+
+    fn join_guest(&mut self, now: Instant, joining: JoiningGuest) -> Result<String, RelayError> {
+        let JoiningGuest { chat, guest, part, offer, servers } = joining;
+        let call = self.calls.get_mut(&chat).ok_or(RelayError::Empty)?;
+        let own = self.sockets.as_ref().map(Sockets::places).unwrap_or_default();
+        let outside = self.outside.places();
+        // Everybody at home looks the same from outside. Only they have use for the addresses there.
+        let is_here = |(seen, _): &(SocketAddr, SocketAddr)| offer.sdp.contains(&format!(" {} ", seen.ip()));
+        let tells_home = servers.is_empty() || outside.iter().any(is_here);
+        let places = Places { own, outside, tells_home };
+        call.stand_up(now, |sits| matches!(sits, Sitting::Guest(who) if *who == guest));
+        let joined = call.relay.join_browser(now, part, &offer, &places);
+        let (seat, answer) = joined.map_err(|error| RelayError::Terms(error.to_string()))?.ok_or(RelayError::Full)?;
+        call.seats.insert(seat, Sitting::Guest(guest));
+        call.together.get_or_insert(now);
+        call.until = now;
+        Ok(answer)
+    }
+
     fn arrived(&mut self, now: Instant, from: SocketAddr, to: SocketAddr, data: &[u8]) {
+        if self.outside.arrived(now, data) {
+            return;
+        }
         let call = self.calls.values_mut().find_map(|call| call.relay.arrived(now, from, to, data).then_some(call));
         if let Some(call) = call {
             call.until = now;
@@ -267,12 +381,12 @@ impl Work {
             || Call { id: call, video, relay: Relay::new(now), seats: HashMap::new(), together: None, until: now };
         let call = self.calls.entry(chat).or_insert_with(new);
         // A device that lost its way and comes back does not sit there twice.
-        call.stand_up(now, who, device);
+        call.stand_up(now, |sits| sits.is(who, device));
         let places = if afar.is_some() { vec![far::HERE] } else { sockets.places() };
         let joined = call.relay.join(now, part, &terms, &places);
         let (seat, terms) = joined.map_err(|error| RelayError::Terms(error.to_string()))?.ok_or(RelayError::Full)?;
-        let others = call.seats.values().map(|sits| sits.who).collect();
-        call.seats.insert(seat, Sitting { who, device, afar });
+        let others = call.members().collect();
+        call.seats.insert(seat, Sitting::Member { who, device, afar });
         if call.seats.len() > 1 {
             call.together.get_or_insert(now);
         }
@@ -283,8 +397,8 @@ impl Work {
 
     fn leave(&mut self, now: Instant, chat: Uuid, who: Address, device: Uuid) -> Option<Left> {
         let call = self.calls.get_mut(&chat)?;
-        call.stand_up(now, who, device)?;
-        let left = Left { was_last: call.seats.is_empty(), lasted: call.together.map(|since| now - since) };
+        call.stand_up(now, |sits| sits.is(who, device))?;
+        let left = Left { was_last: call.members().next().is_none(), lasted: call.together.map(|since| now - since) };
         call.until = now;
         if left.was_last {
             self.calls.remove(&chat);
@@ -301,7 +415,10 @@ impl Work {
                     Task::Wait(until) => break call.until = until,
                     Task::Transmit { from, to, data } => {
                         if let Some((device, pair)) = far::device_at(to) {
-                            let mut afar = call.seats.values().filter_map(|sits| sits.afar.as_ref());
+                            let mut afar = call.seats.values().filter_map(|sits| match sits {
+                                Sitting::Member { afar, .. } => afar.as_ref(),
+                                Sitting::Guest(_) => None,
+                            });
                             if let Some((_, way)) = afar.find(|(number, _)| *number == device) {
                                 way(&[&[pair], &*data].concat());
                             }
@@ -316,7 +433,7 @@ impl Work {
                     }
                 }
             }
-            if call.seats.is_empty() {
+            if call.members().next().is_none() {
                 empty.push(chat);
             }
         }
@@ -324,11 +441,30 @@ impl Work {
     }
 }
 
+impl Sitting {
+    /// Each home makes up the numbers of its devices, so they only mean something together with it.
+    fn is(&self, one: Address, its: Uuid) -> bool {
+        matches!(self, Self::Member { who, device, .. } if (who.home, *device) == (one.home, its))
+    }
+}
+
 impl Call {
-    fn stand_up(&mut self, now: Instant, who: Address, device: Uuid) -> Option<()> {
-        // Each home makes up the numbers of its devices, so they only mean something together with it.
-        let sits_there = |sits: &Sitting| (sits.who.home, sits.device) == (who.home, device);
-        let seat = self.seats.iter().find(|(_, sits)| sits_there(sits)).map(|(seat, _)| *seat)?;
+    fn members(&self) -> impl Iterator<Item = Address> {
+        self.seats.values().filter_map(|sits| match sits {
+            Sitting::Member { who, .. } => Some(*who),
+            Sitting::Guest(_) => None,
+        })
+    }
+
+    fn guests(&self) -> impl Iterator<Item = Uuid> {
+        self.seats.values().filter_map(|sits| match sits {
+            Sitting::Member { .. } => None,
+            Sitting::Guest(guest) => Some(*guest),
+        })
+    }
+
+    fn stand_up(&mut self, now: Instant, is_it: impl Fn(&Sitting) -> bool) -> Option<()> {
+        let seat = self.seats.iter().find(|(_, sits)| is_it(sits)).map(|(seat, _)| *seat)?;
         self.seats.remove(&seat);
         self.relay.leave(now, seat);
         Some(())

@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Kind, Part, Result,
+    browser::{Browser, Offer, Places},
+    end::End,
     line::{Lane, Line, Step, Terms},
     pieces::{Missing, PIECE, Piece},
 };
@@ -204,7 +206,7 @@ struct Passing {
 
 struct Seat {
     joined: Instant,
-    line: Line,
+    line: End,
     part: Part,
     connected: bool,
     heard: Instant,
@@ -266,13 +268,36 @@ impl Relay {
             Line::lanes(0, kind).for_each(|lane| line.expect(lane));
         }
         Line::lanes(0, Kind::Word).for_each(|lane| line.open(lane));
-        for (&other, sits) in &mut self.seats {
-            sits.open(seat);
-            Line::lanes_of(other).for_each(|lane| line.open(lane));
-        }
+        self.seats.keys().for_each(|other| Line::lanes_of(*other).for_each(|lane| line.open(lane)));
         let terms = line.terms();
         line.agree(theirs)?;
         line.tick(now)?;
+        self.sit(now, seat, part, End::App(Box::new(line)));
+        Ok(Some((seat, terms)))
+    }
+
+    /// The same for a guest, whose browser wants SDP. Returns their seat and the answer.
+    pub fn join_browser(
+        &mut self,
+        now: Instant,
+        part: Part,
+        offer: &Offer,
+        places: &Places,
+    ) -> Result<Option<(u16, String)>> {
+        if self.seats.len() >= MOST {
+            return Ok(None);
+        }
+        let (mut browser, answer) = Browser::new(now, places, offer)?;
+        let seat = self.next;
+        self.next += 1;
+        self.seats.keys().for_each(|other| Line::lanes_of(*other).for_each(|lane| browser.open(lane)));
+        browser.tick(now)?;
+        self.sit(now, seat, part, End::Browser(Box::new(browser)));
+        Ok(Some((seat, answer)))
+    }
+
+    fn sit(&mut self, now: Instant, seat: u16, part: Part, line: End) {
+        self.seats.values_mut().for_each(|sits| sits.open(seat));
         let getting = self.seats.keys().map(|other| (*other, Getting::default())).collect();
         let sits = Seat {
             joined: now,
@@ -295,12 +320,14 @@ impl Relay {
         self.seats.insert(seat, sits);
         self.tell_soon(now);
         self.share(now);
-        Ok(Some((seat, terms)))
     }
 
     pub fn leave(&mut self, now: Instant, seat: u16) {
         if self.seats.remove(&seat).is_some() {
-            self.seats.values_mut().for_each(|sits| drop(sits.getting.remove(&seat)));
+            for sits in self.seats.values_mut() {
+                sits.getting.remove(&seat);
+                sits.line.close(seat);
+            }
             self.tell_soon(now);
             self.share(now);
         }

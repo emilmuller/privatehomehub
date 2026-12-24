@@ -19,6 +19,7 @@ file_icon_provider.workspace = true
 image.workspace = true
 jiff.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sys-locale.workspace = true
 tracing.workspace = true
 unicode-normalization.workspace = true
