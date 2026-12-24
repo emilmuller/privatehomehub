@@ -290,11 +290,11 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("and you maintain the wiki of") {
         return Say { text: "There is nothing to change.", ..Say::default() };
     }
-    if is_told("Decide whether there is one thing it should get ready") {
+    if is_told("Decide whether there is one thing it should") {
         return ideas::noticed(&question);
     }
     if is_told("# Nobody has asked for this") {
-        return ideas::look_into(&question, turn);
+        return ideas::look_into(&question, turn, is_told("You may also act here"));
     }
     if is_told("They want it. You can do everything") {
         return ideas::wanted(turn);

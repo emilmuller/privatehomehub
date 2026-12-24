@@ -10,6 +10,7 @@ mod tasks;
 mod acts;
 mod alone;
 mod chats;
+mod judgment;
 mod library;
 mod opinion;
 mod papers;
@@ -114,6 +115,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(workshop::ALL.iter().map(|task| (Place::Workshop, task)))
         .chain(alone::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(opinion::ALL.iter().map(|task| (Place::Opinion, task)))
+        .chain(judgment::ALL.iter().map(|task| (Place::Judgment, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {
             [] => args.set.has(*place, task),
             names => names.iter().any(|name| task.name.contains(name.as_str())),

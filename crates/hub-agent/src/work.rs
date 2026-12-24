@@ -19,14 +19,14 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::{
-    account::Account,
+    account::{Account, WorksFor},
     answer::Composer,
     books::{
         Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk, text_of,
     },
     context::{self, Seen},
     finds::CONVERSATIONS,
-    initiative, show,
+    ideas, initiative, show,
     standins::{self, Candidate, Turn},
     tidy,
     tools::{self, AnswerFor, Failure, Work},
@@ -567,7 +567,7 @@ impl Thread {
         let answer = context::answer(self.path());
         self.report(talk, run, &answer).await?;
         if talk.shown.kind == ConversationKind::Idea {
-            initiative::finished(&account, talk.shown.id).await?;
+            ideas::finished(&account, talk.shown.id, &answer).await?;
         }
         if talk.shown.kind == ConversationKind::Tidying {
             tidy::finished(&account, talk.shown.id, true).await?;
@@ -604,7 +604,7 @@ impl Thread {
         // Nobody waits for helpers, and what could not be put in order now has time.
         let is_idea = talk.shown.kind == ConversationKind::Idea;
         if is_idea {
-            initiative::finished(&self.account, talk.shown.id).await?;
+            ideas::finished(&self.account, talk.shown.id, "").await?;
         }
         if talk.shown.kind == ConversationKind::Tidying {
             tidy::finished(&self.account, talk.shown.id, false).await?;
@@ -684,8 +684,8 @@ impl Thread {
         if self.path.is_none() {
             self.path = Some(self.account.books.path(talk.head).await?);
         }
-        let wanted = calls.iter().find(|call| call.call.name == tools::SUGGEST && initiative::is_wanted(&call.output));
-        let plan = wanted.map(|call| initiative::plan(self.path(), &call.call.input));
+        let wanted = calls.iter().find(|call| call.call.name == tools::SUGGEST && ideas::is_wanted(&call.output));
+        let plan = wanted.map(|call| ideas::plan(self.path(), &call.call.input));
         let results = calls.into_iter().map(|call| Body::Result {
             call: call.call.id,
             name: call.call.name,
@@ -833,7 +833,7 @@ impl Thread {
             return Ok(()); // The question is what the AI says next, see `chat`.
         }
         if let Some(call) = calls.iter().find(|call| call.call.name == tools::SUGGEST) {
-            return initiative::suggested(account, talk.shown.id, &call.call.input).await;
+            return ideas::suggested(account, talk.shown.id, &call.call.input).await;
         }
         let for_another = calls.iter().any(|call| call.call.name == tools::ANSWER_FOR);
         let is_seen = account.is_watched() && talk.shown.kind == ConversationKind::Chat && !for_another;
@@ -881,7 +881,7 @@ impl Thread {
                         AnswerFor::take(work, text).await
                     }
                     (WaitsFor::Question { .. }, answer) if call.call.name == tools::SUGGEST => {
-                        Ok(initiative::answered(&self.account, work.talk.shown.id, answer.as_ref()).await?.to_owned())
+                        Ok(ideas::answered(&self.account, work.talk.shown.id, answer.as_ref()).await?.to_owned())
                     }
                     (_, Some(Answer::Deny { text })) if !text.trim().is_empty() => {
                         Err(Failure(format!("The person said no: {text}")))
@@ -947,9 +947,14 @@ impl Thread {
             let text = "This needs permission, and nobody can give it here. Do without, or ask in the chat.";
             return Err(Failure(text.into()));
         }
-        if work.talk.shown.kind == ConversationKind::Idea {
+        if work.is_unasked() {
             let text = "Nobody has asked for this, so nobody is asked to allow it. Do without, or make it a part of what \
                         you suggest.";
+            return Err(Failure(text.into()));
+        }
+        if matches!(self.account.works_for, WorksFor::Home) {
+            let text = "This needs someone's permission, and nobody can give it here. Do without, and tell them with \
+                        notify what is left for them to do.";
             return Err(Failure(text.into()));
         }
         Ok(Some(WaitsFor::Approval {
@@ -978,7 +983,7 @@ impl Thread {
         if input.is_string() {
             return Ok(Some(Err(Failure("The input is not valid JSON".into()))));
         }
-        if work.talk.shown.kind == ConversationKind::Idea {
+        if work.is_unasked() {
             let calls = self.account.books.calls(call.conversation).await?;
             let same_step = calls.iter().take_while(|one| one.id != call.id).map(|one| one.call.name.as_str());
             let before = self.path().iter().filter_map(|entry| match &entry.body {
@@ -998,6 +1003,9 @@ impl Thread {
                 }
                 Err(failure) => return Ok(Some(Err(failure))),
             }
+        }
+        if let Err(failure) = tools::refused(tool, work, input) {
+            return Ok(Some(Err(failure)));
         }
         match tool.waits_for(work, input) {
             Ok(None) => {}

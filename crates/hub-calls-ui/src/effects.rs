@@ -72,7 +72,13 @@ impl Effects {
             cx.notify();
         })
         .detach();
-        Self { calls: calls.downgrade(), mirror, own: backgrounds::all(), failed: false, is_adding: false }
+        Self {
+            calls: calls.downgrade(),
+            mirror,
+            own: backgrounds::folder(cx).map(|folder| backgrounds::all(&folder)).unwrap_or_default(),
+            failed: false,
+            is_adding: false,
+        }
     }
 
     fn change(&mut self, change: impl FnOnce(&mut Look), cx: &mut Context<Self>) {
@@ -85,6 +91,7 @@ impl Effects {
         if self.is_adding {
             return;
         }
+        let Some(folder) = backgrounds::folder(cx) else { return };
         let asked = ask_file("Choose a background", Some(PICTURES), window);
         cx.spawn(async move |this, cx| {
             let Some(file) = asked.await else { return };
@@ -92,7 +99,7 @@ impl Effects {
                 (this.is_adding, this.failed) = (true, false);
                 cx.notify();
             });
-            let added = cx.background_executor().spawn(async move { backgrounds::add(file) }).await;
+            let added = cx.background_executor().spawn(async move { backgrounds::add(&file, &folder) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.is_adding = false;
                 match added {
