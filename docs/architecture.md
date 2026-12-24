@@ -230,6 +230,7 @@ Rules:
 - Migrations of `home` meet tables that may have changed on their own, so they check before they change.
 - Something private to one person never goes into `home`, because everyone's AI can read `home`. It belongs into that person's own database, which `hub_home::PrivateHomes::open` creates on first use and which looks and behaves like `home`. The AI then gets the connection of the person it works for and no other, so PostgreSQL enforces the privacy and not a prompt.
 - `PrivateHomes` can open everyone's database. Pass on the `PrivateHome` of one account, never the whole thing. The administrator's rights stay inside `hub_postgres::AccountDatabases`.
+- A part of the hub that keeps a database for every account asks for them once, with `AccountDatabases::each`. It gets a `PerAccount`, which opens each database once and never while it is being deleted.
 
 ### Restore points
 
@@ -243,9 +244,11 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 **Who may see what.** Each group of people that may see the same things has a shelf of its own, in a folder of its own under `index`: the family, each account, and each chat that the AI is in. A search opens the shelves of whoever asks and never touches the others. So there is no filter that could be forgotten, and not even the order of the hits says anything about what somebody else has. Before a hit is shown, whoever keeps the thing is asked whether it is still there for these people, and without an answer it stays out.
 
-**How it hears of changes.** Triggers on every table of `home` and the private databases say which ids the changed rows mention (`hub_rows` in `hub-home/src/announce.rs`), also for tables that the AI makes. Whatever somebody has just changed is taken in before the next answer, for which it waits up to 400 ms. When the hub starts, every source says what it has and in which version, so nothing is missed that happened meanwhile.
+**How it hears of changes.** Triggers on every table of `home` and the private databases say which ids the changed rows mention (`hub_rows` in `hub-home/src/announce.rs`), also for tables that the AI makes. Whatever somebody has just changed is taken in before the next answer, for which it waits up to 400 ms. To know that nothing is still on its way, a search sends a mark after the news (`Source::send_mark`) and waits until it comes in. When the hub starts, every source says what it has and in which version, so nothing is missed that happened meanwhile.
 
 **What a row becomes** (`hub-index/src/home.rs`). An entity is one thing, together with its details in other tables, the names of what it belongs to, and its links as sentences. A row with an id but without an entity is a thing too. If something gets another name, what mentions it is read again.
+
+**The AI** has one tool for all of it, `search` (`hub-agent/src/tools/find.rs`). It shows eight short passages at a time, says how many more there are, and goes on from there when it is called again. In a chat it searches what the chat may know, for an app of somebody else only the family's shelf unless the person allowed more, and while it tidies up only pages and memories. A conversation in which something private was found is private from then on. Conversations, memories and pages are three sources in `hub-agent/src/finds.rs`.
 
 **How it searches.** Words are found in any form and inside compound words, with one slip of the finger if nobody ever wrote the word like that. A model reads the meaning of every passage. Both give a number that means the same for every question, so that a search for something that is not there finds nothing instead of the least bad. When another model is chosen, the old one answers until the new one has read everything.
 

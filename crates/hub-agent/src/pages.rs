@@ -9,12 +9,18 @@
 
 use std::collections::BTreeSet;
 
+use hub_home::Home;
+use hub_index::Audience;
 use hub_protocol::ai::{Page, PageKind, PageName, PageVersion};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
-use crate::account::Account;
+use crate::{
+    account::Account,
+    books::Books,
+    finds::{PAGES, page_id},
+};
 
 /// Replaces the hub's own text about how to behave.
 pub const CHARACTER: &str = "character";
@@ -65,25 +71,30 @@ impl From<Row> for Page {
 const OWN: &str = "id, name, about, text, kind, always, why, removed, private, created_at";
 const SHARED: &str = "id, name, about, text, kind, always, why, removed, false as private, created_at";
 
+fn newest(columns: &str, key: &str) -> sqlx::AssertSqlSafe<String> {
+    sqlx::AssertSqlSafe(format!(
+        "select * from (select distinct on ({key}) {columns} from pages order by {key}, id desc) p where not removed"
+    ))
+}
+
+/// The current version of every page of one account.
+pub async fn own(books: &Books) -> sqlx::Result<Vec<Row>> {
+    sqlx::query_as(newest(OWN, "name, private")).fetch_all(&books.pool).await
+}
+
+/// And of those that everybody at home has.
+pub async fn shared(home: &Home) -> anyhow::Result<Vec<Row>> {
+    let shared: Vec<Row> = sqlx::query_as(newest(SHARED, "name")).fetch_all(&mut *home.connection().await?).await?;
+    Ok(shared.into_iter().map(|page| Row { shared: true, ..page }).collect())
+}
+
 /// The current version of every page, by name.
 pub async fn list(account: &Account) -> sqlx::Result<Vec<Row>> {
-    let newest = |columns, key| {
-        format!(
-            "select * from (select distinct on ({key}) {columns} from pages order by {key}, id desc) p where not removed"
-        )
-    };
-    let own = newest(OWN, "name, private");
-    let mut pages: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(own)).fetch_all(&account.books.pool).await?;
+    let mut pages = own(&account.books).await?;
     // The AI can change this table like any other, and must not get stuck when it did.
-    let shared: sqlx::Result<Vec<Row>> = async {
-        let mut home =
-            account.home.home.connection().await.map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-        sqlx::query_as(sqlx::AssertSqlSafe(newest(SHARED, "name"))).fetch_all(&mut *home).await
-    }
-    .await;
-    match shared {
-        Ok(shared) => pages.extend(shared.into_iter().map(|page| Row { shared: true, ..page })),
-        Err(error) => tracing::error!("The shared pages cannot be read: {error}"),
+    match shared(&account.home.home).await {
+        Ok(shared) => pages.extend(shared),
+        Err(error) => tracing::error!("The shared pages cannot be read: {error:#}"),
     }
     pages.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(pages)
@@ -161,7 +172,12 @@ pub async fn save(account: &Account, change: Change) -> anyhow::Result<()> {
         insert(&mut *account.books.pool.acquire().await?, &change).await?;
     }
     account.emit(hub_protocol::ai::AiEvent::PagesChanged);
-    account.index_soon();
+    let id = page_id(name, change.name.private && !change.name.shared);
+    if change.name.shared {
+        account.hub.index.changed(PAGES, Audience::Home, [id]);
+    } else {
+        account.changed(PAGES, id);
+    }
     Ok(())
 }
 

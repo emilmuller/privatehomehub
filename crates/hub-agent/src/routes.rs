@@ -13,8 +13,8 @@ use hub_protocol::{
     ai::{
         AiEvent, AiOffer, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, Answer, ChooseModel, Computer,
         ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
-        ConversationKind, Found, Memory, NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack,
-        PageName, PageVersion, Permission, Placed, Queued, Schedule, ScheduleChange, WaitsFor,
+        ConversationKind, Memory, NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack, PageName,
+        PageVersion, Permission, Placed, Queued, Schedule, ScheduleChange, WaitsFor,
     },
     screens,
 };
@@ -28,7 +28,9 @@ use crate::{
     Agents,
     account::{self, Account},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
-    context, mcp, pages, search, settings, show, tidy, timer, tools,
+    context,
+    finds::{CONVERSATIONS, MEMORIES},
+    mcp, pages, settings, show, tidy, timer, tools,
     topics::{self, Place},
     work,
 };
@@ -76,7 +78,6 @@ where
         .route("/pages/remove", post(remove_page))
         .route("/permissions", get(permissions))
         .route("/permissions/remove", post(take_permission))
-        .route("/search", post(find))
         .route("/restore-points", get(restore_points))
         .route("/restore-points/{id}/restore", post(restore))
         .layer(DefaultBodyLimit::max(256 * 1024));
@@ -134,7 +135,6 @@ async fn status(State(agents): State<Agents>, mine: Mine) -> Reply<AiStatus> {
         ready: !models.is_empty(),
         model: settings.choice(mine.account.books.model().await?.as_deref()).map(|choice| choice.name),
         models,
-        finds_by_meaning: settings.get().embeddings.is_some(),
     }))
 }
 
@@ -163,7 +163,6 @@ async fn change_settings(State(agents): State<Agents>, _: Owner, new: Sent<AiSet
     let accounts: Vec<_> =
         crate::account::lock(&agents.0.accounts).values().filter_map(|cell| cell.get().cloned()).collect();
     for account in accounts {
-        account.index_soon();
         // Open apps may have a choice more now, or one less.
         account.emit(AiEvent::Reload);
     }
@@ -302,6 +301,7 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     .bind(leaves)
     .execute(&mine.account.books.pool)
     .await?;
+    mine.account.changed(CONVERSATIONS, id);
     let talk = mine.talk(id).await?;
     mine.account.show(talk.shown.clone());
     Ok(Json(talk.shown))
@@ -315,6 +315,7 @@ async fn remove(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
         return Err(ApiError::not_found());
     }
     account.nudge(id);
+    account.changed(CONVERSATIONS, id);
     account.emit(AiEvent::ConversationDeleted { conversation: id });
     account.schedules_changed();
     Ok(Json(()))
@@ -556,12 +557,13 @@ async fn add_memory(mine: Mine, new: Sent<NewMemory>) -> Reply<Memory> {
             .fetch_one(&mine.account.books.pool)
             .await?;
     mine.account.emit(AiEvent::MemoriesChanged);
-    mine.account.index_soon();
+    mine.account.changed(MEMORIES, id);
     Ok(Json(Memory { id, text, created_at: at.to_jiff() }))
 }
 
 async fn forget(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
     sqlx::query("delete from memories where id = $1").bind(id).execute(&mine.account.books.pool).await?;
+    mine.account.changed(MEMORIES, id);
     mine.account.emit(AiEvent::MemoriesChanged);
     Ok(Json(()))
 }
@@ -613,18 +615,6 @@ async fn take_permission(mine: Mine, permission: Sent<PermissionKey>) -> Reply<(
         .execute(&mine.account.books.pool)
         .await?;
     Ok(Json(()))
-}
-
-// Search
-
-#[derive(Deserialize)]
-struct Wanted {
-    query: String,
-}
-
-/// Not a GET, because what people search for does not belong into an address.
-async fn find(mine: Mine, wanted: Sent<Wanted>) -> Reply<Vec<Found>> {
-    Ok(Json(search::conversations(&mine.account, &wanted?.query, None, 40).await?))
 }
 
 // Going back in the private database

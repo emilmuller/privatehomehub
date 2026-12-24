@@ -10,7 +10,13 @@ use gpui_kit::{
     SharedString, Subscription, Task, Window, div, px,
 };
 use hub_app::{Account, Hit, HomeAssistant, Loaded, failure, go_to, go_to_and, online, own_window, show};
-use hub_client::protocol::ai::{Conversation, ConversationChange, ConversationKind, ConversationState, Found};
+use hub_client::{
+    Error, Session,
+    protocol::{
+        ai::{Conversation, ConversationChange, ConversationKind, ConversationState},
+        search::{Find, Found},
+    },
+};
 use hub_ui::{
     ActiveStyle, Button, Field, Icon, Light, Picked, StyledText, Sure, open_menu, side_heading, side_item, to_go_to,
 };
@@ -118,11 +124,11 @@ impl Assistant {
             self.finder.looking = None;
             return;
         }
-        let ai = Account::session(cx).ai();
+        let session = Account::session(cx);
         // The one before is dropped, so only the last words count.
         self.finder.looking = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAUSE).await;
-            let Ok(answer) = this.update(cx, |_, cx| online(cx, async move { ai.search(&words).await })) else {
+            let Ok(answer) = this.update(cx, |_, cx| online(cx, async move { said(&session, words).await })) else {
                 return;
             };
             let answer = answer.await;
@@ -142,7 +148,7 @@ impl Assistant {
     fn first_found(&self, cx: &gpui_kit::App) -> Option<Uuid> {
         let words = self.finder.words(cx);
         let named = self.named(&words).next().map(|conversation| conversation.id);
-        named.or_else(|| self.finder.found.first().map(|found| found.conversation))
+        named.or_else(|| self.finder.found.first().map(|found| found.id))
     }
 
     /// Those whose title has all of the words, also when they were put away.
@@ -176,20 +182,7 @@ impl Assistant {
     fn found_lines(&self, words: &[String], cx: &mut Context<Self>) -> AnyElement {
         let selected = self.selected(cx);
         let named: Vec<_> = self.named(words).take(8).map(|one| self.line(one, selected, cx)).collect();
-        // The best place of each conversation is enough to recognize it.
-        let mut seen = Vec::new();
-        let places: Vec<_> = self
-            .finder
-            .found
-            .iter()
-            .filter(|found| {
-                let is_new = !seen.contains(&found.conversation);
-                seen.push(found.conversation);
-                is_new
-            })
-            .take(20)
-            .map(|found| self.place(found, words, cx))
-            .collect();
+        let places: Vec<_> = self.finder.found.iter().map(|found| self.place(found, words, cx)).collect();
         let style = cx.style();
         let nothing = named.is_empty() && places.is_empty() && self.finder.is_done;
         div()
@@ -228,9 +221,9 @@ impl Assistant {
             ..Default::default()
         };
         let text = gpui_kit::StyledText::new(text).with_highlights(lit.into_iter().map(|range| (range, light)));
-        let (conversation, entry) = (found.conversation, found.entry);
+        let (conversation, entry) = (found.id, found.part_id);
         div()
-            .id(("place", entry.as_u128() as u64))
+            .id(("place", conversation.as_u128() as u64))
             .flex()
             .flex_col()
             .gap(px(2.))
@@ -240,7 +233,10 @@ impl Assistant {
             .cursor_pointer()
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
-            .on_click(cx.listener(move |this, _, _, cx| this.show_place(conversation, entry, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| match entry {
+                Some(entry) => this.show_place(conversation, entry, cx),
+                None => this.show(conversation, cx),
+            }))
             .child(div().truncate().text_body(&style).child(title(&found.title)))
             .child(div().text_caption(&style).text_color(c.text_secondary).line_clamp(2).child(text))
             .into_any_element()
@@ -445,19 +441,24 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         known.push(conversation.id);
         hits.push(hit(&conversation.title, topic.clone(), show(conversation.id, None)));
     }
-    let ai = Account::session(cx).ai();
+    let session = Account::session(cx);
     let asked = words.join(" ");
-    let answer = online(cx, async move { ai.search(&asked).await });
+    let answer = online(cx, async move { said(&session, asked).await });
     cx.spawn(async move |_| {
         for found in answer.await.unwrap_or_default() {
-            if !known.contains(&found.conversation) && hits.len() < 6 {
-                known.push(found.conversation);
+            if !known.contains(&found.id) && hits.len() < 6 {
                 let note = excerpt(&found.text, &words).0.into();
-                hits.push(hit(&found.title, note, show(found.conversation, Some(found.entry))));
+                hits.push(hit(&found.title, note, show(found.id, found.part_id)));
             }
         }
         hits
     })
+}
+
+/// Conversations in which this was said, or something that means the same.
+async fn said(session: &Session, text: String) -> Result<Vec<Found>, Error> {
+    let find = Find { text, kinds: vec!["conversation".into()], most: 20, ..Find::default() };
+    Ok(session.find(&find).await?.finds)
 }
 
 fn title(title: &str) -> SharedString {

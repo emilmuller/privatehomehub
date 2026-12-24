@@ -250,6 +250,18 @@ impl Source for HomeSource {
         })
     }
 
+    fn send_mark(&self, audience: Audience, mark: Uuid) -> BoxFuture<'_, anyhow::Result<bool>> {
+        Box::pin(async move {
+            let home = match audience {
+                Audience::Home => Some(self.home.clone()),
+                Audience::Own(id) => self.private_homes.if_open(id).map(|private| private.home),
+            };
+            let Some(home) = home else { return Ok(false) };
+            home.send_mark(mark).await?;
+            Ok(true)
+        })
+    }
+
     fn mention<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
         Box::pin(async move {
             let Some(mut connection) = self.connect(audience).await? else { return Ok(Vec::new()) };

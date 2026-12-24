@@ -57,6 +57,9 @@ pub struct Found {
     /// What this part of it is called, or who wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// The id of this part, such as the message in a conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_id: Option<Uuid>,
     /// The words around what was found.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,

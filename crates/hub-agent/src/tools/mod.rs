@@ -10,6 +10,7 @@ mod calendar;
 mod computer;
 mod data;
 mod delegate;
+mod find;
 mod hub;
 mod library;
 mod memory;
@@ -64,11 +65,13 @@ pub struct Work {
     pub origin: Origin,
     /// Whether the conversation contains something private by now.
     private: AtomicBool,
+    /// Done for an app that somebody else made and that may not see anything private.
+    pub is_outside: bool,
 }
 
 impl Work {
     pub fn new(account: Arc<Account>, talk: Talk, origin: Origin) -> Self {
-        Self { account, origin, private: AtomicBool::new(talk.private), talk }
+        Self { account, origin, private: AtomicBool::new(talk.private), is_outside: false, talk }
     }
 
     pub fn is_private(&self) -> bool {
@@ -214,6 +217,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         Box::new(Hidden::<J>(PhantomData))
     }
     vec![
+        hidden::<find::Search>(),
         hidden::<data::DescribeData>(),
         hidden::<data::Query>(),
         hidden::<data::ChangeData>(),
@@ -226,7 +230,6 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<library::ChangeFiles>(),
         hidden::<library::ArrangePhotos>(),
         hidden::<memory::Remember>(),
-        hidden::<memory::Recall>(),
         hidden::<memory::Forget>(),
         hidden::<page::ReadPage>(),
         hidden::<page::SavePage>(),
@@ -235,7 +238,6 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<screen::OpenScreen>(),
         hidden::<screen::SaveScreen>(),
         hidden::<screen::RemoveScreen>(),
-        hidden::<past::SearchConversations>(),
         hidden::<past::ReadConversation>(),
         hidden::<web::SearchWeb>(),
         hidden::<web::WebFetch>(),
@@ -263,7 +265,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
 
 /// Putting things in order needs nothing else, and nobody is there to give permissions.
 const FOR_TIDYING: &[&str] =
-    &["remember", "recall", "forget", "read_page", "save_page", "remove_page", "read_conversation"];
+    &["remember", "search", "forget", "read_page", "save_page", "remove_page", "read_conversation"];
 
 /// What works with the photos and files of the home, which guests in a chat must not see.
 const OF_THE_FILES: &[&str] = &[

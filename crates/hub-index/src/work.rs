@@ -9,6 +9,7 @@ use std::{
 use futures::{StreamExt, stream};
 use hub_live::{Live, To};
 use hub_search::{Key, Thing};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::{
@@ -35,6 +36,8 @@ const MINUTE: Duration = Duration::from_secs(60);
 pub struct Pending {
     /// Somebody has just changed these.
     pub soon: BTreeSet<(&'static str, Uuid)>,
+    /// Some of those are being read right now.
+    pub is_reading_soon: bool,
     /// These sources have to say what they have.
     pub compare: BTreeSet<&'static str>,
     /// What came out of that, in the order in which the source told about it.
@@ -42,8 +45,13 @@ pub struct Pending {
 }
 
 impl Pending {
+    /// Whether an answer would be behind.
+    fn has_news(&self) -> bool {
+        self.is_reading_soon || !self.soon.is_empty()
+    }
+
     fn is_empty(&self) -> bool {
-        self.soon.is_empty() && self.compare.is_empty() && self.later.is_empty()
+        !self.has_news() && self.compare.is_empty() && self.later.is_empty()
     }
 }
 
@@ -109,7 +117,19 @@ impl Index {
                 To::User(user) => Audience::Own(user),
             };
             match rows.ids {
-                Some(ids) => self.changed(HomeSource::NAME, audience, ids.iter().copied()),
+                Some(ids) => {
+                    let mut waiting = Vec::new();
+                    let rows: Vec<Uuid> = {
+                        let mut marks = lock(&self.0.marks);
+                        let mut is_mark = |id| marks.remove(id).map(|waits| waiting.push(waits)).is_some();
+                        ids.iter().filter(|id| !is_mark(id)).copied().collect()
+                    };
+                    if !rows.is_empty() {
+                        self.changed(HomeSource::NAME, audience, rows);
+                    }
+                    // Whoever has given up does not hear it.
+                    waiting.into_iter().for_each(|waits| _ = waits.send(()));
+                }
                 // The database is another one now, and other sources may have something in there too.
                 None => self.look_at_everything_again(audience),
             }
@@ -147,22 +167,39 @@ impl Index {
 
     /// Before an answer: what somebody has just changed, as long as it does not take long.
     pub(crate) async fn catch_up_quickly(&self, audiences: &[Audience]) {
-        let waits: Vec<Audience> = {
-            let pending = lock(&self.0.pending);
-            let waits = |audience: &&Audience| pending.get(audience).is_some_and(|pending| !pending.soon.is_empty());
-            audiences.iter().filter(waits).copied().collect()
-        };
-        if waits.is_empty() {
-            return;
-        }
-        let this = self.clone();
+        let (this, audiences) = (self.clone(), audiences.to_vec());
         // It goes on if the answer does not wait for it, because what is noted down must not get lost.
         let caught_up = tokio::spawn(async move {
-            for audience in waits {
-                while this.step(audience, true).await.unwrap_or(false) {}
+            this.hear_everything(&audiences).await;
+            for audience in audiences {
+                let has_news = || lock(&this.0.pending).get(&audience).is_some_and(Pending::has_news);
+                while has_news() && this.step(audience, true).await.unwrap_or(false) {}
             }
         });
         let _ = tokio::time::timeout(PATIENCE, caught_up).await;
+    }
+
+    /// Waits for the news that is still on its way.
+    async fn hear_everything(&self, audiences: &[Audience]) {
+        let sources = self.sources();
+        let all = sources.iter().flat_map(|source| audiences.iter().map(move |audience| (source, *audience)));
+        let heard = all.map(|(source, audience)| async move {
+            let mark = Uuid::now_v7();
+            let (arrived, waits) = oneshot::channel();
+            lock(&self.0.marks).insert(mark, arrived);
+            let heard = async {
+                if source.send_mark(audience, mark).await? {
+                    waits.await?;
+                }
+                anyhow::Ok(())
+            };
+            // Without it, the answer is only a moment behind.
+            if let Ok(Err(error)) = tokio::time::timeout(PATIENCE, heard).await {
+                tracing::debug!("Not waiting for news from {}: {error:#}", source.name());
+            }
+            lock(&self.0.marks).remove(&mark);
+        });
+        futures::future::join_all(heard).await;
     }
 
     /// Does the next thing for this audience, and says whether there was one.
@@ -173,6 +210,7 @@ impl Index {
             let mut pending = lock(&self.0.pending);
             let Some(pending) = pending.get_mut(&audience) else { return Ok(false) };
             if !pending.soon.is_empty() {
+                pending.is_reading_soon = true;
                 let rest = pending.soon.iter().nth(AT_ONCE).copied();
                 let rest = rest.map_or_else(BTreeSet::new, |rest| pending.soon.split_off(&rest));
                 Step::Read(std::mem::replace(&mut pending.soon, rest).into_iter().collect())
@@ -191,8 +229,10 @@ impl Index {
             Step::Read(things) => self.read(&place, audience, things).await,
             Step::Compare(source) => self.compare(&place, audience, source).await,
         };
+        let mut pending = lock(&self.0.pending);
+        // Nobody else reads while it is our turn.
+        pending.entry(audience).or_default().is_reading_soon = false;
         if done.is_err() {
-            let mut pending = lock(&self.0.pending);
             let pending = pending.entry(audience).or_default();
             match step {
                 // Behind the others, in case it is one of these that cannot be read.

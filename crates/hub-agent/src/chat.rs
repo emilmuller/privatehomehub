@@ -124,7 +124,7 @@ impl Chat {
         Arc::new(Self { room: RwLock::new(room), has_guests, spoken, turn: Default::default() })
     }
 
-    fn room(&self) -> Room {
+    pub fn room(&self) -> Room {
         self.room.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
@@ -230,7 +230,7 @@ impl Agents {
     pub async fn resume_rooms(&self, rooms: Vec<Room>) {
         for room in rooms {
             let resumed = async {
-                if self.0.databases.exists("chats", room.memory).await? {
+                if self.0.books.is_there(room.memory).await? {
                     self.chat_account(room).await?;
                 }
                 anyhow::Ok(())
@@ -247,8 +247,8 @@ impl Agents {
         if let Some(account) = account.as_ref().and_then(|cell| cell.get()) {
             account.stop().await;
         }
-        self.0.private_homes.close(memory);
-        self.0.databases.remove(&["chats", "private"], memory).await?;
+        self.0.books.remove(memory).await?;
+        self.0.private_homes.remove(memory).await?;
         self.0.shared.index.forget(Audience::Own(memory)).await
     }
 
@@ -309,7 +309,7 @@ impl Agents {
         let cell = lock(&self.0.accounts).entry(memory).or_default().clone();
         let account = cell
             .get_or_try_init(async || {
-                let books = Books::open(self.0.databases.open("chats", memory).await?).await?;
+                let books = self.0.books.open(memory, Books::open).await?;
                 let private = self.0.private_homes.open(memory).await?;
                 let chat = WorksFor::Chat(Chat::new(room, self.0.spoken.clone()));
                 let account =

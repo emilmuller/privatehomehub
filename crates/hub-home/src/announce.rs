@@ -137,6 +137,13 @@ pub(crate) async fn leave_out(connection: &mut PgConnection, table: &str, column
     Ok(())
 }
 
+/// PostgreSQL delivers messages in the order in which the transactions were finished, so this one comes after all that is
+/// written already.
+pub(crate) async fn send_mark(connection: &mut PgConnection, mark: Uuid) -> sqlx::Result<()> {
+    sqlx::query("select pg_notify($1, $2)").bind(ROWS).bind(mark.to_string()).execute(connection).await?;
+    Ok(())
+}
+
 /// Passes on what the tables say, for as long as somebody uses the database.
 pub(crate) async fn listen(pool: PgPool, live: Live, to: To) {
     // While a restore point is made or brought back, nobody can connect for a moment.

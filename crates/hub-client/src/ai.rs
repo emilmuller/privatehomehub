@@ -3,7 +3,7 @@ use hub_protocol::{
     RestorePoint,
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, Answer, ChatStep, ChooseModel, ComputerCall,
-        ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails, Found, Memory,
+        ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails, Memory,
         NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission,
         Placed, Queued, Schedule, ScheduleChange,
     },
@@ -213,11 +213,6 @@ impl Ai {
 
     pub async fn take_permission(&self, key: &str) -> Result<(), Error> {
         self.post("/permissions/remove", &json!({ "key": key })).await
-    }
-
-    /// Searches all conversations, by words and by meaning.
-    pub async fn search(&self, query: &str) -> Result<Vec<Found>, Error> {
-        self.post("/search", &json!({ "query": query })).await
     }
 
     /// Earlier versions of this person's private data.

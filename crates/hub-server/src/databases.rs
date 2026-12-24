@@ -65,7 +65,7 @@ impl Databases {
                 let accounts = AccountDatabases::new(admin, move |role| {
                     secrets.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
                 });
-                let private_homes = PrivateHomes::new(accounts.clone(), features(&home), live.clone());
+                let private_homes = PrivateHomes::new(&accounts, features(&home), live.clone());
                 Ok(Self {
                     engine,
                     vault,

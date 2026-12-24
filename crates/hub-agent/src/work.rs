@@ -21,6 +21,7 @@ use crate::{
     answer::Composer,
     books::{Body, Books, CallState, Entry, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk, text_of},
     context::{self, Seen},
+    finds::CONVERSATIONS,
     show,
     tools::{self, Failure, Work},
 };
@@ -158,7 +159,7 @@ impl Thread {
             }
         }
         self.path.get_or_insert_default().extend(entries);
-        self.account.index_soon();
+        self.account.changed(CONVERSATIONS, talk.shown.id);
         Ok(())
     }
 
@@ -977,6 +978,7 @@ async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
     if changed.is_ok()
         && let Ok(Some(talk)) = account.books.talk(id).await
     {
+        account.changed(CONVERSATIONS, id);
         account.show(talk.shown);
     }
 }
