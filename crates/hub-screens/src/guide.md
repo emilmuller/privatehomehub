@@ -4,8 +4,8 @@ A screen is a small JavaScript program that runs on the hub. All apps draw what 
 
 ```js
 function view(state) {
-    const open = sql`select c.id, c.name, e.name as who from packing c left join entities e on e.id = c.who where not packed order by c.created_at`;
-    const done = sql`select id, name from packing where packed order by packed_at desc limit 20`;
+    const open = sql`select c.id, c.name, e.name as who from shopping c left join entities e on e.id = c.who where not bought order by c.created_at`;
+    const done = sql`select id, name from shopping where bought order by bought_at desc limit 20`;
     return [
         form([field("name", "", { placeholder: "Add something" })], "add", { button: "Add" }),
         open.length
@@ -14,22 +14,22 @@ function view(state) {
                 press: dialog([field("name", "Name", { value: i.name })], act("rename", { id: i.id }), { title: "Change" }),
                 buttons: [button("Remove", act("remove", { id: i.id }), { icon: "delete" })],
             })))
-            : empty("Nothing to pack", { icon: "backpack", text: "Add what you take along, and everybody sees it." }),
-        done.length && list(done.map(i => ({ title: i.name, checked: true, check: act("tick", { id: i.id, done: false }) })), { title: "Packed" }),
+            : empty("Nothing to buy", { icon: "basket", text: "Add what is missing, and everybody sees it." }),
+        done.length && list(done.map(i => ({ title: i.name, checked: true, check: act("tick", { id: i.id, done: false }) })), { title: "Bought" }),
     ];
 }
 const actions = {
     add({ name }) {
-        if (sql`select 1 from packing where not packed and lower(name) = lower(${name})`.length) throw new Error("That is on the list already");
-        sql`insert into packing (name) values (${name})`;
+        if (sql`select 1 from shopping where not bought and lower(name) = lower(${name})`.length) throw new Error("That is on the list already");
+        sql`insert into shopping (name) values (${name})`;
     },
-    rename({ id, name }) { sql`update packing set name = ${name} where id = ${id}`; },
-    tick({ id, done }) { sql`update packing set packed = ${done}, packed_at = case when ${done} then now() end where id = ${id}`; },
-    remove({ id }) { sql`delete from packing where id = ${id}`; },
+    rename({ id, name }) { sql`update shopping set name = ${name} where id = ${id}`; },
+    tick({ id, done }) { sql`update shopping set bought = ${done}, bought_at = case when ${done} then now() end where id = ${id}`; },
+    remove({ id }) { sql`delete from shopping where id = ${id}`; },
 };
 function glance() {
-    const [{ n }] = sql`select count(*)::int as n from packing where not packed`;
-    return n ? { big: `${n} to pack`, small: "Packing list" } : null;
+    const [{ n }] = sql`select count(*)::int as n from shopping where not bought`;
+    return n ? { big: `${n} to buy`, small: "Shopping" } : null;
 }
 ```
 
@@ -47,3 +47,4 @@ function glance() {
 - It works when there is nothing yet and when there are a thousand rows (use limit, search or tabs).
 - Everything people add can be changed and removed again. Ask with `confirm` only before something that is lost for good.
 - Connect it to what is there already: people instead of names typed again, the calendar for what has a date.
+- When people want something both together and each for themselves, make a shared and a private screen with the same name. In the app they are one place with a switch between “Everybody” and “Only you”. They are still two programs with tables of their own: a change to one leaves the other as it is, so change both if it is good for both.

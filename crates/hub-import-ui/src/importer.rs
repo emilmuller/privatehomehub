@@ -172,6 +172,7 @@ impl Importer {
             name: BRING.name.into(),
             words: how_far(&progress).into(),
             share: Some(share(&progress)),
+            place: BRING.id,
             open: Rc::new(|cx| go_to(BRING.id, cx)),
         };
         now_doing(doing, cx);

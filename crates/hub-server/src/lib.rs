@@ -35,12 +35,12 @@ use hub_chat_ai::ChatAi;
 use hub_files::Files;
 use hub_home::{PrivateHomes, RestorePoints};
 use hub_homes::Homes;
-use hub_index::{Audience, Index};
+use hub_index::Index;
 use hub_internet::Internet;
 use hub_live::Live;
 use hub_messages::Messages;
 use hub_papers::{Papers, Reader};
-use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
+use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, calendar::Audience, normalize_username};
 use hub_screens::Screens;
 use hub_sources::Sources;
 use hub_vault::VaultError;
@@ -261,8 +261,8 @@ impl Hub {
         );
         let readers = readers(&databases).await?;
         let audiences = audiences(&databases, &chat_ai).await?;
-        if let Err(error) = hub_screens::move_in(&databases.home).await {
-            tracing::warn!(%error, "the home begins without its list of chores");
+        if let Err(error) = hub_screens::move_in(&databases.home, Audience::Family).await {
+            tracing::warn!(%error, "the home begins without the screens every home has");
         }
 
         let app = App {
@@ -419,10 +419,11 @@ async fn readers(databases: &Databases) -> anyhow::Result<Vec<Reader>> {
 }
 
 /// Everybody who can find something: the family, each account, and each chat that the AI is in.
-async fn audiences(databases: &Databases, chat_ai: &ChatAi) -> anyhow::Result<Vec<Audience>> {
+async fn audiences(databases: &Databases, chat_ai: &ChatAi) -> anyhow::Result<Vec<hub_index::Audience>> {
+    use hub_index::Audience::{Home, Own};
     let accounts = databases.vault.owners().await?.into_iter().map(|(user, _)| user);
-    let own = accounts.chain(chat_ai.memories().await).map(Audience::Own);
-    Ok(std::iter::once(Audience::Home).chain(own).collect())
+    let own = accounts.chain(chat_ai.memories().await).map(Own);
+    Ok(std::iter::once(Home).chain(own).collect())
 }
 
 fn listen(wanted: SocketAddr) -> anyhow::Result<(std::net::TcpListener, SocketAddr)> {
