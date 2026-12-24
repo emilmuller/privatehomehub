@@ -1,11 +1,15 @@
 use std::{cell::Cell, future::Future, rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, SharedString, div, px};
+use gpui_kit::{AnyElement, App, Context, SharedString, Task, div, px};
 use hub_client::{Error, Session};
 use hub_ui::{Notice, Tone, progress_ring};
 
-use crate::{Account, failure, news::on_news, on_change, online};
+use crate::{
+    Account, failure,
+    news::{Turns, on_news},
+    on_change, online,
+};
 
 /// Changes that come so close to each other are one.
 const A_MOMENT: Duration = Duration::from_millis(250);
@@ -17,13 +21,6 @@ pub enum Loaded<T> {
     Loading,
     Ready(T),
     Failed(SharedString),
-}
-
-/// Answers can overtake each other. One that is older than what is shown already is of no use.
-#[derive(Default)]
-struct Order {
-    asked: Cell<u64>,
-    answered: Cell<u64>,
 }
 
 impl<T: Send + 'static> Loaded<T> {
@@ -77,14 +74,15 @@ impl<T: Send + 'static> Loaded<T> {
         });
     }
 
-    /// Fetches it and puts it in place every time it is called, for a page that decides itself when that is. An answer
-    /// that comes after a newer one does not count.
+    /// Fetches it and puts it in place every time it is called, for a page that decides itself when that is. While an answer
+    /// is on its way, it is not asked for again: that happens once, after it.
     pub fn fetcher<V: 'static, F: Future<Output = Result<T, Error>> + Send + 'static>(
         place: impl Fn(&mut V) -> &mut Self + Clone + 'static,
         call: impl Fn(Session) -> F + 'static,
     ) -> impl Fn(&mut Context<V>) + 'static {
-        let order = Rc::new(Order::default());
-        move |cx| Self::fetch_in_order(cx, place.clone(), call(Account::session(cx)), order.clone())
+        let ask = move |_: &mut V, cx: &mut Context<V>| Self::ask(cx, place.clone(), call(Account::session(cx)));
+        let turns = Turns::new(ask);
+        move |cx| turns.take(cx)
     }
 
     /// Fetches it once and puts it in place. What was there stays in view in the meantime, and a failure only replaces
@@ -94,23 +92,17 @@ impl<T: Send + 'static> Loaded<T> {
         place: impl Fn(&mut V) -> &mut Self + 'static,
         call: impl Future<Output = Result<T, Error>> + Send + 'static,
     ) {
-        Self::fetch_in_order(cx, place, call, Rc::default());
+        Self::ask(cx, place, call).detach();
     }
 
-    fn fetch_in_order<V: 'static>(
+    fn ask<V: 'static>(
         cx: &mut Context<V>,
         place: impl Fn(&mut V) -> &mut Self + 'static,
         call: impl Future<Output = Result<T, Error>> + Send + 'static,
-        order: Rc<Order>,
-    ) {
-        let number = order.asked.get() + 1;
-        order.asked.set(number);
+    ) -> Task<()> {
         let answer = online(cx, call);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
-            if order.answered.replace(number.max(order.answered.get())) > number {
-                return;
-            }
             let _ = this.update(cx, |this, cx| {
                 match answer {
                     Ok(value) => *place(this) = Self::Ready(value),
@@ -125,7 +117,6 @@ impl<T: Send + 'static> Loaded<T> {
                 cx.notify();
             });
         })
-        .detach();
     }
 
     pub fn ready(&self) -> Option<&T> {

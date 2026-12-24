@@ -367,9 +367,9 @@ The index can be made again at any time. It is in no backup and no restore point
 
 What one person changes is on everybody else's screen in the same moment. No feature has to build that for itself:
 
-1. **The hub notices.** Every table in `home` and in the private databases tells PostgreSQL's `NOTIFY` when it changes, also the tables the AI makes, so changes by hand, by a sync or by the AI count like any other. The topic is the name of the table. What is not in those databases calls `hub_live::Live::tell`.
+1. **The hub notices.** Every table in `home` and in the private databases tells PostgreSQL's `NOTIFY` when it changes, also the tables the AI makes, so changes by hand, by a sync or by the AI count like any other. The topic is the name of the table. What is not in those databases calls `hub_live::Live::tell`. A statement that changes nothing is no news, so that a look at something never makes everybody look again.
 2. **Apps hear that something changed, not what.** `/live` sends the topics over one long answer (server-sent events). The app then asks for what it shows in the usual way. So there is one place that decides who may see what, and an app that missed something only has to ask again.
-3. **Screens follow topics.** `Loaded::follow(cx, &["entities"], ...)` fetches now and whenever one of the topics changes, and keeps showing the old answer until the new one is there.
+3. **Screens follow topics.** `Loaded::follow(cx, &["entities"], ...)` fetches now and whenever one of the topics changes, and keeps showing the old answer until the new one is there. What can show anything uses `on_any_change`. Both ask for the same thing only once at a time: whatever changes before the answer is there is one more question afterwards. To see what changes and who asks, start a hub with `HOMEHUB_LOG=info,hub_live=debug,tower_http=debug`.
 
 The same line of news tells the app whether the hub is there. The hub says something at least every 15 seconds. When it stays quiet for twice as long, `HubIs` becomes `Away`: the lights in the house go out, the title bar says so, and the app looks for the hub until it is back.
 
@@ -887,7 +887,7 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 
 - Everybody at home sees a post. Its author says for each one which other homes do as well. That is a row in the shares of `hub-homes`, so it is listed on the Homes page and ends with the connection.
 - The photos in a post are a *set* of `hub-files` with the same id as the post. They stay where they are among the photos. A photo that only its owner saw belongs to everybody at home from then on, which the app says before.
-- All posts at home can be found, also by what people say about them and also those of other homes (`find.rs`). They stand on the shelf of the family, because everybody at home sees them.
+- All posts at home can be found, also by what people say about them and also those of other homes (`find.rs`). They stand on the shelf of the family, because everybody at home sees them. As soon as somebody from another home wrote a part of it, a post has the label `OUTSIDE`, so nobody takes it for something the family knows.
 - Other homes keep the words and the list of photos, and compare them with ours when something changes. The photos themselves come from our hub when somebody looks at them, without the place where they were taken.
 - In the app, photos from a computer are only uploaded once somebody presses *Post*. So nobody sees what somebody only tried.
 
