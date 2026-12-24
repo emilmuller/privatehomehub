@@ -382,8 +382,9 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/photos/home",
         Mine,
-        "{ shows: \"mix\" | { album: id } | { photo: id }, changes: \"every_time\" | \"hourly\" | \"daily\" }",
-        "Which photos the person sees at the top of Home. Usually mix and daily.",
+        "{ shows: \"mix\" | \"theme\" | { album: id } | { photo: id }, changes: \"every_time\" | \"hourly\" | \"daily\" }",
+        "Which photos the person sees at the top of Home. Usually mix and daily. With `theme` it is the scene of their \
+         theme instead of a photo.",
     ),
     // The home
     deed(
