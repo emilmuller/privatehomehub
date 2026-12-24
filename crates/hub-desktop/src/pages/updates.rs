@@ -12,7 +12,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, page, progress_ring, row, share_ring, smooth, switch,
+    ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, on_off, page, progress_ring, row, share_ring, smooth,
 };
 use jiff::{Timestamp, tz::TimeZone};
 
@@ -144,8 +144,7 @@ impl Updates {
             let on = *on;
             this.ask(async move |session: Session| session.update_hub_by_itself(on).await, cx);
         });
-        let pick =
-            switch("automatic", if on { "On" } else { "Off" }, on, cx, move |on, window, cx| turn(&on, window, cx));
+        let pick = on_off("automatic", "Install automatically", on, cx, move |on, window, cx| turn(&on, window, cx));
         row(
             Icon::Moon.size(px(24.)).text_color(cx.style().colors.text_secondary),
             "Install automatically",

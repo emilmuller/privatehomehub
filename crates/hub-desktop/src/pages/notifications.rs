@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, FontWeight, SharedString, Window, div, linear_color_stop, linear_gradient, px, rgb};
 use hub_app::{About, Line, Reveals, Says, Section, choose_to_reveal, chosen_to_reveal, tell_about, tells_about};
-use hub_ui::{ActiveStyle, Card, Icon, Pictured, StyledText, logo, page, row, switch};
+use hub_ui::{ActiveStyle, Card, Icon, Pictured, StyledText, logo, on_off, page, row};
 
 pub const NOTIFICATIONS: Section =
     Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(|_| Notifications).into()).setting();
@@ -93,7 +93,7 @@ impl Render for Notifications {
                 tell_about(about, on, cx);
                 this.update(cx, |_, cx| cx.notify());
             };
-            let pick = switch(("tells", index), if on { "On" } else { "Off" }, on, cx, turn);
+            let pick = on_off(("tells", index), name, on, cx, turn);
             row(icon.size(px(24.)), name, words, vec![pick.into_any_element()], index == 0, cx).into_any_element()
         });
         let rows: Vec<_> = rows.collect();
