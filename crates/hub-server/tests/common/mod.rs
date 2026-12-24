@@ -109,6 +109,7 @@ pub fn config(data: &Path, listen: &str) -> Config {
         addresses: vec![],
         relays: vec![],
         homes_only_here: true,
+        guest_page: None,
         unlisted: false,
         apps_listen: "127.0.0.1:0".parse().unwrap(),
         apps_addresses: vec![],
