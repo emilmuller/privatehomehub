@@ -442,8 +442,8 @@ A new version must never cost a family anything: not their data, not their eveni
 
 **The hub.** It looks for a new version once a day, checks and unpacks it, and installs it between three and five at night, unless somebody is in a call. The owner can do it at once, or switch the nights off, under Settings, Updates.
 
-1. The old version writes down what does not work already, stops, and copies its data aside. Photos, files and models are not part of the copy, because no version changes them, so this takes seconds.
-2. The keeper moves the old programs aside and starts the new ones.
+1. The old version writes down what does not work already, and stops.
+2. When it is gone, the keeper copies its data aside. Not before, because Windows lets nobody copy what a program still holds open. Photos, files and models are not part of the copy, because no version changes them, so this takes seconds. Without a copy, nothing changes: the old version starts again and says why, and tries it once more in the next night. Then the keeper moves the old programs aside and starts the new ones.
 3. The new version changes the databases to its needs and then asks itself for something out of every part of the home, with the eyes of everybody who lives there (`trial.rs` in `hub-server`). Until all of that works, it lets nobody in. So nobody can have written anything yet.
 4. If it ends, takes too long, or the computer goes off before that, the old programs and the old data come back, and the owner reads why under Updates. That version is not tried again by itself.
 

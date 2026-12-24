@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-/// Renames a file or folder. On Windows, a virus scanner may hold something new for a moment.
+/// Renames a file or folder.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     patiently(|| fs::rename(from, to))
         .map_err(|error| io::Error::new(error.kind(), format!("{} could not be moved: {error}", from.display())))
@@ -22,10 +22,11 @@ pub fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
-fn patiently(act: impl Fn() -> io::Result<()>) -> io::Result<()> {
+/// On Windows, a virus scanner may hold on to something for a moment.
+pub fn patiently<T>(act: impl Fn() -> io::Result<T>) -> io::Result<T> {
     for _ in 0..50 {
         match act() {
-            Err(error) if cfg!(windows) && error.kind() == io::ErrorKind::PermissionDenied => {
+            Err(error) if cfg!(windows) && error.raw_os_error().is_some_and(|code| HELD.contains(&code)) => {
                 thread::sleep(Duration::from_millis(100));
             }
             other => return other,
@@ -33,6 +34,9 @@ fn patiently(act: impl Fn() -> io::Result<()>) -> io::Result<()> {
     }
     act()
 }
+
+/// What Windows says about a file that somebody else has open: no access, a sharing violation, a lock violation.
+const HELD: [i32; 3] = [5, 32, 33];
 
 /// Either all of the file is there afterwards, or it is as it was before.
 pub fn write(path: &Path, content: &[u8]) -> io::Result<()> {

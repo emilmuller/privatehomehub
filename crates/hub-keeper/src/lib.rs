@@ -3,9 +3,10 @@
 //! A program that is broken cannot repair itself, so the one that watches an update is never the one that is new. This
 //! crate is what the old side does. It is small, knows nothing about homes, and hardly ever has to change.
 //!
-//! 1. The running program unpacks a new version into [`Update::new_programs`], stops, puts a copy of its data aside
-//!    with [`Aside::make`], and says that it is [`Step::Ready`].
-//! 2. [`Update::begin`] moves the old programs aside and the new ones in, and somebody starts them.
+//! 1. The running program unpacks a new version into [`Update::new_programs`], stops, and says that it is
+//!    [`Step::Ready`].
+//! 2. When it is gone, [`Update::begin`] puts a copy of the data aside with [`Aside::make`], moves the old programs aside
+//!    and the new ones in, and somebody starts them.
 //! 3. The new version opens the data, changes it to its own needs, and looks whether everything is there. Until it has
 //!    said [`Update::is_proven`], it lets nobody in. So whatever happens before, nobody has written anything yet.
 //! 4. If it ends, hangs, or the computer goes off before that, [`Update::give_up`] moves the old programs back, and the

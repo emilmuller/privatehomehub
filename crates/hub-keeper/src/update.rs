@@ -9,7 +9,10 @@ use std::{
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::files::{names, remove, rename, write};
+use crate::{
+    Aside,
+    files::{names, remove, rename, write},
+};
 
 /// What the programs of one part, such as the hub, are going through. The files are next to the programs, in a folder
 /// of their own.
@@ -29,10 +32,14 @@ pub struct State {
     /// Whose data the new version opens.
     #[serde(default)]
     pub data: PathBuf,
+    /// Nothing if the new version leaves the data as it is. Otherwise it is copied first, except for this, see
+    /// [`Aside`].
+    #[serde(default)]
+    pub left_out: Option<Vec<String>>,
     /// Why it did not work.
     #[serde(default)]
     pub reason: Option<String>,
-    /// The computer went off in the middle. That says nothing about the new version.
+    /// Something came in between, such as a power cut. That says nothing about the new version.
     #[serde(default)]
     pub interrupted: bool,
     /// The new version has left the data as it was, so the old one can go on with it.
@@ -43,7 +50,7 @@ pub struct State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Step {
-    /// The new programs are there, and a copy of the data.
+    /// The new programs are there, and the old version has stopped for them.
     Ready,
     /// The new version is looking whether everything works. Nobody else uses it yet.
     Trying,
@@ -95,7 +102,7 @@ impl Update {
         write(&self.file(), &serde_json::to_vec_pretty(state)?)
     }
 
-    /// A new version waits, but somebody started the old one again. Its copy of the data is too old from now on.
+    /// A new version waits, but somebody started the old one again. Nobody may touch its data from now on.
     pub fn call_off(&self) -> io::Result<()> {
         if self.is_at(Step::Ready).is_some() { remove(&self.file()) } else { Ok(()) }
     }
@@ -118,24 +125,37 @@ impl Update {
         fs::create_dir_all(&self.folder).and_then(|()| fs::write(&probe, "")).and_then(|()| remove(&probe)).is_ok()
     }
 
-    /// The new programs are in [`Self::new_programs`], and the old version has stopped and put its data aside.
-    pub fn is_ready(&self, from: &str, to: &str, data: &Path) -> io::Result<()> {
+    /// The new programs are in [`Self::new_programs`], and the old version is about to end. If the new one changes the
+    /// data, [`Self::begin`] copies all of it except for what is `left_out`.
+    pub fn is_ready(&self, from: &str, to: &str, data: &Path, left_out: Option<&[&str]>) -> io::Result<()> {
         self.set(&State {
             step: Step::Ready,
             from: from.into(),
             to: to.into(),
             at: Timestamp::now(),
             data: data.into(),
+            left_out: left_out.map(|paths| paths.iter().map(|&path| path.into()).collect()),
             reason: None,
             interrupted: false,
             same_data: false,
         })
     }
 
-    /// Puts the new programs in place, if there are any that wait for it. `keeper` watches over this and has to stay for
-    /// now.
+    /// Copies the data and puts the new programs in place, if there are any that wait for it. The old version has to be
+    /// gone, because a system may refuse to copy what a program still holds open. `keeper` watches over this and has to
+    /// stay for now.
+    ///
+    /// Without a copy there is no way back. So then nothing changes, and the old version goes on.
     pub fn begin(&self, keeper: Option<&str>) -> io::Result<bool> {
         let Some(state) = self.is_at(Step::Ready) else { return Ok(false) };
+        if let Some(left_out) = &state.left_out
+            && let Err(error) = Aside::new(&state.data, left_out).make()
+        {
+            tracing::error!(%error, "there is no copy of the data, so everything stays as it is");
+            let reason = Some(format!("The hub could not make a copy of its data first: {error}"));
+            self.set(&State { step: Step::Over, at: Timestamp::now(), reason, interrupted: true, ..state })?;
+            return Ok(false);
+        }
         self.clear_old()?;
         self.set(&State { step: Step::Trying, at: Timestamp::now(), ..state })?;
         for name in names(&self.new_programs())? {
@@ -298,7 +318,7 @@ mod tests {
             this.write("update-hub/new/server", "new");
             this.write("update-hub/new/keeper", "new");
             this.write("update-hub/new/helper", "new");
-            update.is_ready("1.0.0", "2.0.0", Path::new("/data")).unwrap();
+            update.is_ready("1.0.0", "2.0.0", Path::new("/data"), None).unwrap();
             (this, update)
         }
 
@@ -379,7 +399,7 @@ mod tests {
         update.begin(None).unwrap();
         update.is_proven(true).unwrap();
         computer.write("update-hub/new/server", "newest");
-        update.is_ready("2.0.0", "3.0.0", Path::new("/data")).unwrap();
+        update.is_ready("2.0.0", "3.0.0", Path::new("/data"), None).unwrap();
         update.begin(None).unwrap();
         assert_eq!(computer.read("server"), "newest");
         update.give_up("no").unwrap();
