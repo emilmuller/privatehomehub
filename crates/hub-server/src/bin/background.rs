@@ -19,8 +19,11 @@ struct Arguments {
     config: Config,
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    hub_server::program(start)
+}
+
+async fn start() -> anyhow::Result<()> {
     let Arguments { config } = Arguments::parse();
     let logs = RollingFileAppender::builder()
         .rotation(Rotation::DAILY)

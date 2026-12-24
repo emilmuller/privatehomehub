@@ -13,6 +13,7 @@ mod live;
 mod manage;
 mod nearby;
 mod place;
+mod program;
 mod run;
 mod secrets;
 mod start_by_itself;
@@ -59,6 +60,7 @@ use uuid::Uuid;
 
 pub use config::Config;
 pub use control::stop;
+pub use program::program;
 pub use run::run;
 pub use start_by_itself::StartByItself;
 
