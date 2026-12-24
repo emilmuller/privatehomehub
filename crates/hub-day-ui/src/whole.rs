@@ -104,10 +104,12 @@ impl Whole {
             .child(turn("earlier", Icon::ChevronLeft, "The day before", -1, day <= now))
             .child(turn("later", Icon::ChevronRight, "The next day", 1, day >= now.saturating_add(AHEAD.days())))
             .when(self.is_on_home, |this| {
-                this.child(
-                    Button::icon_only("apart", Icon::Window, "Open in a window of its own")
-                        .on_click(|_, _, cx| show(DAY.thing(), cx)),
-                )
+                this.child(Button::icon_only("apart", Icon::Window, "Open in a window of its own").on_click(
+                    cx.listener(|_, _, _, cx| {
+                        show(DAY.thing(), cx);
+                        cx.emit(Folded);
+                    }),
+                ))
                 .child(
                     Button::icon_only("fold", Icon::ChevronDown, "Fold")
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(Folded))),

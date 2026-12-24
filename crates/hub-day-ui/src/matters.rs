@@ -60,17 +60,9 @@ pub fn card(today: &Entity<Today>, all: impl Fn(&mut Window, &mut App) + 'static
                 .min_w_0()
                 .child(title(notice, cx).truncate())
                 .child(div().text_body(&style).text_color(style.colors.text_secondary).line_clamp(2).child(text))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .pt(px(6.))
-                        .child(presses(today, notice, 2))
-                        .child(div().flex_1())
-                        .child(off),
-                ),
-        );
+                .child(div().pt(px(6.)).child(presses(today, notice, 2))),
+        )
+        .child(off);
     let looks = {
         let (today, id) = (today.clone(), notice.id.clone());
         move |over: &bool, _: &mut Window, cx: &mut App| today.update(cx, |today, cx| today.look_at(&id, *over, cx))

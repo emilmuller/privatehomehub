@@ -186,7 +186,7 @@ fn somebody_has_to_take_the_child_when_both_parents_are_busy() {
         .with(OWN, "Guitar with Sam", 2, "14:00-16:00", &[]);
     let notices = known.notices();
     let [notice] = notices.as_slice() else { panic!("{notices:#?}") };
-    assert_eq!(notice.title, "Nobody is free to take Leo at 14:15");
+    assert_eq!(notice.title, "Nobody can take Leo at 14:15");
     assert_eq!(notice.text, "Dentist on Wednesday. You have Guitar with Sam, and Alice has Quarterly review.");
     assert_eq!(notice.weight, Weight::Matters);
     let labels: Vec<&str> = notice.presses.iter().map(|press| press.label.as_str()).collect();
@@ -206,7 +206,7 @@ fn it_also_counts_when_nobody_can_fetch_them() {
         &[BOB, ALICE],
     );
     let notices = known.notices();
-    assert_eq!(notices[0].title, "Nobody is free to fetch Leo at 17:00");
+    assert_eq!(notices[0].title, "Nobody can fetch Leo at 17:00");
     assert_eq!(notices[0].weight, Weight::Urgent);
 }
 

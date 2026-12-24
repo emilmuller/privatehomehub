@@ -263,7 +263,7 @@ impl Today {
         let want = |wanted| WantNotices {
             kind: notice.kind.clone(),
             wanted,
-            because: Some(notice.title.clone()).filter(|_| !wanted),
+            because: (!wanted).then(|| notice.title.clone()),
         };
         let (no, yes) = (want(false), want(true));
         let session = Account::session(cx);

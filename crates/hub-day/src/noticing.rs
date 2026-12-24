@@ -107,7 +107,7 @@ fn who_takes_the_child(known: &Known, found: &mut Vec<Notice>) {
                 let (way, moment) =
                     if are_busy(there) { ("take", plan.span().start) } else { ("fetch", plan.span().end) };
                 let then = if way == "take" { there } else { back };
-                let title = format!("Nobody is free to {way} {} at {}", child.first_name(), known.asked.clock(moment));
+                let title = format!("Nobody can {way} {} at {}", child.first_name(), known.asked.clock(moment));
                 let text = format!("{what} {when}. {}.", reasons(known, &takers, |who| known.keeps(who, then, plan)));
                 let mut made = notice("nobody-free", plan.name(), icon, title, text);
                 made.weight = weight(known, plan.it.starts_at);
@@ -123,11 +123,12 @@ fn who_takes_the_child(known: &Known, found: &mut Vec<Notice>) {
                     text += &format!(" {because}.");
                 }
                 let mut made = notice("who-goes", plan.name(), icon, title, text);
-                let me = known.me();
-                let other = takers.iter().find(|taker| keeps_from_a_trip(known, **taker, plan).is_none());
-                made.presses = match other.and_then(|other| known.person(*other)) {
-                    // Whoever cannot go asks the one who can.
-                    Some(other) if keeps_from_a_trip(known, me, plan).is_some() && known.is_grown_up(other) => {
+                let can = |who: Uuid| keeps_from_a_trip(known, who, plan).is_none();
+                let other = takers.iter().find(|taker| can(**taker)).and_then(|taker| known.person(*taker));
+                made.presses = match other.filter(|other| known.is_grown_up(other)) {
+                    // Whoever cannot go asks the one who can. Until then nobody else knows.
+                    Some(other) if !can(known.me()) => {
+                        made.weight = Weight::Matters;
                         vec![ask(known, other, child, plan, &what, "I can't then.")]
                     }
                     _ => vec![Press { label: "I will".into(), ..join }],
@@ -278,7 +279,8 @@ fn nobody_home(known: &Known, found: &mut Vec<Notice>) {
             continue;
         }
         let title = format!("Nobody is home at {}", known.asked.clock(plan.it.starts_at));
-        let text = format!("{} {}. {}.", plan.it.title, known.asked.on(plan.day()), reasons(known, &here, then, plan));
+        let because = reasons(known, &here, |who| known.keeps(who, then, plan));
+        let text = format!("{} {}. {because}.", plan.it.title, known.asked.on(plan.day()));
         let mut made = notice("nobody-home", plan.name(), plan.it.icon.as_deref().unwrap_or("🚪"), title, text);
         made.weight = weight(known, plan.it.starts_at);
         made.at = Some(plan.it.starts_at);
