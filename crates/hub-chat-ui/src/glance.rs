@@ -6,7 +6,8 @@ use hub_ui::{ActiveStyle, Light, StyledText};
 
 use crate::{ASSISTANT, page::Assistant};
 
-/// What the AI is busy with, or what it needs somebody for. Nothing when it rests.
+/// Whether the AI is busy or needs somebody. Nothing when it rests. It does not say with what, because Home shows it and
+/// anybody in the room can read that.
 pub struct AtHand {
     /// The one that listens, which knows everything already and keeps up to date.
     assistant: Entity<Assistant>,
@@ -26,12 +27,9 @@ impl Render for AtHand {
         let style = cx.style();
         let c = &style.colors;
         let at_hand = self.assistant.read(cx).at_hand().map(|conversation| {
-            let title = conversation.title.trim();
-            let words = match (conversation.state, title) {
-                (ConversationState::Waiting, "") => "Your assistant has a question".to_owned(),
-                (ConversationState::Waiting, title) => format!("Waiting for your reply: {title}"),
-                (_, "") => "Your assistant is working".to_owned(),
-                (_, title) => format!("Working on: {title}"),
+            let words = match conversation.state {
+                ConversationState::Waiting => "The assistant has a question",
+                _ => "The assistant is working",
             };
             (words, conversation.state == ConversationState::Working)
         });

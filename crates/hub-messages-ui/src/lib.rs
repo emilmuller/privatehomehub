@@ -8,7 +8,6 @@
 //! - `person` is what the window of a person shows of it.
 //! - `places` is where everybody is, apart from the chats because it changes all the time.
 //! - `old` shows chats from other apps, to look back at. `sent` is what both kinds of chats do with files.
-//! - `glance` is what Home shows.
 
 mod chats;
 mod composer;
@@ -16,7 +15,6 @@ mod conversation;
 mod deeds;
 mod details;
 mod faces;
-mod glance;
 mod how_long;
 mod old;
 mod page;
@@ -35,13 +33,13 @@ pub use person::{ShareWith, WhereIs};
 pub use places::{InShort, Steady, where_people_are};
 pub use whereabouts::SharingPill;
 
-use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_ui::Icon;
 
 /// Stays open while people go to other places in the app, so that half a sentence is still there later.
 pub const MESSAGES: Section =
     Section::new("messages", "Messages", Icon::Named("messages"), |window, cx| page::Messages::of(window, cx).into())
+        .about("Chats and calls")
         .size(980., 720.)
         .comes_back()
         .things(page::thing)
@@ -49,11 +47,11 @@ pub const MESSAGES: Section =
         .creates("New chat", |window, cx| {
             page::Messages::of(window, cx).update(cx, |page, cx| page.start(Vec::new(), window, cx));
         })
-        .glance(|_, cx| cx.new(glance::Glance::new).into())
         .starts(|cx| drop(chats::Chats::of(cx)));
 
 /// Everybody who shares where they are.
 pub const MAP: Section =
     Section::new("map", "Map", Icon::Named("map"), |window, cx| whereabouts::Whereabouts::of(window, cx).into())
+        .about("Locations people share with you")
         .size(1080., 760.)
         .finds(whereabouts::find_everywhere);

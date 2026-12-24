@@ -30,9 +30,8 @@ use crate::{
     deeds::deeds,
     details::Details,
     faces::{ai_face, face, others},
-    glance::last_words,
     old::{self, OldChats, OldTalk, old_face},
-    rows::{first_name, in_short},
+    rows::{first_name, in_short, last_words},
     start::NewChat,
 };
 

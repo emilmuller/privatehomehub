@@ -75,11 +75,6 @@ pub fn show_newest(cx: &mut App) {
     go_to_and(POSTS.id, |window, cx| Feed::of(window, cx).update(cx, |feed, cx| feed.go_up(cx)), cx);
 }
 
-/// Opens the page to write something.
-pub fn write_one(cx: &mut App) {
-    go_to_and(POSTS.id, |window, cx| Feed::of(window, cx).update(cx, |feed, cx| feed.write(window, cx)), cx);
-}
-
 impl Feed {
     pub fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
         keep_in(window, cx, Self::new)

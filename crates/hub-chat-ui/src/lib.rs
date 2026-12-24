@@ -57,6 +57,7 @@ pub use transcript::{InChat, Moved, Shape, Transcript};
 /// One of the chats in Messages, so it has no window of its own. Only its topics can have one.
 pub const ASSISTANT: Section =
     Section::new("assistant", "Assistant", Icon::Sparkle, |window, cx| Assistant::of(window, cx).into())
+        .about("Ask questions and get things done")
         .within("messages", |window, cx| Assistant::of(window, cx).update(cx, Assistant::show_all))
         .starts(|cx| {
             hands::start(cx);
@@ -69,6 +70,7 @@ pub const ASSISTANT: Section =
 /// Where people make things with the AI, in folders on their computers.
 pub const WORKSHOP: Section =
     Section::new("workshop", "Workshop", Icon::Named("tools"), |window, cx| workshop::Workshop::of(window, cx).into())
+        .about("Build apps, websites and scripts")
         .size(1240., 820.);
 
 /// Asks the AI from anywhere in the app, and shows the answer.

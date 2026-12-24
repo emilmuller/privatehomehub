@@ -106,6 +106,26 @@ pub fn tile(today: &Entity<Today>, cx: &App) -> Option<AnyElement> {
     Some(with_menu(div().w_full().child(line), today, &notice).into_any_element())
 }
 
+/// Says that something private needs somebody, but not what, because anybody in the room can read it. `show` tells them.
+pub fn private_tile(
+    today: &Entity<Today>,
+    show: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Option<AnyElement> {
+    let today = today.read(cx);
+    if !today.is_private_urgent() {
+        return None;
+    }
+    let big = match today.private() {
+        1 => "1 private item needs attention".to_owned(),
+        count => format!("{count} private items need attention"),
+    };
+    let small = "Open to show details";
+    let sign = plate(Icon::Named("lock").size(px(20.)), cx.style().colors.text.opacity(0.13));
+    let line = Tile::new("private-notices", format!("{big}. {small}"), move |_, window, cx| show(window, cx));
+    Some(line.child(two_lines(sign, big, small, false, cx)).into_any_element())
+}
+
 /// Its picture, on a plate like everything else that has no face.
 fn sign(notice: &Notice, cx: &App) -> Div {
     plate(Picture::new(&notice.icon).size(px(20.)), cx.style().colors.text.opacity(0.13))
