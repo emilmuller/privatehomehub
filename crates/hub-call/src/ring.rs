@@ -33,11 +33,17 @@ pub struct Joining {
 
 /// What a device lets the others hear and see. Without it, nobody could tell a camera that is off from a bad line.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Giving {
     pub voice: bool,
     pub camera: bool,
     pub screen: bool,
+    /// The person has raised their hand, because they want to say something.
+    pub hand: bool,
 }
+
+/// The longest emoji there is needs less than this, in bytes.
+const EMOJI: usize = 48;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signal {
@@ -74,6 +80,10 @@ pub enum Says {
     HangUp,
     /// Said again whenever it changes.
     Giving(Giving),
+    /// An emoji that everybody sees for a moment.
+    Reacts {
+        emoji: String,
+    },
     /// From a newer app.
     #[serde(other)]
     Unknown,
@@ -199,6 +209,11 @@ pub enum Act {
     /// Go on through the hub, because the devices do not reach each other.
     GoToHub {
         call: Uuid,
+    },
+    /// Somebody else sent an emoji.
+    Reacted {
+        device: Uuid,
+        emoji: String,
     },
     /// The call is over. Everything that belongs to it stops.
     End {
@@ -446,6 +461,13 @@ impl Rings {
         }
     }
 
+    /// Shows everybody in the call an emoji.
+    pub fn react(&self, id: Uuid, emoji: String) -> Option<Act> {
+        let talks = |call: &&Call| call.id == id && matches!(call.stage, Stage::Talking { .. });
+        let call = self.calls.iter().find(talks)?;
+        Some(Act::Send { chat: call.chat, signal: Signal { call: id, says: Says::Reacts { emoji } } })
+    }
+
     /// The line works.
     pub fn connected(&mut self, now: Instant, id: Uuid) {
         if let Some(call) = self.calls.iter_mut().find(|call| call.id == id) {
@@ -504,10 +526,14 @@ impl Rings {
             call.rang = now;
             return Vec::new();
         }
+        let is_partner = call.others.iter().any(|other| other.device == from.device);
+        if let Says::Reacts { emoji } = signal.says {
+            let is_seen = is_partner && matches!(call.stage, Stage::Talking { .. }) && emoji.len() <= EMOJI;
+            return is_seen.then_some(Act::Reacted { device: from.device, emoji }).into_iter().collect();
+        }
         if call.group {
             return self.hear_group(now, id, from, signal.says);
         }
-        let is_partner = call.others.iter().any(|other| other.device == from.device);
         let ending = match signal.says {
             Says::Answer { joining } if call.mine => {
                 if call.stage != Stage::Calling {

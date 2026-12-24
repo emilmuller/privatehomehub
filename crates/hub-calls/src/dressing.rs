@@ -51,7 +51,13 @@ impl Dressing {
     }
 
     /// The picture as others should see it. `None` as long as it can't be shown yet, because it would show the room.
-    pub fn dress(&mut self, gpu: &Gpu, picture: Texture, look: &Look, at: Duration) -> Result<Option<Texture>, VideoError> {
+    pub fn dress(
+        &mut self,
+        gpu: &Gpu,
+        picture: Texture,
+        look: &Look,
+        at: Duration,
+    ) -> Result<Option<Texture>, VideoError> {
         if look.is_plain() {
             return Ok(Some(picture));
         }

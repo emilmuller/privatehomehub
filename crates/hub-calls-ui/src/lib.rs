@@ -10,10 +10,12 @@ mod effects;
 mod grid;
 mod picture;
 mod quiet;
+mod reactions;
 mod ringing;
+mod share;
 mod window;
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use futures::{Stream, stream};
 use gpui_kit::prelude::*;
@@ -32,7 +34,8 @@ use uuid::Uuid;
 pub use effects::open_effects;
 pub use ringing::GREEN;
 
-/// Set this to try calls with made-up sound and pictures. No microphone and no camera is opened then.
+/// Set this to try calls with made-up sound and pictures. No microphone and no camera is opened then. If it is the path of
+/// a photo, that is what the made-up camera sees.
 const PRETEND: &str = "HOMEHUB_PRETEND_CALLS";
 
 /// The calls of whoever is signed in.
@@ -49,6 +52,8 @@ pub struct Calls {
     is_opening: bool,
     devices: Devices,
     look: Look,
+    /// Opens the window of a chat, which another part of the app knows how to do.
+    open_chat: fn(Uuid, &mut App),
     /// How the last call that began here ended.
     ending: Option<Ending>,
     /// The computer does not go to sleep in the middle of a call.
@@ -79,17 +84,27 @@ fn news(caller: &Caller, ended: UnboundedReceiver<Ending>) -> impl Stream<Item =
 
 impl Calls {
     /// Listens for calls in these chats, for as long as somebody holds what comes back. `None` if this device cannot call.
-    pub fn listen(client: Client, cx: &mut App) -> Option<Entity<Self>> {
-        let pretend = std::env::var_os(PRETEND).is_some();
-        let setup = Setup { pretend, devices: chosen::devices(), ..Setup::default() };
+    pub fn listen(client: Client, open_chat: fn(Uuid, &mut App), cx: &mut App) -> Option<Entity<Self>> {
+        let pretend = std::env::var_os(PRETEND).map(PathBuf::from);
+        let pretend_view = pretend.clone().filter(|view| view.is_file());
+        let setup = Setup { pretend: pretend.is_some(), pretend_view, devices: chosen::devices(), ..Setup::default() };
         let phone = Phone::start(Account::session(cx), client.clone(), setup, &Online::handle(cx));
         let (phone, ended) = phone.inspect_err(|error| tracing::error!(%error, "there can be no calls")).ok()?;
-        let calls = cx.new(|cx| Self::new(client, phone, ended, cx));
+        let calls = cx.new(|cx| Self::new(client, open_chat, phone, ended, cx));
+        if !cx.has_global::<Now>() {
+            window::bind_keys(cx);
+        }
         cx.set_global(Now(calls.downgrade()));
         Some(calls)
     }
 
-    fn new(client: Client, phone: Phone, ended: UnboundedReceiver<Ending>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        client: Client,
+        open_chat: fn(Uuid, &mut App),
+        phone: Phone,
+        ended: UnboundedReceiver<Ending>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let look = chosen::look();
         phone.caller.use_look(look.clone());
         let mut news = follow(cx, news(&phone.caller, ended));
@@ -134,6 +149,7 @@ impl Calls {
             is_opening: false,
             devices: chosen::devices(),
             look,
+            open_chat,
             ending: None,
             stays_on: None,
             going: Loaded::Loading,

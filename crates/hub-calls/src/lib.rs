@@ -12,6 +12,8 @@
 #[cfg(windows)]
 mod dressing;
 mod engine;
+#[cfg_attr(not(windows), expect(dead_code, reason = "effects only come where there are cameras"))]
+mod pace;
 #[cfg(windows)]
 mod pictures;
 #[cfg(not(windows))]
@@ -25,6 +27,7 @@ mod tones;
 use std::{
     collections::HashMap,
     net::IpAddr,
+    path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering::Relaxed},
@@ -41,9 +44,9 @@ pub use hub_call::{
     ring::{Ending, From, Giving, Stage},
 };
 pub use hub_looks::{Behind, Look, Scene};
-pub use hub_video::Image;
+pub use hub_video::{Image, Offer};
 use serde::{Deserialize, Serialize};
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -125,6 +128,8 @@ pub struct Setup {
     pub devices: Devices,
     /// Uses made-up sound and pictures and opens neither microphone nor camera nor speakers. For trying things.
     pub pretend: bool,
+    /// What the made-up camera sees, such as a photo of somebody at a desk. Without it, that is a ball and a head.
+    pub pretend_view: Option<PathBuf>,
     /// Only uses these addresses. For tests on one computer.
     pub places: Option<Vec<IpAddr>>,
 }
@@ -169,6 +174,8 @@ pub struct CallView {
     pub interrupted: bool,
     /// What this device should give. A camera may still need a moment.
     pub giving: Giving,
+    /// Talks although the microphone is off, so nobody hears it.
+    pub unheard: bool,
     /// More than one other person may take part.
     pub group: bool,
     /// Who else is in it. While it rings, that is whoever called.
@@ -192,6 +199,14 @@ pub struct Person {
     pub lost: bool,
 }
 
+/// An emoji that somebody in the call sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reaction {
+    /// The device of somebody else, as in [`Person::device`], or `None` if it was this one.
+    pub device: Option<Uuid>,
+    pub emoji: String,
+}
+
 /// Where a picture is from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Place {
@@ -207,10 +222,21 @@ pub enum Place {
 /// The newest picture of each place. `None` when there is none.
 type Seen = watch::Sender<Option<Arc<Image>>>;
 
+/// Emoji only matter to whoever looks at the call at that moment. If there are more than this at once, the oldest are
+/// left out.
+struct Reactions(broadcast::Sender<Reaction>);
+
+impl Default for Reactions {
+    fn default() -> Self {
+        Self(broadcast::channel(64).0)
+    }
+}
+
 /// Everything the engine shows.
 #[derive(Clone, Default)]
 struct Views {
     calls: watch::Sender<Vec<CallView>>,
+    reactions: Arc<Reactions>,
     seen: Arc<Mutex<HashMap<Place, Seen>>>,
     /// How large each place is drawn, in pixels.
     drawn: Arc<Mutex<HashMap<Place, (u32, u32)>>>,
@@ -346,13 +372,28 @@ impl Caller {
         self.tell(Input::Film(on));
     }
 
-    /// Shares a screen, one of [`screens`], or stops that.
+    /// Shares a screen or a window, one of [`offers`], or stops that.
     pub fn share_screen(&self, screen: Option<String>) {
         self.tell(Input::ShareScreen(screen));
     }
 
     pub fn use_devices(&self, devices: Devices) {
         self.tell(Input::Use(devices));
+    }
+
+    /// Raises the hand of the person, or lowers it.
+    pub fn raise_hand(&self, up: bool) {
+        self.tell(Input::RaiseHand(up));
+    }
+
+    /// Shows everybody in the call an emoji.
+    pub fn react(&self, emoji: &str) {
+        self.tell(Input::React(emoji.to_owned()));
+    }
+
+    /// The emoji that anybody in the call sends from now on, this device included.
+    pub fn reactions(&self) -> broadcast::Receiver<Reaction> {
+        self.views.reactions.0.subscribe()
     }
 
     /// From now on, others see the person like this.
@@ -407,9 +448,14 @@ impl Caller {
     }
 }
 
-/// All screens that can be shared.
-pub fn screens() -> Vec<hub_video::Choice> {
-    pictures::screens()
+/// All screens and windows that can be shared.
+pub fn offers() -> Vec<Offer> {
+    pictures::offers()
+}
+
+/// A small picture of one of them, to choose by. Nobody else gets to see it.
+pub fn glimpse(id: &str, width: u32, height: u32) -> Option<Image> {
+    pictures::glimpse(id, width, height)
 }
 
 /// Only looks at names.

@@ -315,9 +315,11 @@ fn tile_frame(
                 .bg(c.subtle_hover)
                 .child(inside)
                 .child(
-                    div().absolute().inset_0().rounded(radius).group_hover("tile", |this| {
-                        this.bg(hsla(0., 0., 1., 0.08))
-                    }),
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(radius)
+                        .group_hover("tile", |this| this.bg(hsla(0., 0., 1., 0.08))),
                 )
                 .child(div().absolute().inset_0().rounded(radius).border_2().border_color(accent).with_spring(
                     "chosen",
@@ -361,17 +363,18 @@ impl Render for Effects {
         let c = style.colors.clone();
         let look = self.calls.read_with(cx, |calls, _| calls.look.clone()).unwrap_or_default();
         let heading = |words: &'static str| div().text_strong(&style).child(words);
-        let effect = |id: &'static str, name: &'static str, words: &'static str, on: bool, change: fn(&mut Look, bool)| {
-            let this = cx.weak_entity();
-            let turn = move |on: bool, _: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| this.change(|look| change(look, on), cx));
+        let effect =
+            |id: &'static str, name: &'static str, words: &'static str, on: bool, change: fn(&mut Look, bool)| {
+                let this = cx.weak_entity();
+                let turn = move |on: bool, _: &mut Window, cx: &mut App| {
+                    let _ = this.update(cx, |this, cx| this.change(|look| change(look, on), cx));
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(switch(id, name, on, cx, turn))
+                    .child(div().text_caption(&style).text_color(c.text_secondary).child(words))
             };
-            div()
-                .flex()
-                .flex_col()
-                .child(switch(id, name, on, cx, turn))
-                .child(div().text_caption(&style).text_color(c.text_secondary).child(words))
-        };
         let effects = [
             effect("light", "Low-light mode", "Brightens your face in a dark room", look.light, |look, on| {
                 look.light = on;

@@ -2,25 +2,31 @@
 
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla,
-    MouseMoveEvent, Pixels, Point, SharedString, Size, SpringAnimation, Subscription, WeakEntity, Window, WindowBounds,
-    canvas, div, fill, hsla, linear_color_stop, linear_gradient, point, px, size,
+    AnimationExt, AnyElement, AnyView, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    FontWeight, Hsla, KeyBinding, KeyDownEvent, KeyUpEvent, MouseMoveEvent, Pixels, Point, SharedString, Size,
+    SpringAnimation, Subscription, WeakEntity, Window, WindowBounds, actions, canvas, div, fill, hsla,
+    linear_color_stop, linear_gradient, point, px, size,
 };
 use hub_app::{app_id, plain_frame};
-use hub_calls::{CallView, Caller, Ending, Person, Place, Stage, Trouble, cameras, microphones, screens, speakers};
+use hub_calls::{CallView, Caller, Ending, Giving, Person, Place, Stage, Trouble, cameras, microphones, speakers};
 use hub_ui::{
-    ActiveStyle, Avatar, CAN_STAY_ON_TOP, Icon, Picked, Sign, Style, StyledText, TitleBar, app_window_options,
+    ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Icon, Picked, Sign, Style, StyledText, TitleBar, app_window_options,
     by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, set_corner, smooth,
 };
+use tokio::sync::broadcast::error::RecvError;
+use uuid::Uuid;
 
 use crate::{
     Calls, Other,
     effects::open_effects,
     grid::{beside_screen, grid},
     picture::{Fit, Moving},
+    reactions::{Flight, HAND, choice, hand_sign},
     ringing::{GREEN, RED, round},
+    share::open_share,
     time,
 };
 
@@ -39,6 +45,24 @@ const MIRROR_RADIUS: Pixels = px(12.);
 
 /// What is behind everything.
 const BEHIND: Hsla = Hsla { h: 0., s: 0., l: 0.04, a: 1. };
+
+actions!(call, [TurnMicrophone, TurnCamera, RaiseHand]);
+
+const KEYS: &str = "Call";
+
+/// The same keys as in Google Meet.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("secondary-d", TurnMicrophone, Some(KEYS)),
+        KeyBinding::new("secondary-e", TurnCamera, Some(KEYS)),
+        KeyBinding::new("secondary-alt-h", RaiseHand, Some(KEYS)),
+    ]);
+}
+
+/// How a shortcut is written on this system.
+fn keys(letter: &str) -> String {
+    if cfg!(target_os = "macos") { format!("⌘{letter}") } else { format!("Ctrl+{letter}") }
+}
 
 /// Opens the window for the call that is going on.
 pub fn open(calls: WeakEntity<Calls>, video: bool, cx: &mut App) {
@@ -93,6 +117,15 @@ struct CallWindow {
     /// When and where the pointer moved last.
     moved: (Instant, Point<Pixels>),
     is_over_bar: bool,
+    /// The emoji that are there to choose from.
+    is_reacting: bool,
+    flight: Flight,
+    /// The device of whoever somebody wants to see large.
+    pinned: Option<Uuid>,
+    hides_mirror: bool,
+    /// The microphone is only on for as long as somebody holds the space bar.
+    holds_space: bool,
+    here: FocusHandle,
     _follows: [Subscription; 5],
 }
 
@@ -124,6 +157,25 @@ impl CallWindow {
             cx.observe_in(&calls, window, |this, calls, window, cx| this.look(&calls, window, cx)).detach();
             let caller = calls.read(cx).caller.clone();
             let mine = moving(&caller, Place::Mine, window, cx);
+            let mut reactions = caller.reactions();
+            cx.spawn(async move |this, cx| {
+                loop {
+                    match reactions.recv().await {
+                        Ok(reaction) => {
+                            let seen = this.update(cx, |this: &mut Self, cx| {
+                                this.fly(reaction.emoji, reaction.device);
+                                cx.notify();
+                            });
+                            if seen.is_err() {
+                                return;
+                            }
+                        }
+                        Err(RecvError::Lagged(_)) => {}
+                        Err(RecvError::Closed) => return,
+                    }
+                }
+            })
+            .detach();
             Seen { caller, mine, others: Vec::new() }
         });
         cx.spawn(async move |this, cx| {
@@ -141,6 +193,15 @@ impl CallWindow {
             let _ = this.update(cx, |this, _| this.hang_up());
             true
         });
+        // Whoever goes to another window while they hold the space bar lets go of it there.
+        cx.observe_window_activation(window, |this, window, _| {
+            if !window.is_window_active() {
+                this.let_go_of_space();
+            }
+        })
+        .detach();
+        let here = cx.focus_handle();
+        window.focus(&here, cx);
         let mut this = Self {
             calls: calls.clone(),
             seen,
@@ -153,6 +214,12 @@ impl CallWindow {
             before: None,
             moved: (Instant::now(), Point::default()),
             is_over_bar: false,
+            is_reacting: false,
+            flight: Flight::default(),
+            pinned: None,
+            hides_mirror: false,
+            holds_space: false,
+            here,
             _follows: Style::follow_system(window, cx),
         };
         match calls.upgrade() {
@@ -178,7 +245,17 @@ impl CallWindow {
                 set_corner(Sign::Face { name: other.title().to_owned().into(), person }, window, cx);
                 self.other = other;
             }
+            // Whoever raises a hand is seen for a moment, also by those who look at a shared screen.
+            let had = |person: &Person| {
+                self.people.iter().any(|(before, _)| before.device == person.device && before.giving.hand)
+            };
+            let raised = call.others.iter().filter(|person| person.giving.hand && !had(person)).map(|it| it.device);
+            let raised: Vec<Uuid> = raised.collect();
             (self.people, self.invited) = (people, invited);
+            raised.into_iter().for_each(|device| self.fly(HAND.into(), Some(device)));
+            if !call.others.iter().any(|person| Some(person.device) == self.pinned) {
+                self.pinned = None;
+            }
             self.meet(&call.others, window, cx);
             self.call = Some(call);
             return cx.notify();
@@ -199,6 +276,36 @@ impl CallWindow {
             .detach();
         }
         cx.notify();
+    }
+
+    fn fly(&mut self, emoji: String, device: Option<Uuid>) {
+        let sent = self.people.iter().find(|(person, _)| Some(person.device) == device);
+        let name = sent.map_or("You", |(_, other)| other.name.split(' ').next().unwrap_or_default());
+        self.flight.add(emoji, name.to_owned().into());
+    }
+
+    fn caller(&self) -> Option<&Caller> {
+        self.seen.as_ref().filter(|_| self.call.is_some() && self.goodbye.is_none()).map(|seen| &seen.caller)
+    }
+
+    fn giving(&self) -> Giving {
+        self.call.as_ref().map(|call| call.giving).unwrap_or_default()
+    }
+
+    /// Lets others hear somebody for as long as they hold the space bar.
+    fn hold_space(&mut self) {
+        if let Some(caller) = self.caller().filter(|_| !self.giving().voice) {
+            caller.speak(true);
+            self.holds_space = true;
+        }
+    }
+
+    fn let_go_of_space(&mut self) {
+        if std::mem::take(&mut self.holds_space)
+            && let Some(caller) = self.caller()
+        {
+            caller.speak(false);
+        }
     }
 
     /// Gets ready for the pictures of whoever came, and forgets those who left.
@@ -264,7 +371,7 @@ impl CallWindow {
             .text_caption(&style)
             .text_color(gpui_kit::white())
             .child(Icon::Named("screen-share").size(px(15.)).plain().text_color(gpui_kit::white()))
-            .when(!self.is_small, |this| this.child("You're sharing your screen"))
+            .when(!self.is_small, |this| this.child("You're screen sharing"))
             .child(stop);
         // Beside the title if there is room for both.
         let top = px(if self.is_small || view.width < px(720.) { 44. } else { 6. });
@@ -296,29 +403,45 @@ impl CallWindow {
         cx.notify();
     }
 
-    fn share_screen(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(seen), Some(call)) = (&self.seen, &self.call) else { return };
-        let caller = seen.caller.clone();
-        if call.giving.screen {
+    fn share_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(caller) = self.caller().cloned() else { return };
+        if self.giving().screen {
             return caller.share_screen(None);
         }
-        let all = cx.background_executor().spawn(async { screens() });
-        cx.spawn_in(window, async move |_, cx| {
-            let all = all.await;
-            let _ = cx.update(|window, cx| match all.as_slice() {
-                [only] => caller.share_screen(Some(only.id.clone())),
-                _ => {
-                    let options =
-                        all.iter().map(|screen| Picked::from(screen.name.clone()).icon(Icon::Named("screen-share")));
-                    let options = options.collect();
-                    let pick = move |index: usize, _: &mut Window, _: &mut App| {
-                        caller.share_screen(all.get(index).map(|screen| screen.id.clone()));
-                    };
-                    open_menu(at, options, pick, window, cx);
+        open_share(caller, own_offer(window), window, cx);
+    }
+
+    /// Everything that people need less often.
+    fn show_more(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let is_mirrored = self.seen.as_ref().is_some_and(|seen| seen.mine.read(cx).is_there());
+        let mut all = vec![
+            (More::Effects, Picked::from("Backgrounds and effects").icon(Icon::Named("effects"))),
+            (More::Devices, Picked::from("Audio and video settings").icon(Icon::Named("adjust"))),
+        ];
+        if is_mirrored {
+            let (words, icon) =
+                if self.hides_mirror { ("Show self view", "eye") } else { ("Hide self view", "eye-off") };
+            all.push((More::Mirror, Picked::from(words).icon(Icon::Named(icon))));
+        }
+        let (words, icon) = match window.is_fullscreen() {
+            true => ("Exit full screen", "fullscreen-exit"),
+            false => ("Full screen", "fullscreen"),
+        };
+        all.push((More::FullScreen, Picked::from(words).icon(Icon::Named(icon))));
+        let (all, options): (Vec<More>, Vec<Picked>) = all.into_iter().unzip();
+        let this = cx.weak_entity();
+        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| match all[index] {
+                More::Effects => open_effects(window, cx),
+                More::Devices => this.choose_devices(at, window, cx),
+                More::Mirror => {
+                    this.hides_mirror = !this.hides_mirror;
+                    cx.notify();
                 }
+                More::FullScreen => window.toggle_fullscreen(),
             });
-        })
-        .detach();
+        };
+        open_menu(at, options, pick, window, cx);
     }
 
     /// Lets somebody choose the microphone, the speakers and the camera.
@@ -406,32 +529,37 @@ impl CallWindow {
             }
         };
         let (speaks, films) = (seen.caller.clone(), seen.caller.clone());
-        let mic = toggle(
-            "microphone",
-            giving.voice,
-            ("mic-on", "mic-off"),
-            ("Turn the microphone off", "Turn the microphone on"),
-        )
-        .on_click(move |_, _, _| speaks.speak(!giving.voice));
-        let camera =
-            toggle("camera", giving.camera, ("video-call", "video-off"), ("Turn the camera off", "Turn the camera on"))
-                .on_click(move |_, _, _| films.film(!giving.camera));
+        let mic = toggle("microphone", giving.voice, ("mic-on", "mic-off"), ("Mute", "Unmute"))
+            .tooltip(hint(format!("{} ({})", if giving.voice { "Mute" } else { "Unmute" }, keys("D"))))
+            .on_click(move |_, _, _| speaks.speak(!giving.voice));
+        let words = ("Turn off camera", "Turn on camera");
+        let camera = toggle("camera", giving.camera, ("video-call", "video-off"), words)
+            .tooltip(hint(format!("{} ({})", if giving.camera { words.0 } else { words.1 }, keys("E"))))
+            .on_click(move |_, _, _| films.film(!giving.camera));
         let share_color = if giving.screen { cx.style().colors.accent } else { glass };
         let share_name = if giving.screen { "Stop sharing" } else { "Share screen" };
-        let share = round("screen", Icon::Named("screen-share"), share_name, share_color, width).on_click(
-            cx.listener(|this, event: &ClickEvent, window, cx| this.share_screen(event.position(), window, cx)),
-        );
-        let devices = round("devices", Icon::Named("adjust"), "Audio and video settings", glass, width).on_click(
-            cx.listener(|this, event: &ClickEvent, window, cx| this.choose_devices(event.position(), window, cx)),
-        );
-        let effects = round("effects", Icon::Named("effects"), "Backgrounds and effects", glass, width)
-            .on_click(|_, window, cx| open_effects(window, cx));
-        let hang_up = round("hang-up", Icon::Named("hang-up"), "Leave call", RED, width).on_click(cx.listener(
-            |this, _, window, _| {
-                this.hang_up();
-                window.remove_window();
-            },
-        ));
+        let button = |id, icon, name, color| round(id, Icon::Named(icon), name, color, width).tooltip(hint(name));
+        let share = button("screen", "screen-share", share_name, share_color)
+            .on_click(cx.listener(|this, _, window, cx| this.share_screen(window, cx)));
+        let react_color = if self.is_reacting { hsla(0., 0., 1., 0.34) } else { glass };
+        let react = button("react", "react", "Reactions", react_color).on_click(cx.listener(|this, _, _, cx| {
+            this.is_reacting = !this.is_reacting;
+            cx.notify();
+        }));
+        let (calls, chat) = (self.calls.clone(), call.chat);
+        let chat = button("chat", "comment", "Chat", glass).on_click(move |_, _, cx| {
+            if let Ok(open_chat) = calls.read_with(cx, |calls, _| calls.open_chat) {
+                open_chat(chat, cx);
+            }
+        });
+        let more = button("more", "more", "More options", glass)
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.show_more(event.position(), window, cx)));
+        // There is no call to say something in until somebody is there.
+        let talks = matches!(call.stage, Stage::Talking { .. });
+        let hang_up = button("hang-up", "hang-up", "Leave call", RED).on_click(cx.listener(|this, _, window, _| {
+            this.hang_up();
+            window.remove_window();
+        }));
         Some(
             div()
                 .flex()
@@ -444,7 +572,9 @@ impl CallWindow {
                 .border_color(hsla(0., 0., 1., 0.1))
                 .child(mic)
                 .child(camera)
-                .when(!self.is_small, |this| this.child(effects).child(share).child(devices))
+                .when(!self.is_small, |this| {
+                    this.child(share).when(talks, |this| this.child(react)).child(chat).child(more)
+                })
                 .child(hang_up),
         )
     }
@@ -483,11 +613,13 @@ impl CallWindow {
         // A small window or tile is for seeing the face. There is no room for words that do not cover it.
         let has_name = !self.is_small && space.width >= px(110.);
         let Some((person, other)) = self.people.get(turn) else {
+            let tools = (!self.is_small && !is_tiny(space)).then(|| mirror_tools(cx));
             let picture = seen.mine.read(cx).view(Fit::Fill, radius(space)).map(IntoElement::into_any_element);
             let me = Other { name: "You".into(), ..Other::default() };
-            let is_quiet = self.call.as_ref().is_some_and(|call| !call.giving.voice);
-            let me = Sits { who: &me, is_quiet, speaks: false, lost: false, has_name };
-            return Some(tile(turn, me, picture, space).into_any_element());
+            let giving = self.giving();
+            let me =
+                Sits { who: &me, is_quiet: !giving.voice, hand: giving.hand, speaks: false, lost: false, has_name };
+            return Some(tile(turn, me, picture, space).children(tools).into_any_element());
         };
         let sitting = person.seat.and_then(|seat| seen.others.iter().find(|it| it.seat == seat));
         let picture = sitting.filter(|_| person.giving.camera).and_then(|sitting| {
@@ -496,24 +628,43 @@ impl CallWindow {
             camera.view(Fit::Fill, radius(space)).map(IntoElement::into_any_element)
         });
         let is_quiet = !person.giving.voice && person.seat.is_some();
-        let sits = Sits { who: other, is_quiet, speaks: person.speaks, lost: person.lost, has_name };
-        Some(tile(turn, sits, picture, space).into_any_element())
+        let hand = person.giving.hand;
+        let sits = Sits { who: other, is_quiet, hand, speaks: person.speaks, lost: person.lost, has_name };
+        let device = person.device;
+        let is_pinned = self.pinned == Some(device);
+        // With one other person there is nothing to choose.
+        let pin = (self.people.len() > 1 && !self.is_small && !is_tiny(space)).then(|| {
+            let words = if is_pinned { "Unpin" } else { "Pin" };
+            tool("pin", if is_pinned { "unpin" } else { "pin-it" }, words).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.pinned = (!is_pinned).then_some(device);
+                    cx.notify();
+                },
+            ))
+        });
+        Some(tile(turn, sits, picture, space).children(pin.map(|pin| tools_at().child(pin))).into_any_element())
     }
 
-    /// Everybody, side by side or next to a screen that somebody shares, and where that screen is.
+    /// Everybody, side by side or next to what is large, and where that is: a screen that somebody shares, or whoever is
+    /// `pinned`.
     fn everybody(
         &self,
         has_screen: bool,
+        pinned: Option<usize>,
         view: Size<Pixels>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> (Bounds<Pixels>, Vec<AnyElement>) {
         let is_mirrored = self.seen.as_ref().is_some_and(|seen| seen.mine.read(cx).is_there());
-        let count = self.people.len() + usize::from(is_mirrored && !self.people.is_empty());
+        let is_mirrored = is_mirrored && !self.hides_mirror && !self.people.is_empty();
+        let everybody = 0..self.people.len() + usize::from(is_mirrored);
+        let turns: Vec<usize> = everybody.filter(|turn| Some(*turn) != pinned).collect();
+        let count = turns.len();
         let (edge, gap) = if self.is_small { (px(8.), px(5.)) } else { (px(16.), px(10.)) };
         let top = px(if self.is_small { 38. } else { 50. });
         let below = px(if self.is_small { 62. } else { 98. });
-        let (screen, places) = if has_screen {
+        let (screen, places) = if has_screen || pinned.is_some() {
             beside_screen(count, view, (top, below), (edge, gap))
         } else {
             let space = size(view.width - edge * 2., (view.height - top - below).max(px(1.)));
@@ -523,21 +674,35 @@ impl CallWindow {
         };
         for sitting in self.seen.iter().flat_map(|seen| &seen.others) {
             let turn = self.people.iter().position(|(person, _)| person.seat == Some(sitting.seat));
-            if turn.is_none_or(|turn| turn >= places.len()) {
+            let is_seen = |turn: usize| pinned == Some(turn) || turns.iter().take(places.len()).any(|it| *it == turn);
+            if !turn.is_some_and(is_seen) {
                 sitting.camera.read(cx).expect(None, window);
             }
         }
         let (shown, hidden) = (places.len(), count.saturating_sub(places.len()));
+        let large = pinned.and_then(|turn| {
+            let space = size(screen.size.width - edge, (view.height - top - below).max(px(1.)));
+            let tile = self.tile(turn, space, window, cx)?;
+            Some(div().absolute().left(edge).top(top).w(space.width).h(space.height).child(tile).into_any_element())
+        });
         let tiles = places.into_iter().enumerate().filter_map(|(turn, place)| {
-            let tile = self.tile(turn, place.size, window, cx)?;
+            let tile = self.tile(turns[turn], place.size, window, cx)?;
             let at = place.origin;
             let tile = div().absolute().left(at.x).top(at.y).w(place.size.width).h(place.size.height).child(tile);
             let is_last = hidden > 0 && turn + 1 == shown;
             let tile = tile.when(is_last, |this| this.child(more(hidden)));
             Some(tile.into_any_element())
         });
-        (screen, tiles.collect())
+        (screen, large.into_iter().chain(tiles).collect())
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum More {
+    Effects,
+    Devices,
+    Mirror,
+    FullScreen,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -563,6 +728,60 @@ impl Part {
             Self::Camera => "video-call",
         })
     }
+}
+
+/// The window of the call itself, as [`hub_calls::offers`] would name it. Whoever shares that sees it in itself, over
+/// and over.
+fn own_offer(window: &Window) -> Option<String> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(format!("window:{}", handle.hwnd)),
+        _ => None,
+    }
+}
+
+/// What a button does, for whoever rests on it with the pointer.
+fn hint(words: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let words = words.into();
+    move |window, cx| Tooltip::new(words.clone()).build(window, cx)
+}
+
+/// The corner of a tile where the pointer brings up its buttons.
+fn tools_at() -> Div {
+    div().absolute().top(px(8.)).right(px(8.)).flex().gap(px(6.)).opacity(0.).group_hover(TILE, |this| this.opacity(1.))
+}
+
+fn tool(id: &'static str, icon: &'static str, name: &'static str) -> gpui_kit::Stateful<Div> {
+    div()
+        .id(id)
+        .role(gpui_kit::Role::Button)
+        .aria_label(name)
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(30.))
+        .rounded_full()
+        .cursor_pointer()
+        .bg(hsla(0., 0., 0., 0.55))
+        .hover(|this| this.bg(hsla(0., 0., 0., 0.8)))
+        .tooltip(hint(name))
+        .child(Icon::Named(icon).size(px(16.)).plain().text_color(gpui_kit::white()))
+}
+
+/// What people can do with the picture of themselves.
+fn mirror_tools(cx: &mut Context<CallWindow>) -> Div {
+    let hide = cx.listener(|this, _, _, cx| {
+        cx.stop_propagation();
+        this.hides_mirror = true;
+        cx.notify();
+    });
+    tools_at()
+        .child(tool("own-effects", "effects", "Backgrounds and effects").on_click(|_, window, cx| {
+            cx.stop_propagation();
+            open_effects(window, cx);
+        }))
+        .child(tool("hide-mirror", "eye-off", "Hide self view").on_click(hide))
 }
 
 fn round_with(
@@ -596,14 +815,21 @@ pub fn trouble_in_words(trouble: Trouble) -> &'static str {
         Trouble::NoCamera => "Can't use the camera. Another app may be using it",
         Trouble::CameraNotAllowed => "Windows is blocking the camera. Allow access in Windows settings",
         Trouble::NoScreen => "This screen can't be shared",
-        Trouble::NoEffects => "Can't blur or replace your background on this computer. Turn the effect off to use the camera",
+        Trouble::NoEffects => {
+            "Can't blur or replace your background on this computer. Turn the effect off to use the camera"
+        }
     }
 }
+
+/// The group of a tile, for what only shows under the pointer.
+const TILE: &str = "tile";
 
 /// How somebody in a call is at the moment.
 struct Sits<'a> {
     who: &'a Other,
     is_quiet: bool,
+    /// Wants to say something.
+    hand: bool,
     speaks: bool,
     lost: bool,
     has_name: bool,
@@ -634,8 +860,8 @@ fn radius(space: Size<Pixels>) -> Pixels {
 }
 
 /// A picture, or a face in front of its colors, and the name.
-fn tile(turn: usize, sits: Sits, picture: Option<AnyElement>, space: Size<Pixels>) -> impl IntoElement + use<> {
-    let Sits { who, is_quiet, speaks, lost, has_name } = sits;
+fn tile(turn: usize, sits: Sits, picture: Option<AnyElement>, space: Size<Pixels>) -> gpui_kit::Stateful<Div> {
+    let Sits { who, is_quiet, hand, speaks, lost, has_name } = sits;
     let (is_tiny, round_by) = (is_tiny(space), radius(space));
     let quiet = Icon::Named("mic-off").size(px(14.)).plain().text_color(gpui_kit::white());
     let name = div()
@@ -683,9 +909,14 @@ fn tile(turn: usize, sits: Sits, picture: Option<AnyElement>, space: Size<Pixels
         .text_size(px(if is_tiny { 11. } else { 14. }))
         .text_color(gpui_kit::white())
         .child(words);
+    let hand = hand.then(|| {
+        let edge = px(if is_tiny { 5. } else { 10. });
+        div().absolute().top(edge).left(edge).child(hand_sign(is_tiny))
+    });
     let ring = if speaks && !lost { GREEN } else { hsla(0., 0., 1., 0.05) };
     div()
         .id(("person", turn))
+        .group(TILE)
         .relative()
         .size_full()
         .overflow_hidden()
@@ -694,6 +925,7 @@ fn tile(turn: usize, sits: Sits, picture: Option<AnyElement>, space: Size<Pixels
         .when(lost, |this| this.child(gone))
         .when(has_name || is_quiet, |this| this.child(name))
         .child(div().absolute().inset_0().rounded(round_by).border_3().border_color(ring))
+        .children(hand)
 }
 
 /// Rings that go out from a face.
@@ -752,7 +984,8 @@ impl Render for CallWindow {
                 let camera = camera.and_then(|it| it.camera.read(cx).view(Fit::Face, px(0.)));
                 let camera = camera.map(IntoElement::into_any_element);
                 let mine = seen.mine.read(cx);
-                let mine = if sits_there { None } else { mine.view(Fit::Fill, MIRROR_RADIUS) };
+                let is_away = sits_there || self.hides_mirror;
+                let mine = if is_away { None } else { mine.view(Fit::Fill, MIRROR_RADIUS) };
                 let mine = mine.map(IntoElement::into_any_element);
                 (screen, camera, mine)
             }
@@ -761,8 +994,11 @@ impl Render for CallWindow {
         let has_screen = screen.is_some();
         let has_picture = has_screen || camera.is_some();
         let has_places = (is_group || has_screen) && self.goodbye.is_none() && !(has_screen && self.is_small);
+        // A screen that somebody shares comes first.
+        let pinned = self.pinned.filter(|_| !has_screen && !self.is_small && self.people.len() > 1);
+        let pinned = pinned.and_then(|device| self.people.iter().position(|(person, _)| person.device == device));
         let (place, everybody) = if has_places {
-            self.everybody(has_screen, view, window, cx)
+            self.everybody(has_screen, pinned, view, window, cx)
         } else {
             (Bounds { origin: Point::default(), size: view }, Vec::new())
         };
@@ -772,7 +1008,13 @@ impl Render for CallWindow {
         });
         // Instead of a face in the middle.
         let has_people = has_picture || !everybody.is_empty();
-        let shows = !has_picture || self.is_over_bar || self.moved.0.elapsed() < REST || self.is_lost();
+        let unheard = self.goodbye.is_none() && self.call.as_ref().is_some_and(|call| call.unheard);
+        let shows = !has_picture
+            || self.is_over_bar
+            || self.is_reacting
+            || unheard
+            || self.moved.0.elapsed() < REST
+            || self.is_lost();
         let trouble: Vec<Trouble> =
             self.call.iter().flat_map(|call| call.trouble.clone()).filter(|_| self.goodbye.is_none()).collect();
         let is_small = self.is_small;
@@ -869,7 +1111,7 @@ impl Render for CallWindow {
                 if up { shade.bottom_0().h(px(130.)) } else { shade.top_0().h(px(84.)) }
             };
             let framed = |id: &'static str, picture: AnyElement, space: Size<Pixels>| {
-                div().id(id).absolute().w(space.width).h(space.height).child(picture).child(
+                div().id(id).group(TILE).absolute().w(space.width).h(space.height).child(picture).child(
                     div().absolute().inset_0().rounded(MIRROR_RADIUS).border_1().border_color(hsla(0., 0., 1., 0.28)),
                 )
             };
@@ -890,6 +1132,41 @@ impl Render for CallWindow {
                     )
                     .into_any_element()
             });
+            let unheard = unheard.then(|| {
+                let unmute = cx.listener(|this, _, _, _| {
+                    if let Some(caller) = this.caller() {
+                        caller.speak(true);
+                    }
+                });
+                let words = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(40.))
+                    .pl(px(14.))
+                    .pr(px(5.))
+                    .rounded_full()
+                    .occlude()
+                    .bg(c.flyout)
+                    .text_body(&style)
+                    .text_color(c.text)
+                    .child(Icon::Named("mic-off").size(px(16.)))
+                    .child("You're muted")
+                    .child(Button::new("unmute", "Unmute").small().primary().on_click(unmute));
+                div().pb(px(10.)).flex().justify_center().child(words).into_any_element()
+            });
+            let reactions = self.caller().filter(|_| self.is_reacting && !is_small).map(|caller| {
+                let hand = is_group.then(|| self.giving().hand);
+                let row = div()
+                    .occlude()
+                    .p(px(6.))
+                    .rounded_full()
+                    .bg(hsla(0.62, 0.25, 0.09, 0.82))
+                    .border_1()
+                    .border_color(hsla(0., 0., 1., 0.1))
+                    .child(choice(caller, hand, cx));
+                div().pb(px(10.)).flex().justify_center().child(row).into_any_element()
+            });
             let bottom = div()
                 .absolute()
                 .left_0()
@@ -898,6 +1175,8 @@ impl Render for CallWindow {
                 .flex()
                 .flex_col()
                 .child(smooth("troubles").children(troubles.filter(|_| !is_small)))
+                .child(smooth("unheard").children(unheard))
+                .child(smooth("reactions").children(reactions))
                 .children(self.bar(is_tight, cx).filter(|_| self.goodbye.is_none()).map(|bar| {
                     let over = cx.listener(|this, over: &bool, _, cx| {
                         this.is_over_bar = *over;
@@ -917,6 +1196,34 @@ impl Render for CallWindow {
             });
             let content = div()
                 .id("call")
+                .key_context(KEYS)
+                .track_focus(&self.here)
+                .on_action(cx.listener(|this, _: &TurnMicrophone, _, _| {
+                    if let Some(caller) = this.caller() {
+                        caller.speak(!this.giving().voice);
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &TurnCamera, _, _| {
+                    if let Some(caller) = this.caller() {
+                        caller.film(!this.giving().camera);
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &RaiseHand, _, _| {
+                    let is_group = this.call.as_ref().is_some_and(|call| call.group);
+                    if let Some(caller) = this.caller().filter(|_| is_group) {
+                        caller.raise_hand(!this.giving().hand);
+                    }
+                }))
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, _| match event.keystroke.key.as_str() {
+                    "space" if !event.is_held && !event.keystroke.modifiers.modified() => this.hold_space(),
+                    "escape" if window.is_fullscreen() => window.toggle_fullscreen(),
+                    _ => {}
+                }))
+                .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, _| {
+                    if event.keystroke.key == "space" {
+                        this.let_go_of_space();
+                    }
+                }))
                 .relative()
                 .size_full()
                 .overflow_hidden()
@@ -941,6 +1248,7 @@ impl Render for CallWindow {
                 .children(everybody)
                 .children(middle)
                 .children(gone)
+                .child(self.flight.view(view, is_small))
                 .child(
                     div()
                         .absolute()
@@ -963,7 +1271,11 @@ impl Render for CallWindow {
                 )
                 // In front of the shade, or the person themselves would get dark with it.
                 .children(mine.map(|picture| {
-                    framed("mine", picture, mirror).right(px(if is_small { 10. } else { 16. })).bottom(above)
+                    let tools = (!is_small).then(|| mirror_tools(cx));
+                    framed("mine", picture, mirror)
+                        .children(tools)
+                        .right(px(if is_small { 10. } else { 16. }))
+                        .bottom(above)
                 }))
                 .children(self.sharing(view, cx));
             plain_frame(content, window, cx)

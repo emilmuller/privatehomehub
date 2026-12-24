@@ -96,7 +96,7 @@ impl Chats {
             };
             let mut news = cx.update(|cx| follow(cx, keep_up(session, client.clone())));
             this.update(cx, |this, cx| {
-                this._calls = Calls::listen(client.clone(), cx);
+                this._calls = Calls::listen(client.clone(), crate::page::open_apart, cx);
                 if let Some(calls) = &this._calls {
                     cx.observe(calls, |this: &mut Self, calls, cx| {
                         let talking = calls.read(cx).everywhere(cx);

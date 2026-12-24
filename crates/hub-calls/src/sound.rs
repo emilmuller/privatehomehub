@@ -181,6 +181,42 @@ impl Saying {
     }
 }
 
+/// Notices when somebody talks although their microphone is off.
+#[derive(Default)]
+pub struct Unheard {
+    /// How many pieces of a voice came lately. Pauses between words take a little away again.
+    voice: u32,
+    until: Option<Instant>,
+    is_so: bool,
+}
+
+impl Unheard {
+    /// As loud as this is a voice. Noise is gone from the sound by now, and a voice is about ten times as loud.
+    const VOICE: f32 = 0.012;
+    /// Half a second. A cough is shorter.
+    const TALKS: u32 = 50;
+    const SAID: Duration = Duration::from_secs(4);
+
+    pub fn hear(&mut self, now: Instant, sound: &Frame) {
+        let loud = (sound.iter().map(|x| x * x).sum::<f32>() / FRAME as f32).sqrt();
+        self.voice =
+            if loud > Self::VOICE { self.voice + 2 } else { self.voice.saturating_sub(1) }.min(Self::TALKS * 2);
+        if self.voice >= Self::TALKS * 2 {
+            self.until = Some(now + Self::SAID);
+        }
+    }
+
+    /// Whether it began or ended since the last time.
+    pub fn has_changed(&mut self, now: Instant) -> bool {
+        let is_so = self.until.is_some_and(|until| now < until);
+        std::mem::replace(&mut self.is_so, is_so) != is_so
+    }
+
+    pub fn is_so(&self) -> bool {
+        self.is_so
+    }
+}
+
 /// A soft tone that goes up and down, with a short beep each second to measure with.
 fn made_up(piece: usize) -> Frame {
     let mut sound = SILENCE;
@@ -190,4 +226,28 @@ fn made_up(piece: usize) -> Frame {
         *x = (time * 220. * TAU).sin() * (0.05 + 0.04 * (time * 0.5 * TAU).sin()) + (time * 880. * TAU).sin() * beep;
     }
     sound
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn talking_while_muted_is_noticed_and_coughing_is_not() {
+        let (mut unheard, mut now) = (Unheard::default(), Instant::now());
+        let mut hears = |pieces: usize, loud: f32| {
+            for _ in 0..pieces {
+                now += PIECE;
+                unheard.hear(now, &[loud; FRAME]);
+                unheard.has_changed(now);
+            }
+            unheard.is_so()
+        };
+        assert!(!hears(200, 0.002), "a quiet room");
+        assert!(!hears(20, 0.2), "a cough");
+        assert!(!hears(100, 0.));
+        // Words with short pauses.
+        assert!((0..4).map(|_| hears(25, 0.08) | hears(8, 0.001)).any(|noticed| noticed));
+        assert!(!hears(450, 0.), "it goes away again");
+    }
 }

@@ -41,11 +41,7 @@ impl Gpu {
 
 impl Borrowed {
     /// Opens what the other side lends. Both pictures have this size, and their colours begin with blue.
-    pub fn open(
-        gpu: &Gpu,
-        (width, height): (u32, u32),
-        [picture, onto, fence]: [&OwnedHandle; 3],
-    ) -> Result<Self> {
+    pub fn open(gpu: &Gpu, (width, height): (u32, u32), [picture, onto, fence]: [&OwnedHandle; 3]) -> Result<Self> {
         let texture = |handle: &OwnedHandle, usage| -> Result<wgpu::Texture> {
             let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
             let format = wgpu::TextureFormat::Bgra8Unorm;

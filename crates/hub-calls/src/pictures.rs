@@ -1,6 +1,8 @@
 //! What is filmed and what is seen. Each source has a thread that compresses, and one thread opens what arrives.
 
 use std::{
+    f32::consts::TAU,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
@@ -11,12 +13,18 @@ use std::{
 };
 
 use hub_call::{keys::Kind, relay::SMALL, talk::Picture};
-use hub_video::{Camera, Coding, Compressed, Compressor, Gpu, Opener, Screen, Shape, Texture, VideoError, pretend};
+use hub_video::{
+    Camera, Coding, Compressed, Compressor, Gpu, Image, Opener, Screen, Shape, Texture, VideoError, pretend,
+};
+use image::{
+    RgbaImage,
+    imageops::{self, FilterType},
+};
 use uuid::Uuid;
 
-use crate::{Place, Trouble, Views, dressing::Dressing, engine::Input, sizing::Sizing};
+use crate::{Place, Trouble, Views, dressing::Dressing, engine::Input, pace::Pace, sizing::Sizing};
 
-pub use hub_video::{cameras, screens};
+pub use hub_video::{cameras, glimpse, offers};
 
 /// Nobody sees more than this on a call, and it keeps small computers cool.
 const CAMERA: Shape = Shape { width: 1920, height: 1080, pace: 60 };
@@ -70,7 +78,8 @@ fn coding(code: u8) -> Option<Coding> {
 pub enum Source {
     Camera(Option<String>),
     Screen(String),
-    Pretend,
+    /// Made up, or a picture from a file that moves a little.
+    Pretend(Option<PathBuf>),
 }
 
 /// What one stream of compressed pictures should be like.
@@ -137,6 +146,7 @@ impl Sending {
             inputs: inputs.clone(),
             views: views.clone(),
             dressing: Dressing::default(),
+            pace: Pace::default(),
             large: Making::new(kind),
             small: Making::new(Kind::Small),
         };
@@ -144,10 +154,12 @@ impl Sending {
             if let Err(error) = film.run_on(&source) {
                 tracing::warn!("{:?} ended: {error}", film.kind);
                 let trouble = match (film.kind, &error) {
-                    (Kind::Screen, _) => Trouble::NoScreen,
-                    _ if film.dressing.is_given_up() => Trouble::NoEffects,
-                    (_, VideoError::NotAllowed) => Trouble::CameraNotAllowed,
-                    _ => Trouble::NoCamera,
+                    // Whoever closes a window knows that nobody sees it any more.
+                    (Kind::Screen, VideoError::Gone) => None,
+                    (Kind::Screen, _) => Some(Trouble::NoScreen),
+                    _ if film.dressing.is_given_up() => Some(Trouble::NoEffects),
+                    (_, VideoError::NotAllowed) => Some(Trouble::CameraNotAllowed),
+                    _ => Some(Trouble::NoCamera),
                 };
                 _ = film.inputs.send(Input::NoPictures(film.call, film.kind, trouble));
             }
@@ -203,9 +215,11 @@ impl Filming {
         Ok(match source {
             Source::Camera(id) => Self::Camera(Box::new(Camera::open(gpu, id.as_deref(), CAMERA)?)),
             Source::Screen(id) => Self::Screen(Screen::open(gpu, id)?),
-            Source::Pretend => {
+            Source::Pretend(view) => {
+                let view = view.as_deref().map(View::open).transpose()?;
                 // They go around, and are made before they are needed.
-                let make = |n| gpu.take(&pretend::picture(1280, 720, n));
+                let make =
+                    |n| gpu.take(&view.as_ref().map_or_else(|| pretend::picture(1280, 720, n), |view| view.at(n)));
                 Self::Pretend {
                     pictures: (0..pretend::ROUND).map(make).collect::<Result<_, _>>()?,
                     shown: 0,
@@ -238,6 +252,29 @@ impl Filming {
     }
 }
 
+/// A picture from a file, as if a camera that somebody holds looked at it.
+struct View(RgbaImage);
+
+impl View {
+    /// How far it moves to each side, in pixels.
+    const SWAY: u32 = 24;
+
+    fn open(file: &Path) -> Result<Self, VideoError> {
+        let picture = image::open(file).map_err(|error| VideoError::System(error.to_string()))?;
+        let (width, height) = (1280 + Self::SWAY * 2, 720 + Self::SWAY * 2);
+        let mut picture = picture.resize_to_fill(width, height, FilterType::Lanczos3).into_rgba8();
+        picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
+        Ok(Self(picture))
+    }
+
+    fn at(&self, n: u32) -> Image {
+        let turn = n as f32 / pretend::ROUND as f32 * TAU;
+        let at = |along: f32| ((1. + along) * Self::SWAY as f32) as u32;
+        let part = imageops::crop_imm(&self.0, at(turn.sin()), at(turn.cos()), 1280, 720).to_image();
+        Image { width: 1280, height: 720, data: part.into_raw() }
+    }
+}
+
 struct Film {
     call: Uuid,
     kind: Kind,
@@ -246,6 +283,7 @@ struct Film {
     inputs: mpsc::Sender<Input>,
     views: Views,
     dressing: Dressing,
+    pace: Pace,
     large: Making,
     small: Making,
 }
@@ -274,7 +312,8 @@ impl Film {
             let began = Instant::now();
             let Err(error) = self.run(source) else { return Ok(()) };
             failures = if began.elapsed() > SETTLED { 1 } else { failures + 1 };
-            if matches!(error, VideoError::NotAllowed) || failures > MOST_FAILURES || self.wishes.stop.load(Relaxed) {
+            let is_final = matches!(error, VideoError::NotAllowed | VideoError::Gone);
+            if is_final || failures > MOST_FAILURES || self.wishes.stop.load(Relaxed) {
                 return Err(error);
             }
             tracing::warn!("{:?} begins again: {error}", self.kind);
@@ -302,9 +341,16 @@ impl Film {
                 if self.views.previews() {
                     self.dressing.prepare(gpu);
                 }
+                let look = self.views.look();
+                if !look.is_plain() && !self.pace.has_time(at) {
+                    continue;
+                }
+                let began = Instant::now();
                 // From here on there is only the picture as others should see it.
-                let Some(dressed) = self.dressing.dress(gpu, real, &self.views.look(), at)? else { continue };
+                let Some(dressed) = self.dressing.dress(gpu, real, &look, at)? else { continue };
                 self.mirror(gpu, &dressed)?;
+                // The mirror waits until the card is done.
+                self.pace.took(began.elapsed());
                 picture = Some(dressed);
             }
             let is_screen = self.kind == Kind::Screen;

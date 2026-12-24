@@ -2,8 +2,8 @@
 
 use std::{fs, io, path::PathBuf};
 
-use serde::{Serialize, de::DeserializeOwned};
 use hub_calls::{Behind, Devices, Look};
+use serde::{Serialize, de::DeserializeOwned};
 
 const DEVICES: &str = "call-devices.json";
 const LOOK: &str = "call-look.json";

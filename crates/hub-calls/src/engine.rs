@@ -19,9 +19,9 @@ use hub_video::Coding;
 use uuid::Uuid;
 
 use crate::{
-    CallView, Chats, Devices, Entered, Entering, Person, Quality, Setup, Trouble, Views,
+    CallView, Chats, Devices, Entered, Entering, Person, Quality, Reaction, Setup, Trouble, Views,
     pictures::{self, Opening, Sending, Source},
-    sound::{Opened, Playing, Saying},
+    sound::{Opened, Playing, Saying, Unheard},
     tones::Tone,
 };
 
@@ -48,6 +48,8 @@ pub enum Input {
     Speak(bool),
     Film(bool),
     ShareScreen(Option<String>),
+    RaiseHand(bool),
+    React(String),
     Use(Devices),
     /// The person wants to see themselves, or does not any more, or looks different now.
     Preview,
@@ -69,7 +71,8 @@ pub enum Input {
     Shown(Uuid, Kind, Picture),
     /// How many bits a second a camera or screen would use if it could.
     Wants(Uuid, Kind, u32),
-    NoPictures(Uuid, Kind, Trouble),
+    /// A camera or a screen is off now. The person knows why if there is no trouble.
+    NoPictures(Uuid, Kind, Option<Trouble>),
     /// A picture that arrived does not open.
     Broken(Uuid, u16, Kind),
 }
@@ -108,6 +111,8 @@ struct Going {
     until: Instant,
     saying: Saying,
     speaks: bool,
+    unheard: Unheard,
+    hand: bool,
     /// What all others can open. Empty until somebody has answered.
     theirs: Vec<Coding>,
     camera: Option<Sending>,
@@ -143,12 +148,12 @@ struct Group {
 
 impl Going {
     fn giving(&self) -> Giving {
-        Giving { voice: self.speaks, camera: self.camera.is_some(), screen: self.screen.is_some() }
+        Giving { voice: self.speaks, camera: self.camera.is_some(), screen: self.screen.is_some(), hand: self.hand }
     }
 
     /// What the person wants to give, which they see on the buttons.
     fn meant(&self) -> Giving {
-        Giving { voice: self.speaks, camera: self.wants_camera, screen: self.wants_screen.is_some() }
+        Giving { voice: self.speaks, camera: self.wants_camera, screen: self.wants_screen.is_some(), hand: self.hand }
     }
 
     fn sending(&mut self, kind: Kind) -> Option<&mut Option<Sending>> {
@@ -281,7 +286,14 @@ impl Engine {
                 }
             }
             Input::NoPictures(call, _, trouble) if call.is_nil() => {
-                self.views.preview_trouble.send_replace(self.preview.is_some().then_some(trouble));
+                self.views.preview_trouble.send_replace(trouble.filter(|_| self.preview.is_some()));
+            }
+            Input::React(emoji) => {
+                let react = self.going.as_ref().and_then(|going| self.rings.react(going.call, emoji.clone()));
+                if let Some(react) = react {
+                    self.act(now, vec![react]);
+                    self.reacted(None, emoji);
+                }
             }
             Input::Close => {}
             input => {
@@ -292,6 +304,11 @@ impl Engine {
                 }
             }
         }
+    }
+
+    fn reacted(&self, device: Option<Uuid>, emoji: String) {
+        // Fails if nobody looks at the call.
+        _ = self.views.reactions.0.send(Reaction { device, emoji });
     }
 
     fn going_in(&mut self, call: Uuid) -> Option<&mut Going> {
@@ -340,6 +357,8 @@ impl Engine {
             until: now,
             saying,
             speaks: true,
+            unheard: Unheard::default(),
+            hand: false,
             theirs: Vec::new(),
             camera: None,
             screen: None,
@@ -581,6 +600,7 @@ impl Engine {
                 Act::GoToHub { .. } => {}
                 Act::Introduce { call, answers } if self.going_in(call).is_some() => self.introduce(answers),
                 Act::Introduce { .. } => {}
+                Act::Reacted { device, emoji } => self.reacted(Some(device), emoji),
                 Act::End { call, ending } => self.end(&call, ending),
             }
         }
@@ -639,6 +659,10 @@ impl Engine {
         self.start_pictures();
     }
 
+    fn pretend_camera(&self) -> Source {
+        Source::Pretend(self.setup.pretend_view.clone())
+    }
+
     /// Turns on what the person wants the other side to see.
     fn start_pictures(&mut self) {
         // One camera is enough for a call and for the person themselves.
@@ -647,24 +671,26 @@ impl Engine {
             self.preview = None;
         } else if self.preview.is_none() {
             let real = Source::Camera(self.setup.devices.camera.clone());
-            let source = if self.setup.pretend { Source::Pretend } else { real };
+            let source = if self.setup.pretend { self.pretend_camera() } else { real };
             let (none, now) = (Uuid::nil(), Instant::now());
             self.preview = Some(Sending::start(none, Kind::Camera, source, now, &self.inputs, &self.views));
         }
+        let pretend_camera = self.pretend_camera();
         let Some(going) = &mut self.going else { return };
         // Before somebody has answered, the camera is on for the person themselves, and nothing leaves this device.
         let (call, joined) = (going.token, going.talk.joined());
         let start = |kind, source| Sending::start(call, kind, source, joined, &self.inputs, &self.views);
-        let source = |real| if self.setup.pretend { Source::Pretend } else { real };
+        let source = |real, made_up| if self.setup.pretend { made_up } else { real };
         if going.camera.is_none() && going.wants_camera {
             going.note(&[Trouble::NoCamera, Trouble::CameraNotAllowed], None);
-            going.camera = Some(start(Kind::Camera, source(Source::Camera(self.setup.devices.camera.clone()))));
+            going.camera =
+                Some(start(Kind::Camera, source(Source::Camera(self.setup.devices.camera.clone()), pretend_camera)));
         }
         if going.screen.is_none()
             && let Some(screen) = going.wants_screen.clone()
         {
             going.note(&[Trouble::NoScreen], None);
-            going.screen = Some(start(Kind::Screen, source(Source::Screen(screen))));
+            going.screen = Some(start(Kind::Screen, source(Source::Screen(screen), Source::Pretend(None))));
         }
         for sending in going.camera.iter().chain(&going.screen) {
             sending.show_to(&going.theirs);
@@ -716,6 +742,9 @@ impl Engine {
         };
         self.playing.ring(tone.filter(|_| self.playing.is_open()));
         let Some(going) = &mut self.going else { return };
+        if going.unheard.has_changed(now) {
+            self.next_tell = now;
+        }
         if going.saying.is_broken() {
             going.saying.open(&self.setup.devices, &self.inputs);
         }
@@ -877,6 +906,7 @@ impl Engine {
                 stage: call.stage,
                 interrupted: going.is_some_and(|going| going.interrupted.is_some()),
                 giving: going.map(Going::meant).unwrap_or_default(),
+                unheard: going.is_some_and(|going| going.unheard.is_so()),
                 group: call.group && self.chats.is_group(call.chat),
                 others: others.collect(),
                 trouble,
@@ -899,6 +929,9 @@ fn take_part(going: &mut Going, now: Instant, input: Input) -> hub_call::Result<
         Input::Said(call, sound) if call == going.token => {
             going.saying.heard(now);
             going.talk.say(now, if going.speaks { &sound } else { &SILENCE })?;
+            if !going.speaks {
+                going.unheard.hear(now, &sound);
+            }
         }
         Input::Shown(call, kind, picture) if call == going.token => going.talk.picture(now, kind, &picture)?,
         Input::Wants(call, kind, bits) if call == going.token => {
@@ -915,10 +948,11 @@ fn take_part(going: &mut Going, now: Instant, input: Input) -> hub_call::Result<
                 _ => (going.camera, going.wants_camera, going.showing.camera) = (None, false, 0),
             }
             going.talk.show(going.showing);
-            going.note(&[], Some(trouble));
+            going.note(&[], trouble);
         }
         Input::Broken(call, seat, kind) if call == going.token => going.talk.broken(seat, kind),
-        Input::Speak(on) => going.speaks = on,
+        Input::Speak(on) => (going.speaks, going.unheard) = (on, Unheard::default()),
+        Input::RaiseHand(up) => going.hand = up,
         Input::Film(on) => {
             going.wants_camera = on;
             if !on {

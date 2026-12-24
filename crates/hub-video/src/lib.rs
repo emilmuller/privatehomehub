@@ -18,13 +18,16 @@ use std::time::Duration;
 pub use coding::{Chain, Coding};
 #[cfg(windows)]
 pub use windows::{
-    Camera, Compressor, FilmOpener, Gpu, Handles, Lent, Opener, Plain, Screen, Texture, Turn, cameras, screens,
+    Camera, Compressor, FilmOpener, Gpu, Handles, Lent, Opener, Plain, Screen, Texture, Turn, cameras, glimpse, offers,
 };
 
 #[derive(Debug, thiserror::Error)]
 pub enum VideoError {
     #[error("there is none")]
     None,
+    /// It was there a moment ago, and will not come back: a window that was closed.
+    #[error("it is gone")]
+    Gone,
     #[error("the system does not allow it")]
     NotAllowed,
     /// Some editions of Windows for Europe and Korea come without the parts for films and cameras.
@@ -106,7 +109,15 @@ pub struct Compressed {
     pub data: Vec<u8>,
 }
 
-/// A camera or something on a screen, to choose from.
+/// A screen or the window of an app, to share.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub id: String,
+    pub name: String,
+    pub is_window: bool,
+}
+
+/// A camera, to choose from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
     pub id: String,

@@ -239,8 +239,13 @@ impl<'a> Net<'a> {
         let gpu = self.gpu;
         let pipeline = self.kinds.entry(kind).or_insert_with(|| {
             let Kind { shader, window, second, after } = kind;
-            let named =
-                [("WINDOW", window.size), ("STEP", window.step), ("EDGE", window.edge), ("SECOND", second), ("AFTER", after)];
+            let named = [
+                ("WINDOW", window.size),
+                ("STEP", window.step),
+                ("EDGE", window.edge),
+                ("SECOND", second),
+                ("AFTER", after),
+            ];
             // Not every kind of layer has all of them.
             let constants: Vec<_> = named
                 .into_iter()

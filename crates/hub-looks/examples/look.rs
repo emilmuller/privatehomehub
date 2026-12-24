@@ -1,7 +1,10 @@
 //! Tries looks on a picture: `cargo run -p hub-looks --example look -- picture.jpg result.png blurred light soft`.
 //! Prints how long one picture takes.
 
-use std::{path::PathBuf, time::{Duration, Instant}};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result};
 use hub_looks::{Behind, Gpu, Look, Scene, Studio, wgpu};

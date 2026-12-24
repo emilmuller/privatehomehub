@@ -8,72 +8,51 @@ use windows::{
         SizeInt32,
     },
     Win32::{
-        Foundation::{LPARAM, RECT},
-        Graphics::{
-            Direct3D11::ID3D11Texture2D,
-            Dxgi::IDXGIDevice,
-            Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW},
-        },
+        Graphics::{Direct3D11::ID3D11Texture2D, Dxgi::IDXGIDevice},
         System::WinRT::{
             Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
             Graphics::Capture::IGraphicsCaptureItemInterop,
         },
     },
-    core::{BOOL, Interface, factory},
+    core::{Interface, factory},
 };
 
-use super::{gpu, gpu::Texture};
-use crate::{Choice, Gpu, Result, VideoError};
+use super::{
+    gpu,
+    gpu::Texture,
+    offers::{Source, find},
+};
+use crate::{Gpu, Result, VideoError};
 
-fn monitors() -> Vec<HMONITOR> {
-    unsafe extern "system" fn found(monitor: HMONITOR, _: HDC, _: *mut RECT, all: LPARAM) -> BOOL {
-        // SAFETY: `all` is the list below, which lives until every monitor was reported.
-        unsafe { (*(all.0 as *mut Vec<HMONITOR>)).push(monitor) };
-        true.into()
-    }
-    let mut all: Vec<HMONITOR> = Vec::new();
-    // SAFETY: the list lives longer than the call.
-    unsafe {
-        _ = EnumDisplayMonitors(None, None, Some(found), LPARAM(&raw mut all as isize));
-    }
-    all
-}
-
-fn name(monitor: HMONITOR) -> Option<String> {
-    let mut about = MONITORINFOEXW::default();
-    about.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
-    // SAFETY: the size says that there is room for the name.
-    unsafe { GetMonitorInfoW(monitor, (&raw mut about).cast::<MONITORINFO>()) }.as_bool().then(|| {
-        let text = String::from_utf16_lossy(&about.szDevice);
-        text.trim_end_matches('\0').to_owned()
-    })
-}
-
-/// All screens of the computer.
-pub fn screens() -> Vec<Choice> {
-    let name = |(n, monitor)| Some(Choice { id: name(monitor)?, name: format!("Screen {}", n + 1) });
-    monitors().into_iter().enumerate().filter_map(name).collect()
-}
-
-/// Films a screen for as long as it exists. Windows draws a border around what others can see.
+/// Films a screen or a window for as long as this exists. Windows draws a border around what others can see.
 pub struct Screen {
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
     device: IDirect3DDevice,
-    news: mpsc::Receiver<()>,
+    news: mpsc::Receiver<News>,
     size: SizeInt32,
     started: Option<i64>,
 }
 
+enum News {
+    Picture,
+    /// The window was closed, or the screen was unplugged.
+    Gone,
+}
+
 impl Screen {
-    /// Never call this before the person has chosen to share this screen.
+    /// Never call this before the person has chosen to share this, one of [`offers`](crate::offers).
     pub fn open(gpu: &Gpu, id: &str) -> Result<Self> {
         gpu::begin()?;
-        let monitor = monitors().into_iter().find(|monitor| name(*monitor).as_deref() == Some(id));
-        let monitor = monitor.ok_or(VideoError::None)?;
-        // SAFETY: the monitor was reported by Windows just now, and an error is returned if it is gone already.
-        let item: GraphicsCaptureItem =
-            unsafe { factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(monitor)? };
+        let source = find(id).ok_or(VideoError::None)?;
+        let maker = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        // SAFETY: Windows reported both just now, and returns an error if it is gone already.
+        let item: GraphicsCaptureItem = unsafe {
+            match source {
+                Source::Monitor(monitor) => maker.CreateForMonitor(monitor)?,
+                Source::Window(window) => maker.CreateForWindow(window)?,
+            }
+        };
         Self::of(gpu, &item)
     }
 
@@ -89,9 +68,15 @@ impl Screen {
             2,
             size,
         )?;
-        let (tell, news) = mpsc::sync_channel(1);
+        // Room for one picture and for the end.
+        let (tell, news) = mpsc::sync_channel(2);
+        let ends = tell.clone();
         pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
-            _ = tell.try_send(());
+            _ = tell.try_send(News::Picture);
+            Ok(())
+        }))?;
+        item.Closed(&TypedEventHandler::new(move |_, _| {
+            _ = ends.send(News::Gone);
             Ok(())
         }))?;
         let session = pool.CreateCaptureSession(item)?;
@@ -101,8 +86,10 @@ impl Screen {
 
     /// The newest picture, or none if nothing on the screen has changed for so long.
     pub fn wait(&mut self, wait: Duration) -> Result<Option<(Duration, Texture)>> {
-        if self.news.recv_timeout(wait).is_err() {
-            return Ok(None);
+        match self.news.recv_timeout(wait) {
+            Ok(News::Picture) => {}
+            Ok(News::Gone) => return Err(VideoError::Gone),
+            Err(_) => return Ok(None),
         }
         let mut newest = None;
         while let Ok(frame) = self.pool.TryGetNextFrame() {

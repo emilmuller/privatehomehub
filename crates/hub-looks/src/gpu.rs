@@ -190,11 +190,7 @@ impl Gpu {
         Painter(pipeline)
     }
 
-    pub(crate) fn bind(
-        &self,
-        layout: &wgpu::BindGroupLayout,
-        things: &[wgpu::BindingResource<'_>],
-    ) -> wgpu::BindGroup {
+    pub(crate) fn bind(&self, layout: &wgpu::BindGroupLayout, things: &[wgpu::BindingResource<'_>]) -> wgpu::BindGroup {
         let entries: Vec<_> = things
             .iter()
             .enumerate()
@@ -229,10 +225,8 @@ impl Painter {
             })
             .collect();
         let bound = gpu.bind(&self.0.get_bind_group_layout(0), with);
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            color_attachments: &attachments,
-            ..Default::default()
-        });
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() });
         pass.set_pipeline(&self.0);
         pass.set_bind_group(0, &bound, &[]);
         pass.draw(0..3, 0..1);

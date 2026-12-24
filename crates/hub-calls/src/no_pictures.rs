@@ -20,8 +20,12 @@ use crate::{Trouble, Views, engine::Input};
 /// So many made-up pictures there are in a second.
 const PACE: u32 = 60;
 
-pub fn screens() -> Vec<hub_video::Choice> {
+pub fn offers() -> Vec<hub_video::Offer> {
     Vec::new()
+}
+
+pub fn glimpse(_: &str, _: u32, _: u32) -> Option<hub_video::Image> {
+    None
 }
 
 pub fn cameras() -> Vec<hub_video::Choice> {
@@ -39,7 +43,7 @@ pub fn opens() -> Vec<Coding> {
 pub enum Source {
     Camera(Option<String>),
     Screen(String),
-    Pretend,
+    Pretend(Option<std::path::PathBuf>),
 }
 
 /// A whole picture is so many times as large as one that builds on others.
@@ -70,10 +74,10 @@ impl Sending {
         let trouble = match source {
             Source::Screen(_) => Some(Trouble::NoScreen),
             Source::Camera(_) => Some(Trouble::NoCamera),
-            Source::Pretend => None,
+            Source::Pretend(_) => None,
         };
         match trouble {
-            Some(trouble) => _ = inputs.send(Input::NoPictures(call, kind, trouble)),
+            Some(trouble) => _ = inputs.send(Input::NoPictures(call, kind, Some(trouble))),
             None => {
                 let (sizes, inputs) = (Arc::downgrade(&sizes), inputs.clone());
                 thread::spawn(move || {

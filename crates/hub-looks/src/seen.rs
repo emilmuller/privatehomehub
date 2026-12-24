@@ -123,7 +123,9 @@ impl Seen {
                 let heads = all.iter().filter(|one| is_above(one) && (one.bottom.is_some() || is_head(one))).count();
                 if count > 1 {
                     let mut is_first = heads == 0;
-                    all.retain(|one| !is_above(one) || one.bottom.is_some() || is_head(one) || std::mem::take(&mut is_first));
+                    all.retain(|one| {
+                        !is_above(one) || one.bottom.is_some() || is_head(one) || std::mem::take(&mut is_first)
+                    });
                 }
                 let mut is_first = true;
                 for one in all.iter_mut().filter(|one| is_above(one)) {
