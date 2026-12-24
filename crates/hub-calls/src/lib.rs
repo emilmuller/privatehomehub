@@ -153,6 +153,8 @@ pub struct Devices {
     pub camera: Option<String>,
     /// Others hear everything in the room, such as an instrument, and not only voices.
     pub all_sound: bool,
+    /// Others do not hear what the computer plays while this person shares a screen.
+    pub mute_screen: bool,
 }
 
 impl Devices {
@@ -183,6 +185,8 @@ pub enum Trouble {
     NoCamera,
     CameraNotAllowed,
     NoScreen,
+    /// Others see the screen, but do not hear what the computer plays.
+    NoScreenSound,
 }
 
 /// How well a call goes.

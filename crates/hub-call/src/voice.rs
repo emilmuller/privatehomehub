@@ -4,13 +4,15 @@
 //! the network allows, and stretches or shortens the sound a tiny bit to change that, so nobody hears it happen. That
 //! part is NetEQ from WebRTC. Packets that never arrive come back from the ones after them: each can tell the last
 //! second again, in very few bits (DRED). What is missing even then is continued by a small network inside of Opus.
+//!
+//! What a shared screen plays goes the same way, with two channels and as music instead of a voice.
 
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::Arc,
 };
 
-use hub_sound::{FRAME, Frame, RATE, SILENCE, Wanted};
+use hub_sound::{FRAME, Frame, RATE, SILENCE, Stereo, Wanted};
 use neteq::{
     AudioFrame, Config, NetEq, RtpHeader, RtpPacketInfo, SdpAudioFormat,
     api::audio_decoder::{AudioDecoder, AudioDecoderFactory, DecodeResult, EncodedAudioFrame, ParseResult, SpeechType},
@@ -52,6 +54,7 @@ pub struct Packet {
 pub struct Speaker {
     encoder: Encoder,
     wanted: Wanted,
+    channels: usize,
     way: Way,
     /// How many pieces the packet gets that is being filled.
     pieces: usize,
@@ -62,11 +65,28 @@ pub struct Speaker {
 
 impl Speaker {
     pub fn new(way: Way) -> Result<Self> {
-        let wanted = Wanted::default();
-        let encoder = Encoder::new(wanted)?;
-        let mut this = Self { encoder, wanted, way, pieces: way.pieces, waiting: Vec::new(), number: 0, time: 0 };
+        Self::with(way, Wanted::default(), 1)
+    }
+
+    /// For what a computer plays.
+    pub fn stereo(way: Way) -> Result<Self> {
+        Self::with(way, Wanted::Everything, 2)
+    }
+
+    fn with(way: Way, wanted: Wanted, channels: usize) -> Result<Self> {
+        let encoder = Encoder::new(wanted, channels)?;
+        let (pieces, waiting) = (way.pieces, Vec::new());
+        let mut this = Self { encoder, wanted, channels, way, pieces, waiting, number: 0, time: 0 };
         this.tune(way)?;
         Ok(this)
+    }
+
+    /// Notices that nothing was said for a while, if by now so many samples should have been.
+    pub fn catch_up(&mut self, samples: u32) {
+        let behind = samples.wrapping_sub(self.time) as i32;
+        if self.waiting.is_empty() && behind.unsigned_abs() > APART {
+            self.time = samples;
+        }
     }
 
     /// Goes on as if this much sound had been said already.
@@ -78,7 +98,7 @@ impl Speaker {
     /// Whether voices come through best, or everything there is to hear.
     pub fn want(&mut self, wanted: Wanted) -> Result<()> {
         if wanted != self.wanted {
-            (self.encoder, self.wanted) = (Encoder::new(wanted)?, wanted);
+            (self.encoder, self.wanted) = (Encoder::new(wanted, self.channels)?, wanted);
             self.tune(self.way)?;
         }
         Ok(())
@@ -97,20 +117,25 @@ impl Speaker {
         Ok(())
     }
 
-    pub fn say(&mut self, sound: &Frame) -> Result<Option<Packet>> {
+    /// Takes 10 ms. With two channels, their samples alternate.
+    pub fn say(&mut self, sound: &[f32]) -> Result<Option<Packet>> {
+        debug_assert_eq!(sound.len(), FRAME * self.channels);
         self.waiting.extend_from_slice(sound);
-        if self.waiting.len() < self.pieces * FRAME {
+        if self.waiting.len() < self.pieces * FRAME * self.channels {
             return Ok(None);
         }
         let data = self.encoder.encode(&self.waiting)?;
         let packet = Packet { number: self.number, time: self.time, data };
         self.number = self.number.wrapping_add(1);
-        self.time = self.time.wrapping_add(self.waiting.len() as u32);
+        self.time = self.time.wrapping_add((self.waiting.len() / self.channels) as u32);
         self.waiting.clear();
         self.pieces = self.way.pieces;
         Ok(Some(packet))
     }
 }
+
+/// Further apart than this, two clocks do not mean the same any more. A tenth of a second, in samples.
+const APART: u32 = RATE as u32 / 10;
 
 /// What a listener can tell about how well it goes.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -207,14 +232,23 @@ const OPUS: u8 = 111;
 
 impl Listener {
     pub fn new() -> Self {
+        Self::with(1)
+    }
+
+    /// For what a computer plays.
+    pub fn stereo() -> Self {
+        Self::with(2)
+    }
+
+    fn with(channels: usize) -> Self {
         let config = Config {
             enable_fast_accelerate: true,
             // Two seconds. More than that is not a conversation.
             max_packets_in_buffer: 200,
             ..Config::default()
         };
-        let mut buffer = NetEq::builder(config).decoder_factory(Arc::new(Decoders)).build();
-        let known = buffer.register_payload_type(i32::from(OPUS), &SdpAudioFormat::new("opus", RATE as i32, 1));
+        let mut buffer = NetEq::builder(config).decoder_factory(Arc::new(Decoders { channels })).build();
+        let known = buffer.register_payload_type(i32::from(OPUS), &SdpAudioFormat::new("opus", RATE as i32, channels));
         debug_assert!(known, "NetEQ takes every kind of sound that has a decoder");
         Self { buffer, frame: AudioFrame::new(), played: 0, lateness: Lateness::default() }
     }
@@ -240,6 +274,18 @@ impl Listener {
     /// The next 10 ms to play. Has to be called whether something arrived or not.
     pub fn hear(&mut self) -> Frame {
         let mut sound = SILENCE;
+        self.hear_into(&mut sound);
+        sound
+    }
+
+    /// The same for one that is [`Listener::stereo`].
+    pub fn hear_stereo(&mut self) -> Stereo {
+        let mut sound = [[0.; 2]; FRAME];
+        self.hear_into(sound.as_flattened_mut());
+        sound
+    }
+
+    fn hear_into(&mut self, sound: &mut [f32]) {
         self.played += 1;
         match self.buffer.get_audio(&mut self.frame, None) {
             Ok(_) if !self.frame.muted() => {
@@ -248,7 +294,6 @@ impl Listener {
             Ok(_) => {}
             Err(error) => tracing::debug!("A piece of sound could not be played: {error}"),
         }
-        sound
     }
 
     pub fn hearing(&self) -> Hearing {
@@ -267,12 +312,16 @@ impl Default for Listener {
     }
 }
 
-struct Decoders;
+struct Decoders {
+    channels: usize,
+}
 
 impl AudioDecoderFactory for Decoders {
     fn make_decoder(&self, _: &SdpAudioFormat) -> Option<Box<dyn AudioDecoder>> {
-        let decoder = Decoder::new().inspect_err(|error| tracing::error!("Sound cannot be played: {error}")).ok()?;
-        Some(Box::new(OpusVoice { decoder, seen: BTreeMap::new(), newest: None, pasts: BTreeMap::new() }))
+        let decoder =
+            Decoder::new(self.channels).inspect_err(|error| tracing::error!("Sound cannot be played: {error}")).ok()?;
+        let channels = self.channels;
+        Some(Box::new(OpusVoice { decoder, channels, seen: BTreeMap::new(), newest: None, pasts: BTreeMap::new() }))
     }
 }
 
@@ -282,6 +331,7 @@ const MEMORY: i64 = RATE as i64;
 /// Opus for NetEQ. When a packet arrives and some before it did not, it also offers those, from the past it carries.
 struct OpusVoice {
     decoder: Decoder,
+    channels: usize,
     /// When what arrived in the last second begins and ends, counted without ever starting again at zero.
     seen: BTreeMap<i64, i64>,
     newest: Option<i64>,
@@ -374,7 +424,7 @@ impl AudioDecoder for OpusVoice {
 
     fn decode_internal(&mut self, data: &[u8], _: i32, sound: &mut [i16], kind: &mut SpeechType) -> i32 {
         *kind = SpeechType::Speech;
-        self.decoder.decode(data, sound).map_or(-1, |samples| samples as i32)
+        self.decoder.decode(data, sound).map_or(-1, |samples| (samples * self.channels) as i32)
     }
 
     fn decode_redundant_internal(&mut self, place: &[u8], _: i32, sound: &mut [i16], kind: &mut SpeechType) -> i32 {
@@ -382,14 +432,16 @@ impl AudioDecoder for OpusVoice {
         let (numbers, _) = place.as_chunks::<8>();
         let [of, before, length] = numbers else { return -1 };
         let [of, before, length] = [of, before, length].map(|number| i64::from_le_bytes(*number));
-        let (Some(past), Some(sound)) = (self.pasts.get(&of), sound.get_mut(..length as usize)) else { return -1 };
-        self.decoder.decode_past(past, before as usize, sound).map_or(-1, |samples| samples as i32)
+        let (Some(past), Some(sound)) = (self.pasts.get(&of), sound.get_mut(..length as usize * self.channels)) else {
+            return -1;
+        };
+        self.decoder.decode_past(past, before as usize, sound).map_or(-1, |samples| (samples * self.channels) as i32)
     }
 
     fn generate_plc(&mut self, wanted: usize, sound: &mut Vec<i16>) {
         let mut made = 0;
         while made < wanted {
-            let mut piece = [0; FRAME];
+            let mut piece = vec![0; FRAME * self.channels];
             if self.decoder.guess(&mut piece).is_err() {
                 return;
             }
@@ -411,6 +463,6 @@ impl AudioDecoder for OpusVoice {
     }
 
     fn channels(&self) -> usize {
-        1
+        self.channels
     }
 }

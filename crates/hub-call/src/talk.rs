@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_sound::{Frame, SILENCE, Wanted};
+use hub_sound::{FRAME, Frame, SILENCE, Stereo, Wanted};
 
 use crate::{
     Result,
@@ -62,6 +62,21 @@ struct Showed {
     sent: Sent,
 }
 
+/// What the computer of somebody plays.
+struct Playing {
+    listener: Listener,
+    /// How many pieces were played since something arrived.
+    since: u32,
+}
+
+/// What this computer plays for the others.
+struct Along {
+    speaker: Speaker,
+    sealer: Sealer,
+    /// How many pieces were silent, up to now.
+    silent: u32,
+}
+
 struct Watching {
     opener: Opener,
     gathering: Gathering,
@@ -72,6 +87,9 @@ struct Other {
     part: Part,
     voice: Opener,
     listener: Listener,
+    along: Opener,
+    /// Only while there is something to hear.
+    playing: Option<Playing>,
     /// The hub hears nothing from them at the moment.
     lost: bool,
     /// For how many more pieces of sound they count as speaking.
@@ -91,6 +109,8 @@ impl Other {
             part,
             voice: opener(Kind::Voice),
             listener: Listener::new(),
+            along: opener(Kind::ScreenSound),
+            playing: None,
             lost: false,
             speaks: 0,
             watching: Kind::PICTURES.map(watch).into(),
@@ -120,6 +140,7 @@ pub struct Talk {
     is_back: bool,
     speaker: Speaker,
     voice: Sealer,
+    along: Along,
     showing: BTreeMap<Kind, Showed>,
     /// By their seat. Between two devices, the other one has seat zero.
     others: BTreeMap<u16, Other>,
@@ -137,6 +158,14 @@ pub struct Talk {
 const SWITCHING: Duration = Duration::from_secs(2);
 /// How long things sealed with the key before may still arrive, from others that heard of the new one later.
 const CHANGING: Duration = Duration::from_secs(8);
+
+/// Not every pause in a film is the end of it, but after so many silent pieces nothing has to be sent.
+const SILENT: u32 = 100;
+
+/// How many samples of a channel a while has.
+fn samples(lasts: Duration) -> u32 {
+    (lasts.as_millis() as u64 * hub_sound::RATE as u64 / 1000) as u32
+}
 
 /// Enough for a very good picture, in bits per second. Each line finds out at once whether it fits.
 const FIRST_LOOK: u32 = 10_000_000;
@@ -186,6 +215,11 @@ impl Talk {
             is_back: false,
             speaker: Speaker::new(split.voice)?,
             voice: Sealer::new(Stream { part: me, kind: Kind::Voice }, &key),
+            along: Along {
+                speaker: Speaker::stereo(split.voice)?,
+                sealer: Sealer::new(Stream { part: me, kind: Kind::ScreenSound }, &key),
+                silent: 0,
+            },
             key,
             showing: BTreeMap::new(),
             others: BTreeMap::new(),
@@ -206,8 +240,7 @@ impl Talk {
         let key = self.next_key.as_ref().map_or(&self.key, |(_, key)| key).clone();
         let mut talk = Self::new(now, me, key, places, calls)?;
         talk.joined = self.joined;
-        let said = (now - self.joined).as_millis() as u64 * hub_sound::RATE as u64 / 1000;
-        talk.speaker = talk.speaker.after(said as u32);
+        talk.speaker = talk.speaker.after(samples(now - self.joined));
         talk.speaker.want(self.speaker.wanted())?;
         Ok(talk)
     }
@@ -310,6 +343,7 @@ impl Talk {
     pub fn renew(&mut self, now: Instant, key: CallKey) {
         for other in self.others.values_mut() {
             other.voice.renew(&key);
+            other.along.renew(&key);
             other.watching.values_mut().for_each(|watching| watching.opener.renew(&key));
         }
         // Before the devices are connected, nothing is lost by using it at once.
@@ -321,6 +355,7 @@ impl Talk {
     fn switch(&mut self, now: Instant) {
         if let Some((_, key)) = self.next_key.take_if(|(at, _)| now >= *at) {
             self.voice.renew(&key);
+            self.along.sealer.renew(&key);
             self.showing.values_mut().for_each(|showed| showed.sealer.renew(&key));
             self.key = key;
         }
@@ -340,6 +375,41 @@ impl Talk {
             self.line.send(now, lane(Kind::Voice), packet.time, true, sealed);
         }
         Ok(())
+    }
+
+    /// Plays 10 ms of what the computer plays to the others, if there is room. Silence needs none.
+    pub fn play_along(&mut self, now: Instant, sound: &Stereo) -> Result<()> {
+        if self.split.sound.is_none() {
+            return Ok(());
+        }
+        let is_silent = sound.as_flattened().iter().all(|x| x.abs() < 1e-5);
+        let along = &mut self.along;
+        along.silent = if is_silent { along.silent.saturating_add(1) } else { 0 };
+        along.speaker.catch_up(samples(now - self.joined));
+        if let Some(packet) = along.speaker.say(sound.as_flattened())?
+            && self.connected
+            && along.silent < SILENT
+        {
+            let (_, sealed) = along.sealer.seal(&packet.data, Label { time: packet.time, back: 0 })?;
+            self.line.send(now, lane(Kind::ScreenSound), packet.time, true, sealed);
+        }
+        Ok(())
+    }
+
+    /// The next 10 ms of what the computers of others play, or `None` if there is nothing to hear.
+    pub fn hear_along(&mut self) -> Option<Stereo> {
+        let mut all = None;
+        for other in self.others.values_mut() {
+            let Some(playing) = &mut other.playing else { continue };
+            let heard = playing.listener.hear_stereo();
+            playing.since += 1;
+            if playing.since > SILENT {
+                other.playing = None;
+            }
+            let sum = all.get_or_insert([[0.; 2]; FRAME]);
+            sum.as_flattened_mut().iter_mut().zip(heard.as_flattened()).for_each(|(sum, one)| *sum += one);
+        }
+        all
     }
 
     /// The next 10 ms to play: everybody at once.
@@ -412,6 +482,7 @@ impl Talk {
         if self.forget_at.is_some_and(|at| now >= at) {
             for other in self.others.values_mut() {
                 other.voice.forget_old();
+                other.along.forget_old();
                 other.watching.values_mut().for_each(|watching| watching.opener.forget_old());
             }
             self.forget_at = None;
@@ -435,6 +506,12 @@ impl Talk {
     /// How well this device hears somebody.
     pub fn hearing(&self, seat: u16) -> Hearing {
         self.others.get(&seat).map(|other| other.listener.hearing()).unwrap_or_default()
+    }
+
+    /// How well it hears what their screen plays, or the person while that is silent.
+    pub fn hearing_along(&self, seat: u16) -> Hearing {
+        let playing = self.others.get(&seat).and_then(|other| other.playing.as_ref());
+        playing.map_or_else(|| self.hearing(seat), |playing| playing.listener.hearing())
     }
 
     /// What to do next. Has to be asked again until it says [`Event::Wait`].
@@ -504,6 +581,9 @@ impl Talk {
                 if split.voice != self.split.voice {
                     self.speaker.tune(split.voice)?;
                 }
+                if let Some(sound) = split.sound.filter(|sound| Some(*sound) != self.split.sound) {
+                    self.along.speaker.tune(sound)?;
+                }
                 self.split = split;
                 return Ok(Event::Split(split));
             }
@@ -521,6 +601,16 @@ impl Talk {
                 .and_then(|(number, data)| other.listener.arrived(&Packet { number: number as u16, time, data }));
             if let Err(error) = heard {
                 tracing::debug!("A piece of the voice is of no use: {error}");
+            }
+        } else if kind == Kind::ScreenSound {
+            let new = || Playing { listener: Listener::stereo(), since: 0 };
+            let heard = other.along.open(data, Label { time, back: 0 }).and_then(|(number, data)| {
+                let playing = other.playing.get_or_insert_with(new);
+                playing.since = 0;
+                playing.listener.arrived(&Packet { number: number as u16, time, data })
+            });
+            if let Err(error) = heard {
+                tracing::debug!("A piece of what a screen plays is of no use: {error}");
             }
         }
     }

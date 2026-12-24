@@ -16,5 +16,9 @@ rtrb = "0.3.6"
 thiserror.workspace = true
 tracing.workspace = true
 
+[target."cfg(windows)".dependencies]
+# What single programs play, which cpal does not know.
+wasapi = "0.28.0"
+
 [lints]
 workspace = true

@@ -6,8 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_audio::{AudioError, Microphone, Pair, Player, Speakers};
-use hub_sound::{FRAME, Frame, RATE, SILENCE, Wanted};
+use hub_audio::{AudioError, Microphone, Pair, Playback, Player, Plays, Speakers};
+use hub_call::{keys::Kind, talk::Talk};
+use hub_sound::{FRAME, Frame, RATE, SILENCE, Stereo, Wanted};
 use uuid::Uuid;
 
 use crate::{Devices, Trouble, engine::Input, tones::Tone};
@@ -53,11 +54,55 @@ pub fn no_microphone(error: &AudioError) -> Trouble {
     if matches!(error, AudioError::NotAllowed) { Trouble::MicrophoneNotAllowed } else { Trouble::NoMicrophone }
 }
 
+/// What the computer plays, for the others in a call, for as long as this exists.
+pub struct Along {
+    _stop: mpsc::Sender<()>,
+}
+
+impl Along {
+    /// Only while the person shares a screen, and wants others to hear it too.
+    pub fn start(call: Uuid, plays: Plays, pretend: bool, inputs: &mpsc::Sender<Input>) -> Self {
+        let (stop, stopped) = mpsc::channel::<()>();
+        let inputs = inputs.clone();
+        std::thread::spawn(move || {
+            let is_wanted = || stopped.try_recv() == Err(mpsc::TryRecvError::Empty);
+            let send = |sound| inputs.send(Input::Plays(call, Box::new(sound))).is_ok();
+            if pretend {
+                let started = Instant::now();
+                for piece in 0.. {
+                    std::thread::sleep((started + PIECE * piece as u32).saturating_duration_since(Instant::now()));
+                    if !is_wanted() || !send(made_up_film(piece)) {
+                        return;
+                    }
+                }
+            }
+            let record = || -> Result<(), AudioError> {
+                let mut playback = Playback::open(plays)?;
+                while is_wanted() {
+                    if let Some(sound) = playback.next()?
+                        && !send(sound)
+                    {
+                        break;
+                    }
+                }
+                Ok(())
+            };
+            if let Err(error) = record() {
+                tracing::warn!("Nobody will hear what this computer plays: {error}");
+                _ = inputs.send(Input::NoPictures(call, Kind::ScreenSound, Trouble::NoScreenSound));
+            }
+        });
+        Self { _stop: stop }
+    }
+}
+
 /// What is heard on this device.
 pub struct Playing {
     speakers: Option<Speakers>,
     opening: bool,
     voice: Option<Player>,
+    /// What the screen of somebody plays.
+    screen: Option<Player>,
     tone: Option<(Tone, usize, Player)>,
     /// How far sound got that nobody hears, when there are no speakers.
     silent: Option<Instant>,
@@ -65,7 +110,7 @@ pub struct Playing {
 
 impl Playing {
     pub fn new() -> Self {
-        Self { speakers: None, opening: false, voice: None, tone: None, silent: None }
+        Self { speakers: None, opening: false, voice: None, screen: None, tone: None, silent: None }
     }
 
     /// Opens the speakers if they are not.
@@ -97,7 +142,8 @@ impl Playing {
     }
 
     pub fn close(&mut self) {
-        (self.voice, self.tone, self.speakers, self.silent) = (None, None, None, None);
+        self.stop_voice();
+        (self.tone, self.speakers) = (None, None);
     }
 
     pub fn is_open(&self) -> bool {
@@ -121,26 +167,31 @@ impl Playing {
         }
     }
 
-    /// Plays what the other side says. Takes it from `hear` at the speed at which it is played, whoever listens.
-    pub fn play(&mut self, now: Instant, mut hear: impl FnMut() -> Frame) {
-        if self.voice.is_none() {
-            self.voice = self.speakers.as_ref().map(Speakers::player);
-        }
-        if let Some(voice) = &mut self.voice {
-            self.silent = None;
-            while voice.waiting() < AHEAD && voice.play(&hear()) {}
+    /// Plays what the others say, and what their screens play. Takes it at the speed at which it is played, whoever
+    /// listens.
+    pub fn play(&mut self, now: Instant, talk: &mut Talk) {
+        let Some(speakers) = &self.speakers else {
+            let silent = self.silent.get_or_insert(now);
+            while *silent <= now {
+                *silent += PIECE;
+                talk.hear();
+                talk.hear_along();
+            }
             return;
-        }
-        let silent = self.silent.get_or_insert(now);
-        while *silent <= now {
-            *silent += PIECE;
-            hear();
+        };
+        self.silent = None;
+        let voice = self.voice.get_or_insert_with(|| speakers.player());
+        while voice.waiting() < AHEAD && voice.play(&talk.hear()) {}
+        // It keeps its player for the next time something plays.
+        while self.screen.as_ref().is_none_or(|screen| screen.waiting() < AHEAD) {
+            let Some(sound) = talk.hear_along() else { break };
+            self.screen.get_or_insert_with(|| speakers.player()).play_stereo(&sound);
         }
     }
 
     /// The call is over.
     pub fn stop_voice(&mut self) {
-        (self.voice, self.silent) = (None, None);
+        (self.voice, self.screen, self.silent) = (None, None, None);
     }
 }
 
@@ -227,6 +278,18 @@ impl Saying {
     pub fn next(&self) -> Instant {
         self.until
     }
+}
+
+/// Two calm chords that go around, one after the other on each side.
+fn made_up_film(piece: usize) -> Stereo {
+    let note = |time: f32, pitch: f32| (time * pitch * TAU).sin() * 0.03;
+    std::array::from_fn(|n| {
+        let time = (piece * FRAME + n) as f32 / RATE as f32;
+        let turn = (time * 0.25 * TAU).sin() * 0.5 + 0.5;
+        let left = note(time, 261.63) + note(time, 329.63);
+        let right = note(time, 392.) + note(time, 493.88);
+        [left * turn + right * 0.2, right * (1. - turn) + left * 0.2]
+    })
 }
 
 /// A soft tone that goes up and down, with a short beep each second to measure with.

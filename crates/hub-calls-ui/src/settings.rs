@@ -176,6 +176,23 @@ impl CallSettings {
         div().flex().flex_col().child(line).child(smooth(("more", part as usize)).children(self.more(part, cx)))
     }
 
+    /// Something to turn on and off.
+    fn turn(
+        &self,
+        (id, icon): (&'static str, Icon),
+        (name, words): (&'static str, &'static str),
+        on: bool,
+        change: fn(&mut Devices, bool),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let this = cx.entity();
+        let turn = move |on: bool, _: &mut Window, cx: &mut App| {
+            this.update(cx, |this, cx| this.change(|devices| change(devices, on), cx));
+        };
+        let pick = switch(id, if on { "On" } else { "Off" }, on, cx, turn);
+        row(icon.size(px(24.)), name, words, vec![pick.into_any_element()], false, cx)
+    }
+
     /// What a test shows and what came out of it, under the line that it belongs to.
     fn more(&self, part: Part, cx: &App) -> Option<AnyElement> {
         let style = cx.style();
@@ -257,24 +274,26 @@ fn bars(levels: &[f32], most: usize, all: bool) -> Vec<f32> {
 impl Render for CallSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let devices = self.devices(cx);
-        let this = cx.entity();
-        let turn = move |on: bool, _: &mut Window, cx: &mut App| {
-            this.update(cx, |this, cx| this.change(|devices| devices.all_sound = !on, cx));
-        };
-        let on = !devices.all_sound;
-        let clean = row(
-            Icon::Named("waveform").size(px(24.)),
-            "Noise cancellation",
-            "Filters out everything except voices. Turn it off to play an instrument.",
-            vec![switch("noise", if on { "On" } else { "Off" }, on, cx, turn).into_any_element()],
-            false,
+        let clean = self.turn(
+            ("noise", Icon::Named("waveform")),
+            ("Noise cancellation", "Filters out everything except voices. Turn it off to play an instrument."),
+            !devices.all_sound,
+            |devices, on| devices.all_sound = !on,
+            cx,
+        );
+        let screen = self.turn(
+            ("screen-sound", Icon::Named("screen-share")),
+            ("Share computer sound", "When you share your screen, others also hear what your computer plays."),
+            !devices.mute_screen,
+            |devices, on| devices.mute_screen = !on,
             cx,
         );
         let sound = Card::new()
             .flush()
             .child(self.part(Part::Microphone, &devices, true, cx))
             .child(clean)
-            .child(self.part(Part::Speakers, &devices, false, cx));
+            .child(self.part(Part::Speakers, &devices, false, cx))
+            .child(screen);
         let camera = Card::new().flush().child(self.part(Part::Camera, &devices, true, cx));
         let style = cx.style();
         let body = div()

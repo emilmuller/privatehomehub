@@ -1,10 +1,16 @@
 //! Microphones and loudspeakers.
 //!
 //! [`Speakers`] mix any number of [`Player`]s. [`Microphone`] gives sound without echo and noise, see `hub-sound`. It is
-//! off until somebody opens one, and that may only happen after a person asked for it.
+//! off until somebody opens one, and that may only happen after a person asked for it. [`Playback`] is what the computer
+//! plays, for whoever shares a screen.
 
 mod microphone;
 mod pieces;
+#[cfg(windows)]
+mod playback;
+#[cfg(not(windows))]
+#[path = "no_playback.rs"]
+mod playback;
 mod speakers;
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -16,6 +22,7 @@ use cpal::{
 
 pub use microphone::Microphone;
 pub use pieces::Pieces;
+pub use playback::{Playback, Plays};
 pub use speakers::{Player, Speakers};
 
 #[derive(Debug, thiserror::Error)]

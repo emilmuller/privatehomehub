@@ -110,6 +110,7 @@ pub fn trouble_in_words(trouble: Trouble) -> SharedString {
         Trouble::NoCamera => "Can't use the camera. Another app may be using it".into(),
         Trouble::CameraNotAllowed => format!("{system} is blocking the camera").into(),
         Trouble::NoScreen => "This screen can't be shared".into(),
+        Trouble::NoScreenSound => "Couldn't share your computer's sound".into(),
     }
 }
 

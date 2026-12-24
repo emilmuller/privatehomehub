@@ -9,7 +9,7 @@ use gpui_kit::{
     canvas, div, fill, hsla, linear_color_stop, linear_gradient, point, px, size,
 };
 use hub_app::{app_id, go_to, plain_frame};
-use hub_calls::{CallView, Caller, Ending, Person, Place, Stage, Trouble, screens};
+use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble, screens};
 use hub_ui::{
     ActiveStyle, Avatar, CAN_STAY_ON_TOP, Icon, Link, Picked, Sign, Style, StyledText, TitleBar, app_window_options,
     by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, set_corner, smooth,
@@ -340,10 +340,18 @@ impl CallWindow {
                         choices.push((part, id));
                     }
                 }
+                let sound = Picked::from("Share computer sound").icon(Icon::Named("screen-share"));
+                options.push(sound.chosen(!used.mute_screen).heading("Screen sharing"));
                 options.push(Picked::from("Call settings").icon(Icon::Settings).divided());
                 let pick = move |index: usize, _: &mut Window, cx: &mut App| {
-                    let Some((part, id)) = choices.get(index).cloned() else { return go_to(CALL_SETTINGS.id, cx) };
-                    let _ = calls.update(cx, |calls, cx| calls.use_devices(|devices| part.choose(id, devices), cx));
+                    if index > choices.len() {
+                        return go_to(CALL_SETTINGS.id, cx);
+                    }
+                    let change = |devices: &mut Devices| match choices.get(index).cloned() {
+                        Some((part, id)) => part.choose(id, devices),
+                        None => devices.mute_screen = !devices.mute_screen,
+                    };
+                    let _ = calls.update(cx, |calls, cx| calls.use_devices(change, cx));
                 };
                 open_menu(at, options, pick, window, cx);
             });
