@@ -11,13 +11,13 @@ use std::{
 use futures::TryStreamExt;
 use hub_protocol::File;
 use hub_reader::{Page, ReadError, Reading};
+use hub_search::{Folded, grams};
 use hub_vision::Words;
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::{
     Files, FilesError, Result, Viewer,
-    fold::{Folded, grams},
     items::{Item, blob_id, items},
 };
 

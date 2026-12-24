@@ -12,7 +12,6 @@ mod elsewhere;
 mod error;
 mod faces;
 mod facts;
-mod fold;
 mod history;
 mod home_photos;
 mod homes;
