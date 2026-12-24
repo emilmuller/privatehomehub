@@ -11,7 +11,7 @@ use std::{
 /// Renames a file or folder.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     patiently(|| fs::rename(from, to))
-        .map_err(|error| io::Error::new(error.kind(), format!("{} could not be moved: {error}", from.display())))
+        .map_err(|error| io::Error::new(error.kind(), format!("couldn't move {}: {error}", from.display())))
 }
 
 pub fn remove(path: &Path) -> io::Result<()> {

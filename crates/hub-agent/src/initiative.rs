@@ -29,7 +29,7 @@ use uuid::Uuid;
 use crate::{
     Agents, Inner,
     account::{Account, WorksFor},
-    books::{Books, NewLetter, Origin, from_word, word},
+    books::{Body, Books, Entry, NewLetter, Origin, from_word, word},
     chat, clock, knowledge, timer,
     tools::{self, SUGGEST, SuggestInput},
 };
@@ -90,7 +90,7 @@ pub const NOBODY_ASKED: &str = "\
 # Nobody has asked for this
 You noticed what stands in the first message at a glance, so take it as a hint and not as a plan. Look into it now. First \
 check that it is true and that nobody has taken care of it: in the data, the calendar, the chats and your memory. Then \
-find out what is needed and prepare as much as you can. You can read everything, but change nothing and write to nobody.
+find out what is needed and prepare as much as you can. You can read everything, but change nothing and write to nobody. A few pages on the web are enough.
 
 Decide what you would do in {person}'s place, knowing all of that: the soonest and simplest way, unless something you \
 found speaks for waiting. Look at your advice once more before you give it. A price that goes up, a day on which something \
@@ -100,9 +100,18 @@ If it is worth {person}'s time, finish with suggest: one thing they can have wit
 not, because it is settled, uncertain or trivial, finish with one short sentence about why. Nobody hears of it then, and \
 that is fine.";
 
-const THEY_WANT_IT: &str = "\
+const THEY_WANT_IT: &str = "They want it.";
+
+const GO_ON: &str = "\
 They want it. You can do everything now that you can do in other conversations. Do exactly what you suggested, \
 completely, then tell them with notify what there is now.";
+
+/// So many times it may look something up on the web for one idea. A page costs as much as a long answer.
+const MOST_LOOKUPS: usize = 6;
+
+pub const ENOUGH: &str = "\
+Nobody has asked for this, so that was enough looking up. Finish with what you know. What is still uncertain, say so or \
+leave it out.";
 
 const THEY_WROTE: &str = "\
 They did not press the button but wrote something. You can do everything now that you can do in other conversations.";
@@ -416,6 +425,36 @@ pub async fn answered(account: &Account, talk: Uuid, answer: Option<&Answer>) ->
     let letter = NewLetter { notice: false, ..NewLetter::notice(Origin::Person, said.to_owned(), true) };
     Books::post(&mut *account.books.pool.acquire().await?, talk, &letter).await?;
     Ok(if wants_it { THEY_WANT_IT } else { THEY_WROTE })
+}
+
+/// Whether this is what came back when somebody pressed the button.
+pub fn is_wanted(output: &str) -> bool {
+    output == THEY_WANT_IT
+}
+
+/// What the AI has to know when somebody wants what it suggested.
+pub fn plan(path: &[Entry], input: &Value) -> String {
+    let lead = path.iter().find_map(|entry| match &entry.body {
+        Body::Notice { text, .. } => Some(text.as_str()),
+        _ => None,
+    });
+    let part = |name: &str| input[name].as_str().unwrap_or_default();
+    format!(
+        "You looked into something by yourself: {}\n\nThen you suggested this to them:\n{}\n{}\n[{}]\n\nYour plan for \
+         when they say yes:\n{}\n\n{GO_ON}",
+        lead.unwrap_or_default(),
+        part("title"),
+        part("text"),
+        part("button"),
+        part("plan")
+    )
+}
+
+/// Whether it has looked up enough on the web for something that nobody has asked for.
+pub fn has_seen_enough(path: &[Entry], tool: &str) -> bool {
+    let is_web = |name: &str| name.contains("web") || name.starts_with("browser_");
+    let lookups = path.iter().filter(|entry| matches!(&entry.body, Body::Result { name, .. } if is_web(name)));
+    is_web(tool) && lookups.count() >= MOST_LOOKUPS
 }
 
 /// The AI has stopped working on it. Without a suggestion, there was nothing worth telling.

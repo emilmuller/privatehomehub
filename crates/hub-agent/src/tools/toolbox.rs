@@ -24,8 +24,9 @@ struct Group {
 const GROUPS: &[Group] = &[
     Group {
         name: "app",
-        about: "what people do in the app themselves, for them: posts, comments and reactions, albums, people and \
-            accounts, calendars and who sees them, documents, calls, settings",
+        about: "what people do in the app themselves, for them: posts, comments and reactions, albums, calendars and who \
+            sees them, documents, calls, settings, people and accounts. Never add a child or anyone else with SQL, \
+            because then nobody can manage them in the app",
         tools: &[<hub::UseHub as Job>::NAME],
     },
     Group {

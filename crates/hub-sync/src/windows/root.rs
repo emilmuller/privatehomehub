@@ -25,7 +25,13 @@ use windows::Win32::{
     Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES},
 };
 
-use super::{WindowsDisk, answers::Answers, lock, plain};
+use super::{
+    WindowsDisk,
+    answers::Answers,
+    lock, plain,
+    previews::Previews,
+    tell::{Told, tell},
+};
 use crate::{
     disk::clear,
     drive::{Going, Left, News, Now, Place, Show, Shown},
@@ -46,6 +52,7 @@ pub struct Explorer {
 pub struct Mounted {
     connection: Connection<Answers>,
     disk: Arc<WindowsDisk>,
+    _previews: Option<Previews>,
 }
 
 fn id(person: Uuid) -> io::Result<SyncRootId> {
@@ -152,7 +159,14 @@ impl Show for Explorer {
             fetching: Arc::default(),
         };
         let connection = Listening::new().connect(path, answers).map_err(plain)?;
-        Ok(Mounted { connection, disk })
+        if !is_there {
+            tell(Told::NewFolder, path);
+        }
+        let previews =
+            Previews::new(&id.to_os_string().to_string_lossy(), *person, session.clone(), self.runtime.clone());
+        // Without them it shows the same sign for all photos, and everything else works.
+        let previews = previews.inspect_err(|error| tracing::warn!(%error, "Explorer cannot ask for previews"));
+        Ok(Mounted { connection, disk, _previews: previews.ok() })
     }
 
     fn take_away(&self, place: &Place, mounted: Option<Mounted>) -> io::Result<Left> {
@@ -171,7 +185,9 @@ impl Show for Explorer {
             drop(mounted);
             forget_ghost(&id);
         }
-        Ok(if gone(&place.path) { Left::Nothing } else { Left::Files })
+        let left = if gone(&place.path) { Left::Nothing } else { Left::Files };
+        tell(if left == Left::Nothing { Told::NoFolder } else { Told::ChangedInside }, &place.path);
+        Ok(left)
     }
 }
 

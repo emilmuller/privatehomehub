@@ -184,8 +184,15 @@ impl PretendDisk {
     }
 
     pub fn read(&self, path: &Rel) -> io::Result<Vec<u8>> {
+        Ok(self.read_version(path)?.0)
+    }
+
+    /// Both of the same file, as with a real one that is open, even if another one takes its place at this moment.
+    fn read_version(&self, path: &Rel) -> io::Result<(Vec<u8>, Version)> {
         let mut things = lock(&self.things);
+        let key = things.find(path)?;
         let thing = things.thing(path)?;
+        let version = Version { key, change: thing.version };
         if !thing.whole {
             let content = match thing.tag {
                 Some(Tag { node: Node::Item(id), content: Some(content) }) => (self.source)(id, content),
@@ -194,7 +201,7 @@ impl PretendDisk {
             thing.content = Some(content.ok_or_else(|| io::Error::other("the hub does not have it"))?);
             thing.whole = true;
         }
-        thing.content.clone().ok_or_else(|| io::ErrorKind::IsADirectory.into())
+        Ok((thing.content.clone().ok_or(io::ErrorKind::IsADirectory)?, version))
     }
 
     /// Moves something, and replaces what is there if it is a file.
@@ -370,9 +377,9 @@ impl Disk for PretendDisk {
     }
 
     fn open(&self, at: &Rel) -> io::Result<(std::fs::File, Version)> {
-        let version = self.version(at)?;
+        let (content, version) = self.read_version(at)?;
         let mut file = tempfile::tempfile()?;
-        file.write_all(&self.read(at)?)?;
+        file.write_all(&content)?;
         file.rewind()?;
         Ok((file, version))
     }

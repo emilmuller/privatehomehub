@@ -4,7 +4,7 @@ use gpui_kit::{
     App, AssetSource, Global, Hsla, IntoElement, Pixels, Refineable, RenderImage, RenderOnce, SharedString,
     StyleRefinement, Styled, Window, div, img, prelude::*, px, svg,
 };
-use hub_icons::Layer;
+use hub_icons::{Layer, Lead};
 
 use crate::{ActiveStyle, Style};
 
@@ -355,7 +355,8 @@ impl RenderOnce for SizedIcon {
             return place;
         }
         if is_painted {
-            let image = painted(name, pixels, || hub_icons::svg(name, pixels, Layer::Colors), cx);
+            let lead = cx.style().lead;
+            let image = painted(name, pixels, lead, || hub_icons::svg(name, pixels, Layer::Colors(lead)), cx);
             return place.children(image.map(|image| img(image).size(exact)));
         }
         let ink = given.unwrap_or_else(|| window.text_style().color);
@@ -370,7 +371,7 @@ impl RenderOnce for SizedIcon {
 
 /// What was painted already. It stays, because an app only shows so many icons in so many sizes.
 #[derive(Default)]
-struct Painted(HashMap<(&'static str, u32), Arc<RenderImage>>);
+struct Painted(HashMap<(&'static str, u32, Lead), Arc<RenderImage>>);
 
 impl Global for Painted {}
 
@@ -378,10 +379,11 @@ impl Global for Painted {}
 pub(crate) fn painted(
     name: &'static str,
     pixels: u32,
+    lead: Lead,
     draw: impl FnOnce() -> Option<String>,
     cx: &mut App,
 ) -> Option<Arc<RenderImage>> {
-    if let Some(image) = cx.default_global::<Painted>().0.get(&(name, pixels)) {
+    if let Some(image) = cx.default_global::<Painted>().0.get(&(name, pixels, lead)) {
         return Some(image.clone());
     }
     let svg = draw()?;
@@ -392,7 +394,7 @@ pub(crate) fn painted(
             return None;
         }
     };
-    cx.default_global::<Painted>().0.insert((name, pixels), image.clone());
+    cx.default_global::<Painted>().0.insert((name, pixels, lead), image.clone());
     Some(image)
 }
 
@@ -401,7 +403,7 @@ fn path(name: &str, pixels: u32, layer: Layer) -> SharedString {
     let layer = match layer {
         Layer::Ink => "ink",
         Layer::Accent => "accent",
-        Layer::Shape | Layer::Colors => "shape",
+        Layer::Shape | Layer::Colors(_) => "shape",
     };
     format!("icons/{layer}/{pixels}/{name}.svg").into()
 }
@@ -448,7 +450,9 @@ impl RenderOnce for Logo {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let scale = window.scale_factor();
         let pixels = (f32::from(self.0) * scale).round().max(1.) as u32;
-        let image = painted("homehub", pixels, || hub_icons::svg("homehub", pixels, Layer::Colors), cx)
+        // The same in every theme, because it is also the one on the taskbar and the desktop.
+        let lead = Lead::default();
+        let image = painted("homehub", pixels, lead, || hub_icons::svg("homehub", pixels, Layer::Colors(lead)), cx)
             .map(|image| img(image).size(px(pixels as f32 / scale)));
         div().flex_none().size(self.0).children(image)
     }

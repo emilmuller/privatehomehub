@@ -259,8 +259,8 @@ fn say_last(last: &LastUpdate) -> (Icon, String, String) {
         None => (Icon::History, format!("Updated to version {to}"), format!("{when}, from version {from}.")),
         Some(reason) => (
             Icon::Undo,
-            format!("Update from version {to} to {from} was undone"),
-            format!("{when}. {}.", capital(reason.trim_end_matches('.'))),
+            format!("Couldn't update to version {to}"),
+            format!("{when}, restored version {from}. {}.", capital(reason.trim_end_matches('.'))),
         ),
     }
 }
