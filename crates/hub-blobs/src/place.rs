@@ -42,8 +42,11 @@ impl Place {
     pub async fn open(config: &PlaceConfig, usage: Use) -> Result<Self> {
         let operator = match config {
             PlaceConfig::Folder(folder) => {
-                tokio::fs::create_dir_all(folder.path.join(PARTIAL)).await?;
-                return Ok(Self::Disk(folder.path.clone()));
+                match tokio::fs::create_dir_all(folder.path.join(PARTIAL)).await {
+                    // A disk that is protected can still be read.
+                    Err(error) if !folder.path.is_dir() => return Err(error.into()),
+                    _ => return Ok(Self::Disk(folder.path.clone())),
+                }
             }
             PlaceConfig::S3(s3) => {
                 let mut builder = services::S3::default()

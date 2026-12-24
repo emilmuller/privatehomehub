@@ -18,7 +18,7 @@ pub enum Error {
     BadKey(&'static str),
     #[error("that is not a valid file fingerprint")]
     BadId,
-    #[error("the archive belongs to a different key")]
+    #[error("this belongs to a different key")]
     WrongKey,
     #[error("this storage class takes hours to read, so it can only hold an archive")]
     TooSlow,

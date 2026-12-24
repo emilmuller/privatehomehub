@@ -127,7 +127,7 @@ impl MainPlace {
 }
 
 /// Whether two places are the same, or one is inside of the other.
-fn overlap(one: &PlaceConfig, other: &PlaceConfig) -> bool {
+pub(crate) fn overlap(one: &PlaceConfig, other: &PlaceConfig) -> bool {
     let nested = |a: &str, b: &str| {
         let (a, b) = (format!("{}/", a.trim_matches('/')), format!("{}/", b.trim_matches('/')));
         a == "/" || b == "/" || a.starts_with(&b) || b.starts_with(&a)

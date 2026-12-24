@@ -6717,6 +6717,7 @@ dependencies = [
  "hub-live",
  "hub-postgres",
  "hub-protocol",
+ "hub-release",
  "hub-safe",
  "hub-web",
  "jiff 1.1.1",

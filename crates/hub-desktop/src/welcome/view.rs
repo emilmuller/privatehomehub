@@ -109,6 +109,9 @@ impl Welcome {
             Step::Prepare => "prepare",
             Step::Making(_) => "making",
             Step::SetUp { .. } => "set-up",
+            Step::Backups { .. } => "backups",
+            Step::Services { .. } => "services",
+            Step::Restore { .. } => "restore",
             Step::Account { .. } => "account",
             Step::SignIn { .. } => "sign-in",
             Step::Code { .. } => "code",
@@ -129,6 +132,9 @@ impl Welcome {
             Step::Prepare => self.prepare(cx),
             Step::Making(making) => self.making(making, cx),
             Step::SetUp { .. } => self.set_up(cx),
+            Step::Backups { found, .. } => self.backups(found.as_deref(), cx),
+            Step::Services { .. } => self.services(cx),
+            Step::Restore { source, .. } => self.restore(source, cx),
             Step::Account { hub, details, .. } => {
                 let (title, text) = match details.purpose {
                     LinkPurpose::Claim => {
@@ -312,13 +318,23 @@ impl Welcome {
             .child(self.field(Ask::HubName, "Name of your home").icon(Icon::Home).hint("Shown to everyone you invite."))
             .child(self.field(Ask::Name, "Your name").icon(Icon::Person).content_type(InputContentType::Name))
             .child(self.go_on("Next", cx))
-            .children((!self.has_made_hub).then(|| {
-                Link::new(
-                    "another",
-                    "Connect to an existing hub",
-                    cx.listener(|this, _, window, cx| this.use_another_hub(window, cx)),
-                )
-            }))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(Link::new(
+                        "restore",
+                        "Restore from backup",
+                        cx.listener(|this, _, window, cx| this.choose_backup(window, cx)),
+                    ))
+                    .children((!self.has_made_hub).then(|| {
+                        Link::new(
+                            "another",
+                            "Connect to an existing hub",
+                            cx.listener(|this, _, window, cx| this.use_another_hub(window, cx)),
+                        )
+                    })),
+            )
     }
 
     fn account(&self, purpose: LinkPurpose, title: String, text: String, cx: &mut Context<Self>) -> Div {
@@ -385,6 +401,7 @@ impl Welcome {
         };
         column()
             .child(top)
+            .children(self.restored_notice())
             .child(self.notice(cx))
             .when(who.is_none(), |this| {
                 this.child(

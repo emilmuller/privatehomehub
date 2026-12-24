@@ -1,0 +1,101 @@
+//! Restores a home from the first page of the app, on a hub that nobody has set up yet.
+
+mod common;
+
+use std::{io::Cursor, path::Path, time::Duration};
+
+use common::{TestHub, back_up, config, family, friends::upload, refusal};
+use hub_client::{
+    Hub as FoundHub, Session,
+    protocol::{Folder, HubLink, PlaceConfig, PreviewSize, ProblemCode, Secret, Space},
+};
+use hub_postgres::Engine;
+use hub_server::{End, run, stop};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+fn photo() -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(1600, 1200, |x, y| image::Rgb([(x / 7) as u8, (y / 5) as u8, 90]));
+    let mut jpeg = Cursor::new(Vec::new());
+    picture.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+    jpeg.into_inner()
+}
+
+async fn has_preview(session: &Session, id: Uuid) {
+    let there = async {
+        while !session.file(id).await.unwrap().has_preview {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), there).await.expect("there is no preview");
+}
+
+fn place(path: &Path) -> PlaceConfig {
+    PlaceConfig::Folder(Folder { path: path.into() })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_hub_becomes_the_one_that_was_lost() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let beach = upload(&anna, Space::Private, "beach.jpg", &photo()).await;
+    has_preview(&anna, beach.id).await;
+    let before = anna.preview(beach.id, PreviewSize::Small).await.unwrap();
+    let disk = tempfile::tempdir().unwrap();
+    let key = back_up(&emil, disk.path()).await;
+    let (hub_key, saved) = (hub.running.key, anna.save());
+    let address = hub.running.address;
+    hub.running.stop().await.unwrap();
+    drop(hub.folder);
+
+    let computer = tempfile::tempdir().unwrap();
+    let data = computer.path().join("hub");
+    let config = config(&data, &address.to_string());
+    let (started, mut starts) = mpsc::unbounded_channel();
+    let running = tokio::spawn({
+        let config = config.clone();
+        async move { run(&config, |hub| drop(started.send((hub.key, hub.setup_link.clone())))).await }
+    });
+    let (new_key, link) = starts.recv().await.unwrap();
+    assert_ne!(new_key, hub_key);
+    let link: HubLink = link.expect("nobody has set it up");
+    let new = FoundHub::from_link(&link).await.unwrap();
+    // Whatever is connected to this computer, it is not an error to look.
+    new.found_backups(&link).await.unwrap();
+
+    let restore = |at: &Path, key: &str| new.restore(&link, place(at), Secret::new(key));
+    assert_eq!(refusal(restore(disk.path(), "0000-1111").await.map(drop).unwrap_err()), ProblemCode::WrongKey);
+    let other = hub_blobs::Key::generate().unwrap().reveal().to_string();
+    assert_eq!(refusal(restore(disk.path(), &other).await.map(drop).unwrap_err()), ProblemCode::WrongKey);
+    let nothing = tempfile::tempdir().unwrap();
+    assert_eq!(refusal(restore(nothing.path(), &key).await.map(drop).unwrap_err()), ProblemCode::BadRequest);
+    let stranger = HubLink { secret: "guessed".into(), ..link.clone() };
+    let guess = new.restore(&stranger, place(disk.path()), Secret::new(&*key)).await;
+    assert_eq!(refusal(guess.map(drop).unwrap_err()), ProblemCode::LinkNotValid);
+
+    // After all of that, the right key in the right place still does it.
+    let (restored, about) = restore(disk.path(), &key).await.unwrap();
+    assert_eq!(about.damaged, 0);
+    assert_eq!(starts.recv().await.unwrap(), (hub_key, None));
+    let emil = restored.sign_in("emil", "correct horse").await.unwrap();
+    let anna = Session::restore(saved).await.unwrap();
+    // Nobody waits until all the previews are made again. The photo itself may take a moment to come back.
+    let there = async {
+        loop {
+            match anna.preview(beach.id, PreviewSize::Small).await {
+                Ok(preview) => return preview,
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+    };
+    assert_eq!(tokio::time::timeout(Duration::from_secs(20), there).await.unwrap(), before);
+    assert_eq!(anna.content(beach.id, 0..u64::MAX).await.unwrap(), photo());
+
+    // It belongs to somebody again, so nobody else can replace it.
+    let again = restored.restore(&link, place(disk.path()), Secret::new(key)).await;
+    assert_eq!(refusal(again.map(drop).unwrap_err()), ProblemCode::LinkNotValid);
+    drop(emil);
+    assert!(stop(&data).await.unwrap());
+    assert_eq!(running.await.unwrap().unwrap(), End::Stopped);
+    Engine::halt(&data.join("postgres"), config.postgres_programs.as_deref()).await.unwrap();
+}

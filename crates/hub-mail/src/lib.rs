@@ -44,7 +44,7 @@ use hub_live::{Live, To};
 use hub_papers::{Papers, PapersError};
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
-    Destination, NewUpload, UploadState,
+    Destination, Era, NewUpload, UploadState,
     accounts::{BeginSignIn, FinishSignIn, Service, SignIn, SignInPage},
     mail::{
         ChangeThreads, Counts, FindNews, FindThreads, FoundService, MAIL, MailFile, MailNews, Mailbox, MailboxDetails,
@@ -131,6 +131,7 @@ pub struct Reader {
 
 /// What the hub needs to have mail.
 pub struct Setup {
+    pub era: Era,
     pub databases: AccountDatabases,
     pub accounts: Accounts,
     pub internet: Internet,

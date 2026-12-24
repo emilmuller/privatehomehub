@@ -131,6 +131,14 @@ impl BackupsPage {
             };
             return (Icon::Warning, false, title, format!("{}. {text}", words::capital(problem)));
         }
+        if let Some(returning) = &overview.returning {
+            let text = format!(
+                "{} of {} are back. You can keep using the hub.",
+                words::count(returning.done),
+                files(returning.total)
+            );
+            return (Icon::Download, true, "Restoring your files", text);
+        }
         if overview.lost > 0 {
             let text = "The originals are damaged or missing. If a backup has them, you can restore them.";
             return (Icon::Warning, false, "Some files are damaged", format!("{}. {text}", files(overview.lost)));
@@ -344,6 +352,10 @@ impl BackupsPage {
             .into_any_element();
         }
         let text = match (&state.problem, state.succeeded_at) {
+            _ if let Some(from) = state.waits_until => format!(
+                "The next backup is on {}, once it's certain that the old hub is turned off",
+                words::until(from)
+            ),
             (Some(problem), Some(then)) => format!("{problem}. Last backup {}", words::ago(then)),
             (Some(problem), None) => problem.clone(),
             (None, Some(then)) if state.waiting > 0 => {

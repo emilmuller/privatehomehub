@@ -3,9 +3,12 @@
 
 use hub_ai::{Reply, ToolCall, ToolDefinition};
 use hub_postgres::AccountDatabase;
-use hub_protocol::ai::{
-    Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
-    computer::{FileChange, Picture},
+use hub_protocol::{
+    Era,
+    ai::{
+        Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
+        computer::{FileChange, Picture},
+    },
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -555,6 +558,37 @@ impl Books {
             .bind(word(origin))
             .fetch_one(&self.pool)
             .await
+    }
+
+    /// What was unfinished in the backup from which this hub was restored went on until the old hub was lost, and nobody
+    /// knows how far it got. The AI hears of it once, before it goes on.
+    pub async fn note_restore(&self, era: &Era) -> Result<()> {
+        let Some(last) = era.before.last() else { return Ok(()) };
+        let mut tx = self.pool.begin().await?;
+        let open: Vec<(Uuid, String)> = sqlx::query_as(
+            "select r.conversation_id, r.origin from runs r
+             where r.state in ('working', 'waiting') and r.started_at < $1
+               and not exists (select from inbox i where i.conversation_id = r.conversation_id and i.created_at >= $1)
+               and not exists (select from entries e where e.conversation_id = r.conversation_id and e.created_at >= $1)",
+        )
+        .bind(era.since.to_sqlx())
+        .fetch_all(&mut *tx)
+        .await?;
+        for (talk, origin) in open {
+            sqlx::query("update calls set state = 'started' where conversation_id = $1 and state = 'new'")
+                .bind(talk)
+                .execute(&mut *tx)
+                .await?;
+            let origin = if origin == word(Origin::Schedule) { Origin::Schedule } else { Origin::Person };
+            let text = format!(
+                "The hub was restored from a backup made at {}. What you did here after that isn't in this \
+                 conversation any more, but it did happen. Check how things are before you do something that shouldn't \
+                 happen twice, such as sending a message.",
+                last.until
+            );
+            Self::post(&mut tx, talk, &NewLetter::notice(origin, text, false)).await?;
+        }
+        tx.commit().await
     }
 
     pub async fn set_run_state(&self, run: Uuid, state: RunState) -> Result<()> {

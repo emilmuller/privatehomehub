@@ -37,6 +37,7 @@ pub use files::FILES;
 pub use mosaic::Room;
 pub use photos::{PHOTOS, show_only};
 pub use portrait::choose_picture;
+pub use services::{Question, SERVICES, Service};
 pub use shelf::{Shelf, show_photos};
 pub use shot::{Here, Shot, bring_home};
 pub use today::PhotoOfTheDay;

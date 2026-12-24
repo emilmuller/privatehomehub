@@ -602,7 +602,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
                 let folder = self.remote.add_folder(new).await?;
                 let node = Node::Item(folder.id);
                 self.disk.put_tag(&at, &Tag { node, content: None }, None)?;
-                let placed = Placed { spot, key, revision: 0, content: None };
+                let placed = Placed { spot, key, revision: 0, content: None, is_newer: false };
                 self.books.note(vec![(node, placed)], &[]).map_err(io::Error::other)?;
             }
             Step::Renew { id, at } => {
@@ -847,7 +847,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
                 let spot = self.books.placed.get(&node).map(|placed| placed.spot.clone()).or(spot);
                 if let Some(spot) = spot {
                     let revision = self.books.items.get(&id).map_or(0, |item| item.revision);
-                    let placed = Placed { spot, key: version.key, revision, content: Some(content) };
+                    let placed = Placed { spot, key: version.key, revision, content: Some(content), is_newer: false };
                     self.books.note(vec![(node, placed)], &[]).map_err(io::Error::other)?;
                 }
             }

@@ -46,7 +46,7 @@ fn known(me: Uuid, now: &str) -> Known {
         carers: carers.to_vec(),
     };
     Known {
-        asked: Asked { user: me, person: me, now, zone, clock_24: true },
+        asked: Asked { user: me, person: me, is_owner: false, now, zone, clock_24: true },
         people: vec![
             somebody(BOB, "Bob Berg", date(1986, 3, 14), true, &[]),
             somebody(ALICE, "Alice Berg", date(1988, 8, 2), true, &[]),

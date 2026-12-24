@@ -1,3 +1,4 @@
+use hub_protocol::Role;
 use hub_web::{ApiError, SignedIn};
 use jiff::{Timestamp, ToSpan, civil::Date, fmt::strtime, tz::TimeZone};
 use serde::Deserialize;
@@ -10,6 +11,8 @@ pub struct Asked {
     /// The account.
     pub user: Uuid,
     pub person: Uuid,
+    /// Whether they look after the hub.
+    pub is_owner: bool,
     pub now: Timestamp,
     pub zone: TimeZone,
     /// Whether their clocks count to 24.
@@ -32,7 +35,14 @@ fn yes() -> bool {
 impl Here {
     pub fn asked(&self, me: &SignedIn) -> Result<Asked, ApiError> {
         let zone = hub_dates::time_zone(&self.time_zone).map_err(|error| ApiError::bad_request(error.to_string()))?;
-        Ok(Asked { user: me.user_id, person: me.person_id, now: Timestamp::now(), zone, clock_24: self.clock_24 })
+        Ok(Asked {
+            user: me.user_id,
+            person: me.person_id,
+            is_owner: me.role == Role::Owner,
+            now: Timestamp::now(),
+            zone,
+            clock_24: self.clock_24,
+        })
     }
 }
 
@@ -89,7 +99,7 @@ mod tests {
     fn days_and_times_are_said_the_way_people_do() {
         let zone = TimeZone::get("Europe/Copenhagen").unwrap();
         let now = "2026-12-24T09:00:00Z".parse().unwrap();
-        let asked = Asked { user: Uuid::nil(), person: Uuid::nil(), now, zone, clock_24: true };
+        let asked = Asked { user: Uuid::nil(), person: Uuid::nil(), is_owner: false, now, zone, clock_24: true };
         assert_eq!(asked.at("2026-12-24T15:30:00Z".parse().unwrap()), "Today at 16:30");
         assert_eq!(asked.at("2026-12-28T08:00:00Z".parse().unwrap()), "Monday at 09:00");
         assert_eq!(asked.on("2027-01-04".parse().unwrap()), "on 4 January");

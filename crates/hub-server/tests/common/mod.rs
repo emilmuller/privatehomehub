@@ -105,7 +105,7 @@ impl TestHub {
         let folder = tempfile::tempdir().unwrap();
         config.data = Some(folder.path().into());
         let place = PlaceConfig::Folder(hub_client::protocol::Folder { path: backup.into() });
-        hub_server::bring_back(&config, place, key).await.unwrap();
+        hub_server::restore_here(&config, place, key).await.unwrap();
         let folder = Folder { folder, postgres_programs: config.postgres_programs.clone() };
         let running = Hub::start(&config).await.unwrap();
         Self { config, running, folder }
@@ -198,10 +198,16 @@ pub async fn family(hub: &TestHub) -> (Session, Session) {
 
 /// The connection the AI will use, put together from the hub's files.
 pub fn ai_role(data: &Path) -> PgConnectOptions {
+    role(data, "home", "hub_ai")
+}
+
+/// The same for another part of the hub and its own database.
+pub fn role(data: &Path, database: &str, role: &str) -> PgConnectOptions {
     let config = std::fs::read_to_string(data.join("postgres/data-19/hub.conf")).unwrap();
     let port = config.lines().find_map(|line| line.strip_prefix("port = ")).unwrap().parse().unwrap();
-    let password = std::fs::read_to_string(data.join("secrets/database-home")).unwrap();
-    PgConnectOptions::new_without_pgpass().host("127.0.0.1").port(port).username("hub_ai").password(&password)
+    let password = std::fs::read_to_string(data.join(format!("secrets/database-{database}"))).unwrap();
+    let options = PgConnectOptions::new_without_pgpass().host("127.0.0.1").port(port);
+    options.username(role).password(&password).database(database)
 }
 
 /// The hub makes its first restore point right after starting, and nobody can connect for that moment.

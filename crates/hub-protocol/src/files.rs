@@ -152,6 +152,10 @@ pub struct Tree {
     pub items: Vec<TreeItem>,
     /// What is in the trash, erased, or not for this person any more.
     pub gone: Vec<Uuid>,
+    /// Set if the hub was restored from a backup since the last time: it has lost everything that happened from this
+    /// revision on. What a computer knows from then is newer than what is on the hub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_from: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

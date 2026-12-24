@@ -628,8 +628,18 @@ impl Files {
         {
             return Ok(futures::stream::iter([Ok(jpeg.into())]).boxed());
         }
+        match self.stored_preview(&item, size).await {
+            Err(FilesError::Storage(hub_blobs::Error::NotFound(_))) => {
+                self.remake_previews(&item).await?;
+                self.stored_preview(&item, size).await
+            }
+            read => read,
+        }
+    }
+
+    async fn stored_preview(&self, item: &Item, size: PreviewSize) -> Result<ByteStream> {
         let blob: Vec<u8> = sqlx::query_scalar("select blob from previews where source = $1 and size = $2")
-            .bind(item.blob)
+            .bind(&item.blob)
             .bind(preview_name(size))
             .fetch_optional(&self.0.pool)
             .await?

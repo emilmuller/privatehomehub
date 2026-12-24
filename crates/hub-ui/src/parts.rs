@@ -297,7 +297,7 @@ impl RenderOnce for Door {
             .flex_1()
             .min_w_0()
             .child(div().text_strong(&style).text_size(px(15.)).truncate().child(self.name.clone()))
-            .child(div().text_caption(&style).child(self.note));
+            .children((!self.note.is_empty()).then(|| div().text_caption(&style).child(self.note)));
         div()
             .id(self.id.clone())
             .aria_label(self.name)

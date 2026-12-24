@@ -160,17 +160,63 @@ async fn a_hub_from_a_backup_gets_back_what_it_lost() {
     computer.sync().await;
     assert_eq!(computer.on_hub(), 3);
 
-    {
-        let mut shelves = computer.hub.shelves();
-        shelves.items.retain(|id, _| *id == old);
-        shelves.era += 1;
-    }
+    let mut backup = computer.hub.shelves().clone();
+    backup.items.retain(|id, _| *id == old);
+    computer.hub.restore(backup);
     computer.sync().await;
     // What was never opened is not on this computer, so there is nothing to give back.
     let paths: Vec<_> = computer.disk.everything().into_iter().map(|(path, ..)| path).collect();
     let all = ["For everyone", "For everyone/New", "For everyone/New/new.txt", "For everyone/old.txt"];
     assert_eq!(paths[..4], all);
     assert_eq!((computer.files(), computer.on_hub(), computer.is_settled()), (2, 2, true));
+}
+
+/// The backup is a few hours old, and this computer knows what happened since.
+#[tokio::test]
+async fn an_older_version_from_a_backup_takes_the_place_of_nothing() {
+    let mut computer = Computer::new();
+    computer.sync().await;
+    computer.disk.make_dir("Only me/Letters").unwrap();
+    for name in ["edited", "moved", "deleted there", "deleted here", "the same"] {
+        computer.disk.write(&format!("Only me/{name}.txt"), format!("{name}: old").as_bytes()).unwrap();
+    }
+    computer.sync().await;
+    let id = |computer: &Computer, name: &str| {
+        let shelves = computer.hub.shelves();
+        shelves.items.values().find(|kept| kept.item.name == name).map(|kept| kept.item.id)
+    };
+    // This computer is off while somebody deletes something.
+    let deleted = id(&computer, "deleted there.txt").unwrap();
+    computer.hub.set_trashed(deleted, true).unwrap();
+    let backup = computer.hub.shelves().clone();
+
+    computer.disk.write("Only me/edited.txt", b"edited: new").unwrap();
+    computer.disk.make_dir("Only me/Later").unwrap();
+    computer.disk.rename("Only me/moved.txt", "Only me/Later/renamed.txt").unwrap();
+    computer.disk.delete("Only me/deleted here.txt").unwrap();
+    let kept = computer.hub.shelves().items.len();
+    computer.sync().await;
+    assert_eq!(computer.hub.shelves().items.len(), kept + 1);
+
+    computer.hub.restore(backup);
+    computer.sync().await;
+    assert!(computer.is_settled());
+    let content = |path: &str| computer.disk.read(path).ok();
+    assert_eq!(content("Only me/edited.txt").as_deref(), Some(b"edited: new".as_slice()));
+    assert_eq!(content("Only me/Later/renamed.txt").as_deref(), Some(b"moved: old".as_slice()));
+    assert_eq!(content("Only me/moved.txt"), None);
+    // The hub knows that somebody deleted this.
+    assert_eq!(content("Only me/deleted there.txt"), None);
+    // But not this, and it is better to have it twice than never again.
+    assert!(content("Only me/deleted here.txt").is_some());
+    let shelves = computer.hub.shelves();
+    let on_hub = |name: &str| {
+        let kept = shelves.items.values().find(|kept| kept.item.name == name && !kept.trashed)?;
+        Some(shelves.contents[&hub_sync::place::Print::of(&kept.item)?].clone())
+    };
+    assert_eq!(on_hub("edited.txt").as_deref(), Some(b"edited: new".as_slice()));
+    assert_eq!(on_hub("renamed.txt").as_deref(), Some(b"moved: old".as_slice()));
+    assert!(on_hub("moved.txt").is_none() && on_hub("deleted there.txt").is_none());
 }
 
 #[tokio::test(start_paused = true)]

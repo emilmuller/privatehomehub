@@ -296,7 +296,7 @@ mod tests {
 
     fn asked(user: Uuid, minute: i64) -> Asked {
         let now = Timestamp::UNIX_EPOCH + minute.minutes();
-        Asked { user, person: user, now, zone: TimeZone::UTC, clock_24: true }
+        Asked { user, person: user, is_owner: false, now, zone: TimeZone::UTC, clock_24: true }
     }
 
     fn notice(id: &str) -> Notice {

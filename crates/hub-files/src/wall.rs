@@ -7,7 +7,7 @@ use hub_protocol::{PhotoSort, Photos, WallPhoto};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use uuid::Uuid;
 
-use crate::{Files, Result, Viewer, order::sorts};
+use crate::{Files, Result, Viewer, order::sorts, tree::Moment};
 
 /// With more changes than this, everything is sent again.
 const MANY: i64 = 20_000;
@@ -98,7 +98,7 @@ impl Files {
     /// than that many, so that an app has something to show at once.
     pub async fn wall(&self, viewer: &Viewer, since: Option<&str>, newest: Option<u32>) -> Result<Photos> {
         self.0.eyes.wake();
-        let (mut tx, moment, mut since) = self.moment(since).await?;
+        let Moment { mut tx, cursor: moment, mut since, .. } = self.moment(since).await?;
         if let Some(from) = since {
             // What happens to a folder can concern everything in it.
             let too_much: bool = sqlx::query_scalar(

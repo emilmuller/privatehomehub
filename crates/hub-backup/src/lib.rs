@@ -1,21 +1,26 @@
 //! Copies of the whole hub in places the owner chooses.
 //!
-//! Every place gets all files, sealed as they are at home, and once a day a snapshot of all databases and the hub's
-//! secrets. So a single place and the recovery key are enough to bring everything back, including who may see what.
+//! Every place gets all files, sealed as they are at home, and several times a day a snapshot of all databases and the
+//! hub's secrets. So a single place and the recovery key are enough to bring everything back, including who may see what.
 //! Places that are quick to read get whole files and also serve to repair damage at home. Frozen ones get bundles.
+//!
+//! A place belongs to one hub at a time. After a restore there can be two that think it is theirs, the old one and the
+//! new one, so every snapshot says in its name which [`Era`] it is from. See `run::turn`.
 //!
 //! The owner sets this up and holds the recovery key, but never sees names of files that are private to others here.
 
 mod disks;
+mod era;
 mod main_place;
-mod recover;
+mod noticing;
+mod restore;
 mod routes;
 mod run;
 mod settings;
 mod snapshot;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -28,14 +33,15 @@ use hub_blobs::{Catalogue, Error, Inventory, Key, Ledger, Store, cost};
 use hub_files::Files;
 use hub_live::{Live, To};
 use hub_postgres::Snapshots;
-use hub_protocol::{Backup, BackupOverview, NewBackup, Offer, PlaceConfig, clean_name};
+use hub_protocol::{Backup, BackupOverview, Era, FoundBackup, NewBackup, Offer, PlaceConfig, Returning, clean_name};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 pub use disks::free;
+pub use era::era;
 use main_place::MainPlace;
 pub use main_place::open_store;
-pub use recover::recover;
+pub use restore::{finish, prepare, prepared};
 pub use routes::router;
 use settings::{Settings, Target};
 
@@ -52,11 +58,13 @@ struct Inner {
     snapshots: Option<Snapshots>,
     /// Seals the snapshots and says what is in the bundles. On paper it is the recovery key.
     key: Key,
+    era: Era,
     data: PathBuf,
     settings: Mutex<Settings>,
     main: MainPlace,
     wake: Notify,
     running: AtomicBool,
+    returning: Mutex<Option<Returning>>,
     live: Live,
 }
 
@@ -70,16 +78,22 @@ impl Backups {
         others: Vec<Box<dyn Ledger>>,
         snapshots: Option<Snapshots>,
         key: Key,
+        era: Era,
         live: Live,
     ) -> anyhow::Result<Self> {
         let settings = Mutex::new(Settings::load(&data)?);
         let main = MainPlace::open(&data)?;
-        let (wake, running) = Default::default();
-        Ok(Self(Arc::new(Inner { files, others, snapshots, key, data, settings, main, wake, running, live })))
+        let (wake, running, returning) = Default::default();
+        let inner = Inner { files, others, snapshots, key, era, data, settings, main, wake, running, returning, live };
+        Ok(Self(Arc::new(inner)))
     }
 
     fn settings(&self) -> MutexGuard<'_, Settings> {
         self.0.settings.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn returning(&self) -> MutexGuard<'_, Option<Returning>> {
+        self.0.returning.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Keeps all copies up to date, and everything where it should be, for as long as the hub runs.
@@ -129,6 +143,7 @@ impl Backups {
             files: inventory.blobs.len() as u64,
             bytes: inventory.bytes,
             lost: settings.lost,
+            returning: *self.returning(),
             backups: settings.targets.iter().map(Target::show).collect(),
         })
     }
@@ -152,12 +167,10 @@ impl Backups {
         }
         let catalogue = Catalogue::open(&target.place, self.0.key.clone()).await?;
         let probe = tempfile::NamedTempFile::new()?;
-        if let Some(name) = catalogue.names().await?.last() {
-            match catalogue.get(name, probe.path()).await {
-                Err(Error::Unsealable) => anyhow::bail!("This place already has the backup of another hub"),
-                other => other?,
-            }
-        }
+        ensure!(
+            !is_of_another_hub(&catalogue, probe.path()).await?,
+            "This place already has the backup of another hub"
+        );
         catalogue.put("test", probe.path()).await?;
         catalogue.delete("test").await?;
         target.claim().await?;
@@ -165,11 +178,18 @@ impl Backups {
         let shown = target.show();
         {
             let mut settings = self.settings();
+            // Whoever adds a place again has a new password for it, or wants it back from another hub.
+            settings.targets.retain(|known| !known.place.is_same_as(&target.place));
             settings.targets.push(target);
             settings.save(&self.0.data)?;
         }
         self.run_now();
         Ok(shown)
+    }
+
+    /// Backups on the disks of this computer, for somebody who wants to restore one here. The newest comes first.
+    pub async fn found(&self) -> anyhow::Result<Vec<FoundBackup>> {
+        disks::backups(&self.0.data).await
     }
 
     /// Stops copying to a place. What is there stays there.
@@ -232,4 +252,17 @@ impl Backups {
     fn scratch(&self) -> PathBuf {
         self.0.data.join("backup")
     }
+}
+
+/// Whether none of the snapshots in a place opens with the key of this hub.
+async fn is_of_another_hub(catalogue: &Catalogue, probe: &Path) -> anyhow::Result<bool> {
+    let mut any = false;
+    for name in snapshot::names(catalogue).await?.iter().rev() {
+        match catalogue.get(&name.to_string(), probe).await {
+            Err(Error::WrongKey) => any = true,
+            Ok(()) | Err(Error::Unsealable) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(any)
 }

@@ -38,14 +38,20 @@ impl Catalogue {
         Ok(names)
     }
 
-    /// Writes the content to a file. Fails with [`Error::Unsealable`] if this is the wrong key.
+    /// Writes the content to a file. Fails with [`Error::WrongKey`] if not even the beginning opens, and with
+    /// [`Error::Unsealable`] if something after that is damaged.
     pub async fn get(&self, name: &str, file: &Path) -> Result<()> {
         let path = path(name)?;
         let sealed = self.place.size(&path).await?.ok_or_else(|| Error::Refused(format!("there is no {name}")))?;
         let len = seal::plain_len(sealed).ok_or(Error::Unsealable)?;
         let mut content = read_sealed(&self.place, &path, &self.key, len, 0..len).await?;
         let mut file = tokio::fs::File::create(file).await?;
-        while let Some(bytes) = content.try_next().await? {
+        let mut opens = false;
+        while let Some(bytes) = content.try_next().await.map_err(|error| match error {
+            Error::Unsealable if !opens => Error::WrongKey,
+            other => other,
+        })? {
+            opens = true;
             file.write_all(&bytes).await?;
         }
         Ok(file.sync_all().await?)

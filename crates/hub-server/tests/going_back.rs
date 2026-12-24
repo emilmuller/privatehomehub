@@ -3,10 +3,13 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::{
-    TestHub, back_up, family,
+    TestHub, back_up, connect, family,
     friends::{Friends, friends, upload},
     people::Person,
+    role,
 };
 use hub_client::{
     Hub as FoundHub, Session,
@@ -20,26 +23,32 @@ async fn another_device(hub: &TestHub, username: &str, password: &str) -> Sessio
     found.sign_in(username, password).await.unwrap()
 }
 
-/// Until the hub has everything that this device knows in the archive of its person.
-async fn is_put_away(person: &Person, count: usize) {
-    for _ in 0..200 {
-        let page: serde_json::Value = person.session.get("/chats/archive?after=0").await.unwrap();
-        if page["items"].as_array().unwrap().len() >= count {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+/// Until the archives on the hub have as much as these people read.
+async fn is_put_away(hub: &TestHub, people: &[(&Person, i64)]) {
+    let mut messages = connect(&role(hub.folder.path(), "messages", "hub_messages")).await;
+    for (person, count) in people {
+        let is_there = async {
+            let archived = "select count(*) from archive where account = $1";
+            let account = person.address.account;
+            while sqlx::query_scalar::<_, i64>(archived).bind(account).fetch_one(&mut messages).await.unwrap() < *count
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), is_there).await.expect("the archive misses messages");
     }
-    panic!("the archive does not get {count} messages");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn chats_go_on_after_a_restore() {
     let hub = TestHub::start().await;
-    let device = tempfile::tempdir().unwrap();
+    // The app only keeps the chats of the device that was signed in last.
+    let [device_of_emil, device_of_anna, a_tablet, a_new_one] = [(); 4].map(|()| tempfile::tempdir().unwrap());
     let (emil, anna) = family(&hub).await;
     let tablet = another_device(&hub, "anna", "battery staple").await;
-    let (emil, anna) = (Person::open(&emil, device.path()).await, Person::open(&anna, device.path()).await);
-    let tablet = Person::open(&tablet, device.path()).await;
+    let (emil, anna) =
+        (Person::open(&emil, device_of_emil.path()).await, Person::open(&anna, device_of_anna.path()).await);
+    let tablet = Person::open(&tablet, a_tablet.path()).await;
     emil.knows(2).await;
     let chat = emil.chats.start(ChatKind::Group, "Plans", "", &[anna.address], false).unwrap();
     emil.chats.say(chat, "one").unwrap();
@@ -51,7 +60,7 @@ async fn chats_go_on_after_a_restore() {
         person.reads(chat, "I read it").await;
     }
     let tablet = tablet.close().await;
-    is_put_away(&emil, 2).await;
+    is_put_away(&hub, &[(&emil, 2)]).await;
     let disk = tempfile::tempdir().unwrap();
     let key = back_up(&emil.session, disk.path()).await;
 
@@ -62,8 +71,7 @@ async fn chats_go_on_after_a_restore() {
     anna.sees("the new name", |view| (view.chat(chat)?.title == "Our plans").then_some(())).await;
     emil.chats.say(chat, "three").unwrap();
     anna.reads(chat, "three").await;
-    is_put_away(&emil, 5).await;
-    is_put_away(&anna, 5).await;
+    is_put_away(&hub, &[(&emil, 5), (&anna, 5)]).await;
     let anna = anna.close().await;
 
     // Emil is the first one back, and writes more than there was.
@@ -75,9 +83,9 @@ async fn chats_go_on_after_a_restore() {
         })
         .await;
     }
-    let anna = Person::open(&anna, device.path()).await;
-    let tablet = Person::open(&tablet, device.path()).await;
-    let new = Person::open(&another_device(&hub, "emil", "correct horse").await, device.path()).await;
+    let anna = Person::open(&anna, device_of_anna.path()).await;
+    let tablet = Person::open(&tablet, a_tablet.path()).await;
+    let new = Person::open(&another_device(&hub, "emil", "correct horse").await, a_new_one.path()).await;
     let all = ["one", "I read it", "two", "three", "four", "five", "six", "seven", "eight"];
     for (name, person) in [("anna", &anna), ("tablet", &tablet), ("new", &new)] {
         for text in all {
@@ -129,10 +137,12 @@ async fn folders_notice_that_the_hub_went_back() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn another_home_notices_that_the_hub_went_back() {
-    let Friends { hub, other, emil, kari, .. } = friends().await;
+    let Friends { hub, other, emil, kari, kari_home, our_home, .. } = friends().await;
+    emil.let_find(kari_home, emil.me().await.unwrap().person.id, true).await.unwrap();
+    kari.let_find(our_home, kari.me().await.unwrap().person.id, true).await.unwrap();
     let device = tempfile::tempdir().unwrap();
     let (emil, kari) = (Person::open(&emil, device.path()).await, Person::open(&kari, device.path()).await);
-    emil.knows(3).await;
+    emil.knows(2).await;
     kari.knows(2).await;
     let ours = emil.chats.start(ChatKind::Group, "Here", "", &[kari.address], false).unwrap();
     emil.chats.say(ours, "one").unwrap();

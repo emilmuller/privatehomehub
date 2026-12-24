@@ -135,7 +135,7 @@ mod tests {
 
     fn asked() -> Asked {
         let now: Timestamp = "2026-12-24T09:00:00Z".parse().unwrap();
-        Asked { user: Uuid::nil(), person: Uuid::nil(), now, zone: TimeZone::UTC, clock_24: true }
+        Asked { user: Uuid::nil(), person: Uuid::nil(), is_owner: false, now, zone: TimeZone::UTC, clock_24: true }
     }
 
     fn letter(number: u128, due: Option<&str>, doubt: Option<&str>) -> Paper {

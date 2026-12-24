@@ -4,13 +4,14 @@ use std::io::{self, Read, Seek, SeekFrom};
 
 use futures::{StreamExt, TryStreamExt};
 use hub_blobs::{BlobId, Key};
-use hub_media::{MAX_PICTURE, Previews};
+use hub_media::{MAX_PICTURE, MediaError, Previews};
 use hub_protocol::PreviewSize;
+use sqlx::PgExecutor;
 use tokio::{runtime::Handle, sync::Semaphore};
 use uuid::Uuid;
 
 use crate::{
-    Files, Result,
+    Files, FilesError, Result,
     items::{Item, blob_id, preview_name},
 };
 
@@ -24,7 +25,8 @@ impl Files {
             let job: Option<(Vec<u8>, Uuid, i64, bool)> = sqlx::query_as(
                 "with job as (
                      update preview_jobs set tries = tries + 1
-                     where blob = (select j.blob from preview_jobs j where j.tries < $1 order by j.tries, j.blob limit 1)
+                     where blob = (select j.blob from preview_jobs j join blobs b on b.id = j.blob where j.tries < $1
+                         order by j.tries, b.added_at desc limit 1)
                      returning blob
                  ) select b.id, b.audience, b.len,
                           exists (select from items i where i.blob = b.id and (i.kind = 'video' or i.mime like 'video/%'))
@@ -37,11 +39,7 @@ impl Files {
             let source = blob_id(&blob)?;
             let key = self.key(audience).await?;
             let reader = BlobReader::new(self.clone(), source, key.clone(), len as u64);
-            let work = move || match is_video {
-                true => hub_media::video_previews(reader),
-                false => reader.all().map_err(Into::into).and_then(hub_media::previews),
-            };
-            let made = match tokio::task::spawn_blocking(work).await {
+            let made = match tokio::task::spawn_blocking(move || reader.previews(is_video)).await {
                 Ok(Ok(made)) => made,
                 Ok(Err(error)) => {
                     tracing::debug!("No preview for {source}: {error}");
@@ -83,6 +81,42 @@ impl Files {
         }
     }
 
+    /// Makes the previews of a file whose own are gone from the store, for somebody who is looking at it right now. A hub
+    /// that was restored from a backup has thousands to make, and nobody waits until it is a photo's turn.
+    pub(crate) async fn remake_previews(&self, item: &Item) -> Result<()> {
+        /// The rest of the computer has the files to get back at the same time.
+        static AT_ONCE: Semaphore = Semaphore::const_new(2);
+        let (Some(blob), Some(len)) = (&item.blob, item.len) else { return Err(FilesError::NotFound) };
+        let _turn = AT_ONCE.acquire().await.expect("it is never closed");
+        if self.has_previews(blob, &self.0.pool).await? {
+            return Ok(());
+        }
+        if !self.0.store.contains(&blob_id(blob)?).await? {
+            return Err(FilesError::NotFound);
+        }
+        let (key, is_video) = (self.key(item.audience).await?, item.kind == "video" || item.mime.starts_with("video/"));
+        let reader = BlobReader::new(self.clone(), blob_id(blob)?, key.clone(), len as u64);
+        match tokio::task::spawn_blocking(move || reader.previews(is_video)).await? {
+            Ok(made) => self.keep_previews(&key, blob, made).await,
+            Err(error) => {
+                tracing::debug!("No preview: {error}");
+                Err(FilesError::NotFound)
+            }
+        }
+    }
+
+    /// Whether there are previews, and in the store too.
+    async fn has_previews(&self, source: &[u8], database: impl PgExecutor<'_>) -> Result<bool> {
+        let blobs: Vec<Vec<u8>> =
+            sqlx::query_scalar("select blob from previews where source = $1").bind(source).fetch_all(database).await?;
+        for blob in &blobs {
+            if !self.0.store.contains(&blob_id(blob)?).await? {
+                return Ok(false);
+            }
+        }
+        Ok(!blobs.is_empty())
+    }
+
     pub(crate) async fn keep_previews(&self, key: &Key, source: &[u8], made: Previews) -> Result<()> {
         let mut stored = Vec::new();
         for (size, jpeg) in made.sizes {
@@ -105,20 +139,22 @@ impl Files {
         glimpse: &[u8],
     ) -> Result<Vec<BlobId>> {
         let mut tx = self.0.pool.begin().await?;
+        // One after the other, if two made them at the same moment.
+        let is_wanted =
+            sqlx::query("select from blobs where id = $1 for update").bind(source).execute(&mut *tx).await?;
         let mut saved = Vec::new();
-        for (size, id) in previews {
-            let done = sqlx::query(
-                "insert into previews (source, size, blob, glimpse)
-                 select $1, $2, $3, $4 where exists (select from blobs where id = $1)
-                 on conflict do nothing",
-            )
-            .bind(source)
-            .bind(preview_name(*size))
-            .bind(id.as_bytes())
-            .bind((*size == PreviewSize::Small).then_some(glimpse))
-            .execute(&mut *tx)
-            .await?;
-            if done.rows_affected() == 1 {
+        if is_wanted.rows_affected() == 1 && !self.has_previews(source, &mut *tx).await? {
+            for (size, id) in previews {
+                sqlx::query(
+                    "insert into previews (source, size, blob, glimpse) values ($1, $2, $3, $4)
+                     on conflict (source, size) do update set blob = excluded.blob, glimpse = excluded.glimpse",
+                )
+                .bind(source)
+                .bind(preview_name(*size))
+                .bind(id.as_bytes())
+                .bind((*size == PreviewSize::Small).then_some(glimpse))
+                .execute(&mut *tx)
+                .await?;
                 saved.push(*id);
             }
         }
@@ -158,6 +194,13 @@ impl BlobReader {
             let content = self.files.0.store.read(&self.id, &self.key, from..to).await.map_err(io::Error::other)?;
             content.map_ok(|bytes| bytes.to_vec()).try_concat().await.map_err(io::Error::other)
         })
+    }
+
+    fn previews(self, is_video: bool) -> Result<Previews, MediaError> {
+        match is_video {
+            true => hub_media::video_previews(self),
+            false => self.all().map_err(Into::into).and_then(hub_media::previews),
+        }
     }
 
     fn all(self) -> io::Result<Vec<u8>> {

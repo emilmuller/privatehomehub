@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{Bytes, HubKey};
+use crate::{Bytes, Era, HubKey};
 
 /// Who somebody is in chats: a home and an account in it. The account alone would not do, because each hub makes up its
 /// own, and could make up one of another home.
@@ -57,12 +57,19 @@ impl Contact {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chat {
     pub id: Uuid,
-    /// Grows with every change of the group. Letters have to be sealed for the current one.
+    /// The number of the letter with the newest change of the group, or zero if there was none yet. Letters have to be
+    /// sealed for the group as it is since then.
     pub epoch: u64,
     /// The number of the newest letter.
     pub last: i64,
     /// The home whose hub keeps the chat and gives its letters their order.
     pub keeper: HubKey,
+    /// The era of that hub.
+    #[serde(default)]
+    pub era: Option<Era>,
+    /// What its id is made of, see [`NewChat::seed`].
+    #[serde(default)]
+    pub seed: Option<Bytes>,
     /// Homes with somebody in the chat whose hubs do not answer at the moment. While the keeper is among them, nothing
     /// can be sent.
     #[serde(default)]
@@ -98,13 +105,33 @@ pub enum LetterKind {
 /// Something that everybody in a chat gets, in the same order.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Letter {
-    /// Counts up within the chat, without gaps.
+    /// Grows within the chat and is never used twice, not even after the hub was restored from a backup.
     pub number: i64,
+    /// The number of the letter before it, or zero for the first one. A device that has read another one last missed
+    /// something, or knows something that the hub lost.
+    #[serde(default)]
+    pub previous: Option<i64>,
     pub id: Uuid,
     pub kind: LetterKind,
     pub device: Uuid,
     pub at: Timestamp,
     pub data: Bytes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<Spot>,
+}
+
+impl Letter {
+    /// Where what it says belongs in the chat.
+    pub fn spot(&self) -> Spot {
+        self.again.unwrap_or(Spot { number: self.number, at: self.at })
+    }
+}
+
+/// Where a message stands in a chat. It keeps its spot when it has to be sent a second time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spot {
+    pub number: i64,
+    pub at: Timestamp,
 }
 
 /// Something only some people can open, whichever device they use.
@@ -162,6 +189,10 @@ pub struct NewLetter {
     pub change: Option<Change>,
     /// The same message for the people in the chat, for devices that they do not have yet.
     pub copy: Option<Sealed>,
+    /// Set if it was sent before, to a hub that has lost it since: the spot it had. Some already know it by its id, and
+    /// nobody should do again what it asks for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<Spot>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +226,9 @@ pub struct Archived {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArchivePage {
+    /// What a device put into the archive in another era may have to go there again.
+    #[serde(default)]
+    pub era: Option<Era>,
     pub items: Vec<Archived>,
     /// Where to go on reading.
     pub next: i64,

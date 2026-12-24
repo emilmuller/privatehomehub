@@ -136,6 +136,8 @@ pub struct Message {
     pub name: String,
     pub is_mine: bool,
     pub is_ai: bool,
+    /// Sent a second time, because the hub was restored from a backup that did not have it.
+    pub again: bool,
     pub body: Body,
 }
 
@@ -337,6 +339,9 @@ fn messages<'a>(
             }
         }
     }
+    for message in &mut all.messages {
+        message.again = message.number.is_some_and(|number| items[&(number, message.id)].again);
+    }
     for job in jobs {
         if let Task::Say(content) = &job.task {
             all.add(job.id, None, job.at, names.me, content, job.failed);
@@ -366,7 +371,7 @@ impl Folding<'_> {
         let person = self.names.contact(from).and_then(|contact| contact.person);
         let (name, is_mine) = (self.names.of(from), from == self.names.me);
         self.places.insert(id, self.messages.len());
-        self.messages.push(Message { id, number, at, from, person, name, is_mine, is_ai, body });
+        self.messages.push(Message { id, number, at, from, person, name, is_mine, is_ai, again: false, body });
     }
 
     fn add(&mut self, id: Uuid, number: Option<i64>, at: Timestamp, from: Address, content: &Content, failed: bool) {
@@ -512,6 +517,7 @@ pub(crate) fn with_growing(chat: &ChatView, growing: Vec<(Uuid, &Growing)>) -> C
             name: chat.member(one.from).map(|member| member.name.clone()).unwrap_or_default(),
             is_mine: false,
             is_ai: true,
+            again: false,
             body: replied(about.and_then(quote), &one.reply, Delivery::OnItsWay),
         }
     });

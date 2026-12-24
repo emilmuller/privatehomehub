@@ -30,6 +30,8 @@ pub struct Placed {
     pub key: u64,
     pub revision: u64,
     pub content: Option<Print>,
+    /// The hub was restored from a backup and has an older version than this one.
+    pub is_newer: bool,
 }
 
 /// Everything on the disk, by folder.
@@ -438,7 +440,13 @@ impl<'a> Seer<'a> {
             let same = item.is_none_or(|item| !here.entry.changed && here.content() == Print::of(item));
             let revision =
                 if same { item.map_or(0, |item| item.revision) } else { was.map_or(0, |placed| placed.revision) };
-            let placed = Placed { spot: want.clone(), key: here.entry.key, revision, content: here.content() };
+            let placed = Placed {
+                spot: want.clone(),
+                key: here.entry.key,
+                revision,
+                content: here.content(),
+                is_newer: !same && was.is_some_and(|placed| placed.is_newer),
+            };
             if was != Some(&placed) {
                 plan.settled.push((*node, placed));
             }
@@ -752,8 +760,11 @@ impl<'a> Seer<'a> {
             let Some(item) = self.shown.get(id).filter(|_| !here.entry.is_dir && !self.skips(*node)) else { continue };
             let (at, key) = (here.path.clone(), here.entry.key);
             let same = Print::of(item) == here.content();
+            // If only its name is here, the older content is all that is left.
+            let is_newer = here.entry.whole && self.placed.get(node).is_some_and(|placed| placed.is_newer);
             match (here.entry.changed, same) {
                 (false, true) => {}
+                (_, false) if is_newer => plan.steps.push(Step::Work(Work::Push { id: *id, at, key })),
                 (false, false) => plan.steps.push(Step::Renew { id: *id, at }),
                 (true, true) => plan.steps.push(Step::Work(Work::Push { id: *id, at, key })),
                 (true, false) => plan.steps.push(Step::Work(Work::Check { id: *id, at, key })),

@@ -92,6 +92,8 @@ pub enum ThingKind {
     /// A conversation between people.
     Conversation,
     Weather,
+    /// Where everything is stored and backed up. It has no id.
+    Backups,
     /// Something that a later hub knows about.
     #[serde(other)]
     Other,

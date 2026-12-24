@@ -271,12 +271,16 @@ impl Files {
     /// Looks at previews that have not been measured.
     pub(crate) async fn measure_pictures(&self) -> Result<()> {
         let mut measured = false;
+        // Tried again the next time, for example because the hub is still getting its files back from a backup.
+        let mut missing: Vec<Vec<u8>> = Vec::new();
         loop {
             let next: Option<(Vec<u8>, Vec<u8>, Uuid)> = sqlx::query_as(
                 "select p.source, p.blob, b.audience from previews p join blobs b on b.id = p.source
-                 where p.size = 'large' and not exists (select from looks l where l.source = p.source)
+                 where p.size = 'large' and p.source <> all($1)
+                   and not exists (select from looks l where l.source = p.source)
                    and exists (select from items i where i.blob = p.source and i.kind = 'photo') limit 1",
             )
+            .bind(&missing)
             .fetch_optional(&self.0.pool)
             .await?;
             let Some((source, preview, audience)) = next else {
@@ -294,6 +298,10 @@ impl Files {
                 Err(FilesError::Picture(error)) => {
                     tracing::warn!("A preview cannot be read: {error}");
                     hub_media::Looks { sharp: 0., unrest: 1., light: 1., print: Vec::new() }
+                }
+                Err(FilesError::Storage(hub_blobs::Error::NotFound(_))) => {
+                    missing.push(source);
+                    continue;
                 }
                 Err(error) => return Err(error),
             };

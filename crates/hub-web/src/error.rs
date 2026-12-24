@@ -33,7 +33,7 @@ impl ApiError {
             ProblemCode::NotFound => StatusCode::NOT_FOUND,
             ProblemCode::Refused => StatusCode::UNPROCESSABLE_ENTITY,
             ProblemCode::Away => StatusCode::SERVICE_UNAVAILABLE,
-            ProblemCode::BadRequest => StatusCode::BAD_REQUEST,
+            ProblemCode::BadRequest | ProblemCode::WrongKey => StatusCode::BAD_REQUEST,
             ProblemCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Self { problem: Problem { status: status.as_u16(), code, title: title.into() }, missing: None }

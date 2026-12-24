@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    place::{Node, Spot, Tag},
+    place::{Node, Spot, Tag, fitting, parent_of},
     plan::Placed,
 };
 
@@ -54,6 +54,8 @@ struct Row {
     /// The whole tag, because it knows how to write a content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tag: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_newer: bool,
 }
 
 pub struct Books {
@@ -116,7 +118,7 @@ impl Books {
             let bad = |()| BooksError("a row makes no sense".into());
             let content = row.tag.map(|tag| tag.parse::<Tag>()).transpose().map_err(bad)?.and_then(|tag| tag.content);
             let spot = Spot { parent: row.parent.parse().map_err(bad)?, name: row.name };
-            let placed_here = Placed { spot, key: row.key, revision: row.revision, content };
+            let placed_here = Placed { spot, key: row.key, revision: row.revision, content, is_newer: row.is_newer };
             placed.insert(node.value().parse().map_err(bad)?, placed_here);
         }
         let cursor = read.open_table(FACTS)?.get("cursor")?.map(|cursor| cursor.value().to_owned());
@@ -129,8 +131,8 @@ impl Books {
         let mut gone = tree.gone;
         let mut lost = Vec::new();
         if tree.complete {
-            let there: HashSet<Uuid> = tree.items.iter().map(|item| item.id).collect();
-            lost.extend(self.items.keys().filter(|id| !there.contains(id)));
+            let known: HashSet<Uuid> = tree.items.iter().map(|item| item.id).chain(gone.iter().copied()).collect();
+            lost.extend(self.items.keys().filter(|id| !known.contains(id)));
             gone.extend(&lost);
         }
         let write = self.file.begin_write()?;
@@ -150,7 +152,23 @@ impl Books {
         }
         self.items.extend(tree.items.into_iter().map(|item| (item.id, item)));
         self.cursor = Some(tree.cursor);
+        if let Some(from) = tree.lost_from {
+            self.note_newer(from)?;
+        }
         Ok(lost)
+    }
+
+    /// The hub has lost what happened from this revision on. What is newer here counts as if somebody had done it just
+    /// now, so that it goes to the hub again.
+    fn note_newer(&mut self, lost_from: u64) -> Result<()> {
+        let mut newer = Vec::new();
+        for (node, placed) in &self.placed {
+            let Node::Item(id) = node else { continue };
+            let Some(item) = self.items.get(id).filter(|_| placed.revision >= lost_from) else { continue };
+            let spot = Spot { parent: parent_of(item, &self.items), name: fitting(&item.name) };
+            newer.push((*node, Placed { spot, is_newer: true, ..placed.clone() }));
+        }
+        self.note(newer, &[])
     }
 
     pub fn note(&mut self, settled: Vec<(Node, Placed)>, forgotten: &[Node]) -> Result<()> {
@@ -172,6 +190,7 @@ impl Books {
                     key: placed.key,
                     revision: placed.revision,
                     tag,
+                    is_newer: placed.is_newer,
                 };
                 table.insert(node.to_string().as_str(), serde_json::to_vec(&row)?.as_slice())?;
             }
