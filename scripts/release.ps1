@@ -7,7 +7,7 @@ Signs a version that GitHub has built, and publishes it if you say so.
    into a draft, which nobody else sees.
 2. Run this. It gets the draft, checks that all tests have passed and that GitHub has built every file from this
    repository, and signs all of them with your release key. The key never leaves this computer.
-3. Run it again with -Publish. From then on, every hub gets the version by itself.
+3. Run it again with -Publish. From then on, every hub gets the version automatically.
 
 Needs the command line program of GitHub, https://cli.github.com, signed in as somebody who may write to the repository.
 On a computer without it, `homehub-release sign` needs only the small unsigned.json that `homehub-release describe` has
