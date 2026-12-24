@@ -7,6 +7,8 @@
 //! So far only Windows has this. Elsewhere, nothing can be opened.
 
 mod coding;
+#[cfg(any(windows, test))]
+mod pacing;
 pub mod pretend;
 #[cfg(windows)]
 mod windows;

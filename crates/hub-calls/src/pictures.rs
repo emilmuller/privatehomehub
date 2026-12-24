@@ -367,13 +367,15 @@ impl Making {
         };
         let all = Shape { width: picture.width, height: picture.height, pace: fastest.min(most) };
         let shape = self.sizing.choose(Instant::now(), all.within(highest), slowest, coding, bits);
-        if self.compressor.as_ref().is_none_or(|now| now.shape != shape) {
-            self.compressor = Some(Compressor::new(gpu, coding, shape, bits)?);
+        // Another size takes a new one, but not another pace.
+        let made = Shape { pace: all.pace, ..shape };
+        if self.compressor.as_ref().is_none_or(|now| now.shape != made) {
+            self.compressor = Some(Compressor::new(gpu, coding, made, bits)?);
         }
         let Some(compressor) = &mut self.compressor else { return Ok(()) };
-        compressor.set_bits(bits);
+        compressor.tune(shape.pace, bits);
         // A little early is fine, or every second picture of a camera with the same pace would be left out.
-        self.next = at + Duration::from_secs(1) / compressor.shape.pace * 3 / 4;
+        self.next = at + Duration::from_secs(1) / shape.pace * 3 / 4;
         let whole = wish.whole.swap(false, Relaxed);
         let compressed = match compressor.compress(picture, at, whole) {
             Ok(Some(compressed)) => compressed,

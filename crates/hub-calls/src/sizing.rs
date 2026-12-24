@@ -1,7 +1,7 @@
 //! How large pictures are, while the room for them changes all the time.
 //!
-//! Each new size begins with a whole picture, which is large, and everybody sees the change. So it happens as rarely as
-//! possible, except in the beginning: a line needs a moment to find out how much fits through, and nobody should look at
+//! Each new size begins with a whole picture, which is large and less sharp than the others, and everybody sees the
+//! change. So it happens as rarely as possible, except in the beginning: a line needs a moment to find out how much fits through, and nobody should look at
 //! a soft picture for longer than that.
 
 use std::time::{Duration, Instant};
