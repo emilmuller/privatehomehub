@@ -3,7 +3,6 @@
 
 use std::{
     path::Path,
-    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -111,14 +110,4 @@ async fn wait(data: &Path) -> anyhow::Result<Installed> {
         });
     }
     bail!("the hub did not start. What it did is in {}", data.join("logs").display())
-}
-
-/// Starts a program that goes on when this one ends.
-pub(crate) fn start_alone(program: &Path, arguments: &[String]) -> anyhow::Result<()> {
-    let mut command = Command::new(program);
-    command.args(arguments).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    command.spawn().with_context(|| format!("{} could not be started", program.display()))?;
-    Ok(())
 }

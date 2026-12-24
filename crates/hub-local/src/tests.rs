@@ -1,0 +1,403 @@
+use hub_client::protocol::ai::computer::{ChangeKind, CommandState, Surroundings};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use super::*;
+
+/// A computer with one chosen folder, called `mine`.
+struct Computer {
+    place: TempDir,
+    folder: PathBuf,
+    tools: Tools,
+    told: mpsc::UnboundedReceiver<Told>,
+}
+
+fn computer() -> Computer {
+    let place = tempfile::tempdir().unwrap();
+    let folder = place.path().join("mine");
+    std::fs::create_dir(&folder).unwrap();
+    let folders = Folders::open(place.path().join("config/folders.json"), Uuid::now_v7());
+    folders.choose(&folder).unwrap();
+    let history = History::open(&place.path().join("config/history.redb")).unwrap();
+    let (tell, told) = mpsc::unbounded_channel();
+    let tools = Tools {
+        folders: Arc::new(folders),
+        history: Some(Arc::new(history)),
+        commands: Commands::new(tell),
+        pages: Pages::new(place.path().join("browser")),
+        desks: Mutex::default(),
+    };
+    Computer { place, folder, tools, told }
+}
+
+impl Computer {
+    async fn step(&self, call: &str, name: &str, input: Value) -> Outcome {
+        let folder = self.folder.to_str().unwrap().to_owned();
+        let (id, conversation) = (Uuid::now_v7(), Uuid::nil());
+        self.tools.perform(ComputerCall { id, conversation, call: call.into(), folder, name: name.into(), input }).await
+    }
+
+    async fn does(&self, name: &str, input: Value) -> Result<String, String> {
+        let result = self.step("", name, input).await?;
+        if result.failed { Err(result.output) } else { Ok(result.output) }
+    }
+
+    fn put(&self, path: &str, text: &str) {
+        let file = self.folder.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+
+    fn text(&self, path: &str) -> Option<String> {
+        std::fs::read_to_string(self.folder.join(path)).ok()
+    }
+
+    fn undo(&self, calls: &[&str], again: bool, anyway: bool) -> Undone {
+        let step = |call: &&str| Step { conversation: Uuid::nil(), call: (*call).into() };
+        let steps: Vec<Step> = calls.iter().map(step).collect();
+        self.tools.history.as_ref().unwrap().undo(&self.folder, &steps, again, anyway).unwrap()
+    }
+}
+
+/// One change, with `first` and `last` as the file says it.
+fn lines(from: usize, to: usize, first: &str, last: &str, text: &str) -> Value {
+    json!({ "from": from, "to": to, "first": first, "last": last, "text": text })
+}
+
+fn edit(path: &str, changes: &[Value]) -> Value {
+    json!({ "path": path, "changes": changes })
+}
+
+#[tokio::test]
+async fn it_works_in_chosen_folders_and_nowhere_else() {
+    let here = computer();
+    std::fs::write(here.place.path().join("secret.txt"), "secret").unwrap();
+    // Somebody else on the same computer has not chosen it.
+    let (tell, _told) = mpsc::unbounded_channel();
+    let other = Folders::open(here.place.path().join("config/folders.json"), Uuid::now_v7());
+    let other = Tools {
+        folders: Arc::new(other),
+        history: None,
+        commands: Commands::new(tell),
+        pages: Pages::new(here.place.path().join("other")),
+        desks: Mutex::default(),
+    };
+    let call = ComputerCall {
+        id: Uuid::nil(),
+        conversation: Uuid::nil(),
+        call: String::new(),
+        folder: here.folder.to_str().unwrap().into(),
+        name: "list_files".into(),
+        input: json!({}),
+    };
+    assert!(other.perform(call).await.unwrap_err().contains("not chosen"));
+
+    here.put("notes/a.md", "one\n");
+    let secret = here.place.path().join("secret.txt");
+    for path in ["../secret.txt", "notes/../../secret.txt", secret.to_str().unwrap()] {
+        let refused = here.does("read_file", json!({ "path": path })).await.unwrap_err();
+        assert!(refused.contains("outside"), "{refused}");
+    }
+    let hook = json!({ "path": ".git/hooks/pre-commit", "text": "x" });
+    assert!(here.does("write_file", hook).await.unwrap_err().contains("git"));
+
+    // Somebody may choose a folder with a whole hub in it.
+    here.put("apps/server/secrets/identity", "secret of the hub");
+    let list = here.does("list_files", json!({ "depth": 9 })).await.unwrap();
+    assert!(list.contains("apps/") && !list.contains("server"), "{list}");
+    assert_eq!(here.does("search_files", json!({ "pattern": "of the hub" })).await.unwrap(), "Nothing was found");
+    let path = json!({ "path": "apps/server/secrets/identity" });
+    assert!(here.does("read_file", path).await.unwrap_err().contains("hub itself"));
+    let new = json!({ "path": "apps/server/new", "text": "x" });
+    assert!(here.does("write_file", new).await.unwrap_err().contains("hub itself"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(here.place.path(), here.folder.join("out")).unwrap();
+        std::os::unix::fs::symlink(here.place.path().join("new"), here.folder.join("dangling")).unwrap();
+        assert!(here.does("read_file", json!({ "path": "out/secret.txt" })).await.is_err());
+        let write = json!({ "path": "dangling", "text": "x" });
+        assert!(here.does("write_file", write).await.is_err() && !here.place.path().join("new").exists());
+    }
+}
+
+#[tokio::test]
+async fn it_finds_its_way_around() {
+    let here = computer();
+    here.put("notes/a.md", "one\ntwo\nthree\nfour\ntwo and a half\n");
+    here.put("src/deep/b.rs", "let two = 1 + 1; // (two\n");
+    here.put(".gitignore", "target\n");
+    here.put("target/two", "two");
+    here.put("node_modules/two/index.js", "two");
+    let list = here.does("list_files", json!({ "depth": 2 })).await.unwrap();
+    assert_eq!(list, ".gitignore (7 bytes)\nnotes/\nnotes/a.md (34 bytes)\nsrc/\nsrc/deep/");
+    assert_eq!(here.does("list_files", json!({ "files": "*.rs" })).await.unwrap(), "src/deep/b.rs (25 bytes)");
+    let none = here.does("list_files", json!({ "files": "src/*.rs" })).await.unwrap();
+    assert_eq!(none, "No file fits src/*.rs");
+
+    let found = here.does("search_files", json!({ "pattern": "(?i)T(wo|hree)$" })).await.unwrap();
+    assert_eq!(found, "notes/a.md\n2: two\n3: three\n\nsrc/deep/b.rs\n1: let two = 1 + 1; // (two");
+    let around = json!({ "pattern": "^two", "path": "notes", "around": 1 });
+    let around = here.does("search_files", around).await.unwrap();
+    assert_eq!(around, "notes/a.md\n1- one\n2: two\n3- three\n4- four\n5: two and a half");
+    let names = here.does("search_files", json!({ "pattern": "two", "only_names": true })).await.unwrap();
+    assert_eq!(names, "notes/a.md (2)\nsrc/deep/b.rs (1)");
+    let as_it_is = here.does("search_files", json!({ "pattern": "(two" })).await.unwrap();
+    assert!(as_it_is.contains("no regular expression") && as_it_is.contains("b.rs"), "{as_it_is}");
+    let over_lines = here.does("search_files", json!({ "pattern": "two\\nthree" })).await.unwrap();
+    assert_eq!(over_lines, "notes/a.md\n2: two\n3: three");
+
+    let missing = here.does("read_file", json!({ "path": "notes/A.txt" })).await.unwrap_err();
+    assert_eq!(missing, "There is no notes/A.txt. Next to it there is a.md");
+}
+
+#[tokio::test]
+async fn it_reads_long_files_in_parts_and_learns_the_rules_on_the_way() {
+    let here = computer();
+    here.put("AGENTS.md", "For everything");
+    here.put("app/AGENTS.md", "Only tabs here");
+    here.put("app/long.txt", &(1..=9000).map(|line| format!("line {line}\n")).collect::<String>());
+    let first = here.does("read_file", json!({ "path": "app/long.txt" })).await.unwrap();
+    assert!(first.starts_with("1\tline 1\n2\t") && first.len() < 30_000, "{}", first.len());
+    assert!(first.contains("[Rules for everything in app, from app/AGENTS.md:]\nOnly tabs here"));
+    assert!(!first.contains("For everything"));
+    let next: usize = first.split("Go on with from_line ").nth(1).unwrap().split(']').next().unwrap().parse().unwrap();
+    let second =
+        here.does("read_file", json!({ "path": "app/long.txt", "from_line": next, "lines": 1 })).await.unwrap();
+    assert!(second.starts_with(&format!("{next}\tline {next}\n[")) && !second.contains("Only tabs"), "{second}");
+    assert!(
+        here.does("read_file", json!({ "path": "app/long.txt", "from_line": 9001 }))
+            .await
+            .unwrap_err()
+            .contains("9000")
+    );
+
+    // A picture is looked at, and not larger than it helps.
+    let picture = image::RgbImage::from_pixel(3000, 1000, image::Rgb([200, 30, 30]));
+    picture.save(here.folder.join("red.png")).unwrap();
+    let seen = here.step("", "read_file", json!({ "path": "red.png" })).await.unwrap();
+    assert!(seen.output.contains("3000 × 1000"), "{}", seen.output);
+    let data = base64::Engine::decode(&base64::prelude::BASE64_STANDARD, &seen.pictures[0].data).unwrap();
+    assert_eq!(image::load_from_memory(&data).unwrap().width(), 1568);
+}
+
+#[tokio::test]
+async fn it_changes_exactly_the_lines_it_means() {
+    let here = computer();
+    let old = "fn one() {\n    1\n}\n\nfn two() {\n    2\n}\n\nfn three() {\n    3\n}\n";
+    here.put("a.rs", old);
+    let change = lines(5, 7, "fn two() {", "}", "fn two() -> u8 {\n    let two = 2;\n    two\n}");
+    let done = here.step("", "edit_file", edit("a.rs", std::slice::from_ref(&change))).await.unwrap();
+    assert_eq!(done.output, "Changed. Lines 5-7 are now Lines 5-8. What comes after them moved down by 1.");
+    assert_eq!((done.changes[0].added, done.changes[0].removed), (3, 2));
+    // It still counts like before the change.
+    here.does("edit_file", edit("a.rs", &[lines(9, 11, "fn three() {", "}", "")])).await.unwrap();
+    assert_eq!(
+        here.text("a.rs").unwrap(),
+        "fn one() {\n    1\n}\n\nfn two() -> u8 {\n    let two = 2;\n    two\n}\n\n"
+    );
+    // The same again finds nothing any more, and shows how it is.
+    let gone = here.does("edit_file", edit("a.rs", &[change])).await.unwrap_err();
+    assert!(gone.contains("Nothing was changed") && gone.contains("5\tfn two() -> u8 {"), "{gone}");
+
+    // Off by one, several at once, and one that does not fit, so none of them happens.
+    here.put("b.rs", old);
+    let changes = [lines(2, 2, "1", "", "    10"), lines(8, 8, "fn three() {", "", "fn four() {")];
+    here.does("edit_file", edit("b.rs", &changes)).await.unwrap();
+    assert_eq!(here.text("b.rs").unwrap(), old.replace("    1\n", "    10\n").replace("three", "four"));
+    let changes = [lines(2, 2, "10", "", "    11"), lines(1, 1, "nobody", "", "")];
+    assert!(here.does("edit_file", edit("b.rs", &changes)).await.is_err());
+    assert!(here.text("b.rs").unwrap().contains("    10\n"));
+    // Only a bracket, and not where it should be.
+    let unclear = here.does("edit_file", edit("b.rs", &[lines(4, 4, "}", "", "")])).await.unwrap_err();
+    assert!(unclear.contains("several places (from line 3, 7, 11)"), "{unclear}");
+    let both = [lines(1, 3, "fn one() {", "}", ""), lines(3, 3, "}", "", "}")];
+    assert!(here.does("edit_file", edit("b.rs", &both)).await.unwrap_err().contains("both replace line 3"));
+
+    // The person changed something in between, after the AI has read it.
+    here.does("read_file", json!({ "path": "b.rs" })).await.unwrap();
+    here.put("b.rs", &here.text("b.rs").unwrap().replace("    2\n", "    20\n"));
+    let stale = lines(5, 7, "fn two() {", "}", "");
+    let stale = here.does("edit_file", edit("b.rs", &[stale])).await.unwrap_err();
+    assert!(stale.contains("changed since you read them") && stale.contains("6\t    20"), "{stale}");
+    here.put("b.rs", &format!("// new\n{}", here.text("b.rs").unwrap()));
+    here.does("edit_file", edit("b.rs", &[lines(5, 7, "fn two() {", "}", "")])).await.unwrap();
+    assert!(!here.text("b.rs").unwrap().contains("20"));
+}
+
+#[tokio::test]
+async fn files_stay_the_way_they_are_written() {
+    let here = computer();
+    here.put("win.txt", "\u{feff}eins\r\nzwei\r\ndrei");
+    let read = here.does("read_file", json!({ "path": "win.txt" })).await.unwrap();
+    assert_eq!(read, "1\teins\n2\tzwei\n3\tdrei");
+    let changes = [lines(1, 1, "eins", "", "1\n1b"), lines(3, 3, "drei", "", "3")];
+    here.does("edit_file", edit("win.txt", &changes)).await.unwrap();
+    assert_eq!(here.text("win.txt").unwrap(), "\u{feff}1\r\n1b\r\nzwei\r\n3");
+    here.does("write_file", json!({ "path": "win.txt", "text": "all\nnew\n" })).await.unwrap();
+    assert_eq!(here.text("win.txt").unwrap(), "all\r\nnew\r\n");
+    // Numbers and curly quotation marks come from how it was shown and how models write.
+    here.put("c.txt", "say “hi”\nbye\n");
+    here.does("edit_file", edit("c.txt", &[lines(1, 2, "1\tsay \"hi\"", "bye", "1\tsay hi\n2\tbye now")]))
+        .await
+        .unwrap();
+    assert_eq!(here.text("c.txt").unwrap(), "say hi\nbye now\n");
+
+    // What it has not read, or not as it is now, is not replaced.
+    here.put("other.txt", "important\n");
+    let write = json!({ "path": "other.txt", "text": "gone" });
+    assert!(here.does("write_file", write.clone()).await.unwrap_err().contains("not read"));
+    here.does("read_file", json!({ "path": "other.txt" })).await.unwrap();
+    here.put("other.txt", "more important\n");
+    assert!(here.does("write_file", write.clone()).await.unwrap_err().contains("has changed"));
+    here.does("read_file", json!({ "path": "other.txt" })).await.unwrap();
+    here.does("write_file", write).await.unwrap();
+}
+
+#[tokio::test]
+async fn everything_can_be_undone() {
+    let here = computer();
+    here.put("a.txt", "one\n");
+    here.put("b.txt", "b\n");
+    here.step("1", "edit_file", edit("a.txt", &[lines(1, 1, "one", "", "two")])).await.unwrap();
+    here.step("2", "write_file", json!({ "path": "new/c.txt", "text": "c\n" })).await.unwrap();
+    let (command, folder) = if cfg!(windows) {
+        ("Set-Content a.txt three; Remove-Item b.txt; Set-Content d.txt d", "powershell")
+    } else {
+        ("echo three > a.txt; rm b.txt; echo d > d.txt; exit 1", "sh")
+    };
+    let done = here.step("3", "run_command", json!({ "command": command })).await.unwrap();
+    let kinds: Vec<_> = done.changes.iter().map(|change| (&*change.path, change.kind)).collect();
+    use ChangeKind::{Changed, Created, Deleted};
+    assert_eq!(kinds, [("a.txt", Changed), ("b.txt", Deleted), ("d.txt", Created)], "{folder}: {}", done.output);
+    assert!(done.output.contains("[Changed: a.txt (+1 −1), b.txt is gone, d.txt is new]"), "{}", done.output);
+
+    // Only the middle one, and back again.
+    assert_eq!(here.undo(&["2"], false, false), Undone::Done(vec!["new/c.txt".into()]));
+    assert_eq!(here.text("new/c.txt"), None);
+    here.undo(&["2"], true, false);
+    assert_eq!(here.text("new/c.txt").unwrap(), "c\n");
+    // The first one alone would lose what the third did.
+    assert_eq!(here.undo(&["1"], false, false), Undone::ChangedSince(vec!["a.txt".into()]));
+    assert_eq!(here.text("a.txt").unwrap().trim(), "three");
+    let everything = ["a.txt", "b.txt", "d.txt", "new/c.txt"].map(ToOwned::to_owned).to_vec();
+    assert_eq!(here.undo(&["1", "2", "3"], false, false), Undone::Done(everything));
+    assert_eq!((here.text("a.txt").unwrap(), here.text("b.txt").unwrap()), ("one\n".into(), "b\n".into()));
+    assert_eq!((here.text("d.txt"), here.text("new/c.txt")), (None, None));
+    // The person went on working in the meantime.
+    here.put("a.txt", "mine\n");
+    assert_eq!(here.undo(&["1", "2", "3"], true, false), Undone::ChangedSince(vec!["a.txt".into()]));
+    here.undo(&["1", "2", "3"], true, true);
+    assert_eq!(here.text("a.txt").unwrap().trim(), "three");
+}
+
+#[tokio::test]
+async fn commands_end_with_everything_they_started() {
+    let here = computer();
+    let hello = if cfg!(windows) { "Write-Output 'blåbær'" } else { "echo blåbær" };
+    assert_eq!(here.does("run_command", json!({ "command": hello })).await.unwrap().trim_end(), "blåbær");
+    assert_eq!(here.does("run_command", json!({ "command": "exit 3" })).await.unwrap_err(), "[It ended with code 3]");
+    let slow = if cfg!(windows) {
+        // The program that starts the slow one is gone long before the time is up.
+        let late = "Start-Sleep 4; Set-Content late x";
+        let starter = format!("Start-Process powershell -NoNewWindow -ArgumentList '-Command','{late}'");
+        format!("'started'; powershell -Command \"{starter}\"; Start-Sleep 9")
+    } else {
+        "(sleep 2; touch late) & echo started; wait".to_owned()
+    };
+    let slow = here.does("run_command", json!({ "command": slow, "seconds": 1 })).await.unwrap();
+    assert!(slow.starts_with("started") && slow.contains("in the background as command 3"), "{slow}");
+    assert!(here.does("stop_command", json!({ "number": 3 })).await.unwrap().contains("stopped"));
+    // Whoever stops waiting stops it as well.
+    let command = if cfg!(windows) { "Start-Sleep 4; Set-Content late x" } else { "sleep 2; touch late" };
+    let waiting = here.does("run_command", json!({ "command": command }));
+    assert!(tokio::time::timeout(Duration::from_millis(500), waiting).await.is_err());
+    tokio::time::sleep(Duration::from_secs(if cfg!(windows) { 5 } else { 3 })).await;
+    assert_eq!(here.text("late"), None);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn it_works_with_what_runs_in_the_background() {
+    let mut here = computer();
+    let command = "echo ready; while read line; do echo got $line; done; echo bye; exit 4";
+    let started = here.does("run_command", json!({ "command": command, "background": true })).await.unwrap();
+    assert!(started.starts_with("ready\n[It goes on in the background as command 1"), "{started}");
+    let typed = here.does("look_at_command", json!({ "number": 1, "type_in": "hello\n" })).await.unwrap();
+    assert!(typed.starts_with("got hello\n[It has been running for"), "{typed}");
+    let quiet = here.does("look_at_command", json!({ "number": 1 })).await.unwrap();
+    assert!(quiet.starts_with("Nothing new"), "{quiet}");
+    let all = here.does("look_at_command", json!({ "number": 1, "find": "e" })).await.unwrap();
+    assert!(all.starts_with("1\tready\n2\tgot hello\n"), "{all}");
+    let unknown = here.does("look_at_command", json!({ "number": 7 })).await.unwrap_err();
+    assert!(unknown.contains("only 1 (`echo ready"), "{unknown}");
+
+    // The AI hears about the end without asking, and people could watch all the time.
+    let end = here.does("run_command", json!({ "command": "echo go; sleep 3; echo done; exit 4", "background": true }));
+    end.await.unwrap();
+    let mut seen = Vec::new();
+    let news = loop {
+        match tokio::time::timeout(Duration::from_secs(5), here.told.recv()).await.unwrap().unwrap() {
+            Told::Now(now) => seen.push((now.number, now.state, now.printed)),
+            Told::News(_, news) => break news,
+        }
+    };
+    assert!(news.now && news.text.contains("Command 2") && news.text.contains("ended with code 4"), "{}", news.text);
+    assert!(news.text.ends_with("done"), "{}", news.text);
+    assert!(seen.contains(&(1, CommandState::Running, "ready\n".into())), "{seen:?}");
+    assert!(seen.contains(&(2, CommandState::Ended { code: Some(4) }, "go\ndone\n".into())), "{seen:?}");
+
+    here.tools.commands.stop_for_the_person(Uuid::nil(), 1);
+    let news = loop {
+        if let Told::News(_, news) = here.told.recv().await.unwrap() {
+            break news;
+        }
+    };
+    assert!(!news.now && news.text.starts_with("The person has stopped command 1"));
+}
+
+#[tokio::test]
+async fn it_looks_around() {
+    let here = computer();
+    here.put("AGENTS.md", "Be kind");
+    let known = here.does(computer::LOOK_AROUND, json!({})).await.unwrap();
+    let known: Surroundings = serde_json::from_str(&known).unwrap();
+    assert!(known.system.contains("Commands run in") && known.files == ["AGENTS.md"], "{known:?}");
+    assert_eq!(known.rules[0].text, "Be kind");
+}
+
+#[tokio::test]
+async fn it_sees_what_it_makes() {
+    if !hub_browser::Browsers::is_there() {
+        return;
+    }
+    let here = computer();
+    let write = async |path: &str, text: &str| {
+        here.step("", "write_file", json!({ "path": path, "text": text })).await.unwrap();
+    };
+    write("site/index.html", "<title>Candles</title><body><button id=blow>Blow</button><p id=left></p>\n<script type=module src=party.js></script>").await;
+    write("site/party.js", "import { left } from './count.js';\nconst show = () => document.querySelector('#left').textContent = `${left.now} left`;\nblow.onclick = () => { left.now -= 1; if (left.now < 7) oops(); show(); };\nshow();\nfetch('https://api.example.com/x').catch(() => {});").await;
+    write("site/count.js", "export const left = { now: 8 };").await;
+
+    let seen = here.step("", "use_page", json!({ "open": "site/index.html" })).await.unwrap();
+    assert!(
+        seen.output.contains("Candles\nsite/index.html, from the folder") && seen.output.contains("8 left"),
+        "{}",
+        seen.output
+    );
+    assert!(seen.output.contains("wanted something from api.example.com"), "{}", seen.output);
+    assert_eq!(seen.pictures.len(), 1);
+    // Its number is the only one.
+    let seen = here.step("", "use_page", json!({ "steps": [{ "click": 1 }, { "click": 1 }] })).await.unwrap();
+    assert!(seen.output.contains("7 left") && seen.output.contains("oops is not defined"), "{}", seen.output);
+    // What is changed is there at once.
+    write("site/count.js", "export const left = { now: 3 };").await;
+    let seen = here.step("", "use_page", json!({ "device": "phone" })).await.unwrap();
+    assert!(seen.output.contains("3 left") && !seen.output.contains("oops"), "{}", seen.output);
+    let wrong = here.step("", "use_page", json!({ "steps": [{ "click": 9 }] })).await.unwrap();
+    assert!(wrong.failed && wrong.output.contains("3 left"), "{}", wrong.output);
+    assert!(here.step("", "use_page", json!({ "open": "../secret.html" })).await.is_err());
+    assert!(here.step("", "use_page", json!({ "open": "missing.html" })).await.is_err());
+    let nobody = here.step("", "use_page", json!({ "open": "localhost:47999" })).await.unwrap();
+    assert!(nobody.output.contains("Nothing answers at localhost:47999"), "{}", nobody.output);
+    here.tools.pages.stop().await;
+}

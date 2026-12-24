@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use futures::future::BoxFuture;
 use gpui_kit::base::motion::{MotionReveal, transition};
 use gpui_kit::component::{
@@ -17,8 +18,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, SharedString, Transformation, Window, div,
-    percentage, px, svg,
+    AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, Image, ImageFormat, SharedString,
+    Transformation, Window, div, img, percentage, px, svg,
 };
 use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
 use hub_client::{
@@ -27,6 +28,7 @@ use hub_client::{
         ai::{
             Absence, AiEvent, Answer, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
             ConversationKind, ConversationState, Instead, Made, NewConversation, NewMessage, Queued, WaitsFor,
+            computer::{CommandState, RunningCommand},
         },
         screens::{Look, Touch},
     },
@@ -40,11 +42,13 @@ use uuid::Uuid;
 
 use crate::{
     bubble::{self, Side},
+    changes::{self, Card, Lines, Resizes},
     exactly, look,
     motion::{FOLDING, appear, quick},
     news::beginning,
     page::Assistant,
-    talk::{Built, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn},
+    talk::{Built, Changed, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn},
+    terminal,
     written::Writings,
 };
 
@@ -90,6 +94,11 @@ pub struct Transcript {
     writings: Writings,
     /// The pieces of answers that were in view, by the calls that made them.
     pieces: HashMap<SharedString, Entity<Live>>,
+    /// What the AI did to files, by the number of its row.
+    changes: HashMap<usize, (Arc<Changed>, Entity<Card>)>,
+    /// The same for the steps that somebody looked into, and what the AI looked at there.
+    lines: HashMap<SharedString, Rc<[(SharedString, Option<Lines>)]>>,
+    pictures: HashMap<SharedString, Rc<[Arc<Image>]>>,
     opened: HashSet<Fold>,
     /// The row that is opening or closing, and since when.
     folding: Option<(usize, Instant)>,
@@ -169,6 +178,7 @@ impl Transcript {
             calls: vec![],
             queued: vec![],
             draft: None,
+            commands: vec![],
         };
         let mut this = Self::empty(None, Loaded::Ready(Talk::new(details)));
         this.show_sending(&content, cx);
@@ -278,6 +288,9 @@ impl Transcript {
             texts: HashMap::new(),
             writings: Writings::default(),
             pieces: HashMap::new(),
+            changes: HashMap::new(),
+            lines: HashMap::new(),
+            pictures: HashMap::new(),
             opened: HashSet::new(),
             folding: None,
             copied: None,
@@ -503,11 +516,27 @@ impl Transcript {
         }
 
         for row in &rows[start..new] {
-            if let Row::Answer { number, text, .. } = row
-                && let Some(state) = self.texts.get(number)
-            {
-                state.update(cx, |state, cx| state.set_text(&ready(text), cx));
+            match row {
+                Row::Answer { number, text, .. } => {
+                    if let Some(state) = self.texts.get(number) {
+                        state.update(cx, |state, cx| state.set_text(&ready(text), cx));
+                    }
+                }
+                Row::Changed { number, changed } => {
+                    if let (Some((known, card)), Some(id)) = (self.changes.get_mut(number), self.id)
+                        && known != changed
+                    {
+                        *known = changed.clone();
+                        card.update(cx, |card, cx| card.set(id, changed, cx));
+                    }
+                }
+                _ => {}
             }
+        }
+        // The box around a running command opens and closes.
+        let runs = |rows: &[Row], index: usize| matches!(rows.get(index), Some(Row::Work { steps, .. }) if awaited(steps).is_some());
+        if let Some(index) = (start..new).find(|index| runs(&rows, *index) != runs(&self.rows, *index)) {
+            self.folding = Some((index, Instant::now()));
         }
         if is_live {
             for index in start..new {
@@ -632,6 +661,7 @@ impl Transcript {
             Row::Person(said) => self.person(index, said, shape, time, cx),
             Row::Answer { number, text, is_writing } => self.answer_text(number, text, is_writing, shape, cx),
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),
+            Row::Changed { number, changed } => self.changed(number, &changed, cx),
             Row::Piece(shown) => match self.piece(&shown, cx) {
                 Some(piece) => {
                     let next = self.rows[index..].iter().find_map(|row| match row {
@@ -723,6 +753,26 @@ impl Transcript {
         .detach();
         self.pieces.insert(shown.call.clone(), piece.clone());
         Some(piece)
+    }
+
+    /// What the AI did to files, with the way back.
+    fn changed(&mut self, number: usize, changed: &Arc<Changed>, cx: &mut Context<Self>) -> AnyElement {
+        let Some(id) = self.id else { return div().into_any_element() };
+        let computer = self.conversation().and_then(|conversation| conversation.computer.clone());
+        let (_, card) = self.changes.entry(number).or_insert_with(|| {
+            let card = cx.new(|cx| Card::new(id, computer, changed, cx));
+            cx.subscribe(&card, move |this, _, Resizes(since), cx| {
+                let is_it = |row: &Row| matches!(row, Row::Changed { number: other, .. } if *other == number);
+                if let Some(row) = this.rows.iter().position(is_it) {
+                    cx.emit(Moved::Hold);
+                    this.folding = Some((row, *since));
+                    cx.notify();
+                }
+            })
+            .detach();
+            (changed.clone(), card)
+        });
+        div().w_full().max_w(px(WIDTH)).py(px(4.)).child(card.clone()).into_any_element()
     }
 
     fn person(
@@ -869,7 +919,7 @@ impl Transcript {
                 .steps
                 .iter()
                 .enumerate()
-                .map(|(place, step)| self.step(index, Fold::TurnStep(number, place), false, step, cx))
+                .map(|(place, step)| self.step(index, Fold::TurnStep(number, place), false, step, window, cx))
                 .collect();
             let made = in_full(&turn.made).into_iter().map(|words| {
                 div()
@@ -933,6 +983,9 @@ impl Transcript {
         } else {
             did().next_back().map_or(StepKind::Thinking, |step| step.kind).icon().size(px(16.)).into_any_element()
         };
+        let (added, removed) = Changed::by(steps.iter()).lines();
+        let live = awaited(steps)
+            .map(|command| div().w_full().pl(px(26.)).pt(px(6.)).pb(px(6.)).child(terminal::live(&command, cx)));
         let alone = match steps {
             [step] => Some(step.call.clone()),
             _ => None,
@@ -961,6 +1014,7 @@ impl Transcript {
                 Some(_) => shimmer(words, cx).into_any_element(),
                 None => div().text_body(&style).text_color(c.text_secondary).truncate().child(words).into_any_element(),
             })
+            .children(changes::counts(added, removed, cx))
             .child(
                 svg()
                     .path("icons/chevron-right.svg")
@@ -973,20 +1027,29 @@ impl Transcript {
             let all: Vec<AnyElement> = match steps {
                 // Its name stands there already.
                 [step] if self.has_more(step) => {
-                    let details = self.details(0, step, cx);
+                    let details = self.details(0, step, window, cx);
                     let details = smooth("step-more").children(details);
                     vec![div().w_full().pl(px(26.)).pb(px(8.)).child(details).into_any_element()]
                 }
                 steps => {
                     let last = steps.len() - 1;
                     let all = steps.iter().enumerate();
-                    all.map(|(at, step)| self.step(index, Fold::Step(number, at), at == last, step, cx)).collect()
+                    all.map(|(at, step)| self.step(index, Fold::Step(number, at), at == last, step, window, cx))
+                        .collect()
                 }
             };
             let list = div().w_full().flex().flex_col().pt(px(6.)).pb(px(4.)).children(all).opacity(openness);
             MotionReveal::new(("work-steps", number), openness, list.into_any_element())
         });
-        div().flex().flex_col().items_start().w_full().child(line).children(list).into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .w_full()
+            .child(line)
+            .children(list)
+            .child(smooth(("live", number)).children(live))
+            .into_any_element()
     }
 
     /// The work of a helper, in a window beside this one.
@@ -1012,13 +1075,13 @@ impl Transcript {
     }
 
     fn has_more(&self, step: &Step) -> bool {
-        let is_known = !(step.input.is_empty() && step.output.is_empty());
+        let is_known = !(step.input.is_empty() && step.output.is_empty() && step.changes.is_empty());
         // In a chat, what is behind a step comes when somebody wants to see it.
         step.kind != StepKind::Thinking && (is_known || (self.within.is_some() && !step.call.is_empty()))
     }
 
     /// What went into a step and what came out. Nothing while that is on its way.
-    fn details(&self, place: usize, step: &Step, cx: &mut Context<Self>) -> Option<Div> {
+    fn details(&mut self, place: usize, step: &Step, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let style = cx.style();
         let c = &style.colors;
         if matches!(self.behind.get(&step.call), Some(Behind::OutOfReach)) {
@@ -1057,16 +1120,73 @@ impl Transcript {
                 cx.listener(move |this, _, window, cx| this.show_helper(call.clone(), title.clone(), window, cx)),
             )
         });
-        let parts = [exact("What it did", &step.input), exact("What came back", &step.output)];
+        let mut parts: Vec<AnyElement> = Vec::new();
+        let command = step.given["command"].as_str().filter(|_| step.kind == StepKind::Computer);
+        match command {
+            Some(_) if step.state == StepState::Running => {}
+            Some(command) => parts.push(terminal::done(command, &step.output, cx).into_any_element()),
+            // The lines say all there is to say.
+            None if !step.changes.is_empty() => {}
+            None => {
+                let shown = [exact("What it did", &step.input), exact("What came back", &step.output)];
+                parts.extend(shown.into_iter().flatten().map(Div::into_any_element));
+            }
+        }
+        parts.extend(self.pictures_of(step).iter().map(|picture| {
+            let picture = img(picture.clone()).max_w_full().max_h(px(320.)).rounded(px(10.));
+            div().flex().child(picture).into_any_element()
+        }));
+        for (name, lines) in self.lines_of(step, cx).iter() {
+            let name = (step.changes.len() > 1).then(|| changes::path(name, cx));
+            let lines = lines.as_ref().map(|lines| lines.draw(window, cx));
+            parts.push(div().flex().flex_col().gap(px(4.)).children(name).children(lines).into_any_element());
+        }
         let links = div().flex().ml(px(-8.)).child(exactly).children(helper);
-        Some(div().flex().flex_col().gap(px(6.)).children(parts.into_iter().flatten()).child(links))
+        Some(div().flex().flex_col().gap(px(6.)).children(parts).child(links))
+    }
+
+    fn lines_of(&mut self, step: &Step, cx: &mut Context<Self>) -> Rc<[(SharedString, Option<Lines>)]> {
+        if step.changes.is_empty() {
+            return Rc::default();
+        }
+        let make = || {
+            let lines = step.changes.iter().map(|change| {
+                let lines = Lines::new(&change.path, &change.diff, cx);
+                (SharedString::from(change.path.clone()), lines)
+            });
+            lines.collect()
+        };
+        self.lines.entry(step.call.clone()).or_insert_with(make).clone()
+    }
+
+    fn pictures_of(&mut self, step: &Step) -> Rc<[Arc<Image>]> {
+        if step.pictures.is_empty() {
+            return Rc::default();
+        }
+        let make = || {
+            let pictures = step.pictures.iter().filter_map(|picture| {
+                let bytes = STANDARD.decode(&picture.data).ok()?;
+                Some(Arc::new(Image::from_bytes(ImageFormat::from_mime_type(&picture.media_type)?, bytes)))
+            });
+            pictures.collect()
+        };
+        self.pictures.entry(step.call.clone()).or_insert_with(make).clone()
     }
 
     /// One step, as a point on a line from the first to the last one.
-    fn step(&self, index: usize, fold: Fold, is_last: bool, step: &Step, cx: &mut Context<Self>) -> AnyElement {
+    fn step(
+        &mut self,
+        index: usize,
+        fold: Fold,
+        is_last: bool,
+        step: &Step,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let is_thought = step.kind == StepKind::Thinking;
+        let (added, removed) = Changed::by(std::iter::once(step)).lines();
         let place = match fold {
             Fold::Work(place) | Fold::Step(_, place) | Fold::Turn(place) | Fold::TurnStep(_, place) => place,
         };
@@ -1085,6 +1205,7 @@ impl Transcript {
             .text_body(&style)
             .text_color(c.text_secondary)
             .child(step.words())
+            .children(changes::counts(added, removed, cx))
             .when(has_more, |this| {
                 this.cursor_pointer().hover(|this| this.text_color(c.text)).on_click({
                     let call = step.call.clone();
@@ -1127,7 +1248,7 @@ impl Transcript {
                         }
                     })
                     .when(has_more, |this| {
-                        let more = is_open.then(|| self.details(place, step, cx)).flatten();
+                        let more = is_open.then(|| self.details(place, step, window, cx)).flatten();
                         this.child(smooth(("step-more", place)).in_gap(px(6.)).children(more))
                     }),
             )
@@ -1150,8 +1271,8 @@ impl Transcript {
         let card =
             div().relative().rounded(radius).child(paper(radius)).w_full().flex().flex_col().gap(px(14.)).p(px(18.));
         match call.waits_for {
-            Some(WaitsFor::Approval { question, details, can_always }) => {
-                let button = |name: &'static str, label: &'static str, answer: Answer| {
+            Some(WaitsFor::Approval { question, details, can_always, always }) => {
+                let button = |name: &'static str, label: SharedString, answer: Answer| {
                     Button::new((name, id.as_u128() as u64), label)
                         .on_click(cx.listener(move |this, _, _, cx| this.answer(id, answer.clone(), cx)))
                 };
@@ -1171,12 +1292,16 @@ impl Transcript {
                             .flex_wrap()
                             .items_center()
                             .gap(px(8.))
-                            .child(button("once", "Allow", Answer::AllowOnce).primary())
-                            .child(button("here", "Allow in this chat", Answer::AllowInConversation))
-                            .when(can_always, |this| this.child(button("always", "Always allow", Answer::AllowAlways)))
+                            .child(button("once", "Allow".into(), Answer::AllowOnce).primary())
+                            .child(button("here", "Allow in this chat".into(), Answer::AllowInConversation))
+                            .when(can_always, |this| {
+                                let words = always.map_or("Always allow".into(), |what| format!("Always allow {what}"));
+                                this.child(button("always", words.into(), Answer::AllowAlways))
+                            })
                             .child(div().flex_1())
                             .child(
-                                button("deny", "Don't allow", Answer::Deny { text: String::new() }).kind(Kind::Subtle),
+                                button("deny", "Don't allow".into(), Answer::Deny { text: String::new() })
+                                    .kind(Kind::Subtle),
                             ),
                     )
                     .into_any_element()
@@ -1247,6 +1372,13 @@ impl Transcript {
             )
             .into_any_element()
     }
+}
+
+/// The command that the AI waits for right now.
+fn awaited(steps: &[Step]) -> Option<Arc<RunningCommand>> {
+    let is_live = |command: &&Arc<RunningCommand>| command.state == CommandState::Running && !command.in_background;
+    let steps = steps.iter().rev().filter(|step| step.state == StepState::Running);
+    steps.filter_map(|step| step.command.as_ref()).find(is_live).cloned()
 }
 
 /// What somebody wrote, the way it looks in every chat.

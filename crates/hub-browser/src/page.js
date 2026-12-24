@@ -232,16 +232,30 @@
             return spot;
         },
 
-        // Gets a field ready to be typed into.
-        focus(n) {
+        // Gets a field ready to be typed into. Fields for a day, a time or a color take what they should say at once, and
+        // then nothing is left to type.
+        focus(n, text, may_be_secret) {
             const element = find(n);
             const what = kind_of_field(element);
-            if (what === 'secret') {
+            if (what === 'secret' && !may_be_secret) {
                 throw new Error('Passwords, codes and card numbers are only for the person. Ask them to do this part themselves');
             }
             if (what === 'file') throw new Error('Files cannot be handed to a website');
             element.scrollIntoView({ block: 'center', behavior: 'instant' });
             element.focus();
+            const example = {
+                date: '2026-05-17', time: '18:30', 'datetime-local': '2026-05-17T18:30', month: '2026-05', week: '2026-W20',
+                color: '#3f7ae0', range: '5',
+            }[element.tagName === 'INPUT' ? element.type : ''];
+            if (example) {
+                // The way of the browser itself, because some pages put their own in front of it.
+                Object.getOwnPropertyDescriptor(element.ownerDocument.defaultView.HTMLInputElement.prototype, 'value').set.call(element, text);
+                const same = element.type === 'range' ? Number(element.value) === Number(text) : element.value.toLowerCase() === text.toLowerCase();
+                if (!same) throw new Error(`Number ${n} does not take “${short(text)}”. Write it like ${example}`);
+                element.dispatchEvent(new Event('input', { bubbles: true }));
+                element.dispatchEvent(new Event('change', { bubbles: true }));
+                return false;
+            }
             if (element.select) element.select();
             else element.ownerDocument.getSelection().selectAllChildren(element);
             return true;

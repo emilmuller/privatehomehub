@@ -433,14 +433,17 @@ impl Store {
             .await?)
     }
 
-    /// Which of these mails are here already.
-    pub async fn known(&self, mailbox: Uuid, message_ids: &[String]) -> Result<HashSet<String>> {
-        let known: Vec<String> =
-            sqlx::query_scalar("select message_id from mails where mailbox = $1 and message_id = any($2)")
-                .bind(mailbox)
-                .bind(message_ids)
-                .fetch_all(&self.0)
-                .await?;
+    /// Which of these mails in a folder are here already, so that nobody has to fetch them. What is among the sent ones
+    /// counts only once it is known to be from the person, see [`add_mail`].
+    pub async fn known(&self, mailbox: Uuid, folder: &FolderRow, message_ids: &[String]) -> Result<HashSet<String>> {
+        let known: Vec<String> = sqlx::query_scalar(
+            "select message_id from mails where mailbox = $1 and message_id = any($2) and (is_mine or not $3)",
+        )
+        .bind(mailbox)
+        .bind(message_ids)
+        .bind(folder.role() == Some(FolderRole::Sent))
+        .fetch_all(&self.0)
+        .await?;
         Ok(known.into_iter().collect())
     }
 
@@ -668,6 +671,8 @@ impl Store {
             "select m.id, m.thread, m.sender, m.subject, left(m.body, 300) as beginning, t.kind, m.seen
              from mails m join threads t on t.id = m.thread
              where m.id > $1 and not m.is_mine and m.at > now() - interval '2 days'
+                 -- What people send to themselves is no news, and what only says so even less.
+                 and m.sender ->> 'address' <> (select address from mailboxes where id = m.mailbox)
                  and exists (select from copies c join folders f on f.id = c.folder
                      where c.mail = m.id and coalesce(f.role, '') not in ('spam', 'trash'))
              order by m.id desc limit $2",
@@ -782,10 +787,10 @@ impl Store {
 
     // For the index
 
-    /// Every mail that a search may show, the newest first.
-    pub async fn findable(&self) -> Result<Vec<Uuid>> {
-        let query = format!("select m.id from mails m where {FINDABLE} order by m.at desc");
-        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(query)).fetch_all(&self.0).await?)
+    /// Every mail that a search may show, the newest first, and whether the person wrote it.
+    pub async fn findable(&self) -> Result<Vec<(Uuid, bool)>> {
+        let query = format!("select m.id, m.is_mine from mails m where {FINDABLE} order by m.at desc");
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).fetch_all(&self.0).await?)
     }
 
     pub async fn still_findable(&self, ids: &[Uuid]) -> Result<Vec<Uuid>> {
@@ -803,11 +808,12 @@ impl Store {
         Ok(sqlx::query_scalar("delete from to_index returning mail").fetch_all(&self.0).await?)
     }
 
-    /// Where the service has a mail: folder and number.
+    /// Where the service has a mail: folder and number. What the person sent comes first, because another mail can say
+    /// that it is the same.
     pub async fn whereabouts(&self, mail: Uuid) -> Result<Vec<(String, Option<i64>)>> {
         Ok(sqlx::query_as(
             "select f.path, c.uid from copies c join folders f on f.id = c.folder
-             where c.mail = $1 and f.path is not null order by c.uid is null",
+             where c.mail = $1 and f.path is not null order by c.uid is null, f.role is distinct from 'sent'",
         )
         .bind(mail)
         .fetch_all(&self.0)
@@ -1331,6 +1337,22 @@ async fn thread_for(
     Ok(*first)
 }
 
+/// Whether the person wrote a mail themselves. Anybody can write their address into one as the sender, so that is not enough.
+/// It has to be among the sent ones, where nobody else can put anything, or somewhere else without having come through the
+/// post.
+fn is_by_person(mailbox: &MailboxRow, folder: &FolderRow, content: &Content) -> bool {
+    match folder.role() {
+        Some(FolderRole::Sent) => true,
+        Some(FolderRole::Inbox | FolderRole::Spam) => false,
+        _ => content.from.address == mailbox.address && !content.was_delivered,
+    }
+}
+
+/// Takes in a mail, unless it is known.
+///
+/// What people send to a group or to themselves also comes back to them, and may be here before the one they sent. Then the
+/// sent one takes its place, with everything it says. Otherwise somebody else could send a mail with the same id, and
+/// would have put words into the person's mouth.
 async fn add_mail(
     tx: &mut PgConnection,
     mailbox: &MailboxRow,
@@ -1339,16 +1361,18 @@ async fn add_mail(
     seen: bool,
     flagged: bool,
 ) -> Result<(Uuid, Uuid)> {
-    let known: Option<(Uuid, Uuid)> =
-        sqlx::query_as("select id, thread from mails where mailbox = $1 and message_id = $2")
+    let is_mine = is_by_person(mailbox, folder, &content);
+    let known: Option<(Uuid, Uuid, bool)> =
+        sqlx::query_as("select id, thread, is_mine from mails where mailbox = $1 and message_id = $2")
             .bind(mailbox.id)
             .bind(&content.message_id)
             .fetch_optional(&mut *tx)
             .await?;
-    if let Some(known) = known {
-        return Ok(known);
+    if let Some((mail, thread, was_mine)) = known
+        && (was_mine || !is_mine)
+    {
+        return Ok((mail, thread));
     }
-    let is_mine = content.from.address == mailbox.address || folder.role() == Some(FolderRole::Sent);
     // Nothing is older than the first mail program or comes from the future.
     let now = Timestamp::now();
     let at = content.at.filter(|at| *at > Timestamp::UNIX_EPOCH).unwrap_or(now).min(now);
@@ -1403,7 +1427,13 @@ async fn add_mail(
     let mail = sqlx::query_scalar(
         "insert into mails (mailbox, thread, message_id, refs, sender, receivers, copied, reply_to, subject, at, body,
              quoted, files, has_page, unsubscribe, is_mine, seen, flagged, words)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, to_tsvector('simple', $19)) returning id",
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, to_tsvector('simple', $19))
+         on conflict (mailbox, message_id) do update set thread = excluded.thread, refs = excluded.refs,
+             sender = excluded.sender, receivers = excluded.receivers, copied = excluded.copied,
+             reply_to = excluded.reply_to, subject = excluded.subject, at = excluded.at, body = excluded.body,
+             quoted = excluded.quoted, files = excluded.files, has_page = excluded.has_page,
+             unsubscribe = excluded.unsubscribe, is_mine = excluded.is_mine, words = excluded.words
+         returning id",
     )
     .bind(mailbox.id)
     .bind(thread)

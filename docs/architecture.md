@@ -208,8 +208,8 @@ flowchart LR
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
-| `hub-local` | The AI's hands on the computer the app runs on: files in chosen folders, and commands |
-| `hub-browser` | A browser without a window, for the AI: reads pages as text with numbers, clicks and types |
+| `hub-local` | The AI's hands on the computer the app runs on: files in chosen folders, commands, and the way back |
+| `hub-browser` | A browser without a window, for the AI on the hub and in the Workshop: reads pages as text with numbers, clicks and types, and films them for people |
 | `hub-internet` | Opens addresses on the public internet and never a device at home |
 | `hub-release` | What a version is, who signed it, and getting it from GitHub, a website or a folder |
 | `hub-keeper` | Keeps the hub running, puts new versions in place and goes back when one does not work. Knows nothing about homes. |
@@ -236,7 +236,7 @@ flowchart LR
 | `hub-accounts-ui` | The form with which people let the hub into an account at another service, whatever it is for |
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
 | `hub-posts-ui` | The page with posts, and the place to write one |
-| `hub-chat-ui` | The screens for talking to the AI and for choosing it |
+| `hub-chat-ui` | The screens for talking to the AI, for making things with it in the Workshop, and for choosing it |
 | `hub-messages-ui` | The screens for chats between people, and the map with those who share where they are. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos, files and devices come from the crates they belong to. Also puts diagrams and formulas into any text. |
 | `hub-figures` | Draws diagrams from Mermaid and formulas from LaTeX as SVG, without a browser and in the colours it is given. Knows nothing of the desktop, so that phones can use it. |
@@ -335,7 +335,7 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 **What a row becomes** (`hub-index/src/home.rs`). An entity is one thing, together with its details in other tables, the names of what it belongs to, and its links as sentences. A row with an id but without an entity is a thing too. If something gets another name, what mentions it is read again.
 
-**Files and photos** (`hub-files/src/findable.rs`) are found by their name, folder, albums and place, who is in them, what is written in them page by page, and what people say about them. A picture in a document is a thing of its own, with its caption as its title and the document and the page as the place it belongs to. What pictures show has no words, so `Source::look_for` asks the model that looks at them. It says how likely each is right, measured on photos whose content is known, and photos count a little less than words, because a question such as "is the dog vaccinated" has an answer that is better than photos of the dog. While somebody types, `Source::get_ready` loads that model.
+**Files and photos** (`hub-files/src/findable.rs`) are found by their name, folder, albums and place, who is in them, what is written in them page by page, and what people say about them. A picture in a document is a thing of its own, with its caption as its title and the document and the page as the place it belongs to. What pictures show has no words, so `Source::look_for` asks the model that looks at them. It says how likely each is right, measured on photos whose content is known, and photos count a little less than words, because a question such as "is the dog vaccinated" has an answer that is better than photos of the dog. While somebody types, `Source::get_ready` loads that model. Files from a mail, from another home and among the letters are marked as made by somebody who does not live here (`Viewer::handing_on`, `Files::come_from_outside`). The mark belongs to the content, so copies and what is in a document have it too.
 
 **The AI** has one tool for all of it, `search` (`hub-agent/src/tools/find.rs`). It shows eight short passages at a time, says how many more there are, and goes on from there when it is called again. In a chat it searches what the chat may know, for an app of somebody else only the family's shelf unless the person allowed more, and while it puts the wiki in order only what may be on the lines it writes. A conversation in which something private was found is private from then on. What was said to the AI and its skills are two sources in `hub-agent/src/finds.rs`, the wiki brings its own.
 
@@ -431,6 +431,7 @@ Everything that is installed belongs to the user who installs it, so nothing ask
 
 - **The app.** `PrivateHomeHubSetup.exe` is the app itself under another name. When somebody opens it, it puts itself in place, adds itself to the Start menu and to the list of apps in the settings of Windows, and opens from there. It asks nothing, because everything there is to choose comes in the app. `--uninstall` takes the programs away again, which is what the settings of Windows call.
 - **The hub.** `homehub-server install` is the only thing that puts a hub in place: it gets the programs, stops the hub that may be there, starts the new one, and waits until it runs. Everything else only brings that program to where the hub is to live. `hub-setup` does that for the app, on the same computer or on a small one that it reaches with SSH, such as a Raspberry Pi. `scripts/install.sh` does it for whoever prefers a terminal. With `--for-app` it says how it goes in lines of JSON (`hub_protocol::setup`), and at the end the link with which the owner makes the hub theirs. That link is a secret until then, so it is only ever handed to the app that asked.
+- **The rest of the family** gets an invitation, which the owner copies under People. It says where to get the app and has the link in it that works once. People paste all of it into the app, which finds the link in there. A build that trusts no release key leaves out where to get the app, because there is nothing to get.
 - **PostgreSQL** needs three libraries of Microsoft that a fresh Windows does not have. They are in the package of the hub, and the hub shows PostgreSQL where they are. Our own programs are built so that they need none.
 
 ## Updates
@@ -441,14 +442,14 @@ A new version must never cost a family anything: not their data, not their eveni
 
 **The hub.** It looks for a new version once a day, checks and unpacks it, and installs it between three and five at night, unless somebody is in a call. The owner can do it at once, or switch the nights off, under Settings, Updates.
 
-1. The old version writes down what does not work already, stops, and copies its data aside. Photos, files and models are not part of the copy, because no version changes them, so this takes seconds.
-2. The keeper moves the old programs aside and starts the new ones.
+1. The old version writes down what does not work already, and stops.
+2. When it is gone, the keeper copies its data aside. Not before, because Windows lets nobody copy what a program still holds open. Photos, files and models are not part of the copy, because no version changes them, so this takes seconds. Without a copy, nothing changes: the old version starts again and says why, and tries it once more in the next night. Then the keeper moves the old programs aside and starts the new ones.
 3. The new version changes the databases to its needs and then asks itself for something out of every part of the home, with the eyes of everybody who lives there (`trial.rs` in `hub-server`). Until all of that works, it lets nobody in. So nobody can have written anything yet.
 4. If it ends, takes too long, or the computer goes off before that, the old programs and the old data come back, and the owner reads why under Updates. That version is not tried again by itself.
 
 Once a version has let people in, nothing brings old data back by itself, because that would take away what they did since. If a version ends again and again later on and has left the databases as they were, the old programs come back alone.
 
-The keeper is the one that watches, so it is never the one that is new. It is replaced after the new hub works, by starting the new keeper in its own place.
+The keeper is the one that watches, so it is never the one that is new. Its file is replaced once the new hub works, and the new keeper takes over the next time that somebody starts the hub.
 
 **The app** gets new versions from its hub, not from the internet, so it never needs anything the hub does not have yet. It checks the signature itself all the same. It gets them quietly and uses them the next time it starts, or right away when it has no window open. The version before starts the new one, waits until it has shown something, and otherwise puts itself back.
 
@@ -597,6 +598,8 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Both sides stay the same** (`work`, `sync`). One task for each mailbox stays connected over IMAP and hears at once of what is new, or looks every minute where a service cannot say so. What somebody does here shows immediately and is written down as an errand, which the service gets as soon as it can be reached. Mail in several folders, such as at Gmail, is one mail with several copies.
 
+**Who wrote it** (`is_by_person` in `store`). Anybody can write any sender into a mail. A mail counts as the person's own only if it is among the sent ones, or has their address and never came through the post. The app says "You" and the AI hears "the person" for these alone. Everything else has the label `OUTSIDE` in the index, also when it says that somebody at home wrote it.
+
 **What a mail says** (`content`, `text`) becomes simple text. Signs of a design go, tables that are tables stay, and what a mail repeats of earlier ones is folded away. The app loads no pictures from elsewhere, because they tell the sender who looked and when. The page as its sender designed it opens in the browser, without scripts. Files are fetched again when somebody opens them, so that the copy stays small.
 
 **Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
@@ -611,7 +614,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 ## The AI
 
-`hub-agent` lets a model work until a task is done. Its design follows the durable harness of [pi](https://github.com/badlogic/pi-mono): whatever happens is first written into the database and then shown. `work.rs` looks there to find out what comes next, so after a restart it goes on by itself.
+`hub-agent` lets a model work until a task is done. Its design follows the durable harness of [pi](https://github.com/earendil-works/pi): whatever happens is first written into the database and then shown. `work.rs` looks there to find out what comes next, so after a restart it goes on by itself.
 
 **Books.** Each account has a database `chats_…` for conversations, schedules, notifications and skills. Only the harness has access. The AI reads it through tools, because it must not be able to say by itself that something private no longer is.
 
@@ -635,11 +638,16 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Web.** Only addresses on the public internet can be opened, checked after the name was looked up and at every redirect. Otherwise a web page could send the AI to the router.
 
-**The person's own computer.** Somebody can pick a folder there for a conversation, in the field where they write or by dropping it on it. The AI still thinks on the hub, and asks the app to do what has to happen on that computer (`hub-local`): list, read, search, write and change files, and run commands. The work goes on while the person is elsewhere in the app, and waits while the app is closed.
+**The person's own computer.** In the Workshop, a conversation belongs to a folder on somebody's computer. The AI still thinks on the hub, and asks the app to do what has to happen there (`hub-local`): find, read, search, write and change files, and run commands. The work goes on while the person is elsewhere in the app, and waits while the app is closed. Much of how this works was learned from the coding agents [pi](https://github.com/earendil-works/pi) and [oh-my-pi](https://github.com/can1357/oh-my-pi), and from studies of what models get wrong.
 
-- Which folders may be used is written down on that computer, for each person on their own. So a hub that asks for another folder gets nothing, and neither do paths and links that lead out of the folder.
-- Changes and commands need permission, each kind on its own. Commands are not confined to the folder, so they can never be allowed for good. Nothing is written into `.git`, because git runs what is in there.
-- When somebody stops the AI or signs out, a running command ends together with everything it has started.
+- **What it knows.** Before it thinks for the first time, the hub asks the app to look around (`Surroundings`): the system, the programs that are installed, what lies in the folder, the branch, and the rules (`AGENTS.md`, `CLAUDE.md`) and skills of the project. `folder.rs` in `hub-agent` makes instructions and background out of that, in the place of what the AI knows about the home. It has a short list of tools there and can ask the AI of the home for the rest (`ask_home`).
+- **Changing files.** The AI sees files with line numbers. To change some lines it names the first and the last one and says what stands there (`edit.rs`). If that is not true any more, the lines are looked for nearby, and a change that fits nowhere is refused with what is there now. So nothing is ever changed in the wrong place, and the AI does not have to repeat what it replaces. `desk.rs` remembers what it has read, and refuses to write over something it does not know.
+- **Commands** run in Git Bash on Windows, like the AI expects. What takes long goes on in the background, and its end comes as a notice. When the person says something meanwhile, the AI stops waiting (`ComputerHurry`). People see the last lines live. When somebody signs out, everything ends that was started.
+- **Pages.** With `use_page` the AI opens what it makes in a browser on that computer (`pages.rs`), clicks through it, reads the console and gets a picture. People see that very page live beside the conversation and can use it at the same time. `site.rs` shows the folder as a website, so nobody has to start a server, under a name in `localhost` that cannot be guessed. A change to a file loads the page again.
+- **Undo.** `history.rs` keeps the content of the folder before and after each step, also of what a command has changed, for a month. Everything between two things that a person said can be undone together and done again, and if somebody changed the files since then, the app says so first.
+- **How freely** it works is the person's choice for each folder (`Freedom`): only look, ask about everything, change files, or work freely. Only the app on that computer can change it. `commands.rs` in `hub-agent` reads a command the way a shell does: what only looks never needs a yes, and what reaches further than the folder, such as `git push` or `sudo`, always does. For the rest somebody can say yes for good to one kind, such as `npm test`.
+- A page can tell a website what is in the folder. So it only reaches programs on the same computer and well-known places for fonts and libraries. Every other host needs a yes, unless the AI may work freely.
+- Which folders may be used is written down on that computer, for each person on their own. So a hub that asks for another folder gets nothing, and neither do paths and links that lead out of the folder. Nothing is written into `.git`, because git runs what is in there. A command is not confined to the folder, so the choice to let it work freely says so.
 
 **What it costs.** Every request goes through `spending.rs`, which works out the price from the tokens and stops when the owner's limit for the month is reached. A model whose price it does not know counts as an expensive one, and models at home are free. The list of prices is in `hub-ai/src/price.rs`.
 
@@ -647,9 +655,10 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Browser.** Many pages have to be used and not only read. `hub-browser` starts a browser that is installed on the hub's computer, such as Chrome or Edge, and speaks its DevTools protocol. The AI gets a page as text in which everything that can be used has a number, which takes far fewer tokens than pictures and works with every model. Clicks and keys are real ones, so pages behave as they do for people.
 
-- The browser reaches the world only through a proxy of our own (`gate.rs`), which looks up names itself and leads nowhere but to the public internet.
+- The browser reaches the world only through a proxy of our own (`gate.rs`), which looks up names itself. How far it leads is decided for each conversation (`Reach`), and never to other devices at home. On the hub that is the public internet, and in the Workshop the computer itself.
 - Every conversation has a clean browser that is signed in nowhere and forgets everything after ten quiet minutes.
 - Passwords, codes and card numbers cannot be typed, whatever the AI wants. In a private conversation, using a page needs the person's permission for that website, because even the choice of a button tells it something.
+- `View` films a page for people while the AI uses it, and passes on what they do there with their own pointer and keys. Pictures only come when something on the page changes.
 - The browser listens on a port of the hub's computer while it runs. Somebody else with an account on that same computer could use it then, but would find nothing in it that belongs to anybody. Before it may be signed in somewhere, this has to become a pipe.
 
 **For other AI apps** the hub speaks the Model Context Protocol at `/mcp`, behind the door for other apps (`mcp.rs`). They get a few of the tools our own AI has, and `ask_hub_ai`, which hands it a whole task that goes on when the other app is gone. What an app may do follows from what its person allowed, not from questions in between: without private things, the private database and the tools around it do not exist. Every request stands on its own, so there are no sessions to keep.
@@ -677,7 +686,7 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 - Before a screen is saved, the hub runs it, tries its actions and opens every tab, and takes all of that back. The AI reads what people would see. If a screen breaks later, because a table changed, people can hand it to the AI with one press.
 - Every version stays, so each change can be undone.
 
-**In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works.
+**In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. The Workshop is the same page in another place (`Place::Workshop`): its conversations are listed by folder instead of being one long chat. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.
 
 ## Plugins
 

@@ -139,10 +139,11 @@ impl Job for UseDevices {
             format!("{}{room}: {}", device.name, command.name)
         });
         Ok(Some(Request {
-            key: format!("house:{}", key.collect::<Vec<_>>().join(",")),
+            keys: vec![format!("house:{}", key.collect::<Vec<_>>().join(","))],
             question: format!("{}?", input.what.trim_end_matches(['.', '?', '!'])),
             details: lines.collect::<Vec<_>>().join("\n"),
             can_always: false,
+            always: None,
         }))
     }
 

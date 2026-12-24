@@ -6,6 +6,7 @@ use hub_protocol::{
         ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
         Ideas, Initiative, LookedAround, NewConversation, NewMessage, Notification, Permission, Placed, Queued,
         Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion,
+        computer::{ComputerNews, RunningCommand},
     },
     screens::{Look, Touch},
 };
@@ -159,6 +160,16 @@ impl Ai {
 
     pub async fn computer_result(&self, call: Uuid, result: &ComputerResult) -> Result<(), Error> {
         self.post(&format!("/calls/{call}/result"), result).await
+    }
+
+    /// Says how a command on this computer is getting on.
+    pub async fn computer_runs(&self, command: &RunningCommand) -> Result<(), Error> {
+        self.post("/computer/commands", command).await
+    }
+
+    /// Something happened on this computer that a conversation should know.
+    pub async fn computer_news(&self, conversation: Uuid, news: &ComputerNews) -> Result<(), Error> {
+        self.post(&format!("/conversations/{conversation}/news"), news).await
     }
 
     pub async fn schedules(&self) -> Result<Vec<Schedule>, Error> {

@@ -194,7 +194,7 @@ impl Visit {
         let left = fresh.len().saturating_sub(BATCH);
         fresh.truncate(BATCH);
         if !fresh.is_empty() {
-            let arrived = self.fetch(&fresh).await?;
+            let arrived = self.fetch(folder, &fresh).await?;
             if !self.store.take_in(&self.mailbox, folder, arrived).await? {
                 return Ok(Looked::Interrupted);
             }
@@ -240,7 +240,7 @@ impl Visit {
         Ok(marks)
     }
 
-    async fn fetch(&mut self, uids: &[i64]) -> Result<Vec<Arrived>, Stopped> {
+    async fn fetch(&mut self, folder: &FolderRow, uids: &[i64]) -> Result<Vec<Arrived>, Stopped> {
         const ABOUT: &str = "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])";
         struct About {
             uid: u32,
@@ -261,7 +261,7 @@ impl Visit {
         .await?;
 
         let ids: Vec<_> = about.iter().filter_map(|one| one.message_id.clone()).collect();
-        let known = self.store.known(self.mailbox.id, &ids).await?;
+        let known = self.store.known(self.mailbox.id, folder, &ids).await?;
         let mut arrived = vec![];
         let mut wanted = vec![];
         for one in about {
