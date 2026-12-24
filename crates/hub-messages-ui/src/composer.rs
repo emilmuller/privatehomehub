@@ -12,7 +12,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, BoxShadow, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
     Focusable, Img, Pixels, RenderImage, Role, SharedString, Subscription, Window, div, img, px, relative, white,
 };
-use hub_app::{Account, ask_files, failure, online};
+use hub_app::{Account, ask_files, failure, half_written, keep_half_written, online};
 use hub_chat_ui::{look, motion::quick};
 use hub_client::{
     Prepared, Source,
@@ -74,18 +74,26 @@ enum State {
     Failed(SharedString),
 }
 
+fn place(chat: Uuid) -> String {
+    format!("chat:{chat}")
+}
+
 impl Composer {
     pub fn new(chat: Uuid, chats: Entity<Chats>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = cx.new(|cx| {
-            TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Write a message")
+            let text = TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true);
+            text.placeholder("Write a message").default_value(half_written(place(chat), cx).unwrap_or_default())
         });
         let picker = cx.new(|cx| EmojiPicker::new(window, cx));
         let changes = [
             cx.subscribe_in(&text, window, |this, _, event, window, cx| match event {
                 InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
                 InputEvent::Change => {
-                    if !this.is_empty(cx) && !matches!(this.about, Some(About::Edit { .. })) {
-                        this.chats.read(cx).tell_writing(this.chat, cx);
+                    if !matches!(this.about, Some(About::Edit { .. })) {
+                        if !this.is_empty(cx) {
+                            this.chats.read(cx).tell_writing(this.chat, cx);
+                        }
+                        this.keep(cx);
                     }
                     cx.notify();
                 }
@@ -112,6 +120,22 @@ impl Composer {
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| text.focus(window, cx));
+    }
+
+    /// Puts words there to go on with. What somebody has written already stays.
+    pub fn begin(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget_about(window, cx);
+        let before = self.text.read(cx).value().trim_end().to_owned();
+        let text = if before.is_empty() { words.to_owned() } else { format!("{before}\n{words}") };
+        self.text.update(cx, |field, cx| field.set_value(text, window, cx));
+        self.keep(cx);
+        self.focus(window, cx);
+    }
+
+    /// Whoever comes back later finds what they have begun to write.
+    fn keep(&self, cx: &mut Context<Self>) {
+        let text = self.text.read(cx).value();
+        keep_half_written(place(self.chat), text, cx);
     }
 
     fn is_empty(&self, cx: &App) -> bool {
@@ -168,6 +192,7 @@ impl Composer {
         self.about = None;
         self.chats.read(cx).say(self.chat, content);
         self.text.update(cx, |text, cx| text.set_value("", window, cx));
+        self.keep(cx);
         cx.emit(Sent);
         cx.notify();
     }

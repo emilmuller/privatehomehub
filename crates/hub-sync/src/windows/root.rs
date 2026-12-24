@@ -1,7 +1,9 @@
 //! The folder as a place of its own at the side of Explorer.
 
 use std::{
-    fs, io,
+    fs::{self, OpenOptions},
+    io,
+    os::windows::fs::OpenOptionsExt,
     path::Path,
     sync::{Arc, Mutex},
     thread,
@@ -9,7 +11,7 @@ use std::{
 };
 
 use cloud_filter::{
-    ext::ProviderStatus,
+    ext::{FileExt, ProviderStatus},
     root::{
         Connection, HydrationPolicy, HydrationType, PopulationType, SecurityId, Session as Listening, SyncRootId,
         SyncRootIdBuilder, SyncRootInfo,
@@ -18,12 +20,15 @@ use cloud_filter::{
 use hub_client::Session;
 use tokio::{runtime::Handle, sync::mpsc::UnboundedSender};
 use uuid::Uuid;
-use windows::Win32::Foundation::ERROR_NOT_FOUND;
+use windows::Win32::{
+    Foundation::ERROR_NOT_FOUND,
+    Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES},
+};
 
 use super::{WindowsDisk, answers::Answers, lock, plain};
 use crate::{
     disk::clear,
-    drive::{Going, Now, Place, Show, Shown},
+    drive::{Going, Left, News, Now, Place, Show, Shown},
     place::is_litter,
 };
 
@@ -50,8 +55,9 @@ fn id(person: Uuid) -> io::Result<SyncRootId> {
 }
 
 /// Windows gets confused when several folders come at the same moment, also from other programs. Then it leaves half of
-/// one behind, and the next try works.
-fn register(id: &SyncRootId, info: &SyncRootInfo) -> io::Result<()> {
+/// one behind, and the next try works. One that `is_there` already stays as it is, because Windows deletes what is not
+/// here as a whole when it lets go of a folder.
+fn register(id: &SyncRootId, info: &SyncRootInfo, is_there: bool) -> io::Result<()> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _turn = lock(&ONE_AT_A_TIME);
     let mut tries = 0;
@@ -59,7 +65,9 @@ fn register(id: &SyncRootId, info: &SyncRootInfo) -> io::Result<()> {
         let Err(error) = id.register(info.clone()) else { return Ok(()) };
         tries += 1;
         tracing::debug!(%error, tries, "Windows did not take the folder");
-        forget(id)?;
+        if !is_there {
+            forget(id)?;
+        }
         if tries == 5 {
             return Err(plain(error));
         }
@@ -75,23 +83,51 @@ fn forget(id: &SyncRootId) -> io::Result<()> {
     }
 }
 
+/// Whether Windows takes this folder itself for one of ours, and not only remembers that there was one with its path.
+fn is_root(path: &Path) -> io::Result<bool> {
+    let folder = match OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES.0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+        .open(path)
+    {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        folder => folder?,
+    };
+    folder.in_sync_root().map_err(plain)
+}
+
+/// Nothing is left of the folder but what Windows remembers.
+fn forget_ghost(id: &SyncRootId) {
+    if let Err(error) = forget(id) {
+        tracing::debug!(%error, "Windows still remembers a folder that is gone");
+    }
+}
+
 impl Show for Explorer {
     type Shown = Mounted;
 
-    fn show(&self, place: &Place, session: &Session, news: UnboundedSender<Option<String>>) -> io::Result<Mounted> {
+    fn show(&self, place: &Place, session: &Session, news: UnboundedSender<News>) -> io::Result<Mounted> {
         let Place { person, path, name, icon, .. } = place;
-        fs::create_dir_all(path)?;
         let id = id(*person)?;
         let old = id.info().ok();
-        let is_same = old.as_ref().is_some_and(|old| {
-            (old.path(), old.display_name(), old.icon(), old.version())
-                == (path.clone(), name.into(), icon.into(), VERSION.into())
-        });
+        if let Some(old) = old.as_ref().map(SyncRootInfo::path).filter(|old| old != path)
+            && is_root(&old)?
+        {
+            WindowsDisk::new(&old)?.make_whole("")?;
+            forget(&id)?;
+        }
+        let is_there = is_root(path)?;
+        if !is_there && old.is_some() {
+            forget_ghost(&id);
+        }
+        fs::create_dir_all(path)?;
+        let is_same = is_there
+            && old.is_some_and(|old| {
+                (old.path(), old.display_name(), old.icon(), old.version())
+                    == (path.clone(), name.into(), icon.into(), VERSION.into())
+            });
         // Windows goes through the whole folder again when it hears of it once more.
         if !is_same {
-            if old.is_some_and(|old| old.path() != *path) {
-                forget(&id)?;
-            }
             let info = SyncRootInfo::default()
                 .with_display_name(name)
                 .with_icon(icon)
@@ -105,7 +141,7 @@ impl Show for Explorer {
                 .with_hydration_policy(HydrationPolicy::AutoDehydrationAllowed)
                 .with_path(path)
                 .map_err(plain)?;
-            register(&id, &info)?;
+            register(&id, &info, is_there)?;
         }
         let disk = Arc::new(WindowsDisk::new(path)?);
         let answers = Answers {
@@ -119,17 +155,23 @@ impl Show for Explorer {
         Ok(Mounted { connection, disk })
     }
 
-    fn take_away(&self, place: &Place, mounted: Option<Mounted>) -> io::Result<bool> {
-        if !place.path.exists() {
-            return Ok(true);
+    fn take_away(&self, place: &Place, mounted: Option<Mounted>) -> io::Result<Left> {
+        let id = id(place.person)?;
+        if is_root(&place.path)? {
+            let disk = match &mounted {
+                Some(mounted) => mounted.disk.clone(),
+                None => Arc::new(WindowsDisk::new(&place.path)?),
+            };
+            clear(&*disk, "")?;
+            // While somebody can still answer when Windows asks for the rest.
+            disk.make_whole("")?;
+            drop((mounted, disk));
+            forget(&id)?;
+        } else {
+            drop(mounted);
+            forget_ghost(&id);
         }
-        let is_empty = match &mounted {
-            Some(mounted) => clear(&*mounted.disk, "")?,
-            None => clear(&WindowsDisk::new(&place.path)?, "")?,
-        };
-        drop(mounted);
-        forget(&id(place.person)?)?;
-        Ok(is_empty && gone(&place.path))
+        Ok(if gone(&place.path) { Left::Nothing } else { Left::Files })
     }
 }
 
@@ -140,7 +182,10 @@ fn gone(path: &Path) -> bool {
             let _ = fs::remove_file(entry.path());
         }
     }
-    fs::remove_dir(path).is_ok()
+    match fs::remove_dir(path) {
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+        Ok(()) => true,
+    }
 }
 
 impl Shown for Mounted {

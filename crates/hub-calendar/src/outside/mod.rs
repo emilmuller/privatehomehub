@@ -228,6 +228,7 @@ impl Calendars {
                 description: String::new(),
                 color: found.color,
                 icon: None,
+                people: vec![viewer.person],
                 content: CalendarContent::Connected { service, can_write: found.can_write },
             };
             let calendar = store.add_calendar(crate::check_calendar(details)?).await?;
@@ -303,7 +304,12 @@ impl Calendars {
         to.know_people(&self.family, &people).await?;
         let (events, changed): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.series_id.is_none());
         let rows = events.into_iter().chain(changed).map(Change::Add).collect();
-        let moved = to.add_calendar_as(id, calendar.details.clone()).await?;
+        let mut details = calendar.details.clone();
+        if audience == Audience::Family && details.people.is_empty() {
+            // As long as only they could see it, nobody had to say so.
+            details.people = vec![viewer.person];
+        }
+        let moved = to.add_calendar_as(id, details).await?;
         to.apply(rows).await?;
         to.remember_like(from, id).await?;
         if let Some(owner) = owner {

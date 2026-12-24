@@ -99,6 +99,31 @@ pub struct LoginStarted {
     pub response: Bytes,
 }
 
+/// How somebody begins to choose a code that gets in on this device, in place of their password.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodeStart {
+    pub request: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodeStarted {
+    pub response: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodeFinish {
+    pub upload: Bytes,
+}
+
+/// The answer to a [`LoginStart`] with a code.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodeLoginStarted {
+    #[serde(flatten)]
+    pub login: LoginStarted,
+    /// How many tries are left if this code is wrong. The app finds that out by itself.
+    pub left: u8,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoginFinish {
     pub login_id: Uuid,
@@ -109,6 +134,9 @@ pub struct LoginFinish {
 pub struct SignedIn {
     pub token: String,
     pub wrapped_account_key: Bytes,
+    /// Whether this user still has a code on this device.
+    #[serde(default)]
+    pub has_code: bool,
     pub me: Me,
 }
 

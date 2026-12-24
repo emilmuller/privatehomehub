@@ -2,10 +2,10 @@ use futures::Stream;
 use hub_protocol::{
     RestorePoint,
     ai::{
-        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, Answer, ChatStep, ChooseModel, ComputerCall,
-        ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails, Found, Memory,
-        NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission,
-        Placed, Queued, Schedule, ScheduleChange,
+        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer, ChatStep, ChooseModel,
+        ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
+        Found, Memory, NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion,
+        Permission, Placed, Queued, Schedule, ScheduleChange,
     },
     screens::{Look, Touch},
 };
@@ -54,6 +54,16 @@ impl Ai {
     /// What a provider offers. An error means that the address or the key is wrong.
     pub async fn models(&self, provider: &AiProvider) -> Result<Vec<AiOffer>, Error> {
         self.post("/models", provider).await
+    }
+
+    /// What is wrong with the models right now. Only for the owner.
+    pub async fn troubles(&self) -> Result<Vec<AiTrouble>, Error> {
+        self.get("/troubles").await
+    }
+
+    /// Asks every model again, for when somebody has done something about it.
+    pub async fn forget_troubles(&self) -> Result<(), Error> {
+        self.with(Method::DELETE, "/troubles", &()).await
     }
 
     /// Programs on the hub's own computer that run a model.

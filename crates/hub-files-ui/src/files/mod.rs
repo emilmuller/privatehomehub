@@ -58,7 +58,7 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
 .size(SIZE.0, SIZE.1)
 .tabbed()
 .things(thing)
-.creates("Folder", |window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx)))
+.creates("New folder", |window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx)))
 .finds(find_everywhere);
 
 const SIZE: (f32, f32) = (1100., 740.);

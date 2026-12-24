@@ -6,9 +6,11 @@
 mod apps;
 mod away;
 mod carers;
+mod codes;
 mod pictures;
 
 pub use apps::{AppOfUser, NewConnection, Tokens};
+pub use codes::Code;
 
 use hub_crypto::{
     away::AwayKey,
@@ -236,6 +238,7 @@ impl Vault {
             // Whoever had the old password may still be signed in somewhere, or have let an app in.
             sqlx::query("delete from devices where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
             sqlx::query("delete from known_devices where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
+            sqlx::query("delete from codes where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
             sqlx::query("delete from apps where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
         } else {
             sqlx::query(
@@ -320,6 +323,11 @@ impl Vault {
     /// The id of every account and of the person it belongs to.
     pub async fn owners(&self) -> Result<Vec<(Uuid, Uuid)>> {
         Ok(sqlx::query_as("select id, person_id from users").fetch_all(&self.pool).await?)
+    }
+
+    /// Those who run the hub, with the person they are.
+    pub async fn in_charge(&self) -> Result<Vec<(Uuid, Uuid)>> {
+        Ok(sqlx::query_as("select id, person_id from users where role = 'owner'").fetch_all(&self.pool).await?)
     }
 
     // Devices
@@ -417,7 +425,8 @@ impl Vault {
 
     /// Signs out one of the devices of whoever uses `by`.
     ///
-    /// Another one than that may be lost or stolen, so it does not get to the door from outside any more either.
+    /// Another one than that may be lost or stolen, so it does not get to the door from outside any more either. A code
+    /// that got in there is gone in any case.
     pub async fn sign_out(&self, by: &SignedInDevice, device_id: Uuid) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         let device: Option<(String, Vec<u8>)> =
@@ -427,6 +436,7 @@ impl Vault {
                 .fetch_optional(&mut *tx)
                 .await?;
         let (name, key_thumbprint) = device.ok_or(VaultError::NotFound)?;
+        codes::forget(&mut tx, by.user_id, &key_thumbprint).await?;
         if device_id != by.device_id {
             sqlx::query("delete from known_devices where user_id = $1 and key_thumbprint = $2")
                 .bind(by.user_id)
@@ -461,6 +471,7 @@ async fn sign_in(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, device: NewD
     if let Some(endpoint) = device.away {
         away::goes_by(tx, user_id, &device.key.thumbprint(), &endpoint).await?;
     }
+    codes::came_in(tx, user_id, &device.key.thumbprint()).await?;
     Ok(token)
 }
 

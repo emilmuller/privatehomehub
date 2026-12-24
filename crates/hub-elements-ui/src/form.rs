@@ -60,6 +60,16 @@ impl FormView {
         self.fields = self.form.fields.iter().map(|field| entry(field, window, cx)).collect();
     }
 
+    /// Ready for the next one. In a quick form, what was picked is often the same again, such as whom things are for.
+    fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_quick = self.is_quick();
+        for (field, old) in self.form.fields.iter().zip(&mut self.fields) {
+            if !(is_quick && matches!(old, Entry::Choice(_))) {
+                *old = entry(field, window, cx);
+            }
+        }
+    }
+
     /// The screen has changed. Only fields that mean something else now start over.
     pub fn update(&mut self, form: &Form, window: &mut Window, cx: &mut Context<Self>) {
         if self.form == *form {
@@ -168,8 +178,8 @@ impl FormView {
                 } else if tells {
                     self.is_told = true;
                 } else {
-                    // Ready for the next one, with the hands still on the keyboard.
-                    self.start(window, cx);
+                    self.start_over(window, cx);
+                    // The hands are still on the keyboard.
                     if let Some(focus) = self.focus(cx) {
                         window.focus(&focus, cx);
                     }
@@ -186,7 +196,7 @@ impl FormView {
         match &self.fields[index] {
             Entry::Line(input) => {
                 let shown = hub_ui::Field::new(input, label.clone());
-                let shown = if field.label.is_empty() { shown.bare() } else { shown };
+                let shown = if field.label.is_empty() { shown.bare().large() } else { shown };
                 match field.kind {
                     FieldKind::Time => shown.icon(Icon::Clock),
                     _ if field.label.is_empty() && self.is_quick() => shown.icon(Icon::Add),
@@ -226,9 +236,11 @@ impl FormView {
         }
     }
 
-    /// Just one line to add something, the way most lists begin.
+    /// Just one line to add something, the way most lists begin, perhaps with something to pick beside it.
     fn is_quick(&self) -> bool {
-        !self.in_dialog && self.form.title.is_none() && matches!(self.fields.as_slice(), [Entry::Line(_)])
+        let is_plain = self.form.fields.iter().skip(1).all(|field| field.label.is_empty());
+        let kinds = matches!(self.fields.as_slice(), [Entry::Line(_)] | [Entry::Line(_), Entry::Choice(_)]);
+        !self.in_dialog && self.form.title.is_none() && is_plain && kinds
     }
 
     fn button(&self, cx: &mut Context<Self>) -> Button {
@@ -331,7 +343,10 @@ impl Render for FormView {
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(div().flex_1().min_w_0().children(fields))
+                        .children(fields.into_iter().enumerate().map(|(index, field)| match index {
+                            0 => div().flex_1().min_w_0().child(field),
+                            _ => div().flex_none().w(px(170.)).child(field),
+                        }))
                         .child(self.button(cx).large().disabled(is_empty)),
                 )
                 .children(trouble)

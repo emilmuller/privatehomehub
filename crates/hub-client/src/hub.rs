@@ -5,11 +5,11 @@ use hub_crypto::{
     account::AccountKey,
     away::AwayKey,
     device::DeviceKey,
-    password::{Login, PasswordError, Registration},
+    password::{ExportKey, Login, PasswordError, Registration},
 };
 use hub_protocol::{
-    DEFAULT_PORT, HubInfo, HubKey, HubLink, InspectLink, LinkDetails, LoginFinish, LoginStart, LoginStarted, NewDevice,
-    Problem, RegisterFinish, RegisterStart, RegisterStarted, SignedIn,
+    Bytes, CodeLoginStarted, DEFAULT_PORT, HubInfo, HubKey, HubLink, InspectLink, LinkDetails, LoginFinish, LoginStart,
+    LoginStarted, NewDevice, Problem, RegisterFinish, RegisterStart, RegisterStarted, SignedIn,
 };
 use hub_tls::{LearnedKey, Trust};
 use reqwest::Response;
@@ -157,32 +157,69 @@ impl Hub {
             device: this_device(&device_key, &away_key),
         };
         let signed_in: SignedIn = self.post("/auth/register/finish", &request).await?;
-        Ok(Session::new(self.known_as(away_key).await?, signed_in, device_key, account_key))
+        Ok(Session::new(self.known_as(away_key).await?, signed_in, device_key, account_key, None))
     }
 
     pub async fn sign_in(&self, username: &str, password: &str) -> Result<Session, Error> {
-        self.sign_in_with(DeviceKey::generate(), username, password).await
+        self.sign_in_with(DeviceKey::generate(), username, password, None).await
     }
 
     /// For somebody who used this device before. The hub then knows that it is the same device.
     pub async fn sign_in_again(&self, saved: &SavedSession, password: &str) -> Result<Session, Error> {
-        self.sign_in_with(saved.device_key()?, saved.username(), password).await
+        self.sign_in_with(saved.device_key()?, saved.username(), password, saved.code().cloned()).await
     }
 
-    async fn sign_in_with(&self, device_key: DeviceKey, username: &str, password: &str) -> Result<Session, Error> {
+    async fn sign_in_with(
+        &self,
+        device_key: DeviceKey,
+        username: &str,
+        password: &str,
+        code: Option<Bytes>,
+    ) -> Result<Session, Error> {
         let (login, request) = Login::start(password).map_err(|_| Error::Protocol)?;
-        let away_key = AwayKey::of_device(&device_key);
-        let device = this_device(&device_key, &away_key);
-        let request = LoginStart { username: username.into(), request: request.into(), device };
+        let request = login_start(username, request, &device_key);
         let started: LoginStarted = self.post("/auth/login/start", &request).await?;
+        let (signed_in, export_key) = self.finish(login, started, &device_key).await?;
+        let account_key =
+            AccountKey::unwrap(&signed_in.wrapped_account_key.0, &export_key).map_err(|_| Error::Protocol)?;
+        self.come_in(signed_in, device_key, account_key, code).await
+    }
 
+    /// For somebody who [chose a code](Session::choose_code) on this device.
+    pub async fn sign_in_with_code(&self, saved: &SavedSession, code: &str) -> Result<Session, Error> {
+        let (device_key, sealed) = (saved.device_key()?, saved.code().ok_or(Error::NoCode)?);
+        let (login, request) = Login::start(code).map_err(|_| Error::Protocol)?;
+        let request = login_start(saved.username(), request, &device_key);
+        let CodeLoginStarted { login: started, left } = self.post("/auth/login/code", &request).await?;
+        let (signed_in, export_key) = self.finish(login, started, &device_key).await.map_err(|error| match error {
+            Error::WrongPassword => Error::WrongCode { left },
+            other => other,
+        })?;
+        let account_key = AccountKey::unwrap(&sealed.0, &export_key).map_err(|_| Error::NoCode)?;
+        self.come_in(signed_in, device_key, account_key, Some(sealed.clone())).await
+    }
+
+    async fn finish(
+        &self,
+        login: Login,
+        started: LoginStarted,
+        device_key: &DeviceKey,
+    ) -> Result<(SignedIn, ExportKey), Error> {
         let (hub, device) = (self.key(), device_key.public_key());
         let result = slow(move || login.finish(&started.response.0, &hub, &device)).await?;
         let finish = LoginFinish { login_id: started.login_id, finalization: result.finalization.into() };
-        let signed_in: SignedIn = self.post("/auth/login/finish", &finish).await?;
-        let account_key =
-            AccountKey::unwrap(&signed_in.wrapped_account_key.0, &result.export_key).map_err(|_| Error::Protocol)?;
-        Ok(Session::new(self.known_as(away_key).await?, signed_in, device_key, account_key))
+        Ok((self.post("/auth/login/finish", &finish).await?, result.export_key))
+    }
+
+    async fn come_in(
+        &self,
+        signed_in: SignedIn,
+        device_key: DeviceKey,
+        account_key: AccountKey,
+        code: Option<Bytes>,
+    ) -> Result<Session, Error> {
+        let hub = self.known_as(AwayKey::of_device(&device_key)).await?;
+        Ok(Session::new(hub, signed_in, device_key, account_key, code))
     }
 
     async fn known_as(&self, key: AwayKey) -> Result<Self, Error> {
@@ -196,12 +233,19 @@ impl Hub {
 }
 
 /// Stretching a password takes a good part of a second on purpose, so it gets a thread of its own.
-async fn slow<T: Send + 'static>(work: impl FnOnce() -> Result<T, PasswordError> + Send + 'static) -> Result<T, Error> {
+pub(crate) async fn slow<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, PasswordError> + Send + 'static,
+) -> Result<T, Error> {
     let result = tokio::task::spawn_blocking(work).await.map_err(|_| Error::Protocol)?;
     result.map_err(|error| match error {
         PasswordError::WrongPassword => Error::WrongPassword,
         PasswordError::Malformed => Error::Protocol,
     })
+}
+
+fn login_start(username: &str, request: Vec<u8>, device: &DeviceKey) -> LoginStart {
+    let device = this_device(device, &AwayKey::of_device(device));
+    LoginStart { username: username.into(), request: request.into(), device }
 }
 
 fn this_device(key: &DeviceKey, away_key: &AwayKey) -> NewDevice {

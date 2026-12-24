@@ -33,7 +33,7 @@ use crate::{
 };
 
 /// Another one when what is written, or how, has changed. Older shelves are made again.
-const FORMAT: &str = "1";
+const FORMAT: &str = "2";
 
 /// What tantivy takes at least while it writes.
 const MEMORY_TO_WRITE: usize = 15_000_000;
@@ -50,6 +50,7 @@ pub(crate) struct Fields {
     pub key: Field,
     pub kind: Field,
     pub at: Field,
+    pub labels: Field,
     pub text: Field,
     pub title: Field,
     pub words: Field,
@@ -72,6 +73,8 @@ pub(crate) struct Card {
     pub part: Part,
     #[serde(rename = "a", default, skip_serializing_if = "Option::is_none")]
     pub at: Option<i64>,
+    #[serde(rename = "l", default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
 }
 
 impl Card {
@@ -181,6 +184,15 @@ impl Shelf {
         Ok(read()?)
     }
 
+    /// Which version of this stands here.
+    pub fn version(&self, key: &Key) -> Result<Option<u64>> {
+        let read = || -> Result<_, redb::Error> {
+            let things = self.book.begin_read()?.open_table(THINGS)?;
+            Ok(things.get(key.to_text().as_str())?.map(|version| version.value()))
+        };
+        Ok(read()?)
+    }
+
     pub fn count(&self) -> Result<u64> {
         let read = || -> Result<_, redb::Error> { Ok(self.book.begin_read()?.open_table(THINGS)?.len()?) };
         Ok(read()?)
@@ -206,6 +218,7 @@ impl Shelf {
                         within: thing.within.clone(),
                         part: Part { text: piece.text.to_owned(), ..piece.part.clone() },
                         at: thing.at.map(Timestamp::as_second),
+                        labels: thing.labels.iter().map(|label| label.clone().into_owned()).collect(),
                     };
                     let text = card.number();
                     writer.add_document(self.document(&card, text))?;
@@ -235,12 +248,15 @@ impl Shelf {
     }
 
     fn document(&self, card: &Card, text: u64) -> Document {
-        let Fields { key, kind, at, text: number, title, words, groups, card: whole } = self.fields;
+        let Fields { key, kind, at, labels, text: number, title, words, groups, card: whole } = self.fields;
         let mut document = Document::new();
         document.add_text(key, &card.key);
         document.add_text(kind, &card.kind);
         if let Some(when) = card.at {
             document.add_i64(at, when);
+        }
+        for label in &card.labels {
+            document.add_text(labels, label);
         }
         document.add_u64(number, text);
         document.add_text(title, &card.title);
@@ -270,20 +286,17 @@ impl Shelf {
         Ok(())
     }
 
-    /// Lets the model read some of what it has not read yet, the newest first. Says how much is left.
+    /// Lets the model read some of what it has not read yet, the newest first. Says how much is left. If another model did
+    /// this until now, that one answers questions until this one has read everything.
     pub fn read_some(&self, model: &dyn Model) -> Result<u64> {
-        let all_texts = || -> Result<Vec<u64>> { Ok(self.texts()?.into_iter().collect()) };
-        if !meanings::begin_with(&self.book, model.name(), all_texts)? {
-            *lock(&self.signs) = None;
-        }
+        meanings::begin_with(&self.book, model.name(), || Ok(self.texts()?.into_iter().collect()))?;
         let waiting = meanings::waiting(&self.book, AT_ONCE)?;
-        if waiting.is_empty() {
-            return Ok(0);
-        }
         let mut found: HashMap<u64, String> = HashMap::new();
-        for (_, card) in self.cards(waiting.iter().map(|(_, text)| *text))? {
-            let text = card.text();
-            found.insert(meanings::number_of(&text), text);
+        if !waiting.is_empty() {
+            for (_, card) in self.cards(waiting.iter().map(|(_, text)| *text))? {
+                let text = card.text();
+                found.insert(meanings::number_of(&text), text);
+            }
         }
         let texts: Vec<&str> = waiting.iter().filter_map(|(_, text)| found.get(text)).map(String::as_str).collect();
         let mut read = if texts.is_empty() { Vec::new() } else { model.read(&texts, false)? }.into_iter();
@@ -291,8 +304,12 @@ impl Shelf {
             .into_iter()
             .map(|place| (place, found.contains_key(&place.1).then(|| read.next()).flatten()))
             .collect();
-        meanings::keep(&self.book, &read)?;
-        if let Some(signs) = lock(&self.signs).as_mut() {
+        let took_over = meanings::keep(&self.book, &read)?;
+        let is_in_use = self.model()?.is_some_and(|name| name == model.name());
+        let mut signs = lock(&self.signs);
+        if took_over || !is_in_use {
+            *signs = signs.take().filter(|_| !took_over);
+        } else if let Some(signs) = signs.as_mut() {
             let signs = Arc::make_mut(signs);
             for ((_, text), meaning) in &read {
                 if let Some(meaning) = meaning {
@@ -301,6 +318,11 @@ impl Shelf {
             }
         }
         Ok(meanings::count_waiting(&self.book)?)
+    }
+
+    /// The name of the model that has read what is here. Questions have to be read by the same one.
+    pub fn model(&self) -> Result<Option<String>> {
+        Ok(meanings::in_use(&self.book)?.map(|(_, name)| name))
     }
 
     /// How many pieces the model has not read yet.
@@ -331,6 +353,14 @@ impl Shelf {
         let document: TantivyDocument = searcher.doc(address)?;
         let bytes = document.get_first(self.fields.card).and_then(|value| value.as_bytes()).unwrap_or_default();
         serde_json::from_slice(bytes).map_err(|error| crate::SearchError::File(error.into()))
+    }
+
+    /// All pieces of these.
+    pub(crate) fn pieces_of(&self, keys: &[&Key]) -> Result<Vec<(tantivy::DocAddress, Card)>> {
+        let terms = keys.iter().map(|key| Term::from_field_text(self.fields.key, &key.to_text()));
+        let searcher = self.searcher();
+        let found = searcher.search(&TermSetQuery::new(terms), &DocSetCollector)?;
+        found.into_iter().map(|address| Ok((address, self.card(&searcher, address)?))).collect()
     }
 
     /// The whole of something, in its order.
@@ -421,6 +451,7 @@ fn schema() -> (Schema, Fields) {
         key: schema.add_text_field("key", STRING),
         kind: schema.add_text_field("kind", STRING),
         at: schema.add_i64_field("at", FAST | INDEXED),
+        labels: schema.add_text_field("labels", STRING),
         text: schema.add_u64_field("text", FAST | INDEXED),
         title: schema.add_text_field("title", read(false)),
         words: schema.add_text_field("words", read(false)),

@@ -11,6 +11,7 @@
 mod already;
 mod form;
 mod letter;
+mod noticing;
 mod pay;
 mod routes;
 mod settle;
@@ -51,7 +52,9 @@ const AT_ONCE: usize = 2;
 
 /// Prepares a private database for papers, so that the AI of its owner knows from the beginning that they exist.
 pub async fn furnish(home: Home) -> Result<()> {
-    Store::open(home).await.map(drop)
+    Store::open(home.clone()).await?;
+    // What it proposes is said on the paper as well.
+    Ok(home.leave_out_of_search(&[("papers", &["state", "problem"]), ("paper_proposals", &["*"])]).await?)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -544,7 +547,7 @@ impl Papers {
 
 /// Whether trying again in a moment could help.
 fn is_passing(error: &anyhow::Error) -> bool {
-    matches!(error.downcast_ref(), Some(hub_ai::Error::Unavailable { .. }))
+    matches!(error.downcast_ref(), Some(hub_ai::Error::Unavailable { .. } | hub_ai::Error::Unreachable(_)))
 }
 
 /// What to tell people. The rest is in the log.
@@ -558,7 +561,10 @@ fn in_words(error: &anyhow::Error) -> String {
         return error.to_string();
     }
     match error.downcast_ref::<hub_ai::Error>() {
-        Some(hub_ai::Error::Unavailable { .. }) => "The AI is not available right now".into(),
+        Some(hub_ai::Error::Unavailable { .. } | hub_ai::Error::Unreachable(_)) => {
+            "The AI is not available right now".into()
+        }
+        Some(hub_ai::Error::NoCredit(_)) => "The account with the AI's provider has no credit left".into(),
         Some(hub_ai::Error::TooLong) => "This is too long for the AI".into(),
         Some(hub_ai::Error::NotAllowed(_)) => "The AI does not accept the key of this hub any more".into(),
         Some(hub_ai::Error::LimitReached) => "This month's limit for the AI is used up".into(),

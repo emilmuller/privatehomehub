@@ -26,9 +26,14 @@ use hub_ui::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Account, HubIs, kept, taskbar, undo};
+use crate::{Account, HubIs, in_use::notice_use, kept, taskbar, test_account, undo};
 
-pub const APP_ID: &str = "PrivateHomeHub";
+/// How the system knows the app. One that keeps its files apart from the real one is another app to it, so that trying
+/// things out changes nothing about what somebody pinned or allowed.
+pub fn app_id() -> &'static str {
+    let is_apart = std::env::var_os("HOMEHUB_APP_DATA").is_some() || test_account().is_some();
+    if is_apart { "PrivateHomeHub.Test" } else { "PrivateHomeHub" }
+}
 
 /// How high the row of tabs is.
 const STRIP: Pixels = px(40.);
@@ -251,6 +256,7 @@ pub(crate) fn init(cx: &mut App) {
 pub fn follow_window<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Subscription {
     let handle = window.window_handle();
     cx.global_mut::<Open>().used.push(handle);
+    cx.set_global(Shown);
     cx.observe_window_activation(window, move |_, window, cx| {
         if window.is_window_active() {
             let used = &mut cx.global_mut::<Open>().used;
@@ -586,7 +592,7 @@ pub fn is_on_top(window: WindowId, cx: &App) -> bool {
 /// Opens a window. `at` is where it goes.
 fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &mut App) {
     let Some(first) = things.get(active).or(things.first()).cloned() else { return };
-    let options = app_window_options(first.title.clone(), APP_ID, at, first.least);
+    let options = app_window_options(first.title.clone(), app_id(), at, first.least);
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         let view = cx.new(|cx| HubWindow::new(on_top, window, cx));
         let handle = window.window_handle();
@@ -652,7 +658,7 @@ fn find(thing: &Thing, cx: &App) -> Option<(AnyWindowHandle, Entity<HubWindow>, 
     })
 }
 
-fn section_of(key: &str) -> &str {
+pub(crate) fn section_of(key: &str) -> &str {
     key.split(':').next().unwrap_or_default()
 }
 
@@ -682,6 +688,16 @@ pub fn on_windows_change<V: 'static>(
     then: impl Fn(&mut V, &mut Context<V>) + 'static,
 ) -> Subscription {
     cx.observe_global::<Shown>(then)
+}
+
+/// The same for something that is not a view.
+pub(crate) fn when_shown(then: fn(&mut App), cx: &mut App) {
+    cx.observe_global::<Shown>(then).detach();
+}
+
+/// All windows that stay, with the key of what each one shows. Home has none.
+pub(crate) fn windows_and_what_they_show(cx: &App) -> Vec<(AnyWindowHandle, Option<SharedString>)> {
+    cx.global::<Open>().used.iter().map(|window| (*window, shown_in(window.window_id(), cx))).collect()
 }
 
 /// Brings a window to the front.
@@ -1465,6 +1481,7 @@ pub fn plain_frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui
         .children(undo::line(window, cx))
         .children(menu_layer(window, cx))
         .child(drags_go_on())
+        .child(notice_use())
 }
 
 #[cfg(test)]

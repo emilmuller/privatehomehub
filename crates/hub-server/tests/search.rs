@@ -1,0 +1,222 @@
+//! Finding everything, and only what one may see.
+
+mod common;
+
+use std::time::Duration;
+
+use common::{TestHub, family};
+use hub_client::{
+    Session,
+    protocol::{
+        RestorePointReason,
+        calendar::*,
+        search::{Find, Finds},
+    },
+};
+use hub_home::PrivateHome;
+use jiff::civil::date;
+use sqlx::Executor;
+use uuid::Uuid;
+
+fn calendar(name: &str, audience: Audience) -> NewCalendar {
+    let details = CalendarDetails {
+        name: name.into(),
+        description: String::new(),
+        color: "#3F7AE0".into(),
+        icon: None,
+        people: vec![],
+        content: CalendarContent::Events,
+    };
+    NewCalendar { audience, details }
+}
+
+fn event(calendar: Uuid, title: &str, notes: &str) -> EventDetails {
+    EventDetails {
+        calendar,
+        title: title.into(),
+        when: When::Days { first: date(2026, 5, 4), last: date(2026, 5, 4) },
+        repeat: None,
+        location: String::new(),
+        notes: notes.into(),
+        color: None,
+        icon: None,
+        busy: true,
+        status: EventStatus::Confirmed,
+        reminders: vec![],
+        people: vec![],
+        about: vec![],
+    }
+}
+
+async fn find(session: &Session, text: &str) -> Finds {
+    session.find(&Find { text: text.into(), most: 10, ..Find::default() }).await.unwrap()
+}
+
+async fn titles(session: &Session, text: &str) -> Vec<String> {
+    find(session, text).await.finds.into_iter().map(|found| found.title).collect()
+}
+
+/// For what the hub hears about a moment later.
+async fn soon(session: &Session, text: &str, expected: &[&str]) {
+    let mut last = Vec::new();
+    for _ in 0..100 {
+        last = titles(session, text).await;
+        if last == expected {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{text:?} finds {last:?} instead of {expected:?}");
+}
+
+async fn private_home(hub: &TestHub, session: &Session) -> PrivateHome {
+    hub.running.private_homes().open(session.me().await.unwrap().user_id).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn everybody_finds_what_they_may_see() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let ours = emil.add_calendar(&calendar("Football", Audience::Family)).await.unwrap();
+    let hers = anna.add_calendar(&calendar("Appointments", Audience::OnlyMe)).await.unwrap();
+    let training = emil.add_event(&event(ours.id, "Training with Oskar", "Bring the blue shirt")).await.unwrap();
+    anna.add_event(&event(hers.id, "Therapist", "About the blue period")).await.unwrap();
+
+    soon(&emil, "blue", &["Training with Oskar"]).await;
+    let found = find(&emil, "blue").await;
+    assert_eq!(found.total, 1);
+    let training_found = &found.finds[0];
+    assert_eq!((training_found.id, training_found.source.as_str()), (training.id, "home"));
+    assert_eq!((training_found.kind.as_str(), training_found.within.as_str()), ("event", "Football"));
+    assert!(training_found.text.contains("Bring the blue shirt"), "{:?}", training_found.text);
+    assert!(!training_found.private);
+    let (from, to) = training_found.marks[0];
+    assert_eq!(&training_found.text[from as usize..to as usize], "blue");
+
+    // The owner of the hub finds nothing of others, and nothing says that there is something.
+    assert_eq!(find(&emil, "therapist").await, Finds::default());
+    assert_eq!(find(&emil, "appointments").await, Finds::default());
+    soon(&anna, "therapist", &["Therapist"]).await;
+    let mut hers_and_ours = titles(&anna, "blue").await;
+    hers_and_ours.sort();
+    assert_eq!(hers_and_ours, ["Therapist", "Training with Oskar"]);
+    assert!(find(&anna, "therapist").await.finds[0].private);
+
+    // How good a hit is says nothing about what others have either.
+    let alone = find(&emil, "blue").await.finds[0].score;
+    for n in 0..20 {
+        anna.add_event(&event(hers.id, &format!("Blue {n}"), "blue blue blue")).await.unwrap();
+    }
+    soon(&anna, "blue 19", &["Blue 19"]).await;
+    assert_eq!(find(&emil, "blue").await.finds[0].score, alone);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_moves_changes_or_goes_is_found_accordingly() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let shared = anna.add_calendar(&calendar("Surprises", Audience::Family)).await.unwrap();
+    let party = anna.add_event(&event(shared.id, "Party for Emil", "Cake from the bakery")).await.unwrap();
+    soon(&emil, "bakery", &["Party for Emil"]).await;
+
+    // She takes it back. From the moment on when that is done, nobody else finds it.
+    let shared = anna.share_calendar(shared.id, Audience::OnlyMe).await.unwrap();
+    assert_eq!(find(&emil, "bakery").await, Finds::default());
+    soon(&anna, "bakery", &["Party for Emil"]).await;
+    let shared = anna.share_calendar(shared.id, Audience::Family).await.unwrap();
+    soon(&emil, "bakery", &["Party for Emil"]).await;
+    assert!(!find(&anna, "bakery").await.finds[0].private);
+
+    // The calendar has another name, and its events are found with that one.
+    let details = CalendarDetails { name: "Celebrations".into(), ..shared.details.clone() };
+    anna.change_calendar(shared.id, &EditCalendar { version: shared.version, details }).await.unwrap();
+    let mut expected = ["Celebrations", "Party for Emil"];
+    expected.sort();
+    for tries in 0.. {
+        let mut found = titles(&emil, "celebrations").await;
+        found.sort();
+        if found == expected {
+            break;
+        }
+        assert!(tries < 100, "{found:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(titles(&emil, "surprises").await, [""; 0]);
+
+    let delete = DeleteEvent { scope: Scope::All, original: None, undo: None };
+    anna.delete_event(party.id, &delete).await.unwrap();
+    assert_eq!(find(&emil, "bakery").await, Finds::default());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tables_that_nobody_knew_of_are_found_too() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let private = private_home(&hub, &emil).await;
+    {
+        let mut connection = private.home.connection().await.unwrap();
+        let tables = "
+            create table wine_cellars (id uuid primary key references entities on delete cascade, shelves integer);
+            create table bottles (
+                id uuid primary key default uuidv7(),
+                cellar uuid not null references wine_cellars on delete cascade,
+                name text not null,
+                tasted date,
+                notes text,
+                price numeric,
+                internal text
+            );";
+        (&mut *connection).execute(tables).await.unwrap();
+        private.home.announce_new_tables(&mut connection).await.unwrap();
+    }
+    private.home.leave_out_of_search(&[("bottles", &["internal"])]).await.unwrap();
+    let mut connection = private.home.connection().await.unwrap();
+    let rows = "
+        with cellar as (insert into entities (kind, name) values ('wine cellar', 'Under the stairs') returning id),
+             more as (insert into wine_cellars (id, shelves) select id, 4 from cellar returning id)
+        select id from more";
+    let cellar: Uuid = sqlx::query_scalar(rows).fetch_one(&mut *connection).await.unwrap();
+    let bottle = "insert into bottles (cellar, name, tasted, notes, price, internal)
+                  values ($1, 'Barolo 2016', '2026-02-03', 'Goes well with mushrooms', 48.5, 'zebra')";
+    sqlx::query(bottle).bind(cellar).execute(&mut *connection).await.unwrap();
+    drop(connection);
+
+    soon(&emil, "mushrooms", &["Barolo 2016"]).await;
+    let found = find(&emil, "mushrooms").await.finds.remove(0);
+    assert_eq!((found.kind.as_str(), found.within.as_str()), ("bottles", "Under the stairs, bottles"));
+    assert!(found.text.contains("price: 48.5"), "{:?}", found.text);
+    assert_eq!(titles(&emil, "zebra").await, [""; 0]);
+    assert_eq!(find(&anna, "mushrooms").await, Finds::default());
+
+    // Going back to an earlier time takes it out, and what was there then comes back.
+    let point = private.restore_points.create("Before", RestorePointReason::Manual).await.unwrap();
+    let mut connection = private.home.connection().await.unwrap();
+    sqlx::query("update bottles set notes = 'Empty since the wedding'").execute(&mut *connection).await.unwrap();
+    drop(connection);
+    soon(&emil, "wedding", &["Barolo 2016"]).await;
+    private.restore_points.restore(point.id).await.unwrap();
+    soon(&emil, "mushrooms", &["Barolo 2016"]).await;
+    soon(&emil, "wedding", &[]).await;
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_index_can_be_lost_and_is_made_again() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let ours = emil.add_calendar(&calendar("Football", Audience::Family)).await.unwrap();
+    emil.add_event(&event(ours.id, "Training", "Bring the blue shirt")).await.unwrap();
+    soon(&anna, "shirt", &["Training"]).await;
+    let nobody = format!("index/{}", Uuid::now_v7().simple());
+    let hub = hub
+        .restart_after(|data| {
+            std::fs::remove_dir_all(data.join("index")).unwrap();
+            std::fs::create_dir_all(data.join(&nobody)).unwrap();
+        })
+        .await;
+    soon(&anna, "shirt", &["Training"]).await;
+    assert!(!hub.folder.path().join(nobody).exists(), "the shelf of an account that is gone is still there");
+    hub.running.stop().await.unwrap();
+}

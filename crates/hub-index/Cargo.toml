@@ -1,0 +1,30 @@
+[package]
+name = "hub-index"
+description = "Everything in the hub that can be found, on a shelf for each group of people that may see it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+blake3.workspace = true
+futures.workspace = true
+hub-home.workspace = true
+hub-live.workspace = true
+hub-protocol.workspace = true
+hub-search.workspace = true
+hub-web.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

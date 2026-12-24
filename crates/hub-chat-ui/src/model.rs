@@ -2,11 +2,11 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Window, div};
-use hub_app::{Account, failure, go_to_and, online};
+use hub_app::{Account, failure, go_to, online};
 use hub_client::protocol::{Role, ai::AiChoice};
 use hub_ui::{Button, Icon, Kind, Picked, menu};
 
-use crate::{ASSISTANT, page::Assistant};
+use crate::{page::Assistant, setup::MODELS};
 
 /// Small and quiet, for the top of any place where people talk to the assistant.
 pub struct ModelInUse {
@@ -74,16 +74,8 @@ impl Render for ModelInUse {
             Some(name) => {
                 let _ = this.update(cx, |this, cx| this.choose(name.clone(), cx));
             }
-            None => choose_others(cx),
+            None => go_to(MODELS.id, cx),
         };
         menu("models", trigger, Anchor::TopRight, options, pick).into_any_element()
     }
-}
-
-fn choose_others(cx: &mut App) {
-    go_to_and(
-        ASSISTANT.id,
-        |window, cx| Assistant::of(window, cx).update(cx, |assistant, cx| assistant.set_up(window, cx)),
-        cx,
-    );
 }

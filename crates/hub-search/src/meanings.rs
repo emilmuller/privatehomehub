@@ -19,13 +19,19 @@ pub trait Model: Send + Sync {
     fn range(&self) -> (f32, f32);
 }
 
-/// By the number of the text.
-const MEANINGS: TableDefinition<u64, &[u8]> = TableDefinition::new("meanings");
-const SIGNS: TableDefinition<u64, &[u8]> = TableDefinition::new("signs");
-/// Texts the model has not read, the newest first.
-const WAITING: TableDefinition<(u64, u64), ()> = TableDefinition::new("waiting");
-const ABOUT: TableDefinition<&str, &str> = TableDefinition::new("about");
-const MODEL: &str = "model";
+/// By the model that made them and the number of the text.
+const MEANINGS: TableDefinition<(u32, u64), &[u8]> = TableDefinition::new("meanings");
+const SIGNS: TableDefinition<(u32, u64), &[u8]> = TableDefinition::new("signs");
+/// Texts that the newest model has not read, the newest first.
+const WAITING: TableDefinition<Place, ()> = TableDefinition::new("waiting");
+/// The models by their number. The first one answers questions, and if there is a second, it is reading everything to take
+/// over.
+const MODELS: TableDefinition<u32, &str> = TableDefinition::new("models");
+
+/// Where a text stands in the list, and which one it is.
+pub type Place = (u64, u64);
+
+type Done<T = ()> = Result<T, redb::Error>;
 
 /// What a text is called here: the same number for the same text.
 pub fn number_of(text: &str) -> u64 {
@@ -34,16 +40,24 @@ pub fn number_of(text: &str) -> u64 {
 }
 
 /// Makes the tables, because reading one that was never written is an error.
-pub fn prepare(write: &WriteTransaction) -> Result<(), redb::Error> {
+pub fn prepare(write: &WriteTransaction) -> Done {
     write.open_table(MEANINGS)?;
     write.open_table(SIGNS)?;
     write.open_table(WAITING)?;
-    write.open_table(ABOUT)?;
+    write.open_table(MODELS)?;
     Ok(())
 }
 
+/// The model that answers questions, with its number.
+pub fn in_use(book: &Database) -> Done<Option<(u32, String)>> {
+    let models = book.begin_read()?.open_table(MODELS)?;
+    Ok(models.first()?.map(|(number, name)| (number.value(), name.value().to_owned())))
+}
+
 /// Lets the model read these when it has time.
-pub fn wait_for(write: &WriteTransaction, texts: impl IntoIterator<Item = u64>) -> Result<(), redb::Error> {
+pub fn wait_for(write: &WriteTransaction, texts: impl IntoIterator<Item = u64>) -> Done {
+    let models = write.open_table(MODELS)?;
+    let model = models.last()?.map_or(0, |(number, _)| number.value());
     let known = write.open_table(SIGNS)?;
     let mut waiting = write.open_table(WAITING)?;
     let newest = waiting.first()?.map_or(u64::MAX, |(first, _)| first.value().0);
@@ -51,7 +65,7 @@ pub fn wait_for(write: &WriteTransaction, texts: impl IntoIterator<Item = u64>) 
     let texts: Vec<u64> = texts.into_iter().collect();
     let place = newest.saturating_sub(texts.len() as u64);
     for (n, text) in texts.into_iter().enumerate() {
-        if known.get(text)?.is_none() {
+        if known.get((model, text))?.is_none() {
             waiting.insert((place + n as u64, text), ())?;
         }
     }
@@ -59,7 +73,7 @@ pub fn wait_for(write: &WriteTransaction, texts: impl IntoIterator<Item = u64>) 
 }
 
 /// Some texts that nobody has read yet.
-pub fn waiting(book: &Database, most: usize) -> Result<Vec<Place>, redb::Error> {
+pub fn waiting(book: &Database, most: usize) -> Done<Vec<Place>> {
     let waiting = book.begin_read()?.open_table(WAITING)?;
     let mut some = Vec::new();
     for entry in waiting.iter()?.take(most) {
@@ -68,60 +82,88 @@ pub fn waiting(book: &Database, most: usize) -> Result<Vec<Place>, redb::Error> 
     Ok(some)
 }
 
-pub fn count_waiting(book: &Database) -> Result<u64, redb::Error> {
+pub fn count_waiting(book: &Database) -> Done<u64> {
     Ok(book.begin_read()?.open_table(WAITING)?.len()?)
 }
 
-/// Where a text stands in the list, and which one it is.
-pub type Place = (u64, u64);
-
-/// Keeps what the model said, or only takes those off the list whose text is gone.
-pub fn keep(book: &Database, read: &[(Place, Option<Vec<f32>>)]) -> Result<(), redb::Error> {
-    let write = book.begin_write()?;
-    {
-        let mut meanings = write.open_table(MEANINGS)?;
-        let mut signs = write.open_table(SIGNS)?;
-        let mut waiting = write.open_table(WAITING)?;
-        for (place, meaning) in read {
-            waiting.remove(*place)?;
-            if let Some(meaning) = meaning {
-                meanings.insert(place.1, in_bytes(meaning).as_slice())?;
-                signs.insert(place.1, sign_bytes(meaning).as_slice())?;
-            }
-        }
-    }
-    Ok(write.commit()?)
-}
-
-/// Whether everything was read by this model. If not, all of it has to be read again, and `texts` says what there is.
-pub fn begin_with(book: &Database, model: &str, texts: impl FnOnce() -> Result<Vec<u64>>) -> Result<bool> {
-    let read = || -> Result<bool, redb::Error> {
-        let about = book.begin_read()?.open_table(ABOUT)?;
-        Ok(about.get(MODEL)?.is_some_and(|known| known.value() == model))
+/// Makes sure that this model reads everything. If another one did until now, that one goes on answering questions until
+/// this one is done. `texts` says what there is to read.
+pub fn begin_with(book: &Database, model: &str, texts: impl FnOnce() -> Result<Vec<u64>>) -> Result<()> {
+    let newest = || -> Done<Option<String>> {
+        let models = book.begin_read()?.open_table(MODELS)?;
+        Ok(models.last()?.map(|(_, name)| name.value().to_owned()))
     };
-    if read()? {
-        return Ok(true);
+    if newest()?.is_some_and(|known| known == model) {
+        return Ok(());
     }
     let texts = texts()?;
-    let begin = || -> Result<(), redb::Error> {
+    let begin = || -> Done {
         let write = book.begin_write()?;
-        write.delete_table(MEANINGS)?;
-        write.delete_table(SIGNS)?;
-        write.delete_table(WAITING)?;
-        prepare(&write)?;
-        write.open_table(ABOUT)?.insert(MODEL, model)?;
+        {
+            let mut models = write.open_table(MODELS)?;
+            let first = models.first()?.map(|(number, name)| (number.value(), name.value() == model));
+            let last = models.last()?.map(|(number, _)| number.value());
+            // One that was to take over and is not wanted any more, now that there is another one.
+            if let (Some((first, _)), Some(last)) = (first, last)
+                && first < last
+            {
+                models.remove(last)?;
+                forget_model(&write, last)?;
+            }
+            write.open_table(WAITING)?.retain(|_, ()| false)?;
+            // Somebody may have changed their mind and gone back.
+            if !first.is_some_and(|(_, is_it)| is_it) {
+                models.insert(last.map_or(1, |last| last + 1), model)?;
+            }
+        }
         wait_for(&write, texts)?;
         Ok(write.commit()?)
     };
-    begin()?;
-    Ok(false)
+    Ok(begin()?)
+}
+
+fn forget_model(write: &WriteTransaction, model: u32) -> Done {
+    write.open_table(MEANINGS)?.retain(|(of, _), _| of != model)?;
+    write.open_table(SIGNS)?.retain(|(of, _), _| of != model)?;
+    Ok(())
+}
+
+/// Keeps what the newest model said, or only takes those off the list whose text is gone. When nothing is left to read, it
+/// takes over. Says whether it did.
+pub fn keep(book: &Database, read: &[(Place, Option<Vec<f32>>)]) -> Done<bool> {
+    let write = book.begin_write()?;
+    let mut took_over = false;
+    {
+        let mut models = write.open_table(MODELS)?;
+        let model = models.last()?.map_or(0, |(number, _)| number.value());
+        let mut waiting = write.open_table(WAITING)?;
+        {
+            let mut meanings = write.open_table(MEANINGS)?;
+            let mut signs = write.open_table(SIGNS)?;
+            for (place, meaning) in read {
+                waiting.remove(*place)?;
+                if let Some(meaning) = meaning {
+                    meanings.insert((model, place.1), in_bytes(meaning).as_slice())?;
+                    signs.insert((model, place.1), sign_bytes(meaning).as_slice())?;
+                }
+            }
+        }
+        let first = models.first()?.map_or(0, |(number, _)| number.value());
+        if waiting.is_empty()? && first < model {
+            models.remove(first)?;
+            forget_model(&write, first)?;
+            took_over = true;
+        }
+    }
+    write.commit()?;
+    Ok(took_over)
 }
 
 /// Forgets what texts meant that are not there any more.
-pub fn forget_all_but(book: &Database, there: impl Fn(u64) -> bool) -> Result<(), redb::Error> {
+pub fn forget_all_but(book: &Database, there: impl Fn(u64) -> bool) -> Done {
     let write = book.begin_write()?;
-    write.open_table(MEANINGS)?.retain(|text, _| there(text))?;
-    write.open_table(SIGNS)?.retain(|text, _| there(text))?;
+    write.open_table(MEANINGS)?.retain(|(_, text), _| there(text))?;
+    write.open_table(SIGNS)?.retain(|(_, text), _| there(text))?;
     write.open_table(WAITING)?.retain(|(_, text), ()| there(text))?;
     Ok(write.commit()?)
 }
@@ -135,13 +177,15 @@ pub struct Signs {
 }
 
 impl Signs {
-    pub fn load(book: &Database) -> Result<Self, redb::Error> {
-        let table = book.begin_read()?.open_table(SIGNS)?;
+    /// Those of the model that answers questions.
+    pub fn load(book: &Database) -> Done<Self> {
         let mut all = Self::default();
+        let Some((model, _)) = in_use(book)? else { return Ok(all) };
+        let table = book.begin_read()?.open_table(SIGNS)?;
         all.texts.reserve(table.len()? as usize);
-        for entry in table.iter()? {
-            let (text, signs) = entry?;
-            all.add(text.value(), signs.value());
+        for entry in table.range((model, 0)..=(model, u64::MAX))? {
+            let (key, signs) = entry?;
+            all.add(key.value().1, signs.value());
         }
         Ok(all)
     }
@@ -186,12 +230,13 @@ impl Signs {
 }
 
 /// How close these texts are to the question, from -1 to 1. `None` for those the model has not read.
-pub fn closeness(book: &Database, question: &[f32], texts: &[u64]) -> Result<Vec<Option<f32>>, redb::Error> {
+pub fn closeness(book: &Database, question: &[f32], texts: &[u64]) -> Done<Vec<Option<f32>>> {
+    let Some((model, _)) = in_use(book)? else { return Ok(vec![None; texts.len()]) };
     let question = in_bytes(question);
     let table = book.begin_read()?.open_table(MEANINGS)?;
     let mut all = Vec::with_capacity(texts.len());
     for text in texts {
-        all.push(table.get(*text)?.map(|meaning| cosine(&question, meaning.value())));
+        all.push(table.get((model, *text))?.map(|meaning| cosine(&question, meaning.value())));
     }
     Ok(all)
 }

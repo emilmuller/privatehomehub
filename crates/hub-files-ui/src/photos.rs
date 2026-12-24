@@ -56,6 +56,10 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
     page.into()
 })
 .size(1180., 780.)
+.creates("Add photos", |window, cx| {
+    let uploads = keep_in(window, cx, Photos::new).read(cx).uploads.clone();
+    pick::ask_for_photos(uploads, window, cx);
+})
 .things(viewer::thing);
 
 /// Opens the photos, but only some of them, with a name for what they are.

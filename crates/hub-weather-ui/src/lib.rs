@@ -14,6 +14,7 @@ mod words;
 
 use hub_app::Section;
 use hub_ui::Icon;
+pub use words::{icon, warmth};
 
 /// What the hub says when there is a new forecast, or home is somewhere else, or somebody changed a calendar.
 const TOPICS: &[&str] = &["weather", "places", "calendars"];

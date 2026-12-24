@@ -29,3 +29,9 @@ Return library books by Monday | Return library books | 2026-12-28 | | |
 Tennis Thursday 6pm for 90 minutes | Tennis | 2026-12-24T18:00 | 2026-12-24T19:30 | |
 Kids off school 14 to 18 February | Kids off school | 2027-02-14 | 2027-02-18 | |
 Family council every other Sunday at 5pm starting January 10 | Family council | 2027-01-10T17:00 | | 01-10 01-24 02-07 |
+Sleepover at Noah's from Friday until Sunday | Sleepover | 2026-12-25 | 2026-12-27 | | Noah's
+Chess at the library during the weekend | Chess | 2026-12-26 | 2026-12-27 | | the library
+Bake sale at school between 10 and 12 on Saturday | Bake sale | 2026-12-26T10:00 | 2026-12-26T12:00 | | school
+Choir at the town hall on Thursdays at 18 | Choir | 2026-12-24T18:00 | | 12-24 12-31 01-07 | the town hall
+Babysitting at Emma's on Saturday 18-22 | Babysitting | 2026-12-26T18:00 | 2026-12-26T22:00 | | Emma's
+Open house at the new flat starting 4pm on Sunday | Open house | 2026-12-27T16:00 | | | the new flat

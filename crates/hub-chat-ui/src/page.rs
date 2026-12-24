@@ -28,7 +28,7 @@ use crate::{
     model::ModelInUse,
     motion::{quick, smooth},
     news::beginning,
-    setup::{Chosen, Setup},
+    setup::Setup,
     timeline::{Timeline, Wish},
     topics::{ABOUT_WIDTH, Finder},
     transcript::{Transcript, message},
@@ -514,13 +514,10 @@ impl Assistant {
         self.fresh.iter().chain(known).find(|one| one.read(cx).is_working()).cloned()
     }
 
-    pub(crate) fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let setup = cx.new(|cx| Setup::new(window, cx));
-        cx.subscribe(&setup, |this, _, chosen, cx| {
-            let was_ready = this.status.ready().is_some_and(|status| status.ready);
-            if matches!(chosen, Chosen::Done) || !was_ready {
-                this.setup = None;
-            }
+    fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let setup = cx.new(|cx| Setup::new(false, window, cx));
+        cx.subscribe(&setup, |this, _, _, cx| {
+            this.setup = None;
             this.load(cx);
             cx.notify();
         })
@@ -661,7 +658,7 @@ impl Assistant {
 
     fn ideas(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         const IDEAS: [(Icon, &str, &str); 4] = [
-            (Icon::Table, "Make a packing list", "Make a packing list for the cabin"),
+            (Icon::Table, "Make a shopping list", "Make a shopping list that everybody at home can add to"),
             (Icon::Calendar, "Plan the weekend", "What should we do this weekend?"),
             (Icon::Bell, "Remind me of something", "I want you to remind me of something"),
             (Icon::Idea, "What can you do?", "What can you do for us?"),

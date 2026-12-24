@@ -1,4 +1,4 @@
-//! A model that only pretends. It lets the AI of the test home do real things, such as making a packing list, without
+//! A model that only pretends. It lets the AI of the test home do real things, such as making a shopping list, without
 //! an account anywhere. What it says is written down here and depends on words in the question.
 
 use std::{
@@ -11,6 +11,7 @@ use std::{
 use anyhow::Context;
 use axum::{
     Json, Router,
+    http::StatusCode,
     response::sse::{Event, KeepAlive, Sse},
     routing::{get, post},
 };
@@ -21,7 +22,7 @@ use hub_client::{
 };
 use serde_json::{Value, json};
 
-use crate::letters;
+use crate::{day, letters};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -32,22 +33,36 @@ fn address(hub: SocketAddr) -> SocketAddr {
 /// Of the model and of its provider.
 pub const NAME: &str = "Pretend";
 
+/// The provider that counts as one outside of the home.
+const ELSEWHERE: &str = "Pretend elsewhere";
+
+/// A model whose account is always empty, to see how others step in for it.
+const BROKE: &str = "pretend-broke";
+
+type Refusal = (StatusCode, Json<Value>);
+
 /// One answer of the model.
 #[derive(Default)]
 struct Say {
     thinking: &'static str,
     text: &'static str,
+    /// Said instead of `text`, if it depends on what was asked.
+    made: String,
     calls: Vec<(&'static str, Value)>,
 }
 
 /// Runs for as long as the test home does.
 pub async fn start(hub: SocketAddr) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(address(hub)).await.context("another test home runs already")?;
-    let app = Router::new()
-        .route("/v1/chat/completions", post(answer))
-        .route("/v1/models", get(async || Json(json!({ "data": [{ "id": "pretend" }, { "id": "pretend-quick" }] }))));
+    let app = Router::new().route("/v1/chat/completions", post(answer)).route("/v1/models", get(models));
     tokio::spawn(async move { axum::serve(listener, app).await });
     Ok(())
+}
+
+async fn models() -> Json<Value> {
+    let model = |id: &str| json!({ "id": id });
+    let models = ["pretend", "pretend-quick", BROKE].map(model);
+    Json(json!({ "data": models }))
 }
 
 /// Makes the hub use it.
@@ -68,17 +83,35 @@ pub async fn connect(owner: &Session, hub: SocketAddr) -> anyhow::Result<()> {
         max_output: 8_000,
         effort: Default::default(),
         web_search: false,
+        price: None,
     };
     // A real one from last time stays, because only the hub still knows its key.
     let mut settings = ai.settings().await?;
-    settings.providers.retain(|other| other.name != NAME);
-    settings.models.retain(|other| other.provider != NAME);
-    settings.providers.push(provider);
+    take_out(&mut settings);
+    // This address leads here as well, but no home would have it. So it counts as one outside.
+    let outside = AiProvider {
+        name: ELSEWHERE.into(),
+        address: provider.address.as_ref().map(|address| address.replace("127.0.0.1", "0.0.0.0")),
+        ..provider.clone()
+    };
+    settings.providers.extend([provider, outside]);
     let quick = AiModel { name: format!("{NAME}, quick"), model: "pretend-quick".into(), ..model.clone() };
-    settings.models.splice(0..0, [model, quick]);
+    let broke =
+        AiModel { name: format!("{NAME}, broke"), provider: ELSEWHERE.into(), model: BROKE.into(), ..model.clone() };
+    settings.models.splice(0..0, [model, quick, broke]);
+    settings.standins = vec![format!("{NAME}, quick")];
     let small_model = Some(NAME.into());
     ai.change_settings(&AiSettings { small_model, ..settings }).await?;
     Ok(())
+}
+
+/// Leaves only what is not pretended.
+pub fn take_out(settings: &mut AiSettings) {
+    settings.providers.retain(|provider| ![NAME, ELSEWHERE].contains(&provider.name.as_str()));
+    settings.models.retain(|model| ![NAME, ELSEWHERE].contains(&model.provider.as_str()));
+    let is_there = |name: &String| settings.models.iter().any(|model| model.name == *name);
+    settings.small_model = settings.small_model.take().filter(is_there);
+    settings.standins.retain(is_there);
 }
 
 /// Has a few conversations, so that there is something to look at.
@@ -87,10 +120,11 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
     for question in [
         "What can you do for us?",
         "Can you keep an eye on a few things for me?",
-        "Make a packing list for the cabin",
+        "Make a shopping list for us",
         "How much electricity do we use?",
         "When is Leo's dentist appointment?",
         "What should we do this weekend?",
+        "Get the living room ready for a film",
         "The boiler hums. What should I check?",
         "How is the monthly payment of our loan worked out?",
         "Should we take the train or the ferry on our holiday?",
@@ -151,10 +185,17 @@ impl Drop for Answer {
     }
 }
 
-async fn answer(Json(request): Json<Value>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+async fn answer(Json(request): Json<Value>) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, Refusal> {
+    if request["model"] == BROKE {
+        let error = json!({ "error": { "message": "Insufficient Balance", "code": "insufficient_quota" } });
+        return Err((StatusCode::PAYMENT_REQUIRED, Json(error)));
+    }
     let under_way = Answer::begin();
     let messages = request["messages"].as_array().map_or(&[][..], Vec::as_slice);
-    let say = decide(messages);
+    let mut say = decide(messages);
+    if say.made.is_empty() {
+        say.made = say.text.into();
+    }
     let read = messages.iter().map(text).map(|text| text.len() / 4).sum::<usize>();
     let stream = async_stream::stream! {
         let _until_the_end = under_way;
@@ -163,7 +204,7 @@ async fn answer(Json(request): Json<Value>) -> Sse<impl Stream<Item = Result<Eve
             yield chunk(json!({ "reasoning_content": words }));
             tokio::time::sleep(Duration::from_millis(60)).await;
         }
-        for words in few_words(say.text) {
+        for words in few_words(&say.made) {
             yield chunk(json!({ "content": words }));
             tokio::time::sleep(Duration::from_millis(70)).await;
         }
@@ -173,7 +214,7 @@ async fn answer(Json(request): Json<Value>) -> Sse<impl Stream<Item = Result<Eve
             let function = json!({ "name": name, "arguments": input.to_string() });
             yield chunk(json!({ "tool_calls": [{ "index": index, "id": id, "function": function }] }));
         }
-        let written = (say.thinking.len() + say.text.len()) / 4 + say.calls.len() * 60;
+        let written = (say.thinking.len() + say.made.len()) / 4 + say.calls.len() * 60;
         let end = json!({
             "choices": [{ "delta": {}, "finish_reason": "stop" }],
             "usage": {
@@ -184,7 +225,7 @@ async fn answer(Json(request): Json<Value>) -> Sse<impl Stream<Item = Result<Eve
         });
         yield Ok(Event::default().data(end.to_string()));
     };
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
 fn few_words(text: &str) -> Vec<String> {
@@ -215,11 +256,18 @@ fn decide(messages: &[Value]) -> Say {
     // The hub shows a chat as lines that begin with the time, and the last one is what is new.
     let last = question.lines().rfind(|line| line.starts_with('[')).unwrap_or_default();
     if is_told("Decide whether the AI should say something now") {
-        let is_for_me = ["dentist", "packing list", "remind", "electricity"].iter().any(|word| last.contains(word));
+        let is_for_me =
+            ["dentist", "shopping list", "pack", "remind", "electricity"].iter().any(|word| last.contains(word));
         return Say { text: if is_for_me { "speak" } else { "quiet" }, ..Say::default() };
     }
     if is_told("Here you are a member of a chat") {
         return in_a_chat(last, turn);
+    }
+    if is_told("You sort what is on a family's calendar") {
+        return Say { made: day::natures(&question), ..Say::default() };
+    }
+    if is_told("You write the one line that greets somebody") {
+        return Say { made: day::line(&messages.last().map(text).unwrap_or_default()), ..Say::default() };
     }
     if about("call sort_letter now") {
         return Say { calls: vec![("sort_letter", letters::sorted(&question))], ..Say::default() };
@@ -229,9 +277,11 @@ fn decide(messages: &[Value]) -> Say {
             () if about("can you do") => "What the AI can do",
             () if about("this weekend") => "Ideas for the weekend",
             () if about("birthday") => "Planning a birthday",
-            () if about("packing") => "Packing for the cabin",
+            () if about("shopping") => "A shopping list for everybody",
+            () if about("pack") => "What to pack",
             () if about("electricity") => "Our electricity",
             () if about("boiler") => "The boiler that hums",
+            () if about("film") => "Ready for a film",
             () if about("loan") => "What the loan costs",
             () if about("holiday") => "Train or ferry",
             () if about("warranty") => "The dishwasher's warranty",
@@ -243,8 +293,11 @@ fn decide(messages: &[Value]) -> Say {
         };
         return Say { text, ..Say::default() };
     }
-    if about("packing") {
-        return packing().turn(turn);
+    if about("shopping") {
+        return shopping().turn(turn);
+    }
+    if about("pack") {
+        return packing(&question, turn);
     }
     if about("electricity") {
         return piece("Numbers over time. A chart says it best.", ELECTRICITY, "Electricity", ELECTRICITY_CODE);
@@ -258,6 +311,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("warranty") {
         return warranty(messages.last().map(text).filter(|_| turn > 0));
+    }
+    if about("film") {
+        return film(question.contains("turn on"), turn);
     }
     if about("photos") {
         return piece("", "Here are the latest ones I found.", "Photos", "photos(\"photo\")");
@@ -307,12 +363,13 @@ fn in_a_chat(last: &str, turn: usize) -> Say {
         _ if about("dentist") => {
             Say { text: "Leo is at the dentist on **Wednesday** from 14:15 to 15:00.", ..Say::default() }
         }
-        _ if about("packing list") => packing().turn(turn),
+        _ if about("shopping list") => shopping().turn(turn),
+        _ if about("pack") => packing(last, turn),
         _ if about("electricity") => piece("", ELECTRICITY, "Electricity", ELECTRICITY_CODE),
         _ if about("remind") => Say { text: "I will. You'll hear from me here.", ..Say::default() },
         _ => Say {
             text: "I'm only pretending to be an AI here. Ask me when Leo's dentist appointment is, or to make a \
-                   packing list.",
+                   shopping list.",
             ..Say::default()
         },
     }
@@ -352,31 +409,88 @@ impl Build {
     }
 }
 
-fn packing() -> Build {
+fn shopping() -> Build {
     Build {
         thinking: "They want a list everybody at home can use. There is no such table yet, so I make one, and a \
                    screen, so that they can tick things off.",
         first: "There is no list for that yet, so I'll build one.",
         tables: &[
-            "create table if not exists packing (id uuid primary key default uuidv7(), name text not null, packed boolean not null default false)",
-            "comment on table packing is 'What the family takes along to the cabin.'",
-            "insert into packing (name, packed) values ('Sleeping bags', false), ('Head torches', false), ('Firewood', true), ('The good cocoa', false), ('Skis for Leo', true)",
+            "create table if not exists shopping (id uuid primary key default uuidv7(), name text not null, bought boolean not null default false)",
+            "comment on table shopping is 'What the family has to buy.'",
+            "insert into shopping (name, bought) values ('Milk', false), ('Rye bread', false), ('Clementines', true), ('Light bulbs for the hall', false), ('Coffee', true)",
         ],
         screen: json!({
-            "name": "Cabin", "place": "home", "icon": "backpack", "why": "A packing list for the cabin",
-            "about": "What we take along to the cabin",
-            "code": include_str!("screens/packing.js"),
+            "name": "Shopping", "place": "home", "icon": "basket", "why": "A list of what to buy",
+            "about": "What we have to buy",
+            "code": include_str!("screens/shopping.js"),
             "trials": [{ "action": "add", "input": { "name": "Matches" } }]
         }),
-        last: "There is a **packing list** for the cabin now. Everybody at home sees it in their app, and what one of \
-               you ticks off is packed for all of you.",
+        last: "There is a **shopping list** now. Everybody at home sees it in their app, and what one of you ticks off \
+               is bought for all of you.",
+    }
+}
+
+/// Puts what people usually take along on the list for the trip they name between quotation marks, or on the next one.
+fn packing(question: &str, turn: usize) -> Say {
+    let is_private = question.contains("only i see");
+    let trip = question.split_once('“').and_then(|(_, rest)| rest.split_once('”')).map_or("", |(trip, _)| trip);
+    let trip = trip.replace('\'', "''");
+    let database = if is_private { "private" } else { "home" };
+    let add = format!(
+        "with trip as (
+            select l.id from packing_lists l join entities e using (id) left join events on events.id = l.event
+            where ('{trip}' = '' or lower(e.name) = '{trip}') and coalesce(events.ends::date, l.ends, current_date) >= current_date
+            order by coalesce(events.starts::date, l.starts) nulls last limit 1
+        )
+        insert into packing_items (list, name)
+        select trip.id, thing from trip, unnest(array['Toothbrushes', 'Phone chargers', 'Rain jackets', 'Water bottles', 'Something to read']) thing
+        where not exists (select from packing_items known where known.list = trip.id and known.name = thing)
+        returning name"
+    );
+    match turn {
+        0 => Say {
+            thinking: "First I look at the trip and at what they took along on earlier ones.",
+            calls: vec![(
+                "query",
+                json!({
+                    "database": database,
+                    "sql": "select e.name as trip, i.name, i.packed_at from packing_items i join entities e on e.id = i.list"
+                }),
+            )],
+            ..Say::default()
+        },
+        1 => Say {
+            calls: vec![(
+                "change_data",
+                json!({ "database": database, "summary": "Add what goes along on every trip", "statements": [add] }),
+            )],
+            ..Say::default()
+        },
+        _ => Say {
+            text: "I put five things on the list that go along on every trip: **toothbrushes, phone chargers, rain \
+                   jackets, water bottles and something to read**. Take off what you don't need.",
+            ..Say::default()
+        },
     }
 }
 
 /// Shows something in the answer that can be used right there.
 fn piece(thinking: &'static str, text: &'static str, title: &str, code: &str) -> Say {
     let show = json!({ "title": title, "place": "home", "code": code, "last": true });
-    Say { thinking, text, calls: vec![("show", show)] }
+    Say { thinking, text, calls: vec![("show", show)], ..Say::default() }
+}
+
+/// Shows the room with everything in it, or switches it.
+fn film(is_order: bool, turn: usize) -> Say {
+    let orders = json!([{ "devices": ["Film evening"], "do": "run" }]);
+    match (is_order, turn) {
+        (false, _) => piece("They can set it up themselves if I show them the room.", FILM, "Living room", FILM_CODE),
+        (true, 0) => Say {
+            calls: vec![("use_devices", json!({ "what": "Getting ready for the film", "orders": orders }))],
+            ..Say::default()
+        },
+        (true, _) => Say { text: "Done. Enjoy the film!", ..Say::default() },
+    }
 }
 
 fn weekend(turn: usize) -> Say {
@@ -436,6 +550,7 @@ fn holiday(turn: usize) -> Say {
             thinking: "Two things to compare that have nothing to do with each other. Two helpers can look at the same time.",
             text: "I'm having two helpers look at both.",
             calls: vec![help("train"), help("ferry")],
+            ..Say::default()
         },
         1 => Say { text: "They are at it. I'll tell you as soon as I know more.", ..Say::default() },
         2 => Say { text: "The first answer is here. One more to go.", ..Say::default() },
@@ -614,7 +729,8 @@ fn secret(turn: usize) -> Say {
 const HELLO: &str = "Hello! I'm only **pretending** to be an AI, so that you can try out the app without an account \
     anywhere. Everything around me is real, though: when I make something, it really appears in your hub.\n\n\
     Try one of these:\n\n\
-    - *Make a packing list for the cabin*, to see me build something\n\
+    - *Make a shopping list for us*, to see me build something\n\
+    - *What should we pack for our next trip?*, to put things on its list\n\
     - *How much electricity do we use?*, for a chart\n\
     - *When is Leo's dentist appointment?*, for an event you can change right here\n\
     - *What should we do this weekend?*, for a plan with choices\n\
@@ -671,6 +787,13 @@ function view() {
             button("Something calmer", ask("I would like something calmer"))),
     ];
 }"#;
+
+const FILM: &str = "I can dim the lamps and close the blinds for you. Or set it up as you like it, right here:";
+
+const FILM_CODE: &str = r#"[
+    devices({ room: "Living room" }),
+    row(button("Film evening", ask("Turn on Film evening"), { primary: true, icon: "tv" })),
+]"#;
 
 const ELECTRICITY: &str = "It went up when it got cold, as every year. The car is what you can do most about: it charges \
     when electricity costs the most.";
