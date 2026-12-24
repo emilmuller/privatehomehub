@@ -60,6 +60,17 @@ pub enum Content {
         video: bool,
         end: CallEnd,
     },
+    /// The AI keeps something that was said here. Only its own word counts for that.
+    Kept {
+        /// The one that everybody sees it with.
+        message: Uuid,
+        memo: Uuid,
+        text: String,
+    },
+    /// Takes that back. Whoever is in the chat may do so.
+    Forget {
+        memo: Uuid,
+    },
     /// Asks the others to take this person out of the chat, because nobody can do that to themselves.
     Leave,
     /// From a newer app, exactly as it came. Whatever reads it once this app is newer too finds all of it, and so do the

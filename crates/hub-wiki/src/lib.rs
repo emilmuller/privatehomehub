@@ -46,6 +46,7 @@ use hub_live::{Live, To};
 use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
 use hub_protocol::wiki::WikiOf;
 use sqlx::PgPool;
+use tokio::sync::broadcast;
 use uuid::Uuid;
 
 pub use check::says;
@@ -56,7 +57,7 @@ pub use page::Sight;
 pub use person::Person;
 pub use questions::Ask;
 pub use routes::router;
-pub use sources::{For, Kept, NewMemo, Origin};
+pub use sources::{For, Kept, KeptFrom, NewMemo, Origin};
 pub use text::links;
 
 /// What apps listen to for changes of any wiki that they may see.
@@ -94,6 +95,8 @@ struct Inner {
     own: PerAccount<Own>,
     index: Index,
     live: Live,
+    /// The chats and conversations from which something else is kept now than before.
+    kept: broadcast::Sender<Uuid>,
 }
 
 /// One of them, for somebody who may read and change it.
@@ -128,7 +131,12 @@ impl Wikis {
     /// `home` is the database for the wiki of the family.
     pub async fn open(home: PgPool, databases: &AccountDatabases, index: Index, live: Live) -> Result<Self> {
         sqlx::migrate!().run(&home).await?;
-        Ok(Self(Arc::new(Inner { home, own: databases.each("wiki"), index, live })))
+        Ok(Self(Arc::new(Inner { home, own: databases.each("wiki"), index, live, kept: broadcast::channel(256).0 })))
+    }
+
+    /// The chats and conversations from which something is kept, or not any more. See [`Wikis::kept_from`].
+    pub fn hear_what_is_kept(&self) -> broadcast::Receiver<Uuid> {
+        self.0.kept.subscribe()
     }
 
     /// The one of the family. Only for who lives here, and for work that rests on nothing but what everybody may see.
@@ -161,8 +169,11 @@ impl Wikis {
 
     /// Deletes the wiki of an account or a chat with everything in it.
     pub async fn remove(&self, whose: Uuid) -> Result<()> {
-        sqlx::query("delete from kept where whose = $1").bind(whose).execute(&self.0.home).await?;
-        Ok(self.0.own.remove(whose).await?)
+        let talks = sqlx::query_scalar("delete from kept where whose = $1 returning talk");
+        let talks: Vec<Option<Uuid>> = talks.bind(whose).fetch_all(&self.0.home).await?;
+        self.0.own.remove(whose).await?;
+        self.tell_talks(talks);
+        Ok(())
     }
 
     /// Only one that is there. Nobody gets one because somebody looks.

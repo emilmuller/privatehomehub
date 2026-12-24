@@ -279,6 +279,7 @@ mod tests {
             files: vec![],
             answer: None,
             reactions: vec![],
+            kept: vec![],
             delivery: Delivery::Read,
         }
     }
@@ -302,6 +303,7 @@ mod tests {
             emoji: String::new(),
             members: vec![member(1), member(0)],
             messages: messages.into(),
+            forgotten: vec![],
             growing: vec![],
             unread: 0,
             read: 0,

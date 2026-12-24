@@ -133,6 +133,10 @@ pub struct Hub {
 
 impl Hub {
     /// The AI of the hub. Apps reach it over the network, this is for programs that contain a hub.
+    pub fn chat_ai(&self) -> &ChatAi {
+        &self.chat_ai
+    }
+
     pub fn agents(&self) -> &Agents {
         &self.agents
     }

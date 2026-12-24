@@ -19,7 +19,7 @@ use crate::{
     Shared,
     books::{Books, Letter},
     chat::Chat,
-    clock, happenings, initiative,
+    clock, happenings, initiative, minutes,
     standins::Candidate,
     tidy, timer, work,
 };
@@ -111,6 +111,7 @@ impl Account {
             tokio::spawn(happenings::run(account.clone())),
             tokio::spawn(initiative::run(account.clone())),
             tokio::spawn(tidy::run(account.clone())),
+            tokio::spawn(minutes::run(account.clone())),
         ]);
         account
     }

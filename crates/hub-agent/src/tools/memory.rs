@@ -59,6 +59,7 @@ impl Job for Remember {
                 by_name: name_of(account, person).await?,
                 at: Timestamp::now(),
                 origin: None,
+                also_from: Vec::new(),
                 outside: false,
             }
         } else {

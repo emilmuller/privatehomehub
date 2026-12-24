@@ -172,6 +172,7 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
                 by_name: name_of(account, *person).await?,
                 at: at.to_jiff(),
                 origin: Some(Origin { talk, message, is_chat: false }),
+                also_from: Vec::new(),
                 outside: false,
             }))
         }
@@ -191,6 +192,7 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
                 by_name: who,
                 at: at.to_jiff(),
                 origin: message.map(|message| Origin { talk: chat.room().chat, message, is_chat: true }),
+                also_from: Vec::new(),
             }))
         }
         WorksFor::Home => Ok(None),
