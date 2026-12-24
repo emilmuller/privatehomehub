@@ -59,7 +59,8 @@ pub fn measure(value: f64, unit: Option<&str>) -> String {
     let digits = if value.abs() >= 100. { 0 } else { 1 };
     let number = format!("{:.digits$}", value.abs());
     let (whole, rest) = number.split_once('.').unwrap_or((&number, "0"));
-    let mut text = if value < 0. && number.trim_matches(['0', '.']) != "" { "−".to_owned() } else { String::new() };
+    let mut text =
+        if value < 0. && !number.trim_matches(['0', '.']).is_empty() { "−".to_owned() } else { String::new() };
     text += &hub_app::words::count(whole.parse().unwrap_or_default());
     if rest != "0" {
         text = format!("{text}.{rest}");

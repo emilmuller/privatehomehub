@@ -91,6 +91,7 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
         "How much electricity do we use?",
         "When is Leo's dentist appointment?",
         "What should we do this weekend?",
+        "Get the living room ready for a film",
         "The boiler hums. What should I check?",
         "How is the monthly payment of our loan worked out?",
         "Should we take the train or the ferry on our holiday?",
@@ -234,6 +235,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("pack") => "What to pack",
             () if about("electricity") => "Our electricity",
             () if about("boiler") => "The boiler that hums",
+            () if about("film") => "Ready for a film",
             () if about("loan") => "What the loan costs",
             () if about("holiday") => "Train or ferry",
             () if about("warranty") => "The dishwasher's warranty",
@@ -263,6 +265,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("warranty") {
         return warranty(messages.last().map(text).filter(|_| turn > 0));
+    }
+    if about("film") {
+        return film(question.contains("turn on"), turn);
     }
     if about("photos") {
         return piece("", "Here are the latest ones I found.", "Photos", "photos(\"photo\")");
@@ -427,6 +432,19 @@ fn packing(question: &str, turn: usize) -> Say {
 fn piece(thinking: &'static str, text: &'static str, title: &str, code: &str) -> Say {
     let show = json!({ "title": title, "place": "home", "code": code, "last": true });
     Say { thinking, text, calls: vec![("show", show)] }
+}
+
+/// Shows the room with everything in it, or switches it.
+fn film(is_order: bool, turn: usize) -> Say {
+    let orders = json!([{ "devices": ["Film evening"], "do": "run" }]);
+    match (is_order, turn) {
+        (false, _) => piece("They can set it up themselves if I show them the room.", FILM, "Living room", FILM_CODE),
+        (true, 0) => Say {
+            calls: vec![("use_devices", json!({ "what": "Getting ready for the film", "orders": orders }))],
+            ..Say::default()
+        },
+        (true, _) => Say { text: "Done. Enjoy the film!", ..Say::default() },
+    }
 }
 
 fn weekend(turn: usize) -> Say {
@@ -722,6 +740,13 @@ function view() {
             button("Something calmer", ask("I would like something calmer"))),
     ];
 }"#;
+
+const FILM: &str = "I can dim the lamps and close the blinds for you. Or set it up as you like it, right here:";
+
+const FILM_CODE: &str = r#"[
+    devices({ room: "Living room" }),
+    row(button("Film evening", ask("Turn on Film evening"), { primary: true, icon: "tv" })),
+]"#;
 
 const ELECTRICITY: &str = "It went up when it got cold, as every year. The car is what you can do most about: it charges \
     when electricity costs the most.";
