@@ -45,6 +45,8 @@ pub enum NewVersion {
     Coming { version: Version, done: f32 },
     /// It is here, and only has to be used.
     Here { version: Version, news: Vec<SharedString> },
+    /// It did not work here, so this one came back.
+    Refused { version: Version },
 }
 
 impl Global for NewVersion {}
@@ -180,10 +182,11 @@ async fn get(new: NewApp, cx: &mut AsyncApp) -> bool {
         let went_back = matches!(state.step, Step::GoneBack | Step::ProgramsBack | Step::Over);
         went_back && !state.interrupted && state.to == version.to_string()
     });
+    let show = |version: NewVersion, cx: &mut App| cx.set_global(version);
     if failed {
+        cx.update(|cx| show(NewVersion::Refused { version }, cx));
         return true;
     }
-    let show = |version: NewVersion, cx: &mut App| cx.set_global(version);
     let coming = |done: f32| NewVersion::Coming { version: version.clone(), done };
     cx.update(|cx| show(coming(0.), cx));
     let (say, mut said) = unbounded_channel();
