@@ -450,7 +450,9 @@ impl<P: Post> Messenger<P> {
                     // Everything has to be looked at again, because nobody knows how far it got.
                     lock(&self.0.news).everything();
                     failures = (failures + 1).min(6);
-                    tokio::time::sleep(Duration::from_millis(250 << failures)).await;
+                    // Whoever hears first that the hub is back wakes this up.
+                    let pause = Duration::from_millis(250 << failures);
+                    _ = tokio::time::timeout(pause, self.0.wake.notified()).await;
                 }
             }
         }

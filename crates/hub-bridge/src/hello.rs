@@ -10,6 +10,7 @@ use iroh::endpoint::{Connection, RecvStream, SendStream};
 use noq_proto::crypto::rustls::HandshakeData;
 use rustls::NamedGroup;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use uuid::Uuid;
 
 use crate::{BridgeError, Result, Welcome};
 
@@ -17,10 +18,21 @@ use crate::{BridgeError, Result, Welcome};
 const PATIENCE: Duration = Duration::from_secs(15);
 const LARGEST: usize = 16 * 1024;
 
+/// Another number each time a hub starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Run(Uuid);
+
+impl Run {
+    pub fn new() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Hello {
     key: Bytes,
     signature: Bytes,
+    run: Run,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -54,14 +66,15 @@ fn words(connection: &Connection, side: Side) -> Result<Vec<u8>> {
     Ok([b"Private Home Hub, from home to home, version 1: ", side.as_bytes(), &shared].concat())
 }
 
-fn hello(connection: &Connection, identity: &HubIdentity, side: Side) -> Result<Hello> {
+fn hello(connection: &Connection, identity: &HubIdentity, run: Run, side: Side) -> Result<Hello> {
     let proof = identity.prove(&words(connection, side)?).map_err(|_| BridgeError::Hello("this hub cannot sign"))?;
-    Ok(Hello { key: proof.key.into(), signature: proof.signature.into() })
+    Ok(Hello { key: proof.key.into(), signature: proof.signature.into(), run })
 }
 
-fn who(connection: &Connection, hello: Hello, side: Side) -> Result<HubKey> {
+fn who(connection: &Connection, hello: Hello, side: Side) -> Result<(HubKey, Run)> {
     let proof = Proof { key: hello.key.0, signature: hello.signature.0 };
-    proof.of(&words(connection, side)?).ok_or(BridgeError::Hello("the other hub could not prove who it is"))
+    let key = proof.of(&words(connection, side)?);
+    Ok((key.ok_or(BridgeError::Hello("the other hub could not prove who it is"))?, hello.run))
 }
 
 async fn write(stream: &mut SendStream, message: &impl Serialize) -> Result<()> {
@@ -76,15 +89,21 @@ async fn read<T: DeserializeOwned>(stream: &mut RecvStream) -> Result<T> {
 }
 
 /// The hub that called finds out whether it reached `expected`, and how welcome it is there.
-pub async fn call(connection: &Connection, identity: &HubIdentity, expected: HubKey) -> Result<Welcome> {
+pub async fn call(
+    connection: &Connection,
+    identity: &HubIdentity,
+    run: Run,
+    expected: HubKey,
+) -> Result<(Run, Welcome)> {
     let talk = async {
         let (mut send, mut receive) = connection.open_bi().await.map_err(BridgeError::lost)?;
-        write(&mut send, &hello(connection, identity, Side::Calls)?).await?;
+        write(&mut send, &hello(connection, identity, run, Side::Calls)?).await?;
         let answer: Answer = read(&mut receive).await?;
-        if who(connection, answer.hello, Side::Answers)? != expected {
+        let (hub, theirs) = who(connection, answer.hello, Side::Answers)?;
+        if hub != expected {
             return Err(BridgeError::Hello("this is another hub than expected"));
         }
-        Ok(answer.welcome)
+        Ok((theirs, answer.welcome))
     };
     tokio::time::timeout(PATIENCE, talk).await.map_err(BridgeError::lost)?
 }
@@ -93,16 +112,17 @@ pub async fn call(connection: &Connection, identity: &HubIdentity, expected: Hub
 pub async fn answer(
     connection: &Connection,
     identity: &HubIdentity,
+    run: Run,
     welcome: impl AsyncFnOnce(HubKey) -> Welcome,
-) -> Result<(HubKey, Welcome)> {
+) -> Result<(HubKey, Run, Welcome)> {
     let talk = async {
         let (mut send, mut receive) = connection.accept_bi().await.map_err(BridgeError::lost)?;
-        let caller = who(connection, read(&mut receive).await?, Side::Calls)?;
+        let (caller, theirs) = who(connection, read(&mut receive).await?, Side::Calls)?;
         let welcome = welcome(caller).await;
-        write(&mut send, &Answer { hello: hello(connection, identity, Side::Answers)?, welcome }).await?;
+        write(&mut send, &Answer { hello: hello(connection, identity, run, Side::Answers)?, welcome }).await?;
         // Otherwise the answer could get lost when the connection is closed right after it.
         _ = send.stopped().await;
-        Ok((caller, welcome))
+        Ok((caller, theirs, welcome))
     };
     tokio::time::timeout(PATIENCE, talk).await.map_err(BridgeError::lost)?
 }
