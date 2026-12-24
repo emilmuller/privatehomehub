@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, Rgba};
+use hub_icons::{Layer, Lead};
 use image::RgbaImage;
 
 use crate::{ActiveStyle, window_icon::paint};
@@ -68,7 +69,7 @@ fn number(count: usize, pixels: u32, cx: &App) -> Option<RgbaImage> {
 /// A dot on it says that something is new.
 pub fn clock_icon(is_new: bool, cx: &App) -> Option<(Vec<u8>, u32)> {
     let pixels = clock_icon_size();
-    let mut picture = paint(&hub_icons::svg("homehub", pixels, hub_icons::Layer::Colors)?, pixels, cx)?;
+    let mut picture = paint(&hub_icons::svg("homehub", pixels, Layer::Colors(Lead::default()))?, pixels, cx)?;
     if is_new {
         dot(&mut picture, cx.style().colors.waiting.into());
     }

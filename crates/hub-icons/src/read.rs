@@ -86,6 +86,8 @@ pub struct Shape {
 pub struct Color {
     pub from: &'static str,
     pub to: &'static str,
+    /// It means something by itself, such as red for danger, so it is the same in every theme.
+    pub says: bool,
 }
 
 /// Its lines, and for things also the same in colors.
@@ -115,7 +117,7 @@ pub fn icons(text: &'static str) -> Icons {
             let mut words = color.split_whitespace();
             let mut next = || words.next();
             if let (Some(name), Some(from), Some(to)) = (next(), next(), next()) {
-                icons.colors.insert(name, Color { from, to });
+                icons.colors.insert(name, Color { from, to, says: matches!(name, "amber" | "red" | "green") });
             }
         } else if line.starts_with(' ') {
             let shape = shape(line).unwrap_or_else(|| panic!("{name} has a shape that cannot be read: {line}"));
