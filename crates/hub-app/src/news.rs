@@ -96,22 +96,26 @@ pub fn on_change<V: 'static>(
     topics: &'static [&'static str],
     mut then: impl FnMut(&mut V, &mut Context<V>) + 'static,
 ) {
-    let news = cx.global::<TheNews>().0.clone();
-    cx.subscribe(&news, move |this, _, changed, cx| {
+    on_news(cx, move |this, changed, cx| {
         if changed.concerns(topics) {
             then(this, cx);
         }
-    })
-    .detach();
+    });
 }
 
 /// The same for a view that can show anything the hub knows, so that nobody can say which topics matter to it.
 pub fn on_any_change<V: 'static>(cx: &mut Context<V>, mut then: impl FnMut(&mut V, &mut Context<V>) + 'static) {
-    let news = cx.global::<TheNews>().0.clone();
-    cx.subscribe(&news, move |this, _, changed, cx| {
+    on_news(cx, move |this, changed, cx| {
         if !changed.is_sealed() {
             then(this, cx);
         }
-    })
-    .detach();
+    });
+}
+
+pub(crate) fn on_news<V: 'static>(
+    cx: &mut Context<V>,
+    mut then: impl FnMut(&mut V, &Changed, &mut Context<V>) + 'static,
+) {
+    let news = cx.global::<TheNews>().0.clone();
+    cx.subscribe(&news, move |this, _, changed, cx| then(this, changed, cx)).detach();
 }

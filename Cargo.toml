@@ -21,6 +21,7 @@ hub-call = { path = "crates/hub-call" }
 hub-calendar = { path = "crates/hub-calendar" }
 hub-calendar-ui = { path = "crates/hub-calendar-ui" }
 hub-day = { path = "crates/hub-day" }
+hub-day-ui = { path = "crates/hub-day-ui" }
 hub-dates = { path = "crates/hub-dates" }
 hub-dav = { path = "crates/hub-dav" }
 hub-earth = { path = "crates/hub-earth" }

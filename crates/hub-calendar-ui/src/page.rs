@@ -305,10 +305,7 @@ impl CalendarPage {
     }
 
     fn shows_what_ai_made(&self) -> bool {
-        self.calendars.iter().any(|calendar| match &calendar.details.content {
-            CalendarContent::Live { view } => view != "calendar_birthdays",
-            _ => tasks::screen_of(calendar).is_some(),
-        })
+        tasks::shows_what_ai_made(&self.calendars)
     }
 
     /// The first day that is shown, and the first one that is not.

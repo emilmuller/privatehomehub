@@ -32,6 +32,15 @@ pub fn screen_of(calendar: &Calendar) -> Option<Uuid> {
     }
 }
 
+/// Whether one of them is filled by something that the AI made. That can show anything the hub knows, so nobody can say
+/// which changes matter to it.
+pub fn shows_what_ai_made(calendars: &[Calendar]) -> bool {
+    calendars.iter().any(|calendar| match &calendar.details.content {
+        CalendarContent::Live { view } => view != "calendar_birthdays",
+        _ => screen_of(calendar).is_some(),
+    })
+}
+
 /// Ticks it off, or takes the tick away again.
 pub fn tick(session: &Session, task: &Occurrence) -> impl Future<Output = Result<(), hub_client::Error>> + use<> {
     let (session, calendar, with) = (session.clone(), task.calendar, task.check.clone().unwrap_or_default());

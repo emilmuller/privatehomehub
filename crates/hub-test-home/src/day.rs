@@ -38,12 +38,21 @@ pub fn line(facts: &str) -> String {
         Some(format!("[{title}]({number}) at {from}"))
     };
     let plans: Vec<String> = facts.lines().filter_map(plan).collect();
+    // Such as `Their child Leo, without them: [3] 16:30 to 17:45: Football with Leo`.
+    let child = facts.lines().find_map(|line| {
+        let (name, rest) = line.strip_prefix("Their child ")?.split_once(", without them: ")?;
+        Some((name, plan(rest)?))
+    });
     let mut said = match plans.as_slice() {
+        [] if child.is_some() => format!("Nothing {day} is for you alone."),
         [] => format!("Nobody expects you anywhere {day}, so take it slowly."),
         [only] => format!("Most of {day} is yours. Only {only} wants you somewhere."),
         [first, last] => format!("Two things to think of {day}: {first}, and then {last}."),
         [first, .., last] => format!("It gets busy {day}. It begins with {first}, and {last} is the last thing."),
     };
+    if let Some((name, plan)) = child {
+        said += &format!(" Only think of {name}: {plan}.");
+    }
     let weather = facts.lines().find_map(|line| line.strip_prefix("Weather: ")).unwrap_or_default();
     if weather.contains("snow") {
         said += " Dress warmly, there will be snow.";
@@ -66,6 +75,9 @@ mod tests {
             "Two things to think of today: [Lunch with Priya](1) at 12:00, and then [Dentist with Leo](2) at 14:15. Take \
              something against the rain."
         );
+        let facts =
+            "Thursday, 7 January. That is today.\nTheir child Leo, without them: [1] 16:30 to 17:45: Football\n";
+        assert_eq!(line(facts), "Nothing today is for you alone. Only think of Leo: [Football](1) at 16:30.");
         assert_eq!(natures("1 football with leo\n2 lunch\n3 leo's class trip"), "1 O\n2 -\n3 H\n");
     }
 }
