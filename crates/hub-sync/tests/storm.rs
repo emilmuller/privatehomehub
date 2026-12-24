@@ -2,10 +2,12 @@
 //! their power. In the end everything has to be the same everywhere, and nothing may be gone that nobody deleted.
 //!
 //! `STORM=1234 cargo test -p hub-sync --features pretend` repeats one storm and says what happens. `STORMS=100000` tries
-//! more of them.
+//! more of them. Files are read on other threads, so not every storm goes the same way again. With `TELL=1` each of them
+//! takes notes, and the one that goes wrong prints them.
 
 use std::{
     collections::{HashMap, HashSet},
+    io::{self, Write},
     panic::AssertUnwindSafe,
     sync::{Arc, Mutex},
 };
@@ -21,6 +23,7 @@ use hub_sync::{
 };
 use jiff::Timestamp;
 use redb::backends::InMemoryBackend;
+use tracing_subscriber::{filter::LevelFilter, fmt::MakeWriter};
 use uuid::Uuid;
 
 /// Enough chance for a test, and the same every time.
@@ -37,6 +40,28 @@ impl Dice {
 
     fn pick<'a, T>(&mut self, from: &'a [T]) -> Option<&'a T> {
         if from.is_empty() { None } else { Some(&from[self.roll(from.len())]) }
+    }
+}
+
+/// What happened in one storm.
+#[derive(Clone, Default)]
+struct Notes(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Notes {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for Notes {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self {
+        self.clone()
     }
 }
 
@@ -105,7 +130,7 @@ const NAMES: [&str; 9] = ["a.txt", "b.txt", "A.txt", "c.jpg", "trip", "b", "a (2
 impl Storm {
     fn say(&self, what: std::fmt::Arguments) {
         if self.tells {
-            eprintln!("{what}");
+            tracing::debug!("{what}");
         }
     }
 
@@ -440,16 +465,26 @@ fn nothing_is_lost_in_a_storm() {
         }
     }));
     let one: Option<u64> = std::env::var("STORM").ok().map(|seed| seed.parse().unwrap());
-    if one.is_some() {
-        tracing_subscriber::fmt().with_max_level(tracing::Level::DEBUG).without_time().with_ansi(false).init();
-    }
+    let tells = one.is_some() || std::env::var_os("TELL").is_some();
     let count: u64 = std::env::var("STORMS").map_or(2000, |count| count.parse().unwrap());
     let from: u64 = std::env::var("FROM").map_or(0, |from| from.parse().unwrap());
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get() as u64);
     let run = |seeds: Vec<u64>| {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         for seed in seeds {
-            let result = runtime.block_on(AssertUnwindSafe(storm(seed, one.is_some())).catch_unwind());
+            let notes = Notes::default();
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(if tells { LevelFilter::DEBUG } else { LevelFilter::OFF })
+                .without_time()
+                .with_ansi(false)
+                .with_writer(notes.clone())
+                .finish();
+            let result = tracing::subscriber::with_default(subscriber, || {
+                runtime.block_on(AssertUnwindSafe(storm(seed, tells)).catch_unwind())
+            });
+            if one.is_some() || result.is_err() {
+                eprintln!("{}", String::from_utf8_lossy(&notes.0.lock().unwrap()));
+            }
             assert!(result.is_ok(), "to see it again: STORM={seed}");
         }
     };

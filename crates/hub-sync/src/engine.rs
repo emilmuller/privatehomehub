@@ -520,18 +520,23 @@ impl<R: Remote, D: Disk> Engine<R, D> {
         let mut next = vec![id];
         while let Some(id) = next.pop() {
             next.extend(inside.remove(&id).into_iter().flatten());
-            let Some(placed) = self.books.placed.get(&Node::Item(id)).filter(|placed| placed.key != 0) else {
-                continue;
-            };
-            // Where only programs put things, nobody looks, and what lost its tag is something else now.
-            if let Some(path) = self.disk.find(placed.key)?
-                && !path.split('/').any(is_clutter)
-                && self.find(|entry| entry.key == placed.key).is_none()
-            {
+            if self.is_unseen(Node::Item(id))? {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    fn is_unseen(&self, node: Node) -> io::Result<bool> {
+        let Some(placed) = self.books.placed.get(&node).filter(|placed| placed.key != 0) else { return Ok(false) };
+        // Where only programs put things, nobody looks, and what lost its tag is something else now.
+        Ok(self.disk.find(placed.key)?.is_some_and(|path| !path.split('/').any(is_clutter))
+            && self.find(|entry| entry.key == placed.key).is_none())
+    }
+
+    fn look_again(&mut self) -> Error {
+        self.disk_has_news(None);
+        io::Error::other("somebody is moving it").into()
     }
 
     fn drop_folder(&mut self, folder: &str) {
@@ -551,8 +556,16 @@ impl<R: Remote, D: Disk> Engine<R, D> {
                 self.stale.insert(parent(&at).into());
                 self.disk.make_folder(&at, &Tag { node, content: None })?;
             }
-            Step::PutTag { at, tag, .. } => {
+            Step::PutTag { at, tag, key } => {
                 self.stale.insert(parent(&at).into());
+                // Something new may be where it was, but only takes its place if it is gone.
+                if self.is_unseen(tag.node)? {
+                    return Err(self.look_again());
+                }
+                if let Some(mut placed) = self.books.placed.get(&tag.node).cloned() {
+                    placed.key = key;
+                    self.books.note(vec![(tag.node, placed)], &[]).map_err(io::Error::other)?;
+                }
                 self.disk.put_tag(&at, &tag, None)?;
             }
             Step::TakeTag { node, at } => {
@@ -614,8 +627,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
             }
             Step::Trash { id, seen } => {
                 if self.is_still_here(id)? {
-                    self.disk_has_news(None);
-                    return Err(io::Error::other("somebody is moving it").into());
+                    return Err(self.look_again());
                 }
                 self.ask = true;
                 self.remote.trash(id, seen).await?;
