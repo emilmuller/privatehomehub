@@ -5,7 +5,8 @@ alter table guest_links add column until timestamptz;
 
 -- When the meetings are that somebody planned in a calendar. This is all that a chat knows about the calendar.
 create table meetings (
-    chat   uuid not null references chats on delete cascade,
+    -- It can also be in another home, or the hub hears of it only after the event.
+    chat   uuid not null,
     -- The account whose private calendar this is from, or a zero for the calendars of the family.
     whose  uuid not null,
     starts timestamptz not null,

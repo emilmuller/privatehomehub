@@ -179,11 +179,10 @@ impl Messages {
         for (chat, times) in meetings {
             let (starts, ends): (Vec<SqlTimestamp>, Vec<SqlTimestamp>) =
                 times.iter().map(|time| (time.starts.to_sqlx(), time.ends.to_sqlx())).unzip();
-            // The chat can be gone, or in another home.
             sqlx::query(
                 "insert into meetings (chat, whose, starts, ends)
-                 select c.id, $2, t.starts, t.ends from chats c, unnest($3::timestamptz[], $4::timestamptz[]) t(starts, ends)
-                 where c.id = $1 on conflict do nothing",
+                 select $1, $2, t.starts, t.ends from unnest($3::timestamptz[], $4::timestamptz[]) t(starts, ends)
+                 on conflict do nothing",
             )
             .bind(chat)
             .bind(whose)
