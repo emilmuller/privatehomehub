@@ -32,6 +32,9 @@ const HANDS: usize = 4;
 /// Deleting more than this for everybody needs a word from the person.
 pub const MANY: u64 = 100;
 
+/// Whoever deletes a lot may take their time. What follows within this time belongs together.
+const AT_ONCE: Duration = Duration::from_secs(60);
+
 /// What the hub does for us.
 pub trait Remote: Clone + Send + Sync + 'static {
     fn tree(&self, since: Option<String>) -> impl Future<Output = Result<Tree, Error>> + Send;
@@ -151,6 +154,8 @@ pub struct Engine<R, D> {
     put_back: Vec<Problem>,
     deletes: Option<u64>,
     may_delete: bool,
+    /// How much was deleted for everybody lately, and when the last of it was.
+    deleted: Option<(u64, Instant)>,
     waiting: usize,
     /// Whose edits these are, for the names of copies.
     who: String,
@@ -173,6 +178,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
             put_back: Vec::new(),
             deletes: None,
             may_delete: false,
+            deleted: None,
             waiting: 0,
             who,
         }
@@ -298,9 +304,15 @@ impl<R: Remote, D: Disk> Engine<R, D> {
 
         let deleted: u64 =
             plan.steps.iter().map(|s| if let Step::Trash { seen, .. } = s { seen.things } else { 0 }).sum();
-        self.deletes = (deleted > MANY && !self.may_delete).then_some(deleted);
-        if deleted == 0 && !goes_on && plan.steps.is_empty() {
+        // A question that somebody has not answered yet does not answer itself with time.
+        if self.deletes.is_none() {
+            self.deleted = self.deleted.filter(|(_, last)| last.elapsed() < AT_ONCE);
+        }
+        let lately = self.deleted.map_or(0, |(count, _)| count);
+        self.deletes = (deleted > 0 && lately + deleted > MANY && !self.may_delete).then_some(deleted);
+        if self.may_delete && deleted == 0 && !goes_on && plan.steps.is_empty() {
             self.may_delete = false;
+            self.deleted = None;
         }
 
         // What went wrong and is not wanted any more is no trouble.
@@ -383,6 +395,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
                 }
                 // Something that cannot be read is not something that is not there.
                 Err(error) => {
+                    let error = io::Error::new(error.kind(), format!("“{folder}”: {error}"));
                     self.stale.insert(folder);
                     self.stale.extend(folders);
                     return Err(Halt::Disk(error));
@@ -496,6 +509,8 @@ impl<R: Remote, D: Disk> Engine<R, D> {
             Step::Trash { id, seen } => {
                 self.ask = true;
                 self.remote.trash(id, seen).await?;
+                let lately = self.deleted.map_or(0, |(count, _)| count);
+                self.deleted = Some((lately + seen.things, Instant::now()));
             }
             Step::MakeFile { .. } | Step::Work(_) => {}
         }

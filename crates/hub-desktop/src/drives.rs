@@ -4,12 +4,18 @@
 //! Whoever uses this computer can look into them. So they are only for people who get into the app without their
 //! password here, and go when that changes.
 
-use std::{fs, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui_kit::{App, Global, Task};
 use hub_app::{About, Account, Nudge, go_to, nudge, online, runtime, take_back};
 use hub_client::{SavedSession, Session};
-use hub_sync::drive::{Drive, Going, Now, Place};
+use hub_sync::drive::{Drive, Going, Left, Now, Place};
 
 use crate::{
     pages::FILES_HERE,
@@ -90,7 +96,9 @@ pub fn with_mine(cx: &App, act: impl FnOnce(&Drive)) {
 pub fn turn_on(cx: &mut App) {
     let session = Account::session(cx);
     let Some(person) = remember::known(&session) else { return };
-    let Some(path) = free_path(&person) else { return };
+    // One that is just being taken away comes back at the same place.
+    let old = person.folder.as_ref().map(|folder| folder.path.clone());
+    let Some(path) = old.or_else(|| free_path(&person)) else { return };
     remember::set_folder(&person, Some(Folder { path, is: FolderIs::Wanted }));
     remember::set_stays(&session, true, cx).detach();
     // Files can only be opened while the app runs.
@@ -145,6 +153,22 @@ pub fn leave(session: &Session, cx: &mut App) -> Task<()> {
     }
 }
 
+/// Shows a folder in the file manager.
+pub fn open_folder(path: &Path) {
+    // The usual way asks for a program that opens folders of this kind, and there is none for ours. A name may have a
+    // comma, which means something to Explorer outside of quotes.
+    #[cfg(windows)]
+    let started = {
+        use std::os::windows::process::CommandExt;
+        Command::new("explorer").raw_arg(format!("\"{}\"", path.display())).spawn()
+    };
+    #[cfg(not(windows))]
+    let started = Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(path).spawn();
+    if let Err(error) = started {
+        tracing::warn!(%error, "the folder does not open");
+    }
+}
+
 /// Before somebody is taken off this computer.
 pub fn take_away(person: &Person, cx: &mut App) -> Task<()> {
     if person.folder.is_some() { end(person.clone(), FolderIs::Leaving, cx) } else { Task::ready(()) }
@@ -163,12 +187,13 @@ fn end(person: Person, how: FolderIs, cx: &mut App) -> Task<()> {
 }
 
 /// Writes down that the folder is gone, and says so if something had to stay.
-fn follow_out(person: Person, gone: Task<bool>, cx: &App) -> Task<()> {
+fn follow_out(person: Person, gone: Task<Left>, cx: &App) -> Task<()> {
     cx.spawn(async move |cx| {
-        let is_all = gone.await;
+        let left = gone.await;
         cx.update(|cx| {
             let now = remember::people().into_iter().find(|other| other.is_same(&person));
-            if let Some(folder) = now.and_then(|person| person.folder) {
+            // What is still there is tried again when the app starts the next time.
+            if let Some(folder) = now.and_then(|person| person.folder).filter(|_| left != Left::Everything) {
                 match folder.is {
                     FolderIs::Leaving => remember::set_folder(&person, None),
                     FolderIs::Pausing => {
@@ -177,15 +202,17 @@ fn follow_out(person: Person, gone: Task<bool>, cx: &App) -> Task<()> {
                     FolderIs::Wanted => {}
                 }
             }
-            let Some(folder) = person.folder.as_ref().filter(|folder| !is_all && folder.path.exists()) else { return };
-            let path = folder.path.clone();
+            let Some(path) = person.folder.as_ref().map(|folder| folder.path.clone()) else { return };
+            if left == Left::Nothing || !path.exists() {
+                return;
+            }
             nudge(
                 Nudge {
                     id: format!("folder-left-{}", person.username).into(),
                     about: About::App,
                     title: "Some files are only on this computer".into(),
                     words: "They could not be sent to your hub, so they are still in the folder.".into(),
-                    open: Rc::new(move |cx| cx.open_with_system(&path)),
+                    open: Rc::new(move |_| open_folder(&path)),
                     or: None,
                 },
                 cx,
@@ -194,13 +221,13 @@ fn follow_out(person: Person, gone: Task<bool>, cx: &App) -> Task<()> {
     })
 }
 
-fn put_away(person: &Person, cx: &App) -> Task<bool> {
+fn put_away(person: &Person, cx: &App) -> Task<Left> {
     #[cfg(windows)]
     if let Some(place) = place(person) {
         return online(cx, Drive::put_away(place, &runtime(cx)));
     }
     let _ = (person, cx);
-    Task::ready(true)
+    Task::ready(Left::Nothing)
 }
 
 /// Goes on where the one `before` stopped.

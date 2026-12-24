@@ -243,6 +243,7 @@ impl WeatherPage {
             description: String::new(),
             color: "#2F7FE0".into(),
             icon: Some("🌤".into()),
+            people: vec![],
             content: CalendarContent::Provided { by: "weather".into(), options },
         };
         let session = Account::session(cx);

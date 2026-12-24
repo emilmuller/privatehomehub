@@ -44,10 +44,19 @@ flowchart LR
     away --> reach
     reach --> protocol
     server --> messages[hub-messages]
+    server --> day[hub-day]
+    day --> notice[hub-notice]
+    day --> calendar
+    day --> weather
+    agent --> notice
+    papers --> notice
+    notice --> web
     server --> papers[hub-papers]
     papers --> calendar
     papers --> files
     papers --> dates
+    desktop --> dayui[hub-day-ui]
+    dayui --> calendarui
     desktop --> papersui[hub-papers-ui]
     papersui --> calendarui
     calendarui --> filesui
@@ -124,7 +133,7 @@ flowchart LR
 | `hub-sources` | Keeps the hub connected to other systems with photos, such as Immich |
 | `hub-media` | What photos and videos say about themselves, and previews made from them. |
 | `hub-player` | Plays videos of any length, reading only what it needs of them. |
-| `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading dates in plain English. No I/O. |
+| `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading events as people type them. No I/O. |
 | `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
 | `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it |
 | `hub-map` | Reads the map, says in words where something is, and draws it. No I/O. |
@@ -141,6 +150,8 @@ flowchart LR
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
 | `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
+| `hub-notice` | The one place for what any part of the hub notices: asks them all, puts what matters first, remembers what somebody does not want to hear |
+| `hub-day` | Each person's day: what to think of in the days ahead, and the day in one or two sentences |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
 | `hub-sound` | Clean sound: takes out echo and noise, and makes everybody equally loud |
 | `hub-line` | The way of a call from one device to the next, and what the hub passes on to whom in a group. No I/O. |
@@ -172,6 +183,7 @@ flowchart LR
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-weather-ui` | The page with the weather |
+| `hub-day-ui` | The day on Home: a sentence, what needs somebody, and everybody's day hour by hour |
 | `hub-house-ui` | The page with the house, devices anywhere else, and the page where the owner adds plugins |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
@@ -192,6 +204,19 @@ Everything in the hub can be found by its words and by what it means, by people 
 
 - `Home::leave_out_of_search` keeps out columns that nobody looks for, and those that change all the time, such as the state of a lamp. Call it where the feature brings its tables.
 - A feature with a database of its own implements `hub_index::Source` and hands it to `Index::add` in `hub-server/src/lib.rs`, before `add_homes`. It lists what there is, reads it out, and says what is still there. Whenever something changes, it calls `index.changed(source, audience, ids)`.
+
+### Noticing something
+
+What people would want to know before they ask, such as a letter that waits for an answer, is a `Notice`. A feature implements `hub_notice::Lookout` and hands it to `Notices::add` in `hub-server/src/lib.rs`. `look` says what is the matter for one person right now, from what that person may see. It keeps no list: when something is settled, it is simply no longer there. `hub-papers/src/noticing.rs` is a short example.
+
+- Say what is the matter in the title, so that it can be understood without the rest, and offer what can be done about it as a press. `press` does it, and `take_back` undoes it.
+- An `id` stays the same for as long as it is about the same, and is another one when it matters anew, because somebody who waves it off does not want to see that one again. The `kind` is what they turn off if they never want to hear of such things.
+- `Weight::Matters` is for what goes wrong if nobody does anything. Everything else is a `Note`.
+- Set `private` if it comes from something that only this person can see.
+- `look` runs often, so it reads what is there and asks no AI. If an AI has to judge, do that when the thing itself changes, and keep what it said.
+- Tables of `home` and the private databases tell by themselves that something changed. Everything else calls `Notices::changed`.
+
+A screen that the AI builds does the same with a function `notices()`, see its guide.
 
 ### Opening a feature to other apps
 
@@ -348,7 +373,8 @@ With **Settings**, then **Files on this computer**, everything from Files is a f
 
 - `Tree` (`GET /files/tree`) tells a computer what has changed since a cursor. Changes, uploads and deletions say what the computer had seen last, and the hub refuses them if somebody else was faster.
 - `plan.rs` compares three things: the hub, the disk, and what both had the last time (`books.rs`). It is pure, and says what to do. `engine.rs` does it, and may stop at any point: every step can be done again.
-- What changed on one side goes to the other. If both changed, both stay, one with the name of the person in its own. Something is only deleted for everybody if it still is what this computer knew. If more than a hundred things disappear at once, the hub keeps them until somebody says that it was meant. What is deleted goes to the trash of the hub.
+- What changed on one side goes to the other. If both changed, both stay, one with the name of the person in its own. Something is only deleted for everybody if it still is what this computer knew. If more than a hundred things disappear with less than a minute between them, the hub keeps the rest until somebody says that it was meant. What is deleted goes to the trash of the hub.
+- **The folder as a whole** is nobody's way to delete things. The books are about one folder, by the number that the disk gave it: if somebody deletes the folder itself, it is made again with everything in it. Before a folder is taken away the books go first, so a power cut halfway leaves nothing that looks deleted. Only one `Drive` at a time looks after a folder, and the next one waits until it is done, such as when somebody signs out and right back in (`Turn`). If a file is only partly here and somebody wrote to it, the folder stays until the rest could be fetched, because Windows would delete that file.
 - What a thing is stands in the file system next to it (`Tag`), so it stays known however it is renamed or moved.
 - `drive.rs` listens to the hub and the disk. A system takes part with three traits: `Show` puts the folder where people look for it, `Shown` is a folder that is there, and `Disk` reads and changes it. Windows is in `windows/`. macOS (File Provider) and Linux (FUSE) would be two more.
 - `cargo test -p hub-sync --features pretend` lets several computers with a disk in memory go through storms of edits, lost connections and power cuts, and looks for anything that was lost. `STORM=<seed>` runs a single one again, and `STORMS=<count>` says how many. `cargo test -p hub-server --test folder` uses a real hub, and on Windows a real folder.
@@ -410,13 +436,23 @@ The page for all of it is in Settings (`hub-import-ui`). What it does goes on wh
 
 **How events repeat.** Either an iCalendar rule, also in other calendars (RFC 7529), or a `DayRule`: an anchor such as Easter, a full moon or a Hebrew date, and steps from there, such as two days before. Rules are worked out in the time that clocks show and only then placed in a time zone, so a lesson at four stays at four when clocks change.
 
-**What people see.** The month, the week, the day and the agenda are four ways to draw the same occurrences. Behind the hours is the sky of that day where the home is, from `hub_ui::Sky`, so nobody has to look up when it gets dark. The typing bar and the test home use the same reader of plain English as everything else, `hub_dates::read_event`.
+**What people see.** The month, the week, the day and the agenda are four ways to draw the same occurrences. Behind the hours is the sky of that day where the home is, from `hub_ui::Sky`, so nobody has to look up when it gets dark. The typing bar and the test home use the same reader as everything else, `hub_dates::read_event`.
 
 **One occurrence that differs** is an event of its own that remembers which one it replaces (`series_id`, `original`). Changing this and later ones ends the series and starts a new one. Every edit names the version it was made to, and an outdated one is refused.
 
-**Typed events** go through `hub_dates::read`. How well it understands them is a score: `tests/phrases` has everyday phrases with the right answers, and the test fails if the score drops. Before improving it, add new phrases to `held_back.txt` and see how many are right at first sight. That number is the honest one.
+**Typed events** go through `hub_dates::read`. How well it understands them is a score: `tests/phrases` has everyday phrases with the right answers, and the test fails if the score drops. Before improving it, add new phrases to `held_back.txt` and see how many are right at first sight. That number is the honest one. The place is found and taken out of the text first, because the library that reads the time takes small words such as `from` and `during` for a part of it. Other languages are put into English before that, and every word remembers where it came from, so titles and places stay as they were written. A language is one text file in `src/languages`, with its own phrases in `tests/phrases`; Norwegian is the first.
 
 **Dates are checked against published ones** in the tests of `hub-dates`. Feasts that depend on somebody seeing the moon are marked as approximate. `tools/update_holidays.py` renews the holidays of all countries, which reach to 2036.
+
+## The day at a glance
+
+**Noticing** has one place (`hub-notice`). It asks every part of the hub what is the matter for one person, and puts it in order: what matters first, then what comes first. If two parts noticed the same thing, it is there once. Home shows what matters, the assistant reads the same list (`notices.list` and the others in `deeds.rs`), and whatever one of them settles is gone for both. Somebody can wave a notice off or turn off its kind. A kind that they wave off three times without ever using it moves to the end by itself. All that is remembered is in their private database.
+
+**Whose time something takes** is said by `Occurrence::whose`: the people in the event who did not decline, or else whoever the calendar is about (`CalendarDetails::people`, which the hub guesses from the name, such as “Alice's work”), or else the owner of a private calendar. Everything below depends on it, so the app and the hub use the same function.
+
+**What `hub-day` notices** are rules, in `noticing.rs`, and need no AI: nobody is free when a child has to be somewhere, nobody has said that they go along, two things at once, nobody at home when somebody has to be let in, rain or snow on something outdoors, an invitation without an answer, a birthday, a storm, the change of the clocks. They work from what the person who looks can see. So Bob is told that he and Alice are both busy, but if Bob's reason is on his private calendar, Alice only hears that nobody has said who takes Leo. Whether a plan is outdoors or somebody has to be let in is guessed from its words. With an AI, the small model is asked once for every title it has not seen (`nature.rs`), and the answer is kept.
+
+**The day in a sentence** is put together from the same facts (`brief.rs`), and is there at once. With an AI, the small model says it better, a few times a day at most, only when the facts have changed, and only for people who have looked at their day lately. What it wrote is only used if every number in it is in the facts. An app keeps the words that it shows for as long as the facts stay the same.
 
 ## Paperwork
 
@@ -487,7 +523,7 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 - The same goes for answers (`show`): instead of a Markdown table, the AI puts a small program into the conversation. It runs again whenever somebody looks, so what it takes from the database stays true, and ticking something changes the real thing.
 - A screen is a row in the database whose data it shows. One in `home` belongs to everybody and reaches nothing private. One in a private database can read `home` and change nothing there.
 - A shared and a private screen with the same name are one place in the app, with a switch between “Everybody” and “Only you”. They are two programs in two databases, so nothing private can get into the shared one by mistake.
-- Chores and packing lists are such screens too (`move_in`). Every home has them from the first day, and after that the family and the AI change them like any other. A packing list takes its dates and its place from the trip in the calendar, if it is there.
+- Chores and packing lists are such screens too (`move_in`). Every home has them from the first day, and the family and the AI change them like any other. As long as nobody did, a newer hub brings its newer version. A packing list takes its dates and its place from the trip in the calendar, if it is there.
 - Looking runs in a read-only transaction. What a press does is a single one, so it happens completely or not at all.
 - Everything that changes anywhere makes open screens look again. The AI does nothing for that.
 - Before a screen is saved, the hub runs it, tries its actions and opens every tab, and takes all of that back. The AI reads what people would see. If a screen breaks later, because a table changed, people can hand it to the AI with one press.

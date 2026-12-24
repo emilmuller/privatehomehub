@@ -39,7 +39,7 @@ use windows::{
             FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS,
             FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
             FILE_SHARE_READ, FILE_WRITE_DATA, FileDispositionInfoEx, MOVE_FILE_FLAGS, MoveFileExW,
-            SetFileInformationByHandle,
+            SetFileInformationByHandle, WRITE_DAC,
         },
     },
     core::HSTRING,
@@ -166,11 +166,20 @@ impl WindowsDisk {
             Placeholder::options().write_access().open(path).map_err(plain)?
         } else {
             // Whoever may read a file makes Windows fetch all of it, even without reading anything.
-            let mut options = OpenOptions::new();
-            options.access_mode(FILE_READ_ATTRIBUTES.0 | FILE_WRITE_DATA.0);
-            options.share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0);
-            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
-            options.open(path)?.into()
+            let open = |access: u32| {
+                let mut options = OpenOptions::new();
+                options.access_mode(FILE_READ_ATTRIBUTES.0 | access);
+                options.share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0);
+                options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
+                options.open(path)
+            };
+            let held = match open(FILE_WRITE_DATA.0) {
+                // A camera may protect a photo from being written to. This is enough to say what it is, and as nobody
+                // may write to it, it stays the same meanwhile.
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => open(WRITE_DAC.0 | DELETE.0),
+                held => held,
+            };
+            held?.into()
         };
         let key = as_file(&held, |file| Ok(scan::facts(file)?.key))?;
         lock(&self.known).remove(&key);
@@ -229,6 +238,28 @@ impl WindowsDisk {
         Ok(())
     }
 
+    /// Whether something in this folder would be lost if Windows let go of everything that is not here as a whole: a
+    /// file of which only a part was fetched, and somebody wrote to that. Tries to fetch the rest first.
+    fn make_whole(&self, folder: &Rel) -> io::Result<()> {
+        for entry in self.list(folder)? {
+            let at = join(folder, &entry.name);
+            if entry.is_dir {
+                self.make_whole(&at)?;
+            } else if entry.changed && !entry.whole {
+                Self::hydrate(&self.at(&at))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn free(&self, path: &Path) -> io::Result<()> {
+        let held = self.hold(path, false)?;
+        if !held.info().map_err(plain)?.is_some_and(|info| info.is_in_sync()) {
+            return Err(changed());
+        }
+        as_file(&held, |file| file.dehydrate(..).map_err(plain))
+    }
+
     fn hydrate(path: &Path) -> io::Result<()> {
         let mut options = OpenOptions::new();
         options.access_mode(FILE_READ_ATTRIBUTES.0).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
@@ -237,6 +268,12 @@ impl WindowsDisk {
 }
 
 impl Disk for WindowsDisk {
+    fn key(&self) -> io::Result<u64> {
+        let mut options = OpenOptions::new();
+        options.access_mode(FILE_READ_ATTRIBUTES.0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0);
+        Ok(scan::facts(&options.open(&self.root)?)?.key)
+    }
+
     fn list(&self, folder: &Rel) -> io::Result<Vec<Entry>> {
         let path = self.at(folder);
         let mut entries = Vec::new();
@@ -451,9 +488,7 @@ impl Disk for WindowsDisk {
         };
         let result = match wish {
             Wish::Keep => Self::hydrate(&self.at(&path)),
-            Wish::Free => self
-                .hold(&self.at(&path), false)
-                .and_then(|held| as_file(&held, |file| file.dehydrate(..).map_err(plain))),
+            Wish::Free => self.free(&self.at(&path)),
         };
         match result {
             Ok(()) => tracing::debug!(path, ?wish, "done as they wish"),

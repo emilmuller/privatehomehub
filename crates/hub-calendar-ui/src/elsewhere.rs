@@ -238,6 +238,7 @@ impl Elsewhere {
             description: String::new(),
             color: self.color.clone(),
             icon: None,
+            people: vec![],
             content: CalendarContent::Followed { address: address.clone() },
         };
         let (session, audience) = (Account::session(cx), self.audience);

@@ -35,6 +35,7 @@ pub struct Button {
     icon: Option<Icon>,
     kind: Kind,
     large: bool,
+    small: bool,
     wide: bool,
     busy: bool,
     disabled: bool,
@@ -62,6 +63,7 @@ impl Button {
             icon: None,
             kind: Kind::default(),
             large: false,
+            small: false,
             wide: false,
             busy: false,
             disabled: false,
@@ -89,6 +91,12 @@ impl Button {
     /// As high as a [`Field`](crate::Field), to stand beside one or as the main action of a form.
     pub fn large(mut self) -> Self {
         self.large = true;
+        self
+    }
+
+    /// For a place between lines of text, where a usual one would push them apart.
+    pub fn small(mut self) -> Self {
+        self.small = true;
         self
     }
 
@@ -143,7 +151,14 @@ impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let height = style.metrics.control_height + if self.large { px(4.) } else { px(0.) };
+        let height = style.metrics.control_height
+            + px(if self.large {
+                4.
+            } else if self.small {
+                -6.
+            } else {
+                0.
+            });
         let radius = style.metrics.button_radius;
         let only_icon = self.label.is_none();
         let quiet = self.disabled || self.busy;
@@ -155,7 +170,7 @@ impl RenderOnce for Button {
             Kind::Standard | Kind::Subtle => c.text,
         };
 
-        let front = self.icon.map(|icon| icon.size(px(16.)));
+        let front = self.icon.map(|icon| icon.size(px(if self.small { 14. } else { 16. })));
         let hint = self.hint.map(|hint| {
             div().text_caption(&style).text_color(c.text_tertiary).font_weight(FontWeight::NORMAL).child(hint)
         });
@@ -194,11 +209,20 @@ impl RenderOnce for Button {
             .justify_center()
             .h(height)
             .when(only_icon, |this| this.w(height))
-            .when(!only_icon, |this| this.px(px(if self.large { 20. } else { 12. })))
+            .when(!only_icon, |this| {
+                this.px(px(if self.large {
+                    20.
+                } else if self.small {
+                    10.
+                } else {
+                    12.
+                }))
+            })
             .when(self.wide, |this| this.w_full())
             .rounded(radius)
             .border_1()
             .text_body(&style)
+            .when(self.small, |this| this.text_size(style.metrics.body - px(1.)))
             .text_color(text)
             .font_weight(FontWeight::NORMAL)
             .when_some(focus.as_ref(), |this, focus| this.track_focus(&focus.handle))

@@ -4,6 +4,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     f32::consts::TAU,
+    ops::Range,
     rc::Rc,
 };
 
@@ -13,12 +14,13 @@ use gpui_kit::{
     AnyElement, App, Hsla, PathBuilder, Pixels, Rgba, SharedString, canvas, div, linear_color_stop, linear_gradient,
     point, px, relative, rgb,
 };
-use hub_ui::{Place, Sky, home_place};
 use jiff::{
     ToSpan,
     civil::{Date, Time},
     tz::TimeZone,
 };
+
+use crate::{Place, Sky, home_place};
 
 /// How wide the ribbon is.
 const WIDTH: f32 = 6.;
@@ -111,14 +113,7 @@ impl Daylight {
     /// The light of the day as a slim ribbon from midnight to midnight, as tall as whatever it is put in, with a small sun
     /// where it rises and where it sets. `told` says a time here the way it is there.
     pub fn ribbon(&self, id: usize, dark: bool, page: Hsla, told: impl Fn(Time) -> String) -> AnyElement {
-        // Half hours, because dawn is quick.
-        let halves: Vec<Hsla> = (0..=48)
-            .map(|half| {
-                let (hour, between) = (half / 2, if half % 2 == 0 { 0. } else { 0.5 });
-                color(self.sun[hour] * (1. - between) + self.sun[(hour + 1).min(24)] * between, dark)
-            })
-            .collect();
-        let bands: Vec<_> = halves.windows(2).map(|pair| fade(pair[0], pair[1]).flex_1()).collect();
+        let bands: Vec<_> = self.halves(0..24, dark).windows(2).map(|pair| fade(pair[0], pair[1]).flex_1()).collect();
         let turns = [("Sunrise", self.rise), ("Sunset", self.set)].into_iter().filter_map(|(name, time)| {
             let time = time?;
             let down = (f32::from(time.hour()) + f32::from(time.minute()) / 60.) / 24.;
@@ -142,6 +137,26 @@ impl Daylight {
         });
         let turns: Vec<_> = turns.collect();
         div().relative().w(px(WIDTH)).h_full().flex().flex_col().children(bands).children(turns).into_any_element()
+    }
+
+    /// The colours of these hours, every half hour, because dawn is quick.
+    fn halves(&self, hours: Range<usize>, dark: bool) -> Vec<Hsla> {
+        let sun = |half: usize| {
+            let (hour, between) = (half / 2, if half.is_multiple_of(2) { 0. } else { 0.5 });
+            self.sun[hour] * (1. - between) + self.sun[(hour + 1).min(24)] * between
+        };
+        (hours.start * 2..=hours.end * 2).map(|half| color(sun(half), dark)).collect()
+    }
+
+    /// The light of these hours from left to right, as wide and as high as whatever it is put in.
+    pub fn band(&self, hours: Range<usize>, dark: bool) -> AnyElement {
+        let fade = |from: Hsla, to: Hsla| {
+            // A hair wider, so that nothing shines through between two of them.
+            let color = linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.));
+            div().h_full().flex_1().mr(px(-0.5)).bg(color)
+        };
+        let bands: Vec<_> = self.halves(hours, dark).windows(2).map(|pair| fade(pair[0], pair[1])).collect();
+        div().absolute().inset_0().flex().children(bands).into_any_element()
     }
 
     /// The night as a shadow over a day, between the same hours.

@@ -1,0 +1,343 @@
+# Norwegian, both Bokmål and Nynorsk. How this file works is written in language.rs.
+
+[signs]
+hos
+hjå
+på
+og
+kl
+klokka
+klokken
+fra
+frå
+hver
+hvert
+kvar
+annenhver
+mellom
+i dag
+i kveld
+i natt
+i helga
+i helgen
+i formiddag
+i ettermiddag
+i overmorgen
+i ?morg[eo]n
+(uke|veke) \d+
+(om|i) (\S+ ){1,2}(timer?|timar|minutt(er)?|dag(er|ar)?|uker?|veker?|måneder)
+i ?morra
+romjula?
+(feire|til|etter|i) jul
+før
+innen
+seinast
+\d{1,2}\.? (mars|mai|okt|des)
+neste (uke|veke|helg)
+{number} (timer|minutter)
+
+[words]
+mandag, måndag = Monday
+tirsdag, tysdag = Tuesday
+onsdag = Wednesday
+torsdag = Thursday
+fredag = Friday
+lørdag, laurdag = Saturday
+søndag, sundag = Sunday
+mandager, mandagene, mandagar, mandagane, måndagar, måndagane = Mondays
+tirsdager, tirsdagene, tirsdagar, tirsdagane, tysdagar, tysdagane = Tuesdays
+onsdager, onsdagene, onsdagar, onsdagane = Wednesdays
+torsdager, torsdagene, torsdagar, torsdagane = Thursdays
+fredager, fredagene, fredagar, fredagane = Fridays
+lørdager, lørdagene, laurdagar, laurdagane = Saturdays
+søndager, søndagene, søndagar, søndagane, sundagar, sundagane = Sundays
+januar = January
+februar = February
+juni = June
+juli = July
+oktober = October
+desember = December
+idag = today
+imorgen, imorgon, imorra = tomorrow
+ikveld = tonight
+overimorgen, overimorgon = in 2 days
+hverdager, ukedager, kvardagar, vekedagar, virkedager = weekdays
+daglig, dagleg = daily
+ukentlig, vekentleg = weekly
+månedlig, månadleg = monthly
+kvartalsvis = every 3 months
+halvårlig, halvårleg = every 6 months
+årlig, årleg = yearly
+julaften, julekvelden, julaftan = Christmas Eve
+juledag, juledagen = Christmas Day
+nyttårsaften, nyttårsaftan = New Year's Eve
+nyttårsdag, nyttårsdagen = New Year's Day
+palmesøndag, palmesundag = Palm Sunday
+skjærtorsdag, skjertorsdag = Maundy Thursday
+langfredag = Good Friday
+påskeaften, påskeaftan = the day before Easter Sunday
+påskedag, påskedagen = Easter Sunday
+påske, påska, påsken = Easter
+pinse, pinsa, pinsen, pinsedag = Pentecost
+morsdag, morsdagen = Mother's Day in Norway
+farsdag, farsdagen = Father's Day in the Nordic countries
+sankthans, sankthansaften, jonsok, jonsokaftan = Sankt Hans Aften
+luciadagen, luciadag = Lucia
+valentinsdagen, valentinsdag = Valentine's Day
+fastelavnssøndag = 7 weeks before Easter
+nasjonaldagen, grunnlovsdagen = May 17
+kvinnedagen = March 8
+fullmåne, fullmånen = full moon
+nymåne, nymånen = new moon
+jula, julen = Christmas
+midnatt = midnight
+
+[common]
+og = and
+med = with
+fri = free
+måned, måneden, månad, månaden, mnd = month
+
+# What an event is says which hours are meant: dinner at seven is in the evening. The title stays as it was written.
+[endings]
+frokost, frukost = breakfast
+lunsj = lunch
+middag, middagen, kveldsmat, kvelds = dinner
+fest, festen, selskap, selskapet, vorspiel, nachspiel = party
+konsert, konserten = concert
+teater, forestilling, førestelling, kino = theatre
+
+[number]
+en, ei, ett, et, én, ein, eit, eitt = 1
+to = 2
+tre = 3
+fire = 4
+fem = 5
+seks = 6
+sju, syv = 7
+åtte = 8
+ni = 9
+ti = 10
+elleve, ellve = 11
+tolv = 12
+
+[ordinal]
+første, fyrste = first
+andre, annen, annet, annan = second
+tredje = third
+fjerde = fourth
+femte = fifth
+siste = last
+
+[unit]
+minutt, minutter, minuttar, min = minutes
+time, timer, timar = hours
+dag, dager, dagar, dagen = days
+uke, uker, veke, veker, uka, uken, veka = weeks
+måned, måneder, månad, månader, mnd, month = months
+år = years
+
+[each]
+dag = day
+uke, veke = week
+måned, månad, mnd, month = month
+år = year
+helg = weekend
+kvartal = 3 months
+halvår = 6 months
+hverdag, kvardag, ukedag, vekedag, virkedag = weekday
+morgen, morgon, formiddag, føremiddag = morning
+ettermiddag = afternoon
+kveld = evening
+natt = night
+
+[part]
+morgen, morgon, morgenen, morgonen, formiddag, formiddagen, føremiddag, føremiddagen, morges = morning
+ettermiddag, ettermiddagen = afternoon
+kveld, kvelden = evening
+natt, natta, natten = night
+
+[short]
+man = Monday
+tir, tirs, tys = Tuesday
+ons = Wednesday
+tor, tors = Thursday
+fre = Friday
+lør, lau = Saturday
+søn, sun = Sunday
+
+[month_only]
+mars = March
+mai = May
+okt = October
+des = December
+jan = January
+feb = February
+apr = April
+aug = August
+sep, sept = September
+nov = November
+
+# Where something is, also as the end of a longer word: idrettshallen, ungdomsskolen.
+[place]
+skolen, skulen, barnehagen, barnehaga, jobben, kontoret, hytta, hytten, biblioteket, senteret, butikken = place
+banen, bana, stadion, sykehuset, sjukehuset, legevakta, legevakten, stranda, stranden, klubben, huset = place
+museet, teatret, teateret, kinoen, kafeen, kaféen, restauranten, puben, baren, hotellet, stasjonen = place
+flyplassen, lufthavna, lufthavnen, gården, garden, torget, parken, plassen, hallen, salen, kirken, kirka = place
+kyrkja, kapellet, verkstedet, aulaen, bassenget, universitetet, campus, apoteket, klinikken, kaia, brygga = place
+skogen, bakken, fjellet, sfo, aks = place
+
+[birthday]
+bursdag
+bursdagen
+fødselsdag
+fødselsdagen
+gebursdag
+gebursdagen
+
+[phrases]
+(husk|husker|hugs|hugsar|sjekk|sjekke|si|fortelle|på) at = $1 that
+# Feasts of more than one word.
+(?:1\.|første|fyrste) Christmas Day = Christmas Day
+(?:2\.|andre|annen) Christmas Day = December 26
+(?:3\.|tredje) Christmas Day = December 27
+lille (?:Christmas Eve|julaften) = December 23
+(?:1\.|første|fyrste) New Year's Day = New Year's Day
+(?:1\.|første|fyrste) Easter Sunday = Easter Sunday
+(?:2\.|andre|annen) Easter Sunday = Easter Monday
+(?:1\.|første|fyrste) Pentecost = Pentecost
+(?:2\.|andre|annen) Pentecost = Whit Monday
+Kristi himmelfart(?:sdag)? = Ascension Day
+st\.? ?hans(?:aften)? = Sankt Hans Aften
+(?:1\.|første|fyrste) (?:Sunday i )?advent = First Sunday of Advent
+(?:2\.|andre) (?:Sunday i )?advent = Second Sunday of Advent
+(?:3\.|tredje) (?:Sunday i )?advent = Third Sunday of Advent
+(?:4\.|fjerde) (?:Sunday i )?advent = Fourth Sunday of Advent
+(?:syttende|syttande) mai = May 17
+(?:første|fyrste) mai = May 1
+(?:(?:i|til|over) )?(?:romjul|romjula|romjulen) = from December 27 until December 30
+(\d{1,2}\.?) jul = $1 July
+jul (\d{1,2}) = July $1
+jul = Christmas
+(?:bursdagen|fødselsdagen|gebursdagen) til (\p{Lu}[\p{L}-]*) = $1's birthday
+
+# Dates.
+(\d{1,2}\.?) ?{month_only} = $1 #2
+(i|til|fra|frå|fram til|innen|{ordinal} {weekday} i) (mars|mai) = $1 #3
+den (\d{1,2})\.? (?:i )?(?:hver|kvar) (?:month) = on the #1th of every month
+(?:den )?(\d{1,2})\. ?(?:and|og|&|til|-|–|—) ?(\d{1,2})\. ?({month}) = $1-$2 $3
+(?:den )?(\d{1,2})\. ?(?:til|-|–|—) ?(\d{1,2})\. = the #1th until the #2th
+den (\d{1,2})\.? ({month}) = $1 $2
+den (\d{1,2})\. = on the #1th
+{short}\.? ?(?:-|–|til) ?{short}\b = #1 until #2
+{short}\.? (\d\S*|kl) = #1 $2
+(?:(?:i|fra|frå|uka|uken) )?(?:uke|veke|uka|veka) (\d{1,2}) ?(?:-|–|til|and|og) ?(?:uke |veke )?(\d{1,2}) = in week $1-$2
+(?:i )?(?:uke|veke|uka|veka) (\d{1,2}) = in week $1
+
+# Days, and parts of them.
+i ?dag = today
+(?:i ?)?overmorg[eo]n = in 2 days
+i ?(?:morg[eo]n|morra) tidlig = tomorrow morning
+i ?(?:morg[eo]n|morra) = tomorrow
+i ?(?:kveld|natt) = tonight
+i ?(?:dag )?{part} = this #1
+på (man|tirs|ons|tors|fre|lør|søn)dags(kveld|kvelden|ettermiddag|ettermiddagen|morgen|morgenen) = on #1 #2
+(today|tomorrow|{weekday}s?|{feast}) {part} = $1 #2
+(?:på|om) (?:natta|natten) = at night
+(?:på|om) {part} = in the #1
+(?:(?:i|til|nå i|no i|denne|over|hele|heile|i hele|i heile) )(?:helga|helgen|helgi) = this weekend
+(?:i |til )?neste helg = next weekend
+(?:i |til |hele |heile )?denne (?:uka|uken|veka) = this week
+(?:i |til |hele |heile )*neste (?:uke|veke) = next week
+(?:hele|heile) dagen = all day
+(?:hele|heile) ({weekday}|today|tomorrow) = all day $1
+(?:hele|heile) ({month}|mars|mai) = all of #1
+(?:på )?({weekday}) om (?:en|ei|ein|1) (?:uke|veke) = a week on $1
+(?:på )?({weekday}) om {number} (?:uker|veker) = #2 weeks after $1
+(?:(?:på|nå på|no på|til|nå|no) )?(?:førstkommande|førstkommende|kommende|komande|denne) ({weekday}) = on $1
+({weekday}) som kommer = $1
+(?:på |til |i )?neste ({weekday}|month) = next $1
+
+# Clocks. Half eight is half past seven, so it becomes the English half seven.
+(?:fem|5)(?: min(?:utter)?)? på halv {number} = at twenty-five past #1-
+(?:fem|5)(?: min(?:utter)?)? over halv {number} = at twenty-five to #1
+(?:ti|10)(?: min(?:utter)?)? på halv {number} = at twenty past #1-
+(?:ti|10)(?: min(?:utter)?)? over halv {number} = at twenty to #1
+halv {number} = at half #1-
+(?:kvart|kvarter|et kvarter) på {number} = at quarter to #1
+(?:kvart|kvarter|et kvarter) over {number} = at quarter past #1
+fem på {number} = at five to #1
+ti på {number} = at ten to #1
+fem over {number} = at five past #1
+ti over {number} = at ten past #1
+(?:kl\.?|klokka|klokken|klokkja) ?(\d{1,4}\S*) = at $1
+(?:kl\.?|klokka|klokken|klokkja) {number} = at #1
+(?:kl\.?|klokka|klokken|klokkja) (at|noon|midnight|midday) = $1
+
+# How long, and how long from now.
+om (?:en|ein) halv ?time = in half an hour
+om (?:et|eit) kvarter = in 15 minutes
+om (?:tre|3) kvarter = in 45 minutes
+om (?:halvannen|halvannan) time = in 90 minutes
+om (?:et|eit) ?par {unit} = in 2 #1
+om {number} {unit} = in #1 #2
+(?:(?:i|varer|varer i) )?(?:en|ein) halv ?time = for half an hour
+(?:i|varer) (?:et|eit) kvarter = for 15 minutes
+(?:i|varer) (?:tre|3) kvarter = for 45 minutes
+(?:(?:i|varer) )?(?:halvannen|halvannan|en (?:og|and) en halv|ein (?:og|and) ein halv|1,5) timer? = for 90 minutes
+(?:i|varer) {number} (?:og|and) en halv timer? = for #1.5 hours
+(?:i|varer) {number} {unit} = for #1 #2
+(\d{1,3}) (?:timer|timar|time) = $1 hours
+
+# Again and again.
+(?:annenhver|annethvert|annahver|annankvar|annakvar|hver annen|hver andre|hvert annet|hvert andre|kvar andre|kvar annan) {each} = every other #1
+(?:annenhver|annethvert|annahver|annankvar|annakvar|hver annen|hver andre|hvert annet|hvert andre|kvar andre|kvar annan) = every other
+(?:hver|hvert|kvar|kvart) {ordinal} {each} = every #1 #2
+(?:hver|hvert|kvar|kvart) {number}\.? {unit} = every #1 #2
+(?:(?:hver|hvert|kvar|den) )?{ordinal} ({weekday}) (?:i (?:hver |kvar )?|hver |kvar )month = #1 $2 of every month
+{ordinal} ({weekday}) i ({month}) = #1 $2 of $3
+(?:en|ein|1) gong (?:i|om|per|pr\.?) {unit} = once a #2
+(?:en|ein|1) gang (?:i|om|per|pr\.?) (?:dagen|dag) = daily
+(?:en|ein|1) gang (?:i|om|per|pr\.?) (?:uka|uken|uke) = once a week
+(?:en|ein|1) gang (?:i|om|per|pr\.?) month = once a month
+(?:en|ein|1) gang (?:i|om|per|pr\.?) (?:året|år) = once a year
+(?:to|2) (?:ganger|gonger) (?:i|om|per|pr\.?) (?:året|år) = twice a year
+(?:hver|hvert|kvar|kvart) {each} = every #1
+(?:hver|hvert|kvar|kvart|alle) ({weekday}s?|{feast}|full moon|new moon) = every $1
+(?:på |alle |i )?weekdays = every weekday
+(?:på|om|alle) ({weekday}s) = on $1
+
+# The small words before a time.
+(?:dagen|dag) (?:etter|efter) ({when}) = the day after $1
+dagen før ({when}) = the day before $1
+(?:helga|helgen) etter ({when}) = weekend after $1
+(?:helga|helgen) før ({when}) = weekend before $1
+(?:uka|uken|veka|{number} (?:uke|veke)) før (every |)({when}) = a week before $2$3
+{number} {unit} (?:før) (every |)({when}) = #1 #2 before $3$4
+{number} {unit} (?:etter) (every |)({when}) = #1 #2 after $3$4
+(?:(?:fra|frå) (?:og|and) (?:med|with)|f\.?o\.?m\.?) (\S+) = from $1
+(?:(?:(?:fram|frem) )?til (?:og|and) (?:med|with)|t\.?o\.?m\.?|fram til|frem til|inntil) (\S+) = until $1
+(?:fra|frå) ({when}) = from $1
+(?:fra|frå|mellom) {number} (?:til|og|and) {number} = from #1 until #2
+mellom ({when}.*?) (?:and|og|til) ({when}) = from $1 until $2
+(at \S+) (?:til|og|and) {number} = $1 until #2
+(from .*?|every .*?|daily.*?|weekly.*?|monthly.*?) til ({when}) = $1 until $2
+(\d\S*|{weekday}|{month}|{feast}|today|tomorrow|tonight|morning|afternoon|evening) til ({when}) = $1 until $2
+(?:til|over|i|på|ved|under) ({feast}) = on $1
+etter at (\d\S*) = at $1
+(?:før|innen|senest|seinast) at (\d\S*) = at $1
+(?:innen|senest|seinast|før|til) ({when}) = by $1
+etter ({when}) = after $1
+(?:ca\.?|cirka|omkring|rundt|omtrent|sånn) ({when}) = around $1
+(?:på|nå på|no på) ({weekday}s?|\d{1,2}\.? {month}|{month} \d+) = on $1
+i ({month}) = in $1
+(from|until|by|around|to|-|–) at (\S+) = $1 $2
+
+# Where.
+(?:(?:hjemme|heime|borte|inne) )?(?:hos|hjå) (\S+) = at $1
+(passer?|venter?|hører?|ser?|øver?|svarer?|husker?|tenker?|spiller?|ringer?|leser?|skifter?|bytter?) på (\S+) = $1 upon $2
+(?:(?:inne|oppe|nede|ute|borte) )?(?:på|i|ved) ((?:\p{L}|-)*{place}) = at $1
+(?:på|ved) ((?-i:\p{Lu}\p{L}*\p{Ll})) = at $1
+
+# An appointment, once it is clear that it is not an hour.
+time = appointment

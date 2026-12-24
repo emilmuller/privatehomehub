@@ -7,6 +7,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         calendar::{Audience, EventDetails, EventStatus, When},
+        notices::{Does, Notice, PressNotice, TakeBack, Weight},
         screens::{Act, Doing, Item, Look, Part, Touch},
     },
 };
@@ -135,4 +136,76 @@ async fn each_trip_has_a_list() {
     let gone = json!({ "id": lisbon["list"] });
     let left = act(&emil, screen, &lisbon, "drop", gone).await;
     assert_eq!(titles(&left), ["Skiing", "Kyoto"]);
+}
+
+/// What the hub noticed about trips.
+async fn leaving(session: &Session) -> Vec<Notice> {
+    let all = session.notices().await.unwrap();
+    all.into_iter().filter(|notice| notice.kind.ends_with(":leaving")).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_says_what_is_left_to_pack_the_day_before() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let packing = emil.screens().await.unwrap().into_iter().find(|screen| screen.name == "Packing").unwrap();
+    let today = ZonedDateTime::now().date();
+    let trip = async |screen: Uuid, name: &str, days: i32, things: &str| {
+        let starts = today.saturating_add(days.days());
+        let made = act(&emil, screen, &Map::new(), "create", json!({ "name": name, "starts": starts })).await.state;
+        if !things.is_empty() {
+            act(&emil, screen, &made, "add", json!({ "list": made["list"], "name": things })).await;
+        }
+    };
+    trip(packing.id, "Kyoto", 9, "Passports").await;
+    trip(packing.id, "A picnic", 1, "").await;
+    assert!(leaving(&emil).await.is_empty(), "one is far away, and the other has nothing on its list");
+    trip(packing.id, "Lisbon", 1, "Passports, Sun cream, Chargers, Books, Umbrella").await;
+
+    let hers = leaving(&anna).await;
+    let [lisbon] = &hers[..] else { panic!("{hers:?}") };
+    assert_eq!((lisbon.title.as_str(), lisbon.weight), ("Lisbon is tomorrow", Weight::Matters));
+    assert_eq!(lisbon.text, "5 things are not packed yet: Passports, Sun cream, Chargers and 2 more");
+    let press = lisbon.presses.iter().find(|press| press.label == "All packed").unwrap();
+    let Does::Touch(with) = &press.does else { panic!("{press:?}") };
+    let press = PressNotice { id: lisbon.id.clone(), with: Some(with.clone()) };
+    let done = anna.press_notice(&press).await.unwrap();
+    assert!(leaving(&emil).await.is_empty());
+    anna.take_back_press(&TakeBack { id: lisbon.id.clone(), with: done.back.unwrap() }).await.unwrap();
+    assert_eq!(leaving(&emil).await.len(), 1);
+
+    // Waving it off is only for oneself, and what is on somebody's own list is only said to them.
+    emil.wave_off_notice(&lisbon.id).await.unwrap();
+    trip(packing.mine.unwrap(), "Secret trip", 0, "Ring").await;
+    let his = leaving(&emil).await;
+    assert_eq!((his.len(), his[0].title.as_str(), his[0].weight), (1, "Secret trip is today", Weight::Urgent));
+    assert_eq!(his[0].text, "1 thing on your own list is not packed yet: Ring");
+    assert_eq!(leaving(&anna).await, hers);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_hub_brings_better_screens_unless_somebody_changed_them() {
+    let hub = TestHub::start().await;
+    let emil = common::owner(&hub).await;
+    let mut home = hub.home().await;
+    // As if an older hub had made both, and the family had changed one of them since.
+    sqlx::raw_sql(
+        "update screens set code = 'const view = () => [''old'']';
+         insert into screens (screen, name, icon, about, code, why)
+         select screen, name, icon, about, 'const view = () => [''ours'']', 'We like it better' from screens where name = 'Chores'",
+    )
+    .execute(&mut home)
+    .await
+    .unwrap();
+    drop(home);
+    let hub = hub.restart().await;
+    let shows = async |name: &str| {
+        let screens = emil.screens().await.unwrap();
+        let same: Vec<_> = screens.iter().filter(|screen| screen.name == name).collect();
+        assert_eq!(same.len(), 1, "{screens:?}");
+        format!("{:?}", look(&emil, same[0].id).await.parts)
+    };
+    assert!(shows("Chores").await.contains("ours"));
+    assert!(shows("Packing").await.contains("Where are you off to?"));
+    drop(hub);
 }

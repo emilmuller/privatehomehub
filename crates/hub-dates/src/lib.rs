@@ -5,12 +5,14 @@
 //! - [`catalogue`] holds the feasts and other special days of many cultures as such rules.
 //! - [`holidays`] knows the public holidays of almost every country.
 //! - [`sun_on`] knows when the sun comes up and goes down, anywhere.
-//! - [`read`] understands events written in plain English.
+//! - [`read`] understands events the way people write them, in English and the languages in `languages`.
 
 pub mod catalogue;
 mod days;
 mod describe;
 pub mod holidays;
+mod language;
+mod place;
 pub mod read;
 mod repeat;
 mod rewrite;
