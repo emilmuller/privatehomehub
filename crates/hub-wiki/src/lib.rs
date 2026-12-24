@@ -1,0 +1,235 @@
+//! What the family and each person know, in pages whose every line says where it is known from.
+//!
+//! The idea is Andrej Karpathy's "LLM wiki": an AI reads what comes in and keeps pages up to date that link to each other,
+//! so that nobody has to work the same thing out again every time. The AI is the keeper here. People read the pages,
+//! change them whenever they like, and always have the last word.
+//!
+//! - **Everything rests on something.** A [source](sources) is something that somebody said, a file, a letter, an event, a
+//!   page on the web. It is named by its id, so it can be moved or get another name. What a line says has to be in its
+//!   sources, and a program [checks](check) that. A page is no source, and neither is what the AI said.
+//! - **A page is a list of lines.** The keeper changes single lines and never a whole page, and none that a person wrote.
+//!   Every line that ever was is kept, so any version of a page can be shown again.
+//! - **Whoever may not see a source does not see the line**, and when a source is gone, so is everything that rests on it,
+//!   in earlier versions too.
+//! - **Many can write at once.** A change says which lines somebody saw and what they made of them. It is worked into the
+//!   page as it is by then. If two change the same line, both stay until somebody takes one away.
+//! - **Each has their own.** There is a wiki for the family, one for each account and one for each chat that the AI is in,
+//!   each in a database of its own. What is private to a person never gets into the one of the family.
+//!
+//! The search finds the pages and what was kept from talks. Who may change what is up to [`Wikis`], and who asks is up to
+//! whoever calls it.
+
+mod check;
+mod edit;
+mod finds;
+mod keeper;
+mod mind;
+mod page;
+mod person;
+mod place;
+mod questions;
+mod routes;
+mod sources;
+mod text;
+
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use hub_index::{Audience, Index, Reader};
+use hub_live::{Live, To};
+use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
+use hub_protocol::wiki::WikiOf;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+pub use finds::{MEMOS, PAGES, add_to};
+pub use keeper::{Cite, Due, Evidence, Step, Write, Written};
+pub use mind::{InMind, Open};
+pub use page::Sight;
+pub use person::Person;
+pub use questions::Ask;
+pub use routes::router;
+pub use sources::{Kept, NewMemo, Origin};
+pub use text::links;
+
+/// What apps listen to for changes of any wiki that they may see.
+pub const WIKI: &str = "wiki";
+
+#[derive(Debug, thiserror::Error)]
+pub enum WikiError {
+    #[error("there is no such page, line or source")]
+    NotFound,
+    /// In words for whoever asked, a person or the AI.
+    #[error("{0}")]
+    Refused(String),
+    #[error("the wiki's database cannot be used: {0}")]
+    Database(#[from] sqlx::Error),
+    #[error("the wiki's database cannot be set up: {0}")]
+    Migration(#[from] sqlx::migrate::MigrateError),
+    #[error("a source cannot be read: {0:#}")]
+    Source(anyhow::Error),
+}
+
+pub type Result<T, E = WikiError> = std::result::Result<T, E>;
+
+fn refused(words: impl Into<String>) -> WikiError {
+    WikiError::Refused(words.into())
+}
+
+/// All wikis of the hub. Cheap to clone.
+///
+/// Whoever holds this can reach the wiki of everybody, so only ever pass on the [`Wiki`] of those a piece of work is for.
+#[derive(Clone)]
+pub struct Wikis(Arc<Inner>);
+
+struct Inner {
+    home: PgPool,
+    own: PerAccount<Own>,
+    index: Index,
+    live: Live,
+}
+
+/// One of them, for somebody who may read and change it.
+#[derive(Clone)]
+pub struct Wiki {
+    all: Wikis,
+    pool: PgPool,
+    audience: Audience,
+    /// Whoever it belongs to. What they may not see is not there for the pages either.
+    reader: Reader,
+}
+
+/// The database of an account or a chat.
+#[derive(Clone)]
+struct Own {
+    whose: Uuid,
+    pool: PgPool,
+    /// Whoever it belongs to may know what the family knows. That is not so for a chat while a guest is in it.
+    sees_home: Arc<AtomicBool>,
+}
+
+impl Own {
+    async fn open(whose: Uuid, database: &AccountDatabase<'_>) -> Result<Self> {
+        let pool = database.pool();
+        sqlx::migrate!().run(&pool).await?;
+        let sees_home: bool = sqlx::query_scalar("select sees_home from this_wiki").fetch_one(&pool).await?;
+        Ok(Self { whose, pool, sees_home: Arc::new(sees_home.into()) })
+    }
+}
+
+impl Wikis {
+    /// `home` is the database for the wiki of the family.
+    pub async fn open(home: PgPool, databases: &AccountDatabases, index: Index, live: Live) -> Result<Self> {
+        sqlx::migrate!().run(&home).await?;
+        Ok(Self(Arc::new(Inner { home, own: databases.each("wiki"), index, live })))
+    }
+
+    /// The one of the family. Only for who lives here, and for work that rests on nothing but what everybody may see.
+    pub fn home(&self) -> Wiki {
+        self.wiki(self.0.home.clone(), Audience::Home, Reader::home())
+    }
+
+    /// The one of a person, by their account.
+    pub async fn mine(&self, user: Uuid) -> Result<Wiki> {
+        Ok(self.wiki_of(self.own(user).await?))
+    }
+
+    /// The one of a chat with the AI in it. While a guest is there, it does not see the home, and whatever rests on
+    /// something of the family is not on its pages.
+    pub async fn chat(&self, memory: Uuid, sees_home: bool) -> Result<Wiki> {
+        let own = self.own(memory).await?;
+        if own.sees_home.swap(sees_home, Ordering::SeqCst) != sees_home {
+            sqlx::query("update this_wiki set sees_home = $1").bind(sees_home).execute(&own.pool).await?;
+            self.0.index.look_again(PAGES, Audience::Own(memory));
+        }
+        Ok(self.wiki_of(own))
+    }
+
+    pub async fn of(&self, of: WikiOf, user: Uuid) -> Result<Wiki> {
+        match of {
+            WikiOf::Home => Ok(self.home()),
+            WikiOf::Mine => self.mine(user).await,
+        }
+    }
+
+    /// Deletes the wiki of an account or a chat with everything in it.
+    pub async fn remove(&self, whose: Uuid) -> Result<()> {
+        sqlx::query("delete from kept where whose = $1").bind(whose).execute(&self.0.home).await?;
+        Ok(self.0.own.remove(whose).await?)
+    }
+
+    /// Only one that is there. Nobody gets one because somebody looks.
+    pub(crate) async fn if_there(&self, audience: Audience) -> Result<Option<Wiki>> {
+        match audience {
+            Audience::Home => Ok(Some(self.home())),
+            Audience::Own(whose) => {
+                let own = self.0.own.open_if_there(whose, async |database| Own::open(whose, database).await).await?;
+                Ok(own.map(|own| self.wiki_of(own)))
+            }
+        }
+    }
+
+    async fn own(&self, whose: Uuid) -> Result<Own> {
+        self.0.own.open(whose, async |database| Own::open(whose, database).await).await
+    }
+
+    fn wiki_of(&self, Own { whose, pool, sees_home }: Own) -> Wiki {
+        // Somebody who lives here has the same shelves as a chat of people who all do.
+        self.wiki(pool, Audience::Own(whose), Reader::chat(whose, sees_home.load(Ordering::SeqCst)))
+    }
+
+    fn wiki(&self, pool: PgPool, audience: Audience, reader: Reader) -> Wiki {
+        Wiki { all: self.clone(), pool, audience, reader }
+    }
+
+    /// Lets go of what nobody has any more, every night.
+    pub async fn work(self) {
+        const NIGHT: Duration = Duration::from_hours(24);
+        loop {
+            tokio::time::sleep(NIGHT).await;
+            let own = self.0.own.opened().into_iter().map(|own| self.wiki_of(own));
+            for wiki in std::iter::once(self.home()).chain(own) {
+                if let Err(error) = wiki.forget_what_is_gone().await {
+                    tracing::error!("A wiki could not be tidied: {error}");
+                }
+            }
+        }
+    }
+
+    /// Ends all connections, when the hub stops.
+    pub async fn close(&self) {
+        let opened = self.0.own.opened();
+        futures::future::join_all(opened.iter().map(|own| own.pool.close())).await;
+        self.0.home.close().await;
+    }
+
+    /// Tells the search and the apps.
+    fn changed(&self, audience: Audience, part: &'static str, ids: impl IntoIterator<Item = Uuid>) {
+        self.0.index.changed(part, audience, ids);
+        self.tell(audience);
+    }
+
+    fn tell(&self, audience: Audience) {
+        let to = match audience {
+            Audience::Home => To::Everyone,
+            Audience::Own(whose) => To::User(whose),
+        };
+        self.0.live.tell(to, WIKI);
+    }
+}
+
+impl Wiki {
+    /// How whoever reads it calls it.
+    fn of(&self) -> WikiOf {
+        if self.audience == Audience::Home { WikiOf::Home } else { WikiOf::Mine }
+    }
+
+    fn index(&self) -> &Index {
+        &self.all.0.index
+    }
+}

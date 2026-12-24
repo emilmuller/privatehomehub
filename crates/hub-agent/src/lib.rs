@@ -52,6 +52,7 @@ use hub_browser::Browsers;
 use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_index::Index;
+use hub_wiki::Wikis;
 use hub_live::Live;
 use hub_notice::Notices;
 use hub_plugins::Plugins;
@@ -96,6 +97,8 @@ pub struct Setup {
     pub plugins: Plugins,
     /// Everything that can be found.
     pub index: Index,
+    /// What everybody knows. The AI writes it, and asks it before every conversation.
+    pub wikis: Wikis,
     /// What all parts of the hub noticed for somebody.
     pub notices: Notices,
 }
@@ -113,6 +116,7 @@ pub struct Shared {
     atlas: Atlas,
     plugins: Plugins,
     index: Index,
+    wikis: Wikis,
     whereabouts: Whereabouts,
     post: Post,
     hands: deeds::Held,
@@ -214,6 +218,7 @@ impl Agents {
             atlas: setup.atlas,
             plugins: setup.plugins,
             index: setup.index,
+            wikis: setup.wikis,
             whereabouts: Whereabouts::new(),
             post: Post::default(),
             hands: Default::default(),

@@ -1,0 +1,183 @@
+//! What the family and each person know, in pages whose every line says where it is known from.
+
+use jiff::{Timestamp, civil::Date};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// Whose wiki it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WikiOf {
+    /// Everybody at home reads and changes it.
+    Home,
+    /// Only for the person who asks.
+    Mine,
+}
+
+/// A page in a list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiCard {
+    pub of: WikiOf,
+    pub id: Uuid,
+    /// Such as `House/Kitchen`, or empty.
+    pub folder: String,
+    pub name: String,
+    /// What it is about, in one sentence.
+    pub about: String,
+    pub changed_at: Timestamp,
+    /// Nobody if the keeper did it.
+    pub changed_by: Option<String>,
+    /// The AI has it in mind in every conversation.
+    pub always: bool,
+    /// How many lines there are.
+    pub lines: u32,
+    /// How many lines somebody has to decide about, because another one says something else.
+    pub open: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiPage {
+    pub card: WikiCard,
+    /// Send it along with a change, so that nothing gets lost that somebody else does meanwhile.
+    pub version: u32,
+    pub lines: Vec<WikiLine>,
+    /// In the order in which the lines name them.
+    pub sources: Vec<WikiSource>,
+    /// The page as Markdown, for whoever wants to change it. `[^1]` is the first of the sources.
+    pub text: String,
+    pub linked_from: Vec<WikiCard>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiLine {
+    /// No other line of the page ever gets the same one.
+    pub number: u32,
+    /// Markdown.
+    pub text: String,
+    /// There is an empty line before it.
+    pub gap: bool,
+    /// Who wrote it, or nobody if the keeper did.
+    pub by: Option<String>,
+    pub at: Timestamp,
+    /// Places in the list of sources, counted from 1, with the words that say so.
+    pub sources: Vec<WikiCite>,
+    /// Only for the person themselves, also when their AI works on something that others will see.
+    pub private: bool,
+    /// The number of the line that says something else.
+    pub against: Option<u32>,
+    pub check_on: Option<Date>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiCite {
+    pub source: u32,
+    pub quote: String,
+    /// The source has changed since, and does not say so any more.
+    pub changed: bool,
+}
+
+/// Where something is known from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiSource {
+    pub id: Uuid,
+    /// `memo`, `hand`, `web`, or the kind of thing that it is in the hub.
+    pub kind: String,
+    pub title: String,
+    /// The part of the hub that keeps it, and what it is called there. It says the same as in a search.
+    pub part: Option<String>,
+    pub thing: Option<Uuid>,
+    pub address: Option<String>,
+    /// What was said, or what the web page said when it was read.
+    pub text: String,
+    pub by: Option<String>,
+    pub at: Option<Timestamp>,
+    /// The chat or conversation it comes from, and the message.
+    pub talk: Option<Uuid>,
+    pub message: Option<Uuid>,
+    /// Somebody who does not live here says so.
+    pub outside: bool,
+}
+
+/// A new page, or a change to one. Whatever others did meanwhile stays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveWikiPage {
+    pub of: WikiOf,
+    /// Nothing for a new one.
+    pub id: Option<Uuid>,
+    pub folder: String,
+    pub name: String,
+    pub about: String,
+    pub always: bool,
+    /// What is new on it stays between the person and their AI, even when it works on something that others will see. That
+    /// is only possible on a page of their own.
+    pub private: bool,
+    /// Markdown. `[^1]` is the first of `sources`.
+    pub text: String,
+    /// The version that was changed, its lines and its sources, as they were shown.
+    #[serde(default)]
+    pub version: u32,
+    #[serde(default)]
+    pub shown: Vec<u32>,
+    #[serde(default)]
+    pub sources: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedWikiPage {
+    pub page: WikiPage,
+    /// Lines that somebody else changed at the same time. Theirs and yours are both there now.
+    pub both: Vec<u32>,
+}
+
+/// An earlier version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiEdit {
+    pub of: WikiOf,
+    pub page: Uuid,
+    pub name: String,
+    pub version: u32,
+    pub by: Option<String>,
+    pub why: String,
+    pub at: Timestamp,
+}
+
+/// Something that the AI kept from a talk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiMemo {
+    pub of: WikiOf,
+    pub id: Uuid,
+    /// The fact, in one sentence.
+    pub text: String,
+    /// The words that it was made from.
+    pub quote: String,
+    pub by: Option<String>,
+    pub at: Timestamp,
+    pub talk: Option<Uuid>,
+    pub message: Option<Uuid>,
+    /// Pages that rest on it.
+    pub pages: Vec<String>,
+    /// It comes from a private conversation.
+    pub private: bool,
+    /// Whoever said it does not live here.
+    pub outside: bool,
+}
+
+/// Says which of two lines is right. The other one goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettleWiki {
+    pub of: WikiOf,
+    pub page: Uuid,
+    /// The number of the one that stays.
+    pub right: u32,
+    pub wrong: u32,
+}
+
+/// Something that nobody knows yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiQuestion {
+    pub of: WikiOf,
+    pub id: Uuid,
+    pub question: String,
+    pub page: Option<String>,
+    pub at: Timestamp,
+}

@@ -33,6 +33,7 @@ pub mod sources;
 mod storage;
 mod talk;
 pub mod weather;
+pub mod wiki;
 
 pub use away::{AWAY, FromAnywhere, NewWay, Place, WayHome};
 pub use bytes::Bytes;

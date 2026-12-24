@@ -52,6 +52,7 @@ use hub_sources::Sources;
 use hub_vault::{Vault, VaultError};
 use hub_weather::WeatherService;
 use hub_web::Gate;
+use hub_wiki::Wikis;
 use jiff::SignedDuration;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -104,6 +105,8 @@ pub struct Hub {
     source_work: JoinHandle<()>,
     plugins: Plugins,
     index_work: JoinHandle<()>,
+    wikis: Wikis,
+    wiki_work: JoinHandle<()>,
     homes: Homes,
     home_work: JoinHandle<()>,
     away: Away,
@@ -122,6 +125,8 @@ impl Hub {
     }
 
     pub async fn start(config: &Config) -> anyhow::Result<Self> {
+        #[cfg(unix)]
+        open_more_files();
         let data = config.data()?;
         let secrets = Secrets::open(&data)?;
         let identity = secrets.identity()?;
@@ -198,6 +203,8 @@ impl Hub {
         ]);
         let atlas = Atlas::new(data.join("map"), config.map.clone())?;
         let index = Index::new(data.join("index"));
+        let wikis = Wikis::open(databases.wiki.clone(), &databases.accounts, index.clone(), live.clone()).await?;
+        hub_wiki::add_to(&index, &wikis);
         // The parts that notice something are added below, once they are there.
         let notices = Notices::new(databases.private_homes.clone(), live.clone());
         let agents = Agents::new(hub_agent::Setup {
@@ -215,6 +222,7 @@ impl Hub {
             atlas: atlas.clone(),
             plugins: plugins.clone(),
             index: index.clone(),
+            wikis: wikis.clone(),
             notices: notices.clone(),
         })?;
         files.set_diary(Arc::new(HomeDiary {
@@ -346,6 +354,7 @@ impl Hub {
             map: place::Map::new()?,
             atlas,
             index: index.clone(),
+            wikis: wikis.clone(),
             weather: weather.clone(),
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(passwords),
@@ -405,6 +414,8 @@ impl Hub {
             source_work: tokio::spawn(sources.work()),
             home_work: tokio::spawn(homes.clone().work()),
             index_work: tokio::spawn(index.work(audiences, live.clone())),
+            wiki_work: tokio::spawn(wikis.clone().work()),
+            wikis,
             homes,
             plugins,
             away,
@@ -452,12 +463,14 @@ impl Hub {
         self.day_work.abort();
         self.source_work.abort();
         self.index_work.abort();
+        self.wiki_work.abort();
         self.home_work.abort();
         self.homes.stop().await;
         self.plugins.stop().await;
         self.away.stop().await;
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?.and(self.outside.await?);
+        self.wikis.close().await;
         self.databases.close().await?;
         served.context("the web server stopped with an error")
     }
@@ -494,6 +507,23 @@ async fn audiences(databases: &Databases, chat_ai: &ChatAi) -> anyhow::Result<Ve
     let accounts = databases.vault.owners().await?.into_iter().map(|(user, _)| user);
     let own = accounts.chain(chat_ai.memories().await).map(Own);
     Ok(std::iter::once(Home).chain(own).collect())
+}
+
+/// Connections and the indexes of a family are more files at once than some systems let a program have open at first. They
+/// let it have more when it asks.
+#[cfg(unix)]
+fn open_more_files() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    const ENOUGH: u64 = 65_536;
+    let limit = getrlimit(Resource::Nofile);
+    let wanted = limit.maximum.map_or(ENOUGH, |most| most.min(ENOUGH));
+    if limit.current.is_some_and(|now| now < wanted) {
+        let more = Rlimit { current: Some(wanted), maximum: limit.maximum };
+        if let Err(error) = setrlimit(Resource::Nofile, more) {
+            tracing::warn!(%error, "the hub cannot have as many files open as it might need");
+        }
+    }
 }
 
 fn listen(wanted: SocketAddr) -> anyhow::Result<(std::net::TcpListener, SocketAddr)> {

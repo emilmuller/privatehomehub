@@ -32,6 +32,7 @@ mod session;
 mod sign_in;
 mod sources;
 mod talk;
+mod wiki;
 
 pub use ai::Ai;
 pub use attach::{Prepared, Source, open_picture};

@@ -254,6 +254,7 @@ impl Agents {
         }
         self.0.books.remove(memory).await?;
         self.0.private_homes.remove(memory).await?;
+        self.0.shared.wikis.remove(memory).await?;
         self.0.shared.index.forget(Audience::Own(memory)).await
     }
 

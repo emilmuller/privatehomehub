@@ -6218,6 +6218,7 @@ dependencies = [
  "hub-safe",
  "hub-screens",
  "hub-web",
+ "hub-wiki",
  "jiff 1.1.1",
  "jiff-sqlx",
  "regex-lite",
@@ -7622,6 +7623,7 @@ dependencies = [
  "hub-vault",
  "hub-weather",
  "hub-web",
+ "hub-wiki",
  "hyper",
  "hyper-util",
  "if-addrs 0.16.0",
@@ -7630,6 +7632,7 @@ dependencies = [
  "jiff 1.1.1",
  "mdns-sd",
  "reqwest",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",
@@ -7923,6 +7926,34 @@ dependencies = [
  "hub-vault",
  "serde",
  "sqlx",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "hub-wiki"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "blake3",
+ "futures",
+ "hub-home",
+ "hub-index",
+ "hub-live",
+ "hub-postgres",
+ "hub-protocol",
+ "hub-search",
+ "hub-web",
+ "jiff 1.1.1",
+ "jiff-sqlx",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "strsim",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "uuid",
 ]

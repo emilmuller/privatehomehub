@@ -103,6 +103,9 @@ flowchart LR
     agent --> index
     index --> search
     index --> web
+    server --> wiki[hub-wiki]
+    agent --> wiki
+    wiki --> index
     posts --> index
     reader --> vision
     files --> web
@@ -178,6 +181,7 @@ flowchart LR
 | `hub-position` | Where this device is, as its system knows it |
 | `hub-live` | Tells every open app what has changed, the moment it does |
 | `hub-web` | What every web route shares: who is asking, how errors look |
+| `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
 | `hub-local` | The AI's hands on the computer the app runs on: files in chosen folders, and commands |
 | `hub-browser` | A browser without a window, for the AI: reads pages as text with numbers, clicks and types |
@@ -268,6 +272,8 @@ One PostgreSQL holds several databases that cannot reach each other. Each has it
 
 **`posts`** has the posts and what people say about them. Only the server uses it, so that nobody can put words into the mouth of somebody else, and it is not rolled back.
 
+**`wiki`** has the pages of the family, and each account and each chat with the AI has one of its own. Only the server uses them, so the AI cannot get around the rules for writing pages. They are not rolled back, because every version of a page is there anyway, and what somebody took back must not return.
+
 **`home`** is the family's shared data. It belongs to the role `hub_ai`, which may change anything in it, including the tables. Every thing is a row in `entities`, whatever its kind, and `links` connects any two of them. Kinds with details of their own have a table whose `id` refers to `entities`. Each feature names the columns it relies on with `Home::needs` and brings its tables with `Home::update`, which keeps a list of migrations per feature.
 
 Rules:
@@ -300,6 +306,22 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 **How it searches.** Words are found in any form and inside compound words, with one slip of the finger if nobody ever wrote the word like that. A model reads the meaning of every passage. Both give a number that means the same for every question, so that a search for something that is not there finds nothing instead of the least bad. When another model is chosen, the old one answers until the new one has read everything.
 
 The index can be made again at any time. It is in no backup and no restore point, and nobody writes down what people search for.
+
+## The wiki
+
+`hub-wiki` keeps what the family and each person know, after Andrej Karpathy's idea of an [LLM wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f): the AI reads what comes in and keeps pages up to date, so that nobody has to work out the same thing twice. It does not cover everything. The search does that. The pages are about what people come back to, and they are a map: for anything that matters, the AI looks at the source.
+
+**Everything rests on something.** A source is a *memo* (what was kept from a talk, with the very words), a thing that another part of the hub keeps, named by its id and never by its path or name, a page on the web with a copy of what it said, or a person who wrote it down themselves. Pages, conversations with the AI and its memories are no sources, or it would prove itself right. When the keeper writes a line, it quotes the words of the source, and `check.rs` refuses a quote that is not there and a number or day that no source has.
+
+**A page is a list of lines.** A line never changes. It ends, and another one begins, each with the version of the page in which that happened. So every version can be shown, and nothing is ever written over. The keeper changes single lines, only its own, and cannot touch what a person wrote. If a source says otherwise, it adds a line *against* it, and a person says which one is right.
+
+**Many at once** (`edit.rs`, `person.rs`). Whoever changes a page holds its row in the database, and the others wait for a few milliseconds. An app sends the text together with the numbers of the lines that the person had in front of them. What they did is worked out from that and done to the page as it is by then. If two people changed the same line, both lines are there afterwards and one is against the other. Nothing is ever refused because somebody else was faster. The test `a_storm_of_changes` lets 24 people and six keepers change one page while others take back what it rests on.
+
+**Who may see what.** The family has one wiki, and each account and each chat with the AI has its own database. A line is only shown to whoever may see all of its sources, now and in earlier versions, and the search finds only those lines. Lines from private conversations have a mark. Where the AI works on something that others will see, they are not there, and nothing private can be written on an open line.
+
+**Taking back.** When a memo is taken back, because somebody presses the button, deletes the message or leaves the chat, every line that rests on it is deleted from all versions, and the other sources of those lines are looked at again. A thing that is gone from the hub hides its lines at once, and after 30 days they are deleted.
+
+**In mind.** At the beginning of a conversation, the AI knows the pages that are always in mind, the memos that no page has yet, and the names of all others (`mind.rs`). What strangers wrote, such as a letter, never gets in there by itself.
 
 ## Everything is live
 

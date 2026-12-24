@@ -19,6 +19,21 @@ pub const OPEN: &str = "open";
 /// The index gives this label to everything else there.
 pub(crate) const PRIVATE: &str = "private";
 
+/// Somebody who does not live here wrote it, such as a letter or a mail. It is what they say, and not what the family
+/// knows. The source gives it this label.
+pub const OUTSIDE: &str = "outside";
+
+/// Whether a thing is only for whoever it belongs to, once the index has marked it.
+pub fn is_private(thing: &Thing) -> bool {
+    thing.labels.iter().any(|label| label == PRIVATE)
+}
+
+pub(crate) fn mark(audience: Audience, thing: &mut Thing) {
+    if audience != Audience::Home && !thing.labels.iter().any(|label| label == OPEN) {
+        thing.labels.push(PRIVATE.into());
+    }
+}
+
 /// A part of the hub that has something to find.
 ///
 /// It says what there is and reads it out. Whenever something is new, different or gone, it calls [`Index::changed`].

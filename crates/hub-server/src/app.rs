@@ -30,6 +30,7 @@ use hub_sources::Sources;
 use hub_vault::{SignedInDevice, Vault};
 use hub_weather::WeatherService;
 use hub_web::{ApiError, Area, Gate, add_nonce};
+use hub_wiki::Wikis;
 use tower_http::trace::TraceLayer;
 
 use crate::{
@@ -67,6 +68,7 @@ pub struct App {
     pub map: place::Map,
     pub atlas: Atlas,
     pub index: Index,
+    pub wikis: Wikis,
     pub weather: WeatherService,
     /// Only for a hub that can.
     pub start_by_itself: Option<Arc<StartByItself>>,
@@ -140,6 +142,7 @@ pub fn router(app: App) -> Router {
         .merge(hub_backup::router())
         .merge(hub_apps::router())
         .merge(hub_index::router())
+        .merge(hub_wiki::router())
         .layer(DefaultBodyLimit::max(64 * 1024));
     Router::new()
         .nest(

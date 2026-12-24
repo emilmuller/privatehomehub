@@ -14,6 +14,7 @@
 
 mod home;
 mod news;
+mod read;
 mod reader;
 mod routes;
 mod source;
@@ -37,7 +38,7 @@ pub use hub_search::{Key, Part, Thing};
 pub use news::{Change, How, News};
 pub use reader::Reader;
 pub use routes::router;
-pub use source::{Audience, OPEN, Source, version_from, version_of};
+pub use source::{Audience, OPEN, OUTSIDE, Source, is_private, version_from, version_of};
 
 use source::PRIVATE;
 use work::Pending;

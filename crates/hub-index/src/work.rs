@@ -8,14 +8,11 @@ use std::{
 
 use futures::{StreamExt, stream};
 use hub_live::{Live, To};
-use hub_search::{Key, Thing};
+use hub_search::Key;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use crate::{
-    Audience, Change, HomeSource, Index, News, PATIENCE, Place, lock,
-    source::{OPEN, PRIVATE},
-};
+use crate::{Audience, Change, HomeSource, Index, News, PATIENCE, Place, lock, source::mark};
 
 /// How many things are read in one go.
 const AT_ONCE: usize = 100;
@@ -62,10 +59,6 @@ enum Step {
         is_news: bool,
     },
     Compare(&'static str),
-}
-
-fn is_private(audience: Audience, thing: &Thing) -> bool {
-    audience != Audience::Home && !thing.labels.iter().any(|label| label == OPEN)
 }
 
 impl Index {
@@ -264,9 +257,7 @@ impl Index {
         for (name, ids) in by_source {
             let Some(source) = self.source(name) else { continue };
             let mut things = source.read(audience, &ids).await?;
-            for thing in things.iter_mut().filter(|thing| is_private(audience, thing)) {
-                thing.labels.push(PRIVATE.into());
-            }
+            things.iter_mut().for_each(|thing| mark(audience, thing));
             let place = place.clone();
             let (known, changes) = tokio::task::spawn_blocking(move || {
                 let there: HashSet<Uuid> = things.iter().map(|thing| thing.key.id).collect();
