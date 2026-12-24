@@ -23,7 +23,7 @@ pub type Result<T> = std::result::Result<T, ApiError>;
 impl ApiError {
     pub fn new(code: ProblemCode, title: impl Into<String>) -> Self {
         let status = match code {
-            ProblemCode::WrongPassword | ProblemCode::SignedOut | ProblemCode::NewNonce => StatusCode::UNAUTHORIZED,
+            ProblemCode::WrongPassword | ProblemCode::NoCode | ProblemCode::SignedOut | ProblemCode::NewNonce => StatusCode::UNAUTHORIZED,
             ProblemCode::SlowDown => StatusCode::TOO_MANY_REQUESTS,
             ProblemCode::LinkNotValid => StatusCode::GONE,
             ProblemCode::UsernameTaken | ProblemCode::Conflict => StatusCode::CONFLICT,
