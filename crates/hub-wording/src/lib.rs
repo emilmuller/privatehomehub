@@ -134,7 +134,7 @@ fn texts(source: &str, language: Language) -> Vec<Text> {
         } else if language == Language::Script && ['"', '\'', '`'].contains(&first) {
             let (length, text) = quoted(rest, first);
             (length, Some(text))
-        } else if let Some((length, text)) = raw(rest).filter(|_| !before.ends_with(|c: char| c.is_alphanumeric())) {
+        } else if let Some((length, text)) = raw(rest).filter(|_| can_be_raw(&before)) {
             (length, Some(text.to_owned()))
         } else if first == '"' {
             let (length, text) = quoted(rest, first);
@@ -172,6 +172,11 @@ fn is_for_us(before: &str) -> bool {
             .expect("a valid pattern")
     });
     LOG.is_match(before)
+}
+
+/// Whether an `r` after this is not the end of a name. A `b` in front of it makes bytes of the text.
+fn can_be_raw(before: &str) -> bool {
+    !before.strip_suffix('b').unwrap_or(before).ends_with(|c: char| c.is_alphanumeric() || c == '_')
 }
 
 /// The length of a raw text such as `r#"…"#`, and what is in it.
@@ -231,6 +236,7 @@ mod tests {
         assert_eq!(found("text(\"The app starts \\\n    by itself\")"), [(1, "automatically")]);
         assert_eq!(found("text(r#\"Everybody can \"see\" it\"#)"), [(1, "someone, everyone or anyone")]);
         assert_eq!(found("let quote = '\"'; let line = '\\''; text(\"This cannot be read\")").len(), 1);
+        assert_eq!(found("const MARK: &[u8] = br\"\\\"; text(\"It is sealed\")"), [(1, "encrypted")]);
         assert_eq!(found("fn a<'a>(text: &'a str) { text(\"It is sealed\") }"), [(1, "encrypted")]);
     }
 
