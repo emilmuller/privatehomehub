@@ -1,11 +1,11 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::Stream;
-use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey};
+use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, password::Registration};
 use hub_protocol::{
-    AllowWeather, Bytes, Carers, Device, FromAnywhere, HubKey, InviteCreated, Location, Me, NewHubName, NewPerson,
-    NewRestorePoint, NewWay, Outside, Person, PersonPicture, PersonSummary, Place, ProblemCode, RestorePoint, SignedIn,
-    StartByItself, WayHome, weather::Forecast,
+    AllowWeather, Bytes, Carers, CodeFinish, CodeStart, CodeStarted, Device, FromAnywhere, HubKey, InviteCreated,
+    Location, Me, NewHubName, NewPerson, NewRestorePoint, NewWay, Outside, Person, PersonPicture, PersonSummary, Place,
+    ProblemCode, RestorePoint, SignedIn, StartByItself, WayHome, weather::Forecast,
 };
 use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     Error, Hub,
-    hub::{problem, read, url},
+    hub::{problem, read, slow, url},
     road::Whereabouts,
 };
 
@@ -28,6 +28,8 @@ struct Inner {
     account_key: AccountKey,
     username: String,
     nonce: Mutex<String>,
+    /// The account key, sealed with the code that gets in on this device, if there is one.
+    code: Mutex<Option<Bytes>>,
 }
 
 /// What an app stores about a user of this device. Contains secrets, so it belongs in the system's credential store.
@@ -43,8 +45,11 @@ pub struct SavedSession {
     username: String,
     /// By this the hub recognises the device when the same user signs in again.
     device_key: Bytes,
-    /// Missing when it takes the password to get in.
+    /// Missing when it takes the password or the code to get in.
     open: Option<Open>,
+    /// The account key, sealed with the code. It takes the hub as well to open it, which only allows a few tries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    code: Option<Bytes>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -67,19 +72,28 @@ impl SavedSession {
         self.open.is_some()
     }
 
+    /// Whether a code gets in, in place of the password.
+    pub fn has_code(&self) -> bool {
+        self.code.is_some()
+    }
+
     /// Whether the hub sees both as the same sign-in. A new one of the same device ends the one before.
     pub fn is_same(&self, other: &Self) -> bool {
         let token = |saved: &Self| saved.open.as_ref().map(|open| open.token.clone());
         self.hub_key == other.hub_key && token(self) == token(other)
     }
 
-    /// Leaves out everything that gets in without the password.
+    /// Leaves out everything that gets in without the password or the code.
     pub fn locked(self) -> Self {
         Self { open: None, ..self }
     }
 
     pub(crate) fn hub_key(&self) -> HubKey {
         self.hub_key
+    }
+
+    pub(crate) fn code(&self) -> Option<&Bytes> {
+        self.code.as_ref()
     }
 
     pub(crate) fn whereabouts(&self) -> Result<Whereabouts, Error> {
@@ -99,7 +113,14 @@ fn small(mut place: Place) -> Place {
 }
 
 impl Session {
-    pub(crate) fn new(hub: Hub, signed_in: SignedIn, device_key: DeviceKey, account_key: AccountKey) -> Self {
+    /// `code` is what [`choose_code`](Self::choose_code) has left on this device, perhaps some time ago.
+    pub(crate) fn new(
+        hub: Hub,
+        signed_in: SignedIn,
+        device_key: DeviceKey,
+        account_key: AccountKey,
+        code: Option<Bytes>,
+    ) -> Self {
         hub.road.follow();
         Self(Arc::new(Inner {
             hub,
@@ -108,6 +129,7 @@ impl Session {
             account_key,
             username: signed_in.me.username,
             nonce: Mutex::default(),
+            code: Mutex::new(code),
         }))
     }
 
@@ -120,7 +142,12 @@ impl Session {
             username: inner.username.clone(),
             device_key: inner.device_key.as_bytes().to_vec().into(),
             open: Some(Open { token: inner.token.clone(), account_key: inner.account_key.as_bytes().to_vec().into() }),
+            code: self.code().clone(),
         }
+    }
+
+    fn code(&self) -> MutexGuard<'_, Option<Bytes>> {
+        self.0.code.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Reaches the hub again. The next request shows whether it still accepts this device.
@@ -139,6 +166,7 @@ impl Session {
             account_key,
             username: saved.username,
             nonce: Mutex::default(),
+            code: Mutex::new(saved.code),
         })))
     }
 
@@ -189,6 +217,30 @@ impl Session {
 
     pub async fn sign_out(&self) -> Result<(), Error> {
         self.send(Method::POST, "/auth/sign-out", |request| request).await.map(drop)
+    }
+
+    /// Ends this session, but leaves the code, which gets in again on this device. See [`Hub::sign_in_with_code`].
+    pub async fn lock(&self) -> Result<(), Error> {
+        self.send(Method::POST, "/auth/lock", |request| request).await.map(drop)
+    }
+
+    /// From now on this short code gets in on this device as well. Nobody can guess it from what is on the device,
+    /// because every try takes the hub, and it only allows a few. [`save`](Self::save) has something new to say then.
+    pub async fn choose_code(&self, code: &str) -> Result<(), Error> {
+        let (registration, request) = Registration::start(code).map_err(|_| Error::Protocol)?;
+        let started: CodeStarted = self.post("/auth/code/start", &CodeStart { request: request.into() }).await?;
+        let result = slow(move || registration.finish(&started.response.0)).await?;
+        let finish = CodeFinish { upload: result.upload.into() };
+        self.send(Method::POST, "/auth/code/finish", |request| request.json(&finish)).await?;
+        *self.code() = Some(self.account_key().wrap(&result.export_key).into());
+        Ok(())
+    }
+
+    /// Only the password gets in again from now on.
+    pub async fn forget_code(&self) -> Result<(), Error> {
+        self.send(Method::DELETE, "/auth/code", |request| request).await?;
+        *self.code() = None;
+        Ok(())
     }
 
     pub async fn devices(&self) -> Result<Vec<Device>, Error> {

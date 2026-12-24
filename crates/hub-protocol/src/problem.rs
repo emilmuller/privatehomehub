@@ -15,6 +15,8 @@ pub struct Problem {
 pub enum ProblemCode {
     /// Username or password is wrong. Deliberately does not say which.
     WrongPassword,
+    /// This device has no code for this user, or there were too many wrong ones. The password gets in.
+    NoCode,
     /// Too many attempts, try again later.
     SlowDown,
     /// The link was used already, has expired or was replaced.
