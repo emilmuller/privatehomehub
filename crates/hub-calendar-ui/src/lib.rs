@@ -16,6 +16,7 @@ mod marks;
 mod month;
 mod motion;
 mod next;
+mod on_home;
 mod open;
 mod page;
 mod person;
@@ -38,6 +39,7 @@ pub use element::element;
 use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_ui::Icon;
+pub use on_home::upcoming;
 pub use open::{open_event, open_event_of, open_event_on};
 pub use page::show_day;
 pub use person::{
@@ -57,7 +59,6 @@ pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calenda
     page.into()
 })
 .about("Events, birthdays and tasks")
-.glance(|_, cx| cx.new(next::Next::new).into())
 .starts(reminders::start)
 .finds(page::find_everywhere)
 .creates("New event", |window, cx| {

@@ -945,12 +945,6 @@ async fn photos_for_home() {
     emil.never_on_home(calm, true).await.unwrap();
     let home = emil.home_photos().await.unwrap();
     assert_eq!((home.choice.shows, home.photos.len()), (HomeShows::Mix, 1));
-
-    // Or no photo at all.
-    let none = HomeChoice { shows: HomeShows::Theme, changes: HomeChanges::Daily };
-    emil.set_home_photos(&none).await.unwrap();
-    let home = emil.home_photos().await.unwrap();
-    assert_eq!((home.choice, home.photos.len()), (none, 0));
 }
 
 /// The best photos of each day in a calendar that everybody shares. Everybody sees only what they may see anyway.

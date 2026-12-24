@@ -1,109 +1,91 @@
 //! What needs somebody, and what can be done about it with one press.
 
+use std::rc::Rc;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, Entity, MouseButton, Pixels, SharedString, Window, div, px};
-use hub_client::protocol::notices::{Notice, Weight};
+use hub_client::protocol::{
+    front::HomeSize,
+    notices::{Notice, Weight},
+};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Picked, Picture, StyledText, Tile, glance_with, menu, motion::Rise, open_menu,
-    plate, smooth, two_lines,
+    ActiveStyle, Button, Icon, Kind, Picked, Picture, StyledText, Tile, menu, open_menu, pane, plate, smooth, two_lines,
 };
 
 use crate::{Today, open};
 
-/// As high as two [`Tile`]s with two lines each, which is what stands beside it on Home.
-const CARD: f32 = 112.;
-/// As high as a small button.
-const PRESS: f32 = 26.;
+/// One of them on Home. With enough room it says all of it, with what can be done about it. None when it is settled.
+pub fn notice(today: &Entity<Today>, id: &str, size: HomeSize, cx: &App) -> Option<AnyElement> {
+    let notice = today.read(cx).for_all_eyes().into_iter().find(|notice| notice.id == id)?;
+    Some(match size {
+        HomeSize::Small => tile(&notice, cx),
+        _ => card(today, &notice, cx),
+    })
+}
 
-/// The one that matters most, in the place of what Home shows otherwise: in full, with what can be done about it. `all`
-/// shows the others. In a narrow one (`is_slim`) what it is about takes two lines, and the rest makes room for that.
-pub fn card(
-    today: &Entity<Today>,
-    is_slim: bool,
-    all: impl Fn(&mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Option<AnyElement> {
+/// What a click with the right button offers for one of them.
+pub fn notice_choices(today: &Entity<Today>, id: &str, cx: &App) -> Option<(Vec<Picked>, Choose)> {
+    let notice = today.read(cx).notices().into_iter().find(|notice| notice.id == id)?;
+    Some((choices(), Rc::new(choose(today, &notice))))
+}
+
+type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// In full. What matters stands on a pane, so that it is the first thing somebody sees.
+fn card(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElement {
     let style = cx.style();
-    let front = today.read(cx).in_front();
-    let notice = front.first().filter(|notice| notice.weight > Weight::Note)?;
-    let count = today.read(cx).notices().len();
-    let more = (count > 1).then(|| {
-        div()
-            .id("all-notices")
-            .role(gpui_kit::Role::Button)
-            .px(px(8.))
-            .py(px(3.))
-            .rounded(style.metrics.control_radius)
-            .text_caption(&style)
-            .hover(|this| this.bg(style.colors.subtle_hover))
-            .active(|this| this.bg(style.colors.subtle_pressed))
-            .on_click(move |_, window, cx| all(window, cx))
-            .child(format!("{} more", count - 1))
-            .into_any_element()
-    });
+    let radius = style.metrics.card_radius;
     let off = {
         let (today, notice) = (today.clone(), notice.clone());
         Button::icon_only("wave-off", Icon::Close, "Dismiss")
             .small()
             .on_click(move |_, _, cx| today.update(cx, |today, cx| today.wave_off(&notice, cx)))
     };
-    let text = today.read(cx).trouble(&notice.id).unwrap_or_else(|| notice.text.clone().into());
-    let card = div()
+    let trouble = today.read(cx).trouble(&notice.id);
+    let color = if trouble.is_some() { style.colors.critical } else { style.colors.text_secondary };
+    let text = trouble.unwrap_or_else(|| notice.text.clone().into());
+    let words = div()
         .flex()
-        .gap(px(12.))
-        .h(px(CARD))
-        .px(px(12.))
-        .py(px(8.))
-        .child(sign(notice, cx))
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .child(title(notice, cx).line_clamp(2).text_ellipsis())
+        .when(!text.is_empty(), |this| {
+            this.child(div().text_body(&style).text_color(color).line_clamp(4).text_ellipsis().child(text))
+        })
+        .when(!notice.presses.is_empty(), |this| {
+            this.child(div().pt(px(8.)).child(presses(today, notice, 3)))
+        });
+    div()
+        .relative()
+        .when(notice.weight > Weight::Note, |this| this.child(pane(radius)))
         .child(
             div()
+                .relative()
                 .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(title(notice, cx).flex_none().map(|this| match is_slim {
-                    true => this.line_clamp(2).text_ellipsis(),
-                    false => this.truncate(),
-                }))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_body(&style)
-                        .text_color(style.colors.text_secondary)
-                        .line_clamp(if is_slim { 1 } else { 2 })
-                        .text_ellipsis()
-                        .child(text),
-                )
-                // The height is given. What does not fit beside the best answer is with all the others.
-                .child(div().flex_none().pt(px(6.)).child(presses(today, notice, 2).h(px(PRESS)).overflow_hidden())),
+                .gap(px(12.))
+                .pl(px(12.))
+                .pr(px(8.))
+                .py(px(12.))
+                .child(sign(notice, cx))
+                .child(words)
+                .child(div().flex_none().mt(px(-4.)).child(off)),
         )
-        .child(off);
-    let looks = {
-        let (today, id) = (today.clone(), notice.id.clone());
-        move |over: &bool, _: &mut Window, cx: &mut App| today.update(cx, |today, cx| today.look_at(&id, *over, cx))
-    };
-    let card = with_menu(card, today, notice).on_hover(looks);
-    Some(
-        glance_with("Needs attention", more, cx)
-            // The next one takes its place when this one is settled.
-            .child(card.rise(SharedString::from(notice.id.clone()), 0))
-            .into_any_element(),
-    )
+        .into_any_element()
 }
 
-/// The first one of those that are only good to know, on two lines like everything beside it. It has no buttons: it can
-/// come where the cross of a [`card`] was a moment ago, and a click too many must not settle anything.
-pub fn tile(today: &Entity<Today>, cx: &App) -> Option<AnyElement> {
-    let notice = today.read(cx).in_front().into_iter().find(|notice| notice.weight == Weight::Note)?;
+/// On two lines, like everything beside it. It has no buttons: it can come where the cross of a [`card`] was a moment
+/// ago, and a click too many must not settle anything.
+fn tile(notice: &Notice, cx: &App) -> AnyElement {
     let thing = notice.opens.clone().or_else(|| notice.about.clone());
     let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
         if let Some(thing) = &thing {
             open(thing, window, cx);
         }
     };
-    let words = two_lines(sign(&notice, cx), notice.title.clone(), notice.text.clone(), false, cx);
-    let line = Tile::new("notice", format!("{}. {}", notice.title, notice.text), go).child(words);
-    Some(with_menu(div().w_full().child(line), today, &notice).into_any_element())
+    let words = two_lines(sign(notice, cx), notice.title.clone(), notice.text.clone(), false, cx);
+    let id = SharedString::from(format!("notice-{}", notice.id));
+    Tile::new(id, format!("{}. {}", notice.title, notice.text), go).child(words).into_any_element()
 }
 
 /// Says that something private needs somebody, but not what, because anybody in the room can read it. `show` tells them.

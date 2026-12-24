@@ -177,6 +177,11 @@ impl Plan {
 }
 
 impl Everybody {
+    /// `None` until the hub has answered.
+    pub(crate) fn known(&self) -> Option<&next::Known> {
+        self.known.ready()
+    }
+
     /// All that is on during a day, the first thing first. `None` until the hub has answered.
     pub fn on(&self, day: Date, cx: &App) -> Option<Vec<Plan>> {
         let known = self.known.ready()?;

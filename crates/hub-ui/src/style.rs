@@ -318,6 +318,7 @@ impl Style {
         Self {
             platform,
             dark,
+            on_photo: false,
             colors: Colors::new(platform, dark, accent, theme.tones.as_ref()),
             lead: lead(theme.tones.as_ref()),
             theme,

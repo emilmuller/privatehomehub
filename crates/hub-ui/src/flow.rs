@@ -263,14 +263,6 @@ impl Element for Flow {
     }
 }
 
-impl IntoElement for Flow {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

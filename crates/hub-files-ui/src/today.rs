@@ -3,10 +3,13 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, Entity, Pixels, Point, SharedString, Task, Window, px};
+use gpui_kit::{
+    Anchor, AnyElement, App, Bounds, ClickEvent, Context, Corners, Entity, Pixels, Point, SharedString, Task, Window,
+    black, canvas, div, linear_color_stop, linear_gradient, point, px, white,
+};
 use hub_app::{Account, Loaded, failure, gone, online, show};
 use hub_client::protocol::{Album, HomeChanges, HomeChoice, HomePhoto, HomePhotos, HomeReason, HomeShows, PreviewSize};
-use hub_ui::{Button, Choice, Icon, Kind, Picked, Scene, menu, open_menu};
+use hub_ui::{ActiveStyle, Button, Choice, Icon, Kind, Picked, Scene, StyledText, menu, open_menu};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -38,13 +41,11 @@ enum Deed {
     Never,
     Keep,
     Mix,
-    Theme,
     Album,
     Change(HomeChanges),
 }
 
 const MIX: &str = "Best photos";
-const THEME: &str = "Theme background";
 const CHANGES: [(HomeChanges, &str); 3] = [
     (HomeChanges::Daily, "New photo every day"),
     (HomeChanges::Hourly, "New photo every hour"),
@@ -168,7 +169,7 @@ impl PhotoOfTheDay {
     }
 
     /// Opens it in a window of its own.
-    pub fn open(&self, cx: &mut App) {
+    fn open_apart(&self, cx: &mut App) {
         let Some(chosen) = &self.chosen else { return };
         if let Some(thing) = Viewer::apart(Arc::new(vec![chosen.photo.clone()]), 0, Vec::new()) {
             show(thing, cx);
@@ -238,7 +239,7 @@ impl PhotoOfTheDay {
     /// Everything there is to do with the photo.
     fn deeds(&self) -> Vec<(Picked, Deed)> {
         let choice = self.choice();
-        let stays = matches!(choice.shows, HomeShows::Photo(_) | HomeShows::Theme);
+        let stays = matches!(choice.shows, HomeShows::Photo(_));
         let mut deeds = Vec::new();
         if self.chosen.is_some() {
             deeds.push((Picked::from("Open photo").icon(Icon::Photos), Deed::Open));
@@ -251,7 +252,6 @@ impl PhotoOfTheDay {
             }
         }
         deeds.push((Picked::from(MIX).chosen(choice.shows == HomeShows::Mix).divided(), Deed::Mix));
-        deeds.push((Picked::from(THEME).chosen(choice.shows == HomeShows::Theme), Deed::Theme));
         let albums = self.albums();
         if !albums.is_empty() {
             let from = albums.iter().find(|album| choice.shows == HomeShows::Album(album.id));
@@ -275,12 +275,11 @@ impl PhotoOfTheDay {
             let now = photo.choice();
             let id = photo.chosen.as_ref().map(|chosen| chosen.photo.id);
             match (deed, id) {
-                (Deed::Open, _) => photo.open(cx),
+                (Deed::Open, _) => photo.open_apart(cx),
                 (Deed::Another, _) => photo.another(cx),
                 (Deed::Never, _) => photo.never(cx),
                 (Deed::Keep, Some(id)) => photo.set(HomeChoice { shows: HomeShows::Photo(id), ..now }, cx),
                 (Deed::Mix, _) => photo.set(HomeChoice { shows: HomeShows::Mix, ..now }, cx),
-                (Deed::Theme, _) => photo.set(HomeChoice { shows: HomeShows::Theme, ..now }, cx),
                 (Deed::Change(changes), _) => photo.set(HomeChoice { changes, ..now }, cx),
                 (Deed::Keep, None) | (Deed::Album, _) => {}
             }
@@ -302,14 +301,64 @@ impl PhotoOfTheDay {
         }))
     }
 
-    /// The same where somebody asks for it right on the photo, like on a desktop.
-    pub fn open_menu(this: &Entity<Self>, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    /// The same for a menu that has more in it: what to offer, and what each of it does. Takes where the menu is.
+    pub fn offers(this: &Entity<Self>, cx: &App) -> (Vec<Picked>, impl Fn(usize, Point<Pixels>, &mut Window, &mut App) + 'static) {
         let (options, deeds): (Vec<_>, Vec<_>) = this.read(cx).deeds().into_iter().unzip();
         let photo = this.clone();
-        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-            Self::act(&photo, deeds[index], at, window, cx);
+        let act = move |index: usize, at, window: &mut Window, cx: &mut App| Self::act(&photo, deeds[index], at, window, cx);
+        (options, act)
+    }
+
+    /// As a picture on the page, `width` wide. A click opens it. None until there is one.
+    pub fn framed(this: &Entity<Self>, width: Pixels, window: &Window, cx: &mut App) -> Option<AnyElement> {
+        /// No photo is higher than this, however wide it is.
+        const HIGHEST: Pixels = px(340.);
+        let pixels = width.as_f32() * window.scale_factor();
+        let scene = this.update(cx, |photo, cx| photo.scene(pixels, cx))?;
+        let words = this.read(cx).words();
+        let style = cx.style();
+        let radius = style.metrics.card_radius;
+        let height = (width / 1.5).min(HIGHEST).round();
+        let open = {
+            let photo = this.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| photo.read(cx).open_apart(cx)
         };
-        open_menu(at, options, pick, window, cx);
+        let shade = linear_gradient(
+            180.,
+            linear_color_stop(black().opacity(0.), 0.),
+            linear_color_stop(black().opacity(0.55), 1.),
+        );
+        let caption = words.map(|words| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(64.))
+                .rounded_b(radius)
+                .bg(shade)
+                .flex()
+                .items_end()
+                .px(px(14.))
+                .pb(px(10.))
+                .text_body(&style)
+                .text_color(white())
+                .child(words)
+        });
+        let picture = canvas(|_, _, _| {}, move |bounds, (), window, _| fill(&scene, bounds, radius, window));
+        Some(
+            div()
+                .id("framed-photo")
+                .role(gpui_kit::Role::Button)
+                .aria_label("Open photo")
+                .relative()
+                .w(width)
+                .h(height)
+                .on_click(open)
+                .child(picture.absolute().inset_0())
+                .children(caption)
+                .into_any_element(),
+        )
     }
 
     fn ask_album(this: &Entity<Self>, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
@@ -334,7 +383,7 @@ impl PhotoOfTheDay {
     pub fn choices(this: &Entity<Self>, cx: &App) -> Vec<gpui_kit::AnyElement> {
         let known = this.read(cx);
         let choice = known.choice();
-        let mut shows = vec![(HomeShows::Mix, Picked::from(MIX)), (HomeShows::Theme, Picked::from(THEME))];
+        let mut shows = vec![(HomeShows::Mix, Picked::from(MIX))];
         shows.extend(known.albums().into_iter().enumerate().map(|(index, album)| {
             let option = Picked::from(album.name).icon(Icon::Album);
             (HomeShows::Album(album.id), if index == 0 { option.divided() } else { option })
@@ -354,7 +403,7 @@ impl PhotoOfTheDay {
                 })
                 .into_any_element(),
         ];
-        if !matches!(choice.shows, HomeShows::Photo(_) | HomeShows::Theme) {
+        if !matches!(choice.shows, HomeShows::Photo(_)) {
             let options = CHANGES.iter().map(|(_, words)| Picked::from(*words)).collect();
             let selected = CHANGES.iter().position(|(changes, _)| *changes == choice.changes);
             let photo = this.clone();
@@ -369,5 +418,20 @@ impl PhotoOfTheDay {
             );
         }
         choices
+    }
+}
+
+/// Paints as much of a photo as there is room for, with the people in it.
+fn fill(scene: &Scene, bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window) {
+    let size = scene.picture.size(0);
+    let (wide, high) = ((size.width.0 as f32).max(1.), (size.height.0 as f32).max(1.));
+    let (width, height) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+    let zoom = (width / wide).max(height / high);
+    let (whole, tall) = (wide * zoom, high * zoom);
+    let up = (scene.people.unwrap_or(0.42) * tall - height * 0.42).clamp(0., (tall - height).max(0.));
+    let origin = bounds.origin - point(px((whole - width) / 2.), px(up));
+    let picture = Bounds { origin, size: gpui_kit::size(px(whole), px(tall)) };
+    if let Err(error) = window.paint_image(bounds, picture, Corners::all(radius), scene.picture.clone(), 0, false) {
+        tracing::warn!(%error, "a photo could not be painted");
     }
 }

@@ -17,7 +17,7 @@ mod words;
 pub use board::faces;
 use hub_app::Section;
 use hub_ui::Icon;
-pub use matters::{card, private_tile, tile};
+pub use matters::{notice, notice_choices, private_tile};
 pub use open::open;
 pub use ribbon::day_line;
 pub use today::Today;
