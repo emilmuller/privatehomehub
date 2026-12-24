@@ -1086,12 +1086,20 @@ async fn photos_that_are_turned_and_cropped() {
     let face = Some(Face { x: 0.6, y: 0.1, width: 0.2, height: 0.1 });
     emil.add_tag(id, &NewTag { person: me.id, home: None, name: me.name, face }).await.unwrap();
 
+    // Computers with a folder of all files only notice another picture if it also has another date.
+    let edited_at = async |id| {
+        let tree = emil.tree(None).await.unwrap();
+        tree.items.iter().find(|item| item.id == id).unwrap().edited_at
+    };
+    assert_eq!(edited_at(id).await, None);
+
     // Everybody at home may do it. The upper half, turned to the right.
     let crop = Crop { x: 0.5, y: 0., width: 0.5, height: 1. };
     let edit = Edit { turns: 1, tilt: 0., crop };
     let edited = anna.edit_photo(id, &edit).await.unwrap();
     assert_eq!((edited.width, edited.height, edited.id), (Some(600), Some(900), id));
     assert_eq!((edited.taken_at, edited.name.as_str()), (before.taken_at, "beach.jpg"));
+    let first = edited_at(id).await.unwrap();
     // What others get is a whole photo that says when it was taken, with the pixels the right way up.
     let copy = device.path().join("copy.jpg");
     emil.download(id, &copy).await.unwrap();
@@ -1111,6 +1119,7 @@ async fn photos_that_are_turned_and_cropped() {
     let crop = Crop { x: 0., y: 0.5, width: 1., height: 0.5 };
     let edited = emil.edit_photo(id, &Edit { turns: 0, tilt: 0., crop }).await.unwrap();
     assert_eq!((edited.width, edited.height), (Some(900), Some(600)));
+    assert!(edited_at(id).await.unwrap() > first);
     assert_eq!(emil.details(id).await.unwrap().tags[0].tag.face, None);
     // A copy can go back as well.
     let to = Destination { space: Space::Private, parent: None };
@@ -1121,6 +1130,7 @@ async fn photos_that_are_turned_and_cropped() {
         let details = emil.details(id).await.unwrap();
         assert!(details.edited.is_none() && details.parts.is_empty());
     }
+    assert_eq!(edited_at(id).await, None);
     let nonsense = Edit { turns: 9, ..Edit::default() };
     assert!(emil.edit_photo(id, &nonsense).await.is_err());
 }

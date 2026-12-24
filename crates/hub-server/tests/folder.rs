@@ -650,6 +650,8 @@ public static class Explorer {
 async fn photos_are_seen_without_fetching_them() {
     use std::{io::Cursor, os::windows::fs::MetadataExt, path::Path, process::Command};
 
+    use hub_client::protocol::Edit;
+
     const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
     let is_here =
         |path: &Path| std::fs::metadata(path).is_ok_and(|it| it.file_attributes() & RECALL_ON_DATA_ACCESS == 0);
@@ -699,13 +701,21 @@ async fn photos_are_seen_without_fetching_them() {
     assert!(picture(&trip.join("list.txt"), 96).starts_with("none"));
     assert!(!is_here(&trip.join("list.txt")), "Windows fetched all of it to show it");
 
-    // Another one that did not get to the hub yet, because nobody told the folder about it.
-    let mut turned = Cursor::new(Vec::new());
-    image::RgbImage::from_fn(1200, 800, |x, _| if x < 600 { blue } else { red })
-        .write_to(&mut turned, image::ImageFormat::Jpeg)
+    // Somebody turns it in the app. Windows remembers the old picture for the date that the file had.
+    emil.edit_photo(id, &Edit { turns: 2, ..Edit::default() }).await.unwrap();
+    let begin = Instant::now();
+    while picture(&beach, 96) != "96x64 blue red" {
+        assert!(begin.elapsed() < SOON, "Windows shows the old picture");
+    }
+    assert!(!is_here(&beach));
+
+    // Another one that is not on the hub yet.
+    let mut other = Cursor::new(Vec::new());
+    image::RgbImage::from_fn(1200, 600, |x, _| if x < 600 { red } else { blue })
+        .write_to(&mut other, image::ImageFormat::Jpeg)
         .unwrap();
-    std::fs::write(&beach, turned.get_ref()).unwrap();
-    assert_eq!(picture(&beach, 96), "96x64 blue red");
+    std::fs::write(&beach, other.get_ref()).unwrap();
+    assert_eq!(picture(&beach, 96), "96x48 red blue");
 
     let (left, files) = one.leave().await;
     assert_eq!(left, Left::Nothing, "{files:?}");

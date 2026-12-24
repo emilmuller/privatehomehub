@@ -47,6 +47,10 @@ pub trait Disk: Send + Sync + 'static {
 
     fn list(&self, folder: &Rel) -> io::Result<Vec<Entry>>;
 
+    /// Where something with this key is by now. `None` if it is not in the folder any more. Folders are read one after
+    /// the other, so what somebody moves meanwhile can be missing in all of them, and is still there.
+    fn find(&self, key: u64) -> io::Result<Option<String>>;
+
     fn make_folder(&self, at: &Rel, tag: &Tag) -> io::Result<()>;
 
     /// Shows files that come from the hub when somebody opens them.

@@ -70,6 +70,41 @@ impl Computer {
     }
 }
 
+/// Folders are read one after the other. What moves from one that was not read yet to one that was is in neither.
+#[tokio::test(start_paused = true)]
+async fn moving_something_while_somebody_looks_does_not_delete_it() {
+    for folders in 0..12 {
+        for (from, to) in [("A", "B"), ("B", "A")] {
+            let mut computer = Computer::new();
+            computer.sync().await;
+            for folder in ["A", "B"] {
+                computer.disk.make_dir(&format!("Only me/{folder}")).unwrap();
+                computer.disk.make_dir(&format!("Only me/{folder}/{folder}")).unwrap();
+                computer.disk.write(&format!("Only me/{folder}/{folder}/{folder}.txt"), folder.as_bytes()).unwrap();
+            }
+            computer.sync().await;
+            let before: Vec<_> = computer.hub.shelves().items.keys().copied().collect();
+
+            // First a folder with something in it, and then a file.
+            let moves = [
+                (format!("{from}/{from}"), format!("{to}/new")),
+                (format!("{to}/new/{from}.txt"), format!("{from}/new.txt")),
+            ];
+            for (from, to) in moves {
+                let to = format!("Only me/{to}");
+                *computer.disk.meanwhile.lock().unwrap() = Some((folders, format!("Only me/{from}"), to.clone()));
+                computer.sync().await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                computer.sync().await;
+                assert!(computer.disk.everything().iter().any(|(path, ..)| *path == to), "{folders}: {to} is gone");
+            }
+            let shelves = computer.hub.shelves();
+            assert!(shelves.items.values().all(|kept| !kept.trashed), "{folders}: something was deleted");
+            assert_eq!(shelves.items.len(), before.len(), "{folders}: something is taken for something new");
+        }
+    }
+}
+
 #[tokio::test]
 async fn deleting_a_lot_waits_for_a_word() {
     let mut computer = Computer::new();
