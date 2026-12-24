@@ -48,6 +48,8 @@ pub struct Section {
     pub open: Open,
     pub owner_only: bool,
     pub setting: bool,
+    /// Something on Home leads there already, so it is not listed there.
+    pub unlisted: bool,
     /// Whether this system can do it.
     pub possible: bool,
     pub glance: Option<Open>,
@@ -78,6 +80,7 @@ impl Section {
             open,
             owner_only: false,
             setting: false,
+            unlisted: false,
             possible: true,
             glance: None,
             start: None,
@@ -99,6 +102,12 @@ impl Section {
     /// Something to set up once and then forget about. It is listed under Settings.
     pub const fn setting(mut self) -> Self {
         self.setting = true;
+        self
+    }
+
+    /// For what something on Home leads to anyway.
+    pub const fn unlisted(mut self) -> Self {
+        self.unlisted = true;
         self
     }
 
@@ -200,6 +209,22 @@ impl Badges {
     pub fn of(section: &'static str, cx: &App) -> usize {
         cx.try_global::<Self>().and_then(|badges| badges.0.get(section).copied()).unwrap_or(0)
     }
+
+    /// Every section that has some.
+    pub fn all(&self) -> impl Iterator<Item = (&'static str, usize)> {
+        self.0.iter().map(|(section, count)| (*section, *count))
+    }
+}
+
+impl<const N: usize> From<[(&'static str, usize); N]> for Badges {
+    fn from(badges: [(&'static str, usize); N]) -> Self {
+        Self(badges.into())
+    }
+}
+
+/// Calls `then` when more or less is new somewhere.
+pub fn when_badges(then: fn(&mut App), cx: &mut App) {
+    cx.observe_global::<Badges>(then).detach();
 }
 
 /// Says how many things in a section somebody has not seen yet.

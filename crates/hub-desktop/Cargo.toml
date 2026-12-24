@@ -23,6 +23,7 @@ hub-client.workspace = true
 hub-elements-ui.workspace = true
 hub-files-ui.workspace = true
 hub-homes-ui.workspace = true
+hub-house-ui.workspace = true
 hub-import-ui.workspace = true
 hub-mail-ui.workspace = true
 hub-messages-ui.workspace = true

@@ -13,13 +13,17 @@ use hub_backup::Backups;
 use hub_calendar::Calendars;
 use hub_chat_ai::ChatAi;
 use hub_crypto::password::PasswordServer;
+use hub_day::Days;
 use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
+use hub_index::Index;
 use hub_live::Live;
 use hub_mail::Mail;
 use hub_messages::Messages;
+use hub_notice::Notices;
 use hub_papers::Papers;
+use hub_plugins::Plugins;
 use hub_protocol::{HubInfo, HubKey, HubLink, Me};
 use hub_screens::Screens;
 use hub_sources::Sources;
@@ -52,13 +56,17 @@ pub struct App {
     pub chat_ai: ChatAi,
     pub papers: Papers,
     pub mail: Mail,
+    pub notices: Notices,
+    pub days: Days,
     pub sources: Sources,
+    pub plugins: Plugins,
     pub homes: Homes,
     pub away: Away,
     pub apps: Apps,
     pub live: Live,
     pub map: place::Map,
     pub atlas: Atlas,
+    pub index: Index,
     pub weather: WeatherService,
     /// Only for a hub that can.
     pub start_by_itself: Option<Arc<StartByItself>>,
@@ -125,10 +133,13 @@ pub fn router(app: App) -> Router {
         .merge(away::router())
         .merge(live::router())
         .merge(hub_papers::router())
+        .merge(hub_notice::router())
+        .merge(hub_day::router())
         .merge(hub_sources::router())
         .merge(hub_homes::router())
         .merge(hub_backup::router())
         .merge(hub_apps::router())
+        .merge(hub_index::router())
         .layer(DefaultBodyLimit::max(64 * 1024));
     Router::new()
         .nest(
@@ -138,6 +149,7 @@ pub fn router(app: App) -> Router {
                 .merge(hub_calendar::router())
                 .merge(hub_agent::router())
                 .merge(hub_screens::router())
+                .merge(hub_plugins::router())
                 .merge(hub_messages::router())
                 .merge(hub_chat_ai::router())
                 .merge(hub_mail::router()),

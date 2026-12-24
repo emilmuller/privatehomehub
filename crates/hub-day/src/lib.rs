@@ -1,0 +1,413 @@
+//! One person's day at a glance: what is on, in one or two sentences, and what does not fit together.
+//!
+//! Everything is worked out when somebody looks, from what they can see themselves: the calendars of the family and
+//! their own private ones. So nothing in here can tell anybody about somebody else's private plans. It works without an
+//! AI. With one, a small model reads once what a new plan is like, and finds better words for the day. Both happen in the
+//! background, so nobody ever waits for a model.
+
+mod brief;
+mod known;
+mod nature;
+mod noticing;
+mod routes;
+mod store;
+
+#[cfg(test)]
+mod tests;
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+use futures::future::BoxFuture;
+use hub_calendar::{Calendars, Viewer};
+use hub_home::{Home, PrivateHomes};
+use hub_notice::{Answer, Asked, Lookout, NoticeError, Notices};
+use hub_protocol::{
+    calendar::{AgendaRequest, Audience, Calendar, CalendarContent, EditEvent, Look, Participant, Reply, Scope},
+    day::Day,
+    notices::{Notice, Pressed},
+};
+use hub_vault::Vault;
+use hub_weather::WeatherService;
+use jiff::{Timestamp, ToSpan, civil::Date};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+pub use routes::router;
+
+use brief::Facts;
+use known::{Known, Mark, Plan, Somebody};
+use nature::Nature;
+use noticing::Deed;
+use store::{LastLook, Store};
+
+/// Better words are made again when plans change, but not more often than this for one day.
+const MOST_WORDS: i64 = 8;
+/// Somebody who changes one thing often changes another.
+const SETTLED: Duration = Duration::from_secs(20);
+/// So long the hub leaves a question alone that a model did not answer.
+const TRY_AGAIN: Duration = Duration::from_secs(60 * 60);
+/// How often the hub looks whether there is a new day to find words for.
+const ROUND: Duration = Duration::from_secs(10 * 60);
+/// So many plans at once are put to the small model.
+const MOST_PLANS: usize = 40;
+
+type Result<T> = anyhow::Result<T>;
+
+/// Asks a small model for somebody: what it is told, and the facts. None without an AI, or when it has no answer.
+pub type Ask = dyn Fn(Viewer, &'static str, String) -> BoxFuture<'static, Option<String>> + Send + Sync;
+
+/// What this needs from the hub.
+pub struct Setup {
+    pub home: Home,
+    pub private_homes: PrivateHomes,
+    pub vault: Vault,
+    pub calendars: Calendars,
+    pub weather: WeatherService,
+    pub notices: Notices,
+    pub has_ai: Box<dyn Fn() -> bool + Send + Sync>,
+    pub ask: Box<Ask>,
+}
+
+/// Cheap to clone.
+#[derive(Clone)]
+pub struct Days(Arc<Inner>);
+
+struct Inner {
+    setup: Setup,
+    /// Questions that a model has now, or could not answer a while ago.
+    asked: Mutex<HashMap<(Uuid, String), Instant>>,
+}
+
+/// Puts the tables of this feature into a database. Whoever opens one does this before the AI can use it.
+pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
+    Store::open(home, audience).await.map(drop)
+}
+
+impl Days {
+    pub fn new(setup: Setup) -> Self {
+        Self(Arc::new(Inner { setup, asked: Mutex::default() }))
+    }
+
+    /// The day of somebody, from what they can see.
+    pub async fn day(&self, asked: &Asked) -> Result<Day> {
+        let notices = async { Ok(self.0.setup.notices.of(asked).await?) };
+        let (known, notices) = futures::try_join!(self.known(asked), notices)?;
+        let date = brief::day_to_show(&known);
+        let facts = Facts::new(&known, date);
+        let words = self.private(asked.user).await?.words(date, &facts.name()).await?;
+        let brief = match words {
+            Some(pieces) => hub_protocol::day::Brief { facts: facts.name(), pieces },
+            None => {
+                self.find_words(asked, date, &facts);
+                facts.brief()
+            }
+        };
+        Ok(Day { date, brief, notices })
+    }
+
+    async fn private(&self, user: Uuid) -> Result<Store> {
+        Store::open(self.0.setup.private_homes.open(user).await?.home, Audience::OnlyMe).await
+    }
+
+    async fn family(&self) -> Result<Store> {
+        Store::open(self.0.setup.home.clone(), Audience::Family).await
+    }
+
+    /// Collects everything about the days ahead that somebody can see.
+    async fn known(&self, asked: &Asked) -> Result<Known> {
+        let setup = &self.0.setup;
+        let viewer = Viewer { user: asked.user, person: asked.person };
+        let (calendars, people, carers, accounts, location) = futures::join!(
+            setup.calendars.calendars(viewer),
+            setup.calendars.people(viewer),
+            setup.vault.carers(),
+            setup.vault.accounts(),
+            setup.home.location(),
+        );
+        let (calendars, mut carers, accounts, location) = (calendars?, carers?, accounts?, location?);
+        let people = people?.into_iter().map(|person| Somebody {
+            has_account: accounts.iter().any(|(owner, _)| *owner == person.id),
+            carers: carers.remove(&person.id).unwrap_or_default(),
+            id: person.id,
+            name: person.name,
+            birthday: person.birthday,
+        });
+        let people = people.collect();
+
+        let country = location.as_ref().and_then(|location| location.country.clone());
+        let wanted: HashMap<Uuid, Calendar> = calendars
+            .into_iter()
+            .filter(|calendar| calendar.details.content.has_events() || is_special(calendar, country.as_deref()))
+            .map(|calendar| (calendar.id, calendar))
+            .collect();
+        let today = asked.today();
+        let request = AgendaRequest {
+            // Something that began yesterday can still be on.
+            from: today,
+            to: today.saturating_add(noticing::AHEAD.days()),
+            time_zone: asked.zone.iana_name().unwrap_or("UTC").into(),
+            calendars: wanted.keys().copied().collect(),
+        };
+        let weather = async {
+            let location = location.as_ref()?;
+            setup.weather.at(location.latitude, location.longitude).await
+        };
+        let agenda = async {
+            // Without any, it would mean all of them.
+            if wanted.is_empty() { Ok(vec![]) } else { Ok(setup.calendars.agenda(viewer, &request).await?.occurrences) }
+        };
+        let (agenda, weather): (Result<Vec<_>>, _) = futures::join!(agenda, weather);
+
+        let (mut plans, mut marks) = (vec![], vec![]);
+        for it in agenda? {
+            let calendar = wanted.get(&it.calendar);
+            if it.look != Look::Event {
+                continue;
+            }
+            if calendar.is_some_and(|calendar| calendar.details.content.has_events()) {
+                plans.push(Plan::new(it, calendar, asked.person, Nature::default()));
+            } else {
+                let is_birthday = calendar.is_some_and(is_birthdays);
+                marks.push(Mark {
+                    day: it.when.start().date(),
+                    person: it.event.filter(|_| is_birthday),
+                    title: it.title,
+                });
+            }
+        }
+        self.read_natures(viewer, &mut plans).await?;
+
+        let me = asked.person;
+        let mut invited_by = HashMap::new();
+        for plan in &plans {
+            let is_open = plan.it.people.iter().any(|who| who.person == me && who.reply == Reply::Waiting);
+            let Some(event) = plan.it.event.filter(|event| is_open && !invited_by.contains_key(event)) else {
+                continue;
+            };
+            if let Some(by) = setup.calendars.event(viewer, event).await.ok().and_then(|event| event.created_by) {
+                invited_by.insert(event, by);
+            }
+        }
+        let has_ai = (setup.has_ai)();
+        Ok(Known { asked: asked.clone(), people, plans, marks, weather, invited_by, has_ai })
+    }
+
+    /// Says what each plan is like. What nobody has read yet is guessed, and read in the background.
+    async fn read_natures(&self, viewer: Viewer, plans: &mut [Plan]) -> Result<()> {
+        for private in [false, true] {
+            let mine = || plans.iter().filter(|plan| plan.private == private).map(|plan| nature::words_of(&plan.it));
+            let mut words: Vec<String> = mine().collect();
+            words.sort_unstable();
+            words.dedup();
+            if words.is_empty() {
+                continue;
+            }
+            let store = if private { self.private(viewer.user).await? } else { self.family().await? };
+            let known = store.natures(&words).await?;
+            for plan in plans.iter_mut().filter(|plan| plan.private == private) {
+                let words = nature::words_of(&plan.it);
+                plan.nature = known.get(&words).copied().unwrap_or_else(|| Nature::guess(&words));
+            }
+            words.retain(|words| !known.contains_key(words));
+            words.truncate(MOST_PLANS);
+            if !words.is_empty() && (self.0.setup.has_ai)() {
+                self.learn_natures(viewer, store, words);
+            }
+        }
+        Ok(())
+    }
+
+    /// Has the small model read what new plans are like. The table tells the apps when that is done.
+    fn learn_natures(&self, viewer: Viewer, store: Store, words: Vec<String>) {
+        let question = nature::ask(&words);
+        let Some(turn) = self.turn(viewer.user, &question) else { return };
+        let this = self.clone();
+        tokio::spawn(async move {
+            let Some(answer) = (this.0.setup.ask)(viewer, nature::QUESTION, question).await else { return };
+            let mut read = nature::answers(&words, &answer);
+            // Whatever it left out is not asked for again and again.
+            for words in words {
+                read.entry(words).or_insert_with_key(|words| Nature::guess(words));
+            }
+            match store.learn(&read).await {
+                Ok(()) => this.done(turn),
+                Err(error) => tracing::warn!("What plans are like could not be kept: {error:#}"),
+            }
+        });
+    }
+
+    /// Finds better words for a day in the background. They are there the next time somebody looks.
+    fn find_words(&self, asked: &Asked, date: Date, facts: &Facts) {
+        if !(self.0.setup.has_ai)() {
+            return;
+        }
+        let Some(turn) = self.turn(asked.user, &facts.name()) else { return };
+        let (this, asked, name) = (self.clone(), asked.clone(), facts.name());
+        tokio::spawn(async move {
+            match this.better_words(&asked, date, &name).await {
+                Ok(true) => this.done(turn),
+                Ok(false) => {}
+                Err(error) => tracing::warn!("There are no better words for a day: {error:#}"),
+            }
+        });
+    }
+
+    /// Whether there are some now, or none are needed any more.
+    async fn better_words(&self, asked: &Asked, date: Date, name: &str) -> Result<bool> {
+        let store = self.private(asked.user).await?;
+        match store.times(date).await? {
+            0 => {}
+            MOST_WORDS.. => return Ok(false),
+            _ => tokio::time::sleep(SETTLED).await,
+        }
+        let asked = Asked { now: Timestamp::now(), ..asked.clone() };
+        let known = self.known(&asked).await?;
+        let facts = Facts::new(&known, date);
+        if facts.name() != name {
+            return Ok(true);
+        }
+        let viewer = Viewer { user: asked.user, person: asked.person };
+        let Some(answer) = (self.0.setup.ask)(viewer, brief::QUESTION, facts.text()).await else { return Ok(false) };
+        let Some(brief) = facts.read(&answer) else {
+            tracing::info!("The words for a day said something that is not in the facts, so they are not used");
+            return Ok(false);
+        };
+        let look = LastLook { time_zone: asked.zone.iana_name().unwrap_or("UTC").into(), clock_24: asked.clock_24 };
+        store.keep_words(date, name, &brief.pieces, &look).await?;
+        Ok(true)
+    }
+
+    /// Takes a question to a model, unless it has it already or had no answer a while ago.
+    fn turn(&self, user: Uuid, question: &str) -> Option<(Uuid, String)> {
+        let mut asked = self.0.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        asked.retain(|_, at| at.elapsed() < TRY_AGAIN);
+        let turn = (user, question.to_owned());
+        if asked.contains_key(&turn) {
+            return None;
+        }
+        asked.insert(turn.clone(), Instant::now());
+        Some(turn)
+    }
+
+    fn done(&self, turn: (Uuid, String)) {
+        self.0.asked.lock().unwrap_or_else(PoisonError::into_inner).remove(&turn);
+    }
+
+    /// Finds the words for the next day before somebody gets up, for everybody who has looked at theirs lately. Never
+    /// ends. Takes the account and the person of everybody with a private database.
+    pub async fn work(self, everybody: Vec<(Uuid, Uuid)>) {
+        let mut rounds = tokio::time::interval(ROUND);
+        loop {
+            rounds.tick().await;
+            for (user, person) in &everybody {
+                if let Err(error) = self.prepare(*user, *person).await {
+                    tracing::warn!("A day could not be prepared: {error:#}");
+                }
+            }
+        }
+    }
+
+    async fn prepare(&self, user: Uuid, person: Uuid) -> Result<()> {
+        if !(self.0.setup.has_ai)() {
+            return Ok(());
+        }
+        let Some(look) = self.private(user).await?.last_look().await? else { return Ok(()) };
+        let zone = hub_dates::time_zone(&look.time_zone)?;
+        let asked = Asked { user, person, now: Timestamp::now(), zone, clock_24: look.clock_24 };
+        // The day before is over by then, and the forecast for the morning is good enough.
+        if asked.zone.to_datetime(asked.now).hour() < 4 {
+            return Ok(());
+        }
+        self.day(&asked).await.map(drop)
+    }
+
+    async fn press(&self, asked: &Asked, with: &Value) -> Result<Pressed> {
+        let calendars = &self.0.setup.calendars;
+        let viewer = Viewer { user: asked.user, person: asked.person };
+        let (event, original, when, reply) = match serde_json::from_value(with.clone())? {
+            Deed::Join { event, original, when } => (event, original, when, None),
+            Deed::Answer { event, original, when, reply } => (event, original, when, Some(reply)),
+        };
+        let known = calendars.event(viewer, event).await?;
+        let mut details = known.details;
+        details.when = when;
+        let mine = details.people.iter_mut().find(|who| who.person == asked.person);
+        match (mine, reply.unwrap_or(Reply::Yes)) {
+            (Some(mine), reply) => mine.reply = reply,
+            (None, reply) => details.people.push(Participant { person: asked.person, reply }),
+        }
+        let title = details.title.clone();
+        let undo = Uuid::now_v7();
+        // An invitation is for all of them, but somebody who takes a child only does so this time.
+        let scope = if reply.is_none() { Scope::This } else { Scope::All };
+        let edit = EditEvent { version: known.version, scope, original, undo: Some(undo), details };
+        calendars.change_event(viewer, event, edit, &asked.zone).await?;
+        let said = match reply {
+            None => format!("You go along to {title}"),
+            Some(Reply::No) => format!("You are not coming to {title}"),
+            Some(_) => format!("You are coming to {title}"),
+        };
+        Ok(Pressed { said: Some(said), back: Some(json!(undo)) })
+    }
+}
+
+/// Feasts at home and birthdays.
+fn is_special(calendar: &Calendar, home: Option<&str>) -> bool {
+    match &calendar.details.content {
+        CalendarContent::Holidays { country, kind: None, .. } => {
+            country.as_deref().is_none_or(|country| home.is_none_or(|home| home == country))
+        }
+        _ => is_birthdays(calendar),
+    }
+}
+
+fn is_birthdays(calendar: &Calendar) -> bool {
+    matches!(&calendar.details.content, CalendarContent::Live { view } if view == "calendar_birthdays")
+}
+
+impl Lookout for Days {
+    fn id(&self) -> &'static str {
+        "day"
+    }
+
+    fn look<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Notice>> {
+        Box::pin(async {
+            let known = self.known(asked).await.map_err(|error| format!("{error:#}"))?;
+            Ok(noticing::all(&known))
+        })
+    }
+
+    fn press<'a>(&'a self, asked: &'a Asked, _: &'a Notice, with: &'a Value) -> Answer<'a, Pressed> {
+        Box::pin(async { self.press(asked, with).await.map_err(|error| error.to_string()) })
+    }
+
+    fn take_back<'a>(&'a self, asked: &'a Asked, with: &'a Value) -> Answer<'a, ()> {
+        Box::pin(async {
+            let undo = serde_json::from_value(with.clone()).map_err(|_| "This cannot be taken back".to_owned())?;
+            let viewer = Viewer { user: asked.user, person: asked.person };
+            self.0.setup.calendars.undo(viewer, undo).await.map_err(|error| error.to_string())
+        })
+    }
+}
+
+impl From<DayError> for hub_web::ApiError {
+    fn from(DayError(error): DayError) -> Self {
+        match error.downcast::<NoticeError>() {
+            Ok(error) => error.into(),
+            Err(error) => error.into(),
+        }
+    }
+}
+
+/// Anything that went wrong while looking at a day.
+struct DayError(anyhow::Error);
+
+impl From<anyhow::Error> for DayError {
+    fn from(error: anyhow::Error) -> Self {
+        Self(error)
+    }
+}

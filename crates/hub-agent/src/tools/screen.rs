@@ -14,9 +14,10 @@ use crate::{
 };
 
 pub fn reach(account: &Account, place: Place) -> Reach<'_> {
+    let house = account.chat().is_none_or(|chat| !chat.has_guests()).then_some(&account.hub.plugins);
     match place {
-        Place::Home => Reach { own: &account.home.home, family: None },
-        Place::Private => Reach { own: &account.private.home, family: Some(&account.home.home) },
+        Place::Home => Reach { own: &account.home.home, family: None, house },
+        Place::Private => Reach { own: &account.private.home, family: Some(&account.home.home), house },
     }
 }
 
@@ -94,7 +95,7 @@ impl Job for OpenScreen {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SaveInput {
-    /// What people see in the list of the app: one or two words, such as "Packing". A screen with this name is
+    /// What people see in the list of the app: one or two words, such as "Shopping". A screen with this name is
     /// changed.
     name: String,
     /// home if the whole household should have it, private if only the person should.

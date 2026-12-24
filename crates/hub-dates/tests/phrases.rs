@@ -57,6 +57,9 @@ fn score(name: &str, phrases: &str) -> f64 {
 fn typed_events_are_understood() {
     let practice = score("practice", include_str!("phrases/practice.txt"));
     let held_back = score("held back", include_str!("phrases/held_back.txt"));
+    let norwegian = score("Norwegian", include_str!("phrases/norwegian.txt"));
+    let norwegian_held_back = score("Norwegian, held back", include_str!("phrases/held_back_norwegian.txt"));
     // Raise these when the score goes up, so that it never goes down again.
     assert!(practice >= 99.0 && held_back >= 98.0);
+    assert!(norwegian >= 99.0 && norwegian_held_back >= 95.0);
 }

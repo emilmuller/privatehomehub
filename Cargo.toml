@@ -21,6 +21,7 @@ hub-line = { path = "crates/hub-line" }
 hub-call = { path = "crates/hub-call" }
 hub-calendar = { path = "crates/hub-calendar" }
 hub-calendar-ui = { path = "crates/hub-calendar-ui" }
+hub-day = { path = "crates/hub-day" }
 hub-dates = { path = "crates/hub-dates" }
 hub-dav = { path = "crates/hub-dav" }
 hub-earth = { path = "crates/hub-earth" }
@@ -42,6 +43,7 @@ hub-bridge = { path = "crates/hub-bridge" }
 hub-reach = { path = "crates/hub-reach" }
 hub-homes = { path = "crates/hub-homes" }
 hub-homes-ui = { path = "crates/hub-homes-ui" }
+hub-house-ui = { path = "crates/hub-house-ui" }
 hub-blobs = { path = "crates/hub-blobs" }
 hub-map = { path = "crates/hub-map" }
 hub-map-ui = { path = "crates/hub-map-ui" }
@@ -64,11 +66,13 @@ hub-agent = { path = "crates/hub-agent" }
 hub-apps-ui = { path = "crates/hub-apps-ui" }
 hub-apps = { path = "crates/hub-apps" }
 hub-chat-ai = { path = "crates/hub-chat-ai" }
+hub-notice = { path = "crates/hub-notice" }
 hub-messenger = { path = "crates/hub-messenger" }
 hub-messages-ui = { path = "crates/hub-messages-ui" }
 hub-messages = { path = "crates/hub-messages" }
 hub-import = { path = "crates/hub-import" }
 hub-import-ui = { path = "crates/hub-import-ui" }
+hub-index = { path = "crates/hub-index" }
 hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
@@ -85,6 +89,7 @@ hub-ui = { path = "crates/hub-ui" }
 hub-papers-ui = { path = "crates/hub-papers-ui" }
 hub-papers = { path = "crates/hub-papers" }
 hub-reader = { path = "crates/hub-reader" }
+hub-plugins = { path = "crates/hub-plugins" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
 hub-files-ui = { path = "crates/hub-files-ui" }

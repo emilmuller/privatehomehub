@@ -270,6 +270,7 @@ fn known() -> Known {
             description: description.into(),
             color: "#4070c0".into(),
             icon: None,
+            people: vec![],
             content: CalendarContent::Events,
         },
     };

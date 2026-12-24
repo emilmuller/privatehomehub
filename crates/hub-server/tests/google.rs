@@ -134,6 +134,7 @@ async fn google() -> (Google, String, TestHub, Session, uuid::Uuid) {
         description: String::new(),
         color: "#2F9E8F".into(),
         icon: None,
+        people: vec![],
         content: CalendarContent::Events,
     };
     let work = there.add_calendar(&NewCalendar { audience: Audience::OnlyMe, details }).await.unwrap().id;

@@ -38,9 +38,18 @@ pub fn open_event_from_afar(occurrence: Occurrence, cx: &mut App) {
 
 /// The next one of an event, or else the one on the day it is about.
 pub fn open_event_on(event: Uuid, day: Date, window: &mut Window, cx: &mut App) {
+    open_first(event, [(ZonedDateTime::now().date(), SOON), (day, 1)], window, cx);
+}
+
+/// The one on this day, or else the next one, for somebody who was told of it but took a while.
+pub fn open_event_of(event: Uuid, day: Date, window: &mut Window, cx: &mut App) {
+    open_first(event, [(day, 1), (ZonedDateTime::now().date(), SOON)], window, cx);
+}
+
+/// Looks in these days, from the first one and so many on.
+fn open_first(event: Uuid, places: [(Date, i32); 2], window: &mut Window, cx: &mut App) {
     let find = move |session: Session| async move {
-        let today = ZonedDateTime::now().date();
-        for (from, days) in [(today, SOON), (day, 1)] {
+        for (from, days) in places {
             let to = words::days_after(from, days);
             let request = AgendaRequest { from, to, time_zone: hub_client::time_zone(), calendars: vec![] };
             let mut found = session.agenda(&request).await?.occurrences.into_iter();

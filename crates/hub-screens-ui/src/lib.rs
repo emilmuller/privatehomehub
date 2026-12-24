@@ -46,7 +46,7 @@ impl Screens {
     }
 
     pub fn get(&self, id: Uuid) -> Option<&Screen> {
-        self.list().iter().find(|screen| screen.id == id)
+        self.list().iter().find(|screen| screen.id == id || screen.mine == Some(id))
     }
 
     /// The one that people know by this name.

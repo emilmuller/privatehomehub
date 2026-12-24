@@ -959,10 +959,10 @@ fn titles(look: &Look) -> Vec<(String, Option<bool>)> {
 async fn it_builds_a_screen_that_everybody_has_at_once() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    let made = "create table packing (id uuid primary key default uuidv7(), name text not null, who uuid,
-        packed boolean not null default false, packed_at timestamptz, created_at timestamptz not null default now())";
+    let made = "create table shopping (id uuid primary key default uuidv7(), name text not null, who uuid,
+        bought boolean not null default false, bought_at timestamptz, created_at timestamptz not null default now())";
     let save = |code: String, trials: Value| {
-        json!({ "name": "Packing", "place": "home", "icon": "backpack", "about": "What to take along", "code": code,
+        json!({ "name": "Shopping", "place": "home", "icon": "basket", "about": "What to buy", "code": code,
             "trials": trials, "why": "New" })
     };
     model(&emil, 100_000, move |seen| {
@@ -971,13 +971,13 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
             (true, 0) => call(
                 "save_screen",
                 json!({ "name": "Diary", "place": "private", "icon": "book", "about": "Mine", "why": "New",
-                    "code": "const view = () => [`${family_sql`select count(*)::int as n from packing where not packed`[0].n} to pack`]" }),
+                    "code": "const view = () => [`${family_sql`select count(*)::int as n from shopping where not bought`[0].n} to buy`]" }),
             ),
             (true, _) => say("Made it for you"),
             (_, 0) => call(
                 "change_data",
-                json!({ "database": "home", "summary": "A packing list",
-                    "statements": [made, "comment on table packing is 'What to take along'"] }),
+                json!({ "database": "home", "summary": "A shopping list",
+                    "statements": [made, "comment on table shopping is 'What to buy'"] }),
             ),
             (_, 1) => call("save_screen", save("const view = () => [list([{ titel: 'x' }]), nope()]".into(), json!([]))),
             (_, 2) => call("save_screen", save(example(), json!([{ "action": "add", "input": { "name": "It's milk" } }]))),
@@ -988,11 +988,11 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
     let mut changes = std::pin::pin!(anna.changes());
 
     let chat = new_chat(&emil.ai()).await;
-    emil.ai().say(chat, "Make a packing list").await.unwrap();
+    emil.ai().say(chat, "Make a shopping list").await.unwrap();
     let results = results(&until_idle(&emil.ai(), chat).await);
     assert!(results[1].1 && results[1].0.contains("nope"), "{results:?}");
     let (seen, failed) = &results[2];
-    assert!(!failed && seen.contains("nothing here: Nothing to pack") && seen.contains("[ ] It's milk"), "{seen}");
+    assert!(!failed && seen.contains("nothing here: Nothing to buy") && seen.contains("[ ] It's milk"), "{seen}");
     assert!(!seen.contains("Please correct"), "{seen}");
 
     // Anna's app hears of it, and what one of them does the other sees.
@@ -1004,10 +1004,11 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
         }
     };
     tokio::time::timeout(Duration::from_secs(5), heard).await.unwrap();
-    // The first one is there from the beginning.
+    // The first ones are there from the beginning.
     let mut screens = anna.screens().await.unwrap();
     let chores = screens.remove(0);
-    assert_eq!((screens.len(), screens[0].name.as_str(), screens[0].private), (1, "Packing", false));
+    assert_eq!(screens.remove(0).name, "Packing");
+    assert_eq!((screens.len(), screens[0].name.as_str(), screens[0].private), (1, "Shopping", false));
     assert_eq!(chores.name, "Chores");
     let look = anna.screen(chores.id, &doing("add", json!({ "name": "Take out the bins" }))).await.unwrap();
     assert_eq!(titles(&look), [("Take out the bins".to_owned(), Some(false))]);
@@ -1017,15 +1018,15 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
     let look = anna.screen(chores.id, &doing("tick", with.clone().into())).await.unwrap();
     assert_eq!(titles(&look), [("Take out the bins".to_owned(), Some(true))]);
     let id = screens[0].id;
-    let look = anna.screen(id, &doing("add", json!({ "name": "'); drop table packing; --" }))).await.unwrap();
-    assert_eq!(titles(&look), [("'); drop table packing; --".to_owned(), Some(false))]);
+    let look = anna.screen(id, &doing("add", json!({ "name": "'); drop table shopping; --" }))).await.unwrap();
+    assert_eq!(titles(&look), [("'); drop table shopping; --".to_owned(), Some(false))]);
     let Part::List { items, .. } = &look.parts[1] else { panic!("{look:?}") };
     let Some(Act::Run { with, .. }) = &items[0].check else { panic!("{look:?}") };
     let look = emil.screen(id, &doing("tick", with.clone().into())).await.unwrap();
     assert_eq!(titles(&look)[0].1, Some(true));
-    assert!(!emil.glances().await.unwrap().contains_key(&id), "nothing is left to pack");
+    assert!(!emil.glances().await.unwrap().contains_key(&id), "nothing is left to buy");
     emil.screen(id, &doing("add", json!({ "name": "Bread" }))).await.unwrap();
-    assert_eq!(anna.glances().await.unwrap()[&id].big, "1 to pack");
+    assert_eq!(anna.glances().await.unwrap()[&id].big, "1 to buy");
     assert_eq!(refusal(anna.screen(id, &doing("nothing", json!({}))).await.unwrap_err()), ProblemCode::BadRequest);
     let no = anna.screen(id, &doing("add", json!({ "name": "Bread" }))).await.unwrap_err();
     assert!(matches!(&no, Error::Refused(problem) if problem.title == "That is on the list already"), "{no:?}");
@@ -1035,13 +1036,13 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
     emil.ai().say(chat, "One only for me").await.unwrap();
     until_idle(&emil.ai(), chat).await;
     let diary = emil.screens().await.unwrap().pop().unwrap();
-    assert!(diary.private && anna.screens().await.unwrap().len() == 2);
+    assert!(diary.private && anna.screens().await.unwrap().len() == 3);
     let look = emil.screen(diary.id, &Touch::default()).await.unwrap();
-    assert!(matches!(&look.parts[0], Part::Text { text, .. } if text == "1 to pack"), "{look:?}");
+    assert!(matches!(&look.parts[0], Part::Text { text, .. } if text == "1 to buy"), "{look:?}");
     assert_eq!(refusal(anna.screen(diary.id, &Touch::default()).await.unwrap_err()), ProblemCode::NotFound);
 
     anna.remove_screen(id).await.unwrap();
-    assert_eq!(emil.screens().await.unwrap().len(), 2);
+    assert_eq!(emil.screens().await.unwrap().len(), 3);
 }
 
 #[tokio::test]
@@ -1933,4 +1934,118 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     until_idle(&ai, id).await;
     let seen = model.seen.lock().unwrap().iter().map(Value::to_string).rfind(|seen| seen.contains("This mail has come")).unwrap();
     assert!(seen.contains("Trip on Monday") && !seen.contains("Fishing"), "{seen}");
+}
+
+/// A lamp and a door that are only made up.
+const HOUSE: &str = r#"
+const plugin = {
+    name: 'Pretend', icon: 'plug', about: 'A lamp and a door.', reaches: ['api.example.com'],
+    actions: { count: { about: 'Counts.', input: '{ to: number }' }, burn: { about: 'Burns it.', careful: true } },
+};
+function keep_up() {
+    if (!rows('devices').length) save('devices', [
+        { key: 'lamp', name: 'Lamp', room: 'Kitchen', kind: 'light', state: 'off', is_on: false, can: ['on', 'off'] },
+        { key: 'door', name: 'Door', kind: 'lock', state: 'locked', is_on: false, can: ['lock', 'unlock'],
+          careful: ['unlock'] },
+    ]);
+    return 600;
+}
+function control({ key }, command) {
+    const is_on = ['on', 'unlock'].includes(command);
+    save('devices', { key, is_on, state: key === 'lamp' ? command : `${command}ed` });
+}
+const actions = { count: ({ to }) => Array.from({ length: to }, (_, at) => at + 1), burn: () => 'ashes' };
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_uses_the_house_and_connects_it_with_something_new() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() => say("Done."),
+        last => match last.split_once("DO ").and_then(|(_, rest)| {
+            let mut read = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+            read.next()?.ok()
+        }) {
+            Some(input) => {
+                let known = ["look_at_plugins", "save_plugin", "use_plugin", "use_devices", "save_screen"];
+                let name = known.into_iter().find(|name| input["tool"] == *name).unwrap();
+                call(name, input["input"].clone())
+            }
+            None => say("All right."),
+        },
+    })
+    .await;
+    let start = async |session: &Session, tool: &str, input: Value| {
+        let ai = session.ai();
+        let id = new_chat(&ai).await;
+        ai.say(id, &format!("DO {}", json!({ "tool": tool, "input": input }))).await.unwrap();
+        (ai, id)
+    };
+    let does = async |session: &Session, tool: &str, input: Value| {
+        let (ai, id) = start(session, tool, input).await;
+        results(&until_idle(&ai, id).await).remove(0)
+    };
+    // What somebody is asked, and what comes out once they said yes.
+    let agrees = async |session: &Session, tool: &str, input: Value| {
+        let (ai, id) = start(session, tool, input).await;
+        let is_waiting = |details: &ConversationDetails| details.conversation.state == ConversationState::Waiting;
+        let waits = until(&ai, id, "that it asks", is_waiting).await;
+        let Some(WaitsFor::Approval { question, details, can_always, .. }) = waits.calls[0].waits_for.clone() else {
+            panic!("{waits:?}")
+        };
+        assert!(!can_always);
+        ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
+        (question, details, results(&until_idle(&ai, id).await).remove(0))
+    };
+
+    let (guide, failed) = does(&emil, "look_at_plugins", json!({})).await;
+    assert!(!failed && guide.contains("Home Assistant") && guide.contains("function keep_up"), "{guide}");
+    let (no, failed) = does(&anna, "look_at_plugins", json!({})).await;
+    assert!(failed && no.contains("Only the owner"), "{no}");
+    let (no, failed) = does(&emil, "save_plugin", json!({ "code": "const plugin = {", "why": "New" })).await;
+    assert!(failed && no.contains("plugin:1"), "nobody is asked about something broken: {no}");
+
+    let (question, details, (said, failed)) =
+        agrees(&emil, "save_plugin", json!({ "code": HOUSE, "why": "For the lamp" })).await;
+    assert_eq!(question, "Add the plugin “Pretend” to the hub?");
+    assert!(details.contains("It connects with: api.example.com\nFor the lamp"), "{details}");
+    assert!(!failed && said.contains("State: works") && said.contains("house_devices: 2 rows"), "{said}");
+
+    // Nobody has to agree to a lamp, and somebody always has to agree to a door.
+    let on = json!({ "what": "Turning on the lamp", "orders": [{ "room": "kitchen", "do": "on" }] });
+    assert_eq!(does(&anna, "use_devices", on).await, ("Lamp: on".to_owned(), false));
+    let unlock = json!({ "what": "Unlocking the door", "orders": [{ "devices": ["door"], "do": "unlock" }] });
+    let (question, details, done) = agrees(&anna, "use_devices", unlock).await;
+    assert_eq!((question.as_str(), details.as_str()), ("Unlocking the door?", "Door: unlock"));
+    assert_eq!(done, ("Door: unlocked".to_owned(), false));
+    let all = model.seen.lock().unwrap().iter().map(ToString::to_string).collect::<String>();
+    assert!(all.contains("Kitchen: Lamp (light)") && all.contains("count({ to: number }): Counts."));
+
+    let count = json!({ "what": "Counting", "plugin": "pretend", "action": "count", "input": { "to": 3 } });
+    assert_eq!(does(&anna, "use_plugin", count).await, ("[1,2,3]".to_owned(), false));
+    let burn = json!({ "what": "Burning it", "plugin": "Pretend", "action": "burn" });
+    assert_eq!(agrees(&anna, "use_plugin", burn).await.2, ("\"ashes\"".to_owned(), false));
+
+    // Screens show devices, and use them when somebody presses something.
+    let screen = |command: &str| {
+        let code = format!(
+            "const lamp = () => sql`select id from house_devices where kind = 'light'`[0].id;
+             const door = () => sql`select id from house_devices where kind = 'lock'`[0].id;
+             const view = () => [devices([lamp()]), devices({{ kind: 'lock' }}), button('Go', 'go')];
+             const actions = {{ go() {{ {command}; return 'Good night' }} }};"
+        );
+        json!({ "name": "Night", "place": "home", "icon": "moon", "about": "Good night", "code": code, "why": "New",
+            "trials": [{ "action": "go" }] })
+    };
+    let (no, failed) = does(&emil, "save_screen", screen("use_device(door(), 'unlock')")).await;
+    assert!(failed && no.contains("has to be confirmed"), "{no}");
+    let (said, failed) = does(&emil, "save_screen", screen("use_device(lamp(), 'off')")).await;
+    assert!(!failed && !said.contains("Please correct"), "{said}");
+    let lamp = async || anna.house().await.unwrap().into_iter().find(|device| device.name == "Lamp").unwrap();
+    assert_eq!(lamp().await.is_on, Some(true), "trying it out switches nothing");
+    let night = anna.screens().await.unwrap().into_iter().find(|screen| screen.name == "Night").unwrap();
+    let look = anna.screen(night.id, &doing("go", json!({}))).await.unwrap();
+    assert_eq!(look.say.as_deref(), Some("Good night"));
+    assert_eq!(lamp().await.is_on, Some(false));
 }

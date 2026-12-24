@@ -94,6 +94,7 @@ async fn service() -> (TestHub, Session, Uuid, NewAccount) {
         description: String::new(),
         color: "#2F9E8F".into(),
         icon: None,
+        people: vec![],
         content: CalendarContent::Events,
     };
     let work = there.add_calendar(&NewCalendar { audience: Audience::OnlyMe, details: work }).await.unwrap().id;
@@ -235,6 +236,7 @@ async fn says_how_to_get_in() {
         description: String::new(),
         color: "#2F9E8F".into(),
         icon: None,
+        people: vec![],
         content,
     };
     assert!(emil.add_calendar(&NewCalendar { audience: Audience::Family, details }).await.is_err());

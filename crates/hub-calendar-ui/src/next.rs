@@ -111,8 +111,8 @@ impl Next {
 
 pub(crate) struct Found {
     pub occurrence: Occurrence,
-    color: String,
-    icon: Option<String>,
+    pub color: String,
+    pub icon: Option<String>,
     pub people: Vec<Person>,
 }
 

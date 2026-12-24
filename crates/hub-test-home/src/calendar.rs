@@ -31,6 +31,7 @@ const FAMILY: Plans = &[
     (3, "Book the summer house on Monday"),
     (4, "Winter break in the mountains from Saturday to next Friday"),
     (6, "The Larsens for dinner on Friday 18:30-22:00"),
+    (9, "Lisbon from Thursday to Tuesday"),
 ];
 const KIDS: Plans = &[
     (-20, "Swimming with Emma every Tuesday 17:00-18:00 at Riverside Pool"),
@@ -61,6 +62,14 @@ const BOB_PERSONAL: Plans = &[
 const ALICE_PERSONAL: Plans =
     &[(-20, "Yoga every Wednesday 18:30-19:30"), (0, "Plan Bob's surprise party on Tuesday 20:00-21:00")];
 
+/// What is on in the next days, whatever day of the week it is, and in how many: both parents are busy while Leo has to be
+/// somewhere, which is for the hub to notice.
+const SOON_KIDS: Plans = &[(1, "Judo with Leo today 17:00-18:00 at the Sports Hall")];
+const SOON_WORK: Plans = &[(1, "Call with Boston today 16:30-18:00")];
+const SOON_BOB: Plans = &[(1, "Physio today 16:45-17:45")];
+/// Rose asks Bob, who has not answered yet.
+const ASKED: Plans = &[(2, "Coffee at Rose's place with Bob today 15:00-16:30")];
+
 /// What somebody would choose for events that have one of these in their title.
 const ICONS: &[(&str, &str)] = &[
     ("Pizza", "🍕"),
@@ -68,6 +77,7 @@ const ICONS: &[(&str, &str)] = &[
     ("Dinner", "🍽️"),
     ("Ice skating", "⛸️"),
     ("mountains", "🏔️"),
+    ("Lisbon", "✈️"),
     ("Swimming", "🏊"),
     ("Football", "⚽"),
     ("Piano", "🎹"),
@@ -77,6 +87,8 @@ const ICONS: &[(&str, &str)] = &[
     ("Yoga", "🧘"),
     ("Run", "🏃"),
     ("Guitar", "🎸"),
+    ("Judo", "🥋"),
+    ("Coffee", "☕"),
 ];
 
 pub async fn fill(family: &Family) -> anyhow::Result<()> {
@@ -105,6 +117,11 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     plan(alice, work, WORK).await?;
     plan(bob, named(bob, "Personal").await?, BOB_PERSONAL).await?;
     plan(alice, named(alice, "Personal").await?, ALICE_PERSONAL).await?;
+    let today = ZonedDateTime::now().date();
+    soon(bob, kids, today, SOON_KIDS, Reply::Yes).await?;
+    soon(alice, work, today, SOON_WORK, Reply::Yes).await?;
+    soon(bob, named(bob, "Personal").await?, today, SOON_BOB, Reply::Yes).await?;
+    soon(&family.rose, home, today, ASKED, Reply::Waiting).await?;
     let jaipur = Location {
         address: "Jaipur, Rajasthan, India".into(),
         latitude: 26.9155,
@@ -127,6 +144,7 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
 const CHORES: &[(&str, &str, Option<i32>, bool)] = &[
     ("Sort the recycling", "Emma", Some(-1), true),
     ("Take out the bins", "Leo", Some(0), false),
+    ("Bring back the library books", "Bob", Some(-1), false),
     ("Wrap the presents", "Alice", Some(1), false),
     ("Bake ginger biscuits", "Rose", Some(1), true),
     ("Water the plants", "Emma", Some(3), false),
@@ -197,6 +215,8 @@ async fn add(
         description: String::new(),
         color: color.into(),
         icon: icon.map(Into::into),
+        // The hub finds out from the name.
+        people: vec![],
         content,
     };
     Ok(session.add_calendar(&NewCalendar { audience, details }).await?.id)
@@ -206,32 +226,45 @@ async fn plan(session: &Session, calendar: Uuid, plans: Plans) -> anyhow::Result
     let today = ZonedDateTime::now().date();
     let monday = today - i32::from(today.weekday().to_monday_zero_offset()).days();
     for (week, text) in plans {
-        let draft = read(session, monday + (7 * week).days(), text).await?;
-        let reminders = if matches!(draft.when, When::Times { .. }) { vec![30] } else { vec![] };
-        let people = draft.people.into_iter().map(|person| Participant { person, reply: Reply::Yes }).collect();
-        let icon = ICONS.iter().find(|(word, _)| draft.title.contains(word)).map(|(_, icon)| (*icon).into());
-        let event = EventDetails {
-            calendar,
-            title: draft.title,
-            when: draft.when,
-            repeat: draft.repeat,
-            location: draft.location,
-            notes: String::new(),
-            color: None,
-            icon,
-            busy: true,
-            status: EventStatus::Confirmed,
-            reminders,
-            people,
-            about: vec![],
-        };
-        session.add_event(&event).await?;
+        write_down(session, calendar, monday + (7 * week).days(), text, Reply::Yes).await?;
     }
     Ok(())
 }
 
-async fn read(session: &Session, monday: Date, text: &str) -> anyhow::Result<EventDraft> {
+async fn soon(session: &Session, calendar: Uuid, today: Date, plans: Plans, reply: Reply) -> anyhow::Result<()> {
+    for (days, text) in plans {
+        write_down(session, calendar, today + days.days(), text, reply).await?;
+    }
+    Ok(())
+}
+
+/// `text` is typed on `day`, and whoever is in it has said `reply`.
+async fn write_down(session: &Session, calendar: Uuid, day: Date, text: &str, reply: Reply) -> anyhow::Result<()> {
+    let draft = read(session, day, text).await?;
+    let reminders = if matches!(draft.when, When::Times { .. }) { vec![30] } else { vec![] };
+    let people = draft.people.into_iter().map(|person| Participant { person, reply }).collect();
+    let icon = ICONS.iter().find(|(word, _)| draft.title.contains(word)).map(|(_, icon)| (*icon).into());
+    let event = EventDetails {
+        calendar,
+        title: draft.title,
+        when: draft.when,
+        repeat: draft.repeat,
+        location: draft.location,
+        notes: String::new(),
+        color: None,
+        icon,
+        busy: true,
+        status: EventStatus::Confirmed,
+        reminders,
+        people,
+        about: vec![],
+    };
+    session.add_event(&event).await?;
+    Ok(())
+}
+
+async fn read(session: &Session, day: Date, text: &str) -> anyhow::Result<EventDraft> {
     let typed =
-        ReadText { text: text.into(), now: monday.at(0, 0, 0, 0), time_zone: hub_client::time_zone(), clock_24: true };
+        ReadText { text: text.into(), now: day.at(0, 0, 0, 0), time_zone: hub_client::time_zone(), clock_24: true };
     Ok(session.read_event(&typed).await?)
 }

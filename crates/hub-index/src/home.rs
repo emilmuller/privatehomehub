@@ -1,0 +1,448 @@
+//! What is in the database of the family and in the private one of each person.
+//!
+//! The AI makes tables there that nobody has thought of yet, so this looks at how the tables are connected instead of
+//! knowing any of them. An entity is a thing, together with its details in other tables and with what it is linked to. A
+//! row with an id of its own is a thing too, such as one item of a packing list, and belongs to what it refers to.
+//!
+//! A feature keeps out what nobody looks for with `Home::leave_out_of_search`.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use futures::future::BoxFuture;
+use hub_home::{Home, HomeConnection, PrivateHomes};
+use hub_search::{Key, Part, Thing};
+use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
+use serde_json::Value;
+use sqlx::{AssertSqlSafe, PgConnection};
+use uuid::Uuid;
+
+use crate::{Audience, Source, version_of};
+
+/// See the module above.
+pub struct HomeSource {
+    home: Home,
+    private_homes: PrivateHomes,
+    /// Kinds of entities that other sources tell about.
+    told: Vec<&'static str>,
+}
+
+/// Columns that say when something was put into the computer. It says little about the thing itself.
+const PAPERWORK: [&str; 6] = ["created_at", "updated_at", "added_at", "changed_at", "version", "attributes"];
+
+/// What columns with a name in them are usually called.
+const NAMES: [&str; 8] = ["name", "title", "label", "what", "item", "task", "subject", "text"];
+
+/// What columns are usually called that say when something is, the best first.
+const TIMES: [&str; 8] = ["starts", "at", "due", "day", "date", "written", "when", "until"];
+
+/// How many things are read in one go.
+const AT_ONCE: usize = 500;
+
+struct Table {
+    name: String,
+    columns: Vec<Column>,
+}
+
+struct Column {
+    name: String,
+    kind: String,
+    /// The table whose id is in it.
+    refers_to: Option<String>,
+    left_out: bool,
+}
+
+impl Column {
+    /// Whether it says to which other thing a row belongs.
+    fn names_another(&self) -> bool {
+        self.refers_to.is_some() && self.name != "id" && self.kind == "uuid" && !self.left_out
+    }
+}
+
+impl Table {
+    fn column(&self, name: &str) -> Option<&Column> {
+        self.columns.iter().find(|column| column.name == name)
+    }
+
+    /// Whether a row says more about the entity with the same id.
+    fn has_details(&self) -> bool {
+        self.column("id").is_some_and(|id| id.refers_to.as_deref() == Some("entities"))
+    }
+
+    /// Whether every row has an id, and not only a place in a list that some program keeps for itself.
+    fn has_things(&self) -> bool {
+        self.column("id").is_some_and(|id| id.kind == "uuid") && !self.columns.iter().all(|column| column.left_out)
+    }
+}
+
+/// One row of a table, by column.
+type Row = serde_json::Map<String, Value>;
+
+/// Quotes a name for SQL. The AI may call a table anything.
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+fn as_text(name: &str) -> String {
+    format!("'{}'", name.replace('\'', "''"))
+}
+
+impl HomeSource {
+    pub const NAME: &str = "home";
+
+    pub fn new(home: Home, private_homes: PrivateHomes, told: Vec<&'static str>) -> Self {
+        Self { home, private_homes, told }
+    }
+
+    /// `None` for somebody who keeps nothing yet.
+    async fn connect(&self, audience: Audience) -> anyhow::Result<Option<HomeConnection>> {
+        let home = match audience {
+            Audience::Home => self.home.clone(),
+            Audience::Own(id) => match self.private_homes.open_if_there(id).await? {
+                Some(private) => private.home,
+                None => return Ok(None),
+            },
+        };
+        Ok(Some(home.connection().await?))
+    }
+
+    /// Ask for it before taking a connection. While somebody waits to make a restore point, nobody gets a second one, and
+    /// both would wait for each other.
+    async fn zone(&self) -> anyhow::Result<TimeZone> {
+        let zone = self.home.time_zone().await?;
+        Ok(zone.and_then(|zone| TimeZone::get(&zone).ok()).unwrap_or(TimeZone::UTC))
+    }
+
+    async fn all(&self, audience: Audience) -> anyhow::Result<Vec<(Uuid, u64)>> {
+        let zone = self.zone().await?;
+        let Some(mut connection) = self.connect(audience).await? else { return Ok(Vec::new()) };
+        let tables = tables(&mut connection).await?;
+        let ids: Vec<String> = tables
+            .iter()
+            .filter(|table| table.has_things() && !table.has_details())
+            .map(|table| format!("select id from {}", quoted(&table.name)))
+            .collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        // The ids of this hub count up with time.
+        let query =
+            format!("select id from ({}) all_of_them (id) where id is not null order by id desc", ids.join(" union "));
+        let ids: Vec<Uuid> = sqlx::query_scalar(AssertSqlSafe(query)).fetch_all(&mut *connection).await?;
+        let mut all = Vec::with_capacity(ids.len());
+        for some in ids.chunks(AT_ONCE) {
+            all.extend(
+                self.things(&mut connection, &tables, some, &zone)
+                    .await?
+                    .iter()
+                    .map(|thing| (thing.key.id, thing.version)),
+            );
+        }
+        Ok(all)
+    }
+
+    async fn things(
+        &self,
+        connection: &mut PgConnection,
+        tables: &[Table],
+        ids: &[Uuid],
+        zone: &TimeZone,
+    ) -> anyhow::Result<Vec<Thing>> {
+        let mut found: BTreeMap<Uuid, Vec<(&Table, Row)>> = BTreeMap::new();
+        for (table, id, row) in rows(connection, tables, ids).await? {
+            found.entry(id).or_default().push((table, row));
+        }
+        let links = links(connection, ids).await?;
+        let mentioned: HashSet<Uuid> =
+            found.values().flatten().flat_map(|(table, row)| refers_to(table, row)).collect();
+        let names = names(connection, tables, &mentioned.into_iter().collect::<Vec<_>>()).await?;
+        let thing = |(id, rows): (Uuid, Vec<_>)| self.thing(id, &rows, links.get(&id), &names, zone);
+        Ok(found.into_iter().filter_map(thing).collect())
+    }
+
+    fn thing(
+        &self,
+        id: Uuid,
+        rows: &[(&Table, Row)],
+        links: Option<&Vec<String>>,
+        names: &HashMap<Uuid, String>,
+        zone: &TimeZone,
+    ) -> Option<Thing> {
+        let entity = rows.iter().find(|(table, _)| table.name == "entities");
+        let details = rows.iter().filter(|(table, _)| table.name != "entities");
+        let (kind, title) = match entity {
+            Some((_, row)) => (text(row, "kind"), text(row, "name")),
+            None => {
+                // Details without an entity are what is left of something.
+                let (table, row) = rows.iter().find(|(table, _)| !table.has_details())?;
+                (table.name.clone(), title(table, row)?)
+            }
+        };
+        if self.told.contains(&kind.as_str()) {
+            return None;
+        }
+        let mut within: Vec<String> = Vec::new();
+        let mut lines = String::new();
+        let mut at = None;
+        for (table, row) in details {
+            for name in refers_to(table, row).filter_map(|id| names.get(&id)) {
+                if !within.contains(name) && *name != title {
+                    within.push(name.clone());
+                }
+            }
+            if !table.has_details() {
+                within.push(table.name.replace('_', " "));
+            }
+            at = at.or_else(|| when(row, zone));
+            for column in table.columns.iter().filter(|column| !column.name.ends_with("time_zone")) {
+                let is_title = entity.is_none() && row.get(&column.name).and_then(Value::as_str) == Some(&title);
+                if !PAPERWORK.contains(&column.name.as_str()) && !is_title {
+                    write(&mut lines, &column.name, row.get(&column.name));
+                }
+            }
+        }
+        if let Some((_, row)) = entity {
+            write(&mut lines, "", row.get("attributes"));
+        }
+        for link in links.into_iter().flatten() {
+            lines.push_str(link);
+            lines.push('\n');
+        }
+        let mut thing = Thing {
+            key: Key::new(Self::NAME, id),
+            version: 0,
+            kind: kind.into(),
+            title,
+            within: within.join(", "),
+            parts: vec![Part::from(lines.trim().to_owned())],
+            at,
+            labels: Vec::new(),
+        };
+        thing.version = version_of(&thing);
+        Some(thing)
+    }
+}
+
+impl Source for HomeSource {
+    fn name(&self) -> &'static str {
+        Self::NAME
+    }
+
+    fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {
+        Box::pin(self.all(audience))
+    }
+
+    fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>> {
+        Box::pin(async move {
+            let zone = self.zone().await?;
+            let Some(mut connection) = self.connect(audience).await? else { return Ok(Vec::new()) };
+            let tables = tables(&mut connection).await?;
+            self.things(&mut connection, &tables, ids, &zone).await
+        })
+    }
+
+    fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
+        Box::pin(async move {
+            let Some(mut connection) = self.connect(audience).await? else { return Ok(Vec::new()) };
+            let tables = tables(&mut connection).await?;
+            let there = tables.iter().filter(|table| table.has_things() && !table.has_details());
+            let there = there.map(|table| format!("select id from {} where id = any($1)", quoted(&table.name)));
+            look(&mut connection, there.collect(), ids).await
+        })
+    }
+
+    fn mention<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
+        Box::pin(async move {
+            let Some(mut connection) = self.connect(audience).await? else { return Ok(Vec::new()) };
+            let tables = tables(&mut connection).await?;
+            let mut mention = Vec::new();
+            for table in tables.iter().filter(|table| table.has_things()) {
+                for column in table.columns.iter().filter(|column| column.names_another()) {
+                    let (table, column) = (quoted(&table.name), quoted(&column.name));
+                    mention.push(format!("select id from {table} where {column} = any($1)"));
+                }
+            }
+            if has_links(&mut connection).await? {
+                mention.push("select from_id from links where to_id = any($1)".into());
+                mention.push("select to_id from links where from_id = any($1)".into());
+            }
+            look(&mut connection, mention, ids).await
+        })
+    }
+}
+
+/// Whether there is the table that connects any two entities.
+async fn has_links(connection: &mut PgConnection) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "select count(*) = 3 from pg_attribute where attrelid = to_regclass('public.links')
+             and attname in ('from_id', 'to_id', 'relation') and not attisdropped",
+    )
+    .fetch_one(connection)
+    .await
+}
+
+/// Looks through several tables at once, with the ids as `$1`.
+async fn look(connection: &mut PgConnection, queries: Vec<String>, ids: &[Uuid]) -> anyhow::Result<Vec<Uuid>> {
+    if queries.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_scalar(AssertSqlSafe(queries.join(" union "))).bind(ids).fetch_all(connection).await?)
+}
+
+/// How the database looks right now. The AI can change it at any time.
+async fn tables(connection: &mut PgConnection) -> sqlx::Result<Vec<Table>> {
+    let columns: Vec<(String, String, String, Option<String>, bool)> = sqlx::query_as(
+        "select c.relname::text, a.attname::text, format_type(a.atttypid, null),
+                (select k.confrelid::regclass::text from pg_constraint k
+                 where k.conrelid = c.oid and k.contype = 'f' and k.conkey = array[a.attnum] limit 1),
+                exists (select from hub.unsearched u where u.tab = c.relname and u.col in ('*', a.attname))
+         from pg_class c join pg_attribute a on a.attrelid = c.oid
+         where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') and not c.relispartition
+             and a.attnum > 0 and not a.attisdropped and has_table_privilege(c.oid, 'select')
+         order by c.relname <> 'entities', c.relname, a.attnum",
+    )
+    .fetch_all(connection)
+    .await?;
+    let mut tables: Vec<Table> = Vec::new();
+    for (table, name, kind, refers_to, left_out) in columns {
+        let column =
+            Column { name, kind, refers_to: refers_to.map(|name| name.trim_matches('"').to_owned()), left_out };
+        match tables.last_mut() {
+            Some(last) if last.name == table => last.columns.push(column),
+            _ => tables.push(Table { name: table, columns: vec![column] }),
+        }
+    }
+    // Links have ids too, but what they say belongs to the things at their ends.
+    tables.retain(|table| table.name != "links" || table.column("from_id").is_none());
+    Ok(tables)
+}
+
+async fn rows<'a>(
+    connection: &mut PgConnection,
+    tables: &'a [Table],
+    ids: &[Uuid],
+) -> sqlx::Result<Vec<(&'a Table, Uuid, Row)>> {
+    let parts: Vec<String> = tables
+        .iter()
+        .enumerate()
+        .filter(|(_, table)| table.has_things())
+        .map(|(n, table)| {
+            let left_out: Vec<String> =
+                table.columns.iter().filter(|column| column.left_out).map(|column| as_text(&column.name)).collect();
+            format!(
+                "select {n}, t.id, to_jsonb(t) - array[{}]::text[] from {} t where t.id = any($1)",
+                left_out.join(", "),
+                quoted(&table.name)
+            )
+        })
+        .collect();
+    if parts.is_empty() || ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let found: Vec<(i32, Uuid, sqlx::types::Json<Row>)> =
+        sqlx::query_as(AssertSqlSafe(parts.join(" union all "))).bind(ids).fetch_all(connection).await?;
+    Ok(found.into_iter().map(|(n, id, row)| (&tables[n as usize], id, row.0)).collect())
+}
+
+/// What stands in the table of links, in words.
+async fn links(connection: &mut PgConnection, ids: &[Uuid]) -> sqlx::Result<HashMap<Uuid, Vec<String>>> {
+    if !has_links(connection).await? {
+        return Ok(HashMap::new());
+    }
+    let found: Vec<(Uuid, Uuid, String, String, String)> = sqlx::query_as(
+        "select l.from_id, l.to_id, f.name, l.relation, t.name
+         from links l join entities f on f.id = l.from_id join entities t on t.id = l.to_id
+         where l.from_id = any($1) or l.to_id = any($1) order by l.relation, f.name, t.name",
+    )
+    .bind(ids)
+    .fetch_all(connection)
+    .await?;
+    let mut links: HashMap<Uuid, Vec<String>> = HashMap::new();
+    for (from, to, from_name, relation, to_name) in found {
+        // A thing that everything is about would otherwise be found with every word.
+        const MOST: usize = 30;
+        for (id, line) in [
+            (from, format!("{} {to_name}", relation.replace('_', " "))),
+            (to, format!("{from_name} {} {to_name}", relation.replace('_', " "))),
+        ] {
+            let lines = links.entry(id).or_default();
+            if lines.len() < MOST {
+                lines.push(line);
+            }
+        }
+    }
+    Ok(links)
+}
+
+/// The ids of other things that a row has in its columns.
+fn refers_to<'a>(table: &'a Table, row: &'a Row) -> impl Iterator<Item = Uuid> + 'a {
+    let columns = table.columns.iter().filter(|column| column.names_another());
+    columns.filter_map(|column| row.get(&column.name)?.as_str()?.parse().ok())
+}
+
+async fn names(connection: &mut PgConnection, tables: &[Table], ids: &[Uuid]) -> sqlx::Result<HashMap<Uuid, String>> {
+    let found = rows(connection, tables, ids).await?;
+    let named = found.into_iter().filter_map(|(table, id, row)| {
+        let name = if table.name == "entities" { text(&row, "name") } else { title(table, &row)? };
+        (!name.is_empty()).then_some((id, name, table.name == "entities"))
+    });
+    let mut names = HashMap::new();
+    for (id, name, is_entity) in named {
+        // Details may have a name of their own, but the entity has the one that people see.
+        if is_entity || !names.contains_key(&id) {
+            names.insert(id, name);
+        }
+    }
+    Ok(names)
+}
+
+fn text(row: &Row, column: &str) -> String {
+    row.get(column).and_then(Value::as_str).unwrap_or_default().trim().to_owned()
+}
+
+/// What people would call a row that is no entity.
+fn title(table: &Table, row: &Row) -> Option<String> {
+    let usual = NAMES.iter().map(|name| text(row, name));
+    let is_text = |column: &&Column| column.kind == "text" || column.kind == "character varying";
+    let any = table.columns.iter().filter(is_text).map(|column| text(row, &column.name));
+    let title = usual.chain(any).find(|name| !name.is_empty())?;
+    // The first line of something long is enough.
+    let line = title.lines().next().unwrap_or_default();
+    Some(line[..line.floor_char_boundary(200)].to_owned())
+}
+
+/// When something is that a row is about.
+fn when(row: &Row, home: &TimeZone) -> Option<Timestamp> {
+    let zone = row.get("time_zone").and_then(Value::as_str).and_then(|zone| TimeZone::get(zone).ok());
+    let time = TIMES.iter().find_map(|name| row.get(*name)?.as_str());
+    let time = time?;
+    if let Ok(at) = time.parse() {
+        return Some(at);
+    }
+    let time: DateTime = time.parse().ok()?;
+    Some(time.to_zoned_datetime(zone.unwrap_or_else(|| home.clone())).ok()?.timestamp())
+}
+
+/// Writes down what is in a column, if it says anything to people.
+fn write(lines: &mut String, name: &str, value: Option<&Value>) {
+    let name = name.replace('_', " ");
+    let mut line = |value: &str| {
+        if !name.is_empty() {
+            lines.push_str(&name);
+            lines.push_str(if value.len() > 80 { ":\n" } else { ": " });
+        }
+        lines.push_str(value);
+        lines.push('\n');
+    };
+    match value {
+        Some(Value::String(text)) if text.trim().is_empty() || text.parse::<Uuid>().is_ok() => {}
+        Some(Value::String(text)) => match text.parse::<DateTime>() {
+            Ok(time) if text.contains('T') => line(&time.strftime("%Y-%m-%d %H:%M").to_string()),
+            _ => line(text.trim()),
+        },
+        Some(Value::Number(number)) => line(&number.to_string()),
+        Some(Value::Bool(is_so)) => line(if *is_so { "yes" } else { "no" }),
+        Some(Value::Array(all)) => all.iter().for_each(|value| write(lines, &name, Some(value))),
+        Some(Value::Object(all)) => all.iter().for_each(|(name, value)| write(lines, name, Some(value))),
+        Some(Value::Null) | None => {}
+    }
+}

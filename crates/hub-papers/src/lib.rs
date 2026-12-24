@@ -11,6 +11,7 @@
 mod already;
 mod form;
 mod letter;
+mod noticing;
 mod pay;
 mod routes;
 mod settle;
@@ -51,7 +52,9 @@ const AT_ONCE: usize = 2;
 
 /// Prepares a private database for papers, so that the AI of its owner knows from the beginning that they exist.
 pub async fn furnish(home: Home) -> Result<()> {
-    Store::open(home).await.map(drop)
+    Store::open(home.clone()).await?;
+    // What it proposes is said on the paper as well.
+    Ok(home.leave_out_of_search(&[("papers", &["state", "problem"]), ("paper_proposals", &["*"])]).await?)
 }
 
 #[derive(Debug, thiserror::Error)]
