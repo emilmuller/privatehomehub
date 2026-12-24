@@ -7,16 +7,17 @@
 use std::{
     collections::HashSet,
     fs, io,
+    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use hub_client::{
-    Error as HubError, Session,
+    Error as HubError, Session, Source as Local,
     protocol::{FileKind, PreviewSize},
 };
-use image::{ImageFormat, RgbaImage};
+use image::{DynamicImage, ImageFormat, RgbaImage};
 use tokio::{
     runtime::Handle,
     time::{sleep, timeout},
@@ -26,6 +27,7 @@ use windows::{
     Win32::{
         Foundation::{CLASS_E_NOAGGREGATION, E_POINTER},
         Graphics::Gdi::{BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS, HBITMAP},
+        Storage::FileSystem::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
         System::Com::{
             CLSCTX_LOCAL_SERVER, CO_MTA_USAGE_COOKIE, CoDecrementMTAUsage, CoIncrementMTAUsage, CoRegisterClassObject,
             CoRevokeClassObject, CoTaskMemFree, IClassFactory, IClassFactory_Impl, REGCLS_MULTIPLEUSE,
@@ -157,7 +159,7 @@ impl IClassFactory_Impl for Maker_Impl {
 #[implement(IThumbnailProvider, IInitializeWithItem)]
 struct Preview {
     source: Arc<Source>,
-    of: Mutex<Option<(Uuid, PathBuf)>>,
+    of: Mutex<Option<(Option<Uuid>, PathBuf)>>,
 }
 
 /// Which file of the hub this is, by what stands next to it. The hub knows nothing about what somebody just changed.
@@ -179,7 +181,7 @@ impl IInitializeWithItem_Impl for Preview_Impl {
             CoTaskMemFree(Some(name.as_ptr().cast()));
             PathBuf::from(path.to_os_string())
         };
-        *lock(&self.of) = which(&path)?.map(|id| (id, path));
+        *lock(&self.of) = Some((which(&path)?, path));
         Ok(())
     }
 }
@@ -189,8 +191,26 @@ impl IThumbnailProvider_Impl for Preview_Impl {
         if picture.is_null() || alpha.is_null() {
             return Err(E_POINTER.into());
         }
-        // Then Windows has to look into the file itself.
+        let size = size.max(1);
         let (id, path) = lock(&self.of).clone().ok_or(WTS_E_FAILEDEXTRACTION)?;
+        let from_hub = match id {
+            Some(id) => self.ask_hub(id, &path, size),
+            None => Err(WTS_E_FAILEDEXTRACTION.into()),
+        };
+        // Windows does not look into the file itself when we have nothing.
+        let all = from_hub.or_else(|error| from_content(&path).ok_or(error))?;
+        let small = if all.width().max(all.height()) > size { all.thumbnail(size, size) } else { all };
+        // SAFETY: Both are there to be filled in.
+        unsafe {
+            *picture = bitmap(&small.into_rgba8())?;
+            *alpha = WTSAT_RGB;
+        }
+        Ok(())
+    }
+}
+
+impl Preview {
+    fn ask_hub(&self, id: Uuid, path: &Path, size: u32) -> Result<DynamicImage> {
         let which = if size > 560 { PreviewSize::Large } else { PreviewSize::Small };
         let session = &self.source.session;
         let ask = async {
@@ -206,7 +226,7 @@ impl IThumbnailProvider_Impl for Preview_Impl {
         let jpeg = match self.source.runtime.block_on(async { timeout(PATIENCE, ask).await }) {
             Ok(Ok(Ok(jpeg))) => jpeg,
             Ok(Ok(Err(true))) => {
-                self.source.wait_for(id, path);
+                self.source.wait_for(id, path.into());
                 return Err(WTS_E_EXTRACTIONPENDING.into());
             }
             Ok(Ok(Err(false)) | Err(HubError::Refused(_))) => return Err(WTS_E_FAILEDEXTRACTION.into()),
@@ -216,19 +236,21 @@ impl IThumbnailProvider_Impl for Preview_Impl {
             }
             Err(_) => return Err(WTS_E_EXTRACTIONPENDING.into()),
         };
-        let all = image::load_from_memory_with_format(&jpeg, ImageFormat::Jpeg).map_err(|error| {
+        image::load_from_memory_with_format(&jpeg, ImageFormat::Jpeg).map_err(|error| {
             tracing::debug!(%id, %error, "a preview makes no sense");
-            WTS_E_FAILEDEXTRACTION
-        })?;
-        let size = size.max(1);
-        let small = if all.width().max(all.height()) > size { all.thumbnail(size, size) } else { all };
-        // SAFETY: Both are there to be filled in.
-        unsafe {
-            *picture = bitmap(&small.to_rgba8())?;
-            *alpha = WTSAT_RGB;
-        }
-        Ok(())
+            WTS_E_FAILEDEXTRACTION.into()
+        })
     }
+}
+
+/// What a photo or video looks like that is on this computer. Fetches nothing.
+fn from_content(path: &Path) -> Option<DynamicImage> {
+    if fs::metadata(path).ok()?.file_attributes() & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0 != 0 {
+        return None;
+    }
+    // A broken file must not take Windows' call, and with it the app, down.
+    let look = || Local::File(path.into()).picture().ok().flatten();
+    Some(std::panic::catch_unwind(look).ok()??.0)
 }
 
 /// In the way that Windows wants it. Whoever gets it gives it back.
@@ -253,8 +275,10 @@ fn bitmap(picture: &RgbaImage) -> Result<HBITMAP> {
         let made = CreateDIBSection(None, &what, DIB_RGB_COLORS, &mut bits, None, 0)?;
         let bits = std::slice::from_raw_parts_mut(bits.cast::<u8>(), picture.as_raw().len());
         for (to, from) in bits.as_chunks_mut::<4>().0.iter_mut().zip(picture.pixels()) {
-            let [r, g, b, _] = from.0;
-            *to = [b, g, r, 255];
+            // Transparent pictures lie on white, as those of the hub do.
+            let [r, g, b, a] = from.0.map(u16::from);
+            let on_white = |color: u16| ((color * a + 255 * (255 - a)) / 255) as u8;
+            *to = [on_white(b), on_white(g), on_white(r), 255];
         }
         Ok(made)
     }
