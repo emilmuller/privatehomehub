@@ -27,7 +27,7 @@ const PAPERS: &[(&str, &[&str])] = &[
 const LOOSE: &[&str] = &["Wifi for guests.txt", "Emergency numbers.pdf", "Packing list.md", "Birthday playlist.mp3"];
 const BOBS: &[&str] = &["Ideas for Alice's birthday.md", "Salary 2026.xlsx", "Passport.pdf"];
 
-pub async fn add(family: &Family, scratch: &Path, photos: &Path) -> anyhow::Result<()> {
+pub async fn add(family: &Family, scratch: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(scratch)?;
     for (n, (name, papers)) in PAPERS.iter().enumerate() {
         let who = if n % 2 == 0 { &family.alice } else { &family.bob };
@@ -35,19 +35,23 @@ pub async fn add(family: &Family, scratch: &Path, photos: &Path) -> anyhow::Resu
             NewFolder { space: Space::Household, parent: None, name: (*name).into(), keep_out_of_photos: false };
         let folder = who.create_folder(&folder).await?.id;
         upload(who, scratch, papers, Space::Household, Some(folder)).await?;
-        if *name == "Holidays"
-            && let Some(story) = story::write(photos)?
-        {
-            let path = scratch.join(story::NAME);
-            fs::write(&path, story)?;
-            who.upload(&path, Space::Household, Some(folder), |_| {}).await?;
-            fs::remove_file(&path)?;
-        }
     }
     upload(&family.alice, scratch, LOOSE, Space::Household, None).await?;
     upload(&family.bob, scratch, BOBS, Space::Private, None).await?;
     photograph_receipt(&family.bob, scratch).await?;
     collect_garden(&family.alice).await
+}
+
+/// A document with pictures, in the folder for holidays.
+pub async fn tell_story(bob: &Session, data: &Path) -> anyhow::Result<()> {
+    let Some(story) = story::write(&data.join("samples"))? else { return Ok(()) };
+    let folders = bob.files(Space::Household, None, 0).await?;
+    let holidays = folders.iter().find(|file| file.kind == FileKind::Folder && file.name == "Holidays");
+    let path = data.join("papers").join(story::NAME);
+    fs::create_dir_all(data.join("papers"))?;
+    fs::write(&path, story)?;
+    bob.upload(&path, Space::Household, holidays.map(|folder| folder.id), |_| {}).await?;
+    Ok(fs::remove_file(&path)?)
 }
 
 /// What most people do with a receipt. Its name says nothing, but the hub can read it.

@@ -137,7 +137,8 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path) -> anyhow::Result<(
     pretend_ai::connect(&family.bob, hub).await?;
     chats::fill(family, data).await?;
     posts::write_all(family).await?;
-    files::add(family, &data.join("papers"), &samples).await?;
+    files::add(family, &data.join("papers")).await?;
+    files::tell_story(&family.bob, data).await?;
     letters::hand_in(family, &data.join("letters")).await?;
     pretend_ai::move_in(&family.bob).await
 }
