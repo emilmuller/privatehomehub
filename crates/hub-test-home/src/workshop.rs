@@ -168,8 +168,8 @@ fn look(input: Value) -> (&'static str, Value) {
 
 pub fn title(question: &str) -> &'static str {
     match question {
-        words if words.contains("birthday") => "A page for Emma's birthday",
         words if words.contains("pocket money") => "Fix the pocket money",
+        words if words.contains("birthday") => "A page for Emma's birthday",
         _ => "Notes from the folder",
     }
 }
